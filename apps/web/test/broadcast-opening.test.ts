@@ -37,7 +37,7 @@ test('nor while a place can be shown; after FIGURE_WAIT s it may be, and with no
 
 test('while only the first picture is built the camera moves on it, from where it stands, and films nobody', async () => {
   const eye = [60, 25, 0], target = [0, 3, 0]; let first: Hints['first'] = { eye, target }; const p = await page(['a', 'b'], () => ({ first, views: hall }));
-  const s = p.at(0)!; assert.deepEqual([s.pose!.position, s.pose!.target], [eye, target], 'no jump'); assert.equal(p.inner.choice!.key, 'landmark:' + FIRST);
+  const s = p.at(0)!; assert.equal(s.shot, 'tour:push:' + FIRST); assert.deepEqual([s.pose!.position, s.pose!.target], [eye, target], 'no jump');
   assert.deepEqual(filmed(p, .1, 22), ['']); const now = p.b.sample({}, {}, scene, 900, .05, 16 / 9, 22, .016)!.pose!.position; assert.ok(Math.hypot(now[0] - eye[0], now[1] - eye[1], now[2] - eye[2]) > 3, 'it moved');
   assert.ok(now[1] > target[1] + 10, 'and is still above it');
   first = null; assert.ok(filmed(p, 22.1, 60).includes('a'), 'the world is built: the Souls');

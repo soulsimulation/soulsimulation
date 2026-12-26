@@ -67,7 +67,7 @@ const loadOldEden=()=>oldEdenLoad??=import('./old-eden.ts').then(m=>{setTimeout(
 // Patch shared lit-shader chunks before any program compiles (strength stays 0 outside Eden).
 installNightLighting();
 installLookToneCurve();installMaterialDetail();  // look pass (rendering/WorldLook.ts): tone curve + material detail chunks, before any program compiles
-import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {doingText} from './place-names.ts';import { pastDoing } from './past-doing.ts';
+import {arrivalMark,arrivalOver,cardGone,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {doingText} from './place-names.ts';import { pastDoing } from './past-doing.ts';
 import {worldDepictionBeat,type WorldBeatSampler} from './WorldDepiction.ts';
 import {RecordedGaitContinuity} from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'; import { flushSync } from 'react-dom';
@@ -1402,7 +1402,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const coveredNote = area ? null : viewportNote(host.clientWidth, host.clientHeight, context.current.viewportInsets);
       if (!!coveredNote !== coveredNoted) { coveredNoted = !!coveredNote; if (coveredNote) console.warn('[viewer] world view covered', { box: [host.clientWidth, host.clientHeight], insets: context.current.viewportInsets }); }
       // P7 lever D: an early arrival stays on the near world it drew until the rest is built (a cut to a Soul before that
-      // showed hollow ground); #10979: once the page draws live, Broadcast films that picture meanwhile (hints.first), and nothing else
+      // showed hollow ground); #10979: once the page draws live, Broadcast films that picture meanwhile (hints.first), and nothing else; and no move
+      // or cut behind the card: it goes with the arrival view, and a cut would bring in things whose programs it waits for
       // P7f: nor before it knows whether Souls live here (a world without them stays on its arrival view; the welcome decides)
       // phone arrival: nor, in a world with Souls, until its first live frame and no Soul marked by a stand-in (1.5 s at
       // most; 20 s in all): the arrival view holds, then cuts to a Soul drawn as itself, with no town tour between (its
@@ -1411,7 +1412,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // a recording drawn before the stream has listed anyone (a moment link's, moment-link.ts landingNow) has its own
       // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
       broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
-      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && entityLayer.filling && (!firstPicture || liveAt === null)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
+      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && (entityLayer.filling && (!firstPicture || liveAt === null) || !past.current && !cardGone())) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
         const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
           camera.position.fromArray(shot.pose.position);

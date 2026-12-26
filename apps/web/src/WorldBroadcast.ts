@@ -15,7 +15,7 @@ import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
-import { FIRST, firstPose, firstView, Waiting, wantedOf, type FirstPicture, type FirstView } from './camera/broadcast-opening.ts';
+import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } from './camera/broadcast-opening.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
@@ -235,7 +235,7 @@ export class WorldBroadcast {
    *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time.
    *  #10665: with a seed the found views are found in the frame that asks, so no cut hangs on the machine's speed. */
   constructor(loader: StageLoader = {}, given?: number) {
-    const seed = this.seed = given ?? Date.now(); this.lookMs = loader.lookMs ?? (given === undefined ? LOOK_MS : Infinity);
+    const seed = given ?? Date.now(); this.lookMs = loader.lookMs ?? (given === undefined ? LOOK_MS : Infinity);
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
@@ -256,7 +256,7 @@ export class WorldBroadcast {
   private drawn: { bodies: { p: readonly number[] }[]; scene: SpatialScene; roots: readonly THREE.Object3D[]; now: number } | null = null;
   private found: { at: number; base: string; merged: Views | null } | null = null;
   private foundTour: WorldTour | null = null;
-  private readonly lookMs: number; private readonly seed: number;
+  private readonly lookMs: number;
   /** No picture was drawn for a while (the page was hidden): the views found before are of another scene, and the next search goes in one go. */
   private back = false;
   /** #10665: the found views being looked for: when it began and last went on, what it began from, the views to check (null: not listed yet), how
@@ -348,15 +348,14 @@ export class WorldBroadcast {
     mine?: () => readonly string[];
     /** #10979: the Souls marked by a stand-in, their figures not drawn yet; and the page's first picture, while only the ground round it is built. */
     undrawn?: () => ReadonlySet<string>; first?: FirstPicture | null };
-  /** #10979 (camera/broadcast-opening.ts): who waits for a figure; and the first picture as a view, until the camera has left it. */
-  private readonly waiting = new Waiting(); private wait: ReadonlySet<string> = new Set(); private first: FirstView | null = null; private owed = false; private want: readonly string[] = [];
+  /** #10979 (camera/broadcast-opening.ts): who waits for a figure; the first picture, since when it is on screen and since when the rest is built; whether its viewer still waits for a Soul. */
+  private readonly waiting = new Waiting(); private wait: ReadonlySet<string> = new Set(); private first: { view: FirstPicture; since: number; built: number | null } | null = null; private owed = false; private want: readonly string[] = [];
   /** Whom Broadcast would show if their figures were there, best first, as of its last choice (4 a second): whose figure to fetch first. Empty when every figure is drawn. */
   get wanted(): readonly string[] { return this.want; }
   private godViews: { key: string; tour: WorldTour; views: readonly TourView[]; landmarks: readonly Landmark[] } | null = null;
   /** The establishing views of this world: Eden's town, a god world's own landmarks, or none. */
   private viewsOf(hints: ReturnType<NonNullable<WorldBroadcast['hints']>> | undefined): Views | null {
     if (!hints) return null;
-    if (hints.first) { if (!this.first) { this.owed = true; this.first = firstView(hints.first, this.seed); this.opening = FIRST; } return this.first; }
     return this.withFound(hints, this.namedOf(hints));
   }
   /** The world's named views: Eden's town, a god world's own landmarks, or none. */
@@ -556,11 +555,11 @@ export class WorldBroadcast {
     if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
     const people = Object.keys(frame).filter(id => isSoul(records[id])).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
+    const first = this.firstShot(wallSeconds, people, frame, records); if (first) return first;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { this.want = []; // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
-      if (!hints?.first) this.first = null; else if (this.first) return this.firstShot(wallSeconds, this.first);
       return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
     }
     // VF1: WorldDirector decides what is worth watching and for how long (4x a second; cheap, no rays).
@@ -576,8 +575,8 @@ export class WorldBroadcast {
       if (this.stage) { const said = new Map<string, number>();
         if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id] && speaksNow(sp, perfNow)) said.set(id, wallSeconds - (perfNow - sp.since) / 1000); }
         this.speaking = said; }
-      // #10979: a Soul without its figure waits, while there is another or a place to film; and nobody is filmed before the ground they stand on is built
-      const landmarks = this.viewsOf(hints)?.landmarks ?? [], late = hints?.undrawn?.(), wait = this.waiting.now(people, late, landmarks.length > 0, wallSeconds, !!hints?.first), here = wait.size ? people.filter(id => !wait.has(id)) : people;
+      // #10979: a Soul without its figure waits, while there is another or a place to film
+      const landmarks = this.viewsOf(hints)?.landmarks ?? [], late = hints?.undrawn?.(), wait = this.waiting.now(people, late, landmarks.length > 0, wallSeconds), here = wait.size ? people.filter(id => !wait.has(id)) : people;
       const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water));
       this.want = late?.size ? wantedOf({ bodies, speaking, now: wallSeconds, landmarks }, late) : [];
       this.wait = wait; this.people = here; for (const id of wait) speaking.delete(id);
@@ -585,12 +584,11 @@ export class WorldBroadcast {
       const stories = this.storiesFirst ? this.stage?.stories(withSouls(frame, records), tick, dt, speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id))) ?? [] : [];
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id]) && !wait.has(id)));
       // #10979: whoever waited through the page's first picture waits for its Souls: the first of them who is awake and drawn is filmed at once, not after the view's hold
-      const go = this.owed && !hints?.first && here.some(id => !/sleeping|swimming/.test(activityScore(frame[id].activity).label));
-      if (go) { this.owed = false; if (this.choice?.kind === 'landmark') this.picker.reject(this.choice.key, wallSeconds, true); }
+      const go = this.owed && here.some(id => awake(frame[id]));
       const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, bodies: wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
-      this.choice = (go && this.choice?.kind !== 'subjects' ? pick([]) : null) ?? pick(landmarks);
-      if (!hints?.first && this.choice?.key !== 'landmark:' + FIRST) this.first = null;
+      this.choice = pick(landmarks);
+      if (go) { this.owed = false; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
       if (this.choice?.key !== this.refused) this.refused = null;
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
     }
@@ -605,7 +603,6 @@ export class WorldBroadcast {
     if (choice.kind === 'landmark') { // nothing interesting: the cinematic town tour (now and then where the people are)
       this.lastTick = tick;
       const hints = this.hints?.();
-      if (this.first && choice.landmark.id === FIRST) return this.firstShot(wallSeconds, this.first);
       const v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
@@ -729,11 +726,19 @@ export class WorldBroadcast {
     }
     return riderPose(c, this.ride.azimuth);
   }
-  /** #10979: the page's first picture, pushed in on slowly (firstPose): it is on screen as it stands, so its aim is not lifted. */
-  private firstShot(now: number, v: FirstView) {
-    const cut = v.since === null, at = v.since ??= now; this.opening = null;
+  /** #10979: the page's first picture, pushed in on slowly (firstPose), while the rest is built (nobody is filmed: the ground
+   *  they stand on isn't there) and then until somebody has their figure (FIGURE_WAIT s at most). It is on screen as it
+   *  stands, so its aim is not lifted. Null: there is none, or it is over. */
+  private firstShot(now: number, people: readonly string[], frame: Record<string, SampledEntity>, records: Record<string, Entity>) {
+    const hints = this.hints?.(), late = hints?.undrawn?.(), cut = !!hints?.first && !this.first;
+    if (hints?.first) { this.first ??= { view: hints.first, since: now, built: null }; this.owed = true; }
+    const f = this.first; if (!f) return null;
+    f.built = hints?.first ? null : f.built ?? now;
+    if (f.built !== null && (now - f.built >= FIGURE_WAIT || !people.some(id => late?.has(id)) || people.some(id => !late?.has(id) && awake(frame[id])))) { this.first = null; this.openingShown(); return null; }
+    if (now - this.lastPick >= .25) { this.lastPick = now; this.waiting.now(people, late, true, now, f.built === null); this.people = [];
+      this.want = late?.size ? wantedOf({ bodies: people.map(id => directed(id, frame[id], records[id], [], hints?.water)), speaking: new Map(), now, landmarks: [] }, late) : []; }
     this.framing = { path: 'view', id: 'push:' + FIRST, cut, key: 'view:' + FIRST, why: 'view', souls: [], move: 'push' };
-    return { pose: firstPose(v.views[0], now - at) as CameraPose, shot: 'tour:push:' + FIRST, asShown: true as const };
+    return { pose: firstPose(f.view, now - f.since) as CameraPose, shot: 'tour:push:' + FIRST, asShown: true as const };
   }
   /** A tour pose; a new move is checked once against the drawn scenery (clear path, target in sight). */
   private tourShot(wallSeconds: number, daylight: number | null, prefer: TourView | null, renderRoots: readonly THREE.Object3D[], tour: WorldTour = this.tour) {
@@ -748,6 +753,8 @@ export class WorldBroadcast {
     return { pose: { position: pose.position, target: pose.target, fov: pose.fov }, shot: 'tour:' + pose.id };
   }
 }
+
+const awake = (e: SampledEntity) => !/sleeping|swimming/.test(activityScore(e.activity).label);
 
 /** Same one-second camera response on 30/60/120Hz displays. */
 export const followWeight = (seconds: number) => 1 - Math.exp(-6 * Math.max(0, Math.min(.1, seconds)));
