@@ -852,19 +852,26 @@ impl Cx<'_> {
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
     /// of the name: its number and the value written. A whole number within its least and capacity (`out-of-range`),
     /// a flag, or one of its enum's values, written as a name in the made kind's namespace as a set writes one
-    /// (`not-allowed`). Refused `field-unknown` when the kind has no such field, or its fields are not loaded here (a
-    /// creator's kind, or a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of
-    /// another type.
+    /// (`not-allowed`). A kind the world defines after its start (a creator's) is read from its record in the tree, as
+    /// its amounts are (#11041). Refused `field-unknown` when the kind has no such field, or its fields are not loaded
+    /// here (a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of another type.
     fn init(&self, kind: &Name, name: &Name, to: &Init) -> R<(u64, Value)> {
-        let Some(fields) = of_kind(self.defs, kind.as_str()) else {
-            return refuse(
-                "field-unknown",
-                format!(
-                    "field {} of {}: kind not loaded",
-                    name.as_str(),
-                    kind.as_str()
-                ),
-            );
+        let own;
+        let fields = if let Some(fields) = of_kind(self.defs, kind.as_str()) {
+            fields
+        } else {
+            own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+            let Some(d) = &own else {
+                return refuse(
+                    "field-unknown",
+                    format!(
+                        "field {} of {}: kind not loaded",
+                        name.as_str(),
+                        kind.as_str()
+                    ),
+                );
+            };
+            &d.state
         };
         let (n, f) = fields
             .iter()
