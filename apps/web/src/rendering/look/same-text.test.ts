@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { sameText } from './same-text.ts';
+import { roughReadsOnce } from './environment/rough.ts';
+import type { LookShader } from './registry.ts';
+import { applyBuildingFinish, mergedRealismMaterial } from '../../WorldEdenRealism.ts';
+
+/** What is left of a shader for the card: three's parts in place, and only the lines whose conditions hold. */
+function left(text: string, defines: readonly string[]): string {
+  const whole = (t: string): string => t.replace(/^[ \t]*#include +<([\w.]+)>/gm, (_, n: string) => whole((THREE.ShaderChunk as Record<string, string>)[n]));
+  const known = new Map(defines.map((d) => [d.split(' ')[0], d.split(' ')[1] ?? '1'])), out: string[] = [], stack: { on: boolean; had: boolean; outer: boolean }[] = [];
+  const holds = (c: string) => { const js = c.replace(/\/\/.*$/, '').replace(/defined\s*\(\s*(\w+)\s*\)/g, (_, n: string) => known.has(n) ? '1' : '0').replace(/\b[A-Za-z_]\w*\b/g, (n) => known.get(n) ?? '0'); return !!(new Function(`return (${js})`) as () => unknown)(); };
+  for (const line of whole(text).split('\n')) {
+    const on = stack.every((x) => x.on), [, word, rest = ''] = /^\s*#\s*(ifdef|ifndef|if|elif|else|endif|define)\b\s*(.*)$/.exec(line) ?? [], top = stack.at(-1);
+    if (word === 'ifdef' || word === 'ifndef' || word === 'if') { const ok = on && (word === 'if' ? holds(rest) : known.has(rest.trim().split(/\s/)[0]) === (word === 'ifdef')); stack.push({ on: ok, had: ok, outer: on }); }
+    else if (word === 'elif' && top) { const ok = top.outer && !top.had && holds(rest); top.on = ok; top.had ||= ok; }
+    else if (word === 'else' && top) { top.on = top.outer && !top.had; top.had = true; }
+    else if (word === 'endif') stack.pop();
+    else if (on && word === 'define') known.set(rest.split(/[\s(]/)[0], rest.replace(/^\S+\s*/, '') || '1');
+    else if (on && line.trim()) out.push(line.trim());
+  }
+  return out.join('\n');
+}
+const LIGHTS = ['NUM_DIR_LIGHTS 1', 'NUM_SPOT_LIGHTS 0', 'NUM_POINT_LIGHTS 0', 'NUM_HEMI_LIGHTS 1', 'NUM_RECT_AREA_LIGHTS 0', 'NUM_SUN_LIGHTS 0', 'STANDARD', 'USE_ENVMAP', 'ENVMAP_TYPE_CUBE', 'USE_FOG', 'OPAQUE'];
+const make = (patch = true, wind = ''): LookShader => {
+  const s = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader;
+  if (wind) { s.vertexShader = `varying float vEdenGust;\n${s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdenGust=0.5;')}`; s.fragmentShader = `varying float vEdenGust;\n${s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb*=1.0+vEdenGust*${wind};`)}`; }
+  if (patch) { assert.notEqual(roughReadsOnce.patch!(s, null!), false); sameText(s); }
+  return s;
+};
+
+void test('surfaces with and without colours, sides, flat faces and wind have one fragment text; without this they had as many as there are sorts', () => {
+  const sorts: [string[], string?][] = [[[]], [['USE_COLOR']], [['USE_COLOR', 'DOUBLE_SIDED']], [['DOUBLE_SIDED']], [['FLAT_SHADED']], [['USE_COLOR', 'FLAT_SHADED', 'DOUBLE_SIDED']], [['USE_COLOR', 'USE_INSTANCING', 'USE_INSTANCING_COLOR']], [['USE_COLOR'], '.32'], [['USE_COLOR'], '.12'], [['USE_COLOR'], '0.0']];
+  const texts = (patch: boolean) => new Set(sorts.map(([d, wind]) => left(make(patch, wind).fragmentShader, [...LIGHTS, ...d])));
+  assert.equal(texts(true).size, 1); assert.equal(texts(false).size, 9);
+});
+
+void test('what the fragment part reads, the vertex part gives: white where there are no colours, no normal where faces are flat, the wind in the colour', () => {
+  const vertex = (d: string[], wind?: string) => left(make(true, wind).vertexShader, [...LIGHTS, ...d]), count = (t: string, x: string) => t.split(x).length - 1;
+  for (const d of [[], ['USE_COLOR'], ['FLAT_SHADED'], ['USE_COLOR', 'USE_INSTANCING', 'USE_INSTANCING_COLOR'], ['USE_COLOR_ALPHA', 'FLAT_SHADED']]) { const v = vertex(d); assert.equal(count(v, 'varying vec4 vColor;'), 1, d.join()); assert.equal(count(v, 'varying vec3 vNormal;'), 1, d.join()); assert.ok(v.includes('vColor = vec4( 1.0 );')); }
+  assert.ok(vertex(['FLAT_SHADED']).includes('vNormal = vec3( 0.0 );')); assert.ok(!vertex([]).includes('vNormal = vec3( 0.0 );'));
+  const v = vertex(['USE_COLOR'], '.32'); assert.ok(v.indexOf('vEdenGust=0.5;') < v.indexOf('vColor.rgb *= 1.0 + vEdenGust * .32;') && v.includes('vColor.rgb *= 1.0'));
+});
+
+void test('seen from behind, a surface turned inside out keeps the normal three gave it', () => {
+  const f = (d: string[]) => left(make().fragmentShader, [...LIGHTS, ...d]);
+  assert.ok(!f(['FLIP_SIDED']).includes('normalize( vNormal ) * faceDirection')); assert.ok(f(['DOUBLE_SIDED']).includes('normalize( vNormal ) * faceDirection'));
+});
+
+void test('a text that somebody has already changed there is left as it is, in both its parts', () => {
+  const s = make(false), own = s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor *= 0.5;').replace('#include <normal_fragment_begin>', 'vec3 normal = vec3( 0.0, 1.0, 0.0 );'), v = s.vertexShader;
+  sameText(s); assert.equal(s.fragmentShader, own); assert.equal(s.vertexShader, v);
+});
+
+void test('a building\'s walls, roof and floor have one fragment text, merged and not merged', () => {
+  const surface = (layer: 'wall' | 'roof' | 'floor') => { const m = new THREE.MeshStandardMaterial({ roughness: layer === 'wall' ? 0.95 : 0.7, vertexColors: true }); assert.ok(applyBuildingFinish(m, layer)); return m; };
+  const text = (m: THREE.Material, stage: 'vertexShader' | 'fragmentShader') => { const s = make(false); m.onBeforeCompile(s, null!); roughReadsOnce.patch!(s, null!); sameText(s); return left(s[stage], [...LIGHTS, 'USE_COLOR', ...Object.keys(m.defines ?? {})]); };
+  const all = (['wall', 'roof', 'floor'] as const).flatMap((l) => { const m = surface(l); return [m, mergedRealismMaterial(m)!]; });
+  assert.equal(new Set(all.map((m) => text(m, 'fragmentShader'))).size, 1);
+  for (const m of all) for (const [, name] of text(m, 'fragmentShader').matchAll(/varying \w+ (vEden\w+)/g)) assert.match(text(m, 'vertexShader'), new RegExp(`\\b${name}=`), `${name} is given`);
+});

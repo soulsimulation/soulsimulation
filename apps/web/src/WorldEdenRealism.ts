@@ -17,25 +17,22 @@ varying vec3 vEdenW;
 varying vec3 vEdenO;
 varying vec3 vEdenN;
 varying float vEdenH;
-#ifdef EDEN_MERGED
-uniform vec4 edenRealismU;
+uniform vec4 edenRealismU,edenStyleU;
 #define edenRealism edenRealismU
-#else
-uniform vec4 edenRealism;
-#endif
+flat varying vec2 vEdenClass; // class and seed
+flat varying vec3 vEdenStyle; // building role, wall pattern, roof pattern
 #ifdef EDEN_GOD_SURFACE
 attribute vec4 edenSurf;
 varying vec3 vEdenL;
 varying vec2 vEdenKS;
 #endif
+varying float vEdenFace;
 #ifdef EDEN_FACADE
 attribute float edenFace;
-varying float vEdenFace;
 #endif
 #ifdef EDEN_MERGED
 attribute vec4 edenMerged;
 attribute vec3 edenMergedS;
-flat varying vec3 vEdenMS;
 #endif
 `;
 const VERTEX_BODY=/* glsl */`
@@ -49,7 +46,9 @@ const VERTEX_BODY=/* glsl */`
  #endif
  #ifdef EDEN_MERGED
   // PERF-BATCH: a merged static batch carries each source object's origin and local height per vertex (mergedRealismAttributes)
-  edenOrigin=vec4(edenMerged.xyz,1.);vEdenMS=edenMergedS;
+  edenOrigin=vec4(edenMerged.xyz,1.);vEdenClass=edenMergedS.xy;vEdenStyle=vec3(mod(edenMergedS.z,8.),mod(floor(edenMergedS.z/8.),8.),floor(edenMergedS.z/64.));
+ #else
+  vEdenClass=edenRealism.xz;vEdenStyle=edenStyleU.xyz;
  #endif
  vEdenW=(modelMatrix*edenP).xyz;vEdenO=(modelMatrix*edenOrigin).xyz;vEdenN=normalize(mat3(modelMatrix)*edenNrm);
  #ifdef EDEN_MERGED
@@ -59,6 +58,8 @@ const VERTEX_BODY=/* glsl */`
  #endif
  #ifdef EDEN_FACADE
   vEdenFace=edenFace;
+ #else
+  vEdenFace=0.; // the surface's text is the same with and without: a driver that has one has the other
  #endif
  #ifdef EDEN_GOD_SURFACE
   // Kit geometry has no per-shape height here: foliage keeps its full tone instead of a base fade.
@@ -71,15 +72,13 @@ varying vec3 vEdenW;
 varying vec3 vEdenO;
 varying vec3 vEdenN;
 varying float vEdenH;
-#ifdef EDEN_MERGED
 // PERF-BATCH round 2: a merged batch shares one program per building layer; each source's class, seed and style ride per
 // vertex (mergedRealismAttributes: flat, so exactly the source's uniforms), strength, height and base y are the batch's.
+// One that is not merged hands its uniforms over in the same way: the text below is the same, and a driver that has one has both (#10877).
 uniform vec4 edenRealismU;
-flat varying vec3 vEdenMS;
-#define edenRealism vec4(vEdenMS.x,edenRealismU.y,vEdenMS.y,edenRealismU.w)
-#else
-uniform vec4 edenRealism;
-#endif
+flat varying vec2 vEdenClass;
+flat varying vec3 vEdenStyle;
+#define edenRealism vec4(vEdenClass.x,edenRealismU.y,vEdenClass.y,edenRealismU.w)
 float edenHash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 // Value noise that fades to its mean once a cell shrinks below ~a pixel: no sparkle/shimmer at distance.
 float edenNoise(vec2 p){vec2 i=floor(p),f=fract(p),d=fwidth(p);f=f*f*(3.-2.*f);
@@ -90,12 +89,8 @@ uniform sampler2D edenPatB;
 uniform sampler2D edenMuralMap;
 uniform sampler2D edenPatC;
 uniform float edenTime;
-#ifdef EDEN_MERGED
 uniform vec4 edenStyleU;
-#define edenStyle vec4(mod(vEdenMS.z,8.),mod(floor(vEdenMS.z/8.),8.),floor(vEdenMS.z/64.),edenStyleU.w)
-#else
-uniform vec4 edenStyle; // building role, wall pattern, roof pattern, building base y
-#endif
+#define edenStyle vec4(vEdenStyle,edenStyleU.w) // building role, wall pattern, roof pattern, building base y
 uniform vec3 edenPaint;
 uniform vec3 edenTrim;
 uniform vec4 edenMuralA; // mural centre xyz, width
@@ -107,9 +102,7 @@ varying vec3 vEdenL;
 varying vec2 vEdenKS;
 uniform float edenPattern;
 #endif
-#ifdef EDEN_FACADE
 varying float vEdenFace;
-#endif
 `;
 /** Y1 / XP7: explicit god kit patterns in shape-local metres (1 marble, 2 ashlar, 3 planks, 4 shingles, 5 stripes).
  * They replace the material class's tint; fine lines fade with pixel size, so distance never shimmers. */
@@ -309,10 +302,7 @@ ${GOD_PATTERNS}
      if(detail){vec2 sd=normalize(n.xz+vec2(1e-5));vec2 r=vec2(dot(w.xz,vec2(-sd.y,sd.x)),w.y*1.6);vec4 B=texture2D(edenPatB,r/(pat<.5?2.:pat<1.5?1.6:2.4));v=mix(pat<.5?B.r:B.g,.6,far);edenBump=v*.03;edenBumpAmt=near;}
      diffuseColor.rgb=paint*(.5+.7*v);edenRough=mix(1.,.82,v);}
    }else{
-    float face=0.;
-    #ifdef EDEN_FACADE
-     face=vEdenFace;
-    #endif
+    float face=vEdenFace;
     if(face>.5&&up<.45){
      float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;
      vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y);
