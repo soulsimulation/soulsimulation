@@ -207,6 +207,14 @@ impl StationOff {
         matches!(self.kept.until, Until::Low(..))
     }
 
+    /// Whether it is the place at `at` on `node` that `who` was kept off, though the ground leads there and nobody but its
+    /// build's own members is in the way (#9142): another of them may go there in its stead.
+    fn lets_another(&self, who: Id, node: Id, at: Vec3) -> bool {
+        (self.body, self.node, self.at) == (who, node, at)
+            && self.kept.by.is_none_or(|w| w.member)
+            && matches!(self.kept.until, Until::At(_) | Until::Low(..))
+    }
+
     /// Whether it is off for `who`: what is too low for one's head is no reason for another.
     fn shuts(&self, who: Option<Id>) -> bool {
         !self.low() || who.is_none_or(|w| w == self.body)
@@ -3160,6 +3168,50 @@ impl Engine {
                     if near != 0 {
                         free.swap(0, near);
                         work = self.take_stations(&tree, b, site, &kind, (&members, &free), now);
+                    }
+                    // #9142: one who found no room past the others to its place finds none while they stand where they
+                    // do. Another goes there in its stead, the one in its way or one at the same part first, and it to
+                    // that one's place.
+                    let off = |e: &Self, m: &Member, (node, at, _): &Spot| {
+                        let off = e.stations_off.get(&activity)?;
+                        off.iter().position(|s| s.lets_another(m.body, *node, *at))
+                    };
+                    let kept = match &work {
+                        Ok(found @ (Some(_), places)) if below(found).is_none() => (free.iter())
+                            .zip(places)
+                            .enumerate()
+                            .find_map(|(k, (m, place))| Some((k, off(self, m, place)?))),
+                        _ => None,
+                    };
+                    if let Some((k, n)) = kept {
+                        let by = (self.stations_off.get(&activity))
+                            .and_then(|off| off.get(n)?.kept.by)
+                            .map(|w| w.body);
+                        let mut others: Vec<usize> = (0..free.len()).filter(|j| *j != k).collect();
+                        others.sort_by_key(|j| Some(free[*j].body) != by);
+                        for j in others {
+                            let mut order = free.clone();
+                            order.swap(k, j);
+                            let other =
+                                self.take_stations(&tree, b, site, &kind, (&members, &order), now);
+                            let Ok(other) = other else {
+                                continue;
+                            };
+                            let same = (work.as_ref())
+                                .is_ok_and(|w| w.0 == other.0 && w.1.len() == other.1.len());
+                            let go = order.iter().zip(&other.1).all(|(m, place)| {
+                                off(self, m, place).is_none()
+                                    && comes_to(b, m.body, place.0, place.1)
+                            });
+                            if same && go {
+                                // Whoever stood in its way goes now: that does not send them back.
+                                if let Some(off) = self.stations_off.get_mut(&activity) {
+                                    off[n].kept.by = None;
+                                }
+                                (work, free) = (Ok(other), order);
+                                break;
+                            }
+                        }
                     }
                     // #9142: a floor, or the way up to one, is taken once nobody is up there. Members with nothing to do
                     // come down for it by themselves; the build waits for anybody else, and says so.
@@ -8190,6 +8242,31 @@ mod station_tests {
             let work = around_stations(low, &[id(who)], 0, choose, |_| None, count);
             assert_eq!(work.unwrap().0, Some((id(part), 1)), "{who}");
             assert_eq!(passed.get(), usize::from(who == 3), "{who}");
+        }
+        // #9142: in a take-apart another goes in its stead where its head or others of its build kept it off, and nobody
+        // where the ground or a stranger does.
+        let by = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood: v(0),
+                member,
+            })
+        };
+        for (by, until, goes) in [
+            (None, Until::At(60), true),
+            (by(true), Until::At(60), true),
+            (None, Until::Low(60, false), true),
+            (by(false), Until::At(60), false),
+            (None, Until::Ground, false),
+            (None, Until::Near(60, None), false),
+        ] {
+            let kept = StationOff {
+                kept: KeptOff { by, until },
+                ..off(11, 0)
+            };
+            assert_eq!(kept.lets_another(id(3), ground, v(11)), goes);
+            assert!(!kept.lets_another(id(4), ground, v(11)));
+            assert!(!kept.lets_another(id(3), ground, v(12)));
         }
         // #9363: do not reclaim a crossing station even when its ordinary
         // timer has expired. Another piece or another place can be used now.
