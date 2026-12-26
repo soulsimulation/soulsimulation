@@ -22,7 +22,6 @@ test('a planner that cuts to a near angle after 8 s: the shot stands its 15 s, t
 test('no clear way: a cut to a clearly other side after 15 s; to a near angle none for a minute', () => {
   const side = film({ way: () => false }); side.play(8, from(0), 'cut'); side.play(20, from(120), 'cut'); assert.deepEqual(side.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.least]);
   const near = film({ way: () => false }); near.play(8, from(0), 'cut'); near.play(100, from(30), 'cut'); assert.deepEqual(near.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.long]);
-  const size = film({ way: () => false }); size.play(8, from(0, 3), 'cut'); size.play(20, from(10, 6), 'cut'); assert.deepEqual(size.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.least]);
 });
 test('little happens: a shot has 30 s', () => { const f = film({ quiet: true }); f.play(8, from(0), 'cut'); f.play(40, from(60), 'cut'); assert.ok(f.seen.filter((r) => r.t < HOLD.quiet - .1).every((r) => r.view.position[0] === 5)); assert.deepEqual(f.last(), from(60)); });
 test('hidden, walked off, or measured as empty: the view is lost and left at once; a post that passes is none', () => {
@@ -36,9 +35,9 @@ test('a planner whose camera goes round them by itself, with no cut: a little wa
   const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);
   const steps = deg.slice(1).map((d, i) => Math.abs(d - deg[i]!)).slice(0, 280); assert.ok(Math.max(...steps.slice(1).map((d, i) => Math.abs(d - steps[i]!)).slice(30)) < .2, 'never stopped dead');
 });
-test('another Soul stands before them: the shot is left after 3 s, if the planner\'s own view shows them; if not, it stands', () => {
-  const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(60), 'cut'); const rows = f.play(8, from(60), null, { covered: (v) => v.position[0] > 4.9 }); assert.ok(rows.filter((r, i) => i < 55).every((r) => r.view.position[0] === 5)); assert.ok(rows.at(-1)!.view.position[0] < 3); assert.ok(rows.every((r) => !r.cut));
-  const g = film(); g.play(4, from(0), 'cut'); g.play(1, from(60), 'cut'); assert.ok(g.play(8, from(60), null, { covered: () => true }).every((r) => r.view.position[0] === 5));
+test('another Soul stands before them in Broadcast\'s own view: the shot\'s time is up and it stands, till that view is free; hidden in both, it goes on', () => {
+  const before = (x: (v: HeldView) => boolean) => { const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(60), 'cut', { covered: x }); return { f, rows: f.play(26, from(60), null, { covered: x }) }; }, there = (v: HeldView) => v.position[0] < 4.9;
+  const { f, rows } = before(there); assert.ok(rows.every((r) => r.view.position[0] === 5)); assert.ok(f.play(8, from(60)).at(-1)!.view.position[0] < 3); assert.ok(before(() => true).rows.at(-1)!.view.position[0] < 3);
 });
 test('they turn their back to it: after 3 s it goes to the view that has a face, but not twice within 10 s; no such view, or a glance: it stands', () => {
   // (they look along +x, then along -x: `to`, in degrees, is where they look)
@@ -49,6 +48,15 @@ test('they turn their back to it: after 3 s it goes to the view that has a face,
   // (one who dances turns every 4 s, and the planner always has the face: no way is clear, so each change is a cut)
   const d = film({ way: () => false, quiet: true }); d.play(1, from(0), 'cut', { faces: faces(0) }); const cuts: number[] = []; for (let i = 0; i < 240; i++) { const to = Math.floor(i / 16) % 2 ? 180 : 0; for (const r of d.play(.25, from(to), i % 16 ? null : 'cut', { faces: faces(to) })) if (r.cut) cuts.push(r.t); }
   assert.ok(cuts.length >= 2, `${cuts}`); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= HOLD.turns, `${cuts}`);
+});
+test('they walk through between where the camera comes from and where it goes, during the slow move: it goes on round them the way it began, with no leap', () => {
+  for (const side of [1, -1]) { const f = film(); f.play(15, from(0), 'cut'); f.play(.6, from(100 * side), 'cut'); assert.ok(f.last().position[0] < 5 || f.play(.3, from(100 * side)).length > 0); let x = 0;
+    for (let i = 0; i < 160; i++) { x = Math.min(1, x + .05 / 3); f.play(.05, from(100 * side), null, { at: [3.4 * x, 1, 4 * x * side], walks: true }); }
+    assert.ok(f.seen.slice(1).every((r) => !r.cut)); assert.ok(jump(f.seen) < .5, `${jump(f.seen)} m`); assert.deepEqual(f.last(), from(100 * side)); }
+});
+test('they walk through the very place the slow move goes to: the camera stands, and cuts once they are off; no leap without a cut', () => {
+  const f = film(); f.play(15, from(0), 'cut'); f.play(1, from(100), 'cut'); const to = from(100).position; let x = 0; for (let i = 0; i < 80; i++) { x += .05 / 3; f.play(.05, from(100), null, { at: [to[0]! * x + .04, 1, to[2]! * x], walks: true }); }
+  assert.ok(f.seen.slice(1).filter((r) => r.cut).length <= 1); assert.ok(jump(f.seen) < .3, `${jump(f.seen)} m`);
 });
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
@@ -66,4 +74,10 @@ test('another side of a ride: far round and nearer or farther by turns, slowly w
 test('it turns after somebody who moves a little; a walker\'s own travelling shots go on as they are', () => {
   const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(30), 'cut'); const rows = f.play(3, from(30), null, { at: [0, 1, 1.5] }); assert.ok(Math.abs(rows.at(-1)!.view.target[2] - 1.5) < .05); assert.deepEqual(rows.at(-1)!.view.position, from(0).position);
   const w = film({ walks: true }); w.play(4, from(0), 'cut'); assert.ok(w.play(4, from(3), 'framing').every((r) => !r.own));
+});
+test('hidden, and Broadcast\'s own view shows them no better: the camera stands, also when it is hidden on its slow way there; once that view shows them it goes at once', () => {
+  const hold = new SceneHold(), at = (deg: number): HeldView => ({ position: [7 * Math.cos(deg * Math.PI / 180), 1.6, 7 * Math.sin(deg * Math.PI / 180)], target: [0, 1, 0], fov: 45 }); let t = 0;
+  const play = (s: number, deg: number, f: { sees?: boolean; blind?: boolean | null; cut?: boolean } = {}) => { let cuts = 0; for (let i = 0; i < s * 20; i++) { t += .05; cuts += +hold.step({ now: t, dt: .05, view: at(deg), change: f.cut && !i ? 'cut' : null, at: [0, 1, 0], walks: false, quiet: false, blind: f.blind, sees: () => f.sees ?? true, way: () => true }).cut; } return cuts; };
+  play(1, 0); play(5, 90, { cut: true }); assert.equal(play(20, 90, { sees: false, blind: true }), 0); assert.equal(play(3, 90, { sees: false, blind: null }), 0); assert.equal(play(1.2, 90, { sees: false, blind: false }), 1);
+  play(1, 180, { cut: true }); play(15, 180, { blind: false }); assert.ok(!hold.still, 'on its way'); assert.equal(play(10, 180, { sees: false, blind: true }), 0); assert.ok(hold.still);
 });

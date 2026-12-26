@@ -31,6 +31,8 @@ type Hints = NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>;
 /** #10945: the camera has so long to arrive at a director's choice before its picture is held (s); a Soul counts as going fast
  *  from the first of these, until it is under the second (m/s). */
 const ARRIVES = 5, FAST = 3.5, SLOWER = 2.5;
+/** What hides a head from a place is looked up again after this long (s), or once the place is so far from the last (m). */
+const LOOKS = .25, MOVED = .7;
 /** What the calm hold keeps of the choice of a director that stays. */
 type Steady = { id: string; choice: SubjectChoice; begun?: number; eye?: [number, number, number]; went?: { id: string; p: number[]; v: number; fast: boolean } };
 /** #10665: how long a frame may look for places worth showing. */
@@ -65,13 +67,16 @@ export function inDeepWater(p: readonly number[], activity: string | undefined, 
   const w = water(p[0], p[2]);
   return !!w && w.level - w.ground > WADES && p[1] <= w.level + AFLOAT;
 }
-/** Whom Broadcast films: a Soul's body. One that is nobody's (takes.ts `empty`) is part of the scene. */
-const isSoul = (e: Entity | undefined): boolean => e?.kind === 'human' && !e.human?.empty;
+/** Whom Broadcast films: a Soul's body. One that is nobody's is part of the scene: takes.ts calls it `empty`, or (#11099: a
+ *  Soul's kind of body with no Soul) it is not on the page's list of Souls, once there is one. */
+type Souls = ReadonlyMap<string, boolean> | null;
+const LISTED = 3;
+const isSoul = (e: Entity | undefined, id: string, souls: Souls): boolean => e?.kind === 'human' && !e.human?.empty && (!souls?.size || souls.has(id));
 /** The frame without the bodies that are nobody's: one that stands beside a Soul is no company of it, so the planner and
  *  the director's stories never count, group or film it. (The planner is told where it stands: `PlanFrame.nearby`.) */
-function withSouls(frame: Record<string, SampledEntity>, records: Record<string, Entity>): Record<string, SampledEntity> {
+function withSouls(frame: Record<string, SampledEntity>, records: Record<string, Entity>, souls: Souls): Record<string, SampledEntity> {
   let out = frame;
-  for (const id in frame) if (records[id]?.human?.empty) { if (out === frame) out = { ...frame }; delete out[id]; }
+  for (const id in frame) if (records[id]?.human?.empty || records[id]?.kind === 'human' && !isSoul(records[id], id, souls)) { if (out === frame) out = { ...frame }; delete out[id]; }
   return out;
 }
 /** A drawn body as the director judges it: what it is doing, whether it rides, whether it is in deep water. */
@@ -301,9 +306,14 @@ export class WorldBroadcast {
   /** #10945: the calm hold of a staying director's picture (scene-hold.ts): the choice held; whose framing it last saw, and
    *  whether the picture was its own. */
   private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false; private steady: Steady | null = null;
+  /** Whether one head was seen from the place held, and from the planner's, when last looked. */
+  private looks: { of: string; at: number; from: readonly number[]; seen: boolean }[] = [];
   private tour: WorldTour;
   private choice: DirectorChoice | null = null;
   private lastPick = -Infinity;
+  /** #11099: the page's list of Souls by their bodies and whether each sleeps (`sleep`), read four times a second. One stays on it
+   *  LISTED s longer: the picture runs behind the list when a Soul leaves, or puts on another body. */
+  private souls: Souls = null; private soulsAt = -Infinity; private listed = new Map<string, number>();
   private ride: { azimuth: number; checked: number } | null = null;
   /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
   private rideSide = 0;
@@ -357,7 +367,10 @@ export class WorldBroadcast {
     /** #6508: the bodies of the viewer's own Souls in this world (none: the plain programme). */
     mine?: () => readonly string[];
     /** #10979: the Souls marked by a stand-in, their figures not drawn yet; and the page's first picture, while only the ground round it is built. */
-    undrawn?: () => ReadonlySet<string>; first?: FirstPicture | null };
+    undrawn?: () => ReadonlySet<string>; first?: FirstPicture | null;
+    /** #11099: every body a Soul plays, by entity, and whether the world itself calls that Soul asleep; null: not known (a
+     *  past moment), and everybody counts as awake. */
+    sleep?: () => ReadonlyMap<string, boolean> | null };
   /** #10979 (camera/broadcast-opening.ts): who waits for a figure; the first picture, since when it is on screen and since when the rest is built; whether its viewer still waits for a Soul. */
   private readonly waiting = new Waiting(); private wait: ReadonlySet<string> = new Set(); private first: { view: FirstPicture; since: number; built: number | null } | null = null; private owed = false; private want: readonly string[] = [];
   /** Whom Broadcast would show if their figures were there, best first, as of its last choice (4 a second): whose figure to fetch first. Empty when every figure is drawn. */
@@ -453,8 +466,8 @@ export class WorldBroadcast {
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
     this.rendered.reset();
-    this.lastTick = -Infinity;
-    this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.steady = null;
+    this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
+    this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.steady = null; this.looks = [];
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
@@ -571,7 +584,11 @@ export class WorldBroadcast {
     // (nothing found yet, or a seek that drops it: there is nothing old to offer, and the search goes on in pieces)
     if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
-    const people = Object.keys(frame).filter(id => isSoul(records[id])).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
+    if (!(wallSeconds - this.soulsAt < .25)) {
+      const told = this.hints?.()?.sleep?.() ?? null; this.soulsAt = wallSeconds; told?.forEach((_, id) => this.listed.set(id, wallSeconds));
+      this.souls = told && new Map([...[...this.souls ?? []].filter(([id]) => wallSeconds - this.listed.get(id)! < LISTED), ...told]);
+    }
+    const people = Object.keys(frame).filter(id => isSoul(records[id], id, this.souls)).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
     const first = this.firstShot(wallSeconds, people, frame, records); if (first) return first;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
@@ -598,11 +615,12 @@ export class WorldBroadcast {
       this.want = late?.size ? wantedOf({ bodies, speaking, now: wallSeconds, landmarks }, late) : [];
       this.wait = wait; this.people = here; for (const id of wait) speaking.delete(id);
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
-      const stories = this.storiesFirst ? this.stage?.stories(withSouls(frame, records), tick, dt, speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id))) ?? [] : [];
-      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id]) && !wait.has(id)));
+      const stories = this.storiesFirst ? this.stage?.stories(withSouls(frame, records, this.souls), tick, dt, speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id))) ?? [] : [];
+      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id], id, this.souls) && !wait.has(id)));
       // #10979: whoever waited through the page's first picture waits for its Souls: the first of them who is awake and drawn is filmed at once, not after the view's hold
+      const asleep = this.souls ? new Set(people.filter(id => this.souls!.get(id))) : undefined; // (#11099)
       const go = this.owed && here.some(id => awake(frame[id]));
-      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, bodies: wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories, us: tick * dt * 1e6, past: !!hints?.past,
+      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories, us: tick * dt * 1e6, past: !!hints?.past,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       this.choice = pick(landmarks);
       if (go) { this.owed = false; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
@@ -652,7 +670,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       const anew = !!this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice.stays ? { ...choice, held: this.steady?.id === choice.key ? this.hold.age(wallSeconds) : 0 } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
-      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (out && out !== 'reject' && 'round' in out) {
         // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
@@ -751,10 +769,14 @@ export class WorldBroadcast {
     const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
     const ready = () => { if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; } };
     const open = (p: readonly [number, number, number]) => this.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
+    const sees = (v: HeldView, n: 0 | 1) => {
+      if (!inFrame(v as unknown as CameraPose, aspect, head)) return false;
+      const l = this.looks[n], p = v.position; if (l && l.of === first && now >= l.at && now - l.at < LOOKS && Math.hypot(p[0] - l.from[0], p[1] - l.from[1], p[2] - l.from[2]) < MOVED) return l.seen;
+      ready(); return (this.looks[n] = { of: first, at: now, from: [...p], seen: this.rendered.evaluate(() => open(p)) }).seen; };
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
-      sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false; ready(); return this.rendered.evaluate(() => open(v.position)); },
+      sees: v => sees(v, 0), blind: !sees(view as unknown as HeldView, 1),
       covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
       faces: v => Math.max(...(there.length ? there : [first]).map(x => { const s = frame[x], dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); })),
       // (and nothing between one place and the next, a thin wall say, and nobody's head)

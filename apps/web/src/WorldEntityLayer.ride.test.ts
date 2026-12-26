@@ -76,6 +76,13 @@ test('#4932: a thing driven over the ground, whatever its kind and its name, is 
   }
 });
 
+test('#11015: what stands high up in a driven thing is drawn at the height the take has it, not raised by it again', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('loaf'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { to: { p: THREE.Vector3 } }> };
+  inner.model.resolvedDef = () => ({ tags: [], components: {}, make: { kind: 'kit' } }); inner.drawn.get('e1')!.to.p.y = 0.96; isDriven('e1');
+  for (let f = 0; f < 3; f++) { layer.poseOverride('e1', [-10, 0.96, -9], 0); frame(); }
+  assert.deepEqual([obj.position.x, +obj.position.y.toFixed(3)], [-10, 0.96]);
+});
+
 test('#4932: the wheels of a thing the take drives turn by the way it goes, and stand still with it', async () => {
   const { layer, obj, frame } = await layerWithBalloon('bicycle');
   (layer as unknown as { model: { resolvedDef: () => unknown } }).model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });

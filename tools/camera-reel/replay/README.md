@@ -63,10 +63,13 @@ Beside every result stand each director's commit, query and code: the sum of the
   Souls included: a misspelt query runs today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
 - Not found out: a second switch that is misspelt beside a right one. `director=stories&empty=of` runs plain stories.
 - `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
+  Where a director's code, query or recording is another one now, it says so before it begins to hold them.
   The code is summed again when the last viewing is over: if a file was changed meanwhile, that is an error and no list is kept.
 - `--verdict` says so if a director's code or query is not the same in all its contests. It refuses contests that were not all counted by this checkout's rules
   (`score.mjs`, `truth.mjs`, `contest.mjs` and what they load): count their lists anew with `--again` first.
 - Run a contest from an unpacked copy (`git archive`), not from a checkout somebody works in: a file changed and changed back while it runs is not seen.
+- On 26 December the code sum was mended (one commit had several sums, by folder), and the stored lists of three contests got the new sum in a copy of their files. That is sound because
+  each old sum was first made again from the very folder its lists were held in, and matched. No viewing was held anew, and the original files are kept.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, doorways, stairs, floors and ground, as the live page has them. (Of other things the live page knows, a recording has
@@ -203,6 +206,9 @@ One director is better than another only if:
    of the rule has been judged and the camera measured. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
 
 Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
+Openings (`mineTie`, `mineWorse`) are weighed otherwise: moment by moment, both directors at the same moments with the same Soul. Each moment counts once, however
+many different lists it gave; the noise is how the difference changes from moment to moment. Fewer than six common moments judge nothing.
+This was mended on 26 December, after the results of three recordings were known; it changes no winner.
 
 `contest.mjs --verdict` reads several contests and says which of these hold, and in words which of them bar a director. "Not better" is not "worse".
 
