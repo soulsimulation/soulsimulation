@@ -138,6 +138,13 @@ test('somebody steps before one of them, soon after the last cut too: after 3 to
     if (goes) { w.play(1.8); w.put('zed', [40, 40], [41, 40]); } const at = cuts(w.play(15));
     if (goes) assert.deepEqual(at, []); else { assert.equal(at.length, 1); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.2, `${at[0]! - t}`); assert.ok(whole(w, 'ada') && whole(w, 'bo')); } w.close(); }
 });
+test('a desk before the nearer place covers them up to the chest: the farther one, which shows more of them', async () => {
+  const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.3, 4.7], b: V = [4.1, 1.3, .1]; places(w, [a, b]); w.again(); assert.deepEqual(w.at(), a);
+  w.boxes.push([2.8, 0, 3.0, 5.4, 1.35, 3.1]); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.again(); assert.deepEqual(w.at(), b); w.close();
+});
+test('they go apart till their heads leave the picture: one cut to a place that has both whole', async () => {
+  const w = await stay(TWO, OUTSIDE); w.play(12); w.put('ada', [.7, 2.4], [3, 2.4]); w.put('bo', [5.4, 2.4], [3, 2.4]); assert.equal(cuts(w.play(14)).length, 1); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.close();
+});
 test('nobody can be seen from anywhere, or one of them never: a place in the room stands, and the picture does not cut on and on', async () => {
   for (const all of [true, false]) { const w = await stay(TWO, OUTSIDE), hidden = (all ? ['ada', 'bo'] : ['bo']).map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (hidden.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .4) ? 0 : reach(w.boxes, a, c)); w.again();
     assert.ok(w.inside(w.at())); assert.deepEqual(cuts(w.play(90)), [], `all ${all}`); assert.ok(all || whole(w, 'ada')); w.close(); }
@@ -190,6 +197,10 @@ test('no map, the one who speaks has their back to the camera, and to the planne
 test('no map, somebody steps before the plain view and stays there: within 15 s another side, and the face is seen', async () => {
   const w = await stay({ ada: TWO.ada! }, OUTSIDE, false); w.play(3); w.boxes.push(DOOR); const p = w.play(20).at(-1)!, h = w.frame.ada!.p; assert.ok(p.plain && w.sees(p.pose.position, 'ada')); const q = p.pose.position;
   w.put('zed', [h[0]! + (q[0]! - h[0]!) * .4, h[2]! + (q[2]! - h[2]!) * .4], [60, 60]); assert.ok(!w.sees(q, 'ada')); const rows = w.play(15); assert.ok(w.sees(rows.at(-1)!.pose.position, 'ada')); assert.ok(cuts(rows).length <= 1, `${cuts(rows)}`); w.close();
+});
+test('no map, somebody comes before the camera wherever it goes: the picture changes at most once in 10 s', async () => {
+  for (const slow of [false, true]) { const w = await stay({ ada: TWO.ada! }, OUTSIDE, false); w.play(12); w.pace.on = !slow; const on = w.inner as unknown as { onScreen: { position: V } };
+  const at = cuts(w.play(60, () => { const h = w.frame.ada!.p, q = on.onScreen.position; w.put('zed', [h[0]! + (q[0]! - h[0]!) * .4, h[2]! + (q[2]! - h[2]!) * .4], [60, 60]); })); assert.ok(at.length > 1 && apart(at), `slow ${slow}: ${at}`); w.close(); }
 });
 test('no map, nobody can be seen from anywhere: the planner\'s view, then the plain one, 10 s apart, and that stands', async () => {
   const w = await stay(TWO, OUTSIDE, false); w.play(5); const heads = ['ada', 'bo'].map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (heads.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .5 || Math.hypot(a[0]! - h[0]!, a[2]! - h[2]!) < .5) ? 0 : reach(w.boxes, a, c));

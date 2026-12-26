@@ -30,7 +30,7 @@ const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 const TURNS = .4, SPRING = 3, LEAD = 1 / 3, ROOM = .7;
 /** A search for a place takes so long of one picture at most (ms, and the step it is at): the picture on screen stands meanwhile. */
 const PER_PICTURE = 6;
-/** Who stands takes less of the picture's height than this: small, only where no other place is as good. */
+/** Who stands takes less of the picture's height than this: small. */
 const SMALL = .5;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
@@ -80,7 +80,7 @@ export class SceneStay {
   scenesAt = -Infinity;
   staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
-    plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; when a bad picture last changed the view; since when it is bad. */ sought: number; again: boolean; mended: number; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
+    plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
   /** The page shows the line; and another scene is asked for than the one that is on. */
   get wanted(): boolean { return channels.wanted; }
@@ -124,11 +124,11 @@ export class SceneStay {
     this.slowAt = now; this.b.rendered.drawn(() => this.look(9));
   }
   /** The picture shows nobody, or the one it is about is hidden: first the planner's own view, then the plain one, then a plain
-   *  one from another side. One change in `HOLD.turns` s at most: a scene nobody can see into is no reason to cut on and on. */
+   *  one from another side. */
   unseen(now: number): void {
-    const on = this.staying; if (!on || on.room || on.search || now - on.mended < HOLD.turns) return;
+    const on = this.staying; if (!on || on.room || on.search) return;
     const s = this.sight, plain = now < on.plain;
-    on.mended = now; on.badAt = null;
+    on.badAt = null;
     if (plain) { on.plain = now + PLAIN_HOLD; on.again = true; return; }
     this.hold.lose(); this.b.blank = null;
     // (the camera stands on a view of its own, and the planner's is another that shows them)
@@ -171,7 +171,7 @@ export class SceneStay {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
-      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, mended: -Infinity, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity };
+      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity };
     }
     // (nobody of it is here any more: the last picture stays while the line counts down)
     if (!here.length) return this.b.choice?.kind === 'subjects' && this.b.choice.key === on.id ? this.b.choice : null;
@@ -249,7 +249,8 @@ export class SceneStay {
   }
   /** The rooms and the indoor camera's places in them, once the page has them. */
   private get rooms(): Rooms | null { return (this.b.stage as unknown as { follow?: { interior?: { plans?: Rooms } } } | null)?.follow?.interior?.plans ?? null; }
-  /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs;
+  /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs, and a
+   *  little more where their middle shows too (a desk may cover it);
    *  `rays`: false: as good as it can be, asked of nothing. */
   private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true): Judged {
     const p = v.position as V3, f = this.frame, to = v.target as V3, flat = Math.max(.01, Math.hypot(to[0] - p[0], to[2] - p[2])), side: V3 = [-(to[2] - p[2]) / flat, 0, (to[0] - p[0]) / flat];
@@ -259,6 +260,7 @@ export class SceneStay {
       if (d < 1.3 || ![by(0, .25), by(0, -.2), by(.25, 0), by(-.25, 0)].every(q => this.of.inFrame(v, aspect, q))) continue;
       if (this.coveredFrom(p, id) || rays && ![-.1, .1].every(x => this.b.rendered.reach(p, by(x, 0)) >= off(p, by(x, 0)) - .3)) continue;
       const t = turned(f[id], p); seen++; worth += t > .2 ? 2 : t > -.35 ? 1.3 : 1;
+      if (!rays || this.b.rendered.reach(p, by(0, -.6)) >= off(p, by(0, -.6)) - .3) worth += .2;
     }
     return { seen, worth };
   }
@@ -273,15 +275,15 @@ export class SceneStay {
     const y = Math.min(plan.y0 + 1.6, plan.y1 - .25), round = [3.4, 2.4, 1.7].flatMap(r => Array.from({ length: 12 }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * Math.PI / 6) * r, y, aim[2] + Math.sin(me.yaw + i * Math.PI / 6) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === room);
     return [...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...round].map(q => ({ position: [...q], target: aim, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, aim, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, aim) / aspect))) }) as unknown as CameraPose);
   }
-  /** The best place for these people: the likeliest first, of equal ones those from which a body takes a good part of the picture's height (`SMALL`); once none can be better than the best, nothing more is asked. */
+  /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; once none can be better than the best, nothing more is asked. */
   private *find(room: number, of: string[], aspect: number): Generator<undefined, Found> {
-    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? 1 : 0;
-    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth })).sort((a, b) => b.most - a.most || small(a.pose) - small(b.pose));
-    let top: Found = null;
+    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 : 0;
+    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth - small(pose) })).sort((a, b) => b.most - a.most);
+    let top: Found = null, rank = 0;
     for (const { pose, most } of all) {
-      if (top && most <= top.worth) break;
+      if (top && most <= rank) break;
       yield; if (!this.b.rendered.clear(pose.position, .25)) continue;
-      const j = this.judge(pose, of, aspect); if (!top || j.worth > top.worth) top = { pose, of, ...j };
+      const j = this.judge(pose, of, aspect), r = j.worth - small(pose); if (!top || r > rank) { top = { pose, of, ...j }; rank = r; }
     }
     return top;
   }
