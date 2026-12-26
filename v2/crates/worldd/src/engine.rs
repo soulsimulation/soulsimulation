@@ -73,6 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
+mod hand_on;
 mod hand_up;
 mod handed;
 mod holder_there;

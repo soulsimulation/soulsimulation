@@ -1030,6 +1030,10 @@ pub enum Effect {
     /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
     /// and releases no one: each member leaves by its own leave.
     End { why: Name, roles: Vec<Name> },
+    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` (its link type, #10932): the
+    /// world makes the actor's own give of it, as if it had asked itself. It changes nothing: each of them takes it by
+    /// its own yes, or leaves it.
+    Offer { kind: Name, to: Name },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1396,7 +1400,7 @@ pub fn bind_effects_in(
 /// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
 /// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
-/// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
+/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24) and an `offer` ([`Effect::Offer`], #10932). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
 /// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
@@ -1595,6 +1599,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
+            ("offer", _) => offer(entry, f, e)?,
             (other, _) => return refuse("effect-not-built", other),
         });
         // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
@@ -1617,6 +1622,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
         out.push(end);
     }
     Ok(out)
+}
+
+/// An `offer` of what the actor holds of a kind to a role of the node (#10932), bound as the entry says it
+/// ([`replica::kinds::handed::offered`]): `effect-malformed` where it does not, so a role that does not say it is handed
+/// that kind by the actor's role is never asked.
+fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
+    let (held, to) =
+        replica::kinds::handed::offered(entry, form, e).map_err(|(at, why)| Refusal {
+            name: "effect-malformed",
+            detail: format!("offer.{at}: {why}"),
+        })?;
+    let kind = text(entry.get("kind"), "kind")?;
+    Ok(Effect::Offer {
+        kind: a_name(held)?,
+        to: a_name(&replica::audience::link_type(kind, to))?,
+    })
 }
 
 /// A form's `ends` (#6929): the text key of why its activity is over once its effects are written, bound to

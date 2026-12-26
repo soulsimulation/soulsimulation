@@ -1169,6 +1169,16 @@ fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
 }
 
+/// A thing an act's step offered (#10932): what `giver` holds, to the bodies `asked`, by the act `intent` of `soul`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub intent: Id,
+    pub soul: Id,
+    pub giver: Id,
+    pub thing: Id,
+    pub asked: BTreeSet<Id>,
+}
+
 /// Every form's run in progress, with the walks they started.
 #[derive(Default)]
 pub struct Forms {
@@ -1247,6 +1257,8 @@ pub struct Forms {
     rested: Vec<RunId>,
     /// The bodies whose run ended refused in the tick its walk got there, since the caller last took them.
     walk_ended: Vec<Id>,
+    /// What the acts' steps offered since the caller last took them ([`Forms::take_offered`], #10932).
+    offered: Vec<Offered>,
     /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
     settling: BTreeSet<RunId>,
     /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
@@ -3794,6 +3806,7 @@ impl Forms {
         let Some(fr) = self.runs.get(&run) else {
             return Ok(());
         };
+        let mut offered: Vec<Offered> = Vec::new();
         for (n, e) in (0u64..).zip(&fr.effects) {
             // Each make here takes its own place, in the effects' order, whether or not it is written now.
             let place = match e {
@@ -3917,6 +3930,18 @@ impl Forms {
                     return Err(r);
                 }
             };
+            if let (form_runner::Effect::Offer { kind, to }, Actor::Soul(soul)) =
+                (e, fr.intent.actor)
+                && let Ok((thing, asked)) = cx.offered(kind, to)
+            {
+                offered.push(Offered {
+                    intent: id,
+                    soul,
+                    giver: fr.body,
+                    thing,
+                    asked,
+                });
+            }
             keys.push((id, n));
             if let Some(counted) = recount::Counted::of(e, &cx, &entries) {
                 self.counts.insert((id, n), counted);
@@ -3973,7 +3998,14 @@ impl Forms {
             }
         }
         self.pending.extend(keys);
+        self.offered.extend(offered);
         Ok(())
+    }
+
+    /// What the acts' steps offered since the last call, in order (#10932): the caller makes each the give of the Soul
+    /// whose act it was. Its accept asks again of everything a give asks, so nothing here moves the thing.
+    pub fn take_offered(&mut self) -> Vec<Offered> {
+        std::mem::take(&mut self.offered)
     }
 
     /// #9477: whether act `intent`'s run has put its body where it says, or is past stopping: a sit or a lie it began has

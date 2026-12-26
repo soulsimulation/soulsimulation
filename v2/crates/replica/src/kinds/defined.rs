@@ -332,10 +332,16 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                 o,
                 &[
                     "need", "least", "turns", "crew", "places", "move", "on_beat", "follows",
-                    "open", "part", "turn", "leads",
+                    "open", "part", "turn", "leads", "handed",
                 ],
                 &p,
             )?;
+            // #10932: what an act's step may offer whoever holds it, and whose.
+            if let Some(h) = v.get("handed")
+                && let Err((under, why)) = super::handed::role_checked(entry, h)
+            {
+                return at(format!("{p}.handed{under}"), &why);
+            }
             // #5434: a role whose members are apart from the activity's crew says `crew: false`.
             if v.get("crew").is_some_and(|c| *c != Json::Bool(false)) {
                 return at(format!("{p}.crew"), "false, or left out");
@@ -1542,7 +1548,7 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
 /// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
 /// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
-pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
+pub const EFFECT_WORDS: [(&str, &[&str]); 9] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
     ("link", &["link", "from", "from.next"]),
@@ -1560,6 +1566,7 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
     ),
     ("remove", &["what", "what.arg", "what.held"]),
     ("timer", &["form", "after_us", "keep_pending"]),
+    ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",
         &[
@@ -1695,9 +1702,24 @@ pub fn effects_checked(
     // The quick timers: form to the forms it starts sooner than the least, and how soon.
     // Parallel timers between two forms count once, at the soonest (a negative one, refused when it runs, as 0).
     let mut quick: BTreeMap<&str, BTreeMap<&str, i128>> = BTreeMap::new();
+    let offers = |e: &Json| e.get("change").and_then(Json::str) == Some("offer");
     for (form, f) in forms {
+        // #10932: a stage is a form without its kind's roles, so there is nobody it could offer to.
+        for stage in f.get("stages").and_then(Json::arr).unwrap_or(&[]) {
+            let effects = stage.get("effects").and_then(Json::arr).unwrap_or(&[]);
+            if effects.iter().any(offers) {
+                return no(format!(
+                    "{form}: offers in a stage; next: offer in a form of its own"
+                ));
+            }
+        }
         for e in f.get("effects").and_then(Json::arr).unwrap_or(&[]) {
             match e.get("change").and_then(Json::str) {
+                Some("offer") => {
+                    if let Err((under, why)) = super::handed::offered(entry, f, e) {
+                        return no(format!("{form}: offer.{under}: {why}"));
+                    }
+                }
                 Some("create") => {
                     let made = e.get("kind").and_then(Json::str).unwrap_or("");
                     let Some(k) = kinds.get(made) else {
