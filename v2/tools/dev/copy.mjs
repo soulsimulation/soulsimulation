@@ -8,6 +8,8 @@
 //                                                it (kill -9); returns at once, leaving a watcher in a session of its own
 //   node copy.mjs read <folder> <file>           reads an export file (`god export`) once into the folder, as what the
 //                                                copy is seeded with; refuses what is not one
+//   node copy.mjs models <folder> <program>      puts that file's models into the world's folder, each checked by the
+//                                                engine's `assets-check`
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder; in one
 //                                                that stays, starts the Soul it has
 //   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once
@@ -22,7 +24,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
-import { readExport } from './export-file.mjs';
+import { readExport, takeModels } from './export-file.mjs';
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -207,8 +209,9 @@ if (isMain(import.meta.url)) {
     else if (what === 'guard') spawn(process.execPath, [fileURLToPath(import.meta.url), 'watch', own(dir), rest[0]], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] }).unref();
     else if (what === 'watch') await watch(own(dir), rest[0]);
     else if (what === 'read') readExport(own(dir), rest[0]);
+    else if (what === 'models') takeModels(own(dir), rest[0]);
     else if (what === 'soul') await soul(dir, ...rest);
     else if (what === 'creator') await creator(dir, ...rest);
-    else throw new Error('usage: copy.mjs clean|end|guard|read|soul|creator <folder> ...');
+    else throw new Error('usage: copy.mjs clean|end|guard|read|models|soul|creator <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }
