@@ -120,8 +120,8 @@ const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.p
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
 /** Bare earth driven pale. */
 const DIRT = '#b8b0a6';
-/** Cars drive on it both ways: what is driven keeps to it and to its right side. Not on `camp-road`: it goes straight to the town, and
- *  whoever drives there would take it and never see the highway. */
+/** Cars drive on it both ways: what is driven keeps to it and to its right side. On the paved roads only: on dirt nobody has to keep to
+ *  a side, and Camp Road, the straight way to the town, would keep every car off the highway. */
 const DRIVEN = { drive: 'both' };
 /** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
 const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
@@ -139,7 +139,7 @@ const roads = [
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
   ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
-  ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false, ...DRIVEN },
+  ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'North Road', what: 'The dirt road from the camp, past the tyre ring, north to Highway 111.', aliases: ['road to the highway', 'way to the highway'], kind: 'road', role: 'landmark', salience: 2 }),
   // the bus's one closed way; it lies on the camp road and the streets, whose surface shows, and has one of its own only where it turns
   ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, surface: false, shoulder: 0, maxGrade: 0 },
@@ -148,7 +148,7 @@ const roads = [
   ...street('town-entry', L.ENTRY, 'Avenue A North', ['town entry']),
   ...L.AVENUES.flatMap(([id]) => street(`avenue-${id}`, [[L.avenueX(id), north], [L.avenueX(id), south]], id === 'palms' ? 'Aisle of Palms' : `Avenue ${id.toUpperCase()}`, [id === 'palms' ? 'palms' : `${id} avenue`])),
   ...L.STREETS.flatMap(([id]) => street(`street-${id}`, [[west, L.streetZ(id)], [east, L.streetZ(id)]], `${id} Street`, [`${id} st`])),
-  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false, ...DRIVEN },
+  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'Beach Road', what: 'The dirt road from the end of Avenue D down to the beach.', aliases: ['road to the beach'], kind: 'road', role: 'minor', salience: 1 }),
   ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'gravel', color: DIRT, shoulder: 0 },
     { title: 'Beach Path', what: 'The dirt track from the end of Avenue E down to the beach and the pier.', aliases: ['way to the beach'], kind: 'path', role: 'minor', salience: 1 }),
