@@ -6453,12 +6453,12 @@ fn serve(args: &[String]) -> R<()> {
         None
     });
     // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
-    // that does not read leaves the rule the root names.
+    // that does not read asks for none.
     cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
         dir: dir.clone(),
         asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
-            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
-            None
+            eprintln!("worldd: add-on: {e}; the core's own weather");
+            Some(None)
         }),
     });
     let ground = built.ground;

@@ -116,13 +116,9 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     // Stopped after its first tick and gone on from there, and stopped again: the same, and nothing new is said.
     let first = ran(Vec::new(), set(), 0);
     assert_eq!(ran(first.clone(), set(), 72 * HOURS), log);
-    let on_it_goes = ran(log.clone(), asks(&dir, None), 96 * HOURS);
+    let on_it_goes = ran(log.clone(), set(), 96 * HOURS);
     assert_eq!(weathers(&on_it_goes), evenings(0..4));
-    assert_eq!(
-        written(&on_it_goes),
-        from_ref(&on),
-        "the root's word stands"
-    );
+    assert_eq!(written(&on_it_goes), from_ref(&on));
 
     // One given no rule writes the same, byte for byte, whether or not its server runs rules.
     let plain = ran(Vec::new(), None, 72 * HOURS);
@@ -130,17 +126,20 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     assert!(ran(Vec::new(), asks(&dir, Some(None)), 72 * HOURS) == plain);
     assert!(written(&plain).is_empty());
 
-    // Cleared at the end of the third day: the core's own weather from then on, and the root says so.
-    let cleared = ran(log, asks(&dir, Some(None)), 120 * HOURS);
-    let said = written(&cleared);
-    assert_eq!(said.len(), 2);
-    assert_eq!((&said[0], &said[1].0), (&on, &None));
+    // Cleared at the end of the third day, or gone on with as a copy whose own `world.json` asks for none (#11040): the
+    // core's own weather from then on, though the rule's file is there, and the root says so.
     let own = ran(Vec::new(), None, 120 * HOURS);
     let late = |log: &[u8]| -> Vec<(i64, String)> {
         let all = weathers(log).into_iter();
         all.filter(|w| w.0 > 74).collect()
     };
-    assert_eq!(late(&cleared), late(&own));
+    for asked in [Some(None), None] {
+        let off = ran(log.clone(), asks(&dir, asked), 120 * HOURS);
+        let said = written(&off);
+        assert_eq!(said.len(), 2);
+        assert_eq!((&said[0], &said[1].0), (&on, &None));
+        assert_eq!(late(&off), late(&own));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

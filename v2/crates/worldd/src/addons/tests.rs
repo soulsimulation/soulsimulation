@@ -26,6 +26,12 @@ fn the_state_says_used_skipped_and_what_is_asked_for_next() {
         r#","skipped_since":"2026-12-27","because":"hatch-trapped: x""#,
     );
     let none = json::parse("{}").unwrap();
+    let copied = r#"{"addons":{"weather":{"name":"rain","left_off":true}}}"#;
+    let copied = json::parse(copied).unwrap();
+    let left_off = "weather: the core's own; the rule rain of the world this one was copied from is left off, `worldd \
+                    addon --dir <this world's folder> --weather rain.wasm` adds it from the next start, with the file \
+                    from whoever made that world";
+    let added = format!("{left_off}; asked for from the next start: rain");
     for (wish, told, want) in [
         (
             &None,
@@ -54,6 +60,8 @@ fn the_state_says_used_skipped_and_what_is_asked_for_next() {
              next start: the core's own",
         ),
         (&Some(None), Some((&none, 1)), "weather: the core's own"),
+        (&None, Some((&copied, 1)), left_off),
+        (&rain, Some((&copied, 1)), &added),
     ] {
         assert_eq!(stands(wish, told), want);
     }

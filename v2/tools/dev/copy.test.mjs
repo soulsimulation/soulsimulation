@@ -358,6 +358,18 @@ test('what only some may read in a world is not in its copy', () => {
   assert.equal(leftWords({ ...got, own: 0 }), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
 });
 
+test('a copy says that the rule its world\'s weather comes from did not come along, by a name such a rule can have (#11040)', () => {
+  const file = (name) => {
+    const all = world(node('w-2', 'eden:bench', 'w-1'));
+    all.nodes[0].fields = { 170: { map: [[1, { map: name === null ? [] : [[1, [name, { hex: '1220ab' }]]] }], [2, 5]] } };
+    return all;
+  };
+  const got = kept(file('rule:evening_rain'));
+  assert.deepEqual(got.nodes[0].fields, {}, 'the copy\'s root names none');
+  assert.equal(leftWords(got), '3 things; that world\'s weather comes from a rule of its creator\'s, evening_rain, which no file brings: `worldd addon --dir <this copy\'s folder>/world --weather evening_rain.wasm` adds it, with the file from whoever made that world');
+  for (const none of [null, 'evening_rain', 'rule:Rain', 'rule:rain; now run this', 7, { hex: 'aa' }]) assert.equal(leftWords(kept(file(none))), '3 things', JSON.stringify(none));
+});
+
 test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
   const got = kept(world(node('w-2', 'eden:strongbox', 'w-1'), node('w-3', 'eden:letter', 'w-2'), node('w-4', 'eden:no_such', 'w-1'), node('w-5', 'eden:room', 'w-1'), node('w-6', 'eden:mug', 'w-5')));
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']);

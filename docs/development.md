@@ -153,8 +153,11 @@ floating-point numbers. The command tries it for every day of a year and says wh
   seed, and sees nothing else of the world, the network or your machine.
 - It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
   world's log and `--state` say since when and why. A creator's weather still goes before it.
-- The world writes on its root which rule it goes by and since when, so its history says so. The rule's file stays in the
-  world's folder: a fork does not take it along and goes by the engine's own weather until it is given the rule itself.
+- The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
+  the time panel has a line with the rule's name.
+- A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
+  which rule stayed behind, and has it again once you give it the rule's file with the command above. So a program somebody
+  else wrote never starts by itself in your world.
 - Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
 
 ## Try an engine change
