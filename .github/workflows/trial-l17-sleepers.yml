@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sleepers, ref: 2e4714ecf0e28b59d03a31704f195bda9ee50b47, worlds: 'mars-camp:sleepers:off' }
+          - { name: sleepers, ref: 50cfae4c6a81ee684e5bd1fdd1962100527dd0c2, worlds: 'mars-camp:sleepers:off' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -47,7 +47,7 @@ jobs:
             K=$((K + 1))
           done; exit $R
       - if: always()
-        run: ls -lR films | head -80
+        run: ls -lR films | sed -n 1,80p
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: 'films-${{ matrix.name }}', path: films, retention-days: 7, if-no-files-found: warn }
