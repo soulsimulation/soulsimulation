@@ -3,6 +3,7 @@
 // bundle that holds the moment, inflated and validated by the replica's historyTimeline, so the page's thread
 // only turns the records into takes (history.ts). Only the WASM module, the header, the day indexes read and the last
 // minute read are kept between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
+import { eitherSignal } from '../either-signal.ts';
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
@@ -50,14 +51,7 @@ async function get(url: URL, stop?: AbortSignal, begun?: () => void): Promise<Ui
   if (!res.ok) throw new Error(`history: ${res.status} reading ${url.pathname}`);
   return new Uint8Array(await res.arrayBuffer());
 }
-/** A signal that stops when either does. By hand where the browser has no `AbortSignal.any` (Safari before 17.4). */
-function either(a: AbortSignal, b: AbortSignal): AbortSignal {
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b]);
-  const c = new AbortController();
-  for (const s of [a, b]) if (s.aborted) c.abort(s.reason); else s.addEventListener('abort', () => c.abort(s.reason), { once: true, signal: c.signal });
-  return c.signal;
-}
-const within = (stop?: AbortSignal) => { const late = AbortSignal.timeout(READ_MS); return stop ? either(late, stop) : late; };
+const within = (stop?: AbortSignal) => { const late = AbortSignal.timeout(READ_MS); return stop ? eitherSignal(late, stop) : late; };
 
 /** The host that has the world's public files near the viewer (stream-cdn.ts `nearHost`), when the page names one. */
 let near: string | null = null;
@@ -73,14 +67,14 @@ function nearest(own: URL, read: Read, stop: AbortSignal): Promise<Uint8Array | 
   if (!near) return read(own, stop);
   const from = new URL(own.pathname, near), here = new AbortController(), there = new AbortController();
   let come = false, late: ReturnType<typeof setTimeout> | undefined;
-  const first = read(from, either(stop, here.signal), () => clearTimeout(late)).then((b) => { if (!b) throw new Error(`not at ${from.host}`); come = true; there.abort(); return b; });
+  const first = read(from, eitherSignal(stop, here.signal), () => clearTimeout(late)).then((b) => { if (!b) throw new Error(`not at ${from.host}`); come = true; there.abort(); return b; });
   const second = new Promise<Uint8Array | null>((ok, no) => {
     let asked = false;
     const ask = () => {
       if (asked || come) return;
       asked = true; clearTimeout(late);
       if (stop.aborted) return no(stop.reason);
-      read(own, either(stop, there.signal)).then((b) => { if (b && !come) { near = null; here.abort(); } ok(b); }, no);
+      read(own, eitherSignal(stop, there.signal)).then((b) => { if (b && !come) { near = null; here.abort(); } ok(b); }, no);
     };
     late = setTimeout(ask, NEAR_MS);
     first.then(() => clearTimeout(late), ask);
