@@ -59,9 +59,10 @@ const ten = Array.from({ length: 10 }, (_, i): Part => ({ to: (i + 2) * HOUR / 2
 
 let pages = 0;
 /** Opens a page on `parts` in a world that stands now; `answer` may hold a part's read up, or give another file for it;
- *  `text` holds up that of its words. */
-async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | Response | undefined = () => undefined) {
-  const baseline = encode(new Map<number, unknown>([[3, new Map([[1, 100]])], [9, ROWS], [99, ++pages]])), generation = createHash('sha256').update(baseline).digest('hex'), dir = `/a/b/c/d/g/${generation}/`;
+ *  `text` holds up that of its words; `own`: what a body's own record says of its wind-down (#10989, field 171). */
+async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | Response | undefined = () => undefined, own: Record<number, unknown> = {}) {
+  const rows = ROWS.map((r, n) => (own[n] === undefined ? r : new Map(r).set(6, new Map([[171, own[n]]]))));
+  const baseline = encode(new Map<number, unknown>([[3, new Map([[1, 100]])], [9, rows], [99, ++pages]])), generation = createHash('sha256').update(baseline).digest('hex'), dir = `/a/b/c/d/g/${generation}/`;
   const pointer = () => JSON.stringify({ newest: parts.length - 1, newestTo: parts.at(-1)!.to, period: PERIOD_US, anchorWorld: NOW, anchorWallMs: Date.now(), quietUntil: NOW, header: 'h', baseline: generation, generation });
   const bridge = new V2Bridge({ rulesVersion: 'test/1' } as never), polls: (() => Promise<void>)[] = [], posts: string[] = [];
   let first: number | null = null, take: number | null = null;
@@ -120,6 +121,14 @@ test('Souls wound down hours ago: the list says who is idle, zombie and asleep, 
 test('the same with a part missing among them: what was said before it stands', async () => {
   const r = await open([{ to: 2 * HOUR, happened: [[1, 'souls:idle']] }, { to: 3 * HOUR, happened: [[3, 'souls:asleep']] }, { to: 3 * HOUR + PERIOD_US }, { to: 4 * HOUR }, { to: 5 * HOUR }], (b) => drawn(b), (k) => (k === 3 ? gone() : undefined));
   assert.deepEqual([r.souls[1], r.souls[2], r.souls[3]], [['idle', 'idle'], ['standing', 'awake'], ['asleep', 'asleep']]);
+});
+
+test('#10989: Souls that wound down before the starting picture: their own records say so, without a word of it in any part', async () => {
+  const own = { 1: [1, HOUR], 2: [2, 2 * HOUR], 3: [3, 2 * HOUR], 4: [0, 3 * HOUR] };
+  const r = await open([{ to: 5 * HOUR }, { to: 7 * HOUR }], toNow, undefined, undefined, undefined, own);
+  assert.deepEqual(r.souls, { 1: ['idle', 'idle'], 2: ['zombie', 'zombie'], 3: ['asleep', 'asleep'], 4: ['standing', 'awake'] });
+  const later = await open([{ to: 5 * HOUR, happened: [[3, 'souls:awake']] }, { to: 7 * HOUR }], toNow, undefined, undefined, undefined, { 3: own[3], 4: [9, HOUR] });
+  assert.deepEqual([later.souls[3], later.souls[4]], [['standing', 'awake'], ['standing', 'awake']], 'a newer word stands; a state the page does not know is awake');
 });
 
 const move = (who: number, name: string, start: number, end: number, run: number) => new Map<number, unknown>([[1, 'souls:form-move'], [2, new Map<number, unknown>([[1, run], [3, new Map<number, unknown>([[1, id(who)], [2, name], [7, start], [8, [end]]])]])], [3, id(who)], [4, start]]);

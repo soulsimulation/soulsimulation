@@ -11,6 +11,7 @@ import type { DefaultFamily } from './family-record.ts';
 import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
 import type { MovedRows, Roam } from './moving.ts';
+import type { WindDown } from './wind-down.ts';
 import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
@@ -29,6 +30,8 @@ export type NodeRec = {
   origin?: string;
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
+  /** #10989: how far a Soul's body has wound down, as it says itself (wind-down.ts); absent where the world does not say. */
+  windDown?: WindDown;
   /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
    *  to its activity's node and `souls:reserves` to the thing it is using; and (#6484) its kinds' own links (a band's
    *  `eden:player`), which the soundscape reads. Absent when it has none. */

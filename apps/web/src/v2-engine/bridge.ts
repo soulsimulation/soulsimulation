@@ -21,6 +21,7 @@ import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
+import type { WindDown } from './source/wind-down.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -231,7 +232,7 @@ export class V2Bridge {
   private known = 0;
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
-  private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
+  private readonly wound = new Map<string, WindDown>();
   private worker: Worker | null = null;
   /** World time of the first part played live: before it the reader caught up without samples, so no chunk is made. */
   private liveFrom: number | null = null;
@@ -432,8 +433,13 @@ export class V2Bridge {
     for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
-      if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
+      if (word) this.winds(h.node, { at: h.at, word });
     }
+  }
+
+  /** A body's newest wind-down word stands, whether the world said it as it happened or (#10989) its record says it. */
+  private winds(node: string, said: WindDown): void {
+    if ((this.wound.get(node)?.at ?? -Infinity) <= said.at) this.wound.set(node, said);
   }
 
   /** What was said; `to`: the world's time as far as it is told. */
@@ -457,6 +463,7 @@ export class V2Bridge {
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
       this.nodes.set(n.id, n);
+      if (n.windDown) this.winds(n.id, n.windDown);
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
