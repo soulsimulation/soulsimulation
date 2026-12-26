@@ -38,6 +38,7 @@ export function checkWalks(logs, expected) {
     if (x.arrivalMs > SLOW_ARRIVAL_MS) notes.push(`${where}: arrival ${(x.arrivalMs / 1000).toFixed(1)} s at laptop load ${x.load1 ?? '?'}: ${x.load1 > LOAD_QUIET ? `the laptop was busy; re-walk it when load1 < ${LOAD_QUIET}` : 'slow at normal load: look at it'}`);
     if (errs.length) problems.push(`${where}: ${errs.length} error(s): ${errs.slice(0, 2).join(' | ')}`);
     if (x.retired?.length) notes.push(`${where}: ${x.retired.length} file(s) not there (404) that nothing on the finished page names: ${x.retired.join(' ')}`);
+    if (x.early) notes.push(`${where}: ${x.early} piece(s) of the live stream asked for before they were there (404, with the stream's state)`);
     if (x.resync) problems.push(`${where}: ${x.resync} resync`);
     for (const p of x.picks ?? []) if (!p.ok) problems.push(`${where}: Explore pick ${p.pick} failed (${p.err ?? '?'})`);
   }

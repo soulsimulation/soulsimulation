@@ -40,7 +40,7 @@ use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, place_at};
-use replica::schedule::{F_COURSE, F_STEER};
+use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use replica::sky::as_int;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -497,6 +497,10 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
     while let Some(h) = stack.pop() {
         stack.extend(live.children(h).unwrap_or(&[]).iter().copied());
         let Some(n) = live.node(h) else { continue };
+        // #10108: the courses of its seats as an earlier start wrote them. Its entry may be another since, with none.
+        if n.fields().contains_key(&F_SEAT_COURSES) {
+            slots.runs_written(n.id());
+        }
         let Some(course) = n.fields().get(&F_COURSE).and_then(Course::read) else {
             continue;
         };

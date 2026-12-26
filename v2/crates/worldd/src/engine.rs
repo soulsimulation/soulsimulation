@@ -5472,6 +5472,7 @@ impl Engine {
             refusal,
             place,
             next: None,
+            said: None,
         });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
@@ -15666,6 +15667,18 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// Tells the bodies which of them carry a load with their crew (#8641): their walks keep the engine's own pace
+    /// ([`crate::bodies::Bodies::pace`]), which is what [`CREW_PACE`] and the room a carry asks for are reckoned for.
+    /// Before every walk a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no
+    /// difference.
+    pub(crate) fn tell_laden(&self, b: &mut crate::bodies::Bodies) {
+        if *b.paces() == sim::gaits::Paces::default() {
+            return;
+        }
+        let members = (self.activities.memberships()).flat_map(|(.., m)| m.iter().map(|m| m.body));
+        b.laden = members.filter(|m| self.loaded_crew(*m).is_some()).collect();
+    }
+
     /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
     /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
     /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
@@ -17745,8 +17758,9 @@ fn trip_end(live: &Tree, thing: Id, ends: &[(u64, Value)], now: Micros) -> Optio
 
 /// The courses of the slots that move with their cabins (N14) of the rides `changed`, written onto each whose
 /// [`replica::schedule::F_SEAT_COURSES`] is not what its slots run now (`slots`, from its entry), or cleared on one whose
-/// slots no longer run (a ride a god edit moved where they do not): one entry of the world's a ride, so every copy and
-/// the page read where each slot and its rider are. A restart with the same entries writes nothing.
+/// slots no longer run (a ride a god edit moved where they do not, one whose entry a release changed): one entry of the
+/// world's a ride, so every copy and the page read where each slot and its rider are. A restart with the same entries
+/// writes nothing.
 fn slot_courses(live: &Tree, slots: &Slots, changed: &BTreeSet<Id>, now: Micros) -> Vec<Effect> {
     let mut by: BTreeMap<Id, BTreeMap<u64, Value>> =
         changed.iter().map(|t| (*t, BTreeMap::new())).collect();

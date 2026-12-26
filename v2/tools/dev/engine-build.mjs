@@ -3,7 +3,7 @@
 // on this machine (#5500). A lane that does not change v2/ never compiles it: a fresh worktree gets its programs in a
 // second instead of an hour.
 //
-//   node v2/tools/dev/engine-build.mjs [--checkout <dir>] [--key | --env]
+//   node v2/tools/dev/engine-build.mjs [--checkout <dir>] [--key | --trees | --env]
 //
 // The version (the key) is the git tree hash of the checkout's v2/ as it is on disk, committed or not, and of content/,
 // which the programs embed (`include_str!`). The shared folder is `.local/engine-builds/<key>/` beside the main
@@ -13,10 +13,12 @@
 // looks; a copy-on-write clone where the disk allows). A key it lacks is built in this checkout's target, exactly as
 // old-page.mjs and run.sh built it before, through sccache (one cache, `.local/sccache` beside the shared builds), then
 // published by one rename, so another checkout sees all of it or none of it. One build per key at a time: another
-// checkout asking for the same key waits for it.
+// checkout asking for the same key waits for it. Before it asks here, `run.sh` looks for a published kit of the same
+// sources and puts its programs in that folder (ready.mjs), so nothing is built; this file itself fetches nothing.
 //
-// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
-// (run.sh reads them). In CI (CI set) nothing here runs: CI builds as it always has.
+// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --trees both hashes whole, as {v2, content} (a world kit
+// names them, tools/kit/pack.mjs); neither of the two builds; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
+// (run.sh reads them). In CI (CI set) nothing is built or shared here: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,7 +75,8 @@ export function sccacheEnv(root, env = process.env) {
   return { RUSTC_WRAPPER: 'sccache', SCCACHE_DIR: env.SCCACHE_DIR ?? join(dirname(root), 'sccache'), SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE ?? SCCACHE_SIZE };
 }
 
-const complete = (dir) => PROGRAMS.every((p) => existsSync(join(dir, 'bin', p))) && PKG_FILES.every((f) => existsSync(join(dir, 'pkg', f)));
+/** Whether a folder of the shared root holds a whole build. */
+export const complete = (dir) => PROGRAMS.every((p) => existsSync(join(dir, 'bin', p))) && PKG_FILES.every((f) => existsSync(join(dir, 'pkg', f)));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A clone where the file system makes one (APFS, btrfs, XFS), a copy elsewhere; always writable, so a later cargo or
@@ -131,14 +134,17 @@ function build(checkout, target, env) {
   run(join(target, 'tools/bin/wasm-bindgen'), ['--target', 'web', '--out-dir', join(target, 'wasm-load/pkg'), join(target, 'wasm32-unknown-unknown/release/replica.wasm')]);
 }
 
-/** Publishes `target`'s build as `key`: copied into a scratch folder in the shared root, then renamed into place. */
-function publish(root, key, target) {
+/** Publishes the programs in `bin` and the package in `pkg` as `key`: copied into a scratch folder in the shared root,
+ *  then renamed into place. `from` says where they came from (ready.mjs: the kit), else they were built here. */
+export function publish(root, key, bin, pkg, from = { built: new Date().toISOString() }) {
   const tmp = join(root, `.tmp-${key}-${process.pid}`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(join(tmp, 'bin'), { recursive: true }); mkdirSync(join(tmp, 'pkg'));
-  for (const p of PROGRAMS) clone(join(target, 'release', p), join(tmp, 'bin', p));
-  for (const f of readdirSync(join(target, 'wasm-load/pkg'))) if (statSync(join(target, 'wasm-load/pkg', f)).isFile()) clone(join(target, 'wasm-load/pkg', f), join(tmp, 'pkg', f));
-  writeFileSync(join(tmp, 'key.json'), JSON.stringify({ key, built: new Date().toISOString() }) + '\n');
+  for (const p of PROGRAMS) clone(join(bin, p), join(tmp, 'bin', p));
+  for (const f of readdirSync(pkg)) if (statSync(join(pkg, f)).isFile()) clone(join(pkg, f), join(tmp, 'pkg', f));
+  writeFileSync(join(tmp, 'key.json'), JSON.stringify({ key, ...from }) + '\n');
+  // Every publish is one rename, so a folder that is not whole is no build on its way: it has lost files since.
+  if (existsSync(join(root, key)) && !complete(join(root, key))) rmSync(join(root, key), { recursive: true, force: true });
   try { renameSync(tmp, join(root, key)); } catch (e) {
     rmSync(tmp, { recursive: true, force: true });
     if (!complete(join(root, key))) throw e;   // another checkout published the same key first: theirs stands
@@ -204,7 +210,7 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       recordCompiled(buildDirOf(checkout), trees);
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }
-      publish(root, key, target);
+      publish(root, key, join(target, 'release'), join(target, 'wasm-load/pkg'));
       writeFileSync(join(target, 'engine-build.key'), key + '\n');
       return answer(true);
     } finally { rmSync(lock, { recursive: true, force: true }); }
@@ -217,6 +223,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), at = args.indexOf('--checkout');
   const checkout = at >= 0 ? resolve(args[at + 1]) : HERE_CHECKOUT;
   if (args.includes('--key')) console.log(engineKey(checkout));
+  else if (args.includes('--trees')) console.log(JSON.stringify(engineTrees(checkout)));
   else {
     const r = engineBuild({ checkout });
     console.log(args.includes('--env') ? `V2_BIN=${r.bin}\nV2_REPLICA_PKG=${r.pkg}` : JSON.stringify(r));
