@@ -956,6 +956,10 @@ pub(crate) struct LayTries {
     pub(crate) kept_down: Option<Refusal>,
     /// Before the part is in hand: when its way out was refused last, where the crew stood then, and why.
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
+    /// Laid down on its way, since when its crew is refused to take it up again.
+    pub(crate) lies_since: Option<Micros>,
+    /// Let down on its way over somebody who stayed there: who, and where they stood over the ground.
+    pub(crate) kept_by: Option<(Id, Vec3)>,
 }
 
 impl LayTries {
@@ -965,6 +969,8 @@ impl LayTries {
         self.taken_on += 1;
         self.other_way_round = None;
         self.stood = None;
+        self.lies_since = None;
+        self.kept_by = None;
     }
 }
 
@@ -2538,6 +2544,9 @@ fn lift_held(holds: &mut LiftHolds, crew: Id, by: Option<Id>, at: Micros) {
 type LiftHolds = BTreeMap<Id, (Micros, Micros, Option<Id>)>;
 
 const LIFT_RETURN: &str = "souls:lift-held";
+/// As [`LIFT_RETURN`], of a lift that also drew its load in to its carriers: it has no straight way back, so it comes
+/// down as any load they hold, below or beside.
+const LIFT_ENDED: &str = "souls:lift-ended";
 
 /// A lift held again within this much world time is the same wait, µs.
 const LIFT_HELD_GAP: Micros = 500_000;
@@ -8104,17 +8113,22 @@ impl Engine {
 
     /// #9219: ends carry `crew`'s begun lift, held for `why`: broken off as every break-off of the world is
     /// ([`Engine::kept_over`]), so its load goes down where it was taken up, never onto a body. While one stands there it
-    /// is kept, the lift over, and goes down once that ground is clear.
+    /// is kept, the lift over, and goes down once that ground is clear. One that also drew its load in to its carriers
+    /// comes down from where it is, straight below or beside.
     pub(super) fn end_lift(&mut self, c: &Controller, tree: &mut Tree, crew: Id, now: Micros) {
-        let why = LIFT_RETURN;
         let world = (now, Actor::World, Cause::World);
         let Some(mut carry) = self.carries.remove(&crew) else {
             return;
         };
+        let straight = carry.hoist.is_none_or(|h| {
+            Carry::straight_up(h.from, h.to) == h.to
+        });
+        carry.back &= straight;
+        let why = if straight { LIFT_RETURN } else { LIFT_ENDED };
         if let Some(h) = carry.hoist {
             carry.check_released_box(tree, &self.entries, h.from.1);
         }
-        let Some(mut carry) = self.kept_over(c, tree, carry, None, why, world) else {
+        let Some(mut carry) = self.kept_or_down(c, tree, carry, None, why, world) else {
             return;
         };
         if let Err(r) = self.broke_off(c, &mut carry, tree, now, None, why, None) {
@@ -8430,7 +8444,7 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
-        match why == "souls:partner-left" {
+        match matches!(why, "souls:partner-left" | LIFT_ENDED) {
             true => self.gone_down(c, tree, carry, here, why, by, true),
             false => self.kept_over(c, tree, carry, here, why, by),
         }
