@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
-import { bodyShape } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
+import { bodyShape, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
@@ -30,19 +30,19 @@ const skin = (views: HumanViews, id: string, each: (p: THREE.Vector3) => void) =
 };
 
 test('it is on the ground, level or sloping, as it sits down, sleeps and gets up, and stays in the room it is given', () => {
-  const { at: [a, b], r } = bodyShape([0, 0], 0), wide: number[] = [];
+  const rooms = { down: bodyShape([0, 0], 0, SITS_DOWN), asleep: bodyShape([0, 0], 0) }, wide = { down: 0, asleep: 0 };
   for (const slope of [0, .2]) {
     const ground = (x: number) => x * slope, views = people(); setHumanGround(ground);
     for (const [activity, from, to, was] of [['sleep', .35, 2.9, 'idle'], ['sleep', 20, 24, 'idle'], ['get-up', 0, 1.3, 'sleep']] as const) for (let age = from; age < to; age += .1) {
       views.setFrame([sample('Mina', activity, age, was)], 100 + age); views.render(1);
-      let low = Infinity, out = 0;
+      let low = Infinity, out = 0; const when = activity === 'sleep' && age > 2.25 ? 'asleep' : 'down', [a, b] = rooms[when].at;
       skin(views, 'Mina', (p) => { low = Math.min(low, p.y - ground(p.x)); if (p.y - ground(p.x) < .7) out = Math.max(out, Math.hypot(p.x - Math.max(a[0], Math.min(b[0], p.x)), p.z)); });
-      assert.ok(Math.abs(low - .008) < .006, `slope ${slope}, ${activity} ${age.toFixed(1)} s: ${(low * 1000).toFixed(1)} mm`);
-      wide.push(out); if (process.env.WIDE) console.log(slope, activity, age.toFixed(1), out.toFixed(2));
+      assert.ok(low > -.03 && low < .014, `slope ${slope}, ${activity} ${age.toFixed(1)} s: ${(low * 1000).toFixed(1)} mm`);
+      wide[when] = Math.max(wide[when], out); if (process.env.WIDE) console.log(slope, activity, age.toFixed(1), out.toFixed(2));
     }
     views.clear();
   }
-  assert.ok(Math.max(...wide) <= r!, `it reaches ${Math.max(...wide).toFixed(2)} m`);
+  for (const when of ['down', 'asleep'] as const) assert.ok(wide[when] <= rooms[when].r!, `${when} it reaches ${wide[when].toFixed(2)} m`);
 });
 
 test('sitting down, waking and walking off at once are drawn without a jump, also when it wakes before it sat', () => {
@@ -64,15 +64,17 @@ test('sitting down, waking and walking off at once are drawn without a jump, als
   views.clear();
 });
 
-test('asleep it sits on its seat and stands on both soles, level or sloping: no part of the three hovers', () => {
+test('asleep its seat lies on the ground, broad, and both soles stand on it, level or sloping: no part of the three hovers', () => {
   for (const slope of [0, .2]) for (const id of ['Wren', 'Juno', 'Otis']) {
     setHumanGround((x) => x * slope);
-    const v = people(), low = new Map<string, number>(), p = new THREE.Vector3(); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1); v.bodyObject(id)!.updateMatrixWorld(true);
+    const v = people(), on = new Map<string, THREE.Vector3[]>(), low = new Map<string, number>(), p = new THREE.Vector3(); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1); v.bodyObject(id)!.updateMatrixWorld(true);
     v.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw) return; const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
       for (let i = 0; i < si.count; i++) { let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j; const n = m.skeleton.bones[si.getComponent(i, k)].name.replace(/^(Body|Hips|UpperLeg[LR])$/, 'seat').replace(/^(LowerLeg|Foot)/, 'sole');
-        m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld); low.set(n, Math.min(low.get(n) ?? 9, p.y - p.x * slope)); } });
+        m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld); const y = p.y - p.x * slope; low.set(n, Math.min(low.get(n) ?? 9, y)); if (y < .02) on.set(n, [...on.get(n) ?? [], p.clone()]); } });
     v.clear();
-    for (const n of ['seat', 'soleL', 'soleR']) assert.ok(low.get(n)! > 0 && low.get(n)! < .035, `slope ${slope}, ${id}: ${n} ${(low.get(n)! * 1000).toFixed(0)} mm`);
+    const span = (of: (p: THREE.Vector3) => number) => { const x = (on.get('seat') ?? []).map(of); return Math.max(...x) - Math.min(...x); };
+    assert.ok(span((q) => q.x) > .1 && span((q) => q.z) > .15, `slope ${slope}, ${id} sits on ${(span((q) => q.x) * 100).toFixed(0)} x ${(span((q) => q.z) * 100).toFixed(0)} cm`); assert.ok(low.get('seat')! > -.03, `${low.get('seat')}`);
+    for (const n of ['soleL', 'soleR']) assert.ok(low.get(n)! > 0 && low.get(n)! < .016, `slope ${slope}, ${id}: ${n} ${(low.get(n)! * 1000).toFixed(0)} mm`);
   }
 });
 

@@ -51,7 +51,7 @@ test('on a road, in water and in a doorway it stays standing, and so close besid
 test('in a room and on an upper floor it sits whole on the floor it stands on, or it stands', () => {
   const house = { ...base, id: 'h.0', kind: 'eden:hut@1', parent: 'g.0' }, floor = (w: number, high = 0) => ({ ...base, id: 'f.0', kind: 'eden:floor@1', parent: 'h.0', surfaces: [[high, [[-w, -w], [w, -w], [w, w], [-w, w]]]] });
   const at = (x: number, w: number, high = 0) => last(page([house, floor(w, high), soul(1, x, 0, { ...slept(T0 - S), pos: [x * S, high * 1000, 0] })]), 1);
-  assert.equal(at(0, 1500), 'sleep'); assert.equal(at(0, 500), 'idle');
+  assert.equal(at(0, 1500), 'sleep'); assert.equal(at(0, 400), 'idle');
   assert.equal(at(0, 1500, 3000), 'sleep', 'upstairs'); assert.equal(at(1.2, 1500, 3000), 'idle', 'at the edge of the upper floor');
   const boat = { ...base, id: 'k.0', kind: 'eden:boat@1', parent: 'g.0', course: { points: [[0, 0, 0], [0, 0, 9000]], times: [0, 60_000_000], at: T0 } };
   assert.equal(last(page([boat, { ...soul(1, 0, 0, slept(T0 - S)), parent: 'k.0' }]), 1), 'idle', 'who fell asleep aboard rides on');
@@ -67,7 +67,25 @@ test('nobody sits through planks, stairs, a table or a wall, nor in the lap of a
   assert.equal(by('eden:rug@1', [2000, 10, 2000], 0), 'sleep', 'on a rug'); assert.equal(by('eden:lamp@1', [600, 300, 600], 0, 2.2), 'sleep', 'under a hanging lamp');
   assert.equal(roomFor([0, 0], 0, { ...free, solid: [{ at: [[-9, .45], [9, .45]], open: true, r: .1 }] }), false, 'a wall');
   const two = page([soul(1, 0, 0, slept(T0 - 2 * S)), soul(2, .7, 0, slept(T0 - S)), soul(3, 3, 0, slept(T0 - S))]);
-  assert.deepEqual([1, 2, 3].map((k) => last(two, k)), ['idle', 'idle', 'sleep']);
+  assert.deepEqual([1, 2, 3].map((k) => last(two, k)), ['sleep', 'idle', 'sleep']);
+});
+
+test('nine who stopped to talk an arm\'s reach apart all sit, each facing as it stood or turned to where there is room, and turned back as it stands up', () => {
+  const ring = (n: number, r: number, by = 0): [number, number, number][] => Array.from({ length: n }, (_, k) => { const a = by + k * 2 * Math.PI / n; return [r * Math.cos(a), r * Math.sin(a), a + Math.PI]; });
+  const nine = [...ring(6, 1), ...ring(3, 2)], rot = (yaw: number) => [Math.round(Q * Math.cos(yaw / 2)), 0, Math.round(-Q * Math.sin(yaw / 2)), 0];
+  const b = page(nine.map(([x, z, yaw], k) => ({ ...soul(k, x, z, slept(T0 - S - k)), rot: rot(yaw) })));
+  assert.deepEqual(nine.map((_, k) => last(b, k)), nine.map(() => 'sleep'));
+  // a wall before its feet: it turns as it sits down, and stands up as it stood
+  const wall = { ...base, id: 'l.0', kind: 'eden:wall@1', parent: 'g.0', line: [[600, -5000], [600, 5000]] };
+  const by = page([wall, soul(1, 0, 0)], [...Array(6).fill({}), { happened: [{ node: 'b.1', at: T0 + 3 * S, name: 'souls:asleep' }] }, ...Array(7).fill({}), { happened: [{ node: 'b.1', at: T0 + 7 * S, name: 'souls:awake' }] }]);
+  const drawn = yaws(by, 1), at = (sec: number) => drawn[Math.min(drawn.length - 1, Math.round(sec * drawn.length / 12))];
+  assert.equal(last(by, 1), 'idle'); assert.ok(Math.abs(at(1) - at(11)) < .01, 'as it stood'); assert.ok(Math.abs(at(5) - at(1)) > 1.5, `turned by ${at(5) - at(1)}`);
+  assert.ok(Math.max(...drawn.slice(1).map((y, k) => Math.abs(y - drawn[k]))) < .5, 'it turns, it does not jump');
+});
+
+test('who came since keeps nobody standing on a page opened later', () => {
+  assert.equal(last(page([soul(1, 0, 0, slept(T0 - 3600 * S)), soul(2, .5, 0)]), 1), 'sleep');
+  assert.equal(last(page([soul(1, 0, 0, slept(T0 - 3600 * S)), { ...soul(2, .3, 0), at: T0 - 7200 * S }]), 1), 'idle');
 });
 
 test('a sleeper is worth no more to Broadcast for sitting there', () => { assert.ok(activityScore('sleep').score <= activityScore('idle').score); });

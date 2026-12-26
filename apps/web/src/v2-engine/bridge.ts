@@ -22,7 +22,7 @@ import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
-import { aroundOf, bodyShape, roomFor, sleepsOf, type NearNode, type Rest } from './asleep-ground.ts';
+import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type NearThing, type Rest } from './asleep-ground.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -701,11 +701,11 @@ export class V2Bridge {
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */
-  private world(id: string | null, depth = 0, t?: number): Mat | null {
+  private world(id: string | null, depth = 0, t?: number, frame = (up: string | null) => this.world(up, depth + 1, t)): Mat | null {
     if (id === null) return { p: [0, 0, 0], q: [1, 0, 0, 0] };
     const n = this.nodes.get(id);
     if (!n || depth > 32) return null;
-    const up = this.inSlot(this.world(n.parent, depth + 1, t), n.parent, n.slot, t);
+    const up = this.inSlot(frame(n.parent), n.parent, n.slot, t);
     if (!up) return null;
     const q: Mat['q'] = (t !== undefined && this.courseTurn(n, t)) || [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q], r = rotate(up.q, (t !== undefined && this.coursePos(n, t)) || n.pos);
     return { p: [up.p[0] + r[0], up.p[1] + r[1], up.p[2] + r[2]], q: mul(up.q, q) };
@@ -1041,7 +1041,7 @@ export class V2Bridge {
     return out;
   }
 
-  /** #11075: whether each sleeper has room to sit, chosen once a sleep, from what is around it then; who fell asleep first comes first. */
+  /** #11075: whether each sleeper has room to sit, and which way it faces then, chosen once a sleep, from what is around it then; who fell asleep first comes first. */
   private readonly rests = new Map<string, Rest>();
   private aboard(id: string): boolean {
     const on = this.nodes.get(id)?.parent ?? null;
@@ -1050,23 +1050,30 @@ export class V2Bridge {
   }
   private sitDown(bodies: (Body & { node: string })[]): void {
     const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
-    const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => b.samples.filter((x) => x.at <= t).at(-1) ?? b.samples[0];
+    const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => { for (let k = b.samples.length - 1; k >= 0; k--) if (b.samples[k].at <= t) return b.samples[k]; return undefined; };
     for (const k of this.rests.keys()) if (!keep.has(k)) this.rests.delete(k);
+    const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading, stood = new Map<Rest, number>();
+    // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
+    const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
+    let things: NearThing[] | null = null;
     for (const { b, s, key } of asleep) {
-      let rest = this.rests.get(key); const x = stands(b, s.from);
+      let rest = this.rests.get(key); const x = stands(b, s.from) ?? b.samples[0];
       if (!rest) {
         if (!x) continue;
         rest = { ...s, sits: false };
         if (!x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
-          const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], heading = motionAt(b.samples, s.from, b.heading, b.turns, null, b.seatMoves).heading, inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
-          const around = aroundOf([p[0], x.p[1] / 1000, p[1]], this.nodes.values(), (id) => this.nodes.get(id ?? ''), (id) => this.world(id), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), inHand);
-          for (const o of bodies) { const at = o.node === b.node ? undefined : stands(o, s.from); if (!at) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && l.key !== key ? this.rests.get(l.key) : undefined;
-            around.solid.push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], motionAt(o.samples, l!.s.from, o.heading, o.turns, null, o.seatMoves).heading) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .35 }); }
-          rest.sits = roomFor(p, heading, around);
+          const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
+          const around = aroundOf([p[0], x.p[1] / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
+          // (who came since has kept nobody standing: only where a body is known to have stood then)
+          for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
+            if (!at || Math.abs(at.p[1] - x.p[1]) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
+            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
+          const faces = facesFor(p, faced(b, s.from), around); if (faces !== null) rest = { ...rest, sits: true, faces };
         }
       }
-      rest = { ...rest, to: s.to }; this.rests.set(key, rest); b.rests = [...b.rests ?? [], rest];
+      rest = { ...rest, to: s.to }; this.rests.set(key, rest); stood.set(rest, faced(b, s.from)); b.rests = [...b.rests ?? [], rest];
     }
+    for (const b of bodies) { const own = b.rests ? turnsFor(b.rests, (r) => stood.get(r)!) : []; if (own.length) b.turns = [...b.turns ?? [], ...own].sort((x, y) => x.at - y.at); }
   }
 
   /** #9657: the page calls this every 200 ms: while the world stands by its own word, its next chunk is made before the

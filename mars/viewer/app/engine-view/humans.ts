@@ -2284,7 +2284,7 @@ export class HumanViews {
     const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
     if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
-      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made! }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
     }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
@@ -3200,20 +3200,22 @@ export function restNeed(v: View, layout: string, bench: number, floor: number):
   return r.need;
 }
 /** How far these vertices must rise to rest on `under`; with the REST_KEEP nearest to it, which are all it reads while `key` stays, `every` times. */
-function restOn(c: RestCache | undefined, key: string, every: number, all: VertexRefs, under: (x: number, z: number) => number): { need: number; cache: RestCache } {
+function restOn(c: RestCache | undefined, key: string, every: number, all: VertexRefs, under: (x: number, z: number, y: number) => number): { need: number; cache: RestCache } {
   let need = -Infinity;
-  if (c && c.key === key && ++c.n < every) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, under(p.x, p.z) - p.y); }); return { need, cache: c }; }
+  if (c && c.key === key && ++c.n < every) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, under(p.x, p.z, p.y) - p.y); }); return { need, cache: c }; }
   const scored: { mesh: THREE.SkinnedMesh; i: number; n: number }[] = [];
-  for (const r of all) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
+  for (const r of all) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z, p.y) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
   scored.sort((a, b) => b.n - a.n);
   const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   return { need, cache: { key, n: 0, refs } };
 }
-/** #11075: the same for one asleep on the ground, or a part of it. Settled, it only breathes. */
+/** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
+const SEAT_ROUND = .22, _vq = V();
 function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
-  const h = v.rig.holder.position, all = [...(part === 'legs' ? [] : v.surf.body ?? []), ...(part === 'trunk' ? [] : [...v.surf.leg?.values() ?? [], ...v.surf.foot.values(), ...(part === 'all' ? v.surf.hand.values() : [])].flat())];
-  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 120, all, (x, z) => groundUnder(x, z, floor) + .008);
+  const h = v.rig.holder.position, { leg, foot, hand, body } = v.surf, seat = part === 'seat', hip = v.legs[0].upper.getWorldPosition(V()).add(v.legs[1].upper.getWorldPosition(_vq)).multiplyScalar(.5), round = (SEAT_ROUND * (v.rig.template.bodyScale ?? 1)) ** 2;
+  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [body ?? []] : [...foot.values(), ...hand.values()])].flat();
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 120, all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
   if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
 }

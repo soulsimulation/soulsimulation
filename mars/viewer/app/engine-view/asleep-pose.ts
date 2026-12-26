@@ -12,10 +12,13 @@ export type AsleepBody = {
   /** The way it faces, a turn about the vertical; each foot flat on the ground when it faces +x; the ankle's height then. */
   facing: THREE.Quaternion; flat: THREE.Quaternion[]; ankle: number;
   ground: (x: number, z: number) => number;
+  /** Its height as a share of 1.75 m. */
+  tall: number;
   /** Its bones as the figure is made: the pose is built from these, so it is the same over any frame. */
   made: ReadonlyMap<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
 };
-export type AsleepPart = 'trunk' | 'legs' | 'all';
+/** What it sits on; its left (1) and right (-1) leg before that; all its limbs before that. */
+export type AsleepPart = 'seat' | 1 | -1 | 'limbs';
 const V = () => new THREE.Vector3();
 const S = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
 /** Seconds: from when on, while it still sits down, it curls up, and for how long; and how long it takes to come out of it. */
@@ -23,6 +26,8 @@ const FROM = ASLEEP_DOWN * .6, CURL = 1.3, OUT = .6;
 
 /** How far behind the point where it stood it sits, m; how high its hip joints are then, about; and how each part of its back is bent then: hips, belly, chest, head. */
 const SITS = .3, HIPS = .1, BEND = [-.05, .38, .44, .62];
+/** How far the weight of a body 1.75 m tall presses its seat into the ground, m: of the figure as made only the seam between its legs would touch it. */
+const PRESSED = .03;
 
 /** How far a sleeper is in its pose, `age` seconds after it fell asleep, or (`up`) after it woke. */
 export const asleepWeight = (age: number, up = false) => up ? 1 - S(age / OUT) : S((age - FROM) / CURL);
@@ -33,7 +38,7 @@ export const groundedWeight = (activity: string, age: number) => activity === AS
 /** One share per Soul in [0, 1), a different one for each `salt`. */
 const share = (id: string, salt: number) => { let h = 2166136261 ^ salt; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 4294967296; };
 
-/** Poses the body, and keeps it on the ground by `grounded`. `need`: how far its trunk, its legs or all of it must rise to rest just on the ground, as it is posed then. */
+/** Poses the body, and keeps it on the ground by `grounded`. `need`: how far a part of it must rise to rest just on the ground, as it is posed then. */
 export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: number, grounded: number, need: (part: AsleepPart) => number): void {
   const { spine, legs, arms } = b;
   if (legs.length < 2 || arms.length < 2) return;
@@ -41,9 +46,10 @@ export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: n
   if (weight > 1e-4) curl(b, id, seconds, weight, need, rise);
   // between two poses that both rest on the ground a body floats or sinks: down to it again, less and less towards the clip
   const on = Math.max(grounded, Math.min(1, weight * 4));
-  if (weight < 1 && on > 0) { b.holder.updateMatrixWorld(true); rise(need('all') * on); b.holder.updateMatrixWorld(true); }
+  if (weight < 1 && on > 0) { b.holder.updateMatrixWorld(true); rise(Math.max(need('limbs'), need('seat') - pressed(b) * weight) * on); b.holder.updateMatrixWorld(true); }
 }
 
+const pressed = (b: AsleepBody) => PRESSED * b.tall;
 function curl(b: AsleepBody, id: string, seconds: number, weight: number, need: (part: AsleepPart) => number, rise: (by: number) => void): void {
   const { spine, legs, arms } = b;
   const bones = [spine.body, spine.hips, spine.abdomen, spine.torso, spine.head, ...arms.flatMap((a) => [a.shoulder, a.upper, a.lower, a.hand]), ...legs.flatMap((l) => [l.upper, l.lower, l.foot])].filter((o): o is THREE.Object3D => !!o);
@@ -59,21 +65,21 @@ function curl(b: AsleepBody, id: string, seconds: number, weight: number, need: 
   const seat = at(legs[0].upper).add(at(legs[1].upper)).multiplyScalar(.5), goes = b.holder.position.clone().addScaledVector(front, -SITS).sub(seat).setY(0);
   goes.y = b.ground(seat.x + goes.x, seat.z + goes.z) + HIPS - seat.y;
   place(spine.body, at(spine.body).add(goes));
-  // the feet flat on the ground before it, by `lift` higher, the knees up
-  const stand = (lift: number) => { b.holder.updateMatrixWorld(true); legs.forEach((leg, i) => {
+  // the feet flat on the ground before it, each by its `lift` higher, the knees up
+  const stand = (lift: number[]) => { b.holder.updateMatrixWorld(true); legs.forEach((leg, i) => {
     const hip = at(leg.upper), knee = at(leg.lower), long = hip.distanceTo(knee) + knee.distanceTo(leg.lower.localToWorld(ankles[i].clone())), out = leg.side > 0 ? 1 : -1;
-    const goal = hip.addScaledVector(front, long * (.5 + .08 * own)).addScaledVector(left, out * .02); goal.y = b.ground(goal.x, goal.z) + b.ankle + lift;
+    const goal = hip.addScaledVector(front, long * (.5 + .08 * own)).addScaledVector(left, out * .02); goal.y = b.ground(goal.x, goal.z) + b.ankle + lift[i];
     legTo(leg, ankles[i], goal, UP.clone().addScaledVector(front, .1), .995); setWorldQuat(leg.foot, b.facing.clone().multiply(b.flat[i]));
   }); b.holder.updateMatrixWorld(true); };
   // the seat goes down to the ground with the legs as they are then (they pull its cloth along), and the soles onto it
-  stand(0); const down = need('trunk'); if (Number.isFinite(down)) { place(spine.body, at(spine.body).addScaledVector(UP, down)); stand(0); }
-  const soles = need('legs'); if (soles > 0 && Number.isFinite(soles)) stand(soles);
+  const flat = legs.map(() => 0); stand(flat); const down = need('seat') - pressed(b); if (Number.isFinite(down)) { place(spine.body, at(spine.body).addScaledVector(UP, down)); stand(flat); }
+  stand(legs.map((leg) => { const by = need(leg.side > 0 ? 1 : -1); return Number.isFinite(by) ? by : 0; }));
   const knees = legs.map((x) => at(x.lower)), middle = knees[0].clone().add(knees[1]).multiplyScalar(.5);
   for (const arm of arms) {
     const out = arm.side > 0 ? 1 : -1;
     armTo(arm, middle.clone().addScaledVector(UP, -.15).addScaledVector(front, .1).addScaledVector(left, -out * .06), 1, .97, b.holder, left.clone().multiplyScalar(out).addScaledVector(UP, -.4));
   }
-  b.holder.updateMatrixWorld(true); rise(need('all'));
+  b.holder.updateMatrixWorld(true); rise(Math.max(0, need('limbs')));
   if (weight < 1) for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
   b.holder.updateMatrixWorld(true);
 }
