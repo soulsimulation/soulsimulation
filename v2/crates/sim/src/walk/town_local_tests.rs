@@ -2607,13 +2607,13 @@ enum Shape {
 /// there, moved, turned and taken away, with some of the world's own things taken away and brought back beside them, and
 /// some of the edits taken back. Each is judged and put on as on a ground built whole ([`judged_and_put_on`]).
 /// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
-fn random_edits_of_many_things(seed: u64) {
+fn random_edits_of_many_things(seed: u64, edits: u64) {
     const THINGS: usize = 24;
     let number = |name: &str, or: u64| {
         let v = std::env::var(name).ok();
         v.map_or(or, |v| v.parse().expect("a number"))
     };
-    let edits = number("RANDOM_EDITS", 14);
+    let edits = number("RANDOM_EDITS", edits);
     let mut seed = number("RANDOM_SEED", seed);
     let mut draw = move |n: i64| {
         seed = seed
@@ -2841,14 +2841,18 @@ fn shape(draw: &mut dyn FnMut(i64) -> i64) -> Shape {
     }
 }
 
+// Of 120 draws these three notice in the fewest edits each rule by which something is left as it is: with one of them
+// taken out (what a building asked of the ground, a doorway's depth and posts, how far a grown box reaches, what meets
+// a building, whose boxes the overlap check reads) at least one of them fails.
 #[test]
 fn random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
-    random_edits_of_many_things(0x10_130);
+    random_edits_of_many_things(91, 14);
 }
 
 #[test]
 fn other_random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
-    random_edits_of_many_things(0x10_789);
+    random_edits_of_many_things(53, 7);
+    random_edits_of_many_things(63, 7);
 }
 
 #[test]
