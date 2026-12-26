@@ -88,15 +88,29 @@ fn a_folder_that_is_not_right_is_told_why() {
     let day = |on: &str, slot: i64| format!("{{\"{on}\": [0,0,0,0,0,0,0,0,0,{slot},0,0]}}");
     let good = said(&right, &day("2027-03-04", 2)).unwrap();
     println!("{good}");
-    assert!(good.starts_with("some_rain: a world takes it.") && good.ends_with("days.json holds: 1"));
+    assert!(
+        good.starts_with("some_rain: a world takes it.") && good.ends_with("all as it says: 1")
+    );
 
     // One that asks its world for anything, here a function `file` of `env`: `import`, the section before the functions'.
     let mut asks_for_a_file = right.clone();
     asks_for_a_file.splice(16..16, *b"\x02\x0c\x01\x03env\x04file\x00\x00");
     for (bytes, days, why) in [
-        (&asks_for_a_file, day("2027-03-04", 2), "hatch-module-imports"),
-        (&right, day("2027-03-04", 5), "2027-03-04 is [0,0,0,0,0,0,0,0,0,5,0,0], and the rule answers"),
-        (&right, "{\"2027-03-04\": null}".to_owned(), "is null, and the rule answers"),
+        (
+            &asks_for_a_file,
+            day("2027-03-04", 2),
+            "hatch-module-imports",
+        ),
+        (
+            &right,
+            day("2027-03-04", 5),
+            "2027-03-04 is [0,0,0,0,0,0,0,0,0,5,0,0], and the rule answers",
+        ),
+        (
+            &right,
+            "{\"2027-03-04\": null}".to_owned(),
+            "is null, and the rule answers",
+        ),
         (&right, day("2027-02-30", 2), "2027-02-30 is no day"),
         (&right, "{}".to_owned(), "one day at least"),
         (&right, "rain".to_owned(), "days.json"),

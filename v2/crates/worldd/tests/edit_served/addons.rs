@@ -148,7 +148,6 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = addon(&w.dir, &["--check", &handed.display().to_string()]).unwrap();
     println!("{line}");
     assert!(line.starts_with("some_rain: a world takes it."), "{line}");
-    assert!(line.starts_with("evening_rain: a world takes it."), "{line}");
     assert_eq!(std::fs::read_to_string(&meta).unwrap(), plain);
     assert!(!w.dir.join("addons").exists());
 

@@ -354,7 +354,7 @@ impl Tried {
     pub fn said(&self) -> String {
         format!(
             "{}: a world takes it. {} bytes, at most {FILE_MOST}; {} steps for the dearest day of 2027, at most \
-             {STEPS_MOST}; days of which its days.json holds: {}",
+             {STEPS_MOST}; days its days.json names, all as it says: {}",
             self.named.name.as_str(),
             self.bytes.len(),
             self.steps,
@@ -410,9 +410,8 @@ pub fn check(dir: &Path) -> R<Tried> {
     let text =
         std::fs::read_to_string(dir.join("days.json")).map_err(|e| format!("days.json: {e}"))?;
     let days = json::parse(&text).map_err(|e| format!("days.json: {e}"))?;
-    let days = (days.obj().filter(|days| !days.is_empty())).ok_or(
-        "days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least",
-    )?;
+    let days = (days.obj().filter(|days| !days.is_empty()))
+        .ok_or("days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least")?;
     for (on, want) in days {
         let day = day_of(on)
             .ok_or_else(|| format!("days.json: {on} is no day; one is written 2027-03-04"))?;
