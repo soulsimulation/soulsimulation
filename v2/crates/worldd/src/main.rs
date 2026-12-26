@@ -60,6 +60,8 @@ fn main() {
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
         // How fast a walk, a jog and a run go in a world (#8641).
         Some("pace") => std::process::exit(worldd::paces::run(&args)),
+        // A rule of its own for a world's weather (#10895).
+        Some("addon") => std::process::exit(worldd::addons::run(&args)),
         // A running world's entries brought up to a release's (`entries_upgrade`), by the release's move.
         Some("entries") => std::process::exit(entries_upgrade::run(&args)),
         // How a world keeps its tiles, and the ask to turn one made before blocks (#10197).
