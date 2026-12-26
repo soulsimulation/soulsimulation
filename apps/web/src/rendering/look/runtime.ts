@@ -5,9 +5,9 @@ import { comingModels } from '../../gen-mesh/lazy-assets.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
-import { askAhead } from './ask-ahead.ts';
+import { aheadNotes, askAhead } from './ask-ahead.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
-import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
+import { lookFrames, lookPatches, lookProbe, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { entryFor, resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { DEFAULT_LOOK, lookLayers } from './presets.ts';
@@ -90,7 +90,8 @@ export class LookNext {
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
     this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
-    void askAhead({ renderer, scene, view: () => this.unseen ? firstView() : this.camera, dress: (m, o) => this.meet(m, o), instead, coming: comingModels, forget: this.forget, round: () => this.scans, going: () => (this.unseen || this.first.waiting) && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    const notes = aheadNotes(); this.early.set('ahead', lookProbe('__lookAhead', () => notes));
+    void askAhead({ renderer, scene, view: () => this.unseen ? firstView() : this.camera, dress: (m, o) => this.meet(m, o), instead, coming: comingModels, forget: this.forget, round: () => this.scans, notes, going: () => (this.unseen || this.first.waiting) && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -233,16 +234,14 @@ export class LookNext {
       if (this.refs.length >= this.pruneAt) { this.refs = this.refs.filter((r) => r.deref()); this.pruneAt = Math.max(1024, this.refs.length * 2); }
       this.refs.push(new WeakRef(material));
     }
-    const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, sameRecord = seen.generation === this.generation;
+    const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, had = seen.undo.length > 0, again = seen.generation === this.generation;
     if (object) seen.object ??= new WeakRef(object);
     seen.generation = this.generation;
+    // its own settings first: a patch may go by one that another patch has changed since, as the haze goes by the blending, which the bloom sets on a bubble
+    undoAll(seen.undo.reverse()); seen.undo = [];
     const mine = !this.on ? [] : this.patches.filter((p) => { try { return p.applies(material, on, record, tier); } catch (e) { lookWarn(p.id, e); return false; } });
-    if (!sameRecord) {
-      const had = seen.undo.length > 0;
-      undoAll(seen.undo.reverse()); seen.undo = [];
-      for (const p of mine) if (p.enter) try { const undo = p.enter(material, on, { material, record, tier }); if (undo) seen.undo.push(undo); } catch (e) { lookWarn(p.id, e); }
-      if (had || seen.undo.length) material.needsUpdate = true;
-    }
+    for (const p of mine) if (p.enter) try { const undo = p.enter(material, on, { material, record, tier }); if (undo) seen.undo.push(undo); } catch (e) { lookWarn(p.id, e); }
+    if (!again && (had || seen.undo.length)) material.needsUpdate = true; // again: only its hook was lost, and the new one asks for that itself
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
