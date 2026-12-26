@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { timeLines } from '../subtitles.ts';
-import { asBeat, decent, sideOfWay, SPEAKER, speakerShot, speakerShots, standsNow, START, type Body, type Said, type Shot } from './speaker-shots.ts';
+import { asBeat, decent, sideOfWay, SPEAKER, speakerShot, speakerShots, standsNow, START, type Body, type Said, type Shot, type Way } from './speaker-shots.ts';
 
 const TICK = 50;
 /** `letters` long: said in letters / 15 s, standing 1 s longer (3 to 8 s). */
@@ -9,8 +9,8 @@ const line = (soulId: string, at: number, letters = 45, to: string | null = null
 const body = (x: number, z: number, front: number | null = null, more: Partial<Body> = {}): Body => ({ p: [x, 0, z], front, ...more });
 /** A ring of `ids`, each facing its middle. */
 const ring = (ids: string[], r = 1, more: Partial<Body> = {}) => new Map(ids.map((id, i) => { const a = i * 2 * Math.PI / ids.length; return [id, body(Math.cos(a) * r, Math.sin(a) * r, a + Math.PI, more)] as const; }));
-const run = (said: Said[], bodies: ReadonlyMap<string, Body> | ((t: number) => ReadonlyMap<string, Body>), until: number, acting?: (t: number) => ReadonlySet<string>) =>
-  speakerShots(said, (t) => ({ bodies: typeof bodies === 'function' ? bodies(t) : bodies, acting: acting?.(t) }), { from: 0, until, tickMs: TICK });
+const run = (said: Said[], bodies: ReadonlyMap<string, Body> | ((t: number) => ReadonlyMap<string, Body>), until: number, acting?: (t: number) => ReadonlySet<string>, way?: Way) =>
+  speakerShots(said, (t) => ({ bodies: typeof bodies === 'function' ? bodies(t) : bodies, acting: acting?.(t) }), { from: 0, until, tickMs: TICK, way });
 const brief = (shots: Shot[]) => shots.map((s) => `${s.kind}:${s.kind === 'together' ? s.must.join('') : s.lead}@${s.at}`);
 /** What holds for every conversation: no picture under 3 s, the lead in it, and no cut over the line between two leads. */
 function sound(shots: Shot[], bodies: (t: number) => ReadonlyMap<string, Body>) {
@@ -63,10 +63,10 @@ test('what is said later changes nothing before', () => {
   for (const t of [6, 8, 14.5, 20, 31]) assert.deepEqual(run(said.filter((l) => l.tick * TICK <= t * 1000), at, t).shots.map((s) => [s.kind, s.lead, s.at]), whole.filter((s) => s.at <= t).map((s) => [s.kind, s.lead, s.at]));
 });
 
-test('nothing: one line in 20 s, a long silence, nobody in the scene', () => {
+test('nothing: one line in 30 s, a long silence, nobody in the scene', () => {
   const two = ring(['a', 'b']);
-  assert.deepEqual(run([line('a', 1), line('b', 25), line('a', 60)], two, 70).shots, []);
-  const over = run([line('a', 1), line('b', 6)], two, 60); assert.equal(over.shots.at(-1)!.until, 26.25, '20 s after the last line began'); assert.equal(over.rests.at(-1)!.why, 'over');
+  assert.deepEqual(run([line('a', 1), line('b', 35), line('a', 70)], two, 80).shots, []);
+  const over = run([line('a', 1), line('b', 6)], two, 60); assert.equal(over.shots.at(-1)!.until, 36.25, '30 s after the last line began'); assert.equal(over.rests.at(-1)!.why, 'over');
   const gone = run([line('a', 1), line('b', 6)], new Map(), 12); assert.deepEqual(gone.shots, []); assert.equal(gone.rests.at(-1)!.why, 'nobody');
 });
 
@@ -112,7 +112,49 @@ test('indoors: a tiny room is one picture; who is in another room is not in the 
 test('the listener: in a longer silence, the one spoken to, once in a while; when it answers there is no cut', () => {
   const three = ring(['a', 'b', 'c']), { shots } = run([line('a', 1), line('b', 8, 45, 'c'), line('c', 21, 45, 'b'), line('b', 38, 45, 'a')], three, 50);
   assert.deepEqual(brief(shots).slice(0, 3), ['speaker:b@8', 'together:abc@13', 'listener:c@18']); assert.equal(shots[2].until, 26, 'from the silence through its answer');
-  assert.equal(shots.slice(3).filter((s) => s.kind === 'listener').length, 0, 'not again within 45 s'); sound(shots, () => three);
+  assert.equal(shots.slice(3).filter((s) => s.kind === 'listener').length, 0, 'once in a conversation'); sound(shots, () => three);
+});
+
+const past = (said: Said[], bodies: Parameters<typeof run>[1], until: number, acting?: (t: number) => ReadonlySet<string>) => run(said, bodies, until, acting, 'shoulder');
+const pairs = (shots: Shot[]) => shots.map((s) => `${s.kind === 'together' ? 'all:' : ''}${s.kind === 'shoulder' ? s.must.join('>') : s.must.join('')}@${s.at}`);
+
+test('over the shoulder: one picture until somebody else speaks, one cut for each change of speaker, from one side', () => {
+  const two = ring(['a', 'b']), { shots } = past([line('a', 1), line('b', 10), line('b', 28), line('a', 45), line('b', 62)], two, 80); sound(shots, () => two);
+  assert.deepEqual(pairs(shots), ['b>a@10', 'a>b@45', 'b>a@62']); assert.equal(shots[0].until, 45, 'the silences and its second line too');
+  assert.equal(new Set(shots.map((s) => sideOfWay([-1, 0, 0], [1, 0, 0], standsNow(s, two.get(s.lead)!)))).size, 1);
+  for (const s of shots) {
+    const [lead, other] = s.must.map((id) => two.get(id)!), eye = standsNow(s, lead), to = (b: Body) => Math.atan2(b.p[2] - eye[1], b.p[0] - eye[0]), off = (a: number) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) / Math.PI * 180;
+    assert.ok(off(Math.atan2(eye[1] - lead.p[2], eye[0] - lead.p[0]) - lead.front!) <= 45, 'the face'); assert.ok(off(Math.atan2(eye[1] - other.p[2], eye[0] - other.p[0]) - other.front!) >= 90, 'the back or the profile');
+    const apart = off(to(lead) - to(other)); assert.ok(apart > 10 && apart < 45, `both in one picture, neither before the other: ${apart}`);
+  }
+});
+
+test('over the shoulder, three to five: whom it speaks to, else the nearest; all after 20 s of silence', () => {
+  const three = new Map([['a', body(0, 0)], ['b', body(1, 0)], ['c', body(0, 2)]]);
+  const { shots } = past([line('b', 1), line('a', 6, 45, 'c'), line('b', 20), line('a', 60)], three, 62); sound(shots, () => three);
+  assert.deepEqual(pairs(shots), ['a>c@6', 'b>a@20', 'all:abc@44'], 'silent since 24');
+  for (const n of [3, 4, 5]) for (const seed of [1, 2, 3, 4]) {
+    const ids = 'abcde'.slice(0, n).split(''), at = ring(ids, 0.6 + n * 0.25); let r = seed * 7919, t = 1; const next = () => (r = r * 48271 % 2147483647) / 2147483647, said: Said[] = [];
+    for (let i = 0; i < 30; i++) { said.push(line(ids[Math.floor(next() * n)], Math.round(t * 20) / 20, 15 + Math.floor(next() * 100))); t += 3 + next() * 12; }
+    const changes = said.slice(2).filter((l, i) => l.soulId !== said[i + 1].soulId).length, s = past(said, at, t).shots; sound(s, () => at);
+    assert.ok(s.every((x) => x.kind !== 'together') && s.length <= changes + 1, `${s.length} pictures, ${changes} changes of speaker`);
+  }
+});
+
+test('over the shoulder: all when one comes or goes, not when one who stood by speaks', () => {
+  const said = [line('a', 1), line('b', 6), line('c', 14), line('a', 22), line('b', 30)], by = ring(['a', 'b', 'c']);
+  assert.deepEqual(pairs(past(said, by, 34).shots).map((x) => x[0]), ['b', 'c', 'a', 'b']);
+  const at = (t: number) => new Map([['a', body(0, 0)], ['b', body(1, 0)], ['c', body(0, t < 18 ? 1 : 1 + (t - 18) * 4)]]), gone = past(said, at, 34).shots; sound(gone, at);
+  assert.deepEqual(pairs(gone), ['b>a@6', 'c>a@14', 'all:ab@20.25', 'a>b@23.25', 'b>a@30']);
+});
+
+test('over the shoulder: at once or faster than 3 s the picture stays; a moving car and a tiny room are one picture; far apart, each alone', () => {
+  const two = ring(['a', 'b']);
+  assert.deepEqual(pairs(past([line('a', 1), line('b', 6), line('a', 6.5)], two, 9).shots), ['b>a@6']);
+  assert.ok(past([1, 3, 5, 7, 9, 11, 13].map((t, i) => line('ab'[i % 2], t, 20)), two, 14).shots.length <= 2);
+  const said = [line('a', 1), line('b', 6), line('a', 15), line('b', 24)];
+  for (const more of [{ ride: 'car' }, { room: { id: 1, size: 'tiny' } }] as const) assert.deepEqual(pairs(past(said, ring(['a', 'b'], 0.6, more), 50).shots), ['all:ab@6']);
+  const far = new Map([['a', body(0, 0)], ['b', body(30, 0)]]); assert.deepEqual(pairs(past(said, far, 28).shots), ['b@6', 'a@15', 'b@24']);
 });
 
 test('in the words of the stage and the planner', () => {
