@@ -749,6 +749,42 @@ pub struct Checked {
     pub parents: Vec<(usize, Id)>,
     /// Wall fields prepared off-clock, indexed by the operation that installs them.
     pub geometry: BTreeMap<usize, DoorGeometry>,
+    /// Given for an edit that brings things in as they stood in another world (#11065); none for any other.
+    pub stood: Option<Stood>,
+}
+
+/// The things of a file that stand in this world already, as runs of ids (`[first, how many]`): an edit that brings in
+/// the next of them may stand those through these, for so they stood ([`wire::STOOD`], #11065).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stood(pub Vec<(Id, u64)>);
+
+impl Stood {
+    /// Whether `id` is one of them.
+    pub fn holds(&self, id: Id) -> bool {
+        self.0.iter().any(|(first, n)| {
+            first.scope() == id.scope()
+                && (id.counter().checked_sub(first.counter())).is_some_and(|k| k < *n)
+        })
+    }
+}
+
+impl Checked {
+    /// This edit as it stood in another world, given what `stood` says is here of it: only the world's own `creator` may
+    /// say so of an edit. A helper under a claim, an operator of the site and a Soul are refused by name.
+    pub fn with_stood(self, stood: Option<Stood>, creator: Id) -> Result<Checked, Refused> {
+        let own = Actor::Creator(creator);
+        let e = &self.edit;
+        if stood.is_some()
+            && (e.actor != own || e.claim.is_some() || crate::operator::acts(e.actor))
+        {
+            return refuse(
+                None,
+                "edit.not-as-it-stood",
+                "only the world's own creator brings things in as they stood; next: send it without that",
+            );
+        }
+        Ok(Checked { stood, ..self })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -840,7 +876,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // this batch makes, checked and made canonical before anything else.
     let mut kinds = world.kinds.clone();
     kinds.extend(defined::kinds_in(tree));
-    let made = define(&mut edit, copy)?;
+    let made = define(&mut edit, copy, world)?;
     let mut defined_names: BTreeSet<String> = defined::nodes(tree)
         .into_iter()
         .map(|(_, full, _)| full)
@@ -859,8 +895,18 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         made.values()
             .filter_map(|(full, _, s, _)| Some((full.clone(), s.clone()?))),
     );
+    // Of the kinds the world has rules of, those it only knows (#11113) are none it can make yet.
+    let makes: BTreeMap<String, Kind> = if made.is_empty() {
+        BTreeMap::new()
+    } else {
+        let pins = copy.header().kinds.iter().map(Name::as_str);
+        let names = pins.chain(defined_names.iter().map(String::as_str));
+        names
+            .filter_map(|n| Some((n.to_owned(), kinds.get(n)?.clone())))
+            .collect()
+    };
     for (i, (_, k, _, entry)) in &made {
-        defined::effects_checked(entry, k, &kinds, &shapes).map_err(|(name, detail)| Refused {
+        defined::effects_checked(entry, k, &makes, &shapes).map_err(|(name, detail)| Refused {
             op: Some(*i),
             name,
             detail,
@@ -1723,6 +1769,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         reads,
         parents,
         geometry,
+        stood: None,
     })
 }
 
@@ -1732,8 +1779,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
 /// By the operation that makes each definition: its full name, its rules and the solids a thing of it stands as.
 type Made = BTreeMap<usize, (String, Kind, Option<Value>, crate::rules::json::Value)>;
 
-fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
+/// A kind of things that the `world` has rules of and neither pins nor defines is defined by its pin alone
+/// ([`asked`]), with an empty record, as a release defines a kind it adds. Only the world's own creator asks so: a
+/// helper under a claim and an operator of the site are refused by name.
+fn define(edit: &mut Edit, copy: &Replica, world: &World) -> Result<Made, Refused> {
     let tree = copy.tree();
+    let own = edit.actor == Actor::Creator(world.creator)
+        && edit.claim.is_none()
+        && !crate::operator::acts(edit.actor);
     let root = tree.node(tree.root()).map(|n| n.id());
     let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
     let mut there: BTreeMap<String, Vec<u8>> = defined::nodes(tree)
@@ -1772,6 +1825,26 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
                 "kind.audience",
                 "a kind is defined for everyone: every copy applies things of it".into(),
             ));
+        }
+        if let Some(full) = asked(fields).map(str::to_owned) {
+            if !own {
+                return Err(no(
+                    "kind.not-the-creators",
+                    "only the world's own creator has it define a kind by its name, and not under a claim"
+                        .into(),
+                ));
+            }
+            let pins = copy.header().kinds.iter().map(Name::as_str);
+            let has = pins.chain(there.keys().map(String::as_str));
+            let (kind, name) = known_new(&full, &world.kinds, has).map_err(|(n, d)| no(n, d))?;
+            *fields = BTreeMap::from([
+                (defined::NAME, Value::Text(name)),
+                (defined::ENTRY, Value::Bytes(Vec::new())),
+            ]);
+            let nothing = crate::rules::json::Value::Obj(Vec::new());
+            made.insert(i, (full.clone(), kind.clone(), None, nothing));
+            there.insert(full, Vec::new());
+            continue;
         }
         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
             return Err(no(
@@ -1827,6 +1900,43 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         })?;
     }
     Ok(made)
+}
+
+/// The longest full pin a kind is asked for by, bytes: a longer one is none, so no refusal repeats it.
+const PIN_MOST: usize = 256;
+
+/// The full pin a `souls:kind` node's `fields` ask for a kind by, when they hold no record: that pin's bytes in the
+/// record's place, as a creator sends it, or an empty record beside the name, as the world keeps it.
+pub(crate) fn asked(fields: &BTreeMap<u64, Value>) -> Option<&str> {
+    let pin = match fields.get(&defined::ENTRY) {
+        Some(Value::Bytes(b)) if b.is_empty() => defined::named(fields)?,
+        Some(Value::Bytes(b)) => std::str::from_utf8(b).ok()?,
+        _ => return None,
+    };
+    (pin.len() <= PIN_MOST && crate::world_model::full_pin(pin).is_some()).then_some(pin)
+}
+
+/// The kind `full` that a world may define by its pin alone: one of things among `known`, where the world `has` none of
+/// that plain name.
+pub(crate) fn known_new<'k, 'a>(
+    full: &str,
+    known: &'k BTreeMap<String, Kind>,
+    mut has: impl Iterator<Item = &'a str>,
+) -> Result<(&'k Kind, Name), (&'static str, String)> {
+    if let Some(there) = has.find(|k| plain(k) == plain(full)) {
+        let why = format!("{there} is a kind of this world: place it by that name");
+        return Err(("kind.collision", why));
+    }
+    match (
+        known.get(full).filter(|k| k.owner == "thing"),
+        Name::new(full),
+    ) {
+        (Some(kind), Some(name)) => Ok((kind, name)),
+        _ => Err((
+            "edit.kind-unknown",
+            format!("{full} is no kind this world's release knows"),
+        )),
+    }
 }
 
 /// Whether the nodes a checked edit read are unchanged since it was planned, on `live`: the first that is not, as the

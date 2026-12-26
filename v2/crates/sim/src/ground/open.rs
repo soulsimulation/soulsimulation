@@ -588,6 +588,18 @@ pub fn off_ground(
     ground: Id,
     changed: &[Id],
 ) -> Result<Option<String>, String> {
+    off_ground_as(before, after, ground, changed, false)
+}
+
+/// [`off_ground`]; with `stood`, for things that come as they stood in another world (#11065), one whose own point lies
+/// within the extent may reach past it, up to [`REACH`] (a hill whose foot runs over the land's edge).
+pub fn off_ground_as(
+    before: &Tree,
+    after: &Tree,
+    ground: Id,
+    changed: &[Id],
+    stood: bool,
+) -> Result<Option<String>, String> {
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
         return Ok(None);
     };
@@ -689,7 +701,12 @@ pub fn off_ground(
         let Some(b) = reach(after, ga, h)? else {
             continue;
         };
-        if past(b, extent) {
+        let over_the_edge = || {
+            let own = super::scene::xform_to(after, h, ga).ok();
+            own.is_some_and(|x| !past([x.pos.x, x.pos.z, x.pos.x, x.pos.z], extent))
+                && !past(b, grow(extent, REACH))
+        };
+        if past(b, extent) && !(stood && over_the_edge()) {
             return Ok(Some(format!(
                 "{} reaches {}, past the open ground's {}",
                 show(k),

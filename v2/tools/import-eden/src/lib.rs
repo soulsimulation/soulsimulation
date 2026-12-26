@@ -33,6 +33,7 @@
 
 pub mod given;
 pub mod json;
+pub mod known;
 pub mod placed;
 
 use json::Json;
