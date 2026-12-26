@@ -101,28 +101,41 @@ fn clicks(l: &Line, seq: u64, thing: Id, steps: u64) -> Vec<i64> {
     turned.collect()
 }
 
-/// A creator turns it round with the page's button, a step at a time, and round again. Turned by one step and left so, it
-/// is drawn back onto its way and goes on.
+/// A creator turns it round with the page's button, a step at a time, where it has room, and round again; the first click
+/// finds it on its way. Turned by one step and left so, it is drawn back onto its way and goes on.
 #[test]
 fn i11232_one_is_turned_round_step_by_step() {
     let l = seeded("i11232-line-steps", &ALL);
     let (_server, _) = l.serve(&[]);
     l.at("stop_1");
-    let stood = where_is(&l.w, l.bus).2;
-    let round = clicks(&l, 1, l.bus, 12);
+    // Beside a stop it would swing into the shelter, which the world refuses.
+    let stood = v3(EDGES[1] * 1_000, 0, -84_000_000);
+    let at = Spot {
+        slot: None,
+        position: stood,
+        orientation: Quat::from_yaw_mdeg(180_000).unwrap(),
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(l.bus);
+    l.edit(1, Op::Move { node, at });
+    l.between(300);
+    let round = clicks(&l, 50, l.bus, 12);
     println!("#11232 clicked: {round:?}");
     let (fault, goes) = then(&l, "clicked round");
     let want: Vec<i64> = (1..=12).map(|k| (180 + 15 * k) % 360).collect();
     assert_eq!(round, want);
     assert_eq!((fault.as_deref(), goes), (Some("line-few-stops"), false));
     assert_eq!(where_is(&l.w, l.bus).2, stood, "where it stood");
-    let back = clicks(&l, 400, l.bus, 12);
+    let back = clicks(&l, 450, l.bus, 12);
     println!("#11232 clicked on: {back:?}");
     assert_eq!(back.last(), Some(&180));
     assert_eq!(then(&l, "clicked round again"), (None, true));
     l.at("stop_2");
     l.at("stop_1");
-    let once = clicks(&l, 800, l.bus, 1);
+    let once = clicks(&l, 850, l.bus, 1);
     assert_eq!(once, [195], "one step");
     let back = (0..100).any(|_| {
         pass(&l.w, Duration::from_millis(100));
