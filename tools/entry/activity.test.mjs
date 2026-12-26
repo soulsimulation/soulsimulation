@@ -44,6 +44,20 @@ test('A1: the forms written for a role', () => {
   assert.deepEqual(d.forms.leave_host.effects.map((x) => x.event), ['left_as_host', 'left_place']);
 });
 
+test('#10933: a short file may bring movements of its own, and a role\'s move may be one', () => {
+  const s = party();
+  s.moves = {sway: {claims: ['locomotion'], blocks: ['locomotion'], cancels_on: ['claim_taken'], effector: 'hand', reach_mm: 600,
+    phases: {start_up_us: 1000000, recovery_us: 1000000}, seated: true,
+    draw: {keys: [{at_permille: 0, hands: null}, {at_permille: 500, hands: null, side_mrad: 200}, {at_permille: 1000, hands: null}]}}};
+  s.roles.guest.move = 'sway';
+  const e = expand(s);
+  assert.deepEqual(e.moves, s.moves);
+  assert.equal(e.roles.guest.move, 'sway');
+  assert.deepEqual(validateEntry(e), []);
+  s.moves.sway.draw.keys[1].side_mrad = 5000;
+  assert.match(validateEntry(expand(s)).map((x) => x.path).join(), /^moves\.sway/);
+});
+
 test('A3: an unknown key, or a role with no link count, is refused by name', () => {
   const s = party();
   s.colour = 'red';
