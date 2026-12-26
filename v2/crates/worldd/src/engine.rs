@@ -2577,9 +2577,9 @@ fn goes_into(
     };
     let stands = holders_stand(c, std::iter::once(&(carrier.body, carrier.feet)));
     level
-        && stands.iter().any(|s| {
-            sim::activity::carry::clear::goes_through(load, way, s).unwrap_or(false)
-        })
+        && stands
+            .iter()
+            .any(|s| sim::activity::carry::clear::goes_through(load, way, s).unwrap_or(false))
 }
 
 /// `part.through-holder` (#8486): `thing` would go `met.1` µm into the body of `met.0` on its way into its carriers'
@@ -6715,7 +6715,8 @@ impl Engine {
                         };
                         Some(crew.iter().map(head).max()? - band[0])
                     };
-                    let into = |c: &crate::assembly::Carrier, a, b| goes_into(bodies, &load, c, [a, b]);
+                    let into =
+                        |c: &crate::assembly::Carrier, a, b| goes_into(bodies, &load, c, [a, b]);
                     let reads = |t: &Tree| crate::assembly::Reads {
                         fixed: geometry(t).clone(),
                         ground: town.versions.of(ground),
