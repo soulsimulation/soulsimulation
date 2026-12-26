@@ -141,6 +141,16 @@ for (const words of [['god', 'pair'], ['soul', '--soul', status.soul, 'pair'], [
 const help = spawnSync(join(c.dir, 'soul'), ['help', 'skill'], { encoding: 'utf8' }).stdout;
 assert.ok(help.includes(`${c.dir}/soul <command>`) && !/node \S*soul\.mjs/.test(help), help.slice(0, 2000));
 console.log('its creator set a bench in it, which its Soul finds');
+// #11111: what its creator says about it, as its Soul reads it and as the creator finds it by its other name.
+const about = god(c, 'about', Object.values(put.names)[0], '--alias', 'old seat', '--what', 'She sat here every evening.', '--use', 'watch the pond');
+assert.ok(about.ok, JSON.stringify(about));
+const saidOf = (w) => {
+  const { id } = soul(w, 'find', 'Bench of the copy').found[0], seen = soul(w, 'inspect', id), by = god(w, 'search', 'old seat').found?.[0];
+  return { what: seen.what, uses: seen.uses, name: by?.name, why: by?.why };
+};
+for (const end = Date.now() + 10_000; !saidOf(c).what; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not read what is said of it');
+const said = saidOf(c);
+assert.deepEqual(said, { what: 'She sat here every evening.', uses: ['watch the pond'], name: 'Bench of the copy', why: ['alias: old seat'] });
 const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
 // Two kinds of its creator's own: a thing of one stands in it, the other is only defined.
 const open = (w) => god(w, 'describe').nodes.find((n) => n.kind === 'eden:ground').id;
@@ -226,6 +236,7 @@ assert.ok(lantern.ok, `one more of their own: ${JSON.stringify(lantern)}`);
 assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
+assert.deepEqual(saidOf(c), said, 'what its creator said of a thing is read in the copy as in that world');
 assert.ok(!JSON.stringify(second).includes(letter));
 const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
 assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');

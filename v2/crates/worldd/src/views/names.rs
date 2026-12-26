@@ -13,6 +13,11 @@ pub const PUBLIC_WORDS: u64 = 27;
 // The existing gateway world-link frame limit; optional metadata never enlarges that contract.
 const FRAME_MOST: usize = 16 << 20;
 
+/// The words reference `r` names among those of the file the world was opened from (#11111), everyone's to read.
+pub fn given_words(names: &PublicNames, r: Id) -> Option<Vec<u8>> {
+    import_eden::given::words_of(names, r).map(|text| text.as_bytes().to_vec())
+}
+
 pub fn attach(reply: &mut BTreeMap<u64, Value>, names: &PublicNames) {
     if reply.contains_key(&wire::REFUSED) {
         return;
