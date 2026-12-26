@@ -18,9 +18,10 @@ fn fast() -> Option<Paces> {
     paces([2_800, 3_200, 4_000])
 }
 
-/// The yard, its beams fetched as well (a form that walks to the beam and takes it in a hand), with a chair on open ground
-/// and a wall 8 m long, 2.5 m high and 0.2 m thick beside the way from the stand to the bay: its near face 0.75 m south of
-/// where a crew that has carried frame A clear of the stand sets out east.
+/// The yard, its beams fetched as well (a form that walks to the beam and takes it in a hand), with two chairs on open
+/// ground, one with its own form to sit down and one whose entry has none (the engine's own sit), and with a wall 8 m long,
+/// 2.5 m high and 0.2 m thick beside the way from the stand to the bay: its near face 0.75 m south of where a crew that has
+/// carried frame A clear of the stand sets out east.
 fn walled_yard() -> (String, Vec<(String, Json)>, BTreeMap<String, u64>) {
     let (facts, mut entries, slots) = yard();
     let fetch = r#"{"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
@@ -34,28 +35,36 @@ fn walled_yard() -> (String, Vec<(String, Json)>, BTreeMap<String, u64>) {
             forms.push(("fetch".into(), json::parse(fetch).unwrap()));
         }
     }
-    let entry = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../content/kinds/seating/chair.json"
-    );
-    let entry = json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap();
-    entries.push(("eden:chair".into(), entry));
-    let kind = format!(
-        r#"{{"ref": "testworld-chair@1", "hash": "{}", "name": "eden:chair", "form": "point"}}"#,
-        to_hex(&sha256(b"souls/testworld/testworld-chair@1"))
-    );
-    let chair = r#"{"id": "chair", "def": "testworld-chair@1", "ref": "testworld-chair@1", "parent": null, "name": "a chair",
-        "pose": [36000, 0, -12000, 0], "scale_ppm": 1000000,
-        "slots": [{"n": 1, "id": "s1", "kind": "sit", "at": [0, 470, 20], "yaw": 0}]}"#;
-    let wall = r#"{"id": "wall", "def": "testworld-box@1", "ref": "testworld-box@1", "parent": null, "name": "a wall",
-        "pose": [47000, 0, -27000, 0], "scale_ppm": 1000000, "solids": [[0, 0, 4000, 100, 0, 0, 2500, 5, 0]]}"#;
+    let chair = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/seating/chair.json");
+    let chair = json::parse(&std::fs::read_to_string(chair).unwrap()).unwrap();
+    let (mut kinds, mut things) = (Vec::new(), Vec::new());
+    for (name, x) in [("chair", 36_000), ("bare_chair", 8_000)] {
+        let Json::Obj(mut entry) = chair.clone() else {
+            panic!("an entry")
+        };
+        entry.retain(|(k, _)| k != "kind" && (k != "forms" || name == "chair"));
+        entry.push(("kind".into(), Json::s(&format!("eden:{name}"))));
+        entries.push((format!("eden:{name}"), Json::Obj(entry)));
+        kinds.push(format!(
+            r#"{{"ref": "testworld-{name}@1", "hash": "{}", "name": "eden:{name}", "form": "point"}}"#,
+            to_hex(&sha256(format!("souls/testworld/testworld-{name}@1").as_bytes()))
+        ));
+        things.push(format!(
+            r#"{{"id": "{name}", "def": "testworld-{name}@1", "ref": "testworld-{name}@1", "parent": null,
+            "name": "{name}", "pose": [{x}, 0, -12000, 0], "scale_ppm": 1000000,
+            "slots": [{{"n": 1, "id": "s1", "kind": "sit", "at": [0, 470, 20], "yaw": 0}}]}}"#
+        ));
+    }
+    things.push(r#"{"id": "wall", "def": "testworld-box@1", "ref": "testworld-box@1", "parent": null, "name": "a wall",
+        "pose": [47000, 0, -27000, 0], "scale_ppm": 1000000, "solids": [[0, 0, 4000, 100, 0, 0, 2500, 5, 0]]}"#.to_owned());
     let Json::Obj(mut top) = json::parse(&facts).unwrap() else {
         panic!("facts")
     };
     for (k, v) in &mut top {
         match (k.as_str(), v) {
-            ("kinds", Json::Arr(a)) => a.push(json::parse(&kind).unwrap()),
-            ("things", Json::Arr(a)) => a.extend([chair, wall].map(|t| json::parse(t).unwrap())),
+            ("kinds", Json::Arr(a)) => a.extend(kinds.iter().map(|k| json::parse(k).unwrap())),
+            ("things", Json::Arr(a)) => a.extend(things.iter().map(|t| json::parse(t).unwrap())),
             _ => {}
         }
     }
@@ -104,6 +113,12 @@ impl Paced {
         self.done(rx, "walked")
     }
 
+    fn sat_down(&mut self, who: usize, on: &str) -> i64 {
+        let on = Some(self.nodes[on]);
+        let rx = (self.w).soul(self.souls[who], "eden:sit", on, BTreeMap::new());
+        self.done(rx, "sat down")
+    }
+
     /// Where `who`'s body was on the ground after each tick past `from` that moved it, as the log has it.
     fn way(&self, who: usize, from: i64) -> BTreeMap<i64, Vec3> {
         let body = self.w.body_of(self.souls[who]);
@@ -150,8 +165,8 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 }
 
 /// The errands of the first test, each by one Soul: how many ticks it took. A walk of [`FAR`] over open ground, and a
-/// beam fetched and a chair sat on from as far, whose forms do the walking.
-const ERRANDS: [fn(&mut Paced) -> i64; 4] = [
+/// beam fetched and a chair sat on from as far, whose forms do the walking; and a chair without a form.
+const ERRANDS: [fn(&mut Paced) -> i64; 5] = [
     |p| p.walked(0, 36_000_000 - FAR, -20_000_000),
     |p| p.walked(1, 43_000_000, -24_000_000 + FAR),
     |p| {
@@ -159,25 +174,22 @@ const ERRANDS: [fn(&mut Paced) -> i64; 4] = [
         let rx = p.w.soul(p.souls[1], "mars:fetch", beam, BTreeMap::new());
         p.done(rx, "fetched")
     },
-    |p| {
-        let chair = Some(p.nodes["chair"]);
-        let rx = p.w.soul(p.souls[0], "eden:sit", chair, BTreeMap::new());
-        p.done(rx, "sat down")
-    },
+    |p| p.sat_down(0, "chair"),
+    |p| p.sat_down(2, "bare_chair"),
 ];
 
 #[test]
 fn a_world_walks_twice_as_fast_and_the_one_beside_it_notices_nothing() {
     let (facts, entries, _) = walled_yard();
     let world = (facts.as_str(), entries.as_slice());
-    let mut alone = Paced::start(world, None, 2);
+    let mut alone = Paced::start(world, None, 3);
     let took = ERRANDS.map(|e| e(&mut alone));
     assert_eq!(alone.root_says(), None, "a world given no paces says none");
     let alone = alone.w.bytes();
 
     // The same errands in an ordinary world and in a fast one, both served now, turn by turn.
-    let mut beside = Paced::start(world, None, 2);
-    let mut quick = Paced::start(world, fast(), 2);
+    let mut beside = Paced::start(world, None, 3);
+    let mut quick = Paced::start(world, fast(), 3);
     let both = ERRANDS.map(|e| (e(&mut beside), e(&mut quick)));
     println!("errands alone {took:?} ticks; beside a fast world, and in it: {both:?}");
     assert_eq!(both.map(|b| b.0), took);
