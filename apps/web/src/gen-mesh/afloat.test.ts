@@ -1,0 +1,96 @@
+// A floating thing lies in the water by its own hull; on land it stands where it was put; no water is seen inside it.
+//   node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/gen-mesh/afloat.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
+import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
+import transportKit from '../../../../packages/world-compiler/src/core-kit/transport.json' with { type: 'json' };
+import { floatOf } from './afloat.ts';
+import { buildKit } from './kit.mesh.ts';
+import { MaterialLib } from './materials.ts';
+import { animate, bindMotionModel, isBoat } from './motion.ts';
+
+const LEVEL = -0.3, SINK = 0.03; // still water is drawn 3 cm below its level (WorldEntityLayer.ts)
+const kits = [...terrainKit, ...transportKit] as unknown as DefInput[];
+const shape = (def: { make: unknown }) => { const o = new THREE.Group(); o.add(buildKit({ v: 2, ...(def.make as { args: object }).args }, { materials: new MaterialLib(), tint: (_k, f) => f, params: {}, state: {} })); return o; };
+
+function world() {
+  const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'afloat' }), have = new Set(CORE_KIT.map((d) => d.name));
+  for (const d of [...CORE_KIT, ...kits.filter((d) => !have.has(d.name) && (have.add(d.name), true))]) w.defineDef(d, 'core', 0);
+  const r = applyBatch(w, { ops: [
+    { op: 'place', def: 'core/lake@1', name: 'lake', shape: { area: [[-60, -60], [60, -60], [60, 60], [-60, 60]] }, params: { level: LEVEL } },
+    { op: 'place', def: 'core/rowing-boat@1', name: 'boat', p: [10, 10] },
+  ] } as never, 'god', 0) as { result: { accepted: boolean } };
+  assert.equal(r.result.accepted, true, JSON.stringify(r.result).slice(0, 400));
+  return w;
+}
+const lowest = (o: THREE.Object3D) => { o.updateWorldMatrix(true, true); return new THREE.Box3().setFromObject(o, true); };
+
+test('every boat of the kit lies with about a third of its hull under water, by its own shape', () => {
+  const said: Record<string, number> = {};
+  for (const def of transportKit as unknown as { name: string; tags: string[]; anchor?: string; make: { gen?: string } }[]) {
+    if (!isBoat(def as never) || def.make.gen !== 'kit/2') continue;
+    const h = floatOf(shape(def))!, under = h.sinks - h.bottom; said[def.name] = +h.sinks.toFixed(3);
+    assert.ok(h.rim > h.bottom && under >= (h.rim - h.bottom) / 3 - 1e-9, `${def.name}: ${JSON.stringify(h)}`);
+    if (h.bottom < 0) assert.ok(h.sinks < 0.1, `${def.name} has its depth in its shape already`);
+  }
+  console.log(said);
+  assert.ok(Object.keys(said).length >= 3);
+});
+
+test('afloat it goes down and up with the swell, never lifting out; on land and on a deck over the water it stays', () => {
+  const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!; bindMotionModel(w);
+  const at = (x: number, z: number, y: number, t: number) => { const o = shape(def as never); o.position.set(x, y, z); animate(o, e, def, 1e9 + t, { y, yaw: 0 }); return o; };
+  let hi = -Infinity, lo = Infinity;
+  for (let t = 0; t < 60; t += 0.25) { const b = lowest(at(10, 10, LEVEL, t)).min.y - (LEVEL - SINK); hi = Math.max(hi, b); lo = Math.min(lo, b); }
+  assert.ok(hi < -0.03 && lo > -0.35, `its lowest point from the drawn water: ${lo.toFixed(3)} to ${hi.toFixed(3)} m`);
+  for (const [x, z, y] of [[200, 200, 0], [10, 10, 1.2]]) { let mid = 0, n = 0; for (let t = 0; t < 78.2; t += 0.1) { mid += at(x, z, y, t).position.y - y; n++; } assert.ok(Math.abs(mid / n) < 0.02, `at ${x},${z} on ${y}: ${mid / n}`); }
+});
+
+test('no water is seen inside the hull, from above and from the side, at the top and the foot of the swell', () => {
+  const o = shape((transportKit as unknown as { name: string; make: unknown }[]).find((d) => d.name === 'core-rowing-boat')!), h = floatOf(o)!; o.updateWorldMatrix(true, true);
+  const lid = o.getObjectByName('hull-lid') as THREE.Mesh, hull = o.children[0], ray = new THREE.Raycaster(); assert.ok(lid); assert.equal(lid.renderOrder, 1); delete (lid as { raycast?: unknown }).raycast;
+  let inside = 0, seen = 0;
+  for (const water of [h.sinks - SINK - 0.07, h.sinks - SINK, h.sinks - SINK + 0.07]) for (const eye of [[0, 6, 0.01], [3, 3, 0], [0, 2, 5], [4, 1.2, 2]]) for (let x = -0.6; x <= 0.6; x += 0.1) for (let z = -1.5; z <= 1.5; z += 0.15) {
+    const from = new THREE.Vector3(...eye as [number, number, number]), to = new THREE.Vector3(x, water, z); ray.set(from, to.clone().sub(from).normalize());
+    const wet = from.distanceTo(to), solid = ray.intersectObject(hull, true)[0]?.distance ?? Infinity; if (solid < wet) continue; // behind the hull's side
+    const under = new THREE.Raycaster(to, new THREE.Vector3(0, -1, 0)).intersectObject(hull, true).length > 0; if (!under) continue; // beside the hull
+    inside++; if (!((ray.intersectObject(lid)[0]?.distance ?? Infinity) < wet)) seen++;
+  }
+  assert.ok(inside > 100, `${inside}`); assert.ok(seen <= inside * 0.01, `${seen} of ${inside} looks see water in the hull`);
+});
+
+test('the lid covers the hull and nothing beside it: the lake is drawn between a boat and its oars', () => {
+  for (const def of transportKit as unknown as { name: string; tags: string[]; anchor?: string; make: { gen?: string } }[]) {
+    if (!isBoat(def as never) || def.make.gen !== 'kit/2') continue;
+    const o = shape(def); floatOf(o); o.updateWorldMatrix(true, true); const lid = o.getObjectByName('hull-lid') as THREE.Mesh | undefined; if (!lid) continue; delete (lid as { raycast?: unknown }).raycast;
+    const box = new THREE.Box3().setFromObject(o, true), ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), up = new THREE.Vector3(0, 1, 0); let on = 0, bare = 0;
+    for (let x = box.min.x; x <= box.max.x; x += 0.03) for (let z = box.min.z; z <= box.max.z; z += 0.03) {
+      ray.set(new THREE.Vector3(x, 9, z), down); const hit = ray.intersectObject(lid)[0]; if (!hit) continue; on++;
+      ray.set(new THREE.Vector3(x, -9, z), up); if (!((ray.intersectObject(o.children[0], true)[0]?.point.y ?? Infinity) < hit.point.y)) bare++; // seen from below
+    }
+    assert.ok(on > 100 && bare <= on * 0.01, `${def.name}: ${bare} of ${on} places of the lid have no hull under them`);
+  }
+});
+
+test('in 0.10 m of water the hull lies still on the bed, from the first picture on', () => {
+  const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!, o = shape(def as never); bindMotionModel(w);
+  w.terrain.peek = w.terrain.sample = () => LEVEL - 0.1;
+  for (let t = 0; t < 3; t += 1 / 30) { o.position.set(10, LEVEL, 10); animate(o, e, def, 2e9 + t, { y: LEVEL, yaw: 0 }); assert.ok(Math.abs(o.position.y - (LEVEL - 0.1)) < 1e-6, `its foot ${o.position.y - (LEVEL - 0.1)} m over the bed at ${t}`); }
+});
+
+test('the water under a resting boat is looked up once a second, and an edit under it is seen', () => {
+  const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!, o = shape(def as never); bindMotionModel(w);
+  let asked = 0, bed = LEVEL - 2; w.terrain.peek = w.terrain.sample = () => { asked++; return bed; };
+  const at = (t: number, x = 10) => { o.position.set(x, LEVEL, 10); animate(o, e, def, 3e9 + t, { y: LEVEL, yaw: 0 }); return o.position.y; };
+  for (let t = 0; t < 0.95; t += 1 / 60) at(t); assert.equal(asked, 1);
+  at(0.96, 10.2); assert.equal(asked, 2);
+  bed = LEVEL - 0.1; assert.ok(Math.abs(at(2.6) - bed) < 1e-6, 'it lies on the raised bed');
+});
+
+test('equal boats are read once and share the lid\'s shape', () => {
+  const def = (transportKit as unknown as { name: string; make: unknown }[]).find((d) => d.name === 'core-rowing-boat')!, a = shape(def), b = a.clone(true);
+  floatOf(a); const g = (a.getObjectByName('hull-lid') as THREE.Mesh).geometry; floatOf(b);
+  assert.equal((b.getObjectByName('hull-lid') as THREE.Mesh).geometry, g); assert.deepEqual(floatOf(a), floatOf(b));
+});
