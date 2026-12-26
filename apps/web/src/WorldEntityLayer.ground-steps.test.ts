@@ -13,7 +13,7 @@ import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
 type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; drawn: Map<string, { obj: THREE.Object3D }>; ahead: Map<string, unknown>; streamParts: unknown; streamQueue: string[]; streamQueued: Set<string>; ring: unknown;
-  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void };
+  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void; filling: boolean };
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
 /** 3 km of flat sheets, seen from 200 m beside the field (`at`); two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
@@ -125,21 +125,41 @@ test('when the wait is over, what lies only on the square still under way stays 
   assert.ok(apart > 0, 'the time was over before the second was made'); assert.ok(both(self)); for (const e of only) assert.ok(top(e) > 1.5, 'it lies on the real ground at the end'); assert.equal(self.ahead.size, 0); layer.dispose();
 });
 
-/** Every square is rough, three fields span most of them, and the tiles come one square each `every` ms, the nearest first, on a clock that a
- *  slow machine would see. When each square was shown, in ms after its own tiles. */
-async function arriving(every: number, ms: number, from: [number, number], during: (w: Awaited<ReturnType<typeof world>>, frame: number) => void = () => {}) {
-  const all: string[] = []; for (let x = -6; x < 6; x++) for (let z = -6; z < 6; z++) all.push(`${x},${z}`);
-  const box = (x0: number, z0: number, x1: number, z1: number) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], w = await world('core/lawn@1', all, box(100, -450, 1500, 500), [box(-900, -900, 700, 100), box(-600, -900, 1000, 150)], from[1]);
-  w.frame(from[0]); const list = [...w.asked()], came = new Map<string, number>(), after = new Map<string, number>();
-  await slowly(ms, () => { const t0 = performance.now(); for (let n = 0, i = 0; n < 4000 && after.size < list.length; n++) {
-    while (i < list.length && performance.now() - t0 >= i * every) { const [x, z] = list[i++]; w.give(x, z, 2 * M); came.set(`${x},${z}`, performance.now()); }
-    during(w, n); w.frame(from[0]); for (const k of w.self.sectors.keys()) if (!after.has(k)) after.set(k, performance.now() - (came.get(k) ?? performance.now()));
-  } }); w.layer.dispose(); return { list: list.map(String), after };
+/** Twelve rough squares under one wide field; the tiles come one square each `every` ms, the nearest first, on a slow machine's clock.
+ *  When each square was shown, in ms after its own tiles. */
+async function arriving(every: number, ms: number, x: number, during: (w: Awaited<ReturnType<typeof world>>, frame: number) => void = () => {}) {
+  const rough: string[] = []; for (let i = 0; i < 4; i++) for (let j = -1; j < 2; j++) rough.push(`${i},${j}`);
+  const w = await world('core/lawn@1', rough, [[20, -240], [1000, -240], [1000, 500], [20, 500]], [], 120), came = new Map<string, number>(), after = new Map<string, number>();
+  w.frame(x); const list = w.asked().filter(([i, j]) => rough.includes(`${i},${j}`)); assert.equal(list.length, rough.length);
+  await slowly(ms, () => { const t0 = performance.now(); for (let n = 0, i = 0; n < 3000 && after.size < list.length; n++) {
+    while (i < list.length && performance.now() - t0 >= i * every) { const [a, b] = list[i++]; w.give(a, b, 2 * M); came.set(`${a},${b}`, performance.now()); }
+    during(w, n); w.frame(x); for (const k of w.self.sectors.keys()) if (came.has(k) && !after.has(k)) after.set(k, performance.now() - came.get(k)!);
+  } }); w.layer.dispose(); return { first: list[0].join(), all: list.length, after };
 }
-test('while tiles come one after another, the ground under the camera is shown as soon as it is made', async () => {
-  const { list, after } = await arriving(100, 0.25, [512, 120]), [first] = list; assert.ok(['1,0', '2,0'].includes(first)); assert.ok(after.get(first)! < 400, `${after.get(first)} ms after its tiles`);
-  assert.equal(after.size, list.length, 'all came'); 
+test('while tiles come one after another, the ground under the camera is shown as soon as it is made, and all the rest comes too', async () => {
+  const { first, all, after } = await arriving(100, 0.25, 640); assert.equal(first, '2,0'); assert.ok(after.get(first)! < 400, `${after.get(first)} ms after its tiles`); assert.equal(after.size, all);
 });
 test('somebody who shapes the next square again and again does not keep the ground under the camera away', async () => {
-  const { after } = await arriving(100, 1, [560, 120], (w, n) => { if (n % 15 === 14) w.give(3, 0, n % 2 ? M : 2 * M); }); assert.ok(after.get('2,0')! < 1000, `${after.get('2,0')} ms after its tiles`);
+  const { after } = await arriving(100, 1, 640, (w, n) => { if (n % 15 === 14) w.give(3, 1, n % 2 ? M : 2 * M); }); assert.ok(after.get('2,0')! < 1000, `${after.get('2,0')} ms after its tiles`);
+});
+test('while the page fills in, a first real square builds nothing that is not drawn yet; the fill draws it on the new ground', async () => {
+  for (const at of [120, -200]) {   // under the camera, and further off
+    const more = Array.from({ length: 6 }, (_, k) => [[540 + k, 20], [740, 20], [740, 235], [540 + k, 235]]), { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, more, at), later = more.map((_, i) => self.model.get(`more${i}`)!);
+    for (const e of later) { self.drawn.get(e.id)!.obj.removeFromParent(); self.drawn.delete(e.id); } self.filling = true;
+    frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); for (let i = 0; i < 1500 && !both(self); i++) frame();
+    assert.ok(both(self)); assert.equal(later.filter((e) => self.drawn.has(e.id)).length, 0, 'none was built with the square');
+    self.rebuildTerrain(new Set(['8,0'])); assert.equal(later.filter((e) => self.drawn.has(e.id)).length, 0, 'nor when its ground is shaped');
+    for (const e of later) self.draw(e, false); self.filling = false;   // as the fill does
+    for (const e of later) { let low = Infinity; self.drawn.get(e.id)!.obj.traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i += 20) low = Math.min(low, p.getY(i)); }); assert.ok(low > 1.5, `it lies at ${low} m`); } layer.dispose();
+  }
+});
+test('under the camera no frame is long either: the ground is shown at once, a small thing with it, a wide field soon after, each in one piece', async () => {
+  const small = [[540, 100], [548, 100], [548, 108], [540, 108]], { self, layer, give, asked, frame, heights } = await world('core/lawn@1', ROUGH, undefined, [small], 120), first = self.model.get('more0')!;
+  frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let shown = 0, laid = 0, longest = 0;
+  await slowly(0.5, () => { const t0 = performance.now(); for (let n = 0; n < 3000 && !laid; n++) {
+    const t = performance.now(); frame(); const now = performance.now(); longest = Math.max(longest, now - t); if (!shown && ROUGH.some((k) => self.sectors.has(k))) shown = now - t0;
+    const at = heights(); assert.ok(at.every((y) => Math.abs(y) < 0.5) || at.every((y) => Math.abs(y - 2) < 0.5), `half laid: ${at}`); if (at[0] > 1.5) laid = now - t0;
+  } });
+  assert.ok(shown > 0 && shown <= laid, `${shown} ms, ${laid} ms`); assert.ok(laid - shown < 3000, `it followed after ${laid - shown} ms`); assert.ok(longest < 80, `a frame of ${longest} ms`);
+  for (let i = 0; i < 50; i++) frame(); let low = Infinity; self.drawn.get(first.id)!.obj.traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i)); }); assert.ok(low > 1.5); assert.equal(self.ahead.size, 0); layer.dispose();
 });
