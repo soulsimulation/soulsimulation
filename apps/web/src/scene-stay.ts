@@ -18,13 +18,16 @@ import type { NodeRec } from './v2-engine/source/source.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5, SIGHTS = .2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5;
 /** A scene's row while only the number of scenes is shown. */
 const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
 
 /** What Broadcast hands over of itself and its director: imported here, both would leave the page's first file for one that
  *  every piece shares. */
 export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; maxHold: number; fov: number };
+
+type V3 = readonly [number, number, number];
+const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class SceneStay {
   private readonly b: WorldBroadcast; private readonly of: Handed;
@@ -34,9 +37,11 @@ export class SceneStay {
   readonly book = new SceneBook();
   readonly reader = new SceneReader(entityOf);
   /** #10946: the calm hold of its shots (scene-hold.ts); whose framing it last saw, and whether the picture was its own. */
-  readonly hold = new SceneHold(); holdOn = ['', '']; holdPrepared = -Infinity; steadied = false;
-  /** Whether the filmed Soul was seen, asked `SIGHTS` times a second; and a way being looked at, a place a picture. */
-  sight = { of: '', at: -Infinity, seen: true }; path: { to: readonly number[]; places: readonly (readonly [number, number, number])[]; next: number } | null = null;
+  readonly hold = new SceneHold(); holdOn = ['', '']; steadied = false;
+  /** What is to be looked at on the drawn scene: whether the filmed Soul's head is seen from where the camera stands, and a way
+   *  for the camera, some places at a time. It is looked at in Broadcast's own check of the picture (`look`), four times a
+   *  second and in its one query: a query of the hold's own would go over the bounds of the whole town once more. */
+  sight: { of: string; eye: V3; head: V3; seen: boolean } | null = null; path: { places: readonly V3[]; next: number; since: number; free: boolean | null } | null = null;
   scenesAt = -Infinity;
   staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
@@ -46,7 +51,7 @@ export class SceneStay {
   get wanted(): boolean { return channels.wanted; }
   get turned(): boolean { return channels.wanted && channels.on !== (this.staying?.id.slice(6) ?? null); }
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
-  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
+  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
   /** Nobody is there. */
   nobody(now: number): void { if (!channels.wanted) return; channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
@@ -56,10 +61,20 @@ export class SceneStay {
   waited(seconds: number, now: number): boolean { const on = this.staying; if (!on || seconds < STAY_WAIT) return false; on.plain = now + PLAIN_HOLD; on.plainAt = now; return true; }
   /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
    *  long one already); null: as Broadcast has it. */
-  picture(pose: CameraPose | null, held: boolean, planned: boolean, cut: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number, roots: readonly THREE.Object3D[]): CameraPose | null {
+  picture(pose: CameraPose | null, held: boolean, planned: boolean, cut: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const b = this.b;
     if (!this.staying || b.framing?.path === 'ride') { if (this.steadied && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; return null; }
-    return pose && b.framing ? this.calmly(pose, cut, planned, frame, aspect, now, dt, roots) : null;
+    return pose && b.framing ? this.calmly(pose, cut, planned, frame, aspect, now, dt) : null;
+  }
+  /** Looks at what the hold asked for. Called inside Broadcast's own query of the drawn scene. */
+  look(): void {
+    const r = this.b.rendered, s = this.sight, w = this.path, open = (p: V3, head: V3) => r.reach(p, head) >= off(p, head) - .6;
+    if (!this.staying || !s) return;
+    s.seen = open(s.eye, s.head);
+    for (let n = 0; n < 3 && w && w.free === null; n++) {
+      const p = w.places[w.next], q = w.places[w.next - 1];
+      if (!r.clear(p, .35) || !open(p, s.head) || q && r.reach(q, p) < off(q, p) - .05) w.free = false; else if (++w.next >= w.places.length) w.free = true;
+    }
   }
   /** #10946: the scenes going on, told to the page's line at most once a second (twice while staying); and the scene the
    *  viewer stays on as the director's choice, or null. */
@@ -102,7 +117,7 @@ export class SceneStay {
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay' };
   }
   /** #10946: the picture while the viewer stays: the shot on screen for its time, then what Broadcast shows by then. */
-  calmly(view: CameraPose, cut: boolean, planned: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number, roots: readonly THREE.Object3D[]): CameraPose | null {
+  calmly(view: CameraPose, cut: boolean, planned: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const on = this.staying!, choice = this.b.choice, was = this.b.rundownHeld(), asked = this.b.framing!, fresh = this.holdOn[0] !== on.id;
     if (choice?.kind !== 'subjects' || choice.key !== on.id) return null;
     if (fresh || on.settled) this.hold.reset();
@@ -115,30 +130,25 @@ export class SceneStay {
     const went = on.went, v = went?.id === first && dt > 0 ? went.v + (Math.min(40, Math.hypot(e.p[0] - went.p[0], e.p[2] - went.p[2]) / dt) - went.v) * Math.min(1, dt / .5) : 0, fast = v > (went?.fast ? SLOWER : FAST); on.went = { id: first, p: [...e.p], v, fast };
     on.seen.set(first, (on.seen.get(first) ?? 0) + dt);
     const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
-    // (dear in a whole town, so never much of it in one picture: the scene is listed once a second, in a picture of its own
-    // and shared with `measure`; sight lines go by the matrices last drawn, with no walk of the scene)
-    const listed = () => { const last = Math.max(this.b.emptyPrepared, this.holdPrepared); if (now - last < 1 && now >= last) return this.holdPrepared !== now && this.b.emptyPrepared !== now; this.b.rendered.prepare(roots); this.holdPrepared = now; return false; };
-    const open = (p: readonly [number, number, number]) => this.b.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
     const heads = (but?: string) => this.b.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const line = (x: string) => this.b.speaking.get(x) ?? -Infinity, speaker = there.filter(x => line(x) > -Infinity).sort((a, b) => line(b) - line(a))[0];
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.b.speaking.get(x) ?? -Infinity) < 20),
-      sees: v => { if (!this.of.inFrame(v as unknown as CameraPose, aspect, head)) return false;
-        const s = this.sight.of === first ? this.sight : this.sight = { of: first, at: -Infinity, seen: true };
-        if ((now - s.at >= SIGHTS || now < s.at) && listed()) { s.at = now; s.seen = this.b.rendered.drawn(() => open(v.position)); }
-        return s.seen; },
+      sees: v => { const s = this.sight = { of: first, eye: v.position, head, seen: this.sight?.of === first ? this.sight.seen : true }; return this.of.inFrame(v as unknown as CameraPose, aspect, head) && s.seen; },
       covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
       // (while one of them speaks it is that one's face; else whoever's)
       faces: v => Math.max(...(speaker ? [speaker] : there.length ? there : [first]).map(x => { const s = frame[x], dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); })),
       // (and nothing between one place and the next, a thin wall say, and nobody's head)
       way: path => {
-        const to = path.at(-1)!, all = heads(); if (!path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6))) { this.path = null; return false; }
-        const near = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .5, on = this.path && near(to, this.path.to) && near(path[0], this.path.places[0]) ? this.path : this.path = { to, places: path, next: 0 }; if (!listed()) return null;
-        const i = on.next++, p = on.places[i], q = on.places[i - 1];
-        const free = this.b.rendered.drawn(() => this.b.rendered.clear(p, .35) && open(p) && (!q || this.b.rendered.reach([...q], [...p]) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05));
-        if (free && on.next < on.places.length) return null;
-        this.path = null; return free; } });
-    this.holdOn = [on.id, asked.id]; this.steadied = out.own;
+        const all = heads(), w = this.path, last = path.length - 1;
+        if (!path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6))) { this.path = null; return false; }
+        // (the same way while its ends stay within half a metre; never looked at, on a page that has no scene to look at: none)
+        const same = w && now - w.since < WAY_WAIT * 2 && off(path[0], w.places[0]) < .5 && off(path[last], w.places[last]) < .5;
+        if (same && w.free !== null) { this.path = null; return w.free; }
+        if (w && now - w.since >= WAY_WAIT && now - w.since < WAY_WAIT * 2) { this.path = null; return false; }
+        if (!same) this.path = { places: path, next: 0, since: w && now - w.since < WAY_WAIT ? w.since : now, free: null };
+        return null; } });
+    this.holdOn = [on.id, asked.id]; this.steadied = out.own; if (!out.own) this.sight = this.path = null;
     // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
     this.b.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
     return out.view as unknown as CameraPose;

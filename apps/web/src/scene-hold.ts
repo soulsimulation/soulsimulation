@@ -95,16 +95,18 @@ export class SceneHold {
     if (f.covered?.(v) && !f.covered(f.view)) this.coveredAt ??= f.now; else this.coveredAt = null;
     if (f.faces && f.faces(v) < -.35 && f.faces(f.view) > 0) this.awayAt ??= f.now; else this.awayAt = null;
     const may = f.now - this.turnedAt >= HOLD.turns, back = may && this.awayAt !== null && f.now - this.awayAt >= HOLD.away, front = may && this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered;
-    const lost = this.gone || front || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
-    if (lost || (back || age >= least) && f.now - this.asked >= .5) {
+    const age = f.now - this.since;
+    // (hidden or gone: no looking for a way first)
+    if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
+    if ((back || front || age >= least) && f.now - this.asked >= .5) {
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position);
       const size = (p.r * Math.tan(v.fov * Math.PI / 360)) / Math.max(.01, q.r * Math.tan(f.view.fov * Math.PI / 360));
-      const free = !this.gone && round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
+      const free = round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
       if (free === null) return { view: v, own: true, cut: false };
       this.asked = f.now;
       if (free) {
         this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back || front) this.turnedAt = f.now;
-      } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back || front) this.turnedAt = f.now; return this.take(f, true); }
+      } else if (front || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back || front) this.turnedAt = f.now; return this.take(f, true); }
     }
     return { view: v, own: true, cut: false };
   }

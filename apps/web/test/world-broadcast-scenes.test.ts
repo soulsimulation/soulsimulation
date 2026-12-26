@@ -1,6 +1,7 @@
 // #10946: Broadcast staying on a scene, with the page's own director, picker and framing (the planner is the stand-in).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Group } from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
 import { HOLD } from '../src/scene-hold.ts';
@@ -19,6 +20,8 @@ const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, numb
 const PLACE: Record<string, [number, string]> = { ada: [0, 'paint'], bo: [1.5, 'paint'], cass: [40, 'dance'], dov: [41, 'dance'], eli: [90, 'idle'] };
 type Row = { t: number; key: string; souls: string[]; path: string; stay: string | null; cut: boolean; shot: string };
 await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })); // (on the page: once the line is due)
+/** The scene drawn: nothing in it stands in the way, till a test says so. */
+const drawn = [new Group()];
 async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = false) {
   const b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
   const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
@@ -27,7 +30,7 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   clock = 0; const off = channels.subscribe(() => {}); await loaded();
   while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
   let t = 0; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
-  const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
+  const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
   return { b, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
@@ -112,6 +115,9 @@ test('the slow move goes through nothing: a thin wall between two of its places,
     w.play(6); f.to(135); const rows = w.play(20), cuts = rows.filter((r) => r.cut).length; assert.equal(cuts, what === 'free' ? 0 : 1, what); w.close(); delete w.frame.zed;
   }
 });
+test('where the drawn scene is never looked at the camera does not wait for a way for ever: it cuts', async () => {
+  const w = await onAda(), f = films(w); (w.b as unknown as { empty: { due(): boolean } }).empty.due = () => false; f.to(0); w.play(7); f.to(135); assert.equal(w.play(20).filter((r) => r.cut).length, 1); w.close();
+});
 test('staying on a ride: another side within a minute, the rider on it all along; automatic\'s ride keeps its one side', async () => {
   const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
   const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(60).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
@@ -139,11 +145,13 @@ test('a speed that wavers round the limit takes the camera one way once, not bac
   const { fast } = await run((t) => 3.5 + .8 * Math.sin(t * 3)); assert.equal(fast.filter((x, i) => i && x !== fast[i - 1]).length, 1); assert.equal(fast.at(-1), true);
   const quick = await run(() => 9); assert.ok(quick.held.slice(40).every((x) => !x)); const slow = await run(() => 1); assert.ok(slow.fast.every((x) => !x)); assert.ok(slow.held.some((x) => x));
 });
-test('staying asks the drawn scene for little in any one picture: no walk of it for a sight line, one place of a way at a time, its list once a second and alone', async () => {
-  const w = await onAda(), f = films(w), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered, n = { evaluate: 0, drawn: 0, prepare: 0, clear: 0 };
-  for (const k of ['evaluate', 'drawn', 'prepare', 'clear'] as const) { const was = r[k].bind(r); r[k] = (...a) => { n[k]++; return was(...a); }; }
-  f.to(0); w.play(6); f.to(120); const each: (typeof n)[] = []; let moved = false; for (let i = 0; i < 600; i++) { Object.assign(n, { evaluate: 0, drawn: 0, prepare: 0, clear: 0 }); w.play(.05); each.push({ ...n }); moved ||= (stayOf(w) as { hold: { mode: string } }).hold.mode === 'move'; }
-  const sum = (k: keyof typeof n) => each.reduce((s, x) => s + x[k], 0); assert.ok(moved, 'a way was looked at'); assert.equal(sum('evaluate'), 0); assert.ok(sum('prepare') <= 31 && sum('prepare') >= 5, `${sum('prepare')}`); assert.ok(each.every((x) => !(x.prepare && x.drawn))); assert.ok(each.every((x) => x.drawn <= 2 && x.clear <= 1)); assert.ok(sum('drawn') < 180, `${sum('drawn')}`); w.close();
+test('staying asks the drawn scene for nothing of its own: it looks along in Broadcast\'s one query, three places of a way at most; and automatic looks at nothing', async () => {
+  const w = await onAda(), f = films(w), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered; let queries = 0, places = 0;
+  // (counted: what the part of staying asks by itself)
+  for (const k of ['evaluate', 'drawn', 'prepare', 'clear'] as const) { const was = r[k].bind(r); r[k] = (...a) => { if (new Error().stack!.split('\n')[2]!.includes('scene-stay')) { if (k === 'clear') places++; else queries++; } return was(...a); }; }
+  const watch = () => { const each: number[] = []; let moved = false; for (let i = 0; i < 600; i++) { places = 0; w.play(.05); each.push(places); moved ||= (stayOf(w) as { hold: { mode: string } }).hold.mode === 'move'; } return { each, moved }; };
+  f.to(0); w.play(6); f.to(120); const { each, moved } = watch(); assert.ok(moved, 'a way was looked at'); assert.equal(queries, 0); assert.equal(Math.max(...each), 3); assert.equal(each.reduce((a, b) => a + b), 9);
+  channels.automatic(); w.play(1); assert.ok(watch().each.every((x) => x === 0)); assert.equal(queries, 0); w.close();
 });
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
   type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
