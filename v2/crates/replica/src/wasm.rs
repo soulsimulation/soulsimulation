@@ -1272,6 +1272,7 @@ fn creator_kinds_and_covers(
     // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
     // admissions above.
     crate::world_model::take_revisions(text, &mut kinds)?;
+    crate::world_model::things_hold(text, &mut kinds)?;
     for line in text.lines().map(str::trim) {
         if let Some([world, pin]) = line
             .strip_prefix("# souls-kind-taken ")

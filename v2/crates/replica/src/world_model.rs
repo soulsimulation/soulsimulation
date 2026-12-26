@@ -5,7 +5,7 @@
 //! says what children it admits ([`Kind`]); that is checked when a change is committed ([`check`]), never when it is
 //! applied. Types, the validity check and fixtures only: no runtime and no speed work (K2 builds those).
 
-use crate::encode::{Value, parse_diagnostic};
+use crate::encode::{Name, Value, parse_diagnostic};
 use crate::ids::{FIXTURE_SCOPE_A, Id, KindSource, Scope, name_kinds};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -650,6 +650,40 @@ pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<
         // the text defines already keeps its own line's kind.
         if let Some(kind) = kinds.get(*pin).cloned() {
             kinds.entry((*world).to_owned()).or_insert(kind);
+        }
+    }
+    Ok(())
+}
+
+/// The line of a world's kinds text that says a place every kind of things in it may hold: `# souls-things-hold <plain
+/// name>`. It is beside the kind lines and in no kind's hash, so a world begun before it takes it at its next start.
+pub const THINGS_HOLD: &str = "# souls-things-hold ";
+
+/// Every kind of things among `kinds` admits `place`: whether a thing may hold a floor is no matter of which things
+/// stood in the world when it began.
+pub fn things_admit(kinds: &mut BTreeMap<String, Kind>, place: &str) {
+    for kind in kinds.values_mut().filter(|k| k.owner == "thing") {
+        kind.children.insert(place.to_owned());
+    }
+}
+
+/// What a kinds text's [`THINGS_HOLD`] lines say, on the kinds read from it: a creator's copy checks a floor in a thing
+/// as the world does.
+pub fn things_hold(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with(THINGS_HOLD.trim_end()))
+    {
+        match line.strip_prefix(THINGS_HOLD) {
+            Some(place) if Name::new(place).is_some() && plain(place) == place => {
+                things_admit(kinds, place);
+            }
+            _ => {
+                return source(format!(
+                    "a place that things hold is one plain name: {line}"
+                ));
+            }
         }
     }
     Ok(())

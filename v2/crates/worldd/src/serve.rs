@@ -11,9 +11,10 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
-//!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
-//!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
+//!   lines for the creator's local checks of the existing boot registrations and admissions, and the one
+//!   `# souls-things-hold <plain name>` line that says what every kind of things may hold, a floor. A fork's is
+//!   written at the fork from its template and kept by each start: a kind its header pins that a later build makes by
+//!   another revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
 //!   `activities.json`
 //!   (written at each start, [`served_activities`]): the activities as this start serves them, which the gateway
 //!   hands its clients with the entries.
@@ -961,6 +962,12 @@ fn build_from(
             ));
         }
     }
+    // Every kind of things may hold a floor (`import_eden::load_with`), which a kind's own line need not say.
+    kinds_text.push_str(&format!(
+        "{}{}\n",
+        replica::world_model::THINGS_HOLD,
+        import_eden::FLOOR
+    ));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
@@ -1601,11 +1608,14 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             .filter(|(k, _)| plain(k) == plain(pin.as_str()))
         {
             if let Some(now) = built.rules.kinds.get(made) {
+                // A floor is not of that name but of every kind of things: it is let in below, if this is one.
+                let added = now.children.difference(&read.children);
                 kind.children
-                    .extend(now.children.difference(&read.children).cloned());
+                    .extend(added.filter(|c| *c != import_eden::FLOOR).cloned());
             }
         }
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
+        replica::world_model::things_admit(&mut built.rules.kinds, import_eden::FLOOR);
         added.push_str(line);
         added.push('\n');
         replacing.push((*pin).clone());
@@ -12561,6 +12571,17 @@ mod tests {
             built.kinds_text.starts_with(&prefix),
             "imported kind bytes are unchanged"
         );
+        // What every kind of things may hold is said once, beside the lines, and holds for each.
+        let hold = format!(
+            "{}{}",
+            replica::world_model::THINGS_HOLD,
+            import_eden::FLOOR
+        );
+        assert_eq!(built.kinds_text.lines().filter(|l| *l == hold).count(), 1);
+        for (name, kind) in &built.rules.kinds {
+            let takes = kind.children.contains(import_eden::FLOOR);
+            assert!(takes || kind.owner != "thing", "{name}");
+        }
         let mut exported = std::collections::BTreeMap::new();
         for line in built.kinds_text.lines() {
             exported.extend(parse_kinds(line).expect("a kind or boot annotation"));
@@ -13480,9 +13501,11 @@ mod header_tests {
             let taken = kept_revisions(&text, &world, &mut b);
             assert_eq!(taken.len(), kept.len(), "{case}: every kept pin taken");
             for (l, p) in kept.iter().zip(&pins) {
+                // As kept, and it may hold a floor like every kind of things.
+                let mut as_kept = parse_kinds(l).unwrap();
+                replica::world_model::things_admit(&mut as_kept, import_eden::FLOOR);
                 assert_eq!(
-                    b.rules.kinds[p],
-                    parse_kinds(l).unwrap()[p],
+                    b.rules.kinds[p], as_kept[p],
                     "{case}: {p} keeps its kept reading"
                 );
                 assert!(
