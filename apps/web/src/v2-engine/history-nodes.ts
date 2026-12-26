@@ -2,55 +2,23 @@
 // bridge reads (v2/web/src/source/source.ts NodeRec). Moved out of history-worker.ts unchanged (#5783), so the page's
 // history worker and the notable-moments tool (tools/recording-meta/moments.mjs) read a node one way: no DOM, no
 // worker globals, no replica.
-import { encode } from './source/profile.ts';
-import {nativeId as key,carryFields} from './source/carry-fields.ts';
-import {fieldsOf} from './source/kinds-state.ts';
-import {defaultFamilyOf} from './source/family-record.ts';
-import {skyFields} from './source/sky-record.ts';
-import {shapeFields} from './source/shape-fields.ts';
+import {nativeId as key} from './source/carry-fields.ts';
+import {nodeRecord,type Row} from './source/node-record.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
 import {gestureEvent,type Gestures} from './source/move-record.ts';
-import {courseOf} from './course-samples.ts';
-import {ifRead,roamOf,type RoamAt} from './source/moving.ts';
+import {ifRead,type RoamAt} from './source/moving.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
-const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-type IdValue = [Uint8Array, number];
-const text = new TextDecoder();
 
-export function nodeRec(v: Map<number, unknown>): NodeRec {
-  const pose = v.get(7) as Map<number, unknown> | undefined;
-  const moved = v.get(8) as Map<number, unknown> | undefined;
-  const f = (v.get(6) as Map<number, unknown>) ?? new Map();
-  const rec: NodeRec = {
-    id: key(v.get(1) as IdValue),
-    kind: v.get(2) as string,
-    parent: v.has(3) ? key(v.get(3) as IdValue) : null,
-    slot: v.has(4) ? num(v.get(4)) : null,
-    pos: ((pose?.get(2) as unknown[]) ?? [0, 0, 0]).map(num) as NodeRec['pos'],
-    rot: ((pose?.get(3) as unknown[]) ?? [1 << 30, 0, 0, 0]).map(num) as NodeRec['rot'],
-    at: moved ? num(moved.get(1)) : null,
-  };
-  rec.fields=fieldsOf(f);
-  const origin=f.get(1),definition=f.get(2);
-  if(typeof origin==='string'&&definition instanceof Uint8Array){rec.defines=origin;rec.entry=definition;}
-  if(origin instanceof Uint8Array&&(typeof definition==='string'||definition instanceof Uint8Array))rec.def=typeof definition==='string'?definition:text.decode(definition);
-  if(f.get(19) instanceof Uint8Array)try{rec.params=JSON.parse(text.decode(f.get(19) as Uint8Array));}catch{ /* retained canonical defaults */ }
-  if(Array.isArray(f.get(102)))rec.defBodies=(f.get(102) as unknown[][]).flatMap(r=>r[0] instanceof Uint8Array&&r[1] instanceof Uint8Array?[[text.decode(r[0]),text.decode(r[1])] as [string,string]]:[]);
-  if (f.get(1) instanceof Uint8Array) rec.origin = text.decode(f.get(1) as Uint8Array);
-  shapeFields(rec, f); // as in the live reader
-  carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
-  if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
-  if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
-  if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
-  Object.assign(rec, roamOf(f, encode)); // #10179
-  // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
-  const sky = skyFields(f);
-  if (sky) rec.sky = sky;
-  const family = defaultFamilyOf(f); // #5068: which slot of a default body is which hand, as the live reader reads it
-  if (family) rec.family = family;
-  return rec;
-}
+/** What the live page reads of a node and a look back leaves out, and why. The page's
+ *  camera and its names are the live world's also while it shows the past. */
+export const LEFT_OUT = {
+  solids: 'the camera takes walls from the live stream', ways: 'stairs and ladders: as walls', doorways: 'as walls', bounds: 'the page asks the live world for its bounds',
+  ground: 'the grounds of a minute come beside its nodes, once each (ground-versions.ts)', groundPalette: 'goes with the ground',
+  named: 'a minute has the references of its words and not the words', place: 'as names', texts: 'as names',
+} satisfies Partial<Record<Row, string>>;
+
+export const nodeRec = (v: Map<number, unknown>): NodeRec => nodeRecord(v, LEFT_OUT);
 
 const isMap = (v: unknown): v is Map<number, unknown> => v instanceof Map;
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
