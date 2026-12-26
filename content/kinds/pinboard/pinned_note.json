@@ -49,8 +49,11 @@
   },
   "text": {
     "card": "A place for one signed note on a notice board; only its author takes it down.",
+    "message": "message",
+    "notice": "notice",
+    "memo": "memo",
     "not_your_note": "You have no note on this board; only its author takes a note down.",
     "note": "note"
   },
-  "card": { "text": "card", "category": "note" }
+  "card": { "text": "card", "synonyms": ["message", "notice", "memo"], "category": "note" }
 }

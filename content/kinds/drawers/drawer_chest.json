@@ -509,9 +509,11 @@
     }
   },
   "text": {
-    "card": "A chest of drawers: pull the top drawer open and keep two small things in it."
+    "card": "A chest of drawers: pull the top drawer open and keep two small things in it.",
+    "dresser": "dresser",
+    "drawers": "drawers"
   },
   "card": {
-    "text": "card"
+    "text": "card", "synonyms": ["dresser", "drawers"]
   }
 }

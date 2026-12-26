@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mars_projector",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A projector that throws pictures on a wall.",
+    "cinema": "cinema",
+    "projector": "projector",
+    "beamer": "beamer",
+    "film_projector": "film projector"
+  },
+  "card": { "text": "card", "category": "cinema", "synonyms": ["projector", "beamer", "film_projector"] }
+}

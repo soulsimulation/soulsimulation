@@ -15,8 +15,10 @@
   },
   "text": {
     "card": "A bundle of weeds pulled from a planter, to carry away.",
+    "pulled_weeds": "pulled weeds",
+    "garden_waste": "garden waste",
     "garden": "garden",
     "weeds": "weeds"
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["weeds"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["weeds", "pulled_weeds", "garden_waste"] }
 }
