@@ -445,7 +445,8 @@ impl Engine {
                     return None;
                 }
                 stale.remove(&a);
-                let check = elapsed >= STALLED_CLEARABLE;
+                // Only a part put back by its crew, or handed between levels, is rested where it is (#9142).
+                let check = elapsed >= STALLED_CLEARABLE && (s.explicit || s.handed());
                 if check && now < s.retry_rest {
                     return None;
                 }
@@ -560,7 +561,13 @@ impl Engine {
                     self.return_said.remove(&a);
                 }
             }
-            Err(r) => eprintln!("worldd: a return wait could not be said: {r}"),
+            Err(r) => {
+                eprintln!("worldd: a return wait could not be said: {r}");
+                // #9142: that it is over is not tried again at every tick.
+                if why.is_none() {
+                    self.return_said.remove(&a);
+                }
+            }
         }
     }
 
@@ -1547,6 +1554,62 @@ mod tests {
                 let down = e.carries.get(&a).is_some_and(Carry::lowering);
                 assert_eq!(down, !stands, "kept: {:?}", e.kept.get(&a));
             }
+        }
+    }
+
+    /// #9142: a part on its way out of its place that a body stands under says so once it has waited ten seconds, naming
+    /// that body, and goes on waiting: its crew holds it, and nothing rests it in the air.
+    #[test]
+    fn i9142_a_way_out_that_somebody_stands_under_is_told_and_waits_on() {
+        use super::super::turning::support_tests::town;
+        use replica::pose::Quat;
+        use sim::activity::Tested;
+        const SINCE: Micros = 6_000_000;
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        let a = act.target.unwrap();
+        let under = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let ask = Ask {
+            soul: act.soul,
+            intent: act.id,
+            at: 5_000_000,
+        };
+        e.activities.next = tree.next();
+        e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+        let town = town(&e, &tree, &act);
+        let carry = e.carries.remove(&a).unwrap();
+        let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
+        let why = Wait {
+            refusal: wait("somebody is there"),
+            tested: Some(Tested::Body(under)),
+        };
+        asm.stopped_on_its_way_back(
+            (a, carry.board, carry.ground),
+            None,
+            (Vec3::new(0, 1_756_000, 0), Quat::IDENTITY),
+            (SINCE, why),
+        );
+        asm.explicit_return(a).unwrap().explicit = false;
+        assert_eq!(asm.held_up(a).map(|h| h.by), Some(under));
+        e.asm = Some(asm);
+        e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
+        let start = e.activities.stream.len();
+        for (s, times) in [(9, 0), (10, 1), (60, 1), (300, 1)] {
+            let slots = Slots::new();
+            e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+            let said: Vec<_> = e.activities.stream[start..]
+                .iter()
+                .flat_map(|w| w.events.iter().flatten())
+                .filter(|v| v.name.as_str() == "souls:member-waiting")
+                .collect();
+            assert_eq!(said.len(), times, "{s} s: {said:?}");
+            let named = format!("{} is in the way", show(under));
+            let told = |v: &Value| match v {
+                Value::Bytes(b) => String::from_utf8_lossy(b).contains(&named),
+                _ => false,
+            };
+            let all = said.iter().all(|w| w.fields.values().any(told));
+            assert!(all, "{said:?}");
+            assert!(e.asm.as_ref().unwrap().held_up(a).is_some(), "{s} s");
         }
     }
 
