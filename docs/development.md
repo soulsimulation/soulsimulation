@@ -349,6 +349,8 @@ or the field, never a value, an id or a path. A copy takes a file of 400 MB and 
   to its end. Only when `run.sh` and its watcher are killed together, or the power goes, does a `souls-copy.*` folder
   stay in the temporary folder, and possibly its programs.
 - Without `--page` the address answers a Soul, not a browser.
+- **What its page still fetches.** With `--page`, pictures, films and music whose web addresses stand in the file are loaded
+  from those addresses, as on the world's own page. Without a network they are missing.
 
 ### A copy that stays
 
