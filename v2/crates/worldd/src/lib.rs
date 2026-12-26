@@ -28,6 +28,7 @@ pub mod climbs;
 pub mod clock_end;
 pub mod closed;
 pub mod courses;
+mod decks;
 pub mod directory;
 mod edit_joins;
 mod edit_places;
