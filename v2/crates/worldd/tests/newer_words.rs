@@ -32,7 +32,11 @@ fn table() -> String {
         format!(
             r#"{{"need":"{need}","places":{{"in":"here","within_mm":4000}}{}}}"#,
             // Said by the host alone, and `false`, the one thing a role may say of it.
-            if link == "host" { r#","turns":false"# } else { "" }
+            if link == "host" {
+                r#","turns":false"#
+            } else {
+                ""
+            }
         )
     };
     let lit = |to: bool, needs: &str| {
