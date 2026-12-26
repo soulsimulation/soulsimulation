@@ -15,7 +15,8 @@
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
 import { earlyIn } from './source/early-rows.ts';
-import { kindEntry } from './kind-entries.ts';
+import { KIND_SLOTS } from './source/kind-bounds.ts';
+import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
@@ -82,19 +83,9 @@ export function thingState(n: NodeLike, kinds?: Record<string, KindFields>): Rec
   return tint === undefined ? out : { ...out, tint };
 }
 
-/** #10926: the number of the place a kind's thing is driven from as it goes along its line (its entry's `ride.line.driver`);
- *  null for a kind that has none, or whose entry the page has not. */
-function wheelOf(kind: string): number | null {
-  const bytes = kindEntry(kind.split('@')[0]);
-  if (!bytes) return null;
-  let at = wheels.get(bytes);
-  if (at === undefined) {
-    const e = JSON.parse(new TextDecoder().decode(bytes)) as { ride?: { line?: { driver?: unknown } }; slots?: Record<string, unknown> };
-    wheels.set(bytes, at = Object.keys(e.slots ?? {}).findIndex((k) => k === e.ride?.line?.driver) + 1 || null);
-  }
-  return at;
-}
-const wheels = new WeakMap<Uint8Array, number | null>();
+/** #10926: the number of the place a kind's thing goes along its line from while somebody sits there; null for a kind that has none.
+ *  From the places the build reads off the whole entries: the entries the page loads have their looks and little more. */
+const wheelOf = (kind: string): number | null => KIND_SLOTS[kind.split('@')[0]]?.find((p: BodyPlace) => p.line)?.row[0] ?? null;
 
 function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
   const fields = n.fields ?? {}, entry = typeof fields[F_ENTRY] === 'string' ? (fields[F_ENTRY] as string) : n.kind;
@@ -564,10 +555,9 @@ export class WorldState {
     for (const e of held) { this.stash.set(e.id, e); if (this.holding.has(e.id)) this.handOut.add(e.id); }
   }
 
-  /** Every thing's state read again from its fields (the kinds' state table has arrived, `setKindFields`, or their entries). */
+  /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
   restate(): void {
     this.quiet = null;
-    for (const n of this.nodes.values()) if (isBody(n)) this.sits(n, 0);
     for (const n of this.nodes.values()) {
       if (!n.origin) continue;
       const s = this.stateOf(n);
