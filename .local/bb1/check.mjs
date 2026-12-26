@@ -16,10 +16,11 @@ const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return '';
 const facts = { part, souls: N, minutes: STAY, steps: [], opens: [], pages: [], pictures: [], memory: {} }, save = () => writeFileSync(join(out, 'figures.json'), JSON.stringify(facts, null, 1));
 const step = (name, ok, more = {}) => { facts.steps.push({ at: +((Date.now() - T0) / 1000).toFixed(1), name, ok, ...more }); say(ok ? 'ok   ' : 'FAULT', name, JSON.stringify(more).slice(0, 700)); save(); };
 
+const LIMIT = Number(process.env.BB1_LIMIT_GB ?? 2);
 // the world program under the limit its unit has; everything else as it is
 const real = resolve(process.env.V2_BIN), bin = join(scratch, 'bin'); mkdirSync(bin);
 for (const f of readdirSync(real)) if (f !== 'worldd') try { execFileSync('ln', ['-s', join(real, f), join(bin, f)]); } catch { /* there */ }
-writeFileSync(join(bin, 'worldd'), `#!/bin/bash\nexec systemd-run --user --scope --quiet --collect --unit="bb1-$$-$(date +%s%N)" -p MemoryMax=2G -p MemorySwapMax=0 "${join(real, 'worldd')}" "$@"\n`); chmodSync(join(bin, 'worldd'), 0o755);
+writeFileSync(join(bin, 'worldd'), `#!/bin/bash\nexport MALLOC_ARENA_MAX=2\nexec systemd-run --user --scope --quiet --collect --unit="bb1-$$-$(date +%s%N)" -p MemoryMax=${LIMIT}G -p MemorySwapMax=0 "${join(real, 'worldd')}" "$@"\n`); chmodSync(join(bin, 'worldd'), 0o755);
 process.env.V2_BIN = bin;
 
 const { startOldPage } = await import('../../tools/playtest/arena/new-engine/old-page.mjs');
@@ -50,9 +51,10 @@ async function place(most = 460) {
   const mine = turn, late = setTimeout(() => { if (turn === mine) { say('TIME IS UP in this browser place'); facts.timeUp = true; save(); void shut(); } }, most * 1000); late.unref();
 }
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: 'en-US', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
+const misses = new Map(), missed = () => { const a = [...misses.values()], n = (f) => a.filter(f).length; return { addresses: a.length, ofTheStream: n((m) => m.stream), carryTheState: n((m) => m.state), servedLater: n((m) => m.later), neither: [...misses].filter(([, m]) => !(m.stream && m.state)).slice(0, 5).map(([u]) => plain(u)) }; };
 async function page(tag, ask, ctx = { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1, locale: 'en-US' }) {
   const c = await browser.newContext(ctx), p = await c.newPage(), r = { tag, ask, errors: [], bad: [] };
-  p.on('console', (m) => { if (m.type() === 'error') r.errors.push(plain(m.text())); }); p.on('pageerror', (e) => r.errors.push(`pageerror: ${plain(e.stack ?? e)}`)); p.on('response', (q) => { if (q.status() >= 400) r.bad.push(`${q.status()} ${plain(q.url())}`); });
+  p.on('console', (m) => { if (m.type() === 'error') r.errors.push(plain(m.text())); }); p.on('pageerror', (e) => r.errors.push(`pageerror: ${plain(e.stack ?? e)}`)); p.on('response', (q) => { const u = q.url(), gone = misses.get(u); if (gone && q.ok()) gone.later = true; if (q.status() === 404) { const m = misses.get(u) ?? { n: 0, state: true, later: false, stream: /\/views\/.*\/\d+$/.test(u) }; m.n++; m.state &&= !!q.headers()['x-souls-pointer']; misses.set(u, m); } if (q.status() >= 400) r.bad.push(`${q.status()} ${plain(q.url())}`); });
   const t = Date.now(); await p.goto(`${world.page}?weather=clear&${ask}`, { waitUntil: 'commit' });
   r.cardGoneMs = await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 90_000, polling: 50 }).then(() => Date.now() - t, () => null);
   r.liveMs = await p.waitForFunction(() => /^Live/.test(document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? '') && !!window.__soulsEntity?.camera, null, { timeout: 90_000, polling: 50 }).then(() => Date.now() - t, () => null);
@@ -76,7 +78,7 @@ const go = (p, eye, at, far = 0) => p.evaluate(([eye, at, far]) => { const s = w
 async function start() {
   const dir = MADE; sampler = setInterval(() => { try { memory(); } catch { /* between two programs */ } }, 200); const t = Date.now();
   world = await startOldPage({ template: 'worlds/templates/mars-bombay-beach.json', facts: resolve(dir, 'facts.json'), dir: join(scratch, 'w'), pkg: process.env.V2_REPLICA_PKG, bin, timeoutMs: 580_000, log: (l) => say('world:', plain(l).slice(0, 160)) });
-  facts.worldReadyS = Math.round((Date.now() - t) / 1000); await sleep(500); step('the world runs under its limit', facts.memory.starts?.limit === 2048, { readyS: facts.worldReadyS, memory: facts.memory.starts });
+  facts.worldReadyS = Math.round((Date.now() - t) / 1000); await sleep(500); step('the world runs under its limit', facts.memory.starts?.limit === LIMIT * 1024, { readyS: facts.worldReadyS, memory: facts.memory.starts });
 }
 const NAMES = ['Ada', 'Bo', 'Cy', 'Dee', 'Eli', 'Fay', 'Gus', 'Hal', 'Ivo', 'Jo'].slice(0, N), did = (a) => (a?.ok === true ? 'ok' : `${a?.code ?? a?.reason ?? a?.phase ?? 'no'}: ${String(a?.detail ?? a?.message ?? a?.say ?? a?.raw ?? '').slice(0, 180)}`);
 async function soul(label) { const s = seats[label] = await pairSeat({ world: world.world, dir: join(scratch, 's'), pkg: process.env.V2_REPLICA_PKG, label: label.toLowerCase(), name: label }); const j = await s.join(); s.body = j.body; if (!j.body) throw new Error(`${label} is not in the world: ${plain(JSON.stringify(j))}`); return label; }
@@ -96,6 +98,32 @@ async function again() {
   for (const [n, eye, at, far] of VIEWS.filter(([n]) => /camp-car|highway/.test(n))) await see(n, eye, at, far);
   const a = await act('Ada', 'act', `ride:${car}`, '--wait'), b = await act('Bo', 'act', `board:${car}`, '--wait'); step('two get into the car', a.ok === true && b.ok === true, { answers: [did(a), did(b)] }); await see('in-the-car', [-88.2, 1.9, 34.6], [-93.2, 0.7, 29]);
   await v.end(); await shut();
+}
+// the camera beside one Soul, set anew for each picture drawn; its place and pace from the page's own drawn body
+const beside = (p, name, [back, up, side]) => p.evaluate(([name, back, up, side]) => {
+  let was = null, dir = [0, 1]; const id = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === name)?.id; window.__bb1 = (window.__bb1 ?? 0) + 1; const mine = window.__bb1;
+  const turn = () => { if (window.__bb1 !== mine) return; const s = window.__soulsEntity, r = s?.residents?.().find((x) => x.id === id)?.p; if (r) { const at = [...r]; if (was) { const d = [at[0] - was[0], at[2] - was[2]], l = Math.hypot(...d); if (l > 0.02) { dir = [dir[0] * 0.95 + (d[0] / l) * 0.05, dir[1] * 0.95 + (d[1] / l) * 0.05]; const k = Math.hypot(...dir) || 1; dir = dir.map((x) => x / k); } } was = at; const c = s.camera, to = [at[0] + dir[0] * 2, at[1] + 0.9, at[2] + dir[1] * 2]; s.controls.maxDistance = 9000; c.far = 4000; c.updateProjectionMatrix(); s.controls.target.set(...to); c.position.set(at[0] - dir[0] * back - dir[1] * side, at[1] + up, at[2] - dir[1] * back + dir[0] * side); c.lookAt(...to); c.updateMatrixWorld(); window.__bb1At = at; } requestAnimationFrame(turn); };
+  turn(); return id ?? null; }, [name, back, up, side]);
+async function restart(k, v) {
+  now(`restart ${k}, everybody going on`); const log = join(world.world.dir, 'logs/worldd.log'), heard = () => read(log).split('listening ').length, was = heard(), old = wpid, t = Date.now();
+  const sh = under().find(([d]) => read(`/proc/${d}/cmdline`).includes('run.sh'))?.[0] ?? world.world.pid; process.kill(sh, 'SIGUSR1');
+  while (heard() <= was && Date.now() - t < 300_000) await sleep(100); const up = Date.now() - t; let live = null; const end = Date.now() + 60_000; await sleep(2000);
+  while (v && live === null && Date.now() < end) { if (/^Live/.test(await v.p.evaluate(() => document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? '').catch(() => ''))) live = Date.now() - t; else await sleep(300); }
+  await sleep(45_000); step(`restart ${k}`, wpid !== old && facts.memory[stage].kills === 0, { servesAfterMs: up, pageLiveAfterMs: live, memory: facts.memory[stage] });
+}
+// the drive as a visitor sees it, then what the world holds with everybody in it, then restarts in a row
+async function ride() {
+  await start(); now(`${N} Souls join at once`); const got = await Promise.allSettled(NAMES.map(soul)); step(`${N} Souls join at once`, got.every((x) => x.status === 'fulfilled'), { why: got.filter((x) => x.reason).map((x) => plain(x.reason)).slice(0, 3) });
+  now(`${N} Souls live there`); const CAMP = [[0, -20], [-12, -22], [-4, -46], [20, 10], [-60, 20], [-30, 25]], minds = NAMES.slice(2).map((n) => lives(n, CAMP));
+  const car = (await seats.Ada.cli('find', 'car')).found?.find((f) => /open.car/.test(`${f.kind} ${f.name}`))?.id, a = await act('Ada', 'act', `ride:${car}`, '--wait'), b = await act('Bo', 'act', `board:${car}`, '--wait'); step('two get into the car', a.ok === true && b.ok === true, { answers: [did(a), did(b)] });
+  await place(); const v = await page('drive', 'hour=15:00'); await free(v.p); let there = false; const trip = drive('Ada', 'Bombay Beach').then((e) => { there = true; return e; });
+  await sleep(6000); facts.beside = !!(await beside(v.p, 'Ada', [9, 3.2, 5])); const at = [];
+  for (let i = 1; !there && browser; i++) { if (i % 3 === 0) await beside(v.p, 'Ada', [-9, 2.4, -6]); else await beside(v.p, 'Ada', i % 2 ? [9, 3.2, 5] : [16, 9, 3]); await sleep(4000); at.push(await v.p.evaluate(() => window.__bb1At?.map((x) => Math.round(x)) ?? null).catch(() => null)); await v.shot(`${String(i).padStart(2, '0')}`); await sleep(9000); }
+  const e = await trip; step('drives from the camp to Bombay Beach, seen on the page', e.ok, { ...e, at }); await beside(v.p, 'Ada', [9, 3, 6]); await sleep(3000); await v.shot('arrived');
+  for (const n of ['Bo', 'Ada']) await act(n, 'act', 'rise', '--wait'); minds.push(...['Ada', 'Bo'].map((n) => lives(n, [[-1570, 1000], [-1560, 1040], [-1540, 1010]]))); await beside(v.p, 'Ada', [5, 2.2, 3]); await sleep(12_000); await v.shot('in-the-town'); facts.misses = missed(); step('every 404 is the piece the stream has not written yet', facts.misses.neither.length === 0, facts.misses); await v.end(); await shut();
+  now(`${N} Souls, settled`); await sleep(6 * 60_000); step('settled', true, { memory: facts.memory[stage] });
+  for (let k = 1; k <= 4; k++) await restart(k, null);
+  going = false; await Promise.race([Promise.all(minds), sleep(60_000)]); const again = []; for (const n of NAMES) again.push(`${n} ${did(await act(n, 'walk', n === 'Ada' || n === 'Bo' ? '-1560,1010' : '10,-10', '--wait'))}`); step('everybody can still walk after four restarts', again.every((x) => / ok$/.test(x)), { again, memory: facts.memory[stage], tally });
 }
 async function pictures() {
   await start(); for (const n of NAMES.slice(0, 3)) await soul(n); step('three Souls are in it', true);
@@ -140,5 +168,5 @@ async function stay() {
 
 let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
-try { await ({ pictures, again, stay })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
+try { await ({ pictures, again, stay, ride })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
 process.exit(code || Number(facts.steps.some((s) => !s.ok)));
