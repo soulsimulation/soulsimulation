@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-const [root, out, port] = process.argv.slice(2), { chromium } = createRequire(resolve('after/apps/web/package.json'))('playwright'); mkdirSync(out, { recursive: true });
+const [root, out, port] = process.argv.slice(2), { chromium } = createRequire(resolve('after/apps/web/package.json'))('@playwright/test'); mkdirSync(out, { recursive: true });
 const t0 = Date.now(), log = []; const say = (note, x) => { const l = `${((Date.now() - t0) / 1000).toFixed(1)} ${note} ${x === undefined ? '' : typeof x === 'string' ? x : JSON.stringify(x)}`; log.push(l); console.log(l.slice(0, 1500)); writeFileSync(join(out, 'steps.txt'), log.join('\n')); };
 const run = spawn('bash', ['v2/tools/dev/run.sh', '--copy', 'pond-village', '--page', '--port', port], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let text = ''; run.stdout.on('data', (d) => { text += d; process.stdout.write(d); }); run.stderr.on('data', (d) => { text += d; process.stderr.write(d); });
@@ -15,31 +15,29 @@ let b;
 try {
   const url = await line(/^page +(\S+)/m), dir = (await line(/^soul +(\S+)\/soul /m)); await line(/^(end) /m);
   const god = (...a) => cmd(join(dir, 'god'), ...a), soul = (...a) => cmd(join(dir, 'soul'), ...a);
-  const map = await god('describe'), all = JSON.stringify(map); say('describe', all.slice(0, 700));
-  const find = (o, k) => { if (o && typeof o === 'object') { if (String(o.kind ?? '').startsWith(k) && o.id) return o.id; for (const v of Object.values(o)) { const r = find(v, k); if (r) return r; } } return null; };
-  const ground = find(map, 'eden:ground'); say('ground', String(ground));
-  const place = async (kind, ...at) => { const r = await god('place', kind, ...at); say(`place ${kind}`, JSON.stringify(r).slice(0, 700)); return r?.id ?? r?.ids?.[0] ?? r?.placed?.[0]?.id ?? r?.placed?.[0] ?? find(r, kind); };
-  say('help', JSON.stringify(await god('help', 'place')).slice(0, 2500));
-  const wheel = await place('eden:big_wheel', '--in', ground, '--at', '-20,0,62'), round = await place('eden:carousel', '--in', ground, '--at', '-50,0,48'), bike = await place('eden:bicycle', '--in', ground, '--at', '0,0,16', '--yaw', '90');
-  for (const w of [['--in', bike, '--slot', 'basket'], ['--on', bike], ['--in', bike]]) { const r = await god('place', 'eden:apple', ...w); say(`basket ${w}`, JSON.stringify(r).slice(0, 500)); if (r?.ok) break; }
-  say('join', await soul('act', 'life:join', '--wait')); say('look', JSON.stringify(await soul('look')).slice(0, 1800));
+  const map = await god('describe'), ground = map.nodes?.find((n) => n.kind === 'eden:ground')?.id; say('ground', String(ground));
+  const place = async (kind, ...at) => { const r = await god('place', kind, '--in', ...at); say(`place ${kind}`, JSON.stringify(r).slice(0, 400)); return r?.names?.[1]; };
+  const look = async () => { const r = await soul('look'); return { seat: r?.seat?.kind ?? null, doing: r?.doing, why: r?.last ?? r?.raw }; };
+  say('join', JSON.stringify(await soul('act', 'life:join', '--wait')).slice(0, 300));
   b = await chromium.launch({ headless: true, channel: 'chromium', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
-  const open = async (eye, at, t) => { const p = await (await b.newContext({ viewport: { width: 1000, height: 640 } })).newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
-    await p.goto(`${url}?shot&eye=${eye}&at=${at}${t ? `#t=${t}` : ''}`); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 90_000 }).catch(() => say('page: slow')); await sleep(t ? 1500 : 6000); p.errors = errors; return p; };
+  const open = async (s, t) => { const p = await (await b.newContext({ viewport: { width: 900, height: 600 } })).newPage(); p.errors = []; p.on('pageerror', (e) => p.errors.push(String(e).slice(0, 200)));
+    await p.goto(`${url}?shot&eye=${s.eye}&at=${s.look}${t ? `#t=${t}` : ''}`); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 90_000 }).catch(() => say('page: slow')); return p; };
   const scenes = [
-    { name: 'wheel', eye: '-20,15,98', at: '-20,15,62', thing: wheel, act: 'ride', shots: 7, every: 9000 },
-    { name: 'round', eye: '-50,4.5,60', at: '-50,1.8,48', thing: round, act: 'ride', shots: 6, every: 3000 },
-    { name: 'bike', eye: '6,5,27', at: '6,0.5,16', thing: bike, act: 'ride', then: ['walk:12,16'], shots: 6, every: 1200 } ];
+    { name: 'wheel', kind: 'eden:big_wheel', at: '-20,52', eye: '-20,15,86', look: '-20,15,52', shots: 9, every: 9000 },
+    { name: 'round', kind: 'eden:carousel', at: '-20,24', eye: '-20,4.5,36', look: '-20,1.8,24', shots: 9, every: 2000 },
+    { name: 'bike', kind: 'eden:bicycle', at: '0,16', load: 'eden:apple', eye: '6,3.4,24', look: '6,0.6,16', then: 'drive:14,16', shots: 9, every: 900 } ];
   for (const s of scenes) try {
-    const p = await open(s.eye, s.at); say(s.name, { act: JSON.stringify(await soul('act', `${s.thing}:${s.act}`, '--wait')).slice(0, 700) });
-    for (const x of s.then ?? []) say(x, JSON.stringify(await soul('act', x)).slice(0, 500));
-    s.times = []; for (let i = 0; i < s.shots; i++) { s.times.push(Date.now() * 1000); await p.screenshot({ path: join(out, `${s.name}-${i}-live.jpg`), type: 'jpeg', quality: 75 }); await sleep(Math.max(0, s.every - (Date.now() - s.times.at(-1) / 1000))); }
-    say(`${s.name}: status`, JSON.stringify(await soul('status')).slice(0, 600)); say(`${s.name}: errors`, p.errors); await p.context().close(); say('stop', JSON.stringify(await soul('act', 'stand', '--wait')).slice(0, 300));
+    const id = await place(s.kind, ground, '--at', s.at); if (s.load) await place(s.load, id);
+    const p = await open(s); await sleep(5000); say(s.name, JSON.stringify(await soul('act', `${id}:ride`)).slice(0, 400));
+    let l; for (const end = Date.now() + 150_000; Date.now() < end; await sleep(1000)) { l = await look(); if (l.seat === s.kind) break; } say(`${s.name}: seated`, l);
+    if (s.then) { say(s.then, JSON.stringify(await soul('act', s.then)).slice(0, 400)); await sleep(1500); }
+    s.times = []; for (let i = 0; i < s.shots; i++) { const t = Date.now(); s.times.push(t * 1000); await p.screenshot({ path: join(out, `${s.name}-${i}-live.jpg`), type: 'jpeg', quality: 75 }); await sleep(Math.max(0, s.every - (Date.now() - t))); }
+    say(`${s.name}: errors`, p.errors); await p.context().close();
+    for (const end = Date.now() + 60_000; Date.now() < end; await sleep(2000)) { l = await look(); if (!l.seat) break; if (s.name === 'bike') await soul('act', 'rise', '--wait'); } say(`${s.name}: off`, l);
   } catch (e) { say(`${s.name}: failed`, String(e).slice(0, 500)); }
   await sleep(100_000);
   for (const s of scenes) for (const [i, t] of (s.times ?? []).entries()) try {
-    const p = await open(s.eye, s.at, t); await p.waitForFunction(() => !/^(Live|Loading)/.test(document.querySelector('[data-viewer-status]')?.textContent ?? 'Loading'), null, { timeout: 40_000 }).catch(() => say('past: not told'));
-    await sleep(1200); say(`${s.name} ${i}`, await p.evaluate(() => document.querySelector('[data-viewer-status]')?.textContent ?? null)); await p.screenshot({ path: join(out, `${s.name}-${i}-past.jpg`), type: 'jpeg', quality: 75 }); await p.context().close();
+    const p = await open(s, t); await sleep(4000); say(`${s.name} ${i}`, await p.evaluate(() => [document.querySelector('[data-viewer-status]')?.textContent, ...Object.entries(document.querySelector('canvas')?.dataset ?? {}).map((x) => x.join('=').slice(0, 60))].join(' | '))); await p.screenshot({ path: join(out, `${s.name}-${i}-past.jpg`), type: 'jpeg', quality: 75 }); await p.context().close();
   } catch (e) { say(`${s.name} ${i}: failed`, String(e).slice(0, 300)); }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); process.exitCode = 1; }
 finally { await b?.close().catch(() => {}); run.kill('SIGTERM'); await Promise.race([new Promise((ok) => run.once('exit', ok)), sleep(15_000)]); process.exit(); }
