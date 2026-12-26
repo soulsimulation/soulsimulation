@@ -6110,11 +6110,13 @@ impl Engine {
                 ),
             ));
         }
-        // #9142: the plan's own ground while one of them stands there: the others may be up on the build.
+        // #9142: the plan's own ground while one of them stands there or on the build, all of them maybe: from there
+        // they are asked down.
         let site = tree.handle(plan).and_then(|h| tree.node(h)?.parent());
         let on = |m: &Member| stands(c, m.body).map(|(on, _)| on);
         let all = || free.iter().copied().chain(members);
-        let below = site.filter(|site| all().any(|m| on(m).is_ok_and(|on| on == *site)));
+        let there = |site: Id, on: Id| on == site || on_build(tree, plan, on);
+        let below = site.filter(|site| all().any(|m| on(m).is_ok_and(|on| there(*site, on))));
         let one = free.first().copied().or(members.first());
         let ground = match below {
             Some(site) => site,

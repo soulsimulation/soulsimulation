@@ -6984,7 +6984,17 @@ impl Engine {
                             let all = self.activities.everyone(activity).unwrap_or_default();
                             let apart = all.iter().map(|m| m.body);
                             let apart = apart.filter(|b| !members.iter().any(|m| m.body == *b));
-                            if at.is_ok_and(|at| at.pos.y - feet > reach) {
+                            let own = kind.as_deref().and_then(|k| self.grips.for_kind(k));
+                            let grips: Vec<Vec3> = at.map_or_else(
+                                |_| Vec::new(),
+                                |at| {
+                                    let there = |g: &Grip| {
+                                        at.pos.plus(at.rot.rotate(g.at).ok()?).ok()
+                                    };
+                                    own.into_iter().flatten().filter_map(there).collect()
+                                },
+                            );
+                            if hand_down::beyond(&grips, feet.saturating_add(reach)) {
                                 let read = (&tree, &*c, &*slots, &self.rules);
                                 hand_down::stand_apart(read, (ground, part), apart)
                             } else {

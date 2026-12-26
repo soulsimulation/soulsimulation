@@ -45,6 +45,12 @@ pub(super) fn over_heads(
     Some(crew.iter().map(head).max()? - band[0])
 }
 
+/// Whether whoever reaches as high as `to` reaches none of a part's `grips`, points in one frame: such a part goes into
+/// its place, and out of it, from hand to hand. The one measure of that, for both ways.
+pub(super) fn beyond(grips: &[Vec3], to: i64) -> bool {
+    !grips.is_empty() && grips.iter().all(|g| g.y > to)
+}
+
 /// How far over a crew's `feet` a part is reached that the crew reaches to `reach`, or the highest of those `above`.
 pub(super) fn reach_with(reach: i64, feet: i64, above: &[Stands]) -> i64 {
     let own = |s: &Stands| (s.body, s.reach.saturating_add(s.feet.y.saturating_sub(feet)));

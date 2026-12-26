@@ -1899,8 +1899,8 @@ impl Activities {
     /// world gives their work on it: two would have the same parts to work on. `activity-open-here`, naming the open one
     /// (one with a free place first, then the one with the most members, then the oldest) and, when it has a free
     /// place, how to join it. So is one of another kind that works on the same parts (one takes out what the other puts
-    /// in): there the next step is to wait until it is over, for to join it is to do the other thing. Anywhere else any
-    /// number may be open, and one past its expiry is not open.
+    /// in), also one with nothing left to do: there it says what ends that one, which is that all in it leave it, for
+    /// to join it is to do the other thing. Anywhere else any number may be open, and one past its expiry is not open.
     fn no_second(&self, tree: &Tree, kind: &Name, place: Id, now: Micros) -> R<()> {
         if !self.works_on(kind, kind_of(tree, place).as_ref()) {
             return Ok(());
@@ -1926,11 +1926,16 @@ impl Activities {
         };
         let (a, at) = (show(a), show(place));
         if other {
+            let over = if members == 0 {
+                "it ends by itself when nobody joins it".to_owned()
+            } else {
+                format!("it is over once all who are in it have left it (`leave {a}`)")
+            };
             return refuse(
                 "activity-open-here",
                 format!(
                     "{a}, of another kind, is open at {at}, with {members} in it, and works on the same parts: one \
-                     would undo the other; next: ask again once {a} is over"
+                     would undo the other; {over}; next: ask again then"
                 ),
             );
         }

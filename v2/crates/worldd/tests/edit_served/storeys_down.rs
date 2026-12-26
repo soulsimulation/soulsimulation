@@ -17,7 +17,7 @@ use replica::rules::json::Value as J;
 use replica::world_model::{plain, show};
 use sim::activity::carry::grips::RETURN;
 use sim::activity::carry::{F_ORIGIN, origin_taken};
-use sim::ground::scene::xform_to;
+use sim::ground::scene::{FLOOR, xform_to};
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
 
@@ -105,11 +105,12 @@ struct Down {
 
 /// The first `set` places of the entry `file` (one of the content's constructions, or one of `more`) filled by the
 /// creator, and a take-apart of it joined by `souls` Souls. `lay`: where the part of a place lay before, mm from the
-/// site, and its turn; none for a part that nobody carries.
+/// site, and its turn; none for a part that nobody carries. `up`: the place whose floor all of them stand on as they
+/// join.
 fn set_up(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
-    (set, souls): (usize, u64),
+    (set, souls, up): (usize, u64, Option<&str>),
     lay: &dyn Fn(&str) -> Option<(i64, i64, i64)>,
 ) -> Down {
     let d = scratch(tag);
@@ -217,6 +218,18 @@ fn set_up(
 
     let read = Reader::new(&w);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    if let Some(up) = up {
+        let k = slots.iter().position(|(label, _)| label == up).expect(up) as u64 + 1;
+        let t = read.copy.tree();
+        let part = t.handle(in_slot(t, site, k).expect(up)).unwrap();
+        let mut on = t.children(part).unwrap().iter().filter_map(|h| t.node(*h));
+        let floor = on.find(|n| plain(n.kind().as_str()) == FLOOR).expect("a floor").id();
+        for (k, h) in (0i64..).zip(&mut hands) {
+            h.walk_to(floor, v3(500_000, 0, 1_600_000 - k * 900_000));
+            let got = socket_end(&mut h.s);
+            assert_eq!(got.kind, 1, "Soul {k} goes up: {got:?}");
+        }
+    }
     let kind = "mars:take_apart_activity";
     let pin = pinned_activity(&w, kind);
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
@@ -558,7 +571,7 @@ impl Down {
 /// The two-storey row's first `set` places, taken down by six joins.
 fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);
-    set_up(tag, plan, (set, 6), &|label| Some(lies(label))).all_down(&|_| true, leaves);
+    set_up(tag, plan, (set, 6, None), &|label| Some(lies(label))).all_down(&|_| true, leaves);
 }
 
 #[test]
@@ -582,12 +595,23 @@ fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
     row_comes_down("9142-down-leave", LOWER, true);
 }
 
+/// The chest on its post 2 m over the stage's floor, taken down by five who stand on the floor of `up` at first.
+fn chest_comes_down(tag: &str, up: Option<&str>) {
+    let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
+    let chest = |label: &str| label == "chest";
+    let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
+    set_up(tag, plan, (3, 5, up), &lay).all_down(&chest, false);
+}
+
 /// The same with no rack: a long chest on a post 2 m over a stage's floor, out of reach from the ground, comes down
 /// with two below and one above. The stage and its steps stay: nobody carries them.
 #[test]
 fn i9142_a_long_chest_comes_down_from_over_a_stage() {
-    let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
-    let chest = |label: &str| label == "chest";
-    let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
-    set_up("9142-down-stage", plan, (3, 5), &lay).all_down(&chest, false);
+    chest_comes_down("9142-down-stage", None);
+}
+
+/// And with all of them on the stage as they join, none on the ground: those it takes below come down for it.
+#[test]
+fn i9142_a_long_chest_comes_down_when_all_who_join_are_on_the_stage() {
+    chest_comes_down("9142-down-all-up", Some("block"));
 }

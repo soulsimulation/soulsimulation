@@ -5,7 +5,7 @@
 //! ([`crate::assembly::fed`]).
 use super::steps::lies_above::lies_above;
 use super::steps::{Stations, end_contacts};
-use super::{Engine, bay_fixed, body_class, body_room, stands_on};
+use super::{Engine, bay_fixed, body_class, body_room, hand_down, stands_on};
 use crate::assembly::HOLD_BELOW;
 use crate::bodies::Bodies;
 use replica::activity::Member;
@@ -962,7 +962,7 @@ impl Engine {
         let usual = sim::slots::standing_reach(Build::STANDARD);
         let least = b.slots.shared_reach(hands);
         let own = self.grips_there(goes, false);
-        if own.is_empty() || own.iter().any(|h| h.y <= goes.level.saturating_add(least)) {
+        if !hand_down::beyond(&own, goes.level.saturating_add(least)) {
             return Vec::new();
         }
         let most = above
