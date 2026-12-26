@@ -10,6 +10,8 @@ use crate::engine::hand_up::{Frame, is_large, orders};
 
 /// How long the place is kept for those who have it next, on their way to their part, µs of world time.
 const THEIR_TURN: Micros = 60_000_000;
+/// How long a place is passed over at the most, minutes: somebody may have cleared the way meanwhile, unseen.
+const LONGEST: i64 = 4;
 
 /// How often crews of one size found no way to a place, and with what words the last one ended.
 struct Went {
@@ -181,7 +183,7 @@ impl Engine {
             let built = tree.handle(place.0).and_then(|h| tree.children(h));
             let built = built.map_or(0, <[_]>::len);
             let times = self.failed.went(place, &who, reason.clone(), built);
-            minutes = crate::assembly::minutes_after(times - 1);
+            minutes = crate::assembly::minutes_after(times - 1).min(LONGEST);
         }
         let asm = self.asm.as_mut();
         let asm = asm.ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;

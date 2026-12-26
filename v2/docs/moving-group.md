@@ -263,8 +263,9 @@ it cannot be slid out, the build says why (`member.part-above`) and looks again.
 **Who could not does not go again first (#9142).** Where a crew finds no way to a place with its part, the place is open at
 once to as many others of the build, the narrowest and then the lowest of those with nothing in hand, whoever joined
 first. Those who had no way make room for them. Where these have no way either, the place is passed over: a minute, then
-two, four, and so on, half an hour at most. The build says what is in the way, and with wide or tall ones in that crew, who
-could make way for one no wider or taller than most. Another part in the build is another way, and starts this afresh.
+two, then four at most. The build says what is in the way, and with wide or tall ones in that crew, who
+could make way for one no wider or taller than most. With another part in the build, the count starts afresh at
+the next try; a wait that is running goes on.
 A wide body reaches a part from its edge as far as any, while it holds one too.
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
