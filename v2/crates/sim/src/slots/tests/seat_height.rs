@@ -225,7 +225,10 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
     let mut path = vec![edge];
     path.extend(feet_until(&mut w, &mut 0, contact, sits));
     within_a_walk("from the edge of a quay", &path);
-    assert!(path.iter().all(|p| (sits..=QUAY).contains(&p.y)), "{path:?}");
+    assert!(
+        path.iter().all(|p| (sits..=QUAY).contains(&p.y)),
+        "{path:?}"
+    );
     assert_eq!(path.last().expect("a tick").y, sits, "in it");
 }
 
@@ -275,7 +278,10 @@ fn i11089_the_longest_way_into_every_boat_is_over_well_inside_its_time() {
             path.extend(feet_until(&mut w, &mut 0, contact, sits));
             within_a_walk(&what, &path);
             let long = |p: &[Vec3]| i128::from(p[1].z - p[0].z).abs();
-            assert!(path.windows(2).any(|p| long(p) > 60_000), "{what}: at a walk");
+            assert!(
+                path.windows(2).any(|p| long(p) > 60_000),
+                "{what}: at a walk"
+            );
             assert_eq!(path.last().expect("a tick").y, sits, "{what}: in it");
             (tried, longest) = (tried + 1, longest.max(end));
         }

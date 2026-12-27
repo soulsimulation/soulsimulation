@@ -4820,12 +4820,16 @@ mod tops_moved {
                     for i in 0..=1_000 {
                         let t = f64::from(i) / 1_000.0;
                         let at = |k: usize| a[k] + (b[k] - a[k]) * t;
-                        let [x, z] = turned(at(0), at(1)).map(|v| (v / 1_000.0).round() as i64 * 1_000);
+                        let [x, z] =
+                            turned(at(0), at(1)).map(|v| (v / 1_000.0).round() as i64 * 1_000);
                         outside += usize::from(!holds(&ring, [x, z]));
                         assert_eq!(quay.height_at(x, z), Some(y), "{degrees} degrees, {x}, {z}");
                     }
                 }
-                assert!(outside > 100, "{degrees} degrees: {outside} outside its outline");
+                assert!(
+                    outside > 100,
+                    "{degrees} degrees: {outside} outside its outline"
+                );
                 // A step past its edge there is no quay.
                 for c in [[-404_000.0, 0.0], [0.0, 304_000.0]] {
                     let [x, z] = um(turned(c[0], c[1]));
