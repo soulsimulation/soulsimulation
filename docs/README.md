@@ -79,6 +79,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | know how the version lines relate and what a release carries | [versioning](process/versioning.md) |
 | operate the production host | [operations](operations.md) |
 | take an issue to a merged PR as an agent | [agent lifecycle](process/agent-lifecycle.md), [agent workflow](process/agent-workflow.md) |
+| change how Broadcast or Follow films | [the automatic camera](design/auto-camera.md) |
 | know what a Mars building or place is | [Mars campus](mars/campus.md) |
 
 ## Contents
