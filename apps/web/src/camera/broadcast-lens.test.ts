@@ -323,6 +323,21 @@ test('a beat that goes on to a Soul right at the camera is cut to from another p
   assert.equal(cuts.length, 1, `cuts at ${cuts.map((x) => x.toFixed(2))}`); assert.ok(most < 5, `${most.toFixed(1)} degrees in one picture`);
 });
 
+test('a talk that shows two faces stands for forty-five seconds before a beat that asks another shot is cut to; one that shows one, for thirty', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const [two, from] of [[true, 45], [false, 30]] as const) {
+    // (three in a circle; or two of them with their backs to wherever the camera is)
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    const p: Vec3 = [0, 0, 0], q: Vec3 = [-0.4, 0, 1.4];
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i * dt, to = (x: Vec3) => Math.atan2(view.eye[2] - x[2], view.eye[0] - x[0]); if (t < 32 && i % 240 === 0) planner.noteCut(t);
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p, future: [], facing: to(p) }], scene: { id: 's', line: null, at: [0, 0], faces: [p[0], p[2], to(p), 1, q[0], q[2], to(q) + (two ? 0 : Math.PI), 1] }, direct: true, same: true, ...(i % 120 === 60 ? { fresh: true as const } : {}), lens: 45, first: { p, share: 0.42, busy: true } }, view);
+      if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+    assert.ok(cuts.length && cuts[0] >= 24 + from && cuts[0] < 24 + from + 4.1, `${two}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
+  }
+});
+
 /** How many of `souls` (`[x, z, facing]`) turn their face to within 75 degrees of `eye`. */
 const facesTo = (eye: readonly number[], souls: readonly number[][]) => souls.filter(([x, z, f]) => { const d = Math.atan2(eye[2] - z, eye[0] - x) - f; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= (75 * Math.PI) / 180; }).length;
 
@@ -361,12 +376,25 @@ test('a talk with a line: the place with the most faces sets the side of it, and
     const a = (k * 15 * Math.PI) / 180, souls = at.map(([x, z, f]) => [x, z * side, f * side]), planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30; let view = { eye: [Math.cos(a) * 9, 1.6, Math.sin(a) * 9] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }; const cuts: number[] = []; // (how far off the line the camera stands, degrees, to the one side or the other)
     for (let i = 0; i < 130 * 30; i++) {
       const pose = planner.update(i * dt, dt, { kind: 'group', members: [{ id: 'group:1', p: [0, 0, 0] as Vec3, future: [], facing: (-side * Math.PI) / 2 }, ...souls.map(([x, z, f], n) => ({ id: `s${n}`, p: [x, 0, z] as Vec3, future: [], facing: f }))], scene: { id: 's', line: 0, at: [0, 0], faces: souls.flatMap((q) => [...q, 1]) }, direct: true, same: true, ...(i && i % (25 * 30) === 0 ? { fresh: true as const } : {}), lens: 45, first: { p: [souls[0][0], 0, souls[0][1]], share: 0.35 } }, view);
-      if (pose.cut) cuts.push((Math.asin(pose.eye[2] / Math.hypot(pose.eye[0], pose.eye[2])) * 180) / Math.PI);
+      if (pose.cut && (cuts.length || i % (25 * 30) < 60)) cuts.push((Math.asin(pose.eye[2] / Math.hypot(pose.eye[0], pose.eye[2])) * 180) / Math.PI); // (from the first that a beat asks for: that one sets the side)
       view = { ...view, eye: [...pose.eye], look: [...pose.look] };
     }
     if (Math.abs(cuts[0]) > 40) { clear++; const to = Math.sign(cuts[0]); if (cuts.some((x) => x * to < -25) || !cuts.slice(1).some((x) => x * to > 25)) shut.push(`${k * 15}/${side}: ${cuts.map((x) => x.toFixed(0))}`); }
   }
   assert.ok(clear >= 12, `${clear}`); assert.deepEqual(shut, []);
+});
+
+test('a Soul that turns its back to the camera is cut to from where its face is seen, eleven seconds after the last cut at the soonest; one that turns a little is not', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const [turn, cut] of [[Math.PI, true], [Math.PI / 4, false]] as const) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [30, 1.6, 0] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, off = 0, front = 0;
+    for (let i = 0; i < 34 * 30; i++) {
+      const t = i * dt; if (i === 8 * 30) front = Math.atan2(view.eye[2], view.eye[0]) + turn;
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: front }], direct: true, same: true, lens: 45, first: { p: [0, 0, 0], share: 0.42 } }, view);
+      if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: [...pose.eye], look: [...pose.look] }; off = facesTo(pose.eye, [[0, 0, front]]);
+    }
+    const say = cuts.map((c) => c.toFixed(1)).join(' '); assert.equal(cuts.length, cut ? 1 : 0, say); assert.equal(off, 1); if (cut) assert.ok(cuts[0] >= 12 && cuts[0] < 16, say);
+  }
 });
 
 test('a beat that goes on to one Soul of a talk and is cut to: another face is seen too where one can be, and the picture is another one', async () => {

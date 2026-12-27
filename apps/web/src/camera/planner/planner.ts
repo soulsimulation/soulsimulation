@@ -151,8 +151,11 @@ const RECENT = 180;
  *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
 /** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
- *  shows its back, and half its width (metres). */
-export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3 };
+ *  shows its back, and half its width (metres).
+ *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
+ *  (`lively` s while something goes on); one of a scene in
+ *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
+export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
 /** #11216: within a shot Broadcast's lens stands, so a move of its camera keeps the distance to the shot's first Soul: between
  *  `least` and `most` times what it was at the cut, never under `near` metres, and no faster round it than 45 degrees a
  *  second (`turn`, by the forecast, which lags a little). A way that would not is a wish: it is cut to if the limiter has a
@@ -405,7 +408,7 @@ export class FollowPlanner {
   private asking: Shot | null = null;
   /** Whether a beat's wish may be cut to: with a cut to spare; or, nothing having been cut to for `still` seconds (`stay` where
    *  something goes on), by the spacing alone. */
-  private may(t: number): boolean { return this.spare(t) || (t - this.cutAt >= (this.busy ? KEEP.stay : KEEP.still) && this.rig.cuts.urgent(t)); }
+  private may(t: number): boolean { return this.spare(t) || (t - this.cutAt >= (this.busy ? this.sees >= 2 ? FACES.stay : KEEP.stay : KEEP.still) && this.rig.cuts.urgent(t)); }
   /** Whether `shot` is a wish of the camera's own (no move the stage asked, no shot that failed) round a Soul that stands. */
   private idles(s: Subject, shot: Shot): boolean {
     // (an asked move begins on the frame after its cut, when the stage no longer asks: it is known by its shot)
@@ -472,7 +475,7 @@ export class FollowPlanner {
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
     // (#11216: a picture bad for a second is cut away from, to a fresh shot)
-    this.whom = this.direct ? input.first?.p ?? null : null; this.asks = input.first?.share ?? 0; this.busy = !!input.first?.busy;
+    this.whom = this.direct ? input.first?.p ?? null : null; this.asks = input.first?.share ?? 0; this.busy = !!input.first?.busy; this.aspect = view.aspect;
     const fills = this.whom && this.shot && !s.jumped && input.lens ? this.fills(input, this.rig.eye) : 0;
     const out = !!input.first?.out;
     if (fills && t > this.cutAt && this.filled === 0) { this.filled = fills; this.narrow = out && !this.elsewhere; } // (as the cut began it: whom it had no room for, no cut helps)
@@ -540,7 +543,7 @@ export class FollowPlanner {
     else if (this.whom && !this.pendingCut && shot !== this.going && this.going && shot !== this.standIn && this.idles(s, shot)) {
       const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], tmp2), e = this.rig.eye, far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
       if (far > KEEP.rest) {
-        const good = !out && this.good(t, s, input, view, fills), wants = this.near || !good, still = t - this.cutAt >= KEEP.still && this.clearly(s, shot, [e[0], e[1], e[2]]);
+        const good = !out && this.good(t, s, input, view, fills), wants = this.near || !good, still = t - this.cutAt >= (this.busy && this.sees >= 2 ? FACES.stay : KEEP.still) && this.clearly(s, shot, [e[0], e[1], e[2]]);
         const long = Math.max(far, Math.hypot(e[0] - c[0], e[2] - c[2]) * Math.abs(wrap(Math.atan2(to[2] - c[2], to[0] - c[0]) - Math.atan2(e[2] - c[2], e[0] - c[0]))));
         if (this.may(t) && (wants || (this.reason === 'start' && still))) this.pendingCut = true;
         // (a long way, or one the rig would hurry along since something stands in it, is not gone: the camera waits for its cut)
@@ -654,7 +657,7 @@ export class FollowPlanner {
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)
     const opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
-    this.shot = null; this.types = [];
+    this.shot = null; this.types = []; this.faceless = null;
     // (#5837: the first Follow of one's own Soul never opens on the high wide; of the others, about one in three does)
     if (this.viewer?.own && !this.known.has(this.subjectKey)) { this.known.add(this.subjectKey); this.first = this.subjectKey; }
     const list = this.scored(t, s, view, view.eye, opening), establish = !!this.sceneIn && opening && (!!this.sceneIn.wide || s.radius > SCENE.big);
@@ -720,6 +723,8 @@ export class FollowPlanner {
     this.count(this.reason);
   }
 
+  /** #11346: how many faces the picture shows; since when it has shown none; the frame's width over its height. */
+  private sees = 0; private faceless: number | null = null; private aspect = 1;
   private offers: { shot: Shot; v: Verdict }[] | null = null;
   /** Of `list`, the best place that shows more of their faces than `shot` does, and is not nearly the picture on screen. */
   private faced(t: number, s: Subject, shot: Shot, list: { shot: Shot; v: Verdict }[], view: View): { shot: Shot; v: Verdict } | null {
@@ -732,7 +737,7 @@ export class FollowPlanner {
   private facesOf(s: Subject): number[] { return this.sceneIn?.faces?.length ? this.sceneIn.faces : s.faces; }
   /** How many of the subject's faces are seen from `eye` (at most `FACES.most`): turned to it within `FACES.turn`, in sight,
    *  nobody in front; half a face less where the nearest of them has its back to it. */
-  private facesFrom(s: Subject, eye: Vec3, aspect: number): number {
+  private facesFrom(s: Subject, eye: Vec3, aspect: number, all = false): number {
     // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
     const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
     for (let i = 0; i < f.length; i += 4) {
@@ -747,7 +752,7 @@ export class FollowPlanner {
       if (free && one && i) { const ax = f[0] - eye[0], az = f[1] - eye[2], a = Math.hypot(ax, az); free = Math.abs(wrap(Math.atan2(f[i + 1] - eye[2], f[i] - eye[0]) - Math.atan2(az, ax))) < Math.atan((0.8 * aspect) / Math.max(this.asks, 0.2) / a); }
       if (free) n += one && !i ? 1.5 : 1;
     }
-    return Math.min(FACES.most, n) - (back ? 0.5 : 0);
+    return all ? Math.floor(n) : Math.min(FACES.most, n) - (back ? 0.5 : 0);
   }
 
   /** C21 fix round: whether `shot` frames the subject clearly differently from a camera at `eye`, by the executor's
@@ -1113,6 +1118,17 @@ export class FollowPlanner {
     this.failAt = cur.lasts < NEVER ? t + cur.lasts : Infinity;
     if (!list.length) return;
     const age = t - this.since;
+    // (#11346: Broadcast: they have turned, and no face has been seen for a while: a picture that shows one is cut to)
+    if (this.direct && !shot.high && !this.near) {
+      const m = this.facesOf(s), alone = m.length === 4, mine = this.sees = this.facesFrom(s, [eye[0], eye[1], eye[2]], this.aspect, true);
+      const from = alone && Math.abs(wrap(Math.atan2(eye[2] - m[1], eye[0] - m[0]) - m[2])) <= FACES.back;
+      this.faceless = mine >= 1 || from || !m.length || s.moving || s.kind === 'ride' || s.roam ? null : this.faceless ?? t;
+      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+        const c0 = s.centre, l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, n: this.facesFrom(s, eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]), this.aspect, true) })).filter((c) => c.n >= mine + 1).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
+        const to = l.length ? this.confirmed(t, s, l) : null;
+        if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.faceless = null; return; }
+      }
+    } else { this.sees = 0; this.faceless = null; }
     // a high wide has its time and then the camera comes down to the best shot there is, by a slow move of its own
     // where the way is clear (the executor cuts where it is not)
     if (shot.high) {
