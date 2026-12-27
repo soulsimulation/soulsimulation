@@ -325,23 +325,33 @@ fn starts(w: &W, bodies: &[Who]) -> (Vec<Id>, BTreeMap<Id, u64>, Vec<String>) {
     (given.into_iter().map(|g| g.0).collect(), left, said)
 }
 
+impl W {
+    /// A thing laid along `points` before its kind stood up along it: without boxes.
+    fn old(&mut self, points: &[[i64; 2]]) -> Id {
+        let lay = self.lay(&self.hedged, points);
+        self.edit_with(vec![lay], false).unwrap()[&1]
+    }
+
+    /// A bed in the middle of [`RING`].
+    fn bed(&mut self) {
+        let text = br#"{"format":"souls-entry/1","kind":"way:bed","owner":"thing","points":{"foot":{"role":"stand","at_mm":[0,0,850]}},"slots":{"rest":{"admits":"body","posture":"lie","most":1,"at_mm":[0,500,0],"stand":"foot"}},"geometry":{"bounds_mm":[2000,500,900]}}"#;
+        let kind = self.define_as(text.to_vec());
+        let mut bed = self.place((1, self.ground), &kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut bed {
+            at.position = Vec3::new(MIDDLE[0] * 1000, 0, MIDDLE[1] * 1000);
+        }
+        self.edit(vec![bed]).expect("a bed");
+    }
+}
+
 /// Who lives in a closed ring and is out when the world starts comes home: a ring with a bed in it stays open until it
 /// has an opening, though nobody is in it, and one with nothing in it does not.
 #[test]
 fn a_start_shuts_nobodys_bed_in_while_its_soul_is_out() {
     let mut w = W::new();
-    let text = br#"{"format":"souls-entry/1","kind":"way:bed","owner":"thing","points":{"foot":{"role":"stand","at_mm":[0,0,850]}},"slots":{"rest":{"admits":"body","posture":"lie","most":1,"at_mm":[0,500,0],"stand":"foot"}},"geometry":{"bounds_mm":[2000,500,900]}}"#;
-    let kind = w.define_as(text.to_vec());
-    let old = |w: &mut W, dx: i64| {
-        let lay = w.lay(&w.hedged, &RING.map(|[x, z]| [x + dx, z]));
-        w.edit_with(vec![lay], false).unwrap()[&1]
-    };
-    let (home, bare) = (old(&mut w, 0), old(&mut w, 30_000));
-    let mut bed = w.place((1, w.ground), &kind, BTreeMap::new());
-    if let Op::Place { at, .. } = &mut bed {
-        at.position = Vec3::new(MIDDLE[0] * 1000, 0, MIDDLE[1] * 1000);
-    }
-    w.edit(vec![bed]).expect("a bed");
+    let home = w.old(&RING);
+    let bare = w.old(&RING.map(|[x, z]| [x + 30_000, z]));
+    w.bed();
     let outside = [stands_at(&w, OUTSIDE)];
     for bodies in [&outside[..], &[]] {
         let (given, left, said) = starts(&w, bodies);
@@ -356,31 +366,90 @@ fn a_start_shuts_nobodys_bed_in_while_its_soul_is_out() {
     assert_eq!((given, left), (vec![home, bare], BTreeMap::new()));
 }
 
-/// A house's door is a way home: one laid through it stays open, and so does a ring round the house; one laid beside the
-/// house does not.
+/// What shuts a bed in is what stays open, however many stand nearer to it, and one bed keeps no other thing of the world
+/// open: a garden with hedges round its bed, in one ring and in two.
+#[test]
+fn a_start_leaves_open_what_shuts_in_and_nothing_else() {
+    for rings in [1, 2] {
+        let mut w = W::new();
+        let [x, z] = MIDDLE;
+        let bits = [
+            [[-1_500, 2_200], [-500, 2_200]],
+            [[500, 2_200], [1_500, 2_200]],
+            [[-1_500, -2_200], [-500, -2_200]],
+            [[500, -2_200], [1_500, -2_200]],
+            [[2_400, -500], [2_400, 500]],
+        ];
+        let at = |by: &[[i64; 2]]| by.iter().map(|[a, b]| [x + a, z + b]).collect::<Vec<_>>();
+        let mut given: Vec<Id> = bits.iter().map(|b| w.old(&at(b))).collect();
+        given.push(w.old(&RING[..2].iter().map(|[x, z]| [x + 30_000, *z]).collect::<Vec<_>>()));
+        // The one round [`RING`] stands 3 m outside it.
+        let wide = RING.map(|[a, b]| [a + 3_000 * (a - x).signum(), b + 3_000 * (b - z).signum()]);
+        let shut: Vec<Id> = [RING, wide][..rings].iter().map(|r| w.old(r)).collect();
+        w.bed();
+        let (got, left, said) = starts(&w, &[]);
+        let marks: BTreeMap<Id, u64> = shut.iter().map(|id| (*id, 4)).collect();
+        assert_eq!((got, left), (given, marks), "{rings}: {said:?}");
+    }
+}
+
+/// Of two that shut a bed in together, the one without an opening stays open: the other's creator gave it one.
+#[test]
+fn a_start_asks_nobody_for_an_opening_twice() {
+    let mut w = W::new();
+    let ring = w.old(&RING);
+    w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
+    // Close before the ring's opening, all along it.
+    let before = w.old(&[[-63_000, 55_000], [-57_000, 55_000]]);
+    w.bed();
+    let (given, left, _) = starts(&w, &[]);
+    assert_eq!((given, left), (vec![ring], BTreeMap::from([(before, 4)])));
+}
+
+/// A house's door is a way home: one laid through it stays open, and so does a ring round it, and so does a thick one
+/// close along the house's front, counted from its own side and not from its line: where a body has no room between the
+/// two. One with room before the door does not.
 #[test]
 fn a_start_shuts_no_houses_door() {
     let w = W::new();
-    let tree = w.live.tree();
-    let ground = tree.handle(w.ground).unwrap();
-    let doors = tree.to_state().nodes.into_keys().filter_map(|id| {
-        let h = tree.handle(id)?;
-        let door = tree.node(h)?.fields().contains_key(&F_OPEN_DOOR_LINK);
-        door.then(|| xform_to(tree, h, ground).ok()).flatten()
+    let town = w.town();
+    // Where a body stands before a door onto the open ground, clear of the house's front, and the way out to there.
+    let door = town.buildings.iter().find_map(|b| {
+        let on = |l: &&sim::links::Link| {
+            l.door.is_some() && l.blocked.is_none() && l.nodes.contains(&w.ground)
+        };
+        let l = b.links.iter().find(on)?;
+        let [p, q] = [0, 1].map(|k| b.place.point(l.line[k]).unwrap());
+        Some(match l.ends[1]?.floor == w.ground {
+            true => (p, q),
+            false => (q, p),
+        })
     });
-    let at = doors.map(|x| x.pos).next().expect("a house with a door");
-    let [x, z] = [at.x / 1000, at.z / 1000];
-    let round = [[-15_000, -15_000], [15_000, -15_000], [15_000, 15_000]];
-    let round = [round[0], round[1], round[2], [-15_000, 15_000], round[0]];
-    let (through, clear) = ([[-3_000, 0], [3_000, 0]], &RING[..2]);
+    let (within, before) = door.expect("a house with a door");
+    let [dx, dz] = [before.x - within.x, before.z - within.z].map(|v| v / 1000);
+    let long = (dx * dx + dz * dz).isqrt();
+    let clear = Size::Standard.radius_mm() + sim::ground::MARGIN;
+    // `out` before the house's front and `on` along it, mm.
+    let at = |on: i64, out: i64| {
+        let out = out - clear;
+        let x = before.x / 1000 + (out * dx + on * dz) / long;
+        let z = before.z / 1000 + (out * dz - on * dx) / long;
+        [x, z]
+    };
+    let along = |out: i64| vec![at(-3_000, out), at(3_000, out)];
+    let round = [[-15, -15], [15, -15], [15, 15], [-15, 15], [-15, -15]];
+    // Half as thick as its kind says: from its line to its side.
+    let half = 400;
     for (points, stays) in [
-        (through.map(|[a, b]| [x + a, z + b]).to_vec(), true),
-        (round.map(|[a, b]| [x + a, z + b]).to_vec(), true),
-        (clear.to_vec(), false),
+        (along(0), true),
+        (along(half + 100), true),
+        (along(half + 600), true),
+        (along(half + 1_000), false),
+        (round.map(|[on, out]| at(on * 1000, out * 1000)).to_vec(), true),
+        (RING[..2].to_vec(), false),
     ] {
         let mut w = W::new();
-        let lay = w.lay(&w.hedged, &points);
-        let id = w.edit_with(vec![lay], false).unwrap()[&1];
+        let id = w.old(&points);
         let (given, left, said) = starts(&w, &[]);
         let marked = BTreeMap::from_iter(stays.then_some((id, 4)));
         assert_eq!((given.is_empty(), left), (stays, marked), "{points:?}");

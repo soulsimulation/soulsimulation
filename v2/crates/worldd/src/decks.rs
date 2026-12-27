@@ -17,7 +17,7 @@
 
 use crate::engine::Engine;
 use replica::apply::Replica;
-use replica::edit::{self, Edit, Op, Ref, Refused, Spot, World};
+use replica::edit::{self, Edit, Op, Ref, Refused, Spot, Unsafe, World};
 use replica::effects::{Actor, Cause, Change, Effect, Header, Part, Refusal};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
@@ -31,10 +31,11 @@ use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::{Audience, plain};
 use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
-use sim::edit::safety::{self, Who};
+use sim::edit::safety::{self, Guard, Who};
 use sim::ground::scene::{
     F_LINE, F_OPEN_DOOR_LINK, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to,
 };
+use sim::walk::water::WALKER;
 use skills::wear::Catalogue;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -452,20 +453,22 @@ pub fn at_start(
 /// The Souls of a world as a start finds them, and the size of each body that is not of the usual one.
 type Bodies<'a> = (&'a [Who], &'a BTreeMap<Id, Size>);
 
-/// The most times a start looks at what it gives boxes ([`stand_up`]): each look cuts the world's ground twice for each
-/// size of body there is.
-const LOOKS: usize = 5;
+/// How many of the things it gives boxes each look of a start ([`stand_up`]) leaves open for each who is shut in
+/// ([`leave_open`]): one, and one more where one ring stands in another. More only where those did not do, since who is
+/// shut in may be a bed, which never walks away: it is not to keep every other one in the world open. The most looks,
+/// too: each cuts the world's ground twice for each size of body there is.
+const LEFT_OPEN: [usize; 5] = [1, 1, 8, 64, 512];
 /// The most boxes one start gives: they go into one record of the log, with whatever else that start writes.
 const GIVEN_MOST: usize = 20_000;
 
 /// What a start gives the things laid along a line before their kind stood up along it (#11141), written at `now`: their
 /// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
 /// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul
-/// would be, the nearest of these things stays as it was, walked through, until a start that finds nobody there. One a gate
-/// stands in ([`gates`]), or that would shut in a house's door or a place to sit or lie ([`homes`]), stays so until it has
-/// an opening. Each that does is marked ([`Given`]), which its creator is told by, and said by its name in the world's
-/// log, never by a Soul's; and so is what cannot be looked at, which never holds up a start. A start's maps are cut from
-/// the same answer before its clock runs, `now` 0: that says nothing.
+/// would be, what it would be in, or shut in by ([`leave_open`]), stays as it was, walked through, until a start that
+/// finds nobody there. One a gate stands in ([`gates`]), or that would shut in a house's door or a place to sit or lie
+/// ([`homes`]), stays so until it has an opening. Each that does is marked ([`Given`]), which its creator is told by, and
+/// said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never holds up a
+/// start. A start's maps are cut from the same answer before its clock runs, `now` 0: that says nothing.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
@@ -501,8 +504,8 @@ pub fn stand_up(
 /// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]), or somebody's home ([`sim::borders::HOME`]).
 type Given = (Vec<(Id, Value)>, BTreeMap<Id, u64>);
 
-/// How far from a thing's line the middle of a gate still stands in it, mm: a chest beside a fence, or a gate between the
-/// ends of two, is further off.
+/// How far from a thing's line the middle of a gate still stands in it, mm, however thin the thing is; in a thicker one, as
+/// far as its side. A chest beside a fence, or a gate between the ends of two, is further off.
 const IN_IT: i64 = 200;
 
 /// The things on the open ground itself that open and shut, and where each stands on the plan, mm.
@@ -518,7 +521,8 @@ fn gates(tree: &Tree, ground: Id, entries: &Json) -> Vec<(Id, [i64; 2])> {
 }
 
 /// Somebody in each doorway with a door and in each thing with a place to sit or lie, by the door's and the thing's own
-/// id: whom a start asks for besides the Souls there, since who lives there may be out.
+/// id: whom a start asks for besides the Souls there, since who lives there may be out. What is laid close before a door
+/// is in its way as it is in a body's, by its own thickness and a body's room, however far its line is.
 fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
     let seats = of_kinds(entries, tree, seats);
     let mut out = Vec::new();
@@ -544,7 +548,7 @@ fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
                 orientation: Quat::IDENTITY,
                 support: Support::None,
             },
-            has: sim::walk::water::WALKER,
+            has: WALKER,
             crossing,
             rise: None,
             held_at: None,
@@ -569,9 +573,10 @@ fn given_boxes(
         true => Vec::new(),
         false => gates(tree, ground, entries),
     };
-    given.retain(|(id, _)| {
+    given.retain(|(id, boxes)| {
+        let in_it = IN_IT.max(sim::borders::half_thick(boxes));
         let far = |p| sim::borders::how_far(tree, *id, p).unwrap_or(i64::MAX);
-        let within = |g: &&(Id, [i64; 2])| far(g.1) <= IN_IT && !sim::borders::opened(tree, *id);
+        let within = |g: &&(Id, [i64; 2])| far(g.1) <= in_it && !sim::borders::opened(tree, *id);
         let Some((gate, _)) = gates.iter().find(within) else {
             return true;
         };
@@ -608,8 +613,8 @@ fn given_boxes(
         let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
         by_size.entry(size).or_default().push(w.clone());
     }
-    for _ in 0..LOOKS {
-        if given.is_empty() || by_size.values().all(Vec::is_empty) {
+    for most in LEFT_OPEN {
+        if given.is_empty() {
             return Ok((given, left));
         }
         let mut effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
@@ -618,27 +623,19 @@ fn given_boxes(
         }
         let part = Part::of_effects(header.hash().to_bytes(), effects);
         let part = part.map_err(|e| e.to_string())?;
-        let mut shut = Vec::new();
-        for (size, bodies) in &by_size {
-            let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
-            shut.extend(guard.judge(bodies));
-        }
-        shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
-        if shut.is_empty() {
-            return Ok((given, left));
-        }
-        // The nearest to each, with why: one with somebody's home in it and a Soul stays open for the home.
+        // Each that stays open, with why: one with somebody's home in it and a Soul does for the home.
         let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
-        for s in shut {
-            let of = tree.handle(ground).zip(tree.handle(s.node));
-            let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
-            let at = at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000]);
-            let far = |id: Id| sim::borders::how_far(tree, id, at).unwrap_or(i64::MAX);
-            let near = given.iter().map(|g| g.0);
-            if let Some(id) = near.min_by_key(|id| (far(*id), *id)) {
+        for (size, bodies) in by_size.iter().filter(|b| !b.1.is_empty()) {
+            let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
+            let mut shut = guard.judge(bodies);
+            shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
+            for (id, soul) in leave_open((tree, ground), &given, (&guard, *size), &shut, most) {
                 let why = out.entry(id).or_default();
-                *why = why.or(home.contains(&s.soul).then_some(s.soul));
+                *why = why.or(home.contains(&soul).then_some(soul));
             }
+        }
+        if out.is_empty() {
+            return Ok((given, left));
         }
         given.retain(|(id, _)| !out.contains_key(id));
         for (id, at_home) in out {
@@ -664,6 +661,49 @@ fn given_boxes(
     }
     open.push(more(given.len()));
     Ok((Vec::new(), left))
+}
+
+/// Which of `given` are to stay open for each of `shut`, at most `most` for each, and whom each is for. For one who would
+/// be left no way out: first one with a way out on one side of it and none on the other, since that is what shuts in, then
+/// one that says no opening. For all, the nearest.
+fn leave_open(
+    (tree, ground): (&Tree, Id),
+    given: &[(Id, Value)],
+    (guard, size): (&Guard, Size),
+    shut: &[Unsafe],
+    most: usize,
+) -> Vec<(Id, Id)> {
+    if shut.is_empty() {
+        return Vec::new();
+    }
+    let out = |[x, z]: [i64; 2]| {
+        guard.out_after(ground, Vec3::new(x * 1000, 0, z * 1000), WALKER)
+    };
+    let parts = |(id, boxes): &&(Id, Value)| {
+        let off = sim::borders::half_thick(boxes) + size.radius_mm() + sim::ground::CUT_ROOM;
+        let differ = |two: [[i64; 2]; 2]| {
+            let [a, b] = two.map(out);
+            a.zip(b).is_some_and(|(a, b)| a != b)
+        };
+        let by = sim::borders::beside(tree, *id, off);
+        by.into_iter().any(differ)
+    };
+    let parts: BTreeSet<Id> = given.iter().filter(parts).map(|g| g.0).collect();
+    let mut stay = Vec::new();
+    for s in shut {
+        let of = tree.handle(ground).zip(tree.handle(s.node));
+        let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
+        let at = at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000]);
+        let cut = s.name == edit::CUTS_OFF;
+        let mut near: Vec<Id> = given.iter().map(|g| g.0).collect();
+        near.sort_by_cached_key(|id| {
+            let far = sim::borders::how_far(tree, *id, at).unwrap_or(i64::MAX);
+            let not_it = cut && !parts.contains(id);
+            (not_it, cut && sim::borders::opened(tree, *id), far, *id)
+        });
+        stay.extend(near.into_iter().take(most).map(|id| (id, s.soul)));
+    }
+    stay
 }
 
 /// The world's own entries that give the things of `tree` their boxes, at `now`.

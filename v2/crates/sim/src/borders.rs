@@ -244,11 +244,46 @@ pub fn bare(tree: &Tree, ground: Id, border: BorderOf<'_>) -> Vec<(Id, Value)> {
     kids.unwrap_or(&[]).iter().filter_map(one).collect()
 }
 
-/// How far the line of node `id` lies from `p`, a point of the ground's in mm; none for one without.
-pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
+/// The line of node `id`, mm in the ground's frame; none for one without.
+fn line_of(tree: &Tree, id: Id) -> Option<Vec<Xz>> {
     let n = tree.handle(id).and_then(|h| tree.node(h))?;
     let line = ring_mm(n.fields().get(&F_LINE)?).ok()?;
-    let line: Vec<Xz> = line.iter().map(|p| p.map(|v| v / 1000)).collect();
+    Some(line.iter().map(|p| p.map(|v| v / 1000)).collect())
+}
+
+/// Half as thick as `boxes` ([`F_SOLIDS`]) of a thing are, mm: how far its side is from its line.
+pub fn half_thick(boxes: &Value) -> i64 {
+    let of = |b: &Value| match b {
+        Value::Array(b) => match b.get(3) {
+            Some(Value::Uint(half)) => i64::try_from(*half).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    match boxes {
+        Value::Array(rows) => rows.iter().filter_map(of).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Places along the line of node `id`, one to each metre or so, each as the two points `off` to its left and right, mm
+/// in the ground's frame.
+pub fn beside(tree: &Tree, id: Id, off: i64) -> Vec<[Xz; 2]> {
+    let mut out = Vec::new();
+    for s in line_of(tree, id).unwrap_or_default().windows(2) {
+        let (a, b) = (s[0], s[1]);
+        if a == b {
+            continue;
+        }
+        let (n, way) = ((long(a, b) / 1000).max(1), [b[0] - a[0], b[1] - a[1]]);
+        out.extend((0..n).map(|i| sides(between(a, b, 2 * i + 1, 2 * n), way, off)));
+    }
+    out
+}
+
+/// How far the line of node `id` lies from `p`, a point of the ground's in mm; none for one without.
+pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
+    let line = line_of(tree, id)?;
     let from = |s: &[Xz]| {
         let (a, b) = (s[0], s[1]);
         let of = long(a, b);
