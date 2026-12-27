@@ -9561,6 +9561,7 @@ impl Acts {
     /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
     pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
         self.turning.committed(&self.kinds, tree, effects, now);
+        self.passing.committed(effects);
         self.passing.locking.committed(tree, effects);
     }
 
@@ -9573,7 +9574,9 @@ impl Acts {
     /// ([`crate::passing::Passing`]).
     pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {
         let world = (tree, &*self.kinds, self.turning.drawn.as_slice());
-        self.passing.tick(world, &mut b.town, &b.runner, now)
+        let acted = |door, field| self.forms.will_set(door, field);
+        self.passing
+            .tick(world, &mut b.town, &b.runner, &acted, now)
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then

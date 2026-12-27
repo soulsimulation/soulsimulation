@@ -256,6 +256,20 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
     does(&mut sits, w, other, 5, "eden:sit", Some(stool));
     to(3, -30);
     assert_eq!(turns(w, gate), (2, false), "it turned through the seated");
+
+    // One goes in, and the other opens the gate while it stands open for that one: it is done, and stays open.
+    does(&mut sits, w, other, 6, "eden:rise", None);
+    walk(&mut sits, w, other, 7, 39 * M, -31 * M);
+    assert_eq!(socket_end(&mut sits).kind, 1);
+    std::thread::scope(|threads| {
+        threads.spawn(|| to(4, -40));
+        until(w, gate, true);
+        does(&mut sits, w, other, 8, "eden:open", Some(gate));
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(turns(w, gate), (3, true), "it stays as somebody opened it");
+    does(&mut sits, w, other, 9, "eden:close", Some(gate));
+    assert_eq!(turns(w, gate), (4, false));
 }
 
 /// #11442: one who locked the gate goes through it and it stays locked; another is told by name, is let out, is turned back

@@ -14,6 +14,9 @@
 //!   field: held open) the world doesn't do either ([`lets`]), and a walker goes through as before this.
 //! - **A locked one** (#11442, [`crate::locks`]) opens and shuts so too, and stays locked, for those alone who may walk
 //!   through it: whoever may undo the lock, and everybody on the way out ([`sim::walk::town::Town::may_pass`]).
+//! - **Whoever acts on it has the last word.** One that stands open in passing was opened by nobody: an act that asks for
+//!   it shut (to open it, to knock, to lock it) is answered as on a shut one ([`as_asked`]), and one that asks for it open
+//!   finds it so, for the world leaves it open until that act is done. What the act sets then stays: one opened stays open.
 //! - **Nobody is held up by it.** While somebody else stands or sits where the leaf would sweep it stays shut (#8354), and
 //!   after [`PATIENCE`] whoever walks goes through it as it is, and so does everybody behind, until the leaf is free.
 //!
@@ -23,7 +26,7 @@
 use crate::acts::entry_as_written;
 use crate::locks::Locking;
 use crate::swing::{Swung, drawn_us, swung_by};
-use replica::effects::{Actor, Cause, Change, Effect};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::parts;
@@ -83,6 +86,41 @@ impl Doorways {
     }
 }
 
+/// The number and the name of the field of `n` that says whether it is open; none where `entry`, its own, has none.
+pub(crate) fn opener(entry: &Json, n: &NodeRef<'_>) -> Option<(u64, String)> {
+    let field = opens_by(n);
+    let Json::Obj(state) = entry.get("state")? else {
+        return None;
+    };
+    let numbered =
+        |v: &Json| matches!(v.get("n"), Some(Json::Int(k)) if u64::try_from(*k) == Ok(field));
+    Some((field, state.iter().find(|(_, v)| numbered(v))?.0.clone()))
+}
+
+/// What an act with these `needs` reads of `door` while it stands open in passing: the field that opens it, by its name,
+/// and the value the act asks for. None for any other thing, and for an act that asks nothing of that field.
+pub(crate) fn as_asked(
+    tree: &Tree,
+    entry: &Json,
+    needs: &[Json],
+    door: Id,
+) -> Option<(String, Json)> {
+    if !says(tree, door, F_IN_PASSING) {
+        return None;
+    }
+    let (_, name) = opener(entry, &node(tree, door)?)?;
+    let asks = needs.iter().find(|n| {
+        n.get("need").and_then(Json::str) == Some("state")
+            && n.get("link").is_none()
+            && n.get("field").and_then(Json::str) == Some(name.as_str())
+    })?;
+    let is = asks.get("is").filter(|v| matches!(v, Json::Bool(_)))?;
+    Some((name, is.clone()))
+}
+
+/// Whether an act that is going on will set a field of a door.
+type Acted<'a> = &'a dyn Fn(Id, u64) -> bool;
+
 /// A door's leaf while it is in use.
 struct Leaf {
     /// Its entry, the world's or a creator's own.
@@ -98,17 +136,6 @@ struct Leaf {
 
 pub(crate) fn node(tree: &Tree, id: Id) -> Option<NodeRef<'_>> {
     tree.handle(id).and_then(|h| tree.node(h))
-}
-
-/// The number and the name of the field of `n` that says whether it is open; none where `entry`, its own, has none.
-pub(crate) fn opener(entry: &Json, n: &NodeRef<'_>) -> Option<(u64, String)> {
-    let field = opens_by(n);
-    let Json::Obj(state) = entry.get("state")? else {
-        return None;
-    };
-    let numbered =
-        |v: &Json| matches!(v.get("n"), Some(Json::Int(k)) if u64::try_from(*k) == Ok(field));
-    Some((field, state.iter().find(|(_, v)| numbered(v))?.0.clone()))
 }
 
 /// The rows of an entry's list `of`.
@@ -287,6 +314,8 @@ pub struct Passing {
     as_they_are: BTreeSet<Id>,
     /// Those that stand open in passing.
     open: BTreeMap<Id, Open>,
+    /// Those of `open` that somebody has set since.
+    taken: BTreeSet<Id>,
     /// From when each door on somebody's way at the last tick may be gone through: whoever came to its doorway's end
     /// there asks for it in the next.
     came: BTreeMap<Id, Micros>,
@@ -302,13 +331,44 @@ struct Open {
 }
 
 impl Passing {
+    /// Notes the doors standing open in passing that the effects of a tick set by somebody's doing.
+    pub(crate) fn committed(&mut self, effects: &[Effect]) {
+        if self.open.is_empty() {
+            return;
+        }
+        for e in effects {
+            let Body::Changes(changes) = &e.body else {
+                continue;
+            };
+            let sets = |c: &ChangeRec| match &c.change {
+                Change::Set { node, field, .. } => Some((*node, *field)),
+                _ => None,
+            };
+            let own = |door| {
+                changes
+                    .iter()
+                    .filter_map(sets)
+                    .any(|s| s == (door, F_IN_PASSING))
+            };
+            for (door, field) in changes.iter().filter_map(sets) {
+                let leaf = self.leaves.get(&door).and_then(Option::as_ref);
+                let opens = leaf.is_some_and(|l| l.field == field);
+                if opens && self.open.contains_key(&door) && !own(door) {
+                    self.taken.insert(door);
+                }
+            }
+        }
+    }
+
     /// After a tick that ends at `now`: what the world writes of its doors, and in `town` which of them somebody may go
-    /// through from when. `drawn` are the leaves still drawn turning ([`crate::swing::Turning::drawn`]).
+    /// through from when. `drawn` are the leaves still drawn turning ([`crate::swing::Turning::drawn`]); `acted` says
+    /// whether an act that is going on will set a field of a door.
     pub fn tick(
         &mut self,
         (tree, kinds, drawn): (&Tree, &Json, &[(Swung, Micros)]),
         town: &mut Town,
         runner: &Runner,
+        acted: Acted<'_>,
         now: Micros,
     ) -> Vec<Effect> {
         let c = &runner.controller;
@@ -384,7 +444,7 @@ impl Passing {
         let mut out = Vec::new();
         let used = |d: &Id| wanted.contains_key(d) || in_it.contains(d);
         let were: Vec<Id> = self.open.keys().copied().collect();
-        self.shut((tree, kinds), bodies, used, now, &mut out);
+        self.shut((tree, kinds), bodies, (&used, acted), now, &mut out);
         // Whoever comes to one that has just shut waits for its leaf again.
         for door in were.iter().filter(|d| !self.open.contains_key(d)) {
             self.came.remove(door);
@@ -437,7 +497,7 @@ impl Passing {
         &mut self,
         (tree, kinds): (&Tree, &Json),
         bodies: (&Runner, Id),
-        used: impl Fn(&Id) -> bool,
+        (used, acted): (&dyn Fn(&Id) -> bool, Acted<'_>),
         now: Micros,
         out: &mut Vec<Effect>,
     ) {
@@ -447,12 +507,14 @@ impl Passing {
             let Some(leaf) = leaf.filter(|_| says(tree, door, F_IN_PASSING)) else {
                 continue;
             };
-            if !says(tree, door, leaf.field) {
+            // Shut by somebody, or opened: it is as they left it.
+            if !says(tree, door, leaf.field) || self.taken.contains(&door) {
                 out.extend(set(tree, door, &[(F_IN_PASSING, 0)], now));
                 continue;
             }
             let ends = self.doorways.ends.get(&door).map_or(&[][..], Vec::as_slice);
             let stays = used(&door)
+                || acted(door, leaf.field)
                 || leaf.holds(tree, bodies, ends, &nobody)
                 || !lets(tree, door, leaf, false);
             if stays {
@@ -464,6 +526,7 @@ impl Passing {
                 out.extend(set(tree, door, &[(leaf.field, 0), (F_IN_PASSING, 0)], now));
             }
         }
+        self.taken.clear();
     }
 
     /// Opens `door` for those going `through` it: from when they may go, or none while it can't be opened yet.
