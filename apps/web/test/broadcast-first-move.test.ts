@@ -253,3 +253,17 @@ test('the planner is told that it only prepares an arrival from the first pictur
   stage.shot = (...a) => { if (told.at(-1) !== (stage.arriving || false)) told.push(stage.arriving || false); return film0(...a); };
   await film(p, 0, 20); assert.deepEqual(told, ['choosing', 'going', false]);
 });
+
+test('the way is looked for against what the world says stands there, drawn yet or not: it is round it from the start', async () => {
+  const film1 = async (known: boolean) => {
+    const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { follow?: unknown } }).stage;
+    // (posts with lights on the straight way to the scene, over 5 m from its end; nothing of them is drawn)
+    const posts = boxes([[14, 0, 8, 20, 16, 22]]), asked = { n: 0 };
+    if (known) stage.follow = { world: { space: { map: { sight: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => { asked.n++; return posts.open([ax, ay, az], [bx, by, bz]) ? 0 : 1; } } } } };
+    const f = await film(p, 0, 24), way = f.filter(q => q.shot === 'first-move'); return { f, way, through: way.some((q, i) => i > 0 && !posts.open(way[i - 1].pose.position, q.pose.position)), asked: asked.n };
+  };
+  const blind = await film1(false), knows = await film1(true);
+  assert.ok(blind.way.length > 200 && blind.through, 'the posts stand in the way that is taken without the world\'s word');
+  assert.ok(knows.asked > 0 && knows.way.length > 200 && !knows.through, 'round them'); assert.deepEqual(cuts(knows.f), []);
+  assert.equal((globalThis as unknown as { __soulsFirstMove: { rounds: number } }).__soulsFirstMove.rounds, 0, 'known from the start, so not gone round late');
+});

@@ -16,7 +16,7 @@ import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, OVERVIEW_LATE, OVERVIEW_STANDS, Waiting, wantedOf, type FirstPicture, type Overview } from './camera/broadcast-opening.ts';
-import type { Opener } from './camera/first-move.ts';
+import type { Drawn, Opener } from './camera/first-move.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
@@ -266,7 +266,7 @@ export class WorldBroadcast {
     const filmed = !!shot && 'planned' in shot, place = filmed ? null : this.placeFor(now), film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
       scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : place, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
-        return this.rendered.drawn(() => run({ clear: (p, r) => this.rendered.clear(p, r), open: (a, b) => this.rendered.reach(a, b) === Infinity })); } }) ?? (since !== null && now - since >= (this.wait.size && !this.choice ? FIGURE_WAIT : OVERVIEW_STANDS) ? { on: 'cut' as const, pose: over.pose, kept: false } : { on: 'over' as const, pose: over.pose });
+        return this.rendered.drawn(() => run(this.stands({ clear: (p, r) => this.rendered.clear(p, r), open: (a, b) => this.rendered.reach(a, b) === Infinity }, filmed ? shot.pose.position : null))); } }) ?? (since !== null && now - since >= (this.wait.size && !this.choice ? FIGURE_WAIT : OVERVIEW_STANDS) ? { on: 'cut' as const, pose: over.pose, kept: false } : { on: 'over' as const, pose: over.pose });
     if (r.refuse) this.chosen = true;
     if (r.refuse && !place) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; } else if (r.refuse) this.placed++;
     (globalThis as unknown as { __soulsFirstMove?: unknown }).__soulsFirstMove = { on: r.on, why: this.opener?.why ?? '', since, t: this.opener?.move?.t ?? 0, m: this.opener?.move?.m ?? null, met: this.opener?.move?.met ?? null, rounds: this.opener?.move?.rounds.length ?? 0 };
@@ -283,6 +283,13 @@ export class WorldBroadcast {
     this.behind = filmed ? shot.pose : over.pose;
     this.framing = r.on === 'move' && film ? { ...film, id: 'first-move', cut: false, move: 'travel', scale: 'A' } : { ...over.framing, path: filmed ? 'planner' : 'view' };
     return { pose: r.pose as CameraPose, shot: r.on === 'move' ? 'first-move' : over.shot, asShown: true as const, ...(filmed && shot.planned ? { planned: { ...shot.planned, cut: false } } : {}) };
+  }
+  /** What is drawn and what the world says stands there: the page draws small things only from near, the world's map has them from the
+   *  start. In the last metres before `to` only what is drawn counts: a table under a lamp is one block on the map. */
+  private stands(drawn: Drawn, to: readonly number[] | null): Drawn {
+    const map = (this.stage?.follow as { world?: { space?: { map?: { sight?(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number } } } } | undefined)?.world?.space?.map; if (!map?.sight) return drawn;
+    const near = (p: readonly number[]) => !!to && Math.hypot(p[0] - to[0], p[1] - to[1], p[2] - to[2]) < 5;
+    return { clear: drawn.clear, open: (a, b) => (near(b) || map.sight!(a[0], a[1], a[2], b[0], b[1], b[2]) === 0) && drawn.open(a, b) };
   }
   /** The overview's picture of this frame. */
   private over: { pose: CameraPose; shot: string; asShown: true; framing: Framing } | null = null;
