@@ -1154,6 +1154,54 @@ fn i11082_a_build_in_which_nothing_gets_done_says_what_it_waits_for() {
     assert!(words.contains(&whom), "{words}");
 }
 
+/// #11485: while one of the two who hold a part is at something of its own, the build that gets nothing done carries the
+/// part nowhere. The time counts from when both are free.
+#[test]
+fn i11485_no_part_is_carried_off_while_one_who_holds_it_is_at_something_of_its_own() {
+    let bent = REMAINING.iter().find(|e| e.label == "timber_bent").unwrap();
+    let (mut w, parent) = working_crew_of(bent);
+    let part = BTreeMap::from([(1, id(3).to_value())]);
+    w.act(0, Verb::Take, w.crew, part, "take").unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    let (from, mut out) = (w.records.len(), Vec::new());
+    for s in 3..=200 {
+        let now = s * 1_000_000;
+        (w.now, w.serial) = (now, now as u64 / 1000);
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.engine.member_builds(
+            &w.tree,
+            &[],
+            &mut b,
+            now,
+            &mut vec![],
+            &mut BTreeMap::new(),
+            |_, body| body == id(5) && s <= 100,
+            &Default::default(),
+        );
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.flush();
+        for record in w.records.drain(from..) {
+            let effects = Part::read(&record).unwrap().effects.into_iter();
+            let events = effects.flat_map(|e| e.events.unwrap_or_default());
+            let backs_out = Value::Bytes(b"member.backs-out".to_vec());
+            out.extend(
+                events
+                    .filter(|v| v.name.as_str() == "souls:member-waiting")
+                    .filter(|v| v.fields[&1] == parent.to_value() && v.fields[&2] == backs_out)
+                    .map(|_| s),
+            );
+        }
+    }
+    println!("#11485 out at {out:?} s, busy until 100 s");
+    assert!(
+        out.first().is_some_and(|s| (188..=192).contains(s)),
+        "90 s after both are free: {out:?}"
+    );
+}
+
 fn track(point: Vec3, hold: bool) -> sim::controller::Track {
     sim::controller::Track {
         link: None,
