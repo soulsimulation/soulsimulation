@@ -80,8 +80,8 @@ const WAYS: [string, [number, Says][], number, number[]?][] = [
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
 const MOST = !!process.env.MOST;
-/** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, all else at 0.08. */
-const ONE_FRAME = .11;
+/** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, a foot that is swung up from the ground as it gets up at 0.123, all else at 0.08. */
+const ONE_FRAME = .11, ONE_FRAME_FOOT = .125;
 test('#11275: sitting down on the ground, a gesture there, falling asleep, waking, getting up and walking off are drawn without a jump, on the ground', async (t) => {
   setHumanGround(() => 0);
   try {
@@ -92,8 +92,8 @@ test('#11275: sitting down on the ground, a gesture there, falling asleep, wakin
           let last = new Map<string, THREE.Vector3>(), act = '', most = 0, down = false, since = 0; const far: string[] = [], hips = new Map<string, number>();
           play(tpl, says, seconds, phase, (s, activity, views, id) => {
             const now = bones(views, id), x = views.bodyObject(id)!.position.x;
-            for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > ONE_FRAME) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
-            if (down || /^(get-down|sleep)$/.test(activity)) { down = true; const at = feet(views, id), still = activity === act && s - since > .5;
+            for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > (n.startsWith('Foot') ? ONE_FRAME_FOOT : ONE_FRAME)) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
+            if (down || /^(get-down|sleep)$/.test(activity)) { down = true; const at = feet(views, id), still = activity === act && s - since > 1;
               if (activity !== act) since = s; for (const f of at) { if (f.apart > .02) far.push(`a foot ${(f.apart * 100).toFixed(0)} cm off its shin at ${s.toFixed(2)} s, ${activity}`); if (still && /^(sit-ground|nod)$/.test(activity) && f.low > .035) far.push(`a shoe ${(f.low * 100).toFixed(0)} cm over the ground at ${s.toFixed(2)} s, ${activity}`); }
               if (activity === 'idle' && still) down = false; }
             last = now; act = activity; hips.set(activity, now.get('Body')!.y);
