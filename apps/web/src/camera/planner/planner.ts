@@ -64,7 +64,7 @@ export type Pose = {
 };
 /** Whether the drawn scene has a clear line from a to b (the page casts a ray; a tool may answer from its own scene). */
 export type Probe = ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) & {
-  /** #11329: several looks in one go: the scene is gone through once for all of them. */ together?(looks: () => boolean): boolean };
+  /** #11329: all the looks of `run` in one go: the scene, the dear part of a look, is gone through once for all of them. */ together?<T>(run: () => T): T };
 
 export const TUNING = {
   /** Seconds between decisions. */
@@ -164,8 +164,9 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  picture from there. */
 export const KEEP = { least: 0.7, most: 1.6, near: 2.2, turn: 35 * DEG, wrong: 1, gap: 6, quiet: 15, stale: 60, dim: 6, dimGap: 8, small: 1 / 3, large: 2.2, big: 1.15, tiny: 0.12, rest: 0.6, pace: 0.45, still: 20, walk: 4, beside: 1.5 };
 /** #11329: a place Broadcast films from has nothing drawn within `near` m (or `part` of the way) of the lens on these lines
- *  over the middle of the picture (across and up, over the distance); `tries` places are looked at. */
-export const OPEN = { near: 1.5, part: 0.5, tries: 6, rays: [[0, 0], [-0.35, 0], [0.35, 0], [-0.35, 0.2], [0.35, 0.2], [0, 0.2], [-0.35, -0.2], [0.35, -0.2]] as const };
+ *  over the middle of the picture (across and up, over the distance); `tries` places are looked at. After `ms` in one frame
+ *  no more is asked than that the subject's head is seen. */
+export const OPEN = { near: 1.5, part: 0.5, tries: 6, ms: 4, rays: [[0, 0], [-0.35, 0], [0.35, 0], [-0.35, 0.2], [0.35, 0.2], [0, 0.2], [-0.35, -0.2], [0.35, -0.2]] as const };
 
 /** #5389: the distances a viewer's zoom in Follow may set (metres from the subject, in the ground plane), and how near
  *  the running shot must stay to the hand's bearing and distance for the hand's shot to be said to hold. */
@@ -491,7 +492,7 @@ export class FollowPlanner {
     // cut inside, or the beat, is coming, and two cuts fell 1.2 s apart at a church door)
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
-    else if (!this.shot || s.jumped || this.fresh) this.begin(t, input, s, view, (s.jumped && !!this.shot) || this.fresh);
+    else if (!this.shot || s.jumped || this.fresh) this.looks(() => this.begin(t, input, s, view, (s.jumped && !!this.shot) || this.fresh));
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
@@ -499,7 +500,7 @@ export class FollowPlanner {
     else if (this.pending) {
       const p = this.pending, end = Math.min(p.shots.length, p.at + TUNING.slice);
       for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrusted, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
-      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx); }
+      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.looks(() => this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx)); }
     }
     if (this.prefer?.move) this.preferMove(t, s, view);
     let shot = this.shot!;
@@ -769,6 +770,9 @@ export class FollowPlanner {
 
   /** #11329: Broadcast: all the Souls of the shot. */
   private heads: readonly { p: readonly number[] }[] = [];
+  /** #11329: Broadcast: `run`, a first shot or a decision, with all its looks at the drawn scene in one go. */
+  private lookedAt = 0;
+  private looks(run: () => void): void { if (!this.direct || !this.probe?.together) return run(); this.probe.together(() => { this.lookedAt = performance.now(); run(); }); }
   /** #11329: whether nothing drawn stands close before the lens at `eye`, in the middle of the picture (the map knows no
    *  crown of a tree). */
   private free(s: Subject, eye: Vec3): boolean {
@@ -789,8 +793,8 @@ export class FollowPlanner {
       if (this.direct && this.probe && this.distrust.some((d) => Math.hypot(eye[0] - d.x, eye[1] - d.y, eye[2] - d.z) < d.r)) continue;
       if (this.real(s, eye, body)) {
         if (!this.direct || !this.probe) return c;
-        let all = false; const look = () => this.free(s, eye) && ((all = this.heads.every((m) => this.probe!(eye[0], eye[1], eye[2], m.p[0], m.p[1] + 1.5, m.p[2]))), true);
-        if (this.probe.together ? this.probe.together(look) : look()) { if (all) return c; some ??= c; }
+        if (performance.now() - this.lookedAt > OPEN.ms) return some ?? c;
+        if (this.free(s, eye)) { if (this.heads.every((m) => this.probe!(eye[0], eye[1], eye[2], m.p[0], m.p[1] + 1.5, m.p[2]))) return c; some ??= c; }
       }
       this.doubt(t, eye);
       if (++tried >= (this.direct ? OPEN.tries : 3)) return some;
