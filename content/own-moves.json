@@ -1,5 +1,5 @@
 {
-  "about": "#10933: what a movement of a world's own may be. The world (v2/crates/replica/src/kinds/own_moves.rs) and the author's tool (tools/entry/own-moves.mjs) read this file; the page's copy (mars/viewer/app/engine-view/own-drawings.ts) is tested against it. A range is [least, most]. `common` is content/moves by name, `engine` the moves the engine has of its own, `clips` each clip of the character that may be one: the body stays upright, or kneels or crouches, where it is, and shows nothing that the world does not say.",
+  "about": "#10933: what a movement of a world's own may be. The world (v2/crates/replica/src/kinds/own_moves.rs) and the author's tool (tools/entry/own-moves.mjs) read this file; the page's copy (mars/viewer/app/engine-view/own-drawings.ts) is tested against it. A range is [least, most]. `common` is content/moves by name, `engine` the moves the engine has of its own, `places` where on its own body a hand may be told to go by a word, `clips` each clip of the character that may be one: the body stays upright, or kneels or crouches, where it is, and shows nothing that the world does not say.",
   "limits": {
     "moves": 16,
     "world_moves": 512,
@@ -19,6 +19,7 @@
     "side_mrad": {"range": [-280, 280], "claims": "locomotion"}
   },
   "engine": ["lie", "rise", "sit"],
+  "places": ["brow", "heart", "hip", "mouth"],
   "common": [
     "bow", "cheer", "clap", "consume", "craft", "dance", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
     "juggle", "jump", "jumping_jacks", "knock", "listen", "lock", "look", "look_around", "nod", "pass", "play_card", "play_music",

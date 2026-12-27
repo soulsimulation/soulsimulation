@@ -253,6 +253,8 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
   for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'tools/world-launcher/soul/eden.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
+  // a tools test reads the page's stream worker by its text: lines moved there turned main red, unseen on their own pull request (#11155)
+  for (const f of ['apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/source/node-record.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   assert.ok(names(['pnpm-lock.yaml']).includes('soul-tools'));
   assert.ok(!('paths' in jobsFor(['tools/soul-trace/x.test.mjs']).include.find(j => j.name === 'soul-tools')));
 });
@@ -283,7 +285,7 @@ test('#9806: the set-down job runs on an entry, a kind of the kit, a template or
 });
 
 test('#10061: the template check runs on a template, on what its facts come from and on its own files, and on nothing else', () => {
-  for (const f of ['worlds/templates/eden-2026.json', 'tools/template-clear/clear.mjs', 'tools/template-clear/known.json', 'content/kinds/furniture/table.json', 'content/worlds/eden/map.json', 'packages/generators/src/road.ts', 'packages/world-compiler/src/core-kit/play.json']) assert.ok(names([f]).includes('template-clear'), f);
+  for (const f of ['worlds/templates/eden-2026.json', 'worlds/templates/pond-village/facts.json', 'content/known-kinds.json', 'tools/template-clear/clear.mjs', 'tools/template-clear/known.json', 'content/kinds/furniture/table.json', 'content/worlds/eden/map.json', 'packages/generators/src/road.ts', 'packages/world-compiler/src/core-kit/play.json']) assert.ok(names([f]).includes('template-clear'), f);
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/web/src/gen-mesh/areas.mesh.ts', 'worlds/patches/a/batch.json']) assert.ok(!names([f]).includes('template-clear'), f);
   assert.ok(names(null).includes('template-clear'), 'the daily and manual full runs run it');
   assert.equal(outputsFor(['tools/template-clear/known.json']).unscoped, '');
