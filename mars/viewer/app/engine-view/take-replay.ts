@@ -1,3 +1,4 @@
+import { strumAt } from './held-strum.ts';
 import {HELD_ARM_EASE,heldArmBinding,heldArmHands,type HeldArmOrigin} from './held-arm-origin.ts';
 import { heldProjections, nativeHandsOf, type HeldPictureFactory } from './held-projection.ts';
 import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
@@ -1164,6 +1165,13 @@ export class TakePeople {
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
       else {const us=(this.take.startTick+frame.tick)*this.take.dt*1e6;Object.assign(person,leverHands(e.state,us,e.p,e.yaw)??steeringHands(e.state,us,e.p,e.yaw));} // #4932, #11068
       const pedals=pedallingFeet(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw);if(pedals)person.pedals=pedals; // #10414
+      if (heldEntries?.entries.length && (e.activity === 'idle' || e.activity === 'sit')) {
+        person.strum = strumAt(heldEntries, nativeHands, person.prop, (this.take.startTick + frame.tick) * dt * 1e6, (at) => {
+          const prior = Math.ceil(at / (dt * 1e6)) - 1 - this.take.startTick;
+          const w = this.heldWindows.find(([take, off]) => off <= prior && prior < off + take.ticks);
+          return w && recordedHeldSet(this.pastOne(w[0], id, (prior - w[1]) * dt)?.state.heldEntries);
+        });
+      }
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
       delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.

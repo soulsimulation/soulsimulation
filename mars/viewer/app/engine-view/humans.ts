@@ -1,3 +1,4 @@
+import { strumPose, type Strum } from './held-strum.ts';
 import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { clipsAnew } from './clips-anew.ts';
 import { firstRigs } from './rig-order.ts';
@@ -352,6 +353,8 @@ type View = {
   propWanted?: string;
   /** Native public observation, retained separately from the legacy visual/contact owner. */
   heldEntries?: HeldSet;
+  strum?: Strum;
+  strumTurn?: readonly [number, number, number, number];
   nativeHands?: NativeHands;
   /** The last begun native consume move (a bite, a sip): the hand it names goes to the mouth by its phases (#10373). */
   consumeMove?: ConsumeMove;
@@ -498,6 +501,7 @@ const HELD_CLEAR = 0.05;
 export type SampledHuman = {
   /** Native held metadata; absent on legacy takes, entries:[] only after observing no held things. */
   heldEntries?: HeldSet;
+  strum?: Strum;
   nativeHands?: NativeHands;
   /** The last begun native consume move (a bite, a sip): the hand it names goes to the mouth by its phases (#10373). */
   consumeMove?: ConsumeMove;
@@ -1139,7 +1143,7 @@ export class HumanViews {
       v.sleepPose = e.human?.sleepPose;
       v.base = base;
       v.propWanted = (e.human as { prop?: string }).prop;
-      v.nativeHands = undefined;
+      v.nativeHands = undefined; v.strum = undefined;
       v.heldEntries = undefined; // old tick input makes no claim about native held metadata
       v.consumeMove = undefined;
       v.instrument=(e.human as {instrument?:string}).instrument;v.game=recordedGame((e.human as {game?:unknown}).game)??undefined;v.gameTick=world.tick;v.gameDt=DT;
@@ -1397,7 +1401,7 @@ export class HumanViews {
       v.groundSeat = onGround(act, f.baseActivity);
       if (v.groundSeat) v.seat = GROUND_SEAT;
       v.propWanted = f.heldEntries?.entries.length===0 ? undefined : f.prop;
-      v.heldEntries = f.heldEntries;
+      v.heldEntries = f.heldEntries; v.strum = f.strum;
       v.nativeHands = f.nativeHands;
       v.consumeMove = f.consumeMove;
       v.instrument=f.instrument;v.game=f.game;v.gameTick=f.gameTick;v.gameDt=f.gameDt;
@@ -2586,6 +2590,26 @@ export class HumanViews {
         armTo(arm, top, smooth(v.packOff.hand), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
       }
     }
+    // A solo is an overlay on the held picture. A move, another hand owner or an explicit band pose wins.
+    v.strumTurn = undefined;
+    const play = v.strum;
+    if (play && canonicalHeld && !heldArmBlocked && canonicalArmFree && !gait && !water && !v.sip && !v.partner
+        && !v.layGlide && !v.given && !works('left') && !works('right') && (v.activity === 'idle' || v.activity === 'sit')) {
+      const held = this.heldPictures.get(h.name)?.get(play.id);
+      const pose = held?.hand === play.hand && !besideAs(v, play.id, held) && strumPose(play, held.picture, h.name);
+      if (pose && v.arms.length === 2) {
+        const middle = v.arms.reduce((p, arm) => p.add(arm.upper.getWorldPosition(V())), V()).multiplyScalar(.5);
+        v.strumTurn = pose.rotation;
+        v.arms.forEach((arm, i) => {
+          const grips = armSide(v, i) === play.hand;
+          const target = middle.clone().addScaledVector(_fwd, pose.forward + (grips ? 0 : pose.face))
+            .addScaledVector(_right, grips ? pose.side : -pose.side).addScaledVector(UP, grips ? pose.up : pose.stroke);
+          targets[i] = target;
+          armTo(arm, target, play.weight, .98, h);
+        });
+        h.updateMatrixWorld(true);
+      }
+    }
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
@@ -2671,7 +2695,10 @@ export class HumanViews {
     const rotation = v.rig.holder.getWorldQuaternion(new THREE.Quaternion());
     for (const [id, current] of pictures) {
       const i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand), entry = i >= 0 && heldAs(v,id,current,armLean(v.arms[i],rotation));
-      if (entry) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
+      if (entry) {
+        const turn = v.strum?.id === id ? v.strumTurn : undefined;
+        placeHeld(current.picture, turn ? { ...entry, rot: turn } : entry, palm(v.arms[i], V()), rotation, this.group);
+      }
     }
   }
 
