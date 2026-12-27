@@ -855,15 +855,23 @@ impl<'a> Climb<'a> {
             if on && !here {
                 return false;
             }
-            if !here
-                && !self.ground.wet(p)
-                && !self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
-            {
+            if !here && !self.passes(p, grow) {
                 return false;
             }
             on |= here;
         }
         on
+    }
+
+    /// Whether a way may lead over `p`, a point off the floor: over water or wading ground, or on the boxes of the thing
+    /// climbed out of, grown by `grow`; or on the line where the floor begins. The water is asked by the whole
+    /// millimetre and the floor by the micrometre, so up to half a millimetre before a quay's edge a point is neither:
+    /// there the floor is asked by the same whole millimetre (#11181: a sample there left no way into a boat).
+    fn passes(&self, p: Vec3, grow: i64) -> bool {
+        let whole = |um: i64| (um + 500 * um.signum()) / 1000 * 1000;
+        self.ground.wet(p)
+            || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
+            || self.ground.holds(Vec3::new(whole(p.x), p.y, whole(p.z)))
     }
 
     /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, is a step that passes
@@ -917,9 +925,7 @@ impl<'a> Climb<'a> {
                 0,
                 from.z + (dz * i128::from(k) / i128::from(n)) as i64,
             );
-            self.ground.holds(p)
-                || self.ground.wet(p)
-                || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
+            self.ground.holds(p) || self.passes(p, grow)
         })
     }
 

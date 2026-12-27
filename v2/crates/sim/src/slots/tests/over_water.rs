@@ -3,7 +3,7 @@
 //! boarded as before.
 
 use super::*;
-use crate::slots::{CLIMB_SAMPLE, STEP_ACROSS};
+use crate::slots::{CLIMB_SAMPLE, Climb, Footing, STEP_ACROSS};
 
 /// How far below the deck the boat's bottom lies, and how high its bench is over that, µm.
 const BELOW: i64 = 700_000;
@@ -206,4 +206,54 @@ fn i11181_a_way_in_cut_inside_the_boat_goes_back_by_its_side() {
     path.extend(feet(&mut w, &mut t, until));
     on_things("cut", &path, 400_000);
     assert_eq!(w.c.body(b).expect("a body").pose.position, start);
+}
+
+/// A quay from `edge` on (z), with water before it up to `shore`; both as a running world is asked for them: the floor by
+/// the micrometre, the water by the whole millimetre.
+struct Quay {
+    shore: i64,
+    edge: i64,
+}
+
+impl Footing for Quay {
+    fn stand(&self, p: Vec3) -> Option<Vec3> {
+        (p.z >= self.edge).then_some(p)
+    }
+    fn wet(&self, p: Vec3) -> bool {
+        (p.z + 500) / 1000 * 1000 < self.shore
+    }
+    fn sealed(&self, _: Vec3) -> bool {
+        false
+    }
+}
+
+/// A sample of the way that falls less than half a millimetre before the quay's edge is no wall: the water ends there by
+/// the millimetre and the floor begins by the micrometre. A film showed it in Eden: from one place on a pier the Soul went
+/// step by step, from another 4 cm beside it it stood and then sat in the boat. A real gap still leaves no way.
+#[test]
+fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
+    let to = Vec3::new(0, 0, 2_000_000);
+    let n = to.z / CLIMB_SAMPLE + 1;
+    let sample = (0..=n)
+        .map(|k| to.z * k / n)
+        .find(|z| z % 1000 >= 500 && *z > 200_000)
+        .expect("a sample past the half millimetre");
+    let edge = (sample + 500) / 1000 * 1000;
+    let way = |shore: i64| {
+        let ground = Quay { shore, edge };
+        Climb {
+            ground: &ground,
+            own: &[],
+            taken: &|_| false,
+            from: Vec3::new(0, 0, 0),
+            base: 0,
+            build: STANDARD_BUILD,
+        }
+        .way_out(to)
+    };
+    let quay = Quay { shore: edge, edge };
+    let at = Vec3::new(0, 0, sample);
+    assert!(!quay.holds(at) && !quay.wet(at), "neither at {sample}");
+    assert!(way(edge), "the way over the edge");
+    assert!(!way(edge - 100_000), "a gap of 0.1 m is no way");
 }
