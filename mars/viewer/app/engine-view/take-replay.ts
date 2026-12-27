@@ -90,6 +90,8 @@ const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   return out.left||out.right?out:undefined;
 };
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
+/** What a wave's arm comes down in by itself (humans.ts `waveReturn`); anything else takes it over from where it is. */
+const wavesOn=(activity:string)=>activity==='idle'||activity==='sit'||activity==='wave'||GAIT_ACTS.has(activity);
 const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'loopHand'|'moveHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
   const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
@@ -445,7 +447,7 @@ export class TakePeople {
       const samples:WaveSample[]=[];
       for(let j=0;j<=wk;j++)if(wa.v[j]==='wave'){
         if(this.waveOwners.get(id)?.some(t=>t>=wa.t[j]&&t<=tick))continue;
-        if(wa.v.slice(j+1,wk+1).some(v=>v!=='idle'&&v!=='sit'&&v!=='wave'&&!GAIT_ACTS.has(v)))continue;
+        if(!wa.v.slice(j+1,wk+1).every(wavesOn))continue;
         const next=wa.t[j+1],end=next!==undefined&&next<=tick?next:undefined,released=end===undefined?undefined:(tick-end)*this.take.dt;
         if(released!==undefined&&released>=WAVE_BLEND_SECONDS)continue;
         samples.push(end===undefined?{...(j>0?{age:(tick-wa.t[j])*this.take.dt}:{})}:{released,...(j>0?{duration:(end-wa.t[j])*this.take.dt}:{})});
@@ -681,8 +683,8 @@ export class TakePeople {
     if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash||before.nativeHands?.kind!==after.nativeHands?.kind)return null;
     // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
     // #9684: and so does a gesture of the whole standing body (a cheer, a nod) that begins or ends on one that holds something, and a wave of its
-    // free hand that goes over into a reach: no crossfade of the body has that hand
-    const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&([before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))||before.activity==='wave'&&after.activity==='reach')&&before.seatHeight===undefined;
+    // free hand that goes over into another act (#11203): no crossfade of the body has that hand
+    const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&([before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))||before.activity==='wave'&&!wavesOn(after.activity??'idle'))&&before.seatHeight===undefined;
     // (a seated body's other arm stays the seat's own)
     const reached=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||moved),sits=before.seatHeight!==undefined;
     const hands=(['left','right'] as const).filter(hand=>gesture||holding.includes(hand)||reached&&(!sits||!!reachOf(before,hand)))

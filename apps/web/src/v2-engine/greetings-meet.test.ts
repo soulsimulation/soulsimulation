@@ -89,8 +89,8 @@ const apart = (f: Frame) => f.palms[0][1].distanceTo(f.palms[1][1]);
 /** The longest way a hand goes from one picture to the next, m, and when. */
 const furthest = (fs: readonly Frame[]) => fs.slice(1).reduce((most, f, i) => { const m = Math.max(...f.palms.flatMap((p, who) => p.map((x, k) => x.distanceTo(fs[i].palms[who][k])))); return m > most.m ? { m, s: f.s } : most; }, { m: 0, s: 0 });
 const near = (fs: readonly Frame[], s: number) => fs.reduce((a, b) => Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a);
-/** Two palms in each other: 5 cm; two fists: their knuckles are, the palms 6 cm behind them each. */
-const MET: Record<string, number> = { handshake: 0.05, high_five: 0.05, fist_bump: 0.14 };
+/** Two palms in each other: 5 cm; two fists: their knuckles are, the palms 8.5 cm behind them each. */
+const MET: Record<string, number> = { handshake: 0.05, high_five: 0.05, fist_bump: 0.19 };
 
 test('#11263: the hands of two who greet each other meet when the world has them touch, stay as long as it says, and are back at its end', async (t) => {
   for (const move of Object.keys(MET)) for (const own of [false, true]) {
@@ -131,7 +131,9 @@ test('#11263: a greeting cut short, or gone over from at once, lets the hand go 
   }
 });
 
-test('#11263: one who stands and one who sits meet between the two', async () => {
-  const ends = await phases('handshake'), f = near(film({ move: 'handshake', ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
-  assert.ok(apart(f) < 0.08, `the hands are ${apart(f).toFixed(2)} m apart`);
+test('#11263: one who stands and one who sits meet between the two, no higher than the one who sits reaches', async () => {
+  for (const move of ['handshake', 'high_five']) {
+    const ends = await phases(move), f = near(film({ move, ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
+    assert.ok(apart(f) < 0.08, `${move}: the hands are ${apart(f).toFixed(2)} m apart`);
+  }
 });
