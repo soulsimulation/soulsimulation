@@ -770,8 +770,15 @@ mod tests {
         assert_eq!(operator(None, hers).2["role"], 3);
         assert_eq!(refused(operator(Some(&conn), json!({}))), none);
         let listed = run(&["list"]).unwrap();
-        assert!(listed.starts_with("1 operators in the folder"), "{listed}");
-        assert_eq!(listed.matches("\nlog ").count(), 3, "{listed}");
+        assert!(
+            listed.starts_with("1 operators in the folder"),
+            "one operator is listed"
+        );
+        assert_eq!(
+            listed.matches("\nlog ").count(),
+            3,
+            "three lines of the log"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -898,7 +905,7 @@ mod tests {
         let said = site.approve(&asked.0, &site.ada, "computer a").unwrap();
         assert!(
             said.contains("computer a") && said.contains("an agent"),
-            "{said}"
+            "the answer names the computer and the agent"
         );
         assert!(!said.contains(&asked.1), "no secret is said");
         let last = site.log().pop().unwrap();
@@ -955,7 +962,7 @@ mod tests {
             .unwrap();
         let (log, rows) = (site.log(), site.rows());
         let ada = site.ada.as_str();
-        for (request, account, computer, name) in [
+        for (case, (request, account, computer, name)) in [
             ("aq_unknown", ada, "computer b", "request-unknown"),
             ("", ada, "computer b", "request-unknown"),
             ("%", ada, "computer b", "request-unknown"),
@@ -967,9 +974,12 @@ mod tests {
             (&waits, ada, "computer a", "another-computer"),
             (&waits, &site.bea, "computer b", NOT_ONE),
             (&waits, "acct_nobody", "computer b", NOT_ONE),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let e = site.approve(request, account, computer).unwrap_err();
-            assert_eq!(e.name, name, "{request} {account} {computer}: {}", e.detail);
+            assert_eq!(e.name, name, "case {case}");
             assert_eq!(
                 (site.log(), site.rows()),
                 (log.clone(), rows.clone()),
@@ -980,8 +990,7 @@ mod tests {
         let e = site.approve(&waits, ada, "computer a").unwrap_err();
         assert!(
             e.detail.contains("\"computer b\"") && e.detail.contains("code "),
-            "{}",
-            e.detail
+            "the refusal names the other computer and its code"
         );
         // Without who says so, for which account or from which computer; more than one; a store that is not there.
         let gone = site.served.root.join("no-such-store");
@@ -1005,7 +1014,11 @@ mod tests {
                     .filter(|(i, _)| i / 2 != left_out / 2)
                     .map(|(_, w)| w),
             );
-            assert_eq!(site.run(&words).unwrap_err().name, "usage", "{words:?}");
+            assert_eq!(
+                site.run(&words).unwrap_err().name,
+                "usage",
+                "left out {left_out}"
+            );
         }
         let mut two = vec!["approve", waits.as_str(), old.as_str()];
         two.extend(all);
@@ -1098,8 +1111,11 @@ mod tests {
         let e = approve(&s, &mut pairs, &conn, who, "x", now()).unwrap_err();
         assert_eq!((e.name, site.rows()), ("store-unreachable", rows.clone()));
         let e = end(&s, &mut pairs, &conn, "x", now()).unwrap_err();
-        assert_eq!(e.name, HALF[1], "{}", e.detail);
-        assert!(e.detail.contains("ended, NOT recorded"), "{}", e.detail);
+        assert_eq!(e.name, HALF[1], "ended, its line not written");
+        assert!(
+            e.detail.contains("ended, NOT recorded"),
+            "the refusal says which half is done"
+        );
         assert_ne!(site.rows(), rows);
         s.set_reachable(true);
 
@@ -1118,7 +1134,7 @@ mod tests {
         let conn = site.connect("a", true).0;
         let page = || site.page_approves(&conn, true);
         let e = approve(&Meanwhile(&s, &page), &mut pairs, &conn, who, "x", now()).unwrap_err();
-        assert_eq!(e.name, HALF[0], "{}", e.detail);
+        assert_eq!(e.name, HALF[0], "its line written, nothing approved");
         assert_eq!(read(&s).unwrap().log.len(), 2);
         let made = site
             .rows()
