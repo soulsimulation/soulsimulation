@@ -274,15 +274,20 @@ test('two seconds after a cut a beat goes on to a close shot of a Soul standing 
   }
 });
 
-test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; two cuts keep their six seconds', async () => {
+test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; ten seconds later where something goes on', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
-  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
-  for (let i = 0; i < 80 * 30; i++) {
-    const t = i * dt; if (t < 32 && i % 240 === 0) planner.noteCut(t); // (cuts of other paths, every eight seconds)
-    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, ...(i % 120 === 60 ? { fresh: true } : {}), lens: 45, first: { p: [0, 0, 0], share: 0.42 } }, view);
-    if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: pose.eye, look: pose.look };
-  }
-  assert.ok(cuts.length >= 2 && cuts[0] < 24 + 20 + 4.1, `cuts at ${cuts.map((x) => x.toFixed(1))}`); assert.ok(cuts.every((x, k) => x - (cuts[k - 1] ?? 24) >= 6));
+  const first = (busy: boolean) => {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    for (let i = 0; i < 80 * 30; i++) {
+      const t = i * dt; if (t < 32 && i % 240 === 0) planner.noteCut(t); // (cuts of other paths, every eight seconds)
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, ...(i % 120 === 60 ? { fresh: true } : {}), lens: 45, first: { p: [0, 0, 0], share: 0.42, ...(busy ? { busy: true as const } : {}) } }, view);
+      if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return cuts;
+  };
+  const still = first(false), busy = first(true), say = (x: number[]) => x.map((c) => c.toFixed(1)).join(' ');
+  assert.ok(still.length >= 2 && still[0] < 24 + 20 + 4.1 && still.every((x, k) => x - (still[k - 1] ?? 24) >= 6), `still: cuts at ${say(still)}`);
+  assert.ok(busy.length && busy[0] >= 24 + 30 && busy[0] < 24 + 30 + 4.1, `busy: cuts at ${say(busy)}`);
 });
 
 test('a beat that goes on to a Soul right at the camera is cut to from another place; two cuts that leave the camera where it is are a second apart', async () => {
