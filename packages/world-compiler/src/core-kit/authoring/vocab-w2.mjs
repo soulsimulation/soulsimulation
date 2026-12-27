@@ -156,7 +156,7 @@ const boats = [
   vocabDef({ ...WV, name: 'narrowboat', synonyms: ['canal boat', 'barge', 'houseboat', 'longboat', 'narrow boat', 'canal barge'],
     description: 'A painted canal narrowboat (14 m long along z, 2.1 m wide): a long cabin with portholes, roof plants, a stove chimney and a stern hatch door that opens; someone lives aboard. Floats on a canal or river.',
     actuators: [['door', { default: false }]], label: 'the hatch', anchor: 'float', ranges: { sx: [0.9, 1.1], sy: [0.9, 1.2], sz: [0.5, 1.4] },
-    shapes: [extrude([0, -0.3, 0], hull(14, 2.1, 1.6), 1.0, 'hull'), extrude([0, 0.55, 0], hull(14.02, 2.12, 1.6), 0.15, 'trim'), cbox([0, 1.15, -0.6], [1.8, 1.05, 10.2], 'paint'), cbox([0, 1.71, -0.6], [1.9, 0.08, 10.4], 'roof'),
+    shapes: [extrude([0, -0.3, 0], hull(14, 2.1, 1.6), 1.0, 'hull'), extrude([0, 0.55, 0], hull(14.02, 2.12, 1.6), 0.13, 'trim'), cbox([0, 1.15, -0.6], [1.8, 1.05, 10.2], 'paint'), cbox([0, 1.71, -0.6], [1.9, 0.08, 10.4], 'roof'),
       ...[-4.5, -2.7, -0.9, 0.9, 2.7].flatMap((z) => [sph([0.91, 1.3, z], 0.13, 'port', { seg: 6, scale: [0.3, 1, 1] }), sph([-0.91, 1.3, z], 0.13, 'port', { seg: 6, scale: [0.3, 1, 1] })]),
       box([0, 1.15, -0.6], [1.82, 0.12, 10.0], 'band'), cyl([0.5, 2.0, 2.4], 0.07, 0.6, 'iron', { seg: 6 }), ...[-3.5, -1.5].map((z) => cbox([-0.3, 1.85, z], [0.5, 0.2, 1.2], 'planter')), ...[-3.3, -1.7].map((z) => sph([-0.3, 2.05, z], 0.3, 'plant', { seg: 5, scale: [1, 0.6, 1.4] })),
       ...withRole('door', [0.4, 1.0, -5.71], [cbox([0, 1.0, -5.72], [0.8, 1.0, 0.05], 'door')]), limb([0, 0.9, -6.5], [0, 1.3, -5.9], 0.04, 'wood', { kind: 'cyl', seg: 5 })],

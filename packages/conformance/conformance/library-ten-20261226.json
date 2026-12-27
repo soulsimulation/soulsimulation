@@ -1,0 +1,87 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-26 (#11269). Six library revisions got parts that touch what holds them, or no longer lie in one plane with another part, and have new hashes. Every tuple re-pins an overrun already documented for the same def, field and code, with the number documented last; the bookcase has 24 triangles fewer in one random sample. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-toilet@1",
+      "hash": "0ef7412259d5f23dd225513623a4df2a6e4ccd464dbe929917577b40ecf2a71d",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-narrowboat@1",
+      "hash": "99c7acef9c72e385086dde47fd32c087eb5a5086d42d3dc6f7333f0a49839602",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "22 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-shop-counter@1",
+      "hash": "200390a77996d7502aab7d4d8528233c4a51426b13b4efb0285695a7cb5ccf67",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-bookcase@1",
+      "hash": "244caa69f2eacd8fda0e1a892c677dfeb12ffb0f7529608f74fa15339ffaef49",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "712 > 600",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-bookcase@1",
+      "hash": "244caa69f2eacd8fda0e1a892c677dfeb12ffb0f7529608f74fa15339ffaef49",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "9 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-bookcase@1",
+      "hash": "244caa69f2eacd8fda0e1a892c677dfeb12ffb0f7529608f74fa15339ffaef49",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "644 > 600",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-string-lights@1",
+      "hash": "d33d4397b238539619028b0e4ce4f1ec95f1b96a7b0167d9f4b3c87076b02cb1",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "16 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-string-lights@2",
+      "hash": "84a54c39e14923751646f55706f05a8e1c43cb80204cf5863191efcb41c6f3be",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "15 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}
