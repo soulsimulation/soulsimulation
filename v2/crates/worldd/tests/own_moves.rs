@@ -854,3 +854,43 @@ async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_o
     assert_eq!(n.parent(), Some(body), "the baby is still in the hand");
     drop(process);
 }
+
+fn rd_row(w: &Seeded, plain: &str) -> Option<String> {
+    let text = std::fs::read_to_string(w.dir.join("activities.json")).ok()?;
+    let all = json::parse(&text).ok()?;
+    let mut rows = all.get("activities")?.arr()?.iter();
+    rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
+        .map(json::Value::to_json)
+}
+
+/// Reader D's trial, never landed: entries that are wrong or huge, one after another, and the world goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn rd_wrong_and_huge() {
+    let (w, _socket, process, _scope, mut god) = opened("rdhuge", 1).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let many = |n: usize| vec![r#""wave""#; n].join(",");
+    let long = "w".repeat(500);
+    for (what, does) in [
+        ("200 of them", format!(r#""moves":[{}]"#, many(200))),
+        ("17 of them", format!(r#""moves":[{}]"#, many(17))),
+        ("16 of them", format!(r#""moves":[{}]"#, many(16))),
+        ("a name of 500 letters", format!(r#""moves":["wave","{long}"]"#)),
+        ("an empty name", r#""moves":["wave",""]"#.to_owned()),
+        ("null", r#""moves":null"#.to_owned()),
+        ("an object", r#""moves":{"0":"wave","1":"clap"}"#.to_owned()),
+        ("lists in it", r#""moves":[["wave"],["clap"]]"#.to_owned()),
+        ("both keys", r#""move":"wave","moves":["wave","clap"]"#.to_owned()),
+        ("the key twice", r#""moves":["wave","clap"],"moves":["bow","hug","wave"]"#.to_owned()),
+        ("on the beat", r#""moves":["wave","clap"],"on_beat":true"#.to_owned()),
+        ("a held one first", r#""moves":["hold_hand","wave"]"#.to_owned()),
+        ("a full name of nothing", r#""moves":["wave","mine:none@12200000000000000000000000000000000000000000000000000000000000000001/x"]"#.to_owned()),
+        ("eight", format!(r#""moves":[{}]"#, many(8))),
+    ] {
+        let record = of_two("mine:odd", &table, &does);
+        let got = god.edit(&w, vec![define(&w, &record)]).await;
+        let d: String = got.detail.chars().take(260).collect();
+        println!("RD {what}: {} {} ({} letters) {d}", got.kind, got.reason, got.detail.len());
+    }
+    println!("RD served after all that: {:?}", rd_row(&w, "mine:odd").map(|r| r.len()));
+    drop(process);
+}
