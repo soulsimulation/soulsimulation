@@ -116,7 +116,7 @@ type Met<'a> = (Meets, (Id, Actor), &'a Path);
 enum Meets {
     /// A Soul that never joined stands where the part would come down, and goes after 20 s.
     Soul,
-    /// A Soul that never joined stands beside the held part, between its carriers.
+    /// A Soul that never joined stands beside the held part, between its carriers, and says that it stays (#11082).
     Beside,
     /// A wall stands where the part would come down.
     Wall,
@@ -2231,8 +2231,14 @@ fn no_rest(
         let mut worst = 0;
         let mut last = String::new();
         let mut went = false;
+        let mut stays = meets != Meets::Beside;
         while gone.len() < 4 && world_tick(w) < start + LIFE + 10_000_000 / TICK_US {
             pass(w, Duration::from_millis(500));
+            if !stays {
+                // Refused until the build has asked it to make room.
+                let got = hands[5].act("activity:decline", parent, BTreeMap::new());
+                stays = got.kind == 1;
+            }
             if meets == Meets::Soul && !went && world_tick(w) - start >= 20_000_000 / TICK_US {
                 went = true;
                 eprintln!("{name}: the Soul goes, having heard {told:?}");
@@ -2433,7 +2439,10 @@ fn no_rest(
                 assert!(told.contains("edit.would-bury"), "{name}: {told:?}");
                 assert!(went, "{name}: the leaves ended before the Soul went");
             }
-            Meets::Beside => assert!(told.contains("member.leave-way-held"), "{name}: {told:?}"),
+            Meets::Beside => {
+                assert!(told.contains("member.leave-way-held"), "{name}: {told:?}");
+                assert!(stays, "{name}: it was asked to make room");
+            }
             _ => {}
         }
         return;
