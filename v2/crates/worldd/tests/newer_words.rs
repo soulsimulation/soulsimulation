@@ -5,7 +5,7 @@
 //! Started, the world says so in one line and holds everything it held: things stand and lie where they were, the
 //! two are in their game, one sits, one carries. What has a new word is refused by its name; every other act, rising,
 //! leaving, moving, removing and undoing it work as before, and each record keeps its bytes. Defined anew, the same
-//! record is refused.
+//! record is refused. The stool is of an older revision than the kind's newest, and named all the same.
 #![allow(clippy::disallowed_methods, dead_code)]
 include!("creator_restart/support.rs");
 include!("creator_geometry/actor.rs");
@@ -357,6 +357,11 @@ async fn a_kind_made_in_a_newer_version_is_kept_and_only_what_has_the_new_word_i
     for record in [&old, &stool, &loaf] {
         god.edit(&w, "a kind is defined", define(&w, record)).await;
     }
+    // The stool's newest revision has no word of a newer version; the stool that stands is of the one before it.
+    let bare = stool.replacen(r#","text":{"how":"A stool to sit on."}"#, "", 1);
+    assert_ne!(bare, stool);
+    god.edit(&w, "a kind is defined again", define(&w, &bare))
+        .await;
     let put = place(&full(&old), w.ground, None, 6 * M);
     let at = god.edit(&w, "a table is placed", put).await.unwrap();
     let put = place(&full(&stool), w.ground, None, 9 * M);

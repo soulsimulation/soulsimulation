@@ -910,6 +910,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     let d = read_as(sent, boot, Whose::New)?;
     acts_spelled(&d.entry)?;
     super::act_words::acts_worded(&d.entry)?;
+    super::newer::acts_known(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -1666,7 +1667,7 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
                     format!("{at}.change: {what}; it knows {}", changes.join(", ")),
                 ));
             };
-            words_known(e, words, "", &at)?;
+            words_known(e, &ANY_EFFECT_WORDS, words, "", &at)?;
         }
         Ok(())
     };
@@ -1686,15 +1687,17 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
     Ok(())
 }
 
-/// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect whose words are `words`, is one of
-/// them, and so in each object it holds; `at` is where `v` stands in the record. A list with no words of its own in
-/// `words` (a list field's whole value) holds the author's own names and is not asked.
-pub(super) fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Why> {
-    let any: &[&str] = if under.is_empty() {
-        &ANY_EFFECT_WORDS
-    } else {
-        &[]
-    };
+/// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect, a need, a step or the like whose
+/// words are `any` and, by their path, `words`, is one of them, and so in each object it holds; `at` is where `v` stands in
+/// the record. A list with no words of its own in `words` (a list field's whole value) holds the author's own names and is
+/// not asked.
+pub(super) fn words_known(
+    v: &Json,
+    any: &[&str],
+    words: &[&str],
+    under: &str,
+    at: &str,
+) -> Result<(), Why> {
     let known = || {
         let own = words
             .iter()
@@ -1717,12 +1720,12 @@ pub(super) fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Re
             ));
         }
         match held {
-            Json::Obj(_) => words_known(held, words, &format!("{under}{word}."), &here)?,
+            Json::Obj(_) => words_known(held, &[], words, &format!("{under}{word}."), &here)?,
             Json::Arr(items) => {
                 let under = format!("{under}{word}[].");
                 if words.iter().any(|w| w.starts_with(&under)) {
                     for (i, item) in items.iter().enumerate() {
-                        words_known(item, words, &under, &format!("{here}.{i}"))?;
+                        words_known(item, &[], words, &under, &format!("{here}.{i}"))?;
                     }
                 }
             }

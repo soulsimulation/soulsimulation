@@ -286,20 +286,29 @@ pub fn revisions(tree: &replica::tree::Tree) -> Vec<(String, Json)> {
         .collect()
 }
 
-/// #11180: the kinds of `definitions` with a word this version of the world doesn't know, each as `kind (word, word)`,
-/// at most three words of one.
-pub fn with_newer_words(definitions: &[(String, Json)]) -> Vec<String> {
+/// #11180: the kinds of `revisions` with a word this version of the world doesn't know, each once, whichever of its
+/// revisions has it, as `kind (word, word)`, at most three words of one.
+pub fn with_newer_words(revisions: &[(String, Json)]) -> Vec<String> {
     use replica::kinds::newer::{shown, words};
-    let said = |(kind, entry): &(String, Json)| {
-        let mut all: Vec<String> = words(entry).map(shown).collect();
+    let mut kinds: Vec<(&str, Vec<String>)> = Vec::new();
+    for (kind, entry) in revisions {
+        for word in words(entry).map(shown) {
+            match kinds.iter_mut().find(|(k, _)| k == kind) {
+                Some((_, all)) if all.contains(&word) => {}
+                Some((_, all)) => all.push(word),
+                None => kinds.push((kind, vec![word])),
+            }
+        }
+    }
+    let said = |(kind, mut all): (&str, Vec<String>)| {
         let more = all.len().saturating_sub(3);
         all.truncate(3);
         if more > 0 {
             all.push(format!("{more} more"));
         }
-        (!all.is_empty()).then(|| format!("{} ({})", shown(kind), all.join(", ")))
+        format!("{} ({})", shown(kind), all.join(", "))
     };
-    definitions.iter().filter_map(said).collect()
+    kinds.into_iter().map(said).collect()
 }
 
 /// #11180: by activity kind, the roles nobody can take here: those of the creator's definitions in `tree`, every

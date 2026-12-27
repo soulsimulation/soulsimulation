@@ -10,8 +10,8 @@
 //!
 //! A new definition is never read this way: it is refused for the same word ([`super::defined::read_new`]).
 
-use super::defined::{EFFECT_WORDS, words_known};
-use crate::rules::NEEDS;
+use super::act_words::{ACT_WORDS, STAGE_WORDS};
+use super::defined::{ANY_EFFECT_WORDS, EFFECT_WORDS, words_known};
 use crate::rules::json::Value as Json;
 
 /// Where an entry in memory says what of it is refused: `{"forms": {<act>: <word>}, "roles": {<role>: <word>}, "words":
@@ -22,45 +22,83 @@ pub const KEY: &str = "newer";
 /// The refusal of an act or a role that has a word this version doesn't know.
 pub const REFUSED: &str = "newer-version";
 
-/// The words of an act, of a stage of one, of an argument it takes, of a need and of a step. The entry check
-/// (`tools/entry/format.mjs`) takes the same: each side is tested against `packages/form-rules/cases/words/acts.json`.
-const ACT: [&str; 10] = [
-    "who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends",
+/// The words this version reads in each need, by its name, in the shape of [`EFFECT_WORDS`]: `x.y` is the word `y` of an
+/// object `x` holds. A word of one need is unknown in another: this version would pass over it there. The entry check
+/// (`tools/entry/format.mjs`) takes the same, but for what only the engine reads: both sides are tested against
+/// `packages/form-rules/cases/words/acts.json`, for every table here.
+const NEED: [(&str, &[&str]); 14] = [
+    ("state", &["field", "field.arg", "is", "is.arg", "not", "not.arg", "at_least", "at_most", "link", "of", "of.arg"]),
+    ("slot_free", &["slot", "slot.arg", "slot.node", "slot.slot"]),
+    ("within_reach", &["point", "point.arg", "of", "of.arg"]),
+    ("hand", &["free", "empty", "holds", "holds_none"]),
+    ("held_by_actor", &["thing", "thing.arg"]),
+    ("not_in_hand", &[]),
+    ("linked", &["link", "end", "side"]),
+    ("unlinked", &["link", "end", "side"]),
+    ("most_per", &["link"]),
+    ("room", &[]),
+    ("enough", &[]),
+    ("sum", &["fields", "at_least", "at_most", "after_moves"]),
+    ("any", &["fields", "not"]),
+    ("moves", &["thing", "thing.arg", "by"]),
 ];
-const STAGE: [&str; 2] = ["steps", "effects"];
-const TAKE: [&str; 4] = ["type", "of", "default", "select"];
-const NEED: [&str; 21] = [
-    "need",
-    "says",
-    "link",
-    "of",
-    "field",
-    "is",
-    "not",
-    "at_least",
-    "at_most",
-    "slot",
-    "point",
-    "thing",
-    "end",
-    "side",
-    "by",
-    "free",
-    "empty",
-    "holds",
-    "holds_none",
-    "fields",
-    "after_moves",
+/// As [`NEED`], of each step. A `take` or a `put` that names its move is made as that move is.
+const STEP: [(&str, &[&str]); 10] = [
+    ("walk_to", &["point", "point.arg"]),
+    ("sit", &["slot", "slot.arg"]),
+    ("lie", &["slot", "slot.arg"]),
+    ("rise", &[]),
+    ("move", &["move", "toward", "toward.arg", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
+    ("take", &["slot", "slot.arg", "what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
+    ("put", &["slot", "slot.arg", "place", "place.at", "place.at.arg", "place.anchor", "place.anchor.arg", "place.facing", "place.facing.toward", "place.facing.toward.arg", "what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
+    ("use_held", &[]),
+    ("wait", &["us"]),
+    ("settle", &["posture"]),
 ];
-const STEP: [&str; 11] = [
-    "step", "point", "slot", "move", "at", "toward", "for_s", "from", "place", "posture", "us",
+/// As [`NEED`], of an argument an act takes, by its type.
+const TAKE: [(&str, &[&str]); 9] = [
+    ("slot", &["of", "select"]),
+    ("part", &["of", "select"]),
+    ("thing", &["select"]),
+    ("text", &["select"]),
+    ("duration", &["default", "select"]),
+    ("count", &["default", "select"]),
+    ("field", &["of", "default"]),
+    ("value", &["of", "default"]),
+    ("placement", &["select"]),
 ];
-/// The steps there are. The entry check takes no `lie`, which the engine makes.
-const STEPS: [&str; 10] = [
-    "walk_to", "sit", "lie", "rise", "move", "take", "put", "use_held", "wait", "settle",
+/// The words of a `select`, whichever argument it chooses.
+const SELECT: [&str; 7] = ["select.of", "select.kind", "select.has", "select.in", "select.anchor", "select.order", "select.rank"];
+/// The words of an act's function.
+const HATCH: [&str; 9] = ["module", "reads", "reads[].field", "reads[].arg", "steps_most", "answers", "answers.field", "answers.fields", "why"];
+/// The words that take one of a few values, in an act, an argument, a need and a step, whichever it is: with another,
+/// this version could do as if the word weren't there.
+const VALUES: [(&str, &str, &[&str]); 13] = [
+    ("act", "starts", &["act", "timer"]),
+    ("act", "who", &["anyone", "holder", "world"]),
+    ("take", "select.of", &["things", "free_slots"]),
+    ("take", "select.in", &["this", "here", "parent", "held"]),
+    ("take", "select.anchor", &["me", "this"]),
+    ("take", "select.order", &["nearest", "furthest"]),
+    ("take", "select.rank", &["last"]),
+    ("need", "end", &["actor"]),
+    ("need", "side", &["own", "other"]),
+    ("need", "by", &["carry", "push"]),
+    ("step", "from", &["here"]),
+    ("step", "posture", &["sit", "lie"]),
+    ("hatch", "answers", &["verdict"]),
 ];
+/// The words of a slot, a link, a state field and an audience. One that isn't here refuses nothing, as this version
+/// goes on without it, but it is written down ([`words`]), so that the world names the kind at its start.
+const SLOT: [&str; 23] = ["admits", "posture", "most", "at_mm", "yaw_mdeg", "turn_mdeg", "approach_mdeg", "stand", "board_mm", "fits_mm", "apart_mm", "arrange", "kinds", "row", "place", "end", "joins", "holds_mm", "grips_mm", "places_mm", "hang", "hands_at", "by_name"];
+const LINK: [&str; 9] = ["n", "from", "most", "most_per", "per", "within_mm", "while_member", "clears", "audience"];
+const FIELD: [&str; 12] = ["n", "type", "default", "audience", "values", "unit", "min", "max", "ends", "of", "most", "key"];
+const AUDIENCE: [&str; 2] = ["rule", "link"];
 /// A word of an effect that this version runs and still refuses in a new definition (#9211): no unknown one.
 const RUN_ALL_THE_SAME: (&str, &str) = ("link", "from.arg");
+
+/// A word this version doesn't know: where it stands, and what is known there.
+type Odd = (String, String);
 
 /// The first word of object `v`, standing at `at`, that is none of `words`, by where it stands.
 fn odd(v: &Json, words: &[&str], at: &str) -> Option<String> {
@@ -127,9 +165,10 @@ pub(super) fn mark(entry: &mut Json, mut words: Vec<String>) {
     {
         table.retain(|(r, _)| !none_of_its.contains(r));
     }
+    words.extend(beside_acts(entry));
     let mut forms = Vec::new();
     for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
-        if let Some(word) = in_act(f, &format!("forms.{form}")) {
+        if let Some((word, _)) = in_act(f, &format!("forms.{form}")) {
             forms.push((form.clone(), Json::s(&word)));
             words.push(word);
         } else if let Some(word) = takes_a_role(f, &roles) {
@@ -150,54 +189,141 @@ pub(super) fn mark(entry: &mut Json, mut words: Vec<String>) {
     }
 }
 
+/// Refused `kind.invalid`, by where it stands: a word of an act this version doesn't know, in a new definition, at any
+/// depth ([`super::act_words::acts_worded`] has said it already for one of the act itself, with the nearest one).
+pub(super) fn acts_known(entry: &Json) -> Result<(), (&'static str, String)> {
+    for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+        if let Some((at, why)) = in_act(f, &format!("forms.{form}")) {
+            return Err(("kind.invalid", format!("{at}: {why}")));
+        }
+    }
+    Ok(())
+}
+
+/// The first unknown word of each slot, link, state field and audience of `entry`.
+fn beside_acts(entry: &Json) -> Vec<String> {
+    let mut words = Vec::new();
+    for (section, own) in [("slots", &SLOT[..]), ("links", &LINK), ("state", &FIELD)] {
+        for (name, v) in entry.get(section).and_then(Json::obj).unwrap_or(&[]) {
+            let at = format!("{section}.{name}");
+            words.extend(odd(v, own, &at));
+            let audience = v.get("audience");
+            words.extend(audience.and_then(|a| odd(a, &AUDIENCE, &format!("{at}.audience"))));
+        }
+    }
+    let closed = entry.get("closed").and_then(|c| c.get("audience"));
+    words.extend(closed.and_then(|a| odd(a, &AUDIENCE, "closed.audience")));
+    words
+}
+
 /// The first unknown word of act `f`, which stands at `at`.
-fn in_act(f: &Json, at: &str) -> Option<String> {
-    // Each of `list`, needs or steps: its name under `key`, then its other words.
-    let each = |v: &Json, list: &str, key: &str, names: &[&str], words: &[&str], at: &str| {
+fn in_act(f: &Json, at: &str) -> Option<Odd> {
+    // Each of `list`, needs or steps, by its name under `key`.
+    let each = |v: &Json, list: &str, key: &str, known: &[(&str, &[&str])], at: &str| {
         let all = v.get(list).and_then(Json::arr).unwrap_or(&[]);
         all.iter().enumerate().find_map(|(i, x)| {
-            let at = format!("{at}.{list}.{i}");
-            let name = x.get(key).and_then(Json::str);
-            let new = name.filter(|n| !names.contains(n));
-            new.map(|n| format!("{at}.{key}.{n}"))
-                .or_else(|| odd(x, words, &at))
+            // `says`: the words of a need's refusal
+            let any = &[key, "says"][..if key == "need" { 2 } else { 1 }];
+            named(x, key, any, known, &[], &format!("{at}.{list}.{i}"))
         })
     };
-    let does = |v: &Json, at: &str| {
-        each(v, "steps", "step", &STEPS, &STEP, at).or_else(|| in_effects(v, at))
-    };
+    let does =
+        |v: &Json, at: &str| each(v, "steps", "step", &STEP, at).or_else(|| in_effects(v, at));
     let takes = |f: &Json| {
-        let mut all = f.get("takes").and_then(Json::obj).unwrap_or(&[]).iter();
-        all.find_map(|(name, a)| odd(a, &TAKE, &format!("{at}.takes.{name}")))
+        let all = f.get("takes").and_then(Json::obj).unwrap_or(&[]).iter();
+        // One without a type is taken as before: it says nothing new.
+        all.filter(|(_, a)| a.get("type").is_some())
+            .find_map(|(name, a)| {
+                let at = format!("{at}.takes.{name}");
+                named(a, "type", &["type"], &TAKE, &SELECT, &at)
+            })
+    };
+    let whole = |key: &str, words: &[&str]| {
+        let v = f.get(key).filter(|v| v.obj().is_some())?;
+        let at = format!("{at}.{key}");
+        all_known(v, &[], words, &at).or_else(|| new_value(v, key, &at))
     };
     let stages = |f: &Json| {
         let list = f.get("stages").and_then(Json::arr).unwrap_or(&[]);
         list.iter().enumerate().find_map(|(i, stage)| {
             let at = format!("{at}.stages.{i}");
-            odd(stage, &STAGE, &at).or_else(|| does(stage, &at))
+            own_words(stage, &STAGE_WORDS, &at).or_else(|| does(stage, &at))
         })
     };
-    odd(f, &ACT, at)
+    own_words(f, &ACT_WORDS, at)
+        .or_else(|| new_value(f, "act", at))
+        .or_else(|| whole("who", &["link"]))
+        .or_else(|| whole("hatch", &HATCH))
         .or_else(|| takes(f))
-        .or_else(|| each(f, "needs", "need", &NEEDS, &NEED, at))
+        .or_else(|| each(f, "needs", "need", &NEED, at))
         .or_else(|| does(f, at))
         .or_else(|| stages(f))
 }
 
+/// The first word of `v` itself, an act or a stage at `at`, that is none of `words`.
+fn own_words(v: &Json, words: &[&str], at: &str) -> Option<Odd> {
+    let here = odd(v, words, at)?;
+    let known = words.join(", ");
+    Some((
+        here,
+        format!("this world does not know this word; here it knows {known}"),
+    ))
+}
+
+/// The first unknown word of `v`, a need, a step, an argument or an effect at `at`: its name under `key` when `known`
+/// doesn't have it, else a word that is none of `any`, of `beside` nor of those `known` has for that name, else a new
+/// value of one that takes only a few.
+fn named(
+    v: &Json,
+    key: &str,
+    any: &[&str],
+    known: &[(&str, &[&str])],
+    beside: &[&str],
+    at: &str,
+) -> Option<Odd> {
+    let name = v.get(key).and_then(Json::str).unwrap_or("");
+    let Some((_, words)) = known.iter().find(|(n, _)| *n == name) else {
+        let names: Vec<&str> = known.iter().map(|(n, _)| *n).collect();
+        let names = names.join(", ");
+        return Some((
+            format!("{at}.{key}.{name}"),
+            format!("this world does not know this {key}; it knows {names}"),
+        ));
+    };
+    let words: Vec<&str> = words.iter().chain(beside).copied().collect();
+    let group = if key == "type" { "take" } else { key };
+    all_known(v, any, &words, at).or_else(|| new_value(v, group, at))
+}
+
+/// The first word of `v`, at any depth, that is none of `any` nor, by its path, of `words`.
+fn all_known(v: &Json, any: &[&str], words: &[&str], at: &str) -> Option<Odd> {
+    let (_, why) = words_known(v, any, words, "", at).err()?;
+    let (at, why) = why.split_once(": ").unwrap_or((at, &why));
+    Some((at.to_owned(), why.to_owned()))
+}
+
+/// The first word of `v`, one of `group`, whose value is none of those it takes ([`VALUES`]).
+fn new_value(v: &Json, group: &str, at: &str) -> Option<Odd> {
+    let own = VALUES.iter().filter(|(g, _, _)| *g == group);
+    own.filter_map(|(_, word, takes)| {
+        let value = word.split('.').try_fold(v, |v, k| v.get(k))?.str()?;
+        let known = takes.join(", ");
+        let why = format!("this world does not know this value; it knows {known}");
+        (!takes.contains(&value)).then(|| (format!("{at}.{word}.{value}"), why))
+    })
+    .next()
+}
+
 /// The first unknown word of the effects of `v`, an act or a stage of one: a change this version doesn't make, or a word
 /// of one it does.
-fn in_effects(v: &Json, at: &str) -> Option<String> {
+fn in_effects(v: &Json, at: &str) -> Option<Odd> {
     let list = v.get("effects").and_then(Json::arr).unwrap_or(&[]);
     list.iter().enumerate().find_map(|(i, e)| {
+        let (change, word) = RUN_ALL_THE_SAME;
+        let links = e.get("change").and_then(Json::str) == Some(change);
+        let beside = &[word][..usize::from(links)];
         let at = format!("{at}.effects.{i}");
-        let change = e.get("change").and_then(Json::str).unwrap_or("");
-        let Some((_, words)) = EFFECT_WORDS.iter().find(|(c, _)| *c == change) else {
-            return Some(format!("{at}.change.{change}"));
-        };
-        let beside = Some(RUN_ALL_THE_SAME.1).filter(|_| RUN_ALL_THE_SAME.0 == change);
-        let words: Vec<&str> = words.iter().copied().chain(beside).collect();
-        let (_, why) = words_known(e, &words, "", &at).err()?;
-        Some(why.split(": ").next().unwrap_or(&at).to_owned())
+        named(e, "change", &ANY_EFFECT_WORDS, &EFFECT_WORDS, beside, &at)
     })
 }
 
@@ -254,7 +380,7 @@ mod tests {
     use super::*;
     use crate::kinds::defined::{canonical, full_name, read, read_given, read_new, stored};
     use crate::rules::json;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// A game table: two seats, a host and guests, an act for each and one that takes the guest's place.
     fn table(section: &str, host: &str, forms: &str) -> String {
@@ -457,32 +583,82 @@ mod tests {
         }
     }
 
-    /// The words are the entry check's (`tools/entry/act-words.test.mjs` holds that side to the same file).
+    /// The words are the entry check's (`tools/entry/act-words.test.mjs` holds that side to the same file), and those
+    /// only the engine reads stand there as such.
     #[test]
     fn i11180_the_words_are_the_entry_checks() {
+        type Words = BTreeMap<String, BTreeSet<String>>;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let at = root.join("packages/form-rules/cases/words/acts.json");
         let doc = json::parse(&std::fs::read_to_string(at).unwrap()).unwrap();
-        let listed = |of: &str| -> BTreeSet<String> {
-            let list = doc.get("words").and_then(|w| w.get(of)?.arr()).expect(of);
-            list.iter()
-                .filter_map(Json::str)
-                .map(str::to_owned)
-                .collect()
+        let set = |v: &Json| -> BTreeSet<String> {
+            let all = v.arr().unwrap().iter();
+            all.map(|w| w.str().unwrap().to_owned()).collect()
+        };
+        let each = |v: Option<&Json>| -> Words {
+            let all = v.and_then(Json::obj).unwrap_or(&[]).iter();
+            all.map(|(k, v)| (k.clone(), set(v))).collect()
+        };
+        let own = |words: &[&str]| -> BTreeSet<String> {
+            words.iter().map(|w| (*w).to_owned()).collect()
         };
         for (of, ours) in [
-            ("act", &ACT[..]),
-            ("stage", &STAGE),
-            ("take", &TAKE),
-            ("need", &NEED),
-            ("step", &STEP),
-            ("needs", &NEEDS),
-            ("steps", &STEPS),
+            ("act", &ACT_WORDS[..]),
+            ("stage", &STAGE_WORDS),
+            ("hatch", &HATCH),
+            ("select", &SELECT),
+            ("slot", &SLOT),
+            ("link", &LINK),
+            ("field", &FIELD),
+            ("audience", &AUDIENCE),
         ] {
-            let ours = ours.iter().filter(|w| (of, **w) != ("steps", "lie"));
-            let ours: BTreeSet<_> = ours.map(|w| (*w).to_owned()).collect();
-            assert_eq!(ours, listed(of), "{of}");
+            assert_eq!(own(ours), set(doc.get(of).expect(of)), "{of}");
         }
+        for (of, ours) in [("take", &TAKE[..]), ("need", &NEED), ("step", &STEP)] {
+            let mut listed = each(doc.get(of));
+            for (name, words) in each(doc.get("engine").and_then(|e| e.get(of))) {
+                listed.entry(name).or_default().extend(words);
+            }
+            let ours: Words = (ours.iter())
+                .map(|(name, words)| ((*name).to_owned(), own(words)))
+                .collect();
+            assert_eq!(ours, listed, "{of}");
+        }
+        let mut listed = 0;
+        for (group, words) in doc.get("values").and_then(Json::obj).unwrap() {
+            for (word, takes) in each(Some(words)) {
+                let ours = VALUES.iter().find(|(g, w, _)| g == group && *w == word);
+                assert_eq!(ours.map(|o| own(o.2)), Some(takes), "{group}.{word}");
+                listed += 1;
+            }
+        }
+        assert_eq!(listed, VALUES.len());
+        // The needs the rules know.
+        let needs = NEED.map(|(name, _)| name);
+        assert_eq!(own(&needs), own(&crate::rules::NEEDS));
+    }
+
+    /// #11180: a word of a slot, a link, a field or an audience is written down and refuses nothing.
+    #[test]
+    fn a_new_word_beside_the_acts_is_said_and_refuses_nothing() {
+        let text = table("", "", "")
+            .replace(r#""most": 1, "at_mm""#, r#""most": 1, "tallest_mm": 9, "at_mm""#)
+            .replace(r#"{"rule": "everyone"}"#, r#"{"rule": "everyone", "but": "guest"}"#);
+        let e = held(&text).entry;
+        let said = ["slots.top.tallest_mm", "state.lit.audience.but"];
+        assert_eq!(all(&e), said);
+        assert_eq!((of_act(&e, "light"), of_act(&e, "play")), (None, None));
+        assert_eq!(of_roles(&e).count(), 0);
+    }
+
+    /// A new definition is refused for such a word of an act at any depth, and told what is known there.
+    #[test]
+    fn a_new_definition_is_told_what_is_known_where_the_word_stands() {
+        let act = r#", "new": {"who": "anyone", "starts": "act", "steps": [{"step": "wait", "us": 5, "at": "top"}]}"#;
+        let (name, why) = read_new(table("", "", act).as_bytes(), &|_| false).unwrap_err();
+        assert_eq!(name, "kind.invalid");
+        assert!(why.contains("forms.new.steps.0.at: "), "{why}");
+        assert!(why.ends_with("here it knows step, us"), "{why}");
     }
 
     /// No kind of the library has a word that isn't on the lists.
@@ -498,6 +674,7 @@ mod tests {
                     dirs.push(at);
                 } else if at.extension().is_some_and(|x| x == "json") {
                     let e = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+                    assert_eq!(beside_acts(&e), [""; 0], "{}", at.display());
                     for (form, f) in e.get("forms").and_then(Json::obj).unwrap_or(&[]) {
                         assert_eq!(in_act(f, form), None, "{}", at.display());
                         asked += 1;
