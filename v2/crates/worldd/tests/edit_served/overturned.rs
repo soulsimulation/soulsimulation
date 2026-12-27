@@ -36,7 +36,10 @@ fn sit(w: &Seeded, chair: Id, sequence: u64, version: u64) -> Vec<u8> {
 async fn i11559_a_chair_tipped_over_is_sat_on_only_once_it_is_upright_again() {
     let (text, fixture) = seat_world();
     let im = import_eden::load(&text).unwrap();
-    let source = im.tree.node(im.tree.handle(im.nodes[fixture]).unwrap()).unwrap();
+    let source = im
+        .tree
+        .node(im.tree.handle(im.nodes[fixture]).unwrap())
+        .unwrap();
     let (kind, fields) = (source.kind().clone(), source.fields().clone());
     let d = scratch("i11559-overturned");
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -69,7 +72,10 @@ async fn i11559_a_chair_tipped_over_is_sat_on_only_once_it_is_upright_again() {
     println!("#11559: a sit on the chair on its side: {refused:?}");
     assert_eq!(refused.kind, 2, "refused: {refused:?}");
     assert_eq!(refused.reason, sim::slots::PLACE_OVERTURNED, "{refused:?}");
-    assert!(refused.detail.contains("next: ask for a place on"), "{refused:?}");
+    assert!(
+        refused.detail.contains("next: ask for a place on"),
+        "{refused:?}"
+    );
 
     // Upright, with a lean of 5 degrees left: a seat again. Its place classes are judged off the clock, so it may be
     // told to ask again first (#9046).
@@ -78,7 +84,11 @@ async fn i11559_a_chair_tipped_over_is_sat_on_only_once_it_is_upright_again() {
         node: Ref::Node(chair),
         at: stood(&w, x, z, lean),
     }];
-    let (stands, _) = send(&mut creator, edit_batch_intent(&w, actor, 2, made.version, up)).await;
+    let (stands, _) = send(
+        &mut creator,
+        edit_batch_intent(&w, actor, 2, made.version, up),
+    )
+    .await;
     assert_eq!(stands.kind, 1, "{stands:?}");
     let mut sat = send_ended(&mut soul, sit(&w, chair, 2, stands.version)).await;
     for n in 0..40_u64 {

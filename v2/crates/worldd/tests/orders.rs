@@ -589,9 +589,7 @@ fn i11559_a_line_for_a_seat_that_falls_over_is_told_so() {
         tick(&mut b, &mut now);
         let ended = b.orders.log.iter().find_map(|e| {
             let mut events = e.events.iter().flatten();
-            events
-                .find_map(sim::orders::end_reason)
-                .map(str::to_owned)
+            events.find_map(sim::orders::end_reason).map(str::to_owned)
         });
         let told = format!("souls:{}", sim::slots::PLACE_OVERTURNED);
         assert_eq!(ended, Some(told), "somebody in it: {held}");

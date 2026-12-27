@@ -88,7 +88,8 @@ fn i11559_a_fallen_seat_is_not_offered_until_it_is_upright_again() {
         let why = ask(&mut w, slot).expect_err("it lies on its side");
         assert_eq!(why.name, PLACE_OVERTURNED, "{}", why.detail);
         assert!(
-            why.detail.contains("has fallen over") && why.detail.contains("next: ask for a place on"),
+            why.detail.contains("has fallen over")
+                && why.detail.contains("next: ask for a place on"),
             "{}",
             why.detail
         );
