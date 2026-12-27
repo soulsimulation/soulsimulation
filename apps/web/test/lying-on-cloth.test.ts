@@ -38,18 +38,18 @@ function cloth() {
   return (p: THREE.Vector3) => cells.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`);
 }
 /** The page's windows of somebody who lies down at IN and gets up at UP. */
-function windows(thing: typeof hammock) {
+function windows(thing: typeof hammock, up = UP) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
   const slot = (Object.values(thing.slots) as any[])[0], side = thing.points[slot.stand], [sx, , sz] = side.at_mm.map((v: number) => v * 1000), stand = [sx, 0, sz], turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
-  const facing = turn(Math.atan2(slot.at_mm[0] * 1000 - sx, slot.at_mm[2] * 1000 - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg);
-  const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: 1, rot: lying } : { parent: 'w.0', pos: stand }) });
+  const facing = turn(Math.atan2(slot.at_mm[0] * 1000 - sx, slot.at_mm[2] * 1000 - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg), [px, , pz] = slot.at_mm.map((v: number) => v * 1000);
+  const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: 1, rot: lying } : { parent: 'w.0', pos: at === null ? stand : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null)], removed: [] } } as never);
-  const moves = [['souls:sit', IN], ['souls:rise', UP]] as const;
+  const moves = [['souls:sit', IN], ['souls:rise', up]] as const;
   // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
-  const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), [px, , pz] = slot.at_mm.map((v: number) => v * 1000), way = (k: number) => [Math.round(px + (sx - px) * k), 0, Math.round(pz + (sz - pz) * k)] as const;
+  const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number) => [Math.round(px + (sx - px) * k), 0, Math.round(pz + (sz - pz) * k)] as const;
   for (let u = .05; u < .5; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / .5))]);
-  for (let u = .05; u <= .6 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(UP + .5 + u), ...way(ease(u / .6))]);
+  for (let u = .05; u <= .6 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / .6))]);
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
@@ -67,20 +67,20 @@ async function* frames(got: ReturnType<typeof windows>, look: object, stride: nu
   try {
     for (let s = from; s < to; s += by) {
       const tick = (T0 + s * 1e6) / TICK_US, w = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory([...got.values()].filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + s);
-      const id = [...(humans as unknown as { views: Map<string, unknown> }).views.keys()][0]; yield { s, points: humans.meshPoints(id, stride).map((q) => new THREE.Vector3(...q.p)) };
+      const id = [...(humans as unknown as { views: Map<string, unknown> }).views.keys()][0]; const drawn = humans.meshPoints(id, stride); yield { s, points: drawn.map((q) => new THREE.Vector3(...q.p)), parts: drawn.map((q) => q.part) };
     }
   } finally { people.dispose(); }
 }
 for (const [name, look] of Object.entries(LOOKS)) test(`${name}: on the cloth, and through none of it on the way in and out`, async () => {
-  let deep = 0, over = Infinity, within = 0, all = 0;
-  for await (const { points } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const p of points) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over = Math.min(over, p.y - ys.at(-1)!); }
+  let deep = 0, within = 0, all = 0; const over: Record<string, number> = {};
+  for await (const { points, parts } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const [i, p] of points.entries()) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over[parts[i]] = Math.min(over[parts[i]] ?? Infinity, p.y - ys.at(-1)!); }
   let through = 0, when = 0;
   for (const from of [IN - .2, UP - .2]) { let was: number[] = []; for await (const { s, points } of frames(inHammock, look, 3, from, Math.min(from + 2.6, LAST - .6), 1 / 30)) {
     // 1 well over what is drawn there, -1 well under it, 0 beside it; within TOUCH of it (cloth gives under a thigh on its edge) it is on the side it came from
     const side = points.map((p, i) => { const ys = at(p); return !ys ? 0 : p.y >= ys.at(-1)! + TOUCH ? 1 : p.y <= ys[0] - TOUCH ? -1 : was[i] ?? 0; }), gone = points.filter((_, i) => was[i] && side[i] && side[i] !== was[i]), n = gone.length;
     if (process.env.SHOW && n) console.log('  ', name, s.toFixed(2), n, points.length, gone.slice(0, 6).map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)} y ${p.y.toFixed(3)} cloth ${at(p)!.map((y) => y.toFixed(3))}`).join(' | ')); if (n > through) [through, when] = [n, s]; was = side; } }
-  console.log('LYING', name, 'deepest', deep.toFixed(3), 'nearest', over.toFixed(3), 'points', within, all, 'PASSING', through, 'at', when.toFixed(2));
-  assert.ok(within > .8 * all, `${within} of ${all} points are over it`); assert.ok(deep < .01, `${name} is ${(deep * 1000).toFixed(0)} mm inside the cloth`); assert.ok(over < .04, `${name} floats ${(over * 1000).toFixed(0)} mm above it`);
+  console.log('LYING', name, 'deepest', deep.toFixed(3), 'nearest', Object.entries(over).map(([part, y]) => `${part} ${y.toFixed(3)}`).join(', '), 'points', within, all, 'PASSING', through, 'at', when.toFixed(2));
+  assert.ok(within > .8 * all, `${within} of ${all} points are over it`); assert.ok(deep < .01, `${name} is ${(deep * 1000).toFixed(0)} mm inside the cloth`); for (const part of name === 'with a backpack' ? ['torso'] : ['torso', 'head']) assert.ok(over[part] < .04, `${name}: the ${part} is ${(over[part] * 1000).toFixed(0)} mm above it`);
   assert.equal(through, 0, `${name}: ${through} points pass through at ${when.toFixed(2)} s`);
 });
 test('whoever has lain down stays as they lie: in a bed as in a hammock', async () => {
@@ -89,8 +89,8 @@ test('whoever has lain down stays as they lie: in a bed as in a hammock', async 
     assert.ok(most < .03, `${kind}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`); }
 });
 test('on the way in and out of a bed and a hammock nothing jumps and no foot goes into the ground', async () => {
-  for (const [kind, look] of [['bed', 'plain'], ['hammock', 'tall']] as const) for (const from of [IN - .2, UP + .3]) { let was: THREE.Vector3[] = [], most = 0, when = 0, low = 0;
-    for await (const { s, points } of frames(windows(entry(kind)), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+  for (const [kind, look] of [['bed', 'plain'], ['hammock', 'tall']] as const) for (const [up, from] of [[UP, IN - .2], [UP, UP + .3], [UP - .6, UP - .3]]) { let was: THREE.Vector3[] = [], most = 0, when = 0, low = 0;
+    for await (const { s, points } of frames(windows(entry(kind), up), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     console.log('WAY', kind, look, 'from', from.toFixed(1), 'most', most.toFixed(3), 'at', when.toFixed(2), 'low', low.toFixed(3));
     assert.ok(most < .28, `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`); assert.ok(low > -.015, `${kind}: ${(-low * 1000).toFixed(0)} mm in the ground`); }
 });

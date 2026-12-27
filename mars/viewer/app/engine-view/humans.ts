@@ -2938,7 +2938,7 @@ export class HumanViews {
         // the back / head rest on the ground under each part of them
         let need = -Infinity;
         need = restNeed(v, sleeper ? 'sleep' : 'lie', bench, floor);
-        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); }
+        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench) headOnBed(v, floor, rest); }
       } else if ((body === 'swim' || body === 'tread') && one === lib.cur && v.shore) {
         const p0 = clipProbe(t, one.clip, 0), root = v.rig.model.getObjectByName('Root');
         if (!p0 || !root) continue;
@@ -3400,8 +3400,9 @@ function surfaceRefs(rig: Rig, limbSides: ReadonlyMap<THREE.Object3D, number>) {
  *  those (in 8 frames breathing moves a back by well under a millimetre, so the lowest sample stays among them). */
 const REST_KEEP = 48, REST_FULL_EVERY = 8;
 export function restNeed(v: View, layout: string, bench: number, floor: number): number {
+  const all = bench ? headAndTrunk(v).trunk : v.surf.body ?? []; // (#11264: on a bed the back lies, and the head after it, `headOnBed`)
   const h = v.rig.holder, key = `${layout}|${bench}|${Math.round(h.position.x * 20)}|${Math.round(h.position.z * 20)}|${Math.round(h.rotation.y * 100)}`, c = v.restCache, under = (x: number, z: number) => (bench ? floor : groundUnder(x, z, floor)) + 0.012;
-  const r = restOn(c, key, REST_FULL_EVERY, v.surf.body ?? [], under);
+  const r = restOn(c, key, REST_FULL_EVERY, all, under);
   v.restCache = r.cache;
   return r.need;
 }
@@ -3415,6 +3416,29 @@ function restOn(c: RestCache | undefined, key: string, every: number, all: Verte
   const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   return { need, cache: { key, n: 0, refs } };
+}
+/** #11264: what of a body's surface is its head (hair and hat too), and what its trunk. */
+const parted = new WeakMap<VertexRefs, { head: VertexRefs; trunk: VertexRefs }>();
+function headAndTrunk(v: View): { head: VertexRefs; trunk: VertexRefs } {
+  const all = v.surf.body ?? []; let out = parted.get(all); if (out) return out;
+  const on = new Set<THREE.Object3D>(); v.spine?.head?.traverse((o) => on.add(o));
+  const split = (head: boolean) => all.map((r) => { const { skinIndex, skinWeight } = r.mesh.geometry.attributes, bones = r.mesh.skeleton.bones;
+    return { mesh: r.mesh, idx: r.idx.filter((i) => { let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j; return on.has(bones[skinIndex.getComponent(i, k)]) === head; }) }; }).filter((r) => r.idx.length);
+  parted.set(all, out = { head: split(true), trunk: split(false) }); return out;
+}
+/** #11264: whoever lies with their back on a bed lies on it with their head too: it is behind the back's line, so it comes up at the neck as far as
+ *  that takes (by share `k`), HEAD_UP at most. */
+const HEAD_UP = .95;
+function headOnBed(v: View, floor: number, k: number): void {
+  const head = v.spine?.head, refs = headAndTrunk(v).head; if (!head || !refs.length) return;
+  const pivot = head.getWorldPosition(V()), crown = pivot.clone().sub(v.spine!.body.getWorldPosition(V())).setY(0); if (crown.lengthSq() < 1e-4) return;
+  crown.normalize(); const axis = V().crossVectors(crown, UP), rest = head.quaternion.clone(), at = V(); let tip = 0;
+  for (let n = 0; n < 5; n++) {
+    let need = 0, lever = 0; eachSkinnedWorld(refs, _vp, (p) => { const under = floor + 0.012 - p.y; if (under > need) { need = under; lever = at.copy(p).sub(pivot).dot(crown); } });
+    if (need < 0.002 || tip >= HEAD_UP) break;
+    tip = Math.min(HEAD_UP, tip + need / Math.max(0.08, lever)); head.quaternion.copy(rest); turn(head, axis, tip);
+  }
+  if (tip > 0 && k < 1) { head.quaternion.copy(rest); turn(head, axis, tip * k); }
 }
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
 const SEAT_ROUND = .22, _vq = V();
