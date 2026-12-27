@@ -4740,14 +4740,14 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "not_holding_kind",
+        "reason": "not_held",
         "need": 0,
         "detail": {
-          "kind": "eden:book"
+          "thing": "w1"
         },
         "fix": {
           "step": "take",
-          "kind": "eden:book"
+          "thing": "w1"
         }
       }
     },
@@ -4825,14 +4825,14 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "not_holding_kind",
+        "reason": "not_held",
         "need": 0,
         "detail": {
-          "kind": "eden:book"
+          "thing": "w1"
         },
         "fix": {
           "step": "take",
-          "kind": "eden:book"
+          "thing": "w1"
         }
       }
     },
@@ -4910,14 +4910,14 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "not_holding_kind",
+        "reason": "not_held",
         "need": 0,
         "detail": {
-          "kind": "eden:book"
+          "thing": "w1"
         },
         "fix": {
           "step": "take",
-          "kind": "eden:book"
+          "thing": "w1"
         }
       }
     },

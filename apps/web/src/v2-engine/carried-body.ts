@@ -2,22 +2,26 @@
 // which the things' layer reads too: with the body's legs in it, every page would load the body's rig, also one that draws nobody.
 import * as THREE from 'three';
 import { lowestOf } from '../../../../mars/viewer/app/engine-view/lowest-point.ts';
+import { packOf, packStays } from '../../../../mars/viewer/app/engine-view/pack.ts';
 import { ankleLocal, legTo, legsOf, type Leg } from '../../../../mars/viewer/app/engine-view/rig.ts';
 
 const world = new THREE.Matrix4(), parentInv = new THREE.Matrix4(), scale = new THREE.Vector3();
 
 /** The move of a body that goes with its thing's drawing. `floor`: the height, world m, of the ground its feet stay on (`bodyMove`). */
-export type BodyMove = THREE.Matrix4 & { floor?: number };
+export type BodyMove = THREE.Matrix4 & { floor?: number; /** #11303: where it goes with one part of the thing: the move of the whole thing, for what stands on the ground beside it (null: none) */ whole?: THREE.Matrix4 | null };
 
 /** Draw `holder` (a body's drawn root, posed at its world place) moved by `move`, in world coordinates. */
 export function carry(holder: THREE.Object3D, move: BodyMove): void {
   const feet = move.floor === undefined ? null : feetOf(holder);
   holder.updateWorldMatrix(true, !!feet);
   const flat = feet?.map((f) => f.leg.foot.getWorldQuaternion(new THREE.Quaternion()));
+  const pack = move.whole === undefined ? null : packOf(holder); let stood: THREE.Matrix4 | null = null;
+  if (pack && pack.userData.off > 0) { pack.updateWorldMatrix(true, false); stood = pack.matrixWorld.clone(); }
   world.copy(holder.matrixWorld).premultiply(move);
   if (holder.parent) world.premultiply(parentInv.copy(holder.parent.matrixWorld).invert());
   world.decompose(holder.position, holder.quaternion, scale);
   holder.updateMatrixWorld(true);
+  if (stood) packStays(pack!, stood, move.whole!);
   feet?.forEach((f, i) => keepUp(holder, f, move.floor!, flat![i]));
 }
 
@@ -102,7 +106,7 @@ export function rideOf(state: Readonly<Record<string, unknown>> | undefined, p: 
  *  one part of a thing (it is not `whole`, `drawnMoveOf`: a see-saw's plank), the thing's own foot stays on the ground and so do
  *  the body's feet: they do not go under it, at height `ground`, however low the part goes. Not where the seat itself is under it. */
 export function bodyMove(drawn: THREE.Matrix4, ride: { at: readonly number[]; goes: number }, whole: THREE.Matrix4 | null, ground: number | undefined): BodyMove {
-  const m: BodyMove = partMove(drawn, ride.at, ride.goes).clone();
+  const m: BodyMove = partMove(drawn, ride.at, ride.goes).clone(); if (drawn !== whole) m.whole = whole;
   if (drawn !== whole && ground !== undefined && seat.set(ride.at[0], ride.at[1], ride.at[2]).applyMatrix4(m).y > ground) m.floor = ground;
   return m;
 }
