@@ -2011,22 +2011,27 @@ impl Runner {
         if let Some(k) = self.runs.iter().position(|r| r.body == body) {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
+            self.waits_no_more(body);
         }
-        self.goes_no_more(body);
+        self.gives_way_no_more(body);
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
     }
 
-    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775). A link it waited for lets it in no
-    /// more (#11357). That mark stays: others pass it as before, closer than one at rest.
-    fn goes_no_more(&mut self, body: Id) {
+    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775).
+    fn gives_way_no_more(&mut self, body: Id) {
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_GIVES_WAY);
-            if waiting(Some(f)).is_some() {
-                self.stopped.insert(body);
-            }
+        }
+    }
+
+    /// `body`'s run has ended: a link it waited for lets it in no more (#11357). The mark of that stays: others pass it as
+    /// before, closer than one at rest. With no run of its own the mark is a form's walk's, which still goes there.
+    fn waits_no_more(&mut self, body: Id) {
+        if waiting(self.fields.get(&body)).is_some() {
+            self.stopped.insert(body);
         }
     }
 
@@ -2035,8 +2040,9 @@ impl Runner {
         if let Some(k) = self.runs.iter().position(|r| r.body == body) {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
+            self.waits_no_more(body);
         }
-        self.goes_no_more(body);
+        self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
     }
@@ -2562,7 +2568,8 @@ impl Runner {
                 let _ = self.controller.release(*who, d);
             }
             self.route_metrics.remove(who);
-            self.goes_no_more(*who);
+            self.gives_way_no_more(*who);
+            self.waits_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).
