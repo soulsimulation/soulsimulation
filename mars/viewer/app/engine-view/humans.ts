@@ -1629,7 +1629,7 @@ export class HumanViews {
     const singFade = v.activity === 'sing' && v.singOnset !== undefined && (v.since ?? 9) < GESTURE_FADE ? 1 - smooth((v.since ?? 9) / GESTURE_FADE) : 0;
     // entry 35: a hand game holds idle gestures off, fading them out from its start and back in after it (no pop at a
     // join, a count's start or a release); rps keeps the variety layer for that fade
-    const reachOpen = v.activity === 'reach' && v.restAgeAtReach !== undefined && v.since !== undefined ? 1 - smooth(v.since / GESTURE_REACH) : 0;
+    const reachOpen = (v.activity === 'reach' || v.activity === 'operate') && v.restAgeAtReach !== undefined && v.since !== undefined ? 1 - smooth(v.since / GESTURE_REACH) : 0;
     const hgOff = handGameSuppress(v), gT = handGameGestureClock(v, tSec);
     // Entry 4: carry reach/release converges to the same idle clip underneath the IK.
     // Otherwise an idle variation (e.g. hands on hips) appears in one frame at release end.
@@ -3754,7 +3754,7 @@ function hipsDown(v: View): number {
 /** #11213: how far before its feet a body leans after what swings away from its hand, m. */
 const LEAN_AFTER = .82, LEAN_BACK = .27;
 /** and how far a palm's middle is from its skin, how much nearer a body leans than the arm needs, m. */
-const PALM_THICK = .03, SKIN_SLOPE = .6, LEAN_SURE = .05;
+const PALM_THICK = .04, SKIN_SLOPE = .6, LEAN_SURE = .05;
 /** `at` ([3]: how far the back leans away there) for the lean to it, which counts on a hand stretched out: this one is bent up on the back, so its
  *  wrist is under it, and the lean goes to where the hand would end stretched out from there. No further than LEAN_AFTER before the body; from what is far they come upright again. */
 function near(v: View, at: readonly number[], yaw: number): [number, number, number] {
