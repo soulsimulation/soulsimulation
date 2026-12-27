@@ -112,8 +112,8 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
     served.line("listening ", 120);
     let (url, tokens) = gateway(&socket, &[actor]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
-    let put = |name: u64, kind: &str, on: Id, [x, z]: [i64; 2], fields: BTreeMap<u64, Value>| {
-        Op::Place {
+    let put =
+        |name: u64, kind: &str, on: Id, [x, z]: [i64; 2], fields: BTreeMap<u64, Value>| Op::Place {
             name,
             kind: Name::new(kind).unwrap(),
             parent: Ref::Node(on),
@@ -132,8 +132,7 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
             },
             audience: Audience::Everyone,
             fields,
-        }
-    };
+        };
     let (mut kinds, mut version) = (Vec::new(), 0);
     for (n, text) in (1..).zip(records()) {
         let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
