@@ -118,3 +118,8 @@ test('a small village is one settlement, also where its houses stand apart', () 
   const s = [house(44, 10, 3, 4), house(44, 18, 1, 3), house(50, 10, 1, 3), house(-16, -22, 5, 4), house(8, 38, 5, 4), house(-24, 26, 5, 4)], h = heartOf(s)!;
   for (const q of s) assert.ok(Math.hypot(q.x - h.x, q.z - h.z) < h.r + 6, `${q.x},${q.z} is in ${JSON.stringify(h)}`);
 });
+
+test('a large building off by itself is a place of its own: three lamps elsewhere are not the heart', () => {
+  const lamps = [0, 10, 20].map((x): Stand => ({ x, z: 0, a: .1, b: .1, cos: 1, sin: 0, y0: 0, y1: 4, weight: 1.7, lit: true }));
+  assert.ok(at(heartOf([...lamps, house(300, 0, 7, 8)]), 300, 0, 1)); assert.ok(at(heartOf([...dense(0, 0, 9), house(300, 0, 7, 8)]), 13, 13, 8), 'nine houses are more than one hall');
+});
