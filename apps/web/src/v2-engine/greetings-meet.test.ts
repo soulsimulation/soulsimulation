@@ -15,6 +15,7 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 import { type HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { type Hugger, hugOf as hugPose } from '../../../../mars/viewer/app/engine-view/hug-pose.ts';
 import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
@@ -244,6 +245,21 @@ test('#11292: two who hug are close, each hand lies on the other and no arm goes
     assert.equal(seen, 1); const far = furthest(fs);
     assert.ok(far.m < 0.09, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
   });
+});
+
+test('#11292: a hug is reckoned anew while they hold each other, not while they walk apart; without a front to lean against nobody leans', async () => {
+  const ends = await phases('hug'), kept: { s: number; hows: number }[] = []; let leans: number[] | undefined;
+  type Held = { cur: { p: number[] }; dims: Hugger };
+  film({ move: 'hug', ends, dressed: [1, 7] }, -0.2, ends.at(-1)! + 0.3, 60, (humans, who, s) => {
+    const { views, hugOf: how } = humans as unknown as { views: Map<string, Held>; hugOf(v: Held): object | undefined }, [one, other] = who.map((id) => views.get(id)!), z = other.cur.p[2];
+    const hows = new Set([0, 0.05, 0.1, 0.15].map((m) => { other.cur.p[2] = z + m; const h = how.call(humans, one); other.cur.p[2] = z; return h; }));
+    if (!hows.has(undefined)) kept.push({ s, hows: hows.size });
+    const bare = { ...other.dims, trunk: { ...other.dims.trunk, cuts: [] } }; leans ??= [hugPose(one.dims, bare, 0.55).lean, hugPose(bare, one.dims, 0.55).lean, hugPose(one.dims, other.dims, 0.55).lean];
+  });
+  const [during, after] = [kept.filter((k) => k.s > ends[0] && k.s < ends[1]), kept.filter((k) => k.s > ends.at(-1)! + 0.02)];
+  assert.ok(during.length > 9 && during.every((k) => k.hows === 4), 'they hold each other as far apart as they are');
+  assert.ok(after.length > 5 && after.every((k) => k.hows === 1), `${after.length} pictures after it: ${Math.max(...after.map((k) => k.hows))} reckonings in one`);
+  assert.deepEqual(leans!.slice(0, 2).map(Math.abs), [0, 0]); assert.ok(Math.abs(leans![2]) > 0.01);
 });
 
 test('#11292: a hug out of a wave, and one cut short, goes over without a jump', async (t) => {

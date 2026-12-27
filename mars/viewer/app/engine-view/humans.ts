@@ -190,7 +190,7 @@ type View = {
   clipContext?: object;
   clipOrigin?: ClipOrigin;
   /** #11292: how it holds the one it hugs, for the two as they stand. */
-  hug?: { key: string; how: Hug };
+  hug?: { pair: string; gap: number; how: Hug };
   seatSample?: SampledHuman;
   seatPlan?: ReturnType<typeof seatTransition>;
   /** #6871: the recorded sit or rise glide being drawn (SampledHuman.seatGlide), and each one's planted feet. */
@@ -2508,8 +2508,9 @@ export class HumanViews {
   private hugOf(v: View): Hug | undefined {
     const last = v.gestureSpan?.activity === 'hug' ? v.gestureSpan : v.prevSpan?.activity === 'hug' ? v.prevSpan : undefined, p = this.views.get((v.activity === 'hug' ? v.partner : undefined) ?? last?.with ?? '');
     if (!p || !v.dims?.trunk || !p.dims?.trunk || v.cur.sitW > 0 || p.cur.sitW > 0) return undefined;
-    const gap = Math.round(Math.max(0.3, Math.min(1, Math.hypot(p.cur.p[0] - v.cur.p[0], p.cur.p[2] - v.cur.p[2]))) * 100) / 100, key = [v, p].map((x) => `${x.rig.template.name} ${x.dims!.pivotH}`).join() + gap;
-    if (v.hug?.key !== key) v.hug = { key, how: hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
+    const gap = Math.round(Math.max(0.3, Math.min(1, Math.hypot(p.cur.p[0] - v.cur.p[0], p.cur.p[2] - v.cur.p[2]))) * 100) / 100, pair = [v, p].map((x) => `${x.rig.template.name} ${x.dims!.pivotH}`).join();
+    // (once they let go it stays as it was: they walk apart, and each centimetre would reckon it anew)
+    if (v.hug?.pair !== pair || v.activity === 'hug' && v.hug.gap !== gap) v.hug = { pair, gap, how: hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
     return v.hug.how;
   }
 
