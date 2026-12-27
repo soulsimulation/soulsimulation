@@ -1987,17 +1987,19 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
-        self.gives_way_no_more(body);
+        self.waits_no_more(body);
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
     }
 
-    /// A body whose run is over gives way to nobody: its mark goes (`F_GIVES_WAY`, #6775).
-    fn gives_way_no_more(&mut self, body: Id) {
+    /// A body whose run is over gives way to nobody (`F_GIVES_WAY`, #6775) and waits for no link (`F_WAITING`, #11357): its
+    /// marks go. Else it is let in where it no longer goes, and those at the other end wait until that is taken back.
+    fn waits_no_more(&mut self, body: Id) {
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_GIVES_WAY);
+            f.remove(&F_WAITING);
         }
     }
 
@@ -2007,7 +2009,7 @@ impl Runner {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
         }
-        self.gives_way_no_more(body);
+        self.waits_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
     }
@@ -2216,12 +2218,17 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` holds another body now, as the world last said ([`Runner::holding_each_other`]).
+    pub fn holds_another(&self, body: Id) -> bool {
+        self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+    }
+
     /// Whether other bodies hold `body` where it is now, as the world last said: in a crew ([`Runner::crews`]), holding
     /// another body ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]). Being a member of an
     /// activity is not enough (#9248): a listener or a player whose own walk ends inside another's room steps out of it.
     pub fn held_to_others(&self, body: Id) -> bool {
         self.in_crew(body)
-            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+            || self.holds_another(body)
             || self.carried.iter().any(|l| l.carriers.contains(&body))
     }
 
@@ -2531,7 +2538,7 @@ impl Runner {
                 let _ = self.controller.release(*who, d);
             }
             self.route_metrics.remove(who);
-            self.gives_way_no_more(*who);
+            self.waits_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).

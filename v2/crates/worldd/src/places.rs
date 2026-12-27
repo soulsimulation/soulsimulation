@@ -61,7 +61,7 @@ pub fn register_on(
                 .chunks(run)
                 .zip(split.scratches.iter_mut())
                 .map(|(part, scratch)| {
-                    sc.spawn(move || {
+                    sim::threads::part(sc, move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
@@ -73,7 +73,7 @@ pub fn register_on(
                 })
                 .collect();
             jobs.into_iter()
-                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(sim::threads::Part::join)
                 .collect::<Vec<_>>()
         })
     };

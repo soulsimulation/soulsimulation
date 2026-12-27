@@ -256,6 +256,66 @@ fn an_old_approval_never_takes_the_seat_from_a_newer_one_and_one_token_stands() 
     );
 }
 
+/// A poll and a revoke take one lock, so one comes first: whichever it is, no key opens the Soul after the revoke, and
+/// the approval that the owner gives next does.
+#[test]
+fn a_disconnected_soul_has_no_key_until_its_owner_approves_again() {
+    let (p, tokens) = store();
+    let file = || std::fs::read_to_string(&tokens).expect("the tokens file");
+    let Poll::Token { grant, .. } = pair(&p, "acct_owner", "studio laptop", None, false, T0) else {
+        panic!("a token")
+    };
+    let Poll::Token { grant: other, .. } = pair(&p, "acct_owner", "phone", None, false, T0) else {
+        panic!("a token")
+    };
+    let approved = |soul: &str, now: u64| {
+        let (secret, code) = ask(&p, "garage mini", Some(soul), false, now);
+        p.approve("acct_owner", &code, now).expect("approved");
+        (secret, code)
+    };
+    let (theirs, _) = approved(&other, T0 + 10);
+
+    // The revoke first: two devices were approved, and neither has a key by it, however often it asks.
+    let waiting = [approved(&grant, T0 + 10), approved(&grant, T0 + 11)];
+    p.revoke("acct_owner", &grant).expect("revoked");
+    for (secret, code) in &waiting {
+        for now in [T0 + 20, T0 + 40] {
+            assert_eq!(p.poll(secret, now), Poll::Refused("declined".into(), None));
+        }
+        assert_eq!(
+            p.approve("acct_owner", code, T0 + 41).map_err(|(e, _)| e),
+            Err("already-declined")
+        );
+    }
+    assert!(!file().contains(&grant), "{}", file());
+    let alone = |now: &str| {
+        let souls = p.souls("acct_owner").expect("souls");
+        assert!(souls.contains(&(grant.clone(), None)), "{now}: {souls:?}");
+    };
+    alone("revoked first");
+
+    // The poll first: its device has a key, which ends with the revoke and is not handed over once more.
+    let (secret, _) = approved(&grant, T0 + 50);
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 51) else {
+        panic!("what the owner approves after a revoke connects")
+    };
+    let hash = to_hex(&sha256(token.as_bytes()));
+    assert!(file().contains(&hash));
+    p.revoke("acct_owner", &grant).expect("revoked");
+    assert_eq!(
+        p.poll(&secret, T0 + 60),
+        Poll::Refused("delivered".into(), None)
+    );
+    assert!(!file().contains(&grant), "{}", file());
+    alone("polled first");
+
+    // Another account ends nothing, and another Soul's approval stands.
+    let (secret, _) = approved(&grant, T0 + 70);
+    assert_eq!(p.revoke("acct_other", &grant), Err("not-yours"));
+    assert!(matches!(p.poll(&secret, T0 + 71), Poll::Token { .. }));
+    assert!(matches!(p.poll(&theirs, T0 + 71), Poll::Token { .. }));
+}
+
 #[test]
 fn a_request_is_approved_once() {
     let (p, _) = store();
@@ -4708,6 +4768,68 @@ fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() 
         assert_eq!(revoke.join().unwrap(), Ok(()));
     });
     assert!(!read(&forest).contains(&token_line(&there)));
+}
+
+/// A poll whose world's machine is slow to take the key's file, and refuses it in the end, gives the Soul back to the
+/// approval, unless the owner disconnected the Soul in the meantime.
+#[test]
+#[allow(clippy::disallowed_methods)] // It waits for a poll on another thread to have reached the machine.
+fn an_approval_whose_key_did_not_reach_its_world_stands_until_the_soul_is_disconnected() {
+    for revoked in [false, true] {
+        let (mut p, _) = store();
+        let (_, forest, stand_in) = two_machines(&mut p);
+        p.reconcile_current_authority().unwrap();
+        let (_, grant) = pair_in(&p, "acct_owner", "forest");
+        let (secret, code) = ask(&p, "garage mini", Some(&grant), false, T0 + 10);
+        p.ask_world(&code, "forest").unwrap();
+        p.approve("acct_owner", &code, T0 + 10).expect("approved");
+        let is = |state: &str| {
+            let sql = "SELECT state = ?2 FROM pair_requests_v1 WHERE code = ?1";
+            let db = p.db.lock().unwrap();
+            db.query_row(sql, params![code, state], |r| r.get::<_, bool>(0))
+                .expect("the request")
+        };
+        // Within a bound; the machine answers before a wait fails, or the poll it holds would never end.
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..1_000 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            stand_in.held.lock().unwrap().clear();
+            panic!("{what}");
+        };
+        stand_in.held.lock().unwrap().insert("m2".into());
+        std::thread::scope(|s| {
+            let poll = s.spawn(|| p.poll(&secret, T0 + 20));
+            wait("the poll never came to its machine", &|| is("delivered"));
+            let revoke = revoked.then(|| s.spawn(|| p.revoke("acct_owner", &grant)));
+            wait("the revoke never came to the store", &|| {
+                !revoked || p.stored_hashes().is_empty()
+            });
+            stand_in.failing.lock().unwrap().insert("m2".into());
+            stand_in.held.lock().unwrap().clear();
+            assert_eq!(poll.join().unwrap(), Poll::Pending);
+            if let Some(revoke) = revoke {
+                assert_eq!(revoke.join().unwrap(), Err("tokens-file"));
+            }
+        });
+        stand_in.failing.lock().unwrap().clear();
+        assert!(copy_until_done(&p, std::time::Duration::from_secs(10)));
+        let got = p.poll(&secret, T0 + 40);
+        let text = std::fs::read_to_string(&forest).unwrap();
+        if revoked {
+            assert_eq!(got, Poll::Refused("delivered".into(), None));
+            assert_eq!(p.stored_hashes(), vec![]);
+            assert!(!text.contains(&grant), "{text}");
+        } else {
+            let Poll::Token { token, .. } = got else {
+                panic!("the same approval, once its machine answers: {got:?}")
+            };
+            assert!(text.contains(&token_line(&(token, grant.clone()))));
+        }
+    }
 }
 
 #[test]
