@@ -231,7 +231,7 @@ pub fn ship<S: Store + Send + Sync + 'static>(
         Wall::start(),
     )?
     .checkpoints(&dir.join("ckpt"), DRILL_GAP_US);
-    let (tx, mark, handle) = shipper.spawn();
+    let (tx, mark, handle) = shipper.spawn()?;
     let clock = Wall::start();
     io(writeln!(out, "start {shape} seed {seed}"))?;
     let (mut appended, mut logged_acts) = (0u64, 0u64);
