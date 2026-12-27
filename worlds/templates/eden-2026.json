@@ -72541,7 +72541,7 @@
         },
         {
           "op": "place",
-          "def": "core/locomotive@1",
+          "def": "core/locomotive@2",
           "name": "railway-locomotive",
           "p": [
             160,
@@ -72554,7 +72554,7 @@
         },
         {
           "op": "place",
-          "def": "core/rail-wagon@1",
+          "def": "core/rail-wagon@2",
           "name": "railway-carriage-1",
           "p": [
             151.5,
@@ -72567,7 +72567,7 @@
         },
         {
           "op": "place",
-          "def": "core/rail-wagon@1",
+          "def": "core/rail-wagon@2",
           "name": "railway-carriage-2",
           "p": [
             146.9,
@@ -72580,7 +72580,7 @@
         },
         {
           "op": "place",
-          "def": "core/rail-wagon@1",
+          "def": "core/rail-wagon@2",
           "name": "railway-carriage-3",
           "p": [
             142.3,
@@ -72593,7 +72593,7 @@
         },
         {
           "op": "place",
-          "def": "core/rail-wagon@1",
+          "def": "core/rail-wagon@2",
           "name": "railway-carriage-4",
           "p": [
             137.7,
