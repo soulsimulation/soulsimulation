@@ -1,0 +1,7 @@
+[
+  {"act": "take", "kind": "eden:apple", "comes": 1, "says": null},
+  {"act": "take", "kind": "eden:apple", "comes": 1, "hands": 1, "says": "One each: put down what you hold first."},
+  {"act": "accept", "kind": "eden:cup", "comes": 1, "hands": 1, "says": "One each: put down what you hold, then say yes again."},
+  {"act": "sit", "kind": "eden:chair", "hands": 2, "says": null},
+  {"act": "put", "kind": "eden:table", "hands": 1, "says": null}
+]

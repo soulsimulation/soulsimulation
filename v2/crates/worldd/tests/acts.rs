@@ -2193,6 +2193,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/one_standing_point.rs"]
 mod one_standing_point;
+#[path = "acts/own_rule.rs"]
+mod own_rule;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]

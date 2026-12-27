@@ -4066,6 +4066,8 @@ pub struct Acts {
     aims: BTreeMap<(Id, usize), (Id, u64, u32)>,
     /// The code hatches' modules this world ships (F8, #3713), loaded and checked once, by their SHA-256 multihash.
     hatches: BTreeMap<Vec<u8>, replica::hatch::Loaded>,
+    /// #11558: the world's own rule for what a Soul may do, if it has one ([`Acts::ruled_out`]).
+    pub(crate) rule: Option<crate::addons::Own>,
     /// The zone's header, which the forms write a take or a put under: given again to forms read back at a restart.
     zone: replica::effects::Header,
     /// While a batch of starts holds the bodies ([`Acts::hold_sight`]): the snapshot every [`Sight`] of it reads, built
@@ -6663,6 +6665,28 @@ fn entry_of<'a>(n: &'a replica::tree::NodeRef<'_>) -> &'a str {
     import_eden::entry_name(n.kind().as_str(), n.fields())
 }
 
+/// How many things form `form` of `entry`, bound with `args`, puts into the actor's hands: taken up, or made there.
+fn into_hand(entry: &Json, form: &str, args: &skills::form_runner::Args) -> usize {
+    use skills::form_runner::{Effect as Fx, Place};
+    let comes = |e: &&Fx| {
+        let made = matches!(
+            e,
+            Fx::Make {
+                into: Place::Hand,
+                ..
+            }
+        );
+        made || matches!(e, Fx::Take { .. })
+    };
+    match sim::forms::bind_stages_with(entry, form, args) {
+        Ok(Some(all)) => (all.list.iter().flat_map(|s| &s.effects))
+            .filter(comes)
+            .count(),
+        _ => skills::form_runner::bind_effects_args(entry, form, args)
+            .map_or(0, |all| all.iter().filter(comes).count()),
+    }
+}
+
 /// #8567: the `grip` points of each thing a form's bound `effects` put or take, read from its kind's entry
 /// ([`entry_in`]), µm in its own frame, scaled as the thing is (`import_eden::F_SCALE`, parts per million): a hand
 /// holds what it puts or takes by them (`sim::slots::hand_places::Grips`).
@@ -6991,6 +7015,7 @@ impl Acts {
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
             hatches: BTreeMap::new(),
+            rule: None,
             zone: header,
             held: None,
             here: None,
@@ -7776,6 +7801,58 @@ impl Acts {
                 .map(|(field, to)| skills::form_runner::Effect::Set { field, to })
                 .collect(),
         ))
+    }
+
+    /// #11558: what a rule of the world's own has against form `form` of `node`, whose entry is `entry`, for `body` with
+    /// `args`. Asked last, of an act the core finds nothing against, so it only ever adds a no; never of a leave, or of
+    /// letting go of a thing.
+    pub(crate) fn ruled_out(
+        &self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        (body, node): (Id, Id),
+        (entry, form, args): (&Json, &str, &skills::form_runner::Args),
+        now: Micros,
+    ) -> Option<Refusal> {
+        self.rule.as_ref()?;
+        let f = entry.get("forms").and_then(|f| f.get(form))?;
+        if sim::forms::lets_go(tree, node, body, entry, form)
+            || crate::setdown::of_form(f, &BTreeMap::new(), args).is_some()
+        {
+            return None;
+        }
+        let comes = into_hand(entry, form, args);
+        self.rule_says(tree, bodies, (body, node), (form, comes), now)
+    }
+
+    /// What the rule says of `act`, which puts `comes` things into the hands of `body`, at `thing` or with it.
+    pub(crate) fn rule_says(
+        &self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        (body, thing): (Id, Id),
+        (act, comes): (&str, usize),
+        now: Micros,
+    ) -> Option<Refusal> {
+        let rule = self.rule.as_ref()?;
+        let hands = bodies
+            .and_then(|b| b.runner.controller.claims(body))
+            .map(|c| sim::slots::hands::hands(c.family()))
+            .unwrap_or_default();
+        let at = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let kind = at(thing).map_or(String::new(), |n| {
+            let kind = entry_of(&n);
+            kind.split_once('@').map_or(kind, |(k, _)| k).to_owned()
+        });
+        let on = at(body).and_then(|n| n.parent());
+        rule.against(&crate::addons::act::Asked {
+            comes: comes as i64,
+            soul: crate::addons::pace::soul(tree, body, &hands, now),
+            act: act.to_owned(),
+            kind,
+            thing: crate::no_reach::id_text(thing),
+            on: on.map_or(String::new(), crate::no_reach::id_text),
+        })
     }
 
     /// Runs `f` on the world the runner reaches.
@@ -9228,6 +9305,20 @@ impl Acts {
                     next = e.next;
                 }
                 first.get_or_insert(e.refusal);
+                continue;
+            }
+            // #11558: the world's own rule, once the core has nothing against it.
+            if permitted
+                && by_soul
+                && let Some(e) = self.ruled_out(
+                    tree,
+                    bodies.as_deref(),
+                    (body, *node),
+                    (&entry, form, &all),
+                    now,
+                )
+            {
+                first.get_or_insert(e);
                 continue;
             }
             let was = match thing {

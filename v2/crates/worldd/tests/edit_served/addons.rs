@@ -167,6 +167,13 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let quick = file("quick.wasm", &module(EVENING, &[0x42, 0x96, 0x01]));
     let line = addon(&w.dir, &["--pace", &quick]).unwrap();
     assert_eq!(line, "pace: quick, from the next start");
+    // And one for acts (#11558), against each in twelve letters; one whose words are no text is not taken.
+    let e = file("mute.wasm", &module([-1; 12], ANSWERS));
+    let e = addon(&w.dir, &["--act", &e]).unwrap_err();
+    assert!(e.contains("an act is 0, or 1 and the words"), "{e}");
+    let never = file("never.wasm", &module([i64::from(b'n'); 12], ANSWERS));
+    let line = addon(&w.dir, &["--act", &never]).unwrap();
+    assert_eq!(line, "act: never, from the next start");
 
     // The servers of other people's worlds are not started for rules: the folder's wish and its file do nothing.
     let s = start(&[]);
@@ -192,7 +199,8 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = state(&w.dir, "used since");
     assert!(
         line.starts_with("weather: evening_rain, used since ")
-            && line.contains("\npace: quick, used since "),
+            && line.contains("\npace: quick, used since ")
+            && line.contains("\nact: never, used since "),
         "{line}"
     );
     let on = Some("evening_rain".to_owned());
@@ -207,11 +215,13 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     // The one for paces cleared by itself: the weather's stays.
     let line = addon(&w.dir, &["--clear", "pace"]).unwrap();
     assert_eq!(line, "pace: the core's own, from the next start");
+    let line = addon(&w.dir, &["--clear", "act"]).unwrap();
+    assert_eq!(line, "act: the core's own, from the next start");
     std::fs::remove_file(w.dir.join("health.json")).unwrap();
     let s = start(&["--addons"]);
     let line = state(&w.dir, "used since");
     assert!(
-        line.starts_with("weather: evening_rain, ") && !line.contains("pace"),
+        line.starts_with("weather: evening_rain, ") && !line.contains('\n'),
         "{line}"
     );
     // The root says it anew: the weather's rule, and none for the pace.

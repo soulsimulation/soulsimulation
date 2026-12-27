@@ -4813,6 +4813,11 @@ impl Engine {
         }
     }
 
+    /// The thing that `body` is handed when it says yes to `offer` at `now`, if it may.
+    pub(crate) fn gives_to(&self, offer: Id, body: Id, now: Micros) -> Option<Id> {
+        self.activities.gives_to(offer, body, now)
+    }
+
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)

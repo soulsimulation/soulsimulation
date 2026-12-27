@@ -52,7 +52,7 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     [[...own, ...plain('v2/crates/sim/src/daylight/mod.rs')], /^v2\/crates\/sim\/src\/daylight\/mod\.rs: outside the add-on's own folder v2\/addons\/late-fog\/, so this is an engine change/],
     [[...own, ...plain('.github/workflows/addon.yml', 'v2/addons/build.sh')], /addon\.yml and 1 more: outside/],
     [[...own, ...plain('v2/addons/early-fog/rule.rs')], /late-fog, early-fog: one add-on at a time/],
-    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json or paces\.json, late_fog\.wasm/],
+    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json or paces\.json or acts\.json, late_fog\.wasm/],
     [[...own, ...plain('v2/addons/late-fog/.cargo/config.toml')], /config\.toml: an add-on is/],
     [[...own.slice(1), { file: own[0].file, mode: '120000' }], /rule\.rs: a link/],
     [[...own.slice(1), { file: own[0].file, mode: '000000' }], /rule\.rs: taken away/],
@@ -77,11 +77,16 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     [[paced[0], { ...paced[1], mode: '120000' }, paced[2]], /paces\.json: a link \(mode 120000\)/],
     [[...paced, ...plain('v2/crates/sim/src/gaits/mod.rs')], /gaits\/mod\.rs: outside the add-on's own folder/],
     [[...paced, ...plain('v2/addons/early-fog/paces.json')], /one add-on at a time/],
+    [[...paced, ...plain('v2/addons/late-fog/acts.json')], /late-fog\/acts\.json: an add-on is/],
+    [[...own, ...plain('v2/addons/late-fog/acts.json')], /late-fog\/acts\.json: an add-on is/],
   ]) {
     const { problems } = checkAddon(changes);
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.match(problems[0], why);
   }
+  // And one for acts `acts.json` (#11558).
+  const acts = paced.map(c => ({ ...c, file: c.file.replace('paces', 'acts') }));
+  assert.deepEqual(checkAddon(acts), { name: 'late-fog', isNew: true, problems: [] });
   const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
   assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });

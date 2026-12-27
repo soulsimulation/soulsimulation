@@ -26,17 +26,20 @@ pub enum Question {
     Weather,
     /// How fast a Soul goes on the walk it starts now (#11543).
     Pace,
+    /// Whether a Soul may do the act it asks for now (#11558).
+    Act,
 }
 
 impl Question {
     /// Every question open, in the order they are told.
-    pub const ALL: [Question; 2] = [Question::Weather, Question::Pace];
+    pub const ALL: [Question; 3] = [Question::Weather, Question::Pace, Question::Act];
 
     /// Its rule's place in [`F_ADDONS`]'s inner map.
     fn key(self) -> u64 {
         match self {
             Question::Weather => 1,
             Question::Pace => 2,
+            Question::Act => 3,
         }
     }
 
@@ -45,6 +48,7 @@ impl Question {
         match self {
             Question::Weather => "weather",
             Question::Pace => "pace",
+            Question::Act => "act",
         }
     }
 }
@@ -135,7 +139,7 @@ pub fn read(fields: &BTreeMap<u64, Value>) -> Result<Held, String> {
             (Question::Weather, [Value::Text(name), Value::Bytes(module)]) => {
                 (name, module, held.weather_since)
             }
-            (Question::Pace, [Value::Text(name), Value::Bytes(module), from]) => {
+            (_, [Value::Text(name), Value::Bytes(module), from]) if q != Question::Weather => {
                 (name, module, since(from)?)
             }
             _ => return Err(bad()),
@@ -183,6 +187,9 @@ mod tests {
         assert_eq!(crate::effects::not_a_name(&both), None, "the log takes it");
         assert_eq!(of(both), Ok(held.clone()));
         assert_eq!(held.rules[&Question::Weather].1, 5);
+        held.set(Question::Act, Some(rule("one_each")), 11);
+        assert_eq!(of(value(&held)), Ok(held.clone()), "a third beside them");
+        held.set(Question::Act, None, 11);
         // And stays when the weather goes back to the core.
         held.set(Question::Weather, None, 12);
         let one = of(value(&held)).unwrap();

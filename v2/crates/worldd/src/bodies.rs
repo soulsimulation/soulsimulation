@@ -544,7 +544,7 @@ pub struct Bodies {
     /// #8641: how fast a walk, a jog and a run go in this world ([`Bodies::set_paces`]).
     paces: Paces,
     /// #11543: the world's own rule for how fast a Soul goes on a walk ([`Bodies::ask_pace`]), if it has one.
-    pub(crate) pace_rule: Option<crate::addons::pace::Rule>,
+    pub(crate) pace_rule: Option<crate::addons::Own>,
     /// What that rule said for the acts under way.
     own_pace: crate::addons::pace::Said,
     /// #8641: the bodies that carry a load with their crew, as the engine last said ([`crate::engine::Engine::tell_laden`]).

@@ -140,7 +140,7 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 ```sh
 worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
 worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own again: weather and pace
+worldd addon --dir <run>/world --clear                         # the engine's own again: weather, pace and acts
 ```
 
 It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
@@ -192,6 +192,37 @@ All that is said of a weather rule above holds for it, and a world may have one 
 - Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
   A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a
   walk at noon on 1 January 2027 in clear weather, from the middle of the world, with free hands.
+- The page and the client do not tell a visitor yet that a world has such a rule.
+
+### A rule of its own that says no
+
+Such a program may also be against an act. `v2/addons/one-each` is one: a Soul that holds something takes nothing more
+into its hands, whether it reaches for it or somebody hands it over.
+
+```sh
+worldd addon --dir <run>/world --act v2/addons/one-each/one_each.wasm
+worldd addon --dir <run>/world --clear act                     # the engine's own word alone again
+```
+
+What is said of a weather rule holds for it too, and a world may have one of each. What differs:
+
+- It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. So it can only add a
+  no. What the engine refuses, no rule allows.
+- It is asked for each act of a Soul's that the thing's entry describes (`take`, `sit`, `pour`), and as `accept` when a
+  Soul says yes to a thing somebody hands over. It is never asked of a leave, or of putting down or letting go of a thing
+  anywhere, so no rule keeps somebody in a place or a thing in their hands. Nor of a walk, of what the world does by
+  itself, or of two or more who lift a load together.
+- It gets how many things the act puts into the Soul's hands and how many they hold, the local date and time, the
+  weather, where the body stands, the body's number and the world's seed; and as text the act, the thing's kind, the
+  thing's id, and the id of what the body stands on. The head of its `rule.rs` has them in order.
+- It answers 0, nothing against it, or 1 and its own words, of which the Soul hears 400 characters: `rule-said-no: this
+  world's own rule one_each says no: "One each: put down what you hold first."; next: choose another act, or ask again
+  later`. Say in them what would help: an agent reads them. Where the engine names an act that leads on, it leaves out one
+  the rule is against.
+- An act it fails for goes on as the engine has it. `--state` keeps saying since when and why until the next start.
+- Its own test is `acts.json`, a list of acts with the words each is refused with, or `null`: `[{"act": "take", "comes": 1,
+  "hands": 1, "says": "One each, please."}]`. An act may name `act`, `kind`, `thing`, `on` and `comes`, and of the Soul
+  what a walk may.
 - The page and the client do not tell a visitor yet that a world has such a rule.
 
 ## Try an engine change

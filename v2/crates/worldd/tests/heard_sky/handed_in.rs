@@ -1,8 +1,8 @@
 //! #10896: every add-on of the official sources, `v2/addons`, is held to this from the day it is handed in: its folder's
 //! own test holds, its module is what its source builds, byte for byte, and in two throwaway worlds, one with it and one
 //! without, it does nothing while it is off and gives the weather it answers, and changes nothing else, while it is on. One
-//! for paces (#11543) changes nothing there, where nobody walks: how a Soul goes at the pace a rule answers is worldd's own
-//! test (`rule_tests`).
+//! for paces (#11543) or for acts (#11558) changes nothing there, where nobody is: how a Soul goes at the pace a rule
+//! answers, and what it hears of one that is against its act, are worldd's own tests (`rule_tests`, `acts/own_rule`).
 
 use super::own_rule::{asks, folder, given, kept, ran_under};
 use super::rule_module::{ANSWERS, module};
@@ -305,5 +305,83 @@ fn a_folder_for_paces_that_is_not_right_is_told_why() {
     std::fs::write(home.join("days.json"), "{\"2027-03-04\": null}").unwrap();
     let e = said(&right, walk).unwrap_err();
     assert!(e.contains("an add-on answers one question"), "{e:?}");
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+/// And for one that says no to an act (#11558): `acts.json` names acts, and the words each is refused with.
+#[test]
+fn a_folder_for_acts_that_is_not_right_is_told_why() {
+    let home = folder("check-acts").join("some-no");
+    std::fs::create_dir_all(&home).unwrap();
+    let said = |bytes: &[u8], acts: &str| {
+        std::fs::write(home.join("some_no.wasm"), bytes).unwrap();
+        std::fs::write(home.join("acts.json"), acts).unwrap();
+        check(&home).map(|t| t.said())
+    };
+    let words = |text: &[u8; 12]| text.map(i64::from);
+    let (no, none) = (words(b"not on a day"), &[0x42, 0]);
+    let right = module(no, ANSWERS);
+    let act = "[{\"act\": \"take\", \"kind\": \"eden:apple\", \"thing\": \"a-1\", \"on\": \"a-2\", \"comes\": 1, \"hands\": 1, \"day\": \"2027-03-04\", \"time\": \"22:30\", \"weather\": \"rain\", \"x\": 1, \"y\": 0, \"z\": -4, \"body\": 3, \"says\": \"not on a day\"}, {\"says\": \"not on a day\"}]";
+    let good = said(&right, act).unwrap();
+    println!("{good}");
+    assert!(good.starts_with("some_no: a world takes it.") && good.ends_with("all as it says: 2"));
+    for (bytes, acts, why) in [
+        (
+            &module([-1; 12], ANSWERS),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &module([32; 12], ANSWERS),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &module(no, &[0x42, 2]),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &right,
+            "[{\"says\": \"not at night\"}]",
+            "act 1 says \"not at night\", and the rule answers \"not on a day\"",
+        ),
+        (
+            &right,
+            "[{\"says\": null}]",
+            "act 1 says null, and the rule answers",
+        ),
+        (
+            &module(no, none),
+            "[{\"says\": null}]",
+            "one act at least shows the words",
+        ),
+        (
+            &right,
+            "[{\"act\": 4, \"says\": null}]",
+            "\"act\" is a text",
+        ),
+        (
+            &right,
+            "[{\"gait\": \"run\", \"says\": null}]",
+            "an act has no \"gait\"",
+        ),
+        (
+            &right,
+            "[{\"act\": \"take\"}]",
+            "an act says what it \"says\"",
+        ),
+        (&right, "[]", "one at least"),
+    ] {
+        let e = said(bytes, acts).unwrap_err();
+        println!("{e}");
+        assert!(e.contains(why) && !e.contains(char::is_control), "{e:?}");
+    }
+    std::fs::write(home.join("paces.json"), "[{\"pace\": 150}]").unwrap();
+    let e = said(&right, act).unwrap_err();
+    assert!(
+        e.starts_with("paces.json and acts.json: an add-on answers one question"),
+        "{e:?}"
+    );
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }
