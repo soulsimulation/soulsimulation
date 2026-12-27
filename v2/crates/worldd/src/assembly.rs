@@ -466,6 +466,8 @@ pub struct Assembly {
     searches: BTreeMap<Id, Search>,
     /// The same for where a crew the world brings there feeds its part from (#6034).
     feeds: BTreeMap<Id, Search>,
+    /// Where each crew stood when its part could not go in from there (#9142).
+    not_from: BTreeMap<Id, NotFrom>,
     turns: Turns,
     /// The crew whose last put searched, and the answers kept ([`Assembly::kept_put`]).
     searched: Option<Id>,
@@ -1250,6 +1252,71 @@ const BOX_STEP: i64 = 25_000;
 fn on_plan(a: Vec3, b: Vec3) -> i128 {
     let d = |p: i64, q: i64| (i128::from(p) - i128::from(q)).pow(2);
     (d(a.x, b.x) + d(a.z, b.z)).isqrt()
+}
+
+/// The points a crew stood at, its part turned as it is seated, when the part could not go in from there, for one part
+/// and place and with those apart where they stood then (#9142). A search judges a point as if the crew stood on it to
+/// the hair. One it named and that was no good once they came is not named again, or they would stand there for ever.
+#[derive(Debug, Default)]
+struct NotFrom {
+    of: Option<(Id, (Id, Option<u64>))>,
+    apart: Vec<(Id, Vec3)>,
+    at: Vec<Vec3>,
+}
+
+impl NotFrom {
+    /// Refused from `here` as well: every point so far.
+    fn add(
+        &mut self,
+        of: (Id, (Id, Option<u64>)),
+        apart: &[crate::held_way::Stands],
+        here: Vec3,
+    ) -> Vec<Vec3> {
+        let apart: Vec<_> = apart.iter().map(|a| (a.body, a.feet)).collect();
+        if self.of != Some(of) || self.apart != apart {
+            *self = Self {
+                of: Some(of),
+                apart,
+                at: Vec::new(),
+            };
+        }
+        if !Self::has(&self.at, here) {
+            self.at.push(here);
+        }
+        self.at.clone()
+    }
+
+    /// Whether a walk to `p` ends at one of `at`.
+    fn has(at: &[Vec3], p: Vec3) -> bool {
+        let near = i128::from(skills::route::AT_SPOT);
+        at.iter().any(|q| on_plan(*q, p) <= near)
+    }
+}
+
+/// #9142: a point the part could not go in from is left out until those apart stand elsewhere, or it is another part or
+/// place.
+#[test]
+fn i9142_a_place_it_was_refused_at_is_not_named_again() {
+    let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+    let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
+    let above = |z| {
+        [crate::held_way::Stands {
+            body: id(7),
+            feet: at(0, z),
+            reach: 0,
+            more: 0,
+            spare: 2,
+        }]
+    };
+    let (one, other) = ((id(1), (id(2), Some(3))), (id(1), (id(2), Some(4))));
+    let mut n = NotFrom::default();
+    assert_eq!(n.add(one, &above(0), at(1_322, 0)), [at(1_322, 0)]);
+    assert_eq!(n.add(one, &above(0), at(1_323, 0)).len(), 1, "the same one");
+    let both = n.add(one, &above(0), at(1_072, 250));
+    assert!(NotFrom::has(&both, at(1_300, 0)) && NotFrom::has(&both, at(1_072, 250)));
+    assert!(!NotFrom::has(&both, at(1_322, 250)));
+    assert_eq!(n.add(one, &above(9), at(1_072, 250)), [at(1_072, 250)]);
+    assert_eq!(n.add(other, &above(9), at(0, 0)), [at(0, 0)]);
 }
 
 /// The points from `a` to `b` in `n` equal steps on the plan, both ends included.
@@ -4473,6 +4540,7 @@ impl Assembly {
             approaches: BTreeMap::new(),
             searches: BTreeMap::new(),
             feeds: BTreeMap::new(),
+            not_from: BTreeMap::new(),
             turns: Turns::default(),
             searched: None,
             kept: BTreeMap::new(),
@@ -5752,6 +5820,14 @@ impl Assembly {
                             feed_block(tree, to, things(), &|fixed| meets(why, fixed))
                         };
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
+                        let not_from = match turned_as_seated(from.1, end.1)? {
+                            true if brought && !feed.apart.is_empty() => self
+                                .not_from
+                                .entry(activity)
+                                .or_default()
+                                .add((part, (to, slot)), feed.apart, from.0),
+                            _ => Vec::new(),
+                        };
                         let feeds = &mut self.feeds;
                         let pair_waiting = brought
                             && feeds
@@ -5773,6 +5849,9 @@ impl Assembly {
                                 let spots = |s: &Sought| over::places(s.from.0, s.end, feed);
                                 let try_at = |[x, z]: [i64; 2], _: bool, tried: &Tried| {
                                     let p = Vec3::new(x, from.0.y, z);
+                                    if NotFrom::has(&not_from, p) {
+                                        return None;
+                                    }
                                     let first = tried.blocked_walk.get().is_none();
                                     let mut swept = 0;
                                     let ask = (from, p, end);
@@ -8488,6 +8567,7 @@ impl Assembly {
         self.approaches.remove(&activity);
         self.searches.remove(&activity);
         self.feeds.remove(&activity);
+        self.not_from.remove(&activity);
         self.kept.remove(&activity);
         self.turns.answered(activity);
         self.held.remove(&activity);
