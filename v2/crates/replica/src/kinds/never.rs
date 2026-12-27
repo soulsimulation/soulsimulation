@@ -1026,6 +1026,9 @@ mod tests {
                     let entry = json::parse(&text).expect("a record");
                     read += 1;
                     let kind = word(&entry, "kind").unwrap_or("").to_owned();
+                    for n in of(&entry) {
+                        println!("#11555 {kind} {} {}: {} ({:?})", n.act, n.at, n.why, n.until);
+                    }
                     let sure = of(&entry).into_iter().filter(|n| n.until.is_none());
                     named.extend(sure.map(|n| (kind.clone(), n)));
                 }
