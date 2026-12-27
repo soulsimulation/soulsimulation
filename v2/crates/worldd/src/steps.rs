@@ -6407,6 +6407,20 @@ impl Engine {
                 *yields = true;
                 return Err(brace_short(part, needs, members.len()));
             }
+            // #11082: nor while all that would brace it waits for somebody who stays: its holders would hold it for good.
+            let shut = |place: &u64| {
+                let who = asm.passed_over_for(plan, *place);
+                who.is_some_and(|who| self.asked_aside.remains_there(build, who))
+            };
+            let open = |place: u64| lies(place).filter(|_| !shut(&place));
+            if needs.is_some()
+                && let Some(left) = ready.keys().find(|k| shut(k))
+                && let Some(said) = asm.skipped(plan, *left)
+                && (asm.structure().hands_to_brace(tree, plan, slot, open, ours)).is_none()
+            {
+                *yields = true;
+                return Err(said.refusal.clone().into());
+            }
             // #9142: a part whose place nobody reaches from the ground is taken over by as many on a floor of the
             // build. All of them stand at their places before it is lifted.
             let carry = takes as usize;

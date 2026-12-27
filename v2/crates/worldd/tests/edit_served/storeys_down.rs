@@ -686,7 +686,8 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             let stays = says(&format!("{who} says that it stays."));
             assert!(says(&rest.0) && says(&rest.1) && stays, "{told:?}");
             // The same part is not lifted over and over for a place that is as it was.
-            assert!(says(" minutes have passed"), "{told:?}");
+            let seldom = says(" minutes have passed") || says("something about its way has moved");
+            assert!(seldom, "{told:?}");
             let holds = |b: &&Id| sim::slots::hands::on_load(t, **b).is_some();
             assert_eq!(
                 bodies.iter().find(holds),
