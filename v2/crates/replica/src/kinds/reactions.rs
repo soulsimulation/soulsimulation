@@ -534,6 +534,18 @@ impl Rule<'_> {
     }
 }
 
+/// The way from `from` to `to` by `by` (each with the one it comes of), `to` last.
+fn way(by: &BTreeMap<usize, usize>, from: usize, to: usize) -> Vec<usize> {
+    let mut path = vec![to];
+    let mut at = by[&to];
+    while at != from {
+        path.push(at);
+        at = by[&at];
+    }
+    path.reverse();
+    path
+}
+
 /// A ring of reactions through one of kind `new`'s, among the kinds `all` (each its name and its entry), that would set
 /// each other off without end: each as `kind/reaction`, from one round to itself. Those that only ever set each field to
 /// one and the same value are no ring: they stop once it is set.
@@ -551,11 +563,16 @@ pub fn ring(all: &[(&str, &Json)], new: &str) -> Option<Vec<String>> {
             });
         }
     }
-    let begun = |a: &Rule<'_>| {
-        let of = |b: &usize| a.writes.iter().any(|w| a.begins(w, &rules[*b]));
-        (0..rules.len()).filter(of).collect()
+    // Each write of each, `(rule, write)`, and the writes of those it begins.
+    let every: Vec<(usize, usize)> = (rules.iter().enumerate())
+        .flat_map(|(r, rule)| (0..rule.writes.len()).map(move |w| (r, w)))
+        .collect();
+    let to = |i: usize| &rules[every[i].0].writes[every[i].1];
+    let begun = |i: usize| {
+        let leads = |b: &usize| rules[every[i].0].begins(to(i), &rules[every[*b].0]);
+        (0..every.len()).filter(leads).collect()
     };
-    let next: Vec<Vec<usize>> = rules.iter().map(begun).collect();
+    let next: Vec<Vec<usize>> = (0..every.len()).map(begun).collect();
     // Each one that comes of `from`, with the one it comes of.
     let after = |from: usize| {
         let (mut by, mut open) = (BTreeMap::new(), VecDeque::from([from]));
@@ -569,34 +586,46 @@ pub fn ring(all: &[(&str, &Json)], new: &str) -> Option<Vec<String>> {
         }
         by
     };
-    for start in (0..rules.len()).filter(|i| rules[*i].kind == new) {
-        let by = after(start);
-        if !by.contains_key(&start) {
+    let mut seen = BTreeSet::new();
+    for start in (0..every.len()).filter(|i| rules[every[*i].0].kind == new) {
+        let comes = after(start);
+        if seen.contains(&start) || !comes.contains_key(&start) {
             continue;
         }
-        let back = |i: &usize| *i == start || after(*i).contains_key(&start);
-        let round: BTreeSet<usize> = by.keys().copied().filter(back).collect();
-        // Every value one of the round writes that begins another of it.
-        let mut set: BTreeMap<(&str, &str), BTreeSet<Option<String>>> = BTreeMap::new();
-        for a in round.iter().map(|a| &rules[*a]) {
-            for w in &a.writes {
-                if round.iter().any(|b| a.begins(w, &rules[*b])) {
-                    let to = w.1.as_ref().map(Json::to_json);
-                    set.entry((a.kind, w.0.as_str())).or_default().insert(to);
+        // Every write that `start` leads to and that leads back to it.
+        let round: BTreeMap<usize, BTreeMap<usize, usize>> = (comes.keys())
+            .map(|i| (*i, after(*i)))
+            .filter(|(_, by)| by.contains_key(&start))
+            .collect();
+        seen.extend(round.keys());
+        // They go round for ever if one of them writes now this, now that, or two of them different values of one field.
+        let mut found: Option<Vec<usize>> = None;
+        for (a, from_a) in &round {
+            for (b, from_b) in round.range(a..) {
+                let ((x, is_x, far_x), (y, is_y, far_y)) = (to(*a), to(*b));
+                let one_kind = rules[every[*a].0].kind == rules[every[*b].0].kind;
+                let one_field = x == y && (one_kind || *far_x || *far_y);
+                let varies = match a == b {
+                    true => is_x.is_none(),
+                    false => one_field && is_x.is_some() && is_y.is_some() && is_x != is_y,
+                };
+                if !varies {
+                    continue;
+                }
+                let mut path = way(from_a, *a, *b);
+                if a != b {
+                    path.extend(way(from_b, *b, *a));
+                }
+                if found.as_ref().is_none_or(|f| path.len() < f.len()) {
+                    found = Some(path);
                 }
             }
         }
-        if set.values().all(|v| v.len() == 1 && !v.contains(&None)) {
-            continue;
+        if let Some(path) = found {
+            let said = |i: &usize| format!("{}/{}", rules[every[*i].0].kind, rules[every[*i].0].name);
+            let last = path.last().map(said);
+            return Some(last.into_iter().chain(path.iter().map(said)).collect());
         }
-        let (mut path, mut at) = (vec![start], by[&start]);
-        while at != start {
-            path.push(at);
-            at = by[&at];
-        }
-        path.push(start);
-        let said = |i: &usize| format!("{}/{}", rules[*i].kind, rules[*i].name);
-        return Some(path.iter().rev().map(said).collect());
     }
     None
 }

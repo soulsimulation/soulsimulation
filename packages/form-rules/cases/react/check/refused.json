@@ -1,6 +1,6 @@
 {
   "format": "souls-react-check-cases/1",
-  "about": "Things react (SA-F15): what the check gate refuses. Each case is a set of kinds, loaded in the order given, and every error the check returns, compared whole. A set of rules that could feed itself is refused naming the cycle (A2); a rule that names a body, an offer or a draw is refused (A3); a trigger or an effect outside the two closed lists is refused.",
+  "about": "Things react (SA-F15): what the check gate refuses. Each case is a set of kinds, loaded in the order given, and every error the check returns, compared whole. A set of rules that could feed itself is refused naming the cycle (A2); a rule that names a body, an offer or a draw is refused (A3); a trigger or an effect outside the closed lists is refused. Rules that only ever set each field to one value end by themselves and are no cycle (#11548).",
   "cases": [
     {
       "name": "two_rules_that_feed_each_other_are_refused_naming_the_cycle",
@@ -126,6 +126,63 @@
       ],
       "expect": [
         { "kind": "test:toggle", "rule": "flip", "path": "reactions.flip.do[0].change", "reason": "unknown_effect", "change": "flip" }
+      ]
+    },
+    {
+      "name": "lamps_that_light_from_each_other_end_once_all_are_lit",
+      "kinds": [
+        { "kind": "test:taper", "owner": "thing", "state": { "lit": { "n": 1, "type": "bool", "default": false, "audience": "public" } },
+          "reactions": { "catch_fire": { "when": { "on": "near_changed", "kind": "test:taper", "field": "lit", "within_mm": 900, "is": true }, "do": [{ "change": "set", "field": "lit", "to": true }] } } }
+      ],
+      "expect": []
+    },
+    {
+      "name": "lamps_that_put_each_other_out_and_on_never_end",
+      "kinds": [
+        { "kind": "test:taper", "owner": "thing", "state": { "lit": { "n": 1, "type": "bool", "default": false, "audience": "public" } },
+          "reactions": {
+            "catch_fire": { "when": { "on": "near_changed", "kind": "test:taper", "field": "lit", "within_mm": 900, "is": true }, "do": [{ "change": "set", "field": "lit", "to": true }] },
+            "burn_down": { "when": { "on": "changed", "field": "lit", "is": true }, "do": [{ "change": "set", "field": "lit", "to": false }] },
+            "flare_up": { "when": { "on": "changed", "field": "lit", "is": false }, "do": [{ "change": "set", "field": "lit", "to": true }] } } }
+      ],
+      "expect": [
+        { "kind": "test:taper", "path": "reactions", "reason": "cycle", "cycle": ["test:taper#lit", "test:taper#lit", "test:taper#lit"], "rules": ["test:taper/burn_down", "test:taper/flare_up"] }
+      ]
+    },
+    {
+      "name": "a_value_the_next_rule_does_not_begin_at_leads_nowhere",
+      "kinds": [
+        { "kind": "test:urn", "owner": "thing", "state": { "lit": { "n": 1, "type": "bool", "default": false, "audience": "public" } },
+          "reactions": { "go_out": { "when": { "on": "changed", "field": "lit", "is": true }, "do": [{ "change": "set", "field": "lit", "to": false }] } } }
+      ],
+      "expect": []
+    },
+    {
+      "name": "somebody_near_a_gesture_and_a_timer_are_accepted",
+      "kinds": [
+        { "kind": "test:fountain", "owner": "thing", "state": { "runs": { "n": 1, "type": "bool", "default": false, "audience": "public" } },
+          "forms": { "calm": { "who": "world", "starts": "timer", "steps": [], "effects": [{ "change": "set", "field": "runs", "to": false, "event": "calmed" }] } },
+          "reactions": {
+            "wake": { "when": { "on": "body_entered", "within_mm": 3000, "at_least": 2 }, "needs": [{ "need": "state", "field": "runs", "is": false }], "do": [{ "change": "set", "field": "runs", "to": true }, { "change": "timer", "form": "calm", "after_us": 60000000 }] },
+            "answer": { "when": { "on": "gestured", "gesture": "wave", "within_mm": 5000 }, "do": [{ "change": "set", "field": "runs", "to": true }] },
+            "at_six": { "when": { "on": "world", "field": "hour", "is": 18 }, "do": [{ "change": "set", "field": "runs", "to": true }] } } }
+      ],
+      "expect": []
+    },
+    {
+      "name": "a_distance_a_need_and_a_form_outside_what_there_is_are_refused",
+      "kinds": [
+        { "kind": "test:fountain", "owner": "thing", "state": { "runs": { "n": 1, "type": "bool", "default": false, "audience": "public" } },
+          "reactions": {
+            "wake": { "when": { "on": "body_entered", "within_mm": 40000 }, "needs": [{ "need": "hand", "free": true }], "do": [{ "change": "set", "field": "runs", "to": true }] },
+            "answer": { "when": { "on": "gestured", "gesture": "wave" }, "do": [{ "change": "timer", "form": "calm", "after_us": 0 }] } } }
+      ],
+      "expect": [
+        { "kind": "test:fountain", "rule": "wake", "path": "reactions.wake.needs[0].need", "reason": "unknown_need", "need": "hand" },
+        { "kind": "test:fountain", "rule": "wake", "path": "reactions.wake.when.within_mm", "reason": "out_of_range", "least": 500, "most": 20000 },
+        { "kind": "test:fountain", "rule": "answer", "path": "reactions.answer.when.within_mm", "reason": "out_of_range", "least": 500, "most": 20000 },
+        { "kind": "test:fountain", "rule": "answer", "path": "reactions.answer.do[0].form", "reason": "no_such_form", "form": "calm" },
+        { "kind": "test:fountain", "rule": "answer", "path": "reactions.answer.do[0].after_us", "reason": "not_whole_number" }
       ]
     }
   ]

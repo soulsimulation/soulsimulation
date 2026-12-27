@@ -79,10 +79,27 @@ test('A2: a pair of rules that feed each other is refused, naming the cycle; A3:
   for (const e of cycles) assert.ok(e.cycle!.length >= 2 && e.cycle![0] === e.cycle!.at(-1) && e.rules!.length === e.cycle!.length - 1);
 });
 
-test('the two closed lists are E18s, in one file, and every rule of every kind uses only them', () => {
+test('#11548: a rule waits for what it needs, once its cause is in, and may set a timer of its own', () => {
+  const urn = {
+    kind: 'test:urn', owner: 'thing',
+    state: { step: { n: 1, type: 'int', default: 0, audience: 'everyone' }, ready: { n: 2, type: 'bool', default: false, audience: 'everyone' } },
+    forms: { over: { who: 'world', starts: 'timer', steps: [], effects: [] } },
+    reactions: { third: { when: { on: 'changed', field: 'step' }, needs: [{ need: 'state', field: 'step', at_least: 3 }], do: [{ change: 'set', field: 'ready', to: true }, { change: 'timer', form: 'over', after_us: 5_000_000 }] } },
+  } as unknown as Kinds[string];
+  assert.deepEqual(checkReactions({ 'test:urn': urn }), []);
+  const step = (from: number) => react({ kinds: { 'test:urn': urn }, state: { nodes: { u: { kind: 'test:urn', fields: { step: from } } } }, cause: { change: 'set', node: 'u', field: 'step', n: 1, to: from + 1 }, receipt: 'r' });
+  const second = step(1), third = step(2);
+  assert.ok(second.verdict === 'yes' && second.fired.length === 0 && second.timers.length === 0);
+  assert.ok(third.verdict === 'yes', JSON.stringify(third));
+  assert.deepEqual([third.fired, third.changes], [[['u', 'third']], [{ change: 'set', node: 'u', field: 'ready', n: 2, to: 1 }]]);
+  assert.deepEqual(third.timers, [{ node: 'u', form: 'over', after_us: 5_000_000, event: 1 }]);
+});
+
+test('the closed lists are the engine\'s, in one file, and every rule of every kind uses only them', () => {
   const lists = JSON.parse(readFileSync(join(PACKAGE, 'src/reactions.json'), 'utf8'));
-  assert.deepEqual(TRIGGERS, ['changed', 'linked_changed', 'support_changed', 'rested', 'left', 'body_entered', 'body_left', 'due', 'world']);
-  assert.deepEqual(REACTION_EFFECTS, ['set', 'add', 'rate']);
+  assert.deepEqual(TRIGGERS, ['changed', 'linked_changed', 'near_changed', 'support_changed', 'rested', 'left', 'body_entered', 'body_left', 'gestured', 'due', 'world']);
+  assert.deepEqual(REACTION_EFFECTS, ['set', 'add', 'rate', 'timer']);
+  for (const on of lists.world_runs) assert.ok(TRIGGERS.includes(on), on);
   assert.deepEqual(Object.keys(lists.triggers), TRIGGERS);
   for (const entry of Object.values(kinds)) {
     for (const r of Object.values(entry.reactions ?? {})) {
