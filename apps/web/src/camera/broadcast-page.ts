@@ -29,6 +29,8 @@ export type StageRound = { round: Step; lead: string; souls: string[] };
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
+/** #11298: from the middle of a body to its shoulder (metres). */
+const SHOULDER = 0.22;
 /** #6510: what a walking body is drawn doing. */
 const WALKING = /^(mars:)?(walk|jog|run|stroll)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -186,8 +188,8 @@ export class BroadcastStage {
     const first = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.p;
     // (a beat that began with no cut: a member of the scene the lens on screen was not chosen for, or the feet of one who
     // moves with the whole body)
-    const on = this.moved, sees = (p: readonly number[], h: number) => onScreen(on!.eye, on!.look, on!.fov, f.aspect, [p[0], p[1] + h, p[2]], 1), does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
-    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !sees(m.p, 1.2) || !sees(m.p, 1.55))) || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !sees(first, 0.05)));
+    const on = this.moved, sees = (p: readonly number[], h: number, side = 0) => { const x = p[0] - on!.eye[0], z = p[2] - on!.eye[2], n = side / (Math.hypot(x, z) || 1); return onScreen(on!.eye, on!.look, on!.fov, f.aspect, [p[0] - z * n, p[1] + h, p[2] + x * n], 1); }, does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
+    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !sees(m.p, 1.55) || !sees(m.p, 1.2, SHOULDER) || !sees(m.p, 1.2, -SHOULDER))) || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !sees(first, 0.05)));
     if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
@@ -212,7 +214,7 @@ export class BroadcastStage {
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
-    const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
+    const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? f.aspect < 1 ? INTERIOR.direct.upright : INTERIOR.direct.fov : Infinity;
     const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the

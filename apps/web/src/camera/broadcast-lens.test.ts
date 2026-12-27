@@ -189,3 +189,42 @@ test('a scene cut to from the same place, another Soul of it out of the picture,
     assert.ok(cuts[0] > 27.9 && cuts[0] < 28.6 && cuts.filter((c) => c < cuts[0] + 14).length === 1, `${room}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
   }
 });
+
+test('a beat that goes on to another Soul near the first with no cut: the picture turns to it gently, and all the way', () => {
+  for (const scale of ['M', 'C', 'W'] as const) {
+    const lens = new Lens(), first = {}, then = {}, eye: Vec3 = [0, 1.5, 6], b: Vec3 = [1.2, 0, 1], film = (t: number, beat: object, p: Vec3) => lens.apply({ t, pose: { eye, look: [beat === first ? 0 : 1, 1, 1], fov: 45, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, ask: { scale, move: 'still' } });
+    let last = film(0, first, [0, 0, 0]).look, most = 0, all = 0;
+    for (let i = 1; i < 4 * FPS; i++) {
+      const out = film(i / FPS, i < FPS ? first : then, i < FPS ? [0, 0, 0] : b); assert.ok(!out.cut);
+      const a = angle(eye, last, out.look); most = Math.max(most, a); all += a; last = out.look;
+    }
+    assert.ok(all > 5, `${scale}: turned by ${all.toFixed(1)} degrees`); assert.ok(most < 0.6, `${scale}: ${most.toFixed(1)} degrees in one picture`);
+    assert.ok(headInView(eye, last, 45, 16 / 9, b));
+  }
+});
+
+test('a scene on a phone, in a room: the lens opens past the indoor limit of a wide screen where the Souls do not fit else, and only there', () => {
+  const film = (aspect: number, most: number, souls: Vec3[]) => new Lens().apply({ t: 0, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut: true }, aspect, beat: {}, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most, tall: 0.2 });
+  const far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], phone = film(0.46, INTERIOR.direct.upright, far);
+  assert.ok(phone.fov > INTERIOR.direct.fov && phone.fov <= INTERIOR.direct.upright, `${phone.fov}`);
+  for (const p of far) assert.ok(onScreen(phone.eye, phone.look, phone.fov, 0.46, [p[0], 1.55, p[2]], 1));
+  assert.ok(film(0.46, INTERIOR.direct.upright, [far[0]]).fov < INTERIOR.direct.fov);
+});
+
+test('a Soul of a scene with a shoulder out of the picture is not in it', async () => {
+  const { BroadcastStage, sequences } = await page(), seen: number[] = [];
+  // (the picture ends 1.5 m to the side of the first Soul, from 6 m; the other one's middle is 0.1 m inside, or 0.4 m)
+  for (const x of [1.4, 1.1]) {
+    const stage = new BroadcastStage(1, await sequences(1)), planner = stage.follow.planner, update = planner.update.bind(planner); let bad = 0, scenes = 0, cutAt = -Infinity, eye: Vec3 = [0, 1.6, 6], look: Vec3 = [0, 1.3, 0];
+    planner.update = (t, dt, input, view) => { if (input.kind === 'group') { scenes++; if (input.first?.out) bad++; } return update(t, dt, input, view); };
+    for (let i = 0; i < 60 * 30; i++) {
+      (stage as unknown as { moved: unknown }).moved = { eye: [0, 1.4, 6], look: [0, 1.4, 0], fov: (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI };
+      const o = stage.shot({ key: 'scene:a,b', focus: 'a', members: ['a', 'b'] }, { id: 'a', entities: { a: { p: [0, 0, 0], yaw: Math.PI / 2, activity: 'talk' }, b: { p: [x, 0, 0], yaw: -Math.PI / 2, activity: 'talk' } }, chunks: [], tick: i / 1.5, dt: 1 / 30, step: 1 / 30, fov: 45, shown: 45, aspect: 16 / 9, roots: [] }, eye, look, i / 30, cutAt, () => true);
+      if (!o || o === 'reject' || 'round' in o) continue;
+      if (o.pose.cut) cutAt = i / 30;
+      eye = o.pose.eye; look = o.pose.look;
+    }
+    assert.ok(scenes > 30, `${scenes} pictures of both`); seen.push(bad / scenes);
+  }
+  assert.ok(seen[0] > 0.9 && seen[1] < 0.1, JSON.stringify(seen));
+});
