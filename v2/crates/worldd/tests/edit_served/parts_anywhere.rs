@@ -32,11 +32,10 @@ pub(super) const PLANS: [Plan; 4] = [
         file: "construction/deck_row_2_storey_2",
         hash: "7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7",
     },
-    // None of the shipped ones: a floor of six sheets side by side on the ground. Nothing in it stands or rests on
-    // anything.
+    // None of the shipped ones: three bents in a row with a rail on each side between them.
     Plan {
-        file: "../../v2/crates/worldd/tests/edit_served/backs_out/camp_floor",
-        hash: "70383509c88d3692d7a55cd5017cb755d7ad2c9702552e3276ec3b6d2756fe32",
+        file: "../../v2/crates/worldd/tests/edit_served/backs_out/pergola",
+        hash: "1ee49f23ce1313da1f2df5e6470eff4925dbc30ecf159258e66c80c500f98250",
     },
 ];
 
