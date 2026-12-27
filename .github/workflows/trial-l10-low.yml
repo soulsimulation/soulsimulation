@@ -55,3 +55,10 @@ jobs:
         if: always()
         working-directory: v2
         run: cargo fmt; git diff --exit-code
+      - name: Red with the old line
+        if: always()
+        working-directory: v2
+        run: |
+          git checkout -q -- .; sed -i 's/!still_on(real, was, p)/!on_top(real, p)/' crates/worldd/src/engine/standing.rs; git diff --stat
+          if RUSTFLAGS="-A dead_code" cargo test --locked -p worldd --test real_boxes > old.txt 2>&1; then echo "GREEN with the old line"; exit 1; fi
+          grep -E "^test |on it" old.txt
