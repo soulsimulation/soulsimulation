@@ -29,7 +29,7 @@
 //!   the body to the thing. A form done on the body itself or on ground marked [`Forms::shared`], or one that only
 //!   walks to its thing and waits there ([`only_there`]: a warm by a fire, a bridge's cross), reserves nothing. One of
 //!   walks, waits and moves that changes nothing ([`moves_there`], #11315: a push of a swing) reserves only the points
-//!   it goes to ([`Spot`]). A
+//!   it goes to ([`Spot`]); its link is a `souls:moves-at` one (#11327). A
 //!   second Soul asking for a reserved thing is refused `thing-reserved`, naming the holder and one next act. A form
 //!   that only takes seats (#4575, [`slots_taken`]: a bench's `sit`, a boat's `board`) holds those seats and not its
 //!   whole thing, so two Souls sit on one bench at once; the second racing for the same seat is refused
@@ -343,6 +343,15 @@ const ENDED: &str = "souls:form-ended";
 const MOVED: &str = "souls:form-move";
 /// The reservation's link type: from the body to the thing.
 pub(crate) const RESERVES: &str = "souls:reserves";
+/// The same link of a run that only moves at the thing ([`moves_there`], #11327): it takes no place of it, so a client
+/// that counts who is on the way to one counts [`RESERVES`] alone.
+pub(crate) const MOVES_AT: &str = "souls:moves-at";
+
+/// Whether a link of type `ty` is a run's, from its body to the thing it is done at: while it stands, the thing is in
+/// use. A body runs one form at a time, so it has at most one.
+pub fn uses(ty: &str) -> bool {
+    matches!(ty, RESERVES | MOVES_AT)
+}
 
 /// An intent's keys in the log.
 struct Kept {
@@ -3273,7 +3282,7 @@ impl Forms {
             .map(|link| ChangeRec {
                 change: Change::Link {
                     link,
-                    ty: name(RESERVES),
+                    ty: name(if moves { MOVES_AT } else { RESERVES }),
                     ends: [body, node],
                     owner: End::Second,
                     audience: Audience::Everyone,
@@ -6218,7 +6227,7 @@ pub fn reserved(tree: &Tree) -> Vec<(Id, Id)> {
         let (Some(n), Some(links)) = (tree.node(h), tree.links_of(h)) else {
             continue;
         };
-        for e in links.iter().filter(|e| tree.ty(e).as_str() == RESERVES) {
+        for e in links.iter().filter(|e| uses(tree.ty(e).as_str())) {
             // A link is listed at both its ends: taken at the thing's, which owns it.
             if (tree.link(e.link)).is_some_and(|(_, [_, thing], ..)| thing == n.id()) {
                 out.push((n.id(), e.link));
@@ -6262,14 +6271,14 @@ pub enum Orphan {
     Driver { body: Id, driver: Driver },
 }
 
-/// The reservations a log leaves standing, link to `[body, thing]`: every `souls:reserves` link, less those unlinked
+/// The reservations a log leaves standing, link to `[body, thing]`: every run's link ([`uses`]), less those unlinked
 /// and those with an end removed. (A removed node's subtree is the tree's to know; the forms remove things one by one.)
 pub fn reservations<'a>(log: impl IntoIterator<Item = &'a Effect>) -> BTreeMap<Id, [Id; 2]> {
     let mut held = BTreeMap::new();
     for e in log {
         for c in e.changes() {
             match &c.change {
-                Change::Link { link, ty, ends, .. } if ty.as_str() == RESERVES => {
+                Change::Link { link, ty, ends, .. } if uses(ty.as_str()) => {
                     held.insert(*link, *ends);
                 }
                 Change::Unlink { link } => {
