@@ -6202,13 +6202,17 @@ impl<'a> View<'a> {
     }
 
     /// Point `at` of node `node`'s frame (µm) carried up the tree to the first node a body stands on (the open ground,
-    /// or a building's floor), with the turn from `node`'s axes to that node's (C17, #3453). `None` when no node above
-    /// holds a surface.
+    /// or a building's floor), with the turn from `node`'s axes to that node's (C17, #3453): a deck's floor for what the
+    /// ground holds and stands on the deck ([`crate::ground::stands`]). `None` when no node above holds a surface.
     pub fn on_floor(&self, node: Id, at: Vec3) -> Option<(Id, Vec3, Quat)> {
         let (mut on, mut at, mut turn) = (node, at, Quat::IDENTITY);
+        let mut below = None;
         for _ in 0..64 {
             if self.surfaces.contains_key(&on) {
-                return Some((on, at, turn));
+                let on_deck = below
+                    .and_then(|thing| self.deck_under(self.tree, thing))
+                    .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
+                return on_deck.or(Some((on, at, turn)));
             }
             let n = self.tree.node(self.tree.handle(on)?)?;
             let (place, parent) = (n.place()?, n.parent()?);
@@ -6217,9 +6221,17 @@ impl<'a> View<'a> {
                 .plus(place.orientation.rotate(at).ok()?)
                 .ok()?;
             turn = place.orientation.then(turn).ok()?;
+            below = Some(on);
             on = parent;
         }
         None
+    }
+
+    /// The deck `thing`, a child of the open ground in `tree`, stands on ([`crate::ground::stands::deck_under`]), when
+    /// this view has it as ground to walk.
+    pub fn deck_under(&self, tree: &Tree, thing: Id) -> Option<crate::ground::stands::Deck> {
+        crate::ground::stands::deck_under(tree, self.ground, thing)
+            .filter(|d| self.surfaces.contains_key(&d.floor))
     }
 
     /// The planning call (#3167): the line from where `body` stands toward `to` on its node, `[here, to]` when a

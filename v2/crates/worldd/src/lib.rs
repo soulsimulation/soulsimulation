@@ -45,6 +45,7 @@ pub mod measures;
 pub mod moves;
 pub mod needs;
 pub mod no_reach;
+pub mod on_decks;
 pub mod orders;
 pub mod paces;
 pub mod parts;
