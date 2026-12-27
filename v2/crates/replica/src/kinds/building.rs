@@ -196,7 +196,9 @@ impl<'a> Row<'a> {
         let ring = self.points(key, 3)?;
         let at = format!("{}.{key}", self.at);
         if ring.first() == ring.last() {
-            return no(format!("{at} ends on its first point; leave the last one out"));
+            return no(format!(
+                "{at} ends on its first point; leave the last one out"
+            ));
         }
         match crossing(&ring) {
             Some((a, b)) => no(format!(
@@ -214,7 +216,9 @@ fn whole(v: Option<&Json>, least: i64, most: i64, at: &str) -> Result<i64, Why> 
     };
     match i64::try_from(*n) {
         Ok(n) if (least..=most).contains(&n) => Ok(n),
-        _ => no(format!("{at} is {n}; it is a whole number from {least} to {most}")),
+        _ => no(format!(
+            "{at} is {n}; it is a whole number from {least} to {most}"
+        )),
     }
 }
 
@@ -326,7 +330,9 @@ impl Bounds {
         if (0..=h).contains(&y) {
             return Ok(());
         }
-        no(format!("{at} {y} lies outside geometry.bounds_mm: from 0 to {h}"))
+        no(format!(
+            "{at} {y} lies outside geometry.bounds_mm: from 0 to {h}"
+        ))
     }
 }
 
@@ -469,7 +475,10 @@ impl<'a> Storeys<'a> {
             };
             spans += span(0) * span(1);
             let tag = r.has("tag").then(|| r.word("tag")).transpose()?;
-            levels.entry(level).or_default().push(Floor { y, ring, tag });
+            levels
+                .entry(level)
+                .or_default()
+                .push(Floor { y, ring, tag });
         }
         if spans > FLOOR_M2_MOST * 1_000_000 {
             return Err((
@@ -537,7 +546,10 @@ impl<'a> Names<'a> {
         let id = r.word("id")?;
         // `floor-1` is what the world calls the floor of level 1.
         if id == OUTSIDE || id.starts_with("floor-") {
-            return no(format!("{}.id {id} is a name the world gives; choose another", r.at));
+            return no(format!(
+                "{}.id {id} is a name the world gives; choose another",
+                r.at
+            ));
         }
         if !self.taken.insert(id) {
             return no(format!("{}.id {id} is another part's already", r.at));
@@ -738,7 +750,10 @@ fn doors(s: &Json, b: &Bounds, leaves: &BTreeSet<&str>) -> No {
     for r in Row::all(s, "doors", DOORS_MOST, &["opening", "pose"], &may)? {
         let opening = r.word("opening")?;
         if !leaves.contains(opening) {
-            return no(format!("{}.opening {opening} is no opening of kind door", r.at));
+            return no(format!(
+                "{}.opening {opening} is no opening of kind door",
+                r.at
+            ));
         }
         if !taken.insert(opening) {
             return no(format!("{}.opening {opening} has a door already", r.at));

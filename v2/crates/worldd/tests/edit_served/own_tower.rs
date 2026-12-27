@@ -5,6 +5,7 @@
 use super::creator_timed::{edit, on_ground};
 use super::*;
 use replica::kinds::defined;
+use replica::world_model::plain;
 
 #[path = "../god_kind_floors/tower.rs"]
 mod tower;
@@ -18,7 +19,11 @@ fn part(w: &Seeded, thing: Id, kind: &str, field: Option<(u64, Value)>) -> Id {
         for &c in t.children(h).unwrap_or(&[]) {
             let n = t.node(c).expect("a child");
             let of = plain(n.kind().as_str()) == kind;
-            if of && field.as_ref().is_none_or(|(f, v)| n.fields().get(f) == Some(v)) {
+            if of
+                && field
+                    .as_ref()
+                    .is_none_or(|(f, v)| n.fields().get(f) == Some(v))
+            {
                 return n.id();
             }
             next.push(c);
@@ -144,11 +149,23 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     // Nobody loses the floor under them: the tower stays while somebody sits in it.
     let mut world = connect_socket(&socket);
     let (mut sequence, mut planned) = (200, 0);
-    let remove = vec![Op::Remove { node: Ref::Node(thing) }];
-    let got = edit(&w, &mut world, author.1, &mut sequence, &mut planned, remove.clone());
+    let remove = vec![Op::Remove {
+        node: Ref::Node(thing),
+    }];
+    let got = edit(
+        &w,
+        &mut world,
+        author.1,
+        &mut sequence,
+        &mut planned,
+        remove.clone(),
+    );
     println!("the tower taken away with somebody in it: {got:?}");
     assert_eq!(got.kind, 2, "{got:?}");
-    assert!((6_000_000..=6_900_000).contains(&height(&w)), "still up there");
+    assert!(
+        (6_000_000..=6_900_000).contains(&height(&w)),
+        "still up there"
+    );
 
     let got = hand.act("eden:rise", chair, BTreeMap::new());
     assert_eq!(got.kind, 1, "up from the chair: {got:?}");
@@ -156,7 +173,14 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     let got = socket_end(&mut hand.s);
     assert_eq!(got.kind, 1, "down and out: {got:?}");
     assert!(height(&w).abs() < 300_000);
-    let got = edit(&w, &mut world, author.1, &mut sequence, &mut planned, remove);
+    let got = edit(
+        &w,
+        &mut world,
+        author.1,
+        &mut sequence,
+        &mut planned,
+        remove,
+    );
     assert_eq!(got.kind, 1, "and nobody in it, it goes: {got:?}");
     let (copy, _) = served_copy(&w);
     for gone in [thing, top, room, door, chair] {
@@ -171,7 +195,10 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     let first = part(&w, thing, "eden:floor", on(1));
     hand.walk_to(first, v3(0, 0, 0));
     let got = socket_end(&mut hand.s);
-    assert_eq!(got.kind, 1, "through the shut door and one flight up: {got:?}");
+    assert_eq!(
+        got.kind, 1,
+        "through the shut door and one flight up: {got:?}"
+    );
     let stands = |w: &Seeded| served_copy(w).0.tree().handle(thing).is_some();
     let got = member_bay::undo_from(&w, &socket, author, 300);
     println!("its undo with somebody in it: {got:?}");
@@ -182,10 +209,17 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     hand.walk_to(top, v3(0, 0, 500_000));
     let mut world = connect_socket(&socket);
     for k in 0..12 {
-        let remove = vec![Op::Remove { node: Ref::Node(thing) }];
+        let remove = vec![Op::Remove {
+            node: Ref::Node(thing),
+        }];
         let mut at = (400 + 20 * k, 0);
         let got = edit(&w, &mut world, author.1, &mut at.0, &mut at.1, remove);
-        println!("{} µm up, asked to go: {} {}", height(&w), got.kind, got.reason);
+        println!(
+            "{} µm up, asked to go: {} {}",
+            height(&w),
+            got.kind,
+            got.reason
+        );
         assert_eq!(got.kind, 2, "{got:?}");
         std::thread::sleep(Duration::from_millis(400));
     }

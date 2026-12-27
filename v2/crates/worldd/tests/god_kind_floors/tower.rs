@@ -42,7 +42,9 @@ pub fn own(entry: &J, kind: &str, open: bool) -> J {
             Some("window") => &["sill", "inRoom"],
             _ => &["to"],
         };
-        let all = ["id", "kind", "at", "yaw", "width", "height", "level", "from"];
+        let all = [
+            "id", "kind", "at", "yaw", "width", "height", "level", "from",
+        ];
         only(o, &[&all[..], ends].concat())
     };
     let door = |d: &J| with(&only(d, &["opening", "pose"]), "open", J::Bool(open));

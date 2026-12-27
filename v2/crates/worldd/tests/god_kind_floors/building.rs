@@ -1,8 +1,8 @@
 //! #11540: a creator's own kind whose record has a `building` section gets its floors, rooms, windows, doorways, doors
 //! and stairs when it is placed, by the code a house of the library gets them by.
 use super::{W, tower};
-use replica::edit::{Op, Ref};
 use import_eden::F_SOLIDS;
+use replica::edit::{Op, Ref};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::{building, defined};
@@ -100,10 +100,20 @@ fn i11540_a_house_a_creator_says_has_the_parts_of_the_librarys() {
         let own = defined::read_new(own.to_json().as_bytes(), &|_| false)
             .unwrap_or_else(|(n, why)| panic!("{name}: {n}: {why}"));
         let ((theirs, whole), (mine, fields)) = (made(&library), made(&own.entry));
-        assert_eq!(theirs, mine, "{name}: the same floors, rooms, doors and stairs");
-        assert_eq!(building::parts(&own.entry), mine.len(), "{name}: each counted");
+        assert_eq!(
+            theirs, mine,
+            "{name}: the same floors, rooms, doors and stairs"
+        );
+        assert_eq!(
+            building::parts(&own.entry),
+            mine.len(),
+            "{name}: each counted"
+        );
         let kept = import_eden::placed::ids_most(&own.entry).unwrap();
-        assert!(kept as usize >= mine.len(), "{name}: an id for each: {kept}");
+        assert!(
+            kept as usize >= mine.len(),
+            "{name}: an id for each: {kept}"
+        );
         // The page draws a thing with a def by the library's look: a creator's has its own.
         assert!(whole.contains_key(&import_eden::F_DEF));
         assert!(fields.is_empty(), "{name}: {fields:?}");
@@ -163,13 +173,18 @@ fn i11540_it_is_placed_in_the_batch_that_defines_it_and_every_storey_holds_a_sou
     assert_eq!(holds(&w, names[&1]), has);
     // While one stands, what it is stays.
     let tree = w.live.tree();
-    let (kept, ..) = defined::nodes(tree).into_iter().find(|n| n.1 == kind).expect("the kind");
+    let (kept, ..) = defined::nodes(tree)
+        .into_iter()
+        .find(|n| n.1 == kind)
+        .expect("the kind");
     let e = replica::edit::Edit {
         claim: None,
         intent: w.intents.mint().expect("an id"),
         actor: replica::effects::Actor::Creator(w.world.creator),
         planned: w.live.version(),
-        ops: vec![Op::Remove { node: Ref::Node(kept) }],
+        ops: vec![Op::Remove {
+            node: Ref::Node(kept),
+        }],
     };
     let no = replica::edit::check(e, &w.live.frozen(), &w.world).expect_err("in use");
     assert_eq!(no.name, "kind.in-use");
@@ -229,30 +244,135 @@ fn row(record: &J, list: &str, k: usize, said: &str) -> J {
 fn i11540_a_mistake_is_refused_by_the_row_it_stands_in() {
     sent(|r| r).expect("taken as it is");
     let cases: &[(&str, usize, &str, &str)] = &[
-        ("floors", 0, r#"{"polygon":[[0,0],[1000,1000],[1000,0],[0,1000]]}"#, "building.floors.0.polygon crosses itself"),
-        ("floors", 0, r#"{"polygon":[[0,0],[1000,0],[500,0]]}"#, "building.floors.0.polygon crosses itself"),
-        ("floors", 0, r#"{"polygon":[[0,0],[9000,0],[0,1000]]}"#, "building.floors.0.polygon.1 [9000, 0] lies outside geometry.bounds_mm"),
-        ("floors", 1, r#"{"y":1000}"#, "level 1 lies at 1000 and level 0 at 100"),
-        ("floors", 1, r#"{"level":7}"#, "a floor on level 2 and none on level 1"),
-        ("floors", 0, r#"{"level":16}"#, "building.floors.0.level is 16; it is a whole number from 0 to 15"),
-        ("rooms", 1, r#"{"pose":[0,3000,0,0]}"#, "no floor on level 1 at 3000"),
-        ("rooms", 1, r#"{"pose":[0,3100,0,90000]}"#, "building.rooms.1.pose.3 is 0"),
-        ("rooms", 1, r#"{"id":"entrance"}"#, "building.rooms.1.id entrance is another part's already"),
+        (
+            "floors",
+            0,
+            r#"{"polygon":[[0,0],[1000,1000],[1000,0],[0,1000]]}"#,
+            "building.floors.0.polygon crosses itself",
+        ),
+        (
+            "floors",
+            0,
+            r#"{"polygon":[[0,0],[1000,0],[500,0]]}"#,
+            "building.floors.0.polygon crosses itself",
+        ),
+        (
+            "floors",
+            0,
+            r#"{"polygon":[[0,0],[9000,0],[0,1000]]}"#,
+            "building.floors.0.polygon.1 [9000, 0] lies outside geometry.bounds_mm",
+        ),
+        (
+            "floors",
+            1,
+            r#"{"y":1000}"#,
+            "level 1 lies at 1000 and level 0 at 100",
+        ),
+        (
+            "floors",
+            1,
+            r#"{"level":7}"#,
+            "a floor on level 2 and none on level 1",
+        ),
+        (
+            "floors",
+            0,
+            r#"{"level":16}"#,
+            "building.floors.0.level is 16; it is a whole number from 0 to 15",
+        ),
+        (
+            "rooms",
+            1,
+            r#"{"pose":[0,3000,0,0]}"#,
+            "no floor on level 1 at 3000",
+        ),
+        (
+            "rooms",
+            1,
+            r#"{"pose":[0,3100,0,90000]}"#,
+            "building.rooms.1.pose.3 is 0",
+        ),
+        (
+            "rooms",
+            1,
+            r#"{"id":"entrance"}"#,
+            "building.rooms.1.id entrance is another part's already",
+        ),
         ("rooms", 1, r#"{"id":"floor-1"}"#, "a name the world gives"),
         ("rooms", 1, r#"{"height":90000}"#, "its ceiling"),
-        ("openings", 0, r#"{"to":"cellar"}"#, "building.openings.0.to cellar"),
-        ("floors", 1, r#"{"tag":"top"}"#, "the tag top on level 1 is the id of a room on level 2"),
-        ("openings", 0, r#"{"at":[0,0]}"#, "is in no wall of room entrance"),
-        ("openings", 0, r#"{"width":300}"#, "building.openings.0.width is 300"),
-        ("openings", 0, r#"{"level":1,"from":"room"}"#, "leads into the air"),
-        ("stairs", 0, r#"{"path":[[532,973],[600,1000]]}"#, "its last point [600, 1000] lies on"),
-        ("stairs", 0, r#"{"path":[[532,973],[0,0]]}"#, "rises 3000 over"),
+        (
+            "openings",
+            0,
+            r#"{"to":"cellar"}"#,
+            "building.openings.0.to cellar",
+        ),
+        (
+            "floors",
+            1,
+            r#"{"tag":"top"}"#,
+            "the tag top on level 1 is the id of a room on level 2",
+        ),
+        (
+            "openings",
+            0,
+            r#"{"at":[0,0]}"#,
+            "is in no wall of room entrance",
+        ),
+        (
+            "openings",
+            0,
+            r#"{"width":300}"#,
+            "building.openings.0.width is 300",
+        ),
+        (
+            "openings",
+            0,
+            r#"{"level":1,"from":"room"}"#,
+            "leads into the air",
+        ),
+        (
+            "stairs",
+            0,
+            r#"{"path":[[532,973],[600,1000]]}"#,
+            "its last point [600, 1000] lies on",
+        ),
+        (
+            "stairs",
+            0,
+            r#"{"path":[[532,973],[0,0]]}"#,
+            "rises 3000 over",
+        ),
         ("stairs", 0, r#"{"to":0}"#, "goes up"),
-        ("stairs", 0, r#"{"kind":"slide"}"#, "building.stairs.0.kind is stairs or ramp"),
-        ("doors", 0, r#"{"opening":"window-1"}"#, "no opening of kind door"),
-        ("doors", 0, r#"{"scale":9000}"#, "building.doors.0.scale is 9000; it is a whole number from 500 to 4000"),
-        ("doors", 0, r#"{"params":"{}"}"#, "building.doors.0.params is nothing it says"),
-        ("doors", 0, r#"{"lock":true}"#, "building.doors.0.lock is nothing it says"),
+        (
+            "stairs",
+            0,
+            r#"{"kind":"slide"}"#,
+            "building.stairs.0.kind is stairs or ramp",
+        ),
+        (
+            "doors",
+            0,
+            r#"{"opening":"window-1"}"#,
+            "no opening of kind door",
+        ),
+        (
+            "doors",
+            0,
+            r#"{"scale":9000}"#,
+            "building.doors.0.scale is 9000; it is a whole number from 500 to 4000",
+        ),
+        (
+            "doors",
+            0,
+            r#"{"params":"{}"}"#,
+            "building.doors.0.params is nothing it says",
+        ),
+        (
+            "doors",
+            0,
+            r#"{"lock":true}"#,
+            "building.doors.0.lock is nothing it says",
+        ),
     ];
     for (list, k, said, why) in cases {
         let (name, detail) = sent(|r| row(&r, list, *k, said)).expect_err(why);
@@ -260,18 +380,33 @@ fn i11540_a_mistake_is_refused_by_the_row_it_stands_in() {
         assert_eq!(name, building::REFUSED, "{detail}");
         assert!(detail.contains(why), "{detail}, not {why}");
     }
-    let twice = |r: J| row(&row(&r, "floors", 0, r#"{"tag":"up"}"#), "floors", 1, r#"{"tag":"up"}"#);
+    let twice = |r: J| {
+        row(
+            &row(&r, "floors", 0, r#"{"tag":"up"}"#),
+            "floors",
+            1,
+            r#"{"tag":"up"}"#,
+        )
+    };
     let (_, why) = sent(twice).expect_err("one tag on two levels");
-    assert!(why.contains("the tag up is on level 0 and on level 1"), "{why}");
+    assert!(
+        why.contains("the tag up is on level 0 and on level 1"),
+        "{why}"
+    );
     // Whoever is in it would go with it.
     let taken = json::parse(r#"{"grip":{"at_mm":[0,900,0],"role":"grip"}}"#).expect("JSON");
     let (_, why) = sent(|r| tower::with(&r, "points", taken)).expect_err("a house is not carried");
     assert!(why.contains("stands where it is placed"), "{why}");
     // A wall that reaches out of the building by its corner alone.
-    let long = json::parse("[[0,0,3500,100,45000,0,3000],[0,0,2100,2100,45000,0,3000]]").expect("JSON");
+    let long =
+        json::parse("[[0,0,3500,100,45000,0,3000],[0,0,2100,2100,45000,0,3000]]").expect("JSON");
     let J::Arr(long) = long else { panic!("rows") };
     for wall in long {
-        let out = |r: J| within(&r, "geometry", |g| tower::with(g, "solids_mm", J::Arr(vec![wall])));
+        let out = |r: J| {
+            within(&r, "geometry", |g| {
+                tower::with(g, "solids_mm", J::Arr(vec![wall]))
+            })
+        };
         let (_, why) = sent(out).expect_err("a corner outside");
         assert!(why.contains("a corner of it"), "{why}");
     }
@@ -279,7 +414,10 @@ fn i11540_a_mistake_is_refused_by_the_row_it_stands_in() {
     for list in ["slots", "solids", "def"] {
         let more = |r: J| within(&r, "building", |b| tower::with(b, list, none()));
         let (_, why) = sent(more).expect_err(list);
-        assert!(why.contains(&format!("building.{list} is nothing")), "{why}");
+        assert!(
+            why.contains(&format!("building.{list} is nothing")),
+            "{why}"
+        );
     }
     // Without walls the whole of it would be one closed box.
     for walls in [none(), J::Null] {
@@ -328,7 +466,10 @@ fn i11540_one_record_is_bounded() {
         + building::OPENINGS_MOST
         + building::STAIRS_MOST
         + building::DOORS_MOST;
-    assert!(most <= replica::edit::OPS_WITH_PARTS_MOST - replica::edit::OPS_MOST, "{most}");
+    assert!(
+        most <= replica::edit::OPS_WITH_PARTS_MOST - replica::edit::OPS_MOST,
+        "{most}"
+    );
     // Sixteen floors of 100 m by 100 m: small enough each, 160,000 m² together.
     let floors = (0..16).map(|l| {
         let y = 100 + 3_000 * l;
