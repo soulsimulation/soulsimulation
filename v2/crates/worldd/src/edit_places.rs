@@ -13,6 +13,7 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::edit::Planned;
 use sim::ground::scene::{F_SURFACES, FLOOR};
+use sim::ground::stands::{deck_among, deck_under};
 use sim::slots::{PlaceAt, Slots};
 
 /// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
@@ -122,8 +123,11 @@ pub(crate) fn on_decks_of(
             let Some(thing) = tree.node(*c).map(|n| n.id()) else {
                 continue;
             };
-            let on = sim::ground::stands::deck_under(tree, ground, thing);
-            if on.is_some_and(|d| decks.contains(&d.floor)) {
+            // Near one of them at all, before every other floor is asked.
+            let near = decks.iter().copied();
+            let stands = deck_among(tree, ground, thing, near).is_some()
+                && deck_under(tree, ground, thing).is_some_and(|d| decks.contains(&d.floor));
+            if stands {
                 subtree(tree, thing, &mut out);
             }
         }
@@ -145,7 +149,7 @@ pub(crate) fn on_floor(
         let n = tree.node(tree.handle(node)?)?;
         if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
             let on_deck = below
-                .and_then(|thing| sim::ground::stands::deck_under(tree, ground?, thing))
+                .and_then(|thing| deck_under(tree, ground?, thing))
                 .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
             return on_deck.or(Some((node, at, turn)));
         }

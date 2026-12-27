@@ -14,8 +14,8 @@
 
 use super::STEP;
 use super::scene::{
-    F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR, Surface, Terrain, Xform, carried, cover_of, kind_of,
-    surfaces_of, within, xform_to,
+    F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR, Terrain, Xform, carried, cover_of, kind_of, surfaces_of,
+    tops_of, within, xform_to,
 };
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
@@ -49,23 +49,65 @@ impl Deck {
 /// The deck that `thing`, which the open ground `ground` holds itself, stands on. None where that is the ground.
 pub fn deck_under(tree: &Tree, ground: Id, thing: Id) -> Option<Deck> {
     let (g, h) = (tree.handle(ground)?, tree.handle(thing)?);
-    let n = tree.node(h)?;
-    // One laid along a line or over an area is the ground's, and its node is not where it lies.
-    let laid = |f| n.fields().contains_key(&f);
-    if n.parent() != Some(ground)
-        || [F_LINE, F_OUTLINE, F_PLACE_OF].into_iter().any(laid)
-        || carried(tree, h)
-    {
-        return None;
-    }
-    deck_at(tree, g, xform_to(tree, h, g).ok()?.pos, &|c| c != h)
+    let foot = foot_of(tree, g, h)?;
+    deck_at(tree, g, foot, floors_of(tree, g).filter(|(c, _)| *c != h))
 }
 
-/// The deck whose top a foot at `foot` of the open ground `g`'s frame is on, of those of the ground's children that `of`
-/// keeps.
-pub fn deck_at(tree: &Tree, g: Handle, foot: Vec3, of: &dyn Fn(Handle) -> bool) -> Option<Deck> {
-    let ground = tree.node(g)?.id();
-    let terrain = Terrain::under(tree, ground, &[[foot.x, foot.z]]).ok()?;
+/// As [`deck_under`], of the floors `floors` alone: a town asks of those it has as ground.
+pub fn deck_among(
+    tree: &Tree,
+    ground: Id,
+    thing: Id,
+    floors: impl Iterator<Item = Id>,
+) -> Option<Deck> {
+    let (g, h) = (tree.handle(ground)?, tree.handle(thing)?);
+    let foot = foot_of(tree, g, h)?;
+    let up = |h: Handle| tree.handle(tree.node(h)?.parent()?);
+    let floors = floors.filter_map(|f| {
+        let f = tree.handle(f)?;
+        let of = up(f)?;
+        (of != h && of != g && up(of)? == g).then_some((of, f))
+    });
+    deck_at(tree, g, foot, floors)
+}
+
+/// Where `h` stands in the frame of the open ground `g`, which holds it. None for what is held or carried by something
+/// else, and for what is laid along a line or over an area: that is the ground's, and its node is not where it lies.
+fn foot_of(tree: &Tree, g: Handle, h: Handle) -> Option<Vec3> {
+    let n = tree.node(h)?;
+    let laid = |f| n.fields().contains_key(&f);
+    let apart = n.parent() != Some(tree.node(g)?.id())
+        || [F_LINE, F_OUTLINE, F_PLACE_OF].into_iter().any(laid)
+        || carried(tree, h);
+    (!apart).then(|| xform_to(tree, h, g).ok())?.map(|x| x.pos)
+}
+
+/// The floors of what the open ground `g` holds, each with its thing.
+pub fn floors_of(tree: &Tree, g: Handle) -> impl Iterator<Item = (Handle, Handle)> + '_ {
+    let things = tree.children(g).unwrap_or(&[]).iter();
+    things.flat_map(|&c| {
+        let kids = tree.children(c).unwrap_or(&[]).iter();
+        let floors = kids.filter(|f| kind_of(tree, **f) == FLOOR);
+        floors.map(move |&f| (c, f))
+    })
+}
+
+/// The deck whose top a foot at `foot` of the open ground `g`'s frame is on, of `floors`, each with its thing: the
+/// nearest, the first of two as near. The planks are asked first, and the terrain only where there are some: this is
+/// asked for every thing.
+pub fn deck_at(
+    tree: &Tree,
+    g: Handle,
+    foot: Vec3,
+    floors: impl Iterator<Item = (Handle, Handle)>,
+) -> Option<Deck> {
+    let mut on: Vec<(i64, Handle, Handle)> = floors
+        .filter_map(|(c, f)| Some((off_top(tree, g, f, foot)?, c, f)))
+        .collect();
+    if on.is_empty() {
+        return None;
+    }
+    let terrain = Terrain::under(tree, tree.node(g)?.id(), &[[foot.x, foot.z]]).ok()?;
     let land = terrain.and_then(|t| t.height_at(foot.x, foot.z));
     if (foot.y - land.unwrap_or(0)).abs() <= ON_GROUND {
         return None;
@@ -74,39 +116,33 @@ pub fn deck_at(tree: &Tree, g: Handle, foot: Vec3, of: &dyn Fn(Handle) -> bool) 
         let moves = |f| tree.node(h).is_some_and(|n| n.fields().contains_key(&f));
         !carried(tree, h) && ![F_COURSE, F_STEER, F_CALLS].into_iter().any(moves)
     };
-    // The nearest top, the first of two as near.
-    let mut best: Option<(i64, Deck)> = None;
-    for &c in tree.children(g)?.iter().filter(|c| of(**c)) {
-        let floors = tree.children(c).unwrap_or(&[]).iter();
-        for &f in floors.filter(|f| kind_of(tree, **f) == FLOOR) {
-            if !stays(c) {
-                break;
-            }
-            let Some((off, to_ground)) = off_top(tree, g, f, foot) else {
-                continue;
-            };
-            if best.as_ref().is_none_or(|(o, _)| off < *o) {
-                let floor = tree.node(f)?.id();
-                best = Some((off, Deck { floor, to_ground }));
-            }
-        }
-    }
-    best.map(|(_, deck)| deck)
+    on.sort_by_key(|(off, ..)| *off);
+    let on = on.into_iter().find(|(_, c, f)| stays(*c) && own_floor(tree, g, *f) == Some(true));
+    let (_, _, f) = on?;
+    Some(Deck {
+        floor: tree.node(f)?.id(),
+        to_ground: xform_to(tree, f, g).ok()?,
+    })
 }
 
-/// How far `foot` is off the top of floor `f` it is on, and the floor's move to the ground's frame. None where it is on
-/// none, and for a floor that is walked as the ground.
-fn off_top(tree: &Tree, g: Handle, f: Handle, foot: Vec3) -> Option<(i64, Xform)> {
+/// How far `foot` is off the top of floor `f` it is on. None where it is on none.
+fn off_top(tree: &Tree, g: Handle, f: Handle, foot: Vec3) -> Option<i64> {
+    let on = |y: i64| (-STEP * 1000..=ON_TOP).contains(&(foot.y - y));
     let x = xform_to(tree, f, g).ok()?;
-    let on = |s: &Surface| {
-        (-STEP * 1000..=ON_TOP).contains(&(foot.y - s.y)) && within(&s.ring, [foot.x, foot.z], 0)
-    };
+    // Most are of another height, or elsewhere: seen before their outlines are read.
+    if !tops_of(tree, f).any(|y| on(y + x.pos.y)) {
+        return None;
+    }
     let tops = surfaces_of(tree, f, &x).ok()?;
-    let off = tops
+    let near = tops
         .iter()
-        .filter(|s| on(s))
-        .map(|s| (s.y - foot.y).abs())
-        .min()?;
+        .filter(|s| on(s.y) && within(&s.ring, [foot.x, foot.z], 0));
+    near.map(|s| (s.y - foot.y).abs()).min()
+}
+
+/// Whether floor `f` is walked as a floor of its own, not as the ground `g` it covers.
+fn own_floor(tree: &Tree, g: Handle, f: Handle) -> Option<bool> {
+    let tops = surfaces_of(tree, f, &xform_to(tree, f, g).ok()?).ok()?;
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for [px, pz] in tops.iter().flat_map(|s| &s.ring) {
         bb = [
@@ -117,6 +153,5 @@ fn off_top(tree: &Tree, g: Handle, f: Handle, foot: Vec3) -> Option<(i64, Xform)
         ];
     }
     let terrain = Terrain::within(tree, tree.node(g)?.id(), bb).ok()?;
-    let cover = cover_of(tree, f, g, terrain.as_ref()).ok()?;
-    cover.is_none().then_some((off, x))
+    Some(cover_of(tree, f, g, terrain.as_ref()).ok()?.is_none())
 }
