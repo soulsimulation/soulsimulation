@@ -79,7 +79,7 @@ const STOPPED: i64 = 240_000_000 / TICK_US;
 
 /// What came of a build: how many places hold their part, of how many, after how long (seconds of world time), and
 /// what the build said last. Also the longest time between two places filled, what it said most often, how often, and
-/// how often it told each thing by name (`souls:member-waiting`).
+/// how often it told each thing by name (`souls:member-waiting`), and how often a load was lifted and let go.
 #[derive(Debug)]
 pub(super) struct Came {
     pub(super) set: usize,
@@ -89,6 +89,8 @@ pub(super) struct Came {
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
     pub(super) told: BTreeMap<String, usize>,
+    pub(super) lifted: usize,
+    pub(super) released: usize,
 }
 
 /// What else there is about a plan: things that belong to none of its places (each its kind and where it lies), and
@@ -253,6 +255,7 @@ pub(super) fn goes_up_beside(
     let mut longest = 0;
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut lifted, mut released) = (0, 0);
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
@@ -308,6 +311,10 @@ pub(super) fn goes_up_beside(
                         *told.entry(name).or_default() += 1;
                     }
                     if ev.name.as_str() == "souls:carry-track" {
+                        if let Some(Value::Text(what)) = ev.fields.get(&3) {
+                            lifted += usize::from(what.as_str() == "souls:lifted");
+                            released += usize::from(what.as_str() == "souls:released");
+                        }
                         let at: Vec<_> = (feet.iter())
                             .map(|p| (p.x / 1000 - x, p.z / 1000 - z))
                             .collect();
@@ -355,6 +362,8 @@ pub(super) fn goes_up_beside(
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
             told: told.clone(),
+            lifted,
+            released,
         };
         if set >= enough {
             return came(says, longest);
