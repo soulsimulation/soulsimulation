@@ -836,6 +836,7 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     assert!(nowhere.is_err_and(|e| e.starts_with("thing.none-selected: toward")));
     let start = START.map(|v| v * 1_000);
     assert!(beside(place.ride().now().at, start, 10), "it stands");
+    let load_again = load.clone();
     a.done("eden:steer", place.thing, load);
     // Accepted is under way: it is on a course, not only its driver's hands at the wheel.
     until(&place, Duration::from_secs(20), |r| !r.stands());
@@ -846,7 +847,14 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
         "steered to the thing at {:?} mm it stands at {end:?}",
         LOAD.1
     );
-    assert!(beside(end, LOAD.1.map(|v| v * 1_000), 8_100), "{end:?}");
+    // Beside it, not on its spot: half its own length and a metre short of it, on the side it came from.
+    let (load_at, half) = (LOAD.1.map(|v| v * 1_000), CAR.half[1] * 1_000);
+    assert!(beside(end, load_at, 8_100), "{end:?}");
+    assert!(!beside(end, load_at, CAR.half[1] + 900), "{end:?}");
+    assert!(end[1] > load_at[1] + half, "{end:?}");
+    // Steered to it once more it says that it stands there already, and does not creep nearer.
+    let again = a.act("eden:steer", Some(place.thing), load_again);
+    assert!(again.is_err_and(|e| e.starts_with("way-too-short: it stands there already")));
     // Named nothing with something near: it is not driven to whatever is nearest.
     let nearest = a.act("eden:steer", Some(place.thing), BTreeMap::new());
     assert!(nearest.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));

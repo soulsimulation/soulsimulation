@@ -3849,13 +3849,14 @@ fn steers_to<'a>(entry: &'a Json, form: &str) -> Option<&'a str> {
         .and_then(Json::str)
 }
 
-/// #11276: what the engine's steer of `vehicle` is asked with to come to `to`, a thing or a body with its pose, where
-/// that is at `now`: the point in the frame the vehicle moves in, and that a place near it will do, for a thing takes
-/// up the point itself. `None` when either is nowhere.
+/// #11276: what the engine's steer of `vehicle`, whose entry is `entry`, is asked with to come beside `to`, a thing or
+/// a body with its pose, where that is at `now`: a point in the frame the vehicle moves in, short of it by half the
+/// vehicle's length and a metre on the side the vehicle is on, and that a place near it will do, for a thing may take up
+/// that point too. One that is as near as that already is asked to where it is. `None` when either is nowhere.
 fn steer_point(
     tree: &Tree,
     kinds: &Json,
-    vehicle: Id,
+    (vehicle, entry): (Id, &Json),
     (to, pose): (Id, Option<&replica::pose::Pose>),
     now: Micros,
 ) -> Option<BTreeMap<u64, replica::encode::Value>> {
@@ -3865,13 +3866,18 @@ fn steer_point(
         Some(_) => body_where(tree, kinds, to, pose, now)?,
         None => node_where(tree, kinds, to, now)?,
     };
-    let at = match tree.node(tree.handle(vehicle)?)?.parent() {
-        Some(ground) => into_frame(tree, ground, at, now)?,
-        None => at,
-    };
+    let ground = tree.node(tree.handle(vehicle)?)?.parent();
+    let there = |p: Vec3| ground.map_or(Some(p), |g| into_frame(tree, g, p, now));
+    let (at, here) = (there(at)?, there(node_where(tree, kinds, vehicle, now)?)?);
+    let long = um(entry.get("geometry").and_then(|g| g.get("bounds_mm")))
+        .map_or(0, |size| size.x.max(size.z));
+    let (dx, dz) = (i128::from(here.x - at.x), i128::from(here.z - at.z));
+    let far = (dx * dx + dz * dz).isqrt().max(1);
+    let short = i128::from(long / 2 + 1_000_000).min(far);
+    let beside = |at: i64, d: i128| Some(int(at + i64::try_from(d * short / far).ok()?));
     let near = sim::courses::driven::Stand::ABOUT;
     Some(BTreeMap::from([
-        (1, Value::Array(vec![int(at.x), int(at.z)])),
+        (1, Value::Array(vec![beside(at.x, dx)?, beside(at.z, dz)?])),
         (2, int(near)),
     ]))
 }
@@ -9238,7 +9244,7 @@ impl Acts {
                         let pose = (bodies.as_deref())
                             .and_then(|b| b.runner.controller.body(*t))
                             .map(|b| b.pose);
-                        steer_point(tree, &self.kinds, *node, (*t, pose.as_ref()), now)
+                        steer_point(tree, &self.kinds, (*node, &entry), (*t, pose.as_ref()), now)
                             .ok_or_else(|| refusal("thing-missing", gone_words(*t)))
                     }
                 };
