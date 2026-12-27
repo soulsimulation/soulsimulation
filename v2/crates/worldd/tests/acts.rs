@@ -577,6 +577,10 @@ fn entries() -> Json {
         "post": { "who": "anyone", "starts": "act", "takes": { "letter": { "type": "thing", "select": { "of": "things",
             "kind": "test:letter", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
           "needs": [{ "need": "held_by_actor", "thing": { "arg": "letter" } }], "steps": [], "effects": [] },
+        "hand_in": { "who": "anyone", "starts": "act", "takes": { "letter": { "type": "thing", "select": { "of": "things",
+            "kind": "test:letter", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "letter" } }], "steps": [],
+          "effects": [{ "change": "remove", "what": { "arg": "letter" }, "event": "handed_in" }] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
         "overstock": { "who": "anyone", "steps": [],
@@ -2159,6 +2163,8 @@ mod entry_limits;
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/hand_on.rs"]
+mod hand_on;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
 #[path = "acts/hands_full.rs"]
@@ -2215,6 +2221,8 @@ mod sloped_ground;
 mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
+#[path = "acts/turns_to_the_giver.rs"]
+mod turns_to_the_giver;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 
