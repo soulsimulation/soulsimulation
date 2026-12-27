@@ -1,0 +1,107 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-26 (#11281). Library drawings whose parts now touch what holds them, or no longer share a plane, have new hashes: the squirrel's and the fox's tail, the family car, the solar streetlight and the washing machine. Every tuple re-pins an overrun already documented for the same def, field and code. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-squirrel@1",
+      "hash": "d6585ce44e0197cc3fbcc2411d78615a03fb8a8f937fd62e5fc7ba3875ffd8d6",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "7 > 4",
+      "fields": [
+        "defaults",
+        "params.sx.min",
+        "params.sx.max",
+        "params.sy.min",
+        "params.sy.max",
+        "params.sz.min",
+        "params.sz.max",
+        "params.vary.min",
+        "params.vary.max",
+        "params.behavior=wander",
+        "params.behavior=graze",
+        "params.behavior=swim",
+        "params.behavior=perch",
+        "params.behavior=sleep",
+        "params.behavior=fly",
+        "params.behavior=follow",
+        "params.behavior=idle",
+        "params.speed.min",
+        "params.speed.max",
+        "params.radius.min",
+        "params.radius.max",
+        "size.scale.min",
+        "size.scale.max",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-fox@1",
+      "hash": "62bf39974481720dd864f2d9f57d5bff84cd48e005da487c1cf43b052a6961d6",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "7 > 4",
+      "fields": [
+        "defaults",
+        "params.behavior=wander",
+        "params.behavior=graze",
+        "params.behavior=swim",
+        "params.behavior=perch",
+        "params.behavior=sleep",
+        "params.behavior=fly",
+        "params.behavior=follow",
+        "params.behavior=idle",
+        "params.speed.min",
+        "params.speed.max",
+        "params.radius.min",
+        "params.radius.max",
+        "size.scale.min",
+        "size.scale.max",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-family-car@1",
+      "hash": "3a90f68bbb3f9abd65c6d11e14731ade2f5ff90738991dfa347d98485068bf83",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "15 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-streetlight@1",
+      "hash": "57e5e828bc6c7ce300785a84e44024bf677376cf249873462fd720b660a9026e",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "24 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-streetlight@1",
+      "hash": "57e5e828bc6c7ce300785a84e44024bf677376cf249873462fd720b660a9026e",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "30 > 4",
+      "fields": [
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-washing-machine@1",
+      "hash": "f338ab1c617e8835b27e1fc42862c4e1fce744a3db91b10d7736a518148a58f9",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}

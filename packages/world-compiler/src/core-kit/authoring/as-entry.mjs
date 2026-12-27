@@ -27,6 +27,7 @@ const PARTS = {
   'core-open-bus': { file: 'vehicles/open_bus', add: [29] },
   'core-open-car': { file: 'vehicles/open_car', add: [33, 34] },
   'core-string-lights': { file: 'lights/string_lights', at: [2, 3, 4, 5, 6, 7, 8, 9] },
+  'core-toilet': { file: 'washing/toilet', add: [5] },
   'core-windmill': { file: 'places/windmill', add: [8, 10, 12, 14] }, // its own spars stay: the ground under it is levelled by its width
 };
 
@@ -35,7 +36,6 @@ const PARTS = {
 const LEANER = {
   'core-bike-rack': [[{ kind: 'torus' }, { segments: 6 }], [{ kind: 'cyl' }, { segments: 4 }]],
   'core-firewood': [[{ tint: 'post', h: 0.65 }, { round: 0 }]],
-  'core-floor-lamp': [[{ size: [0.4, 0.008, 0.008] }, { size: [0.37, 0.008, 0.008] }], [{ size: [0.008, 0.008, 0.4] }, { size: [0.008, 0.008, 0.37] }]], // inside the shade, not through it
   'core-parasol-table': [[{ tint: 'chair', kind: 'cyl' }, { segments: 3 }], [{ tint: 'chair', kind: 'extrude' }, { round: 0 }], [{ r: 0.02 }, { segments: 4 }], [{ r: 0.3 }, { segments: 6 }]],
   'core-wind-chime': [[{ r: 0.003 }, { segments: 3 }]],
 };

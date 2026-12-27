@@ -1766,3 +1766,46 @@ fn a_walk_to_open_ground_ends_facing_the_way_it_went_and_a_restart_turns_nobody(
     assert_eq!(until_ended(&mut again, &live.tree, 200), None);
     assert_eq!(again.placed(), b.placed(), "every body as it stood");
 }
+
+/// #11335: a walk to open ground ends turned to the nearest thing there, but not for who leads another by the hand: the
+/// other stands at its side, so it keeps the way it went.
+#[test]
+fn i11335_who_leads_another_by_the_hand_ends_a_walk_facing_the_way_it_went() {
+    let at = [(-34_000, 30_000), (-34_000, 30_600)];
+    for hand_in_hand in [false, true] {
+        let post = solid("post", (-40_000, 33_000), (100, 100), 1_000);
+        let (mut b, live, closed) = bench_at(&[post], at);
+        b.closed = Arc::new(closed);
+        let (walker, ground) = (live.nodes["walker"], live.nodes["ground"]);
+        let other = live.nodes["holder"];
+        if hand_in_hand {
+            b.runner.holding_each_other([(walker, other)]);
+        }
+        let goal = Vec3::new(-40 * M, 0, 30 * M);
+        let near = notable_near(&live.tree, ground, goal, &|id| id == walker || id == other);
+        assert!(near.is_some(), "the post stands there to turn to");
+        let id = Id::new(Scope([0x88; 16]), 21).unwrap();
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: ground,
+                point: Some(goal),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 2_000);
+        assert_eq!(ended, Some((id, Ok(()))));
+        assert_eq!(until_ended(&mut b, &live.tree, 3), None);
+        let pose = b.runner.controller.body(walker).unwrap().pose;
+        let ahead = pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap();
+        if hand_in_hand {
+            assert!(ahead.x < -999_000, "west, as it walked: {ahead:?}");
+        } else {
+            assert!(ahead.z > 990_000, "alone, to the post: {ahead:?}");
+        }
+    }
+}
