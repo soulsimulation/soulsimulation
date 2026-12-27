@@ -550,8 +550,8 @@ mod tests {
                 "crew.lift_mm",
             ),
             (
-                table("", r#", "handed": {"slot": "top"}"#, ""),
-                "roles.host.handed",
+                table("", r#", "lent": {"slot": "top"}"#, ""),
+                "roles.host.lent",
             ),
         ] {
             let d = held(&text);
@@ -585,12 +585,23 @@ mod tests {
         );
         assert_eq!(e.get("sparks"), None, "nobody reads half of it");
 
-        let e = held(&table("", r#", "handed": 1"#, "")).entry;
+        let e = held(&table("", r#", "lent": 1"#, "")).entry;
         assert_eq!(
             roles(&e),
-            [("host".to_owned(), "roles.host.handed".to_owned())]
+            [("host".to_owned(), "roles.host.lent".to_owned())]
         );
         assert_eq!((of_act(&e, "light"), of_act(&e, "play")), (None, None));
+
+        // What a role is handed (#10932) is known; a word of it that isn't is the role's.
+        let handed = |more: &str| {
+            let handed = format!(r#", "handed": {{"kinds": ["yard:cup"], "by": "guest"{more}}}"#);
+            held(&table("", &handed, "")).entry
+        };
+        assert_eq!(handed("").get(KEY), None);
+        assert_eq!(
+            roles(&handed(r#", "most": 2"#)),
+            [("host".to_owned(), "roles.host.handed.most".to_owned())]
+        );
 
         // A line that is no role may be a limit of every role.
         let line =
@@ -634,8 +645,8 @@ mod tests {
                 "steps.1.step.swim_to",
             ),
             (
-                r#"{"who": "anyone", "starts": "act", "effects": [{"change": "offer", "what": "this"}]}"#,
-                "effects.0.change.offer",
+                r#"{"who": "anyone", "starts": "act", "effects": [{"change": "lend", "what": "this"}]}"#,
+                "effects.0.change.lend",
             ),
             (
                 r#"{"who": "anyone", "starts": "act", "effects": [{"change": "set", "field": "lit", "to": true, "until": 5}]}"#,
@@ -655,15 +666,15 @@ mod tests {
             );
             assert_eq!(all(&e), [at.as_str()]);
         }
-        // Both at once, as #11170 will write them.
+        // Both at once.
         let both = held(&table(
             "",
-            r#", "handed": 1"#,
-            &act(r#"{"who": "anyone", "starts": "act", "effects": [{"change": "offer"}]}"#),
+            r#", "lent": 1"#,
+            &act(r#"{"who": "anyone", "starts": "act", "effects": [{"change": "lend"}]}"#),
         ));
         assert_eq!(
             all(&both.entry),
-            ["roles.host.handed", "forms.new.effects.0.change.offer"]
+            ["roles.host.lent", "forms.new.effects.0.change.lend"]
         );
     }
 
