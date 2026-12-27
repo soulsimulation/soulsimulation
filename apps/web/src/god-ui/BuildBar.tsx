@@ -228,7 +228,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       // a place is ringed at its middle, where new Souls named to it arrive
       const mid = n && nodes && isPlace(nodes, n) ? placeMiddle(n) : null;
       const p = mid ? [mid[0], 0, mid[1]] as const : id && nodes ? placedAt(nodes, id) : null;
-      ring.visible = !!p; if (p) ring.position.set(p[0], (heightAt(p[0], p[2]) ?? p[1]) + 0.05, p[2]);
+      const h = p && heightAt(p[0], p[2]); // a thing that stands higher than the ground is ringed where it stands: a boat on its water, a chair upstairs
+      ring.visible = !!p; if (p) ring.position.set(p[0], (mid ? h ?? p[1] : Math.max(p[1], h ?? p[1])) + 0.05, p[2]);
     }, 100);
     /** Whether the selected node is a thing (a place is not dragged, moved or removed here). */
     const thingSelected = () => { const s = live.current.selected, n = s ? buildNodes()?.get(s) : undefined; return !!n && isThing(n); };
