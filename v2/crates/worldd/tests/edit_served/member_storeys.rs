@@ -14,14 +14,14 @@ const PLAN: &str = "construction/deck_row_2_storey_2.json";
 /// A build that fills no place for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
 /// How many of the plan's first places are the lower storey with its deck.
-const LOWER: usize = 25;
+pub(super) const LOWER: usize = 25;
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
 
 /// Where each place's loose part lies, mm from the site, and its turn: the frames beside and before the row, the beams
 /// on either side of it, the joists beyond its far end, the sheets beyond its near one. The outer frames
 /// lie as the plan's own turn has them.
-fn lies(label: &str) -> (i64, i64, i64) {
+pub(super) fn lies(label: &str) -> (i64, i64, i64) {
     if label == "stair" {
         return (-6_500, -6_000, 0);
     }
