@@ -194,7 +194,7 @@ test('a backpack goes round its body on the way off and on, not through it', asy
       const bone = packOf(model)!, bind = new THREE.Matrix4().fromArray((bone.userData.rest as PackRest).bind), toRest = bone.matrixWorld.clone().multiply(bind.clone().invert()).invert(), local = points.map((q) => q.clone().applyMatrix4(toRest));
       // the pack without its straps: what of it is behind the back in the bind pose, 2 cm in from its sides
       if (box.isEmpty()) { const back = (bone.userData.rest as PackRest).at[2]; local.forEach((q, i) => { if (parts[i] === 'pack' && q.z < back + .05) box.expandByPoint(q); }); box.expandByScalar(-.02); assert.ok(box.max.y - box.min.y > .2, 'the pack'); }
-      const inside = local.filter((q, i) => parts[i] !== 'pack' && box.containsPoint(p.copy(q))).length; if (inside > most) [most, when] = [inside, s];
+      const inside = local.filter((q, i) => !['pack', 'hand', 'arm'].includes(parts[i]) && box.containsPoint(p.copy(q))).length; /* (the arm that has it by its top) */ if (inside > most) [most, when] = [inside, s];
     }
     assert.equal(most, 0, `${kind}: ${most} points of the body are in the pack at ${when.toFixed(2)} s`); }
 });
@@ -211,7 +211,13 @@ test('a backpack goes round what its body lies in, on the way off and on: throug
       if (off && s > UP) { const top = Math.max(...own.map((q) => q.y)), h = Math.min(...points.filter((_, i) => parts[i] === 'hand').map((q) => Math.min(...own.filter((o) => o.y > top - .06).map((o) => o.distanceTo(q))))); if (h < near) [near, nearAt] = [h, s]; }
       const n = off ? own.filter((p) => solid.some((b) => b.containsPoint(p))).length : 0; if (n > inside) [inside, there] = [n, s]; }
     const say = `${kind} ${at}${far ? ', far' : ''}${walks ? ', walks off' : ''}${cut ? ', given up' : ''}: on their back ${(on - (cut ? IN + cut : UP)).toFixed(2)} s after getting up, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${inside} points of it in the ${kind} at ${there.toFixed(2)} s; ${(over * 100).toFixed(0)} cm over it at ${overAt.toFixed(2)} s, ${(away * 100).toFixed(0)} cm from them at ${awayAt.toFixed(2)} s, a hand ${(near * 100).toFixed(0)} cm from its top at ${nearAt.toFixed(2)} s`; if (process.env.SHOW) console.log('ROUND', say);
-    assert.equal(stood, !cut, say); assert.ok(most < .32, say); assert.ok(inside <= (walks && at === 'lower' ? 5 : 0), say); /* (past the end post, as they walk away along it) */ if (at !== 'upper') assert.ok(!off && on < (cut ? IN + cut : UP) + 2.6, `${say}: not on their back again`); }
+    assert.equal(stood, !cut, say); assert.ok(most < .25, say); assert.equal(inside, 0, say); if (at !== 'upper') assert.ok(!off && on < (cut ? IN + cut : UP) + 2.1, `${say}: not on their back again`);
+    // within an arm's reach of them all the way, with a hand on it, and never over what they lie in (they stand on a mat as they take it off, and are moved off it lying)
+    if (!cut) assert.ok(near < .03, say); if (kind !== 'sleeping_mat') assert.ok(over < .03 && away < .95, say); }
+  // somebody seen for the first time as they lie there: nobody saw where they got in; it goes on from where they get up all the same
+  let away = 0; for await (const { points, parts, model } of frames(windows(entry('bed')), LOOKS['with a backpack'], 2, UP - .3, UP + 2.2, 1 / 30)) {
+    const off = packOf(model)!.userData.off as number, mid = (n: string) => { const own = points.filter((_, i) => parts[i] === n); return own.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(own.length).setY(0); }; if (off > 0 && off < 1) away = Math.max(away, mid('pack').distanceTo(mid('torso'))); }
+  assert.ok(away > 0 && away < .95, `${(away * 100).toFixed(0)} cm from them`);
 });
 test('#11395: whoever lies on a mat lies on it with their legs too, and stays as they lie', async () => {
   const mat = entry('sleeping_mat'), args = parseKitArgs({ shapes: shapeInMetres(mat.looks.shape).shapes, round: 0 }); assert.ok(args.success);

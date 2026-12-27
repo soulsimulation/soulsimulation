@@ -2575,7 +2575,7 @@ export class HumanViews {
       // the near hand sets it down and takes it up, if it has nothing else to do
       if (v.packOff.hand && freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
         const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), i = far[0] <= far[1] ? 0 : 1, arm = v.arms[i];
-        armTo(arm, top, smooth(v.packOff.hand) * contact(far[i], armLen(arm)), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
+        armTo(arm, top, smooth(v.packOff.hand), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
       }
     }
     this.drawHeld(v);

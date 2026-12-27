@@ -10,8 +10,8 @@ export type PackRest = { at: [number, number, number]; tall: number; bind: numbe
  *  holds, and BEFORE them, where one stands); beside something low PAST_STAND past where they stand, or OUT to one side of who lay down on the spot. Of who was found lying in something raised, with nobody having seen from
  *  which side they got in: past the foot of it (FEET_OFF, SIDE_OFF), until they get up. How long it takes off and on, s, and how long after somebody begins to get up it goes back
  *  (from something raised, from the ground), s: they sit on the edge by then. The way, as parts of it: until OFF back off them to ARM (m), from ROUND to ACROSS
- *  round them, from DOWN on also down; lifted by LIFT, m. The hand is on it from HAND on, and takes TOUCH s to get there and to let go. */
-const BESIDE = 0.48, BEFORE = 0.32, BESIDE_LOW = -0.2, PAST_STAND = 0.5, OUT = 0.62, FEET_OFF = 1.3, SIDE_OFF = 0.55, TAKES = 0.8, TAKES_ON = 0.75, ON_AFTER = 0.7, ON_AFTER_GROUND = 0.85, OFF = 0.25, ROUND = 0.1, ACROSS = 0.75, DOWN = 0.4, ARM = 0.5, LIFT = 0.1, HAND = 0.3, TOUCH = 0.2;
+ *  round them, from DOWN on also down; lifted by LIFT, m. The hand is on it from HAND on, as far down as it reaches (until LET_GO), takes TOUCH s to get there and to let go, and its palm is PALM over the pack's top. */
+const BESIDE = 0.48, BEFORE = 0.32, BESIDE_LOW = -0.2, PAST_STAND = 0.5, OUT = 0.62, FEET_OFF = 1.3, SIDE_OFF = 0.55, TAKES = 0.8, TAKES_ON = 0.75, ON_AFTER = 0.7, ON_AFTER_GROUND = 0.85, OFF = 0.25, ROUND = 0.1, ACROSS = 0.75, DOWN = 0.4, ARM = 0.5, LIFT = 0.1, HAND = 0.45, LET_GO = 0.8, TOUCH = 0.2, PALM = 0.06;
 /** How far off it is (0 on the back, 1 on the ground), and when that was; `up`: since when they no longer lie, s; `hand`: how far the near hand is on it. */
 export type PackOff = { k: number; t: number; lies: boolean; spot?: Spot; up?: number; hand?: number };
 /** Who lies at x, z with their feet towards `feet`; `y`: the ground they came from; `at`: where the pack stands, m along them towards the feet and to their side (as `besideThem`). */
@@ -45,7 +45,7 @@ export function packOff(was: PackOff | undefined, t: number, lies: Spot | null, 
   const up = lies ? undefined : was?.lies ? t - Math.min(since, Math.max(0, t - was.t)) : was?.up; // since when they no longer lie: whatever they do next (walk off, turn) does not begin it anew
   const after = up === undefined ? since : t - up, wait = spot?.raised ? ON_AFTER : ON_AFTER_GROUND, to = lies ? 1 : was && was.k > 0 && (after < wait || climbs) ? was.k : 0;
   if (!seen) return { k: lies ? smooth(since / TAKES) >= 1 ? 1 : since / TAKES : 0, t, lies: !!lies, spot };
-  const k = was!.k + Math.min(Math.abs(to - was!.k), dt / (lies ? TAKES : TAKES_ON)) * Math.sign(to - was!.k), holds = !climbs && k > HAND && (lies ? k < 1 : after > wait - TOUCH) ? 1 : 0, hand = was!.hand ?? 0;
+  const k = was!.k + Math.min(Math.abs(to - was!.k), dt / (lies ? TAKES : TAKES_ON)) * Math.sign(to - was!.k), holds = !climbs && k > HAND && (lies ? k < LET_GO : after > wait - TOUCH) ? 1 : 0, hand = was!.hand ?? 0;
   return { k, t, lies: !!lies, spot, up, hand: hand + Math.min(Math.abs(holds - hand), dt / TOUCH) * Math.sign(holds - hand) };
 }
 
@@ -87,13 +87,14 @@ export function placePack(pack: THREE.Object3D, { k, lies, spot }: PackOff, grou
   const round = last === undefined ? roundBy(way, spot.at ? Math.atan2(pz - one.z, px - one.x) - from : undefined) : way + 2 * Math.PI * Math.round((last - way) / (2 * Math.PI)); pack.userData.way = k > ROUND && k < ACROSS ? round : undefined; // (chosen as it begins to go round: before, they may still turn)
   const r = r0 + (ARM - r0) * smooth(k / OFF) + (r1 - ARM) * smooth((k - ROUND) / (ACROSS - ROUND)), th = from + round * smooth((k - ROUND) / (ACROSS - ROUND));
   c.set(one.x + r * Math.cos(th), a.y + (b.y - a.y) * smooth((k - DOWN) / (1 - DOWN)) + LIFT * Math.sin(Math.PI * k), one.z + r * Math.sin(th));
+  if (k >= 1) pack.userData.turn = undefined; // (they lay down and turned over since)
   turned(pack.userData as { turn?: Turn }, smooth((k - ROUND) / (1 - ROUND))); stood.compose(one.set(0, 0, 0), qa, s.setScalar(size)); one.set(...rest.at).applyMatrix4(stood); stood.setPosition(c.sub(one));
   stood.multiply(bind); inv.copy(chest.matrixWorld).invert().multiply(stood).decompose(pack.position, pack.quaternion, pack.scale); pack.updateMatrixWorld(true);
 }
 
-/** The top of the pack where it is now, world m: where a hand takes it. */
+/** Where a hand has the pack by its top, where it is now, world m. */
 export function packTop(pack: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
-  const rest = pack.userData.rest as PackRest; return out.set(rest.at[0], rest.at[1] + rest.tall, rest.at[2]).applyMatrix4(worn.copy(pack.matrixWorld).multiply(inv.fromArray(rest.bind).invert()));
+  const rest = pack.userData.rest as PackRest; return out.set(rest.at[0], rest.at[1] + rest.tall, rest.at[2]).applyMatrix4(worn.copy(pack.matrixWorld).multiply(inv.fromArray(rest.bind).invert())).addScaledVector(UP, PALM);
 }
 
 /** After a body was moved with what it lies in: a pack that is off goes by `whole`, the move of the whole thing (null: it stays), as `before` (its world matrix then) has it. */
