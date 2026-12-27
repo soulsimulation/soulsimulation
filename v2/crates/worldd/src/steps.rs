@@ -20,6 +20,7 @@ mod quiet;
 pub(super) use quiet::Quiet;
 #[path = "engine/backs_out.rs"]
 mod backs_out;
+pub(super) use backs_out::Stops;
 #[path = "engine/who_carries.rs"]
 mod who_carries;
 pub(super) use who_carries::Failed;

@@ -91,10 +91,11 @@ impl Aside {
         self.far.is_some()
     }
 
-    /// It looks far off from the start, at the places it was led to before as well: something may have changed.
-    fn looks_far(&mut self) {
+    /// It looks far off from the start, at the places it was led to before as well: something may have changed. Not
+    /// `any`: as if there were none.
+    fn looks_far(&mut self, any: bool) {
         self.went.clear();
-        self.far = Some(Some(0));
+        self.far = Some(any.then_some(0));
     }
 
     /// What the build says while its crew has a way aside.
@@ -170,7 +171,7 @@ impl Engine {
         Some((k.board, k.track.first()?.0))
     }
 
-    /// One pass of `crew` on its way aside. None when it has none.
+    /// What `crew` does this pass in place of its ordinary step. None: its ordinary step is asked.
     pub(super) fn goes_aside(
         &mut self,
         tree: &Tree,
@@ -182,6 +183,20 @@ impl Engine {
         if let Some(said) = self.stands_for_them(tree, crew, now) {
             return Some(Step::Waits(said));
         }
+        let step = self.on_way_aside(tree, b, crew, now, busy);
+        let lift = self.lift_of(crew);
+        step.or_else(|| Some(Step::Waits(self.stops.stopped(goal_of(tree, crew)?, lift?)?)))
+    }
+
+    /// One pass of `crew` on its way aside. None when it has none.
+    fn on_way_aside(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> Option<Step> {
         let mut a = self.asides.remove(&crew)?;
         if self.lift_of(crew) != Some(a.lift) {
             return None;
@@ -233,7 +248,8 @@ impl Engine {
         cause: Because,
         now: Micros,
     ) {
-        let Some(lift) = self.lift_of(crew).filter(|_| !self.no_asides) else {
+        let ordinary = !matches!(cause, Because::Stuck(..));
+        let Some(lift) = (self.lift_of(crew)).filter(|_| !(self.no_asides && ordinary)) else {
             return;
         };
         let was = self.asides.remove(&crew).filter(|a| a.lift == lift);
@@ -251,7 +267,7 @@ impl Engine {
         });
         if let Because::Stuck(true) = cause {
             a.why = why;
-            a.looks_far();
+            a.looks_far(!self.no_asides);
         }
         // A way it was on is over, or this would not be asked: with no other, the crew goes on with its ordinary part.
         a.way = None;
