@@ -1918,7 +1918,15 @@ export class HumanViews {
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
-    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h);
+    const talks = Math.min(1, talkW + ([[lib.cur, curW], [lib.prev, prevW]] as const).reduce((sum, [one, share]) => one?.clip === 'Sitting_Talking_Loop' ? sum + share : sum, 0));
+    // (#11419: by how much each hand has nothing to do: one that talks, holds, reaches, presses or has its place in what the body does is not laid down first)
+    const idleHand = (arm: Arm) => {
+      const side = armSide(v, v.arms.indexOf(arm)), k = side === 'left' ? 0 : 1;
+      if (gripping || hands[side] || canonicalHeld && [...this.heldPictures.get(h.name) ?? []].some(([id, current]) => current.hand === side && heldAs(v, id, current))) return 0;
+      const goal = act?.hands?.[k] || act?.rootHands?.[k] ? (act.handWeights?.[k] ?? 1) * (act.handW?.[k] ?? 1) : 0;
+      return (1 - talks) * (1 - Math.max(goal, carried && !canonicalHeld && side === (namedHand ?? carrySide(wantProp!)) ? carryW : 0, ...(v.formPress ?? []).map((press) => press.hand === side ? pressWeight(press, tSec) : 0)));
+    };
+    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h, v.surf.hand, idleHand);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();

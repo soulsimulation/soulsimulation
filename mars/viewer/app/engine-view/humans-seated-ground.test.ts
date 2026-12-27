@@ -130,8 +130,8 @@ test('seated foot support does not retarget native hands, held objects or paired
       return skin(views, base.id).filter(p => /^(UpperArm|LowerArm|Wrist|Index|Middle|Ring|Pinky|Thumb)/.test(p.bone));
     };
     const a = draw(0), b = draw(.05); assert(a.length > 1000);
-    // (#11395: a hand that rests lies on its thigh, which goes up with the foot, by less than the floor; one with a goal stays there, checked above, and only its elbow gives)
-    assert(separation(a, b) < ('hands' in owner ? .015 : .045), 'lower support changes cannot acquire an existing hand/contact owner');
+    // (#11395: a hand that rests lies on its thigh, which goes up with the foot, at its front as far as the floor (#11419: 5.0 cm the cloth, 5.2 cm the finger on it); one with a goal stays there, checked above, and only its elbow gives)
+    assert(separation(a, b) < ('hands' in owner ? .015 : .055), 'lower support changes cannot acquire an existing hand/contact owner');
   } } finally { views.clear(); setHumanGround(null); }
 });
 

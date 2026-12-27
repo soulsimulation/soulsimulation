@@ -1,29 +1,33 @@
 import * as THREE from 'three';
-import { armTo, clamp01, palm, setWorldQuat, type Arm, type Leg } from './rig.ts';
+import { armTo, clamp01, palm, setWorldQuat, smooth, turn, type Arm, type Leg } from './rig.ts';
 
 /** Stations along a thigh, hip to knee, and directions round it. */
 const ALONG = 7, ROUND = 16;
 /** How far off the skin the middle of a wrist, a knuckle and a fingertip is on a hand that lies on something, m; how many steps a hand is lifted at most, and how long one is. */
 const WRIST = 0.04, KNUCKLE = 0.022, TIP = 0.01, STEPS = 20, STEP = 0.015;
+/** #11419: from how far above the thigh a palm is laid down on it, all of the way and not at all, m; how far its skin is then off the cloth, m; and how a finger at rest is bent at its middle and its last joint, rad. */
+const LAID = 0.09, OFF = 0.15, SKIN = 0.001, FOOT = 0.02, BENT = [0.35, 0.25];
 type Refs = { mesh: THREE.SkinnedMesh; idx: readonly number[] }[];
 /** A thigh as it is drawn, clothes and all, in its bone's own frame: the way to the knee, two ways across it, and how far the skin is from the bone, per station and direction. */
 type Thigh = { axis: THREE.Vector3; long: number; across: [THREE.Vector3, THREE.Vector3]; far: Float32Array; most: number };
 const thighs = new WeakMap<THREE.Object3D, Thigh>();
-const _p = new THREE.Vector3(), _u = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+const _p = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 
 function thighOf(leg: Leg, refs: Refs): Thigh {
   const known = thighs.get(leg.upper); if (known) return known;
   leg.upper.updateWorldMatrix(true, true);
-  const axis = leg.upper.worldToLocal(leg.lower.getWorldPosition(new THREE.Vector3())), long = axis.length(); axis.normalize();
+  // (as the body was modelled, so it is the same whenever it is first asked for)
+  const bind = refs.map(({ mesh: { skeleton: { bones, boneInverses } } }) => [bones.indexOf(leg.upper as THREE.Bone), bones.indexOf(leg.lower as THREE.Bone)].map((i) => boneInverses[i])).find(([a, b]) => a && b);
+  const axis = bind ? new THREE.Vector3().setFromMatrixPosition(bind[1].clone().invert()).applyMatrix4(bind[0]) : leg.upper.worldToLocal(leg.lower.getWorldPosition(new THREE.Vector3())), long = axis.length(); axis.normalize();
   const one = new THREE.Vector3(Math.abs(axis.x) < 0.7 ? 1 : 0, Math.abs(axis.x) < 0.7 ? 0 : 1, 0); one.addScaledVector(axis, -one.dot(axis)).normalize();
   const t: Thigh = { axis, long, across: [one, new THREE.Vector3().crossVectors(axis, one)], far: new Float32Array(ALONG * ROUND), most: 0 };
   const own = (b: THREE.Object3D | null) => { while (b && b !== leg.upper) { if (b === leg.lower) return false; b = b.parent; } return !!b; };
   for (const { mesh, idx } of refs) {
-    const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton;
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton, whole = bones.indexOf(leg.upper as THREE.Bone);
     for (const i of idx) {
       let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j;
       const b = skinIndex.getComponent(i, k); if (!own(bones[b])) continue;
-      _p.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[b]); if (bones[b] !== leg.upper) leg.upper.worldToLocal(bones[b].localToWorld(_p));
+      _p.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[whole < 0 ? b : whole]); if (whole < 0) leg.upper.worldToLocal(bones[b].localToWorld(_p));
       const [n, w, d] = cell(t, _p), a = Math.round(n), r = Math.round(w) % ROUND, c = a * ROUND + r; if (a >= 0 && a < ALONG && d > t.far[c]) t.far[c] = d;
     }
   }
@@ -40,16 +44,15 @@ function cell(t: Thigh, p: THREE.Vector3): [number, number, number] {
   const n = p.dot(t.axis), x = p.dot(t.across[0]), y = p.dot(t.across[1]);
   return [n / t.long * (ALONG - 1), (Math.atan2(y, x) / (2 * Math.PI) + 1) % 1 * ROUND, Math.hypot(x, y)];
 }
-/** How deep `p` (the bone's frame) is under the skin grown by `off`; none past the hip and the knee. */
-function deep(t: Thigh, p: THREE.Vector3, off: number): number {
-  const [n, w, d] = cell(t, p); if (n < -0.5 || n > ALONG - 0.5) return -1;
+/** How deep `p` (the bone's frame) is under the skin grown by `off`; the thigh ends within `end` stations past the hip and the knee. */
+function deep(t: Thigh, p: THREE.Vector3, off: number, end = 0.5): number {
+  const [n, w, d] = cell(t, p); if (n < -end || n > ALONG - 1 + end) return -1;
   const a = Math.max(0, Math.min(ALONG - 1.001, n)), i = Math.floor(a), r = Math.floor(w) % ROUND, s = (r + 1) % ROUND, x = a - i, y = w - Math.floor(w), at = (k: number, l: number) => t.far[k * ROUND + l];
-  return ((at(i, r) * (1 - y) + at(i, s) * y) * (1 - x) + (at(i + 1, r) * (1 - y) + at(i + 1, s) * y) * x + off) * clamp01((n + 0.5) * 2) * clamp01((ALONG - 0.5 - n) * 2) - d;
+  return ((at(i, r) * (1 - y) + at(i, s) * y) * (1 - x) + (at(i + 1, r) * (1 - y) + at(i + 1, s) * y) * x + off) * clamp01((n + end) / end) * clamp01((ALONG - 1 + end - n) / end) - d;
 }
 /** How far up `p` (the world) must go to be out of the thigh, m. */
-function lift(t: Thigh, leg: Leg, p: THREE.Vector3, off: number): number {
-  _m.copy(leg.upper.matrixWorld).invert(); const size = leg.upper.getWorldScale(_s).y || 1;
-  _p.copy(p).applyMatrix4(_m); _u.set(0, 1, 0).transformDirection(_m).multiplyScalar(1 / size);
+function lift({ t, into, size }: Lap, p: THREE.Vector3, off: number): number {
+  _p.copy(p).applyMatrix4(into); _u.set(0, 1, 0).transformDirection(into).multiplyScalar(1 / size);
   const at = new THREE.Vector3(), inside = (up: number) => deep(t, at.copy(_p).addScaledVector(_u, up), off / size) > 0;
   // (only where the way up is as near to the bone as the skin is anywhere)
   const along = _u.dot(t.axis), here = _p.dot(t.axis), a = _u.lengthSq() - along * along, b = _p.dot(_u) - here * along, c = _p.lengthSq() - here * here - (t.most + off / size) ** 2, root = b * b - a * c;
@@ -61,19 +64,103 @@ function lift(t: Thigh, leg: Leg, p: THREE.Vector3, off: number): number {
   return hi;
 }
 
+/** A thigh as it lies in this picture: the way out of its bone's frame and into it, and the bone's size. */
+type Lap = { t: Thigh; from: THREE.Matrix4; into: THREE.Matrix4; size: number };
+const _at = new THREE.Vector3();
+/** How far `p` (the world) is over the skin of a thigh, m (one that goes straight on past the hip and the knee, so a palm there has the same way down as one before it; with `end`, as `deep` has it), and with `out` the way straight off it there (over a palm's width, so no fold of the cloth turns a hand). */
+function over({ t, from, into, size }: Lap, p: THREE.Vector3, out?: THREE.Vector3, end = 1e6): number {
+  const at = _at.copy(p).applyMatrix4(into), d = -deep(t, at, 0, end);
+  if (out) {
+    const h = 0.03 / size, q = new THREE.Vector3(), way = (x: THREE.Vector3) => deep(t, q.copy(at).addScaledVector(x, -h), 0, 1e6) - deep(t, q.copy(at).addScaledVector(x, h), 0, 1e6);
+    out.set(0, 0, 0); for (const x of [t.axis, ...t.across]) out.addScaledVector(x, way(x)); out.normalize().transformDirection(from);
+  }
+  return d * size;
+}
+
+/** The skin a hand lies on: the lowest points of the palm in the wrist's frame, one for each of PADS by PADS fields, and how thick each finger is under its joints 2 to 4, m. */
+type Hand = { pads: THREE.Vector3[]; finger: number[] };
+const PADS = 4;
+const hands = new WeakMap<THREE.Object3D, Hand>();
+function handOf(arm: Arm, refs: Refs | undefined): Hand | undefined {
+  const known = hands.get(arm.hand); if (known) return known;
+  // All as the body was modelled (its bind pose), so it is the same whatever the hand does as it is first asked for.
+  const bind = new Map<THREE.Object3D, THREE.Matrix4>(); for (const { mesh } of refs ?? []) mesh.skeleton.bones.forEach((b, i) => { if (!bind.has(b)) bind.set(b, mesh.skeleton.boneInverses[i].clone().invert()); });
+  if (![arm.hand, ...arm.fingers].every((o) => bind.has(o))) return undefined;
+  const world = (o: THREE.Object3D) => new THREE.Vector3().setFromMatrixPosition(bind.get(o)!), size = Math.round(arm.hand.getWorldScale(_s).y / new THREE.Vector3().setFromMatrixScale(bind.get(arm.hand)!).y * 1e6) / 1e6, own = bind.get(arm.hand)!.clone().invert();
+  const side = new THREE.Vector3().copy(arm.curlAxis!).transformDirection(bind.get(arm.hand)!), [wrist, first, last] = [arm.hand, arm.fingers[1], arm.fingers[13]].map(world), long = first.distanceTo(wrist), ahead = first.clone().add(last).multiplyScalar(0.5).sub(wrist).normalize();
+  const down = new THREE.Vector3().crossVectors(first.clone().sub(wrist), last.clone().sub(wrist)).normalize(); if (down.dot(new THREE.Vector3().crossVectors(side, ahead)) < 0) down.negate();
+  // each bone's origin and the way its skin is measured from there: a finger's straight off it, toward the palm
+  const from = new Map<THREE.Object3D, [THREE.Vector3, THREE.Vector3, number]>([arm.hand, ...[0, 4, 8, 12].map((j) => arm.fingers[j])].map((o) => [o, [wrist, down, -1]]));
+  arm.fingers.forEach((o, j) => { if (j % 4) { const a = world(j % 4 < 3 ? o : arm.fingers[j - 1]), b = world(j % 4 < 3 ? arm.fingers[j + 1] : o); from.set(o, [world(o), new THREE.Vector3().crossVectors(side, b.sub(a)).normalize(), j]); } });
+  const h: Hand = { pads: [], finger: new Array(16).fill(0) }, low = new Map<number, number>(), at = new THREE.Vector3();
+  for (const { mesh, idx } of refs ?? []) {
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones } = mesh.skeleton;
+    for (const i of idx) {
+      let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j;
+      const m = from.get(bones[skinIndex.getComponent(i, k)]); if (!m) continue;
+      const d = _p.copy(at.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix)).sub(m[0]).dot(m[1]);
+      if (m[2] >= 0) { h.finger[m[2]] = Math.max(h.finger[m[2]], d * size); continue; }
+      const field = (x: number) => Math.max(0, Math.min(PADS - 1, Math.floor(x * PADS))), c = field(_p.copy(at).sub(wrist).dot(ahead) / long) * PADS + field(_p.copy(at).sub(wrist).dot(side) / long + 0.5);
+      if (d > (low.get(c) ?? 0)) { low.set(c, d); h.pads[c] = at.clone().applyMatrix4(own); }
+    }
+  }
+  h.pads = h.pads.filter(Boolean); h.finger = h.finger.map((d) => d || 0.01); hands.set(arm.hand, h); return h;
+}
+
+/** #11419: a hand near the thigh lies down on it, by the share `w`: the palm turned to the skin and on it, each finger bent at rest and let down from its knuckle until it touches. */
+function layDown(arm: Arm, skin: Refs | undefined, on: Lap[], w: number, body: THREE.Object3D) {
+  if (!arm.curlAxis || arm.fingers.length < 16 || !on.length) return;
+  const thick = handOf(arm, skin); if (!thick) return;
+  const at = palm(arm, new THREE.Vector3()), [lap, d] = on.map((o) => [o, over(o, at)] as const).reduce((a, b) => b[1] < a[1] ? b : a);
+  const n = cell(lap.t, at.clone().applyMatrix4(lap.into))[0];
+  const k = w * (1 - smooth((d - LAID) / (OFF - LAID))) * (1 - smooth(Math.max(-n, n - (ALONG - 1)))); if (k < 1e-3) return; // (a palm past the hip or the knee is on no thigh)
+  // The wrist and the knuckles of the first and the last finger are three feet it stands on: set down one after the other, then up or down until the skin of the palm just lies on the thigh.
+  const world = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), held = arm.hand.getWorldQuaternion(new THREE.Quaternion()), back = held.clone().invert();
+  const feet = [arm.hand, arm.fingers[1], arm.fingers[13]].map((o) => ({ p: world(o).sub(at).applyQuaternion(back), off: FOOT }));
+  const laid = held.clone(), goal = at.clone(), off = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Quaternion(), m = new THREE.Matrix4();
+  const stands = ([wrist, first, last]: THREE.Vector3[]) => { const ahead = first.clone().add(last).multiplyScalar(0.5).sub(wrist).normalize(), up = new THREE.Vector3().crossVectors(first.clone().sub(last), ahead).normalize(); return new THREE.Quaternion().setFromRotationMatrix(m.makeBasis(up, ahead, new THREE.Vector3().crossVectors(up, ahead))); };
+  const own = stands(feet.map((f) => f.p)).invert();
+  for (let turns = 0; turns < 4; turns++) {
+    const now = feet.map((f) => f.p.clone().applyQuaternion(laid).add(goal)), down = now.map((x, i) => { const d = over(lap, x, off); return x.clone().addScaledVector(off, feet[i].off - d); });
+    laid.multiplyQuaternions(stands(down), own); goal.set(0, 0, 0); down.forEach((x, i) => goal.add(x).sub(p.copy(feet[i].p).applyQuaternion(laid))); goal.multiplyScalar(1 / 3);
+  }
+  const size = arm.hand.getWorldScale(new THREE.Vector3());
+  let deepest = -FOOT; for (const x of thick.pads) deepest = Math.max(deepest, 0.006 - over(lap, p.copy(x).sub(arm.palmLocal).multiply(size).applyQuaternion(laid).add(goal)));
+  over(lap, goal, off); goal.addScaledVector(off, deepest);
+  const hand = held.clone().slerp(laid, k); goal.lerpVectors(at, goal, k);
+  const shoulder = world(arm.upper), pole = world(arm.lower).sub(shoulder.clone().add(at).multiplyScalar(0.5));
+  // (the arm brings the palm there as the hand is held now, so the hand is turned first, and once more after it)
+  for (let turns = 0; turns < 2; turns++) { setWorldQuat(arm.hand, hand); armTo(arm, goal, 1, 0.99, body, pole); }
+  setWorldQuat(arm.hand, hand); arm.upper.updateMatrixWorld(true);
+  const axis = new THREE.Vector3().copy(arm.curlAxis).applyQuaternion(hand);
+  // One chain is let down from its first joint until it touches: its points as they are now are turned about that joint, and the bones moved once.
+  const letDown = (root: THREE.Object3D, chain: THREE.Object3D[], thick: number[], axis: THREE.Vector3, lo: number, hi: number) => {
+    const a = world(root), points = chain.map(world); points.push(points[1].clone().addScaledVector(points[1].clone().sub(points[0]), 0.7)); for (const x of points) x.sub(a);
+    const clear = (angle: number) => { q.setFromAxisAngle(axis, angle); return points.every((x, n) => over(lap, p.copy(x).applyQuaternion(q).add(a), undefined, 0.75) > SKIN + thick[n]); };
+    for (let n = 0; n < 8; n++) { const mid = (lo + hi) / 2; if (clear(mid)) lo = mid; else hi = mid; }
+    turn(root, axis, lo * k);
+  };
+  for (let f = 0; f < 4; f++) {
+    const [knuckle, middle, last] = [1, 2, 3].map((j) => arm.fingers[f * 4 + j]), r = [1, 2, 3].map((j) => thick.finger[f * 4 + j]);
+    turn(middle, axis, BENT[0] * k); turn(last, axis, BENT[1] * k);
+    letDown(knuckle, [middle, last], [Math.max(r[0], r[1]), Math.max(r[1], r[2]), r[2]], axis, -0.6, 0.9);
+  }
+  if (arm.thumb.length === 3) { const to = world(arm.thumb[2]).sub(world(arm.thumb[0])).cross(p.copy(off).negate()); if (to.lengthSq() > 1e-6) letDown(arm.thumb[0], [arm.thumb[1], arm.thumb[2]], [0.012, 0.01, 0.008], to.normalize(), -0.5, 0.6); }
+}
 /** #11395: a hand that rests on a lap lies on the thigh as this body has it, not in it: the seat's clip knows one thickness. Lifts each arm by what it
  *  is under the skin, by the share `w`, and keeps the way the hand and the elbow point. A hand that is clear already stays where it is. */
-export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, w: number, body: THREE.Object3D) {
+export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, w: number, body: THREE.Object3D, hand?: ReadonlyMap<number, Refs>, idle = (_: Arm) => 1) {
   if (!skin || w <= 0) return;
+  const on: Lap[] = legs.flatMap((leg) => { const refs = skin.get(leg.side); if (!refs) return []; const t = thighOf(leg, refs); leg.upper.updateWorldMatrix(true, false); return [{ t, from: leg.upper.matrixWorld, into: leg.upper.matrixWorld.clone().invert(), size: leg.upper.getWorldScale(new THREE.Vector3()).y || 1 }]; });
   for (const arm of arms) {
     // (four joints a finger: the first, the middle and the last finger, where they leave the hand and at their ends)
-    const points = ([[arm.hand, WRIST], ...[1, 5, 13].map((n) => [arm.fingers[n], KNUCKLE]), ...[3, 7, 15].map((n) => [arm.fingers[n], TIP])] as [THREE.Object3D | undefined, number][]).filter((x): x is [THREE.Object3D, number] => !!x[0]);
-    let up = 0;
-    for (const leg of legs) { const refs = skin.get(leg.side); if (!refs) continue; const t = thighOf(leg, refs); leg.upper.updateWorldMatrix(true, false);
-      for (const [o, off] of points) up = Math.max(up, lift(t, leg, o.getWorldPosition(new THREE.Vector3()), off)); }
-    if (up * w < 1e-4) continue;
-    const held = arm.hand.getWorldQuaternion(_q).clone(), shoulder = arm.upper.getWorldPosition(new THREE.Vector3()), at = palm(arm, new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3()), goal = at.clone(); goal.y += up * w;
-    armTo(arm, goal, 1, 0.99, body, elbow.sub(shoulder.add(at).multiplyScalar(0.5)));
-    setWorldQuat(arm.hand, held); arm.upper.updateMatrixWorld(true);
+    const points = ([[arm.hand, WRIST], ...[1, 5, 13].map((n) => [arm.fingers[n], KNUCKLE]), ...[3, 7, 15].map((n) => [arm.fingers[n], TIP])] as [THREE.Object3D | undefined, number][]).flatMap(([o, off]) => o ? [[o.getWorldPosition(new THREE.Vector3()), off] as const] : []);
+    let up = 0; for (const lap of on) for (const [p, off] of points) up = Math.max(up, lift(lap, p, off));
+    if (up * w >= 1e-4) {
+      const held = arm.hand.getWorldQuaternion(_q).clone(), shoulder = arm.upper.getWorldPosition(new THREE.Vector3()), at = palm(arm, new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3()), goal = at.clone(); goal.y += up * w;
+      armTo(arm, goal, 1, 0.99, body, elbow.sub(shoulder.add(at).multiplyScalar(0.5)));
+      setWorldQuat(arm.hand, held); arm.upper.updateMatrixWorld(true);
+    }
+    layDown(arm, hand?.get(arm.side), on, w * idle(arm), body);
   }
 }

@@ -382,18 +382,25 @@ test('#11350: the hand that greets from a seat sets out from the lap and comes b
 
 /** A slim small body, a heavy one and a tall one, dressed alike. */
 const SIZES = { small: { height: 1.5, ...BODIES.slim }, heavy: { height: 1.7, ...BODIES.heavy }, tall: { height: 2, ...BODIES.average } };
-test('#11395: a hand that rests in the lap lies on the thigh, whatever body it is, and none hangs in the hip of one who stands', async (t) => {
+test('#11395, #11419: a hand that rests in the lap lies on the thigh with its palm and every finger, whatever body it is, and none hangs in the hip of one who stands', async (t) => {
   for (const [n, [size, shape]] of Object.entries(SIZES).entries()) for (const [f, frame] of (['masc', 'fem'] as const).entries()) {
     const id = 100 + 2 * n + f, masc = frame === 'masc';
     dressed.set(`dressed-${id}`, await kit.template({ ...appearanceFromSeed(5 * 7919 + 3), ...both, frame, face: masc ? 'open' : 'soft', hair: 'short', top: masc ? 'shirt' : 'tank', bottom: masc ? 'jeans' : 'slacks', bag: 'none', ...shape } as never));
     for (const seated of [true, false]) await t.test(`${frame}, ${size}, ${seated ? 'seated' : 'standing'}`, () => {
-      let least = Infinity;
+      let least = Infinity; const skin: Record<string, [number, number]> = {};
       film({ move: 'handshake', ends: [1, 2], ...(seated ? { seated: true as const } : {}), gap: 0.9, dressed: [id, id] }, -2, -1.4, 5, (humans, who, s) => {
         if (s < -1.7) return;
         const legs = trunkOf(humans, who[1], /leg|hips/i), arms = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(who[1])!.arms;
         for (const a of arms) for (const o of [a.hand, a.fingers[5], a.fingers[7]]) least = Math.min(least, off(o.getWorldPosition(new THREE.Vector3()), legs));
+        // #11419: how far the skin of the palm, of each finger's end and of the thumb is off the cloth where it is nearest
+        if (seated) for (const side of ['L', 'R']) for (const part of ['(Index|Middle|Ring|Pinky)1', 'Index[34]', 'Middle[34]', 'Ring[34]', 'Pinky[34]', 'Thumb[23]']) {
+          const near = Math.min(...trunkOf(humans, who[1], new RegExp(`^${part}${side}`)).flatMap((x) => [x.a, x.b, x.c]).map((p) => off(p, legs))), was = skin[part + side] ??= [near, near];
+          was[0] = Math.min(was[0], near); was[1] = Math.max(was[1], near);
+        }
       });
       assert.ok(least > -0.005, `a hand is ${(-least * 100).toFixed(1)} cm inside the leg`);
+      const far = Object.entries(skin).filter(([, [lo, hi]]) => !(lo > -0.015 && hi < 0.015)).map(([part, d]) => `${part} ${d.map((x) => (x * 100).toFixed(1)).join(' to ')} cm`);
+      assert.ok(!seated || Object.keys(skin).length === 12 && !far.length, `a hand does not lie on the cloth: ${far.join(', ')}`);
     });
   }
 });
