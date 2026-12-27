@@ -836,6 +836,10 @@ export class WorldEntityLayer {
     const opens = await framing; if (signal.aborted) return;
     const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : opens?.(this, innerWidth / Math.max(1, innerHeight)) ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
+    // #11010: the full ground near its camera is asked for now, and waited for once the plan is made: its files are on their way meanwhile
+    const askGround = () => this.land!.first([[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], farGround?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS);
+    const TRIAL = q.get('land') ?? 'now', T = (n: string) => { try { performance.mark(`sim:land-${n}`); } catch { /* no User Timing */ } }; // TRIAL: ?land=late | now
+    const groundComes = this.land && TRIAL === 'now' ? (() => { const p = askGround(); T(`asked-${(this.land as unknown as { asked: string }).asked.split(' ').length}`); return p; })() : null;
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
@@ -866,7 +870,7 @@ export class WorldEntityLayer {
       // P7 (phone): only the sectors near the arrival are baked at full detail before the card; the rest are drawn from a
       // coarse direct sample (no tile bakes, ~1/16 of the height samples) and refined during the fill
       // lane L3: the first build's playa mottling runs in a worker (terrain-mottle.ts); PERF-SNAPSHOT: a sector per step, in slices
-      if (this.land) { await this.land.first([[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], farGround?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS); if (signal.aborted || this.model !== m) return; }   // #10191
+      if (this.land) { T('wait'); await (groundComes ?? askGround()); T(`had-${this.land.size}`); if (signal.aborted || this.model !== m) return; }   // #10191
       let until = performance.now() + buildSliceMs(0);
       for (const _ of this.terrainSteps(undefined, true, progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, [pose.eye, pose.target])) {
         if (performance.now() < until) continue;
