@@ -80,4 +80,4 @@ jobs:
             node v2/tools/import-eden/export/export.ts --template "worlds/templates/$t.json" --out "worlds/templates/l10-$t/facts.json"
           done
       - name: Import, the client with its own kit
-        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" l10-littlemartians-two pond-village
+        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" l10-littlemartians-two

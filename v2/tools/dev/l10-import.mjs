@@ -54,9 +54,11 @@ for (const name of names) try {
   const again = w.god('import', f), twice = all(w, `${name}-twice`);
   must('a second import', { ok: again.ok, placed: again.placed, things: twice.nodes.length }, { ok: true, placed: 0, things: now.nodes.length });
   { // the same place once more, as another world's: every thing of it is where one of the creator's own stands
-    const other = join(out, `${name}-other.json`); writeFileSync(other, readFileSync(f, 'utf8').replaceAll(file.nodes[0].id.split('-')[0], 'ab'.repeat(16)));
+    const other = join(out, `${name}-other.json`), moved = JSON.parse(readFileSync(f, 'utf8').replaceAll(file.nodes[0].id.split('-')[0], 'ab'.repeat(16))), g = moved.nodes.find((n) => plain(n.kind) === 'eden:ground').id;
+    for (const n of moved.nodes) if (n.parent === g && n.pose) n.pose.at[0] = typeof n.pose.at[0] === 'string' ? String(Number(n.pose.at[0]) + 500_000) : n.pose.at[0] + 500_000;
+    writeFileSync(other, JSON.stringify(moved)); console.log('half a metre beside itself', JSON.stringify({ dry: w.god('import', other, '--dry').say }));
     const n0 = things(), t1 = Date.now(), o = w.god('import', other); console.log(`onto itself ${((Date.now() - t1) / 1000).toFixed(1)} s`, JSON.stringify({ placed: o.placed, no_room: o.no_room?.length, more: o.more_no_room }), some(o).slice(0, 700));
-    if (o.undo_all) console.log('and back', w.god(...o.undo_all.split(' ').slice(1)).ok); must('what stood before stands', things(), n0);
+    if (o.undo_all) console.log('and back', w.god(...o.undo_all.split(' ').slice(1)).ok); must('what stood before stands', things(), n0); if (things() !== n0) await w.end();
   }
   if (a.undo_all) { const u = w.god(...a.undo_all.split(' ').slice(1)); must('one undo leaves what stood before', { ok: u.ok, things: w.god('describe').nodes.length }, { ok: true, things: before }); } else must('it names its undo', false, true);
   await w.end();
