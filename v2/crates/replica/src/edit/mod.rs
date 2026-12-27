@@ -852,6 +852,49 @@ struct New {
     parent: Ref,
 }
 
+/// Refused `kind.too-many`: with what `ops` place, more things of the world would look at what is near them than it runs
+/// ([`reactions::NEAR_MOST`]). `new`: the kinds this batch defines.
+fn not_too_many_look<'a>(
+    tree: &crate::tree::Tree,
+    new: impl Iterator<Item = (&'a str, &'a crate::rules::json::Value)>,
+    ops: &[Op],
+) -> Result<(), Refused> {
+    if !ops.iter().any(|op| matches!(op, Op::Place { .. })) {
+        return Ok(());
+    }
+    let mut look: BTreeSet<String> = new
+        .filter(|(_, e)| reactions::looks_near(e))
+        .map(|(full, _)| full.to_owned())
+        .collect();
+    for (_, full, bytes) in defined::nodes(tree) {
+        if defined::stored(&full, &bytes).is_some_and(|d| reactions::looks_near(&d.entry)) {
+            look.insert(full);
+        }
+    }
+    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if look.contains(kind.as_str()));
+    let Some(first) = ops.iter().position(looks) else {
+        return Ok(());
+    };
+    let mut there = ops.iter().filter(|op| looks(op)).count();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        let of_it = |n: &crate::tree::NodeRef<'_>| look.contains(n.kind().as_str());
+        there += usize::from(tree.node(h).as_ref().is_some_and(of_it));
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    if there <= reactions::NEAR_MOST {
+        return Ok(());
+    }
+    refuse(
+        Some(first),
+        "kind.too-many",
+        format!(
+            "{there} things that look at who is near them; a world has {} at most",
+            reactions::NEAR_MOST
+        ),
+    )
+}
+
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
@@ -936,35 +979,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             })?;
         }
     }
-    // A world holds so many things that look at what is near them, and no more.
-    let looking = defined::nodes(tree);
-    let looking = looking.iter().filter_map(|(_, full, bytes)| {
-        let d = defined::stored(full, bytes)?;
-        reactions::looks_near(&d.entry).then(|| full.clone())
-    });
-    let new = made.values().filter(|(.., e)| reactions::looks_near(e));
-    let looking: BTreeSet<String> = looking.chain(new.map(|(full, ..)| full.clone())).collect();
-    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if looking.contains(kind.as_str()));
-    let placed = edit.ops.iter().enumerate().filter(|(_, op)| looks(op));
-    let placed: Vec<usize> = placed.map(|(i, _)| i).collect();
-    if let Some(first) = placed.first() {
-        let (mut there, mut open) = (placed.len(), vec![tree.root()]);
-        while let Some(h) = open.pop() {
-            let looks = tree.node(h).filter(|n| looking.contains(n.kind().as_str()));
-            there += usize::from(looks.is_some());
-            open.extend(tree.children(h).unwrap_or(&[]));
-        }
-        if there > reactions::NEAR_MOST {
-            return refuse(
-                Some(*first),
-                "kind.too-many",
-                format!(
-                    "{there} things that look at who is near them; a world has {} at most",
-                    reactions::NEAR_MOST
-                ),
-            );
-        }
-    }
+    let new = made.values().map(|(full, _, _, e)| (full.as_str(), e));
+    not_too_many_look(tree, new, &edit.ops)?;
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
             && !reach::DRAWN.iter().any(|f| fields.contains_key(f))
