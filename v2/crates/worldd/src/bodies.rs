@@ -545,9 +545,8 @@ pub struct Bodies {
     paces: Paces,
     /// #11543: the world's own rule for how fast a Soul goes on a walk ([`Bodies::ask_pace`]), if it has one.
     pub(crate) pace_rule: Option<crate::addons::pace::Rule>,
-    /// What that rule said for the act each body last started, by its intent, in per cent of the world's own pace: none
-    /// for one that goes at that.
-    own_pace: BTreeMap<Id, (Id, i64)>,
+    /// What that rule said for the acts under way.
+    own_pace: crate::addons::pace::Said,
     /// #8641: the bodies that carry a load with their crew, as the engine last said ([`crate::engine::Engine::tell_laden`]).
     /// Said only in a world whose paces are its own; empty in every other.
     pub(crate) laden: BTreeSet<Id>,
@@ -825,7 +824,7 @@ impl Bodies {
             orders: sim::orders::Orders::new(),
             paces: Paces::default(),
             pace_rule: None,
-            own_pace: BTreeMap::new(),
+            own_pace: Default::default(),
             laden: BTreeSet::new(),
             moves: Moves::new(),
             due: DueList::new(),
@@ -3113,10 +3112,8 @@ impl Bodies {
                 rule.per_cent(&crate::addons::pace::asked(tree, body, &hands, gait, now))
             }
         };
-        match said {
-            Some(per_cent) => self.own_pace.insert(body, (id, per_cent)),
-            None => self.own_pace.remove(&body),
-        };
+        let live = self.live.get(&body).map(|(id, _)| *id);
+        self.own_pace.keep((id, body), said, live);
     }
 
     /// The speed of a walk of `body` at `gait` for the act `id`, µm a second: its world's, as much faster or slower as a
@@ -3129,10 +3126,8 @@ impl Bodies {
             return speed(gait);
         }
         let own = self.paces.speed(gait);
-        match self.own_pace.get(&body) {
-            Some((of, per_cent)) if *of == id => crate::addons::pace::at(own, *per_cent),
-            _ => own,
-        }
+        let said = self.own_pace.of((id, body));
+        said.map_or(own, |per_cent| crate::addons::pace::at(own, per_cent))
     }
 
     /// [`Bodies::start`] for a move the world sends inside a tick (a queue's take, the wind-down's, a follower's walk

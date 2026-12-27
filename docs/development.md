@@ -185,8 +185,9 @@ All that is said of a weather rule above holds for it, and a world may have one 
   world's seed. The head of its `rule.rs` has them in order.
 - It answers 0, the world's own pace, or 50 to 200 per cent of it. No walk goes below 0.7 or above 4 metres a second,
   whatever it answers. The answer holds until that act ends, also when the rain stops on the way.
-- Who follows somebody or gives way is walked by the world, and goes at the world's own pace. Two or more who carry a load
-  together go at the engine's. A walk under way when the world stops goes on at the world's own pace.
+- Who follows somebody keeps up with them, whatever pace that is. Only through a door does the world walk them after their
+  leader, at its own jog; and it walks whoever gives way at its own pace. Two or more who carry a load together go at the
+  engine's. A walk under way when the world stops goes on at the world's own pace.
 - A walk it fails for goes at the world's own pace. `--state` keeps saying since when and why until the next start.
 - Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
   A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a

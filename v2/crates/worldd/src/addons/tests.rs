@@ -1,4 +1,5 @@
 use super::*;
+use replica::ids::{Id, Scope};
 
 fn named(name: &str) -> Named {
     let mut module = vec![SHA2_256, 32];
@@ -117,6 +118,22 @@ fn a_pace_is_a_part_of_the_worlds_own_within_what_a_walk_may_have() {
     let why = rule.failed();
     assert_eq!(why.as_deref(), Some("addon-missing: its file"));
     assert_eq!(rule.failed(), None, "told once");
+}
+
+/// A walk keeps its pace while another act of the same body is asked for: that one may be refused.
+#[test]
+fn what_was_said_for_a_walk_stays_while_the_body_is_on_it() {
+    let id = |n| Id::new(Scope([1; 16]), n).unwrap();
+    let (body, walk, sit, next) = (id(1), id(2), id(3), id(4));
+    let mut said = pace::Said::default();
+    said.keep((walk, body), Some(130), None);
+    said.keep((sit, body), Some(60), Some(walk));
+    assert_eq!(said.of((walk, body)), Some(130));
+    assert_eq!(said.of((sit, body)), Some(60));
+    assert_eq!(said.of((walk, id(9))), None, "another's");
+    said.keep((next, body), None, Some(sit));
+    let all = [walk, sit, next].map(|a| said.of((a, body)));
+    assert_eq!(all, [None, Some(60), None]);
 }
 
 /// The pace's failure stands until the next start, though the next walk goes well: which walk failed, only it can say.

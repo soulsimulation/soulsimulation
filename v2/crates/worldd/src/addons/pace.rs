@@ -4,6 +4,7 @@
 //! answer, the walk goes at the world's own pace, and the host is told ([`Rule::failed`]).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use replica::hatch::Loaded;
 use replica::ids::Id;
@@ -164,6 +165,28 @@ impl Rule {
     /// Why it failed for a walk since this was last asked, if it did.
     pub(crate) fn failed(&self) -> Option<String> {
         self.failed.borrow_mut().take()
+    }
+}
+
+/// What a rule said for the acts under way, by body and act, in per cent of the world's own pace.
+#[derive(Default)]
+pub(crate) struct Said(BTreeMap<Id, Vec<(Id, i64)>>);
+
+impl Said {
+    /// It said `per_cent`, or nothing, for the act `id` that `body` starts. What it said for the act the body is on,
+    /// `live`, stays, as the new one may yet be refused; older ones go.
+    pub(crate) fn keep(&mut self, (id, body): (Id, Id), per_cent: Option<i64>, live: Option<Id>) {
+        let said = self.0.entry(body).or_default();
+        said.retain(|(of, _)| *of != id && Some(*of) == live);
+        said.extend(per_cent.map(|p| (id, p)));
+        if said.is_empty() {
+            self.0.remove(&body);
+        }
+    }
+
+    pub(crate) fn of(&self, (id, body): (Id, Id)) -> Option<i64> {
+        let said = self.0.get(&body)?;
+        said.iter().find(|(of, _)| *of == id).map(|(_, p)| *p)
     }
 }
 
