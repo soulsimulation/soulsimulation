@@ -745,10 +745,18 @@ fn a_low_platform_is_placed_under_who_stands_and_a_deck_is_not() {
         let planned = w.planned(vec![put], (w.world.creator, None), true);
         let planned = planned.expect("nothing else is against it");
         let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
-        let buried = sim::edit::commit(&mut live, &mut ids, &planned, &[who], 7);
+        let there_now = std::slice::from_ref(&who);
+        let buried = sim::edit::commit(&mut live, &mut ids, &planned, there_now, 7);
         let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
         let maps = PreparedMaps::prepare_classes(
-            &w.live, &planned, None, ids, &[], &source, &sizes, &there,
+            &w.live,
+            &planned,
+            None,
+            ids,
+            &[],
+            &source,
+            &sizes,
+            &there,
         );
         said.push([buried.err().map(|r| r.name), maps.err().map(|r| r.name)]);
     }
