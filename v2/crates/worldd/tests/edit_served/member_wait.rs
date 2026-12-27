@@ -400,6 +400,80 @@ fn i11082_a_member_too_short_for_the_part_stands_back_from_the_station_it_shuts(
     assert_eq!(b.opener.sequence, asked, "{tag}: by no command of its own");
 }
 
+/// #9142: five build a timber shade, one of them too short to reach its cloth once that is over the rails, and the cloth is
+/// carried by `carry` together. Who holds it on its way, and what the build says at its end, or once it waits for others.
+fn a_cloth_over_the_reach_of_one(tag: &str, carry: u64) -> (BTreeSet<Id>, Id, Option<Wait>) {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(SHADE.0), SHADE.1);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let mut cloth = None;
+    let mut b = building(
+        tag,
+        (SHADE.0, slots),
+        |entries| {
+            let file = entries.join("shade_cloth.json");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let crew = format!("\"default\": {carry},");
+            assert_eq!(text.matches("\"default\": 4,").count(), 2);
+            std::fs::write(file, text.replace("\"default\": 4,", &crew)).unwrap();
+        },
+        Some("short"),
+        |_, stock, _, _| cloth = Some(stock["cloth"]),
+    );
+    let (w, parent, cloth) = (&b.w, b.parent, cloth.unwrap());
+    let got = b.opener.act("activity:join", parent, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{tag}: {got:?}");
+    let is_in = |k: &u64| in_slot(served_copy(w).0.tree(), b.site, *k).is_some();
+    let nobody = || said_on(w, parent).filter(|s| s.name == "member.nobody-reaches");
+    let from = world_tick(w);
+    let left = |slots: u64| (1..=slots).filter(|k| !is_in(k)).count();
+    while left(5) > 0 && nobody().is_none() {
+        let since = world_since(w, from);
+        assert!(
+            since < Duration::from_secs(400),
+            "{tag}: {} left, {:?}",
+            left(5),
+            said_on(w, parent)
+        );
+        pass(w, Duration::from_millis(500));
+    }
+    let mut held = BTreeSet::new();
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() == GRIPS {
+                let holds = Holds::read(&Value::Map(v.fields.clone())).unwrap();
+                if holds.load == cloth {
+                    held.extend(holds.holds.iter().map(|g| g.body));
+                }
+            }
+        }
+    }
+    eprintln!("{tag}: {} left, {:?}", left(5), said_on(w, parent));
+    assert_eq!(left(5), usize::from(nobody().is_some()), "{tag}");
+    (held, body_of(w, b.opener.soul), nobody())
+}
+
+/// Four who reach it are there: they carry it, and the one too short for it is never sent to a grip of it.
+#[test]
+fn i9142_who_does_not_reach_a_part_in_its_place_is_not_sent_to_it() {
+    let (held, short, said) = a_cloth_over_the_reach_of_one("reach-four", 4);
+    assert_eq!((held.len(), said), (4, None));
+    assert!(!held.contains(&short), "{held:?}");
+}
+
+/// It takes five, and four of them reach it: the build says so, and how tall one is who would, before anybody lifts it.
+#[test]
+fn i9142_a_part_that_too_few_reach_in_its_place_is_never_lifted() {
+    let (held, _, said) = a_cloth_over_the_reach_of_one("reach-five", 5);
+    let words = said.expect("it says so").words;
+    assert!(held.is_empty(), "{held:?}");
+    assert!(
+        words.contains("4 of this build do; next: 1 more join, at least 1721 mm tall"),
+        "{words}"
+    );
+}
+
 /// Where loose part `id` lies, which way it is long, and how far from its middle those at its ends stand, µm.
 fn end_of(w: &Seeded, id: Id) -> (Vec3, [i64; 2], i64) {
     let live = served_copy(w).0;
