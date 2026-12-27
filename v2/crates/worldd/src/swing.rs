@@ -88,9 +88,19 @@ pub fn swung(
     before: &dyn Fn(u64) -> Option<Value>,
     after: &dyn Fn(u64) -> Option<Value>,
 ) -> Option<Swung> {
+    let n = tree.node(tree.handle(thing)?)?;
+    swung_by(entry_of(kinds, &n)?, tree, thing, before, after)
+}
+
+/// [`swung`] by the thing's own `entry`.
+pub(crate) fn swung_by(
+    entry: &Json,
+    tree: &Tree,
+    thing: Id,
+    before: &dyn Fn(u64) -> Option<Value>,
+    after: &dyn Fn(u64) -> Option<Value>,
+) -> Option<Swung> {
     let h = tree.handle(thing)?;
-    let n = tree.node(h)?;
-    let entry = entry_of(kinds, &n)?;
     let fields = part_fields(entry);
     let words = |of: &dyn Fn(u64) -> Option<Value>, field: &str| {
         let (_, k) = fields.iter().find(|(f, _)| f == field)?;
@@ -218,7 +228,7 @@ pub struct Turning {
 
 /// How long the page draws a part of `entry` turning as its field `field` changes, µs: its looks table's rotate row
 /// for that field (`over_us`), none when it has none.
-fn drawn_us(entry: &Json, field: &str) -> Option<Micros> {
+pub(crate) fn drawn_us(entry: &Json, field: &str) -> Option<Micros> {
     entry
         .get("looks")?
         .get("table")?

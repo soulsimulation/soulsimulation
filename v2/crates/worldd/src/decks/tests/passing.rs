@@ -1,0 +1,355 @@
+//! #11383: a gate opens for whoever walks through it before that one is where its leaf sweeps, stays open while anybody is
+//! in it or on the way to it, and shuts behind the last one: all of it in the world's record.
+
+use super::borders::{MIDDLE, OUTSIDE, RING};
+use super::*;
+use crate::passing::{PATIENCE, Passing};
+use crate::swing::{Swung, Turning, swung_by};
+use replica::kinds::defined::entry_named;
+use sim::host::Runner;
+use sim::links::F_IN_PASSING;
+
+const OPENS: u64 = 28;
+const LOCKED: u64 = 29;
+/// In the ring's side toward z = 64 m. Its leaf turns outward, toward +z.
+const IN_SIDE: [i64; 2] = [-60_000, 64_000];
+/// Straight before it: outside, and inside.
+const BEFORE: [i64; 2] = [-60_000, 70_000];
+const TICK: i64 = 50_000;
+/// How long its leaf is drawn turning.
+const OVER: i64 = 900_000;
+
+fn gate() -> Vec<u8> {
+    let state = |n: u64| {
+        format!(r#"{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#)
+    };
+    let form = |from: bool, more: &str| {
+        let to = !from;
+        format!(
+            r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}{more}],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
+        )
+    };
+    let unlocked = r#",{"need":"state","field":"locked","is":false}"#;
+    let text = format!(
+        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"locked":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"forms":{{"open":{},"close":{}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
+        state(OPENS),
+        state(LOCKED),
+        form(false, unlocked),
+        form(true, "")
+    );
+    let read = defined::read(text.as_bytes(), &|_| false);
+    read.expect("a gate's record").bytes
+}
+
+/// A served world's walkers and their gate, a tick at a time.
+struct Walk {
+    w: W,
+    gate: Id,
+    t: Town,
+    r: Runner,
+    passing: Option<Passing>,
+    turning: Turning,
+    leaf: Swung,
+    /// When the gate was opened and shut, in the world's record.
+    turns: Vec<(i64, bool)>,
+}
+
+impl Walk {
+    fn new() -> Walk {
+        let mut w = W::new();
+        let kind = w.define_as(gate());
+        let mut stands = w.place((2, w.ground), &kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut stands {
+            at.position = Vec3::new(IN_SIDE[0] * 1000, 0, IN_SIDE[1] * 1000);
+        }
+        let ring = w.lay(&w.hedged, &RING);
+        let gate = w.edit(vec![ring, stands]).unwrap()[&2];
+        Walk::of(w, gate)
+    }
+
+    /// As the world starts.
+    fn of(w: W, gate: Id) -> Walk {
+        let tree = w.live.tree();
+        let n = tree.handle(gate).and_then(|h| tree.node(h)).unwrap();
+        let entry = entry_named(tree, n.kind().as_str()).expect("a creator's own");
+        let to = |v: u64| move |k: u64| (k == OPENS).then_some(Value::Uint(v));
+        let leaf = swung_by(&entry, tree, gate, &to(0), &to(1)).expect("a leaf that turns");
+        Walk {
+            t: w.town(),
+            w,
+            gate,
+            r: Runner::new(TICK),
+            passing: Some(Passing::default()),
+            turning: Turning::default(),
+            leaf,
+            turns: Vec::new(),
+        }
+    }
+
+    fn who(n: u64) -> Id {
+        Id::new(Scope([0x5e; 16]), n).unwrap()
+    }
+
+    /// Soul `n` is sent to `to`, mm; one not there yet stands at `from` first.
+    fn send(&mut self, n: u64, from: [i64; 2], to: [i64; 2]) {
+        let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+        let (who, ground) = (Walk::who(n), self.w.ground);
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let there = self.r.controller.body(who).copied();
+        let new = there.is_none();
+        let place = || self.t.surfaces[&ground].place(who, frame, at(from), Quat::IDENTITY);
+        let body = there.unwrap_or_else(|| place().expect("it stands"));
+        let legs = self.t.plan(&body, ground, at(to)).expect("a way");
+        let legs = legs.iter().map(|l| skills::route::Leg {
+            to: l.to,
+            link: l.link,
+        });
+        let walk = Box::new(skills::route::Route::new(legs.collect(), 1_400_000, TICK));
+        if !new {
+            return self.r.start(who, walk).unwrap();
+        }
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![Resource {
+                name: Name::new("souls:legs").unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            }],
+        };
+        self.r.add(family, body, walk).unwrap();
+    }
+
+    fn at(&self, n: u64) -> [i64; 2] {
+        let p = self.r.controller.body(Walk::who(n)).unwrap().pose.position;
+        [p.x / 1000, p.z / 1000]
+    }
+
+    fn says(&self, field: u64) -> bool {
+        self.w.field_of(self.gate, field) == Some(Value::Uint(1))
+    }
+
+    /// Whether somebody is where the leaf sweeps.
+    fn in_the_way(&self) -> bool {
+        let c = &self.r.controller;
+        let (tree, ground) = (self.w.live.tree(), self.w.ground);
+        c.bodies().any(|m| {
+            let p = m.pose.position;
+            self.leaf.holds(tree, ground, p, 280_000, 1_700_000)
+        })
+    }
+
+    fn write(&mut self, out: Vec<Effect>) {
+        for one in out {
+            let part = part_of(self.w.live.tree(), &self.w.live.header().clone(), vec![one]);
+            let part = part.unwrap();
+            self.w.live.apply(&part).unwrap();
+            let entries = Arc::clone(&self.w.entries);
+            let tree = self.w.live.tree();
+            self.turning.committed(&entries, tree, &part.effects, self.r.now);
+        }
+    }
+
+    fn step(&mut self) {
+        self.r.tick(&mut self.t).unwrap();
+        let (now, was) = (self.r.now, self.says(OPENS));
+        self.turning.expire(now);
+        if let Some(p) = &mut self.passing {
+            let world = (self.w.live.tree(), &*self.w.entries, &self.turning.drawn[..]);
+            let out = p.tick(world, &mut self.t, &self.r.controller, now);
+            self.write(out);
+        }
+        if self.says(OPENS) != was {
+            self.turns.push((now, !was));
+            assert!(!self.in_the_way(), "it turns through nobody");
+        }
+        let marked = self.says(F_IN_PASSING);
+        assert!(!marked || self.says(OPENS), "a mark on a shut gate");
+    }
+
+    /// Until nobody walks, and `more` µs beyond it: how long they walked, `each` tick looked at.
+    fn go(&mut self, more: i64, mut each: impl FnMut(&Walk)) -> i64 {
+        let from = self.r.now;
+        let mut last = from;
+        while self.r.now - last < more.max(TICK) {
+            assert!(self.r.now - from < 60_000_000, "it goes on for ever");
+            self.step();
+            each(self);
+            if (1..4).any(|n| self.r.running(Walk::who(n))) {
+                last = self.r.now;
+            }
+        }
+        last - from
+    }
+
+    /// Drawn open since its last turn: open, and its leaf no longer turning.
+    fn drawn_open(&self) -> bool {
+        self.turns
+            .last()
+            .is_some_and(|(at, open)| *open && self.r.now - at >= OVER)
+    }
+}
+
+impl W {
+    fn field_of(&self, node: Id, field: u64) -> Option<Value> {
+        let tree = self.live.tree();
+        let n = tree.handle(node).and_then(|h| tree.node(h));
+        n.expect("there").fields().get(&field).cloned()
+    }
+}
+
+/// Whoever is in the gate's way finds it drawn open.
+fn never_through_a_leaf(w: &Walk) {
+    let open = w.drawn_open();
+    assert!(open || !w.in_the_way(), "{:?} at {}", w.turns, w.r.now);
+}
+
+/// One Soul, in and out: open before it is there, shut behind it, and it walks as fast as it did.
+#[test]
+fn it_opens_before_one_is_there_and_shuts_behind() {
+    let took = |record: bool| {
+        let mut w = Walk::new();
+        if !record {
+            w.passing = None;
+        }
+        let mut took = Vec::new();
+        for (from, to) in [(BEFORE, MIDDLE), (MIDDLE, OUTSIDE)] {
+            w.turns.clear();
+            w.send(1, from, to);
+            took.push(w.go(4_000_000, |w| {
+                if record {
+                    never_through_a_leaf(w);
+                }
+            }));
+            let turns: Vec<bool> = w.turns.iter().map(|t| t.1).collect();
+            assert_eq!(turns, if record { vec![true, false] } else { vec![] });
+            assert!(!w.says(OPENS) && !w.says(F_IN_PASSING));
+        }
+        took
+    };
+    assert_eq!(took(true), took(false), "nobody waits at it");
+}
+
+/// Two, the second a step behind: one opening, one shutting.
+#[test]
+fn it_stays_open_between_two_who_are_close() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    w.send(2, [BEFORE[0], BEFORE[1] + 1_100], [-61_500, 60_000]);
+    w.go(4_000_000, never_through_a_leaf);
+    let turns: Vec<bool> = w.turns.iter().map(|t| t.1).collect();
+    assert_eq!(turns, [true, false], "{:?}", w.turns);
+    let [_, z] = w.at(2);
+    assert!(z < 62_000, "the second is in: {z}");
+}
+
+/// One that stops where its leaf turns: it stays open for as long as that one stands there, and shuts once it has gone.
+#[test]
+fn it_never_shuts_on_somebody_in_it() {
+    let mut w = Walk::new();
+    w.send(1, MIDDLE, [-60_000, 64_700]);
+    w.go(8_000_000, never_through_a_leaf);
+    assert!(w.in_the_way(), "it stands in it: {:?}", w.at(1));
+    assert!(w.says(OPENS) && w.turns.len() == 1, "{:?}", w.turns);
+    w.send(1, MIDDLE, OUTSIDE);
+    w.go(4_000_000, never_through_a_leaf);
+    assert!(!w.says(OPENS) && w.turns.len() == 2, "{:?}", w.turns);
+}
+
+/// One that sets out right before it stands there until it is drawn open, and no longer.
+#[test]
+fn whoever_sets_out_beside_it_waits_for_the_leaf() {
+    let mut w = Walk::new();
+    // Inside, where the leaf never sweeps.
+    w.send(1, [-60_000, 63_300], OUTSIDE);
+    let mut went = None;
+    w.go(4_000_000, |w| {
+        if went.is_none() && w.at(1)[1] > 63_600 {
+            went = Some(w.r.now);
+            assert!(w.drawn_open(), "{:?} at {}", w.turns, w.r.now);
+        }
+    });
+    let went = went.expect("it goes through");
+    assert!(went <= OVER + 6 * TICK, "it stood until {went}");
+}
+
+/// What somebody opened stays open, what is locked stays shut, and one shut behind a walker's back is open for the next.
+#[test]
+fn what_somebody_did_to_it_counts() {
+    let mut w = Walk::new();
+    let set = |w: &mut Walk, field: u64, to: u64| {
+        let one = crate::carrier::entry(
+            w.w.live.tree(),
+            w.gate,
+            vec![Change::Set {
+                node: w.gate,
+                field,
+                to: Value::Uint(to),
+                by: None,
+            }],
+            w.r.now,
+            Cause::World,
+            Actor::World,
+        );
+        w.write(vec![one.unwrap()]);
+    };
+    set(&mut w, OPENS, 1);
+    w.send(1, BEFORE, MIDDLE);
+    w.go(4_000_000, |_| ());
+    assert!(w.says(OPENS) && w.turns.is_empty(), "it stays open");
+    // Locked: it goes through as before, and the gate reads as it is.
+    set(&mut w, OPENS, 0);
+    set(&mut w, LOCKED, 1);
+    w.send(1, MIDDLE, BEFORE);
+    w.go(4_000_000, |_| ());
+    assert!(!w.says(OPENS) && w.turns.is_empty(), "it stays shut");
+    assert!(w.at(1)[1] > 69_000, "it went through: {:?}", w.at(1));
+    // Shut by somebody while it stands open in passing: the mark goes too.
+    set(&mut w, LOCKED, 0);
+    w.send(1, BEFORE, MIDDLE);
+    let mut told = false;
+    while w.r.running(Walk::who(1)) {
+        w.step();
+        if !told && w.at(1)[1] < 62_500 {
+            told = true;
+            assert!(w.says(OPENS));
+            set(&mut w, OPENS, 0);
+        }
+    }
+    w.go(4_000_000, |_| ());
+    assert!(told && !w.says(OPENS) && !w.says(F_IN_PASSING));
+}
+
+/// A world that stops while it stands open in passing shuts it after its next start.
+#[test]
+fn a_start_shuts_what_stood_open_in_passing() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    while !w.says(OPENS) {
+        w.step();
+    }
+    let Walk { w, gate, .. } = w;
+    let mut w = Walk::of(w, gate);
+    assert!(w.says(OPENS) && w.says(F_IN_PASSING));
+    w.go(4_000_000, |_| ());
+    assert!(!w.says(OPENS) && !w.says(F_IN_PASSING));
+}
+
+/// It turns through nobody: while somebody else stands where its leaf would go it stays shut, and whoever walks goes
+/// through after a while.
+#[test]
+fn it_opens_through_nobody_and_holds_nobody_up() {
+    let mut w = Walk::new();
+    // One stands in the leaf's way and stays there.
+    let aside = [-59_900, 64_900];
+    w.send(2, aside, aside);
+    w.go(0, |_| ());
+    w.send(1, MIDDLE, [-63_000, 70_000]);
+    let took = w.go(4_000_000, |_| ());
+    assert!(w.turns.is_empty(), "{:?}", w.turns);
+    assert!(w.at(1)[1] > 69_000, "it came through: {:?}", w.at(1));
+    // Ten metres at a walk, and the wait.
+    assert!(took < 14_000_000 + OVER + PATIENCE, "{took}");
+}

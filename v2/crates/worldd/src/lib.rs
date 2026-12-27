@@ -48,6 +48,7 @@ pub mod no_reach;
 pub mod orders;
 pub mod paces;
 pub mod parts;
+pub mod passing;
 pub mod place_classes;
 pub mod places;
 pub mod refill;
