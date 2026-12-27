@@ -13,6 +13,10 @@ use replica::kinds::defined;
 use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, ROUND, Reading};
 use replica::stream::{StreamPart, public::PublicPlayer};
 
+/// What else goes by itself: a boat and a balloon a creator puts down.
+#[path = "placed_rides.rs"]
+mod placed;
+
 const RECORD: &str = r#"{"format":"souls-entry/1","kind":"yard:small","owner":"thing","geometry":{"bounds_mm":[430,330,370]},"motion":{"how":"fixed"},"loose":{"ever":true},"roams":{"within_mm":4000,"speed_mm_s":250,"hurry_mm_s":600,"rest_us":[3000000,9000000]}}"#;
 
 /// What a walk's two fields said from a world time on, and when the stream could first tell it.

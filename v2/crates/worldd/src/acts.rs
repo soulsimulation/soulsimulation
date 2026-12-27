@@ -4036,6 +4036,8 @@ pub struct Acts {
     /// #8354: the parts the world has turned whose drawn turn is not over, handed to the bodies each tick so a walk
     /// never ends where one is still being drawn.
     turning: crate::swing::Turning,
+    /// #11383: the doors that open for whoever walks through.
+    passing: crate::passing::Passing,
     /// The world has an off-clock map checker for form effects (#7820).
     pub defer_solids: bool,
     pub forms: Forms,
@@ -6747,7 +6749,7 @@ pub(crate) fn entry_in<'a>(
 
 /// A node's entry as its kind writes it: its points where they are with every moving part at rest ([`entry_in`] poses
 /// them).
-fn entry_as_written<'a>(
+pub(crate) fn entry_as_written<'a>(
     kinds: &'a Json,
     tree: &Tree,
     n: &replica::tree::NodeRef<'_>,
@@ -6991,6 +6993,7 @@ impl Acts {
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
             turning: Default::default(),
+            passing: Default::default(),
             left: Vec::new(),
             defer_solids: false,
             forms,
@@ -9603,6 +9606,16 @@ impl Acts {
     /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
     pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
         self.turning.committed(&self.kinds, tree, effects, now);
+        self.passing.committed(effects);
+    }
+
+    /// #11383: what the world writes of the doors its walkers go through, as a tick leaves them and `tree`
+    /// ([`crate::passing::Passing`]).
+    pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {
+        let world = (tree, &*self.kinds, self.turning.drawn.as_slice());
+        let acted = |door, field| self.forms.will_set(door, field);
+        self.passing
+            .tick(world, &mut b.town, &b.runner, &acted, now)
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then

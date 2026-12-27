@@ -64,11 +64,14 @@ type Delta = (
 ///
 /// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
 /// have to be boarded and have no ground to board them from (#10384).
+///
+/// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169).
 pub struct Projection(
     Vec<Delta>,
     Vec<(Id, sim::slots::Footprint)>,
     Option<Near>,
     Option<BTreeSet<(Ref, u64)>>,
+    Vec<(Ref, Option<sim::courses::Course>)>,
 );
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
@@ -1077,6 +1080,47 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
     })
 }
 
+/// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
+/// ([`crate::courses::own_at`]), `None` for a boat on dry ground, and for one that an edit took off the open ground (into a
+/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. The ground's waters and
+/// heights are read once, and only for a kind that has one.
+fn courses(
+    tree: &Tree,
+    ground: Id,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) -> Vec<(Id, Option<sim::courses::Course>)> {
+    let mut waters = None;
+    let mut out = Vec::new();
+    for thing in things {
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (on, had) = (
+            n.parent() == Some(ground),
+            crate::carrier::home_of(n.fields()),
+        );
+        let Some(at) = n.place().filter(|_| on || had.is_some()) else {
+            continue;
+        };
+        let Some(entry) = entry_of(tree, entries, n.kind().as_str(), n.fields()) else {
+            continue;
+        };
+        if !crate::courses::has_own(&entry) {
+            continue;
+        }
+        if !on {
+            out.push((thing, None));
+            continue;
+        }
+        let read = || sim::courses::punts::waters_of(tree, ground).unwrap_or_default();
+        let waters = waters.get_or_insert_with(read);
+        let course = crate::courses::own_at(&entry, at.position, waters);
+        out.push((thing, course));
+    }
+    out
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -1195,6 +1239,21 @@ impl Projection {
         let on_them = on_decks_of([copy.tree(), preview.tree()], ground, &changed);
         affected.extend(on_them.into_iter().filter(others));
         affected.extend(set.into_iter().filter(others));
+        // #11169: with a water laid, moved or taken away, every boat on the ground is looked at.
+        let tree = preview.tree();
+        let water = |id: &Id| {
+            [copy.tree(), tree].into_iter().any(|t| {
+                let n = t.handle(*id).and_then(|h| t.node(h));
+                n.is_some_and(|n| sim::courses::punts::is_water(n.fields()))
+            })
+        };
+        let mut lie = affected.clone();
+        if edited.iter().any(water) {
+            let on = ground.and_then(|g| tree.children(tree.handle(g)?));
+            let ids = on.unwrap_or(&[]).iter();
+            lie.extend(ids.filter_map(|&h| tree.node(h).map(|n| n.id())));
+        }
+        let given = ground.map_or_else(Vec::new, |g| courses(tree, g, entries, lie));
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
@@ -1259,9 +1318,12 @@ impl Projection {
                             (p, floor, reach)
                         })
                         .collect();
-                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
+                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up), and
+                    // so does one that is given its course here.
+                    let flies = n.fields().contains_key(&replica::schedule::F_COURSE)
+                        || given.iter().any(|(id, c)| *id == thing && c.is_some());
                     if !places.is_empty()
-                        && n.fields().contains_key(&replica::schedule::F_COURSE)
+                        && flies
                         && sim::courses::rides::Ride::of(entry).is_some_and(|r| r.loops_aloft())
                     {
                         trips = sim::courses::rides::trip_ends(entry);
@@ -1300,7 +1362,8 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Self(deltas, refresh, near, None)
+        let given = given.into_iter().map(|(id, c)| (named(id), c)).collect();
+        Self(deltas, refresh, near, None, given)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -1604,6 +1667,9 @@ impl Projection {
                 slots.run(thing, r.slot, &r.course, stops, &r.own)?;
             }
         }
+        for (named, course) in self.4 {
+            slots.give_course(id(named), course);
+        }
         Ok(nobody)
     }
 }
@@ -1802,6 +1868,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         // With no town (a world without walkers) the stand point is kept as the entry gives it.
@@ -1894,6 +1961,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let reach = seat_reach(&crate::moves::library().unwrap());
@@ -2100,6 +2168,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let part = apply(
@@ -2325,6 +2394,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let mut slots = Slots::new();

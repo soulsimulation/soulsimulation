@@ -1614,9 +1614,9 @@ pub struct Slots {
     /// What each ride's trip end sets back (`crate::courses::rides::trip_ends`), and whether its seats were between
     /// stops when last asked ([`Slots::trip_ended`]).
     trips: BTreeMap<Id, (Vec<(u64, replica::encode::Value)>, bool)>,
-    /// The courses the world gives at its start to rides on none yet ([`Slots::give_course`]), drained by its next
-    /// tick ([`Slots::courses_given`]), which writes each and starts it moving.
-    given: Vec<(Id, crate::courses::Course)>,
+    /// The courses the world gives at its start and after an edit to things that have one of their own where they stand
+    /// ([`Slots::give_course`]), drained by its next tick ([`Slots::courses_given`]), which writes each.
+    given: Vec<(Id, Option<crate::courses::Course>)>,
     /// #8726: the things carried now (in a hand, on a crew's frame), whose places are not offered
     /// ([`Slots::withhold`]).
     withheld: BTreeSet<Id>,
@@ -1913,15 +1913,17 @@ impl Slots {
         Some(h.body)
     }
 
-    /// Thing `thing`, a ride that flies a loop from its stop with no course in the tree (a world seeded before its rides
-    /// flew), is to be given `course`: the world's next tick takes it ([`Slots::courses_given`]), starts it from that
-    /// tick at its home, writes it into the tree and moves the thing on it ([`Slots::moving`]). Until then it stands.
-    pub fn give_course(&mut self, thing: Id, course: crate::courses::Course) {
+    /// Thing `thing`, whose kind has a course of its own (a ride that flies a loop from its stop, a boat at its mooring),
+    /// is to be given `course`, or to go on none: put down by an edit, or found at a start with none in the tree. The
+    /// world's next tick takes it ([`Slots::courses_given`]), starts it from that tick at its home, writes it into the
+    /// tree and moves the thing on it ([`Slots::moving`]). Until then it stands. The last one given to a thing counts.
+    pub fn give_course(&mut self, thing: Id, course: Option<crate::courses::Course>) {
+        self.given.retain(|(t, _)| *t != thing);
         self.given.push((thing, course));
     }
 
     /// The courses given since this was last asked ([`Slots::give_course`]), each with its thing.
-    pub fn courses_given(&mut self) -> Vec<(Id, crate::courses::Course)> {
+    pub fn courses_given(&mut self) -> Vec<(Id, Option<crate::courses::Course>)> {
         std::mem::take(&mut self.given)
     }
 
