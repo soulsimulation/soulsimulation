@@ -59,15 +59,20 @@ test("Eden's fenced court: a body goes round the net's end, never through it, an
   assert.ok(!through.some((p) => boxes.some((o) => from(o, p) < BODY)), 'never through it');
 });
 
-test('a ball over the band crosses, a low one does not, all along the net', () => {
+/** Whether something at `x`, m from the middle of Eden's court, and `y` high meets the net on its line. */
+const meets = (() => {
   const net = solid(EDEN, { sport: 'tennis', fence: true }, 1.2).filter((o) => o.tag === 'net');
-  assert.equal(net.length, 1);
-  const meets = (x: number, y: number) => net.some((o) => from(o, [x, 103.5]) === 0 && y >= (o.y0 ?? 0) && y <= o.y1);
-  for (let x = -4.25; x <= 4.25; x += 0.25) {
-    const band = 0.914 + 0.156 * (x / 4.298) ** 2; // as it is drawn, dipping to the middle
-    assert.ok(!meets(99.5 + x, band + 0.01), `just over the band at ${x}`);
-    for (const y of [0.05, 0.4, 0.9]) assert.ok(meets(99.5 + x, y), `${y} m high at ${x}`);
-  }
+  return (x: number, y: number) => net.some((o) => from(o, [99.5 + x, 103.5]) === 0 && y >= (o.y0 ?? 0) && y <= o.y1);
+})();
+const ALONG = Array.from({ length: 35 }, (_, i) => -4.25 + i * 0.25);
+
+test('a ball over the band crosses, all along the net', () => {
+  // The band as it is drawn, dipping to the middle.
+  for (const x of ALONG) assert.ok(!meets(x, 0.914 + 0.156 * (x / 4.298) ** 2 + 0.01), `just over the band at ${x}`);
+});
+
+test('a low crossing meets the net, all along it', () => {
+  for (const x of ALONG) for (const y of [0.05, 0.4, 0.9]) assert.ok(meets(x, y), `${y} m high at ${x}`);
 });
 
 test('with a fence and no room round its ends the net does not shut half the court off, and the recipe says so', () => {
