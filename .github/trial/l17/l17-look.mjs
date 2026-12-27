@@ -25,3 +25,20 @@ export async function show(c) {
   const e = [d[0], d[1] - lift]; await slide(e, b); await still('11-over-the-other'); await up(); await box(['refused']); await still('12-refused'); await sleep(2500); await still('13-after-the-refusal');
   await openGod(); await sleep(600); const n0 = (await see()).drawn; const u = page.locator('[data-undo]').first(); if (phone) await u.tap().catch(() => u.click()); else await u.click(); await sleep(400); await still('14-undo'); await sleep(2500); await still('15-undone'); say('drawn', n0, (await see()).drawn);
 }
+
+// The boxes on pale ground: sand as it is, snow, and a white floor; aimed at, just asked for, refused.
+export async function light(c) {
+  const { page, god, sleep, say, shot, out, join, build, pickKind, onScreen, ground, A, facts, save } = c, [x, z] = A, steps = facts.light = [];
+  const view = (eye, at) => page.evaluate(([e, a]) => { const s = window.__soulsEntity; s.controls.target.set(...a); s.camera.position.set(...e); s.camera.lookAt(...a); s.controls.update?.(); }, [eye, at]);
+  const box = (list) => page.evaluate((l) => new Promise((ok) => { const t = performance.now(), f = () => { const s = window.__soulsEntity.scene.getObjectByName('edit-preview')?.userData.state; if (l.includes(s) || performance.now() - t > 4000) ok(s ?? null); else requestAnimationFrame(f); }; f(); }), list);
+  for (const [n, kind, at] of [['sand', null, [x, z]], ['snow', 'eden:snow_patch', [x + 26, z]], ['terrace', 'eden:terrace', [x - 26, z]]]) try {
+    if (kind) { const a = (await god('place', kind, '--in', ground, '--at', at.join(','))).answer; steps.push({ n, placed: a?.ok ?? null, code: a?.code, detail: String(a?.detail ?? '').slice(0, 200) }); save(); await sleep(3000); }
+    const y = await page.evaluate(([a, b]) => window.__soulsEntity.layer.groundAt(a, b) ?? 0, at);
+    await c.fly(at[0], y + 1, at[1], 12); await sleep(3500); await view([at[0], y + 4.5, at[1] + 8], [at[0], y, at[1]]); await sleep(2500);
+    await build('place'); await pickKind('eden:bench'); await sleep(300);
+    const p = await onScreen(at[0] - 1, null, at[1]); await page.mouse.move(p[0] - 30, p[1]); await page.mouse.move(...p); await sleep(400); const s1 = await box(['aim']); await shot(page, join(out, `light-${n}-1-aim.png`));
+    await page.mouse.click(...p); const s2 = await box(['asked', 'leaving']); await shot(page, join(out, `light-${n}-2-asked.png`)); await sleep(2500);
+    await page.mouse.move(p[0] + 60, p[1] + 14); await sleep(200); await page.mouse.click(p[0] + 60, p[1] + 14); const s3 = await box(['refused']); await shot(page, join(out, `light-${n}-3-refused.png`)); await sleep(1500);
+    steps.push({ n, s1, s2, s3 }); save(); say('light', JSON.stringify(steps.at(-1)));
+  } catch (e) { steps.push({ n, broke: String(e).slice(0, 300) }); save(); say('light', n, String(e).slice(0, 300)); await shot(page, join(out, `light-${n}-broke.png`)).catch(() => {}); }
+}

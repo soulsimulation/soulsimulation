@@ -248,7 +248,7 @@ try {
   const plain = (n) => n.kind.split('@')[0], ground = D.nodes.find((n) => /:ground$/.test(plain(n)))?.id;
   if (!ground) throw new Error('no ground');
   const free = async (size) => { const a = (await god('free', size, '--near', near.join(','))).answer; if (!a?.at) throw new Error(`free ${size}: ${JSON.stringify(a).slice(0, 300)}`); return a.at; };
-  const A = job.all ? near : await free('14x14'), HILL = job.all ? near : await free('44x44').catch(() => A);
+  const A = job.all ? near : await free('14x14').catch((e) => { say(String(e).slice(0, 300)); return near; }), HILL = job.all ? near : await free('44x44').catch(() => A);
   // a room to stand something in: the ground floor with the most things on it
   const byId = new Map(D.nodes.map((n) => [n.id, n])), floorOf = (n) => { for (let m = n, i = 0; m && i < 20; m = byId.get(m.parent), i++) if (/:floor$/.test(plain(m))) return m; return null; };
   const on = new Map(); for (const n of D.nodes) { if (/:(floor|room|door|window|wall|stair)/.test(plain(n)) || !Array.isArray(n.at)) continue; const f = floorOf(n); if (f) on.set(f.id, [...(on.get(f.id) ?? []), n]); }
@@ -313,6 +313,7 @@ try {
       await sleep(1500);
     }
   }
+  if (job.light) { const m = await import('./l17-look.mjs'); await m.light({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, ground, A, facts, save }); }
   if (job.show) { const m = await import('./l17-look.mjs'); await m.show({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, A, facts, save, job }); }
   facts.errors.push(...con.errors.slice(0, 20));
   say('page errors', facts.errors.length, JSON.stringify(facts.errors.slice(0, 3)).slice(0, 500));
