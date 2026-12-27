@@ -19496,7 +19496,7 @@
         },
         {
           "op": "place",
-          "def": "core/drinking-fountain@1",
+          "def": "core/drinking-fountain@2",
           "name": "park-drinking-water",
           "p": [
             19,
@@ -88540,7 +88540,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-1",
           "p": [
             32.75,
@@ -88550,7 +88550,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-2",
           "p": [
             48.9,
@@ -88566,27 +88566,27 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-3",
           "p": [
             37.4,
             36.3
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-4",
           "p": [
             57.4,
             36.3
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-5",
           "p": [
             84.98,
@@ -88596,17 +88596,17 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-6",
           "p": [
             64,
             -12.8
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-7",
           "p": [
             80.5,
@@ -88616,7 +88616,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-8",
           "p": [
             72.6,
