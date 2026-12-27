@@ -19,11 +19,11 @@ Broadcast runs in each page, from the drawn frame and the world's public facts. 
 nothing goes back. Its seed is the time the page loads (a take may give one), so two viewers see different cuts.
 
 1. `v2-engine/source/` reads the public stream; `camera/stream-tap.ts` hands the same messages to the camera.
-   `camera/world-facts.ts` keeps activities, rides, floors and who does what since when (`camera/happenings.ts`; no
-   choice of shots reads its starts and ends yet). `camera/space-map/` keeps what is solid.
+   `camera/world-facts.ts` keeps activities, rides, floors and who does what since when (`camera/happenings.ts`). `camera/space-map/` keeps what is solid.
 2. `LiveWorld.tsx` calls `WorldBroadcast.sample` each frame. Only bodies a Soul plays are filmed (`isSoul`, `withSouls`),
    and one whose figure is not loaded yet waits (`camera/broadcast-opening.ts`: `FIGURE_WAIT` 20 s, `FIGURE_ALONE` 3 s).
-3. Four times a second `WorldDirector.ts` chooses: a Soul, several Souls, a ride or a view (`candidates`, `choose`).
+3. For each half second of the world's time the director chooses: a Soul, several Souls, a ride or a view
+   (`camera/directors/newsroom.ts`). Until the page has the world's facts, and while it plays the past, `WorldDirector.ts` does.
 4. `WorldBroadcast.ts` picks the path (`ROUTE`): the planner for Souls, the ride shot, or the tour for a view.
 5. For Souls, `camera/broadcast-page.ts` (`BroadcastStage`) asks `camera/broadcast-sequences.ts` for the beat: whom, how
    large, which move. `camera/planner/planner.ts` finds a place for it on the space map and `camera/executor.ts` carries
@@ -42,7 +42,28 @@ nothing goes back. Its seed is the time the page loads (a take may give one), so
 
 ## Whom the director chooses
 
-This is the default. What `?director=stories` adds stands below it.
+`camera/directors/newsroom.ts`, numbers in its `RULES`. `camera/directors/scenes.ts` says what goes on, from the world's own
+facts and with no list of kinds.
+
+- **Lively or still.** A scene is lively while somebody in it speaks, walks, rides or moves with more than their eyes, or
+  something begins or ends there, and for 8 s after (`silent`). Everything else is still, whatever its Souls have joined.
+- **A lively scene** is stayed with for 25 to 60 s (`stay`), and left for its end or for one worth clearly more.
+- **A still scene** is left 8 to 13.5 s after anything last happened in it (`still`), and after 6 s (`least`) as soon as
+  another is lively. Several Souls after a word of theirs have the 13.5 s, for whoever answers. One that comes to life on
+  screen is stayed with from then on.
+- **Next** comes a lively scene, first one in which something happens at that moment; several Souls before one, but who has
+  done something for four minutes unseen before a group seen already. The draw is seeded, among scenes nearly as good as the best.
+- **Nothing lively anywhere.** Souls not seen for a minute, a view now and then, the same Souls from another side
+  (`camera/directors/side.ts`). Never the same picture twice in a row.
+- **The viewer's own Souls** come first only where two scenes are as good as each other.
+- **How it is covered.** The whole group, then from near who speaks or acts at that moment, then the whole group again
+  (`stays` in `camera/broadcast-sequences.ts`). A picture from near that shows no face is not made.
+- **Before a cut** to other Souls the new picture is looked at against what is drawn, about 1 ms a frame for at most 0.3 s
+  while the old one stands (`BEFORE` in `WorldBroadcast.ts`). One that something covers is not taken.
+
+### The director before it
+
+`WorldDirector.ts`, four times a second: `?director=today`, and wherever the page has no facts of what it shows.
 
 - **Worth.** A paired gesture 10.5, a conversation 10 (12 within 10 s of a line), a talk circle or a presentation 9, a
   game, a dance together, a ride or an arrival 8.5, speaking alone 7, doing something 6, resting in company 4, walking
@@ -67,7 +88,7 @@ This is the default. What `?director=stories` adds stands below it.
 
 `?director=stories` puts Souls together first (`camera/broadcast-interest.ts`, `camera/broadcast-events.ts`): activities
 and forming crowds, then a Soul and a thing it changed, then a thing alone; 60 to 70 % of the air time for the first
-(`FLOOR_LOW`, `FLOOR_HIGH`), and no view while Souls act. The default has none of these.
+(`FLOOR_LOW`, `FLOOR_HIGH`), and no view while Souls act. `?director=today` has none of these.
 
 ## How a choice is covered
 
@@ -133,7 +154,8 @@ Follow starts afresh.
 
 | Switch | What it does |
 |---|---|
-| `?director=stories` | Broadcast puts Souls together first (above) |
+| `?director=today` | the director before the present one (above); to compare the two |
+| `?director=stories` | that one with Souls together first (above) |
 | `?shots=timetable` | Broadcast covers a choice by the older timetable, with zooms (`camera/broadcast-programme.ts`) |
 | `?empty=keep`, `?empty=off` | an empty picture is measured and kept; or not looked for at all |
 | `?camera=old` | the old Follow only; Broadcast is the same |

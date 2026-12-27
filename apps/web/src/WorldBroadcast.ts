@@ -14,7 +14,7 @@ import { speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { besides, HOLD, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
-import { newDirector, sequencesOn, storiesFirst } from './camera/stream-tap.ts';
+import { sequencesOn, staysDirector, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage, StageRound, StageShot } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
@@ -287,7 +287,7 @@ export class WorldBroadcast {
     this.firstModule = loader.first ?? (() => import('./camera/first-move.ts'));
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
-      .then(async s => { const d = newDirector(); if (d) this.picker = new (await import('./camera/directors/newsroom.ts')).Newsroom(seed, d, () => s.follow.world, this.picker); this.stage = s; })
+      .then(async s => { if (staysDirector()) this.picker = new (await import('./camera/directors/newsroom.ts')).Newsroom(seed, () => s.follow.world, this.picker); this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
     // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
     void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));

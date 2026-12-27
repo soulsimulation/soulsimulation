@@ -158,7 +158,7 @@ test('a take that is not whole makes no pair, and the reason is said', () => {
 });
 
 test('two sides that are one film, one director or one picture all through are no contest', () => {
-  const track = [[1, 0, 0, 0, 5, 0, 0], [2, 1, 0, 0, 5, 0, 0]], side = (query, more = {}) => ({ run: { query }, track, ...more }), off = [track[0], [2, 1, 0, .5, 5, 0, 0]];
+  const track = [[1, 0, 0, 0, 5, 0, 0], [2, 1, 0, 0, 5, 0, 0]], side = (query, more = {}) => ({ run: { query, director: askedOf(query) ?? 'today' }, track, ...more }), off = [track[0], [2, 1, 0, .5, 5, 0, 0]];
   assert.match(twins(side(''), side('director=today', { track: off })), /both are today's/);
   assert.match(twins(side(''), side('director=new')), /the same from the same places/);
   assert.equal(twins(side(''), side('director=new', { track: off })), null);
@@ -312,13 +312,13 @@ test('the letters are drawn by lot, every order as likely, and the key is never 
 });
 
 test('the page says which director it runs, not its address', () => {
-  assert.equal(askedOf('weather=rain&director=new'), 'new'); assert.equal(askedOf(''), 'today');
+  assert.equal(askedOf('weather=rain&director=new'), 'new'); assert.equal(askedOf(''), null);
   assert.equal(directorOf({ picker: {}, storiesFirst: false }), 'today');
   assert.equal(directorOf({ picker: {}, storiesFirst: true }), 'stories');
   const b = (facts) => ({ picker: { name: 'new', world: () => facts }, storiesFirst: false });
   assert.equal(directorOf(b({ facts: { version: 3 } })), 'new');
   for (const none of [{ facts: { version: 0 } }, { facts: {} }, {}, null]) assert.deepEqual([directorOf(b(none)), directorOf(b(none), false)], ['new without facts, so today', 'new']);
-  assert.equal(directorOf({ storiesFirst: true }), 'unknown');
+  assert.equal(directorOf({ storiesFirst: true }), 'unknown'); assert.equal(directorOf({ picker: {}, storiesFirst: false, stage: null }), 'unknown', 'who directs comes with the camera\'s code');
 });
 
 test('both films of a round are as long as each other in bytes, by a box players pass over', (t) => {

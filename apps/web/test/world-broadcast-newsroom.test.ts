@@ -11,7 +11,7 @@ import { loadScenes } from '../src/scenes-load.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import { activity, world, type Fact } from './broadcast-town-fake.ts';
 
-(globalThis as { location?: unknown }).location = { search: '?director=newsroom', pathname: '/', hash: '' };
+(globalThis as { location?: unknown }).location = { search: '', pathname: '/', hash: '' };
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
 const ground = { bounds: [-200, -200, 200, 200], levels: [], surfaces: [], obstacles: [], links: [] } as never, drawn = [new Group()], STEP = 1 / 30; // (a slower page is shown no travelling)
 await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })); arrivalMark('card-done' as never);

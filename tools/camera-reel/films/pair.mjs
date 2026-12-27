@@ -52,7 +52,8 @@ export function apart(a, b) {
 /** Why the two sides of a pair are one, or null: the same director, or the camera at the same places (within `SOUL_M`) all through. */
 export function twins(a, b) {
   if (a.sha256 && a.sha256 === b.sha256) return 'they are one film';
-  if (a.run && b.run && askedOf(a.run.query) === askedOf(b.run.query)) return `both are ${askedOf(a.run.query)}'s`;
+  const who = (f) => f.run?.director ?? askedOf(f.run?.query);
+  if (who(a) && who(a) === who(b)) return `both are ${who(a)}'s`;
   const [s, t] = [a.track, b.track], near = (p, q) => p?.length === 7 && q?.length === 7 && Math.hypot(p[1] - q[1], p[2] - q[2], p[3] - q[3]) <= SOUL_M && Math.hypot(p[4] - q[4], p[5] - q[5], p[6] - q[6]) <= SOUL_M;
   return s?.length && s.length === t?.length && s.every((p, i) => near(p, t[i])) ? 'they show the same from the same places all through' : null;
 }
@@ -123,7 +124,7 @@ export function flaws(run, { stands = false } = {}) {
   if (run.schema !== 'souls-film/1') return ['its settings are not film.mjs\'s'];
   for (const k of ['recording', 'build']) if (!run[k]) out.push(`its settings name no ${k}`);
   for (const k of ['commit', 'main']) if (run.build && !run.build[k]) out.push(k === 'main' ? 'its page\'s build names no commit of main' : 'which commit its page was built from is not known');
-  if (run.director !== askedOf(run.query)) out.push(`its page ran ${run.director ?? 'a director it did not name'}, and was asked for ${askedOf(run.query)}`);
+  if (!run.director || run.director !== (askedOf(run.query) ?? run.director)) out.push(`its page ran ${run.director ?? 'a director it did not name'}, and was asked for ${askedOf(run.query) ?? 'its own'}`);
   if (!run.hour) out.push('its light is not set (--hour)');
   if (run.past) out.push('it was filmed in the page\'s replay (--past)');
   if (run.parts_late !== 0) out.push(`${run.parts_late ?? 'unknown'} parts of the stream came late`);

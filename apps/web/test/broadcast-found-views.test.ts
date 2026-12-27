@@ -7,6 +7,7 @@ import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';
 import { SpaceMap } from '../src/camera/space-map/space-map.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { loaded } from './broadcast-stage-fake.ts';
+(globalThis as { location?: unknown }).location = { search: '?director=today', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/?director=today' }; // (#10948: the views are looked for alike whoever directs; these pages have no facts for the other one)
 
 // #10665: the automatic camera looks for its found views a few ms a frame. The views are those a search in one go finds,
 // and a search the world changes under begins again.

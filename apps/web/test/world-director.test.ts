@@ -266,8 +266,9 @@ test('inferred circles: activity loss expires identity and retired noise; curren
   }
 });
 
-test('inferred-circle continuity reaches the unchanged live Broadcast consumer',async()=>{
-  const w=new WorldBroadcast(fakeStage());await loaded();const scene={bounds:[-100,-100,100,100],levels:[{id:0,y:0,label:'ground'}],surfaces:[],obstacles:[],links:[]};
+test('inferred-circle continuity reaches the live Broadcast consumer of ?director=today',async()=>{
+  const g=globalThis as {location?:unknown},was=g.location;g.location={search:'?director=today',pathname:'/',href:'http://127.0.0.1/'};
+  const w=new WorldBroadcast(fakeStage());await loaded();g.location=was;const scene={bounds:[-100,-100,100,100],levels:[{id:0,y:0,label:'ground'}],surfaces:[],obstacles:[],links:[]};
   const state=w as unknown as {choice:{key:string;members:string[]};picker:WorldDirector};
   let key='';
   for(let i=0;i<=495;i++){
