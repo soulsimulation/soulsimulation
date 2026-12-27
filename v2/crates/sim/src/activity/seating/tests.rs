@@ -1558,10 +1558,9 @@ fn i11433_an_accepted_offer_of_worked_members_is_begun_by_the_world() {
         let bay = bay.kind().as_str().to_owned();
         let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
         admits.insert(plain(CREW_KIND).to_owned());
-        w.acts
-            .set_worked(std::collections::BTreeSet::from([
-                plain(CREW_KIND).to_owned()
-            ]));
+        w.acts.set_worked(std::collections::BTreeSet::from([
+            plain(CREW_KIND).to_owned()
+        ]));
         let (mut due, site) = (DueList::new(), w.bay);
         let ask = w.ask(0);
         w.sync();
