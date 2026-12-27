@@ -72,7 +72,7 @@ function evaluate(expr, ctx) {
   return Boolean(v);
 }
 
-const INPUTS = { dry_run: true, v2: true, eyes: 'gpu-runner', gate: 'report', reseed: '', receipts_only: false, feed_only: false, eyes_only: false };
+const INPUTS = { dry_run: true, v2: true, eyes: 'gpu-runner', gate: 'report', reseed: '', receipts_only: false, feed_only: false, eyes_only: false, go_on_from: '' };
 const NEW_ROUTE = '/v1/worlds/eden/joined';   // stands for any route only the new origin serves
 
 /**
@@ -179,4 +179,19 @@ test('#7383: a real ship whose look fails publishes nothing; the look runs in a 
   assert.deepEqual(ran(r, 'ship', 'controls', 'look', 'publish'), ['success', 'success', 'failure', 'skipped']);
   r = play(graph, {});
   assert.equal(r.results.get('look'), 'success');
+});
+
+test('#11394: going on from a red run checks the live build again and then publishes, and stages and moves nothing', () => {
+  const on = { dry_run: false, go_on_from: '52066330044' };
+  const r = play(graph, on);
+  assert.deepEqual([...r.order].sort(), ['controls', 'eden-check', 'eyes', 'feed', 'first-day', 'look', 'preflight', 'publish']);
+  for (const check of ['eyes', 'eden-check', 'controls', 'look']) {
+    assert.ok(r.order.indexOf(check) < r.order.indexOf('publish'), `${check} before publish`);
+    assert.deepEqual(ran(play(graph, on, [check]), 'publish', 'feed'), ['skipped', 'skipped'], `${check} red publishes nothing`);
+  }
+  // a refusal in preflight (go-on.mjs) runs nothing at all, also with the old path's gate
+  assert.deepEqual(play(graph, on, ['preflight']).order, ['preflight']);
+  assert.deepEqual(ran(play(graph, { ...on, gate: 'required' }), 'receipts', 'v2', 'v2-move', 'ship'), Array(4).fill('skipped'));
+  // and without it, red eyes still stop a real ship: ship fails on their verdict
+  assert.deepEqual(ran(play(graph, { dry_run: false }, ['ship', 'eyes']), 'publish', 'feed'), ['skipped', 'skipped']);
 });
