@@ -813,6 +813,39 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
+/// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused as
+/// the engine refuses it, and one that names nothing is told so; neither moves it.
+#[test]
+fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
+    let place = Place::with("steered-by-its-form", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    let (mut b, _) = place.join(2);
+    a.form("ride", place.thing);
+    b.form("board", place.thing);
+    let toward = |thing: Id| {
+        let arg = Value::Array(vec![Value::Bytes(b"toward".to_vec()), thing.to_value()]);
+        BTreeMap::from([(1, Value::Array(vec![arg]))])
+    };
+    let load = toward(place.im.nodes[LOAD.0]);
+    let not = b.act("eden:steer", Some(place.thing), load.clone());
+    assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
+    let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nowhere.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
+    let start = START.map(|v| v * 1_000);
+    assert!(beside(place.ride().now().at, start, 10), "it stands");
+    a.done("eden:steer", place.thing, load);
+    // Accepted is under way: it is on a course, not only its driver's hands at the wheel.
+    until(&place, Duration::from_secs(20), |r| !r.stands());
+    let ride = place.stands(Duration::from_secs(120));
+    ride.check(&[]);
+    let end = ride.now().at;
+    println!("steered to the thing at {:?} mm it stands at {end:?}", LOAD.1);
+    assert!(beside(end, LOAD.1.map(|v| v * 1_000), 8_100), "{end:?}");
+    drop(served);
+    place.end();
+}
+
 /// The place a refused steer names, mm.
 fn named(why: &str) -> [i64; 2] {
     let near = why.split("can come to (").nth(1).expect("a place");

@@ -3838,6 +3838,44 @@ fn moves_toward(entry: &Json, form: &str) -> bool {
 }
 use sim::reach::{obj_mut, targets};
 
+/// #11276: the thing argument that says where to, when `form` is the one `entry`'s vehicle names as its steer: what its
+/// move is made toward. `None` for any other form, and for a steer that takes no such thing.
+fn steers_to<'a>(entry: &'a Json, form: &str) -> Option<&'a str> {
+    let steer = entry.get("vehicle")?.get("steer").and_then(Json::str);
+    let steps = entry.get("forms")?.get(form)?.get("steps")?.arr()?;
+    (steer == Some(form)).then_some(())?;
+    (steps.iter())
+        .find_map(|s| s.get("toward")?.get("arg"))
+        .and_then(Json::str)
+}
+
+/// #11276: what the engine's steer of `vehicle` is asked with to come to `to`, a thing or a body with its pose, where
+/// that is at `now`: the point in the frame the vehicle moves in, and that a place near it will do, for a thing takes
+/// up the point itself. `None` when either is nowhere.
+fn steer_point(
+    tree: &Tree,
+    kinds: &Json,
+    vehicle: Id,
+    (to, pose): (Id, Option<&replica::pose::Pose>),
+    now: Micros,
+) -> Option<BTreeMap<u64, replica::encode::Value>> {
+    use replica::encode::Value;
+    use replica::sky::int;
+    let at = match pose {
+        Some(_) => body_where(tree, kinds, to, pose, now)?,
+        None => node_where(tree, kinds, to, now)?,
+    };
+    let at = match tree.node(tree.handle(vehicle)?)?.parent() {
+        Some(ground) => into_frame(tree, ground, at, now)?,
+        None => at,
+    };
+    let near = sim::courses::driven::Stand::ABOUT;
+    Some(BTreeMap::from([
+        (1, Value::Array(vec![int(at.x), int(at.z)])),
+        (2, int(near)),
+    ]))
+}
+
 /// `kinds` (entries by kind) with each form's `create` kind written as `pinned` names it (`<kind>@<hash>`), where it
 /// pins one; any other is left as it is, and its make is refused by name (`name-not-pinned`). A world's kinds are its
 /// header's and those a release added since, which its start gives (`serve`'s `added_pins`).
@@ -4015,6 +4053,9 @@ pub struct Acts {
     told: BTreeMap<Id, ToldAct>,
     /// #9767: the seat each run's act was given of several equally near, by its intent ([`Acts::given_seat`]).
     evenly: BTreeMap<Id, (Id, u64)>,
+    /// #11276: the acts just started that are a vehicle's own steer, by intent: the vehicle and where to, as the
+    /// engine's steer reads it ([`Acts::steers`]).
+    steers: BTreeMap<Id, (Id, BTreeMap<u64, replica::encode::Value>)>,
     /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
     everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
@@ -6896,6 +6937,11 @@ impl Acts {
             .is_some_and(|entry| fixture_seat(&entry, form).is_some())
     }
 
+    /// #11276: the vehicle and the way the act of `intent`, just started, steers it, for the engine to drive: once.
+    pub fn steers(&mut self, intent: Id) -> Option<(Id, BTreeMap<u64, replica::encode::Value>)> {
+        self.steers.remove(&intent)
+    }
+
     /// The set-down form `form` of `node` asks when its put names a place, not a slot (#7246,
     /// [`crate::setdown::of_form`]): the thing, the word and the anchor, read from `args`. `None` for any other form.
     pub(crate) fn set_down_of(
@@ -6961,6 +7007,7 @@ impl Acts {
             runs: BTreeMap::new(),
             told: BTreeMap::new(),
             evenly: BTreeMap::new(),
+            steers: BTreeMap::new(),
             everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
             timers: BTreeMap::new(),
@@ -9178,6 +9225,38 @@ impl Acts {
                 };
                 first.get_or_insert(e);
                 continue;
+            }
+            // #11276: the form its kind's vehicle names as its steer drives it. It has no run of its own: who may and
+            // what it needs are asked above, and the rest is the engine's steer, whose answer is this act's.
+            if permitted
+                && let Some(key) = steers_to(&entry, form)
+            {
+                let at = match args.things.get(key) {
+                    None => Err(refusal(
+                        "steer-needs-a-point",
+                        format!("{key}: the thing to steer to; next: name it"),
+                    )),
+                    Some(t) => {
+                        let pose = (bodies.as_deref())
+                            .and_then(|b| b.runner.controller.body(*t))
+                            .map(|b| b.pose);
+                        steer_point(tree, &self.kinds, *node, (*t, pose.as_ref()), now)
+                            .ok_or_else(|| refusal("thing-missing", gone_words(*t)))
+                    }
+                };
+                match at {
+                    Ok(params) => {
+                        self.steers.insert(intent.id, (*node, params));
+                        return Ok(Asked::Applied(sim::forms::Receipt {
+                            intent: intent.id,
+                            entries: Vec::new(),
+                        }));
+                    }
+                    Err(e) => {
+                        first.get_or_insert(e);
+                        continue;
+                    }
+                }
             }
             // A form's code hatch (F8, #3713) checks the act before any walk, and its answered fields are written
             // with the form's effects, in place of the form's own sets of those fields.
