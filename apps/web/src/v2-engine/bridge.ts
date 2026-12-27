@@ -450,7 +450,9 @@ export class V2Bridge {
       const touch = !g || !m.target || m.target === m.body || !m.contact ? null
         : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
       if (g && touch) g.touch = touch;
-      const greet = g?.meets && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];
+      // #11263: where the two meet; none for one who is on something under way, whom a place in the world would stay behind
+      const goes = (id: string) => { const n = this.nodes.get(id); return this.aboard(id) || !!n && n.slot !== null && (this.onCourseFrame(n.parent, n.slot) || this.places.has(seatKey(n.parent ?? '', n.slot))); };
+      const greet = g?.meets && !goes(m.body) && !goes(m.target!) && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];
       if (meet) g!.meets!.at = [meet[0] / 1000, meet[2] / 1000, meet[1] / 1000];
       // A later target/ancestor pose in this part cannot supply a point's earlier arm bearing.
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {

@@ -96,6 +96,9 @@ export function pressAlong(p: FormPress, seconds: number): number {
   return Number.isFinite(t) ? S(Math.max(0, Math.min(1, (t - p.contact) / (p.second - p.contact)))) : 0;
 }
 
+/** Where a hand meets another body's, and how: `k` (0–1) of the way to `at` (world metres), its palm `off` it, its fingers along
+ *  `fingers`, its palm to `faces` ([forward, outward, up] of this body). */
+export type Meet = { at: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal };
 export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;
   /** #8249: a paired gesture's meeting point is on the line between the two bodies at the height between their shoulders:
    *  how far above this body's shoulders that is (half the partner's shoulder height less its own, m), and this body's
@@ -171,9 +174,8 @@ export type ActivityFrame = {
   /** #8653: [left, right]: that hand's goal is only where it rests while the other does the work. When it holds a thing it
    *  keeps it where a carried thing is held instead (humans.ts). */
   rest?: [boolean, boolean];
-  /** #11263: the hand that has a goal is on its way (`k`, 0–1) to a place in the world where it meets another's, `at` (metres): its palm
-   *  `off` it, its fingers along `fingers`, its palm to `faces` ([forward, outward, up] of this body). humans.ts puts it there. */
-  meet?: { at: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal };
+  /** #11263: [left, right]: a hand that has a goal is on its way to where it meets another's. humans.ts puts it there. */
+  meet?: [Meet | null, Meet | null];
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
   /** Torso lean (rad, + forward) and side lean (rad, + to the right). */
@@ -224,7 +226,7 @@ export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' |
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
   return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
-    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}) };
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
@@ -295,8 +297,8 @@ export function activityFrame(activity: string, base: string, seconds: number, i
   }
   const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
   const greets = () => since <= met[0] ? S(Math.max(0, since / Math.max(1e-6, met[0]))) : 1 - S(Math.max(0, Math.min(1, (since - met[1]) / Math.max(1e-6, met[2] - met[1]))));
-  const paired = (k: number, to: HandGoal, held: Omit<NonNullable<ActivityFrame['meet']>, 'at' | 'k'>) => { f.pairedContact = true; const at = opts.meets?.at;
-    f.hands = [null, at ? HANGS : [0, 1, 2].map((i) => HANGS[i] + (to[i] - HANGS[i]) * k) as unknown as HandGoal]; if (at) f.meet = { at, k, ...held };
+  const paired = (k: number, to: HandGoal, held: Omit<Meet, 'at' | 'k'>) => { f.pairedContact = true; const at = opts.meets?.at;
+    f.hands = [null, at ? HANGS : [0, 1, 2].map((i) => HANGS[i] + (to[i] - HANGS[i]) * k) as unknown as HandGoal]; if (at) f.meet = [null, { at, k, ...held }];
     // it leaves the arm as it was found over the first half of the way: hanging or on a thigh
     f.handW = [1, S(Math.max(0, Math.min(1, since / Math.max(1e-6, met[0] / 2))))]; };
   const own = ownDrawing(activity), keys = opts.keys ?? KEYED.get(activity) ?? (own?.keys ? { keys: own.keys, us: own.us, loop: own.loop } : undefined);
