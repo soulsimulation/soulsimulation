@@ -120,7 +120,7 @@ export function courseLeaves(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   look = LEAVES_LOOK_US, step = 1_000_000): Record<string, number> {
   const out: Record<string, number> = {};
   if (!Number.isFinite(at)) return out;
-  let known = standing.get(courseAt);
+  let known = (globalThis as { oldRide?: boolean }).oldRide ? undefined : standing.get(courseAt); // TRIAL ?ride=old
   if (!known) standing.set(courseAt, known = new Map());
   for (const n of nodes) {
     if (!n.course) continue;

@@ -173,6 +173,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
 
 async function run(stream: URL) {
+  (globalThis as { oldRide?: boolean }).oldRide = stream.hash.includes('ride=old'); // TRIAL
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
   let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);

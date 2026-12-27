@@ -18,7 +18,7 @@ export const STREAM_CDN = 'https://stream.soul.game';
 /** The URL the stream reader starts from: `stream` (a same-origin `/s/…/` path, already checked by `v2Stream`) on the
  *  CDN when the config names it, else `stream` unchanged. */
 export function streamReadUrl(stream: string, config: { v2StreamOrigin?: unknown } | undefined, search: string): string {
-  const how = new URLSearchParams(search).get('ask') === 'pointer' ? '#ask=pointer' : '';
+  const how = new URLSearchParams(search).get('ask') === 'pointer' ? '#ask=pointer' : new URLSearchParams(search).get('ride') === 'old' ? '#ride=old' : ''; // TRIAL ?ride=old
   return ((stream.startsWith('/s/') && nearHost(config, search)) || '') + stream + how;
 }
 
