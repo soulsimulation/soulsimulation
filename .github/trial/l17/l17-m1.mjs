@@ -314,6 +314,7 @@ try {
     }
   }
   if (job.light) { const m = await import('./l17-look.mjs'); await m.light({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, ground, A, facts, save }); }
+  if (job.finder) { const m = await import('./l17-finder.mjs'); await m.finder({ page, god, fly, sleep, say, shot, out, join, build, onScreen, A, facts, save, job, work, roll, cut }); }
   if (job.show) { const m = await import('./l17-look.mjs'); await m.show({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, A, facts, save, job }); }
   facts.errors.push(...con.errors.slice(0, 20));
   say('page errors', facts.errors.length, JSON.stringify(facts.errors.slice(0, 3)).slice(0, 500));

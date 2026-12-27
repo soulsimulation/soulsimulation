@@ -1,6 +1,6 @@
-# Trial, never merged (#10991): Build's boxes on a local world's built page, by mouse and by finger, on a hosted Mac.
-name: trial l17 boxes
-on: { push: { branches: [trial/l17-boxes-show] } }
+# Trial, never merged (#11506): pictures in Build's finder on a local world's built page, by mouse and by finger, on a hosted Mac.
+name: trial l17 finder
+on: { push: { branches: [trial/l17-finder-show] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: phone3, ref: 5b010a4944b7619bebed338752b52dc79611c99a, size: '390,844' }
+          - { name: phone, ref: bc19c7204a7f63d5672c0a9c412a44c76dae809c, size: '390,844' }
+          - { name: computer, ref: bc19c7204a7f63d5672c0a9c412a44c76dae809c, size: '1280,800' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -39,30 +40,10 @@ jobs:
         run: |
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
           mkdir -p tools/look-proof films .local/work; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/
-          printf '{"template":"worlds/templates/eden-2026.json","show":true,"query":"hour=12:00","size":[%s]}' '${{ matrix.size }}' > .local/job.json
+          printf '{"template":"worlds/templates/eden-2026.json","finder":true,"query":"hour=12:00","size":[%s]}' '${{ matrix.size }}' > .local/job.json
           node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job.json films .local/work
       - if: always()
         run: ls -lR films | head -80
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: 'films-${{ matrix.name }}', path: films, retention-days: 7, if-no-files-found: warn }
-  plain:
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0, ref: '5b010a4944b7619bebed338752b52dc79611c99a' }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: .local/trial }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
-      - run: pnpm install --frozen-lockfile > /dev/null; cd apps/web && pnpm exec playwright install chromium > /dev/null
-      - run: |
-          node .local/trial/.github/trial/l17/l17-plain.mjs . films after
-          git show 015c1d2e1e02e973981b03b51878240bfdb8e4a7:apps/web/src/god-ui/edit-preview.ts > apps/web/src/god-ui/edit-preview.ts
-          node .local/trial/.github/trial/l17/l17-plain.mjs . films before
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: films-plain, path: films, retention-days: 7, if-no-files-found: warn }
