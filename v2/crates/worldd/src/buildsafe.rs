@@ -1714,17 +1714,13 @@ impl TownCopy {
     /// built whole from `copy` when there is none yet (unless `idle`: then it waits for its seed or an edit), the ground
     /// differs, or an edit can't be installed. Off the clock thread.
     ///
-    /// `copy` holds every edit committed where something is judged on the town for an edit's answer. It may be older
-    /// when nobody waits for it (`idle`: then the edits wait for a copy that holds them) or the publisher is late: a
-    /// town built whole from it does not hold the edits since, so they are installed by the next call.
+    /// `copy` may be older than the edits added (a publisher that is late): a town built whole from it does not hold
+    /// the edits since, so they stay for the next call, which installs them.
     pub fn on(&mut self, copy: &Replica, ground: Option<Id>, idle: bool) -> Option<&mut Town> {
         if idle && self.built.is_none() {
             return None;
         }
         let newer = |c: &&Committed| c.version > copy.version();
-        if idle && self.pending.iter().any(|c| newer(&c)) {
-            return None;
-        }
         let since = |c: &Committed| Committed {
             part: Arc::clone(&c.part),
             version: c.version,
