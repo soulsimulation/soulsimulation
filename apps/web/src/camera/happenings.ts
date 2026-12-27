@@ -56,6 +56,8 @@ export type Happening = {
   ends: Ends;
   /** As told, or as worked out for a talk; null while nothing says so. It may lie ahead of the picture. Of an offer only `over`. */
   ended: { at: number; how: string } | null;
+  /** A movement: what of the body it uses; an act: what its movements used so far. Absent: not told. */
+  limbs?: readonly string[];
   /** An offer: those asked who have not answered. */
   asked?: string[];
 };
@@ -273,9 +275,9 @@ export class Happenings {
     }
     const long = last - m.start > LONG_MOVE_US, ends: Ends = long ? { sure: 'guess', at: last, by: last } : at(last);
     if (same && m.start - endOf(was) < GOES_ON_US && m.start >= was.since!) was.ends = ends;
-    else this.moves.set(k, this.add({ what: 'move', name, who: [m.body], target: m.target, since: m.start, begun: m.start, ends }));
+    else this.moves.set(k, this.add({ what: 'move', name, who: [m.body], target: m.target, since: m.start, begun: m.start, ends, ...(m.limbs ? { limbs: m.limbs } : {}) }));
     const a = m.run === undefined ? undefined : this.runs.get(k);
-    if (a) { a.begun ??= m.start; a.name ??= name; a.target ??= m.target; }
+    if (a) { a.begun ??= m.start; a.name ??= name; a.target ??= m.target; if (m.limbs) a.limbs = [...new Set([...a.limbs ?? [], ...m.limbs])]; }
     if (name === 'sit' || name === 'lie') {
       const from = this.seats.get(m.body);
       if (from && endOf(from) > told) { this.end(from, told, 'replaced'); this.leftSeats.set(m.body, from); } else this.leftSeats.delete(m.body);

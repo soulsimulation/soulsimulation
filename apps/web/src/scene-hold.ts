@@ -38,6 +38,8 @@ export type HoldFrame = {
   blind?: boolean | null;
   /** How far they turn to a view: 1 into it, 0 side on, -1 their back (whoever does most). */
   faces?(v: HeldView): number;
+  /** Who holds keeps the lens on screen itself (#10945), and says whether it does for Broadcast's place too; else the hold keeps it (`HOLD.lens`). */
+  fits?(): boolean;
   /** null: not known yet (it is looked at in pieces); asked again on the next picture. */
   way(path: readonly V3[]): boolean | null;
 };
@@ -90,6 +92,7 @@ export class SceneHold {
         if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
         const k = (f.now - this.began) / this.lasts, e = ease(Math.min(1, k)), a = this.from = this.slow(this.from!, f.dt);
         // (there: the shot goes on, with the lens it had)
+        if (k >= 1 && f.fits) return this.take(f, false);
         if (k >= 1) { this.anew(); this.since = f.now; this.first = f.view; this.lens = a.fov === f.view.fov ? null : a.fov; this.view = { ...f.view, fov: a.fov }; return { view: this.view, own: this.lens !== null, cut: false }; }
         this.round = roundOf(a.position, f.view.position, f.at, this.round);
         this.view = { position: between(a.position, f.view.position, f.at, e, this.round), target: mix(a.target, f.view.target, e), fov: a.fov };
@@ -109,7 +112,7 @@ export class SceneHold {
     if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
     if (!worse && (back || age >= least) && f.now - this.asked >= .5) {
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position), lens = Math.tan(v.fov * Math.PI / 360) / Math.tan(f.view.fov * Math.PI / 360);
-      const free = round <= HOLD.round && way <= HOLD.far && lens >= HOLD.lens[0] && lens <= HOLD.lens[1] && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
+      const free = round <= HOLD.round && way <= HOLD.far && (f.fits ? f.fits() : lens >= HOLD.lens[0] && lens <= HOLD.lens[1]) && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
       if (free === null) return { view: v, own: true, cut: false };
       this.asked = f.now;
       if (free) {

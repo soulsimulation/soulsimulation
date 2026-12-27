@@ -1,0 +1,394 @@
+// #10945: a director for Broadcast that stays while a scene develops and cuts for a reason. It chooses whom to show and when to
+// leave; how a choice is filmed stays the stage's (broadcast-page.ts). What goes on comes from the world's own facts (scenes.ts).
+//
+// - `newsroom`: a scene is lively while somebody in it speaks, walks, rides or moves, or something begins or ends there, and for `silent` s after;
+//   else it is still, whatever its Souls have joined (scenes.ts `stirred`). A lively one is stayed with for 25 to 60 s, and left for its end or for one
+//   worth clearly more. A still one is left 8 to 14 s after anything last happened in it on screen, and once it has been on for 6 s as soon as another is
+//   lively, also one shown a moment ago; several after a word of theirs have the 14 s, for whoever answers. A still one that comes to life while it is on screen is stayed with from then on.
+// - `plain`: any Soul that does something, drawn by the seed, for 60 s, then the next: the measure the newsroom has to beat.
+//
+// Next comes a lively scene, one in which something happens at that moment if there is any: several before one alone, but who has done something for long unseen before a group seen already. Where nothing is lively:
+// Souls not seen for a minute, a town view now and then, the same Souls from another side; never the same picture twice in a row. Nobody comes
+// back within two minutes unless something new began there or nothing else is lively; the viewer's own Souls only where two scenes are as good as
+// each other; the draw is among scenes nearly as good as the best, by the seed.
+// Every decision is made for a half second of the world's time, from what is true then, so the frame rate changes nothing.
+import { activityScore, drawLandmark, type DirectorChoice, type DirectorInput, type Landmark, type ShotRecord, type SubjectChoice } from '../../WorldDirector.ts';
+import type { WorldFacts } from '../world-facts.ts';
+import { DOING, Scenes, type Scene, type SceneBody } from './scenes.ts';
+
+export type Name = 'newsroom' | 'plain';
+
+/** What Broadcast asks of a director; WorldDirector is the first. */
+export type Director = {
+  openingShown: boolean;
+  choose(input: DirectorInput): DirectorChoice | null;
+  reject(key: string, now: number, atOnce?: boolean): void;
+  remember(r: ShotRecord): void;
+  noteCut(now: number): void; /** The camera is on its slow way to another view of the same scene. */ noteMove?(now: number): void; noteFresh(now: number): void; restViews(now: number): void; reset(): void;
+  /** #11377: the camera is on its way to the choice, or has come to it. */
+  arrived(now: number): void;
+  /** WorldDirector's own: whether the shot on screen is to be begun again. */
+  readonly anew?: boolean;
+  /** WorldDirector's own: what it chose from last (scene-stay.ts asks anew where there is none). */
+  readonly offered?: readonly SubjectChoice[] | null;
+};
+/** The page's facts of the world, and its bodies' ids in them (follow-page.ts `Shared`). */
+export type World = { facts: WorldFacts; nodeOf: ReadonlyMap<string, string> };
+
+export const RULES = {
+  /** A decision is made for every half second of the world's time (s). */
+  grid: .5,
+  /** Nothing is left sooner, nor within this long after a cut on screen (s). */
+  least: 6,
+  /** A lively scene is stayed with for `stay[0]` s, but for one worth clearly more; its time is up after `time` s (drawn in the range), `gently` s sooner where
+   *  nobody is in the middle of a line or a movement and another is worth `tired` of it; after `last` s on screen in any case where
+   *  it falls still and comes to life again and again. A still one is left after so long, drawn in the range (s). */
+  stay: [25, 60] as const, time: [52, 60] as const, gently: 6, tired: .7, last: 90, still: [8, 13.5] as const,
+  /** A scene is lively for so long after somebody in it last stirred (s). Something happens in it `now` when that was no longer ago, or the last word of several no longer than a `breath` (s). */
+  silent: 8, now: 1, breath: 4,
+  /** `plain`: a Soul is stayed with for so long (s). */
+  most: 60,
+  /** Nor before the camera has stood for so long after a slow move (s). */
+  stood: 3,
+  /** A scene is left this long after it ended (s): the end is seen. Several of whom one is left are several for so long (s). */
+  land: 1, parts: 6,
+  /** Another scene must be worth so many times as much to end a stay: `early` in its first 25 s, then `later`. */
+  early: 2, later: 1.35,
+  /** What a scene was worth fades by this much with each decision. */
+  fades: .98,
+  /** Who has done something for so long without being shown comes next when a scene is over or has had its time, before a group seen already.
+   *  A pause of up to `off` s does not end the wait (s). */
+  wait: 240, off: 90,
+  /** A line or a movement that ends within this long is waited for, unless what waits is worth `big` times as much (s). */
+  mid: 4, big: 2,
+  /** The same Souls come back after this long, or when something new began among them (s). */
+  back: 120,
+  /** Where nothing is lively, Souls seen within this long come only when there are no others (s). */
+  again: 60,
+  /** Drawn by the seed among scenes worth this share of the best; at the opening among more. As good as each other: within `tie`. */
+  band: .8, opening: .55, tie: .9,
+  /** One that is over for certain within this long is not gone to (s). */
+  over: 4,
+  /** A town view is shown for so long (s, drawn in the range), after `run` still scenes in a row, or `few` where nobody is left to see. */
+  view: [8, 12] as const, run: 3, few: 2,
+  /** The planner could not film it, or there was nothing to see: left alone for so long (s). */
+  ban: 40,
+  /** No town view for so long after one with nobody to see in it (s). */
+  rest: 300,
+  /** Who carries a body, and whether a Soul has it, is looked up again after this long (s). */
+  look: 2,
+};
+/** What was on screen and left: its Souls, when, and what each was at then. */
+type Left = { core: readonly string[]; members: readonly string[]; at: number; targets: ReadonlySet<string> };
+/** `who`: the most of its Souls who did something at once while it was on. */
+type On = { key: string; since: number; scene: Scene | null; who: readonly string[]; targets: Set<string>; focus: string; level: number; /** The most it was worth in its last seconds: between two movements it is worth no less. */ worth: number; overAt: number | null; view: Landmark | null; length: number; returning: boolean; side: boolean; why: string; refused?: true;
+  /** Since when it has been lively; null: it is still. */
+  lively: number | null;
+  /** When it last stirred, and when it last came to life after a silence, both while it was on. */
+  stirred: number; woke?: number;
+  /** When several of them last went on. */
+  goes?: number;
+  /** Gone to because they had waited long: they have their time. */
+  due?: boolean };
+
+/** A number in [0, 1) from the seed and some text: the same at every frame rate. */
+function unit(seed: number, text: string): number {
+  let h = (2166136261 ^ seed) | 0;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h ^ (h >>> 7), 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+const between = ([a, b]: readonly [number, number], x: number) => a + (b - a) * x;
+/** Several who do something, and are not silent after a talk. */
+const goes = (s: Scene) => s.core.length > 1 && s.level >= DOING.pause && s.quiet === null;
+const shared = (a: readonly string[], b: readonly string[]) => a.reduce((n, id) => n + +b.includes(id), 0);
+
+export class Newsroom implements Director {
+  get openingShown(): boolean { return this.plain.openingShown; }
+  set openingShown(v: boolean) { this.plain.openingShown = v; }
+  private readonly seed: number; private readonly name: Name; private readonly world: () => World | null; private readonly plain: Director;
+  private readonly scenes: Scenes;
+  /** `plain`: who directs where the page has no facts of what is shown: before the stream has come, and in the past. */
+  constructor(seed: number, name: Name, world: () => World | null, plain: Director) { this.seed = seed | 0; this.name = name; this.world = world; this.plain = plain; this.scenes = new Scenes(); }
+
+  private on: On | null = null;
+  private n = 0; private step = -Infinity; private cutAt = -Infinity;
+  private left: Left[] = []; private banned: { ids: readonly string[]; until: number }[] = [];
+  private idles = 0; private views = 0; private viewed: string[] = []; private viewsRest = -Infinity;
+  /** When each Soul's doing was last on screen. */
+  private seenAt = new Map<string, number>();
+  private movedAt = -Infinity;
+  private looks = new Map<string, { at: number; ride: string | null; soul: boolean; known: boolean; does: unknown; label: string }>();
+  /** Every lively scene: no town view while there is one, also while it was shown a moment ago. */
+  private awake: Scene[] = [];
+  /** Whose own shot the camera refused, and until when it is not asked again; who sleeps now. */
+  private shunned = new Map<string, number>(); private asleep = new Set<string>(); private wet = new Set<string>();
+  /** Since when each Soul has done something without being shown, and when it last did. */
+  private waits = new Map<string, { from: number; last: number }>();
+  /** #11377: the camera has only just come to the choice: its time begins. */
+  private landed = false;
+  /** #10946: whom the viewer stayed on till now. */
+  private stayed: readonly string[] | null = null;
+
+  reset(): void { this.on = this.stayed = null; this.landed = false; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.shunned.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
+  noteCut(now: number): void { this.cutAt = Math.max(this.cutAt, now); this.plain.noteCut(now); }
+  noteMove(now: number): void { this.movedAt = now; }
+  arrived(now: number): void { this.cutAt = now; this.landed = true; this.plain.arrived(now); }
+  noteFresh(now: number): void { this.plain.noteFresh(now); }
+  restViews(now: number): void { this.viewsRest = now + RULES.rest; this.plain.restViews(now); }
+  remember(r: ShotRecord): void { this.plain.remember(r); }
+  reject(key: string, now: number, atOnce = false): void {
+    this.plain.reject(key, now, atOnce);
+    if (this.on?.key !== key) return;
+    if (this.on.scene) { this.banned.push({ ids: this.on.scene.core, until: now + RULES.ban }); this.shunned.set(this.on.focus, now + RULES.ban); }
+    if (atOnce) this.cutAt = -Infinity;
+    this.on.refused = true; this.step = -Infinity;
+  }
+
+  choose(input: DirectorInput): DirectorChoice | null {
+    // (#10946: the viewer stays on a scene: it is on screen at once, and has been seen when automatic goes on)
+    if (input.stay) { this.on = null; this.stayed = input.stay.members; if (input.us !== undefined) this.step = Math.floor(input.us / 1e6 / RULES.grid + 1e-6); return this.plain.choose(input); }
+    const w = input.past || input.us === undefined ? null : this.world();
+    if (!w || !w.facts.version) { this.on = null; return this.plain.choose(input); }
+    const step = Math.floor(input.us! / 1e6 / RULES.grid + 1e-6);
+    // (who is on screen has left the page: decided at once)
+    const on = this.on, lost = !!on?.scene && !on.scene.members.some((id) => input.bodies.some((b) => b.id === id));
+    if (step !== this.step || !on || lost) {
+      // (a jump in time, back or far ahead: another world than the one it remembers)
+      if (Number.isFinite(this.step) && (step < this.step || step - this.step > 60 / RULES.grid && !this.landed)) this.reset();
+      this.step = step; this.banned = this.banned.filter((b) => b.until > input.now); for (const [id, until] of this.shunned) if (until <= input.now) this.shunned.delete(id);
+      this.decide(step * RULES.grid, input, w);
+    }
+    // (nobody it knows is there: the facts of who has just come are a moment late, or they are bodies without a Soul)
+    return this.shown(input) ?? this.plain.choose(input);
+  }
+
+  private bodies(input: DirectorInput, w: World, t: number): SceneBody[] {
+    const out: SceneBody[] = []; this.wet.clear();
+    for (const b of input.bodies) {
+      const node = w.nodeOf.get(b.id) ?? w.nodeOf.get(b.id.replace(/_[abc]$/, ''));
+      if (!node) continue;
+      let l = this.looks.get(node);
+      if (!l || !l.known || t - l.at >= RULES.look) { const f = w.facts.of(node); this.looks.set(node, l = { at: t - (l ? 0 : unit(this.seed, node)), ride: f?.ride?.moving ? f.ride.id : null, soul: !!f?.soul, known: !!f, does: undefined, label: '' }); }
+      if (l.does !== b.activity) { l.does = b.activity; l.label = activityScore(b.activity).label; }
+      if (l.soul) out.push({ id: b.id, node, p: b.p, ride: l.ride ?? (b.riding ? 'under ' + b.id : null), asleep: l.label === 'sleeping' || !!input.asleep?.has(b.id) });
+      if (l.soul && (b.inWater || l.label === 'swimming')) this.wet.add(b.id);
+    }
+    return out;
+  }
+
+  private decide(t: number, input: DirectorInput, w: World): void {
+    const R = RULES, bodies = this.bodies(input, w, t), all = this.scenes.at(w.facts.happenings, t, bodies), up = all.filter((s) => s.level > DOING.asleep); let on = this.on;
+    this.asleep = new Set(bodies.filter((b) => b.asleep).map((b) => b.id));
+    // sleepers are shown only where nobody is awake, and nobody alone in the water; who has left the page is not waited for
+    const some = up.length ? up : all, dry = some.filter((s) => s.core.length > 1 || !this.wet.has(s.core[0])), scenes = this.name === 'plain' || !dry.length && !input.landmarks.length ? some : dry;
+    if (this.landed && on) { on.since = t; if (on.lively !== null) on.lively = t; }
+    this.landed = false;
+    const was = this.stayed; this.stayed = null;
+    if (was && !on) {
+      const s = scenes.reduce<Scene | null>((a, b) => shared(b.core, was) > (a ? shared(a.core, was) : 0) ? b : a, null);
+      if (s) { this.set({ scene: s, focus: s.lead, side: false, returning: false, why: 'stay' }, t); on = this.on!; on.who = was; on.refused = true; }
+    }
+    const gone = !!on?.scene && !on.scene.members.some((id) => bodies.some((b) => b.id === id && (!b.asleep || !up.length)));
+    const here = on?.scene ? this.same(on.scene, scenes) : null, lively = (s: Scene) => t - s.stirred <= R.silent, happens = (s: Scene) => t - s.stirred <= R.now, says = (s: Scene) => goes(s) && t - s.said <= R.breath;
+    if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(here.worth, on.worth * R.fades); if (here.stirred - on.stirred > R.silent) on.woke = t; on.stirred = here.stirred; if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
+    if (this.name === 'plain') return this.plainly(scenes, here, t, input);
+    this.wait(scenes, here, t); this.forget(t); this.awake = scenes.filter((s) => lively(s) && !this.bans(s));
+    // (some of the Souls on screen by themselves are no other scene, but for what began among them after it was over)
+    const mine = on?.scene ? this.seen(on, on.overAt ?? t) : null, others = scenes.filter((s) => s !== here && !this.bans(s));
+    // (who has only just stopped is not gone to)
+    const live = others.filter((s) => lively(s) && s.level >= DOING.way && (s.ends === null || s.ends - t > R.over)), fresh = live.filter((s) => !this.returns(s, t, mine));
+    /** The next lively scene. `again`: also one left a moment ago. */
+    const next = (again: boolean, least: number = DOING.way): Scene | null => {
+      const all = (again ? live : fresh).filter((s) => s.level >= least), now = all.filter((s) => happens(s) || says(s)), from = now.length ? now : all, late = this.overdue(from, t), seen = (s: Scene) => !fresh.includes(s);
+      for (const some of [late ? [late] : [], from.filter(says), from.filter((s) => goes(s) && !seen(s)), from.filter(goes), from.filter((s) => s.soon), from.filter((s) => s.level >= DOING.pause && !seen(s)), from.filter((s) => s.level >= DOING.pause), from])
+        if (some.length) return this.pick(some, R.band, input, t);
+      return null;
+    };
+    const quiet = (why = 'idle') => this.quiet(others, here, t, input, up.length === 0, why);
+    if (!on) {
+      const does = live.filter((s) => s.level >= DOING.pause), first = [does.filter(says), does.filter((s) => goes(s) && happens(s)), does.filter(happens), live.filter(happens), does.filter(goes), does, live, scenes.filter((s) => s.level >= DOING.pause)].find((l) => l.length);
+      if (first && this.go(this.pick(first, R.opening, input, t), t, input, 'opening')) return;
+      // (where all who are here sleep, a view first)
+      if (up.length || !this.look(input, t)) this.go(this.pick(scenes, R.opening, input, t), t, input, 'opening');
+      return;
+    }
+    if (here && lively(here)) on.lively ??= t; else on.lively = null;
+    const held = t - on.since, rejected = !!on.refused || gone;
+    if (!rejected && (held < R.least || input.now - this.cutAt < R.least + .01 || (here && input.now - this.movedAt < R.stood))) return;
+    if (on.view) {
+      if (this.go(next(true), t, input, 'began')) return;
+      if ((rejected || held >= on.length) && !quiet() && rejected) this.go(this.pick(scenes, 0, input, t), t, input, 'nobody else');
+      return;
+    }
+    // several who go on (one of them stops, or steps aside for a moment: they are several still)
+    if (here && goes(here)) on.goes = t;
+    const several = here !== null && here.level >= DOING.pause && here.quiet === null && t - (on.goes ?? -Infinity) < R.parts;
+    // what it was shown for is over: nobody of it does as much any more
+    // (one alone who goes on somewhere else goes on)
+    const ended = !here || (on.level >= DOING.pause && here.level < (on.who.length > 1 ? DOING.pause : DOING.way));
+    if (!ended) on.overAt = null; else on.overAt ??= t;
+    if (rejected || (ended && t - on.overAt! >= R.land)) {
+      if (this.go(next(true), t, input, 'ended')) return;
+      if ((rejected || !here || held >= on.length) && quiet()) return;
+      // (nothing else to show: the same again, from another side; never nothing. What was refused before, but whose own shot was refused just now, comes last of all)
+      const again = rejected ? this.least(scenes) : here ?? this.pick(scenes, 0, input, t);
+      if (again && (rejected || !here)) this.set({ scene: again, focus: again.lead, side: true, returning: true, why: 'again' }, t);
+      return;
+    }
+    // (nor is it left when somebody has just spoken or moved there again after a silence)
+    if (ended || (on.woke !== undefined && t - on.woke < R.least && held < R.last)) return;
+    if (on.lively === null) { // still: any other that is lively, but after a word of several only when the time of a still scene is up, for people breathe in a talk; else the next of the still ones then. That time counts from what happened last
+      const talks = here!.core.length > 1 && here!.said > -Infinity && here!.said >= here!.stirred, still = t - (here!.stirred >= on.since - R.silent ? here!.stirred : on.since) - (talks ? R.still[1] : on.length);
+      if (!(talks && still < 0) && this.go(next(true), t, input, 'began')) return;
+      if (still >= 0 && !(here!.starts && still < R.over)) return void (this.go(next(true), t, input, 'back') || quiet());
+      return;
+    }
+    // lively: stayed with, but for one worth clearly more (in its first 25 s only one that has begun since); one alone, once shown, also for several shown before
+    const stays = t - (on.lively ?? on.since), time = between(R.time, unit(this.seed, `time${on.key}`)), late = stays >= time || held >= R.last, bar = on.worth * (stays < R.stay[0] ? R.early : R.later);
+    const better = [...fresh, ...several || stays < R.stay[0] ? [] : live.filter((s) => goes(s) && !fresh.includes(s))].filter((s) => s.worth >= bar && (stays >= R.stay[0] || s.begun.some((b) => b.at > on.since)));
+    if (better.length && !this.waitsFor(here!, better, held, t)) return void this.go(this.overdue(better, t) ?? this.pick(better, R.band, input, t), t, input, 'better');
+    // nobody speaks here, nor have they waited to be shown: left for people who speak elsewhere, one alone after the time of a still scene, several after 25 s
+    const speak = on.due || t - here!.said <= R.silent || held < (several ? R.stay[0] : on.length) ? [] : live.filter((s) => says(s) && happens(s));
+    if (speak.length && !this.waitsFor(here!, speak, held, t)) return void this.go(this.pick(speak, R.band, input, t), t, input, 'words');
+    if (!late) {
+      const to = stays >= time - R.gently && here!.until === null ? next(true) : null;
+      if (to && to.worth >= R.tired * on.worth) this.go(to, t, input, 'long');
+      return;
+    }
+    if (this.go(next(true), t, input, 'long')) return;
+    // (nothing happens anywhere else: the same from another side)
+    this.turn(here!, t);
+  }
+
+  /** Any Soul that does something, as likely as any other, for `most` s; its scene is what the camera films. */
+  private plainly(scenes: Scene[], here: Scene | null, t: number, input: DirectorInput): void {
+    const on = this.on; this.forget(t);
+    if (on && here && !on.refused && t - on.since < RULES.most) return;
+    const may = scenes.filter((s) => !this.bans(s) && (s !== here || on?.refused)), does = may.filter((s) => s.level >= DOING.does), from = does.length ? does : may.length ? may : scenes, souls = from.flatMap((s) => s.core.map((id) => ({ s, id }))).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const x = souls[Math.floor(unit(this.seed, `plain${this.n}|${Math.round(t)}`) * souls.length)];
+    if (x) { this.go(x.s, t, input, 'plain'); this.on!.focus = x.id; }
+  }
+
+  /** Somebody is in the middle of a line or a movement that ends soon: the cut waits for it. */
+  private waitsFor(here: Scene, others: Scene[], held: number, t: number): boolean {
+    return here.until !== null && here.until - t <= RULES.mid && here.until > t && held < RULES.stay[1] && !others.some((s) => s.worth >= RULES.big * here.worth);
+  }
+
+  /** Whether one of them was on screen within the last minute. */
+  private lately(s: Scene, t: number): boolean { return s.core.some((id) => t - (this.seenAt.get(id) ?? -Infinity) < RULES.again); }
+  /** Nothing is lively: Souls not seen for a minute, those never seen first; a town view now and then; those seen longest ago; the same from another side.
+   *  Where all are asleep: a sleeper after every two views. */
+  private quiet(others: Scene[], here: Scene | null, t: number, input: DirectorInput, dozing: boolean, why: string): boolean {
+    const R = RULES, last = (s: Scene) => Math.max(...s.core.map((id) => this.seenAt.get(id) ?? -Infinity)), unseen = others.filter((s) => !this.lately(s, t)), never = unseen.filter((s) => last(s) === -Infinity);
+    const oldest = (l: Scene[]) => l.length ? l.reduce((a, b) => last(b) < last(a) ? b : a) : null;
+    if ((dozing ? this.on?.view && this.views < Math.min(2, input.landmarks.length) || !this.on?.view : this.idles >= R.run) && this.look(input, t)) return true;
+    if (this.go(never.length ? this.pick(never, R.opening, input, t) : oldest(unseen), t, input, why)) return true;
+    if (this.idles >= R.few && this.look(input, t)) return true;
+    if (this.go(oldest(others), t, input, why)) return true;
+    if (here && !this.on?.refused) { this.turn(here, t); return true; }
+    return this.look(input, t);
+  }
+  /** The same Souls from another side: another of them in front, where they are several. */
+  private turn(here: Scene, t: number): void {
+    const ids = [...here.members].sort(), i = Math.max(0, ids.indexOf(this.on!.focus)); this.idles++;
+    this.set({ scene: here, focus: ids[(i + 1) % ids.length], side: true, returning: true, why: 'turn' }, t);
+  }
+  /** A town view, when there is one and views do not rest. */
+  private look(input: DirectorInput, t: number): boolean {
+    if (this.awake.length || !input.landmarks.length || input.now < this.viewsRest) return false;
+    const v = drawLandmark(input, this.viewed, () => unit(this.seed, `view${this.n}`), new Set(this.viewed));
+    if (!v) return false;
+    this.views = this.on?.view ? this.views + 1 : 1; this.leave(t); this.viewed = [...this.viewed, v.id].slice(-6); this.idles = 0;
+    this.on = { key: 'landmark:' + v.id, since: t, scene: null, who: [], targets: new Set(), focus: '', level: 0, worth: 0, lively: null, stirred: -Infinity, overAt: null, view: v, length: between(RULES.view, unit(this.seed, `long${this.n++}`)), returning: false, side: false, why: 'view' };
+    return true;
+  }
+
+  /** The scene on screen as it is now: the one that holds most of its Souls, half of them at least. */
+  private same(was: Scene, scenes: Scene[], focus = this.on!.focus): Scene | null {
+    let best: Scene | null = null, most = 0;
+    for (const s of scenes) { const n = shared(was.core, s.members) + (s.level >= DOING.pause ? .5 : 0) + (s.members.includes(focus) ? .1 : 0); if (n > most) { most = n; best = s; } }
+    return best && 2 * shared(was.core, best.members) >= was.core.length ? best : null;
+  }
+  private bans(s: Scene): boolean { return this.banned.some((b) => 2 * shared(b.ids, s.core) >= Math.min(b.ids.length, s.core.length)); }
+  /** Whom of a scene the camera asks for: not one who sleeps beside others awake, nor whose shot it has just refused; the one refused longest ago where it refused all. */
+  private face(s: Scene, focus: string): string {
+    const up = s.members.filter((id) => !this.asleep.has(id)), from = up.length ? up : s.members, until = (id: string) => this.shunned.get(id) ?? 0;
+    return from.includes(focus) && !until(focus) ? focus : from.reduce((a, b) => until(b) < until(a) ? b : a, from[0]);
+  }
+  /** Where the camera has refused all there is: the scene with the Soul it refused longest ago, or never. */
+  private least(scenes: Scene[]): Scene | null {
+    const until = (s: Scene) => this.shunned.get(this.face(s, s.lead)) ?? 0;
+    return scenes.length ? scenes.reduce((a, b) => until(b) < until(a) || (until(b) === until(a) && b.worth > a.worth) ? b : a) : null;
+  }
+  /** Whether going there would bring Souls back too soon: left less than `back` s ago, and nothing new has begun among them. */
+  private returns(s: Scene, t: number, mine: Left | null = null): boolean {
+    this.left = this.left.filter((l) => t - l.at < RULES.back);
+    // (a talk that goes on after a pause, or in which another of those at the table speaks up, is the talk left)
+    return (mine ? [...this.left, mine] : this.left).some((l) => (2 * shared(l.core, s.core) >= Math.min(l.core.length, s.core.length) || (s.kin.length > 0 && 2 * shared(l.core, s.kin) >= s.kin.length))
+      && !s.begun.some((b) => b.at > l.at && (b.talk ? shared(b.who, l.members) < b.who.length : b.together || (b.target !== null && !l.targets.has(b.target)))));
+  }
+
+  /** Drawn by the seed among those nearly as good as the best; the viewer's own first where one of theirs is as good. */
+  private pick(from: Scene[], band: number, input: DirectorInput, t: number): Scene | null {
+    if (!from.length) return null;
+    const top = Math.max(...from.map((s) => s.worth)), own = input.mine?.size ? from.filter((s) => s.worth >= RULES.tie * top && s.members.some((id) => input.mine!.has(id))) : [];
+    let best: Scene | null = null, most = -Infinity;
+    for (const s of own.length ? own : from) {
+      if (s.worth < band * top) continue;
+      const u = unit(this.seed, `${this.n}|${[...s.core].sort()[0]}|${Math.round(t)}`), g = Math.log(s.worth / top) - Math.log(-Math.log(Math.min(1 - 1e-9, Math.max(1e-9, u))));
+      if (g > most) { most = g; best = s; }
+    }
+    return best;
+  }
+  private wait(scenes: Scene[], here: Scene | null, t: number): void {
+    const does = new Set<string>();
+    for (const s of scenes) if (s !== here && s.level >= DOING.way) for (const id of s.core) { does.add(id); const w = this.waits.get(id); if (w) w.last = t; else this.waits.set(id, { from: t, last: t }); }
+    for (const [id, w] of this.waits) if (here?.core.includes(id) || t - w.last > RULES.off) this.waits.delete(id);
+  }
+  /** Who does something and has waited too long, the longest first. */
+  private overdue(all: Scene[], t: number): Scene | null {
+    let best: Scene | null = null, from = t - RULES.wait;
+    for (const s of all) for (const id of s.core) { const w = this.waits.get(id); if (w && w.last === t && w.from <= from && s.level >= DOING.does) { from = w.from; best = s; } }
+    return best;
+  }
+  /** Nothing is kept of who has not been here, or done anything, for long. */
+  private forget(t: number): void {
+    for (const [id, l] of this.looks) if (t - l.at > 10 * RULES.look) this.looks.delete(id);
+    for (const [id, at] of this.seenAt) if (t - at > 2 * RULES.wait) this.seenAt.delete(id);
+  }
+
+  private leave(t: number): void {
+    if (!this.on?.scene) return;
+    this.left.push(this.seen(this.on, t)); for (const id of this.on.who) this.seenAt.set(id, t);
+  }
+  private seen(on: On, t: number): Left {
+    const s = on.scene!;
+    return { core: on.who, members: [...new Set([...on.who, ...s.members])], at: t, targets: on.targets };
+  }
+  private go(s: Scene | null, t: number, _input: DirectorInput, why: string): boolean {
+    if (!s) return false;
+    const due = this.overdue([s], t) !== null; this.leave(t); const still = t - s.stirred > RULES.silent; this.idles = still ? this.idles + 1 : 0;
+    this.set({ scene: s, focus: s.lead, side: still && this.lately(s, t), returning: this.left.some((l) => shared(l.core, s.core) > 0), why }, t); this.on!.due = due;
+    return true;
+  }
+  private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
+    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `scene:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
+  }
+
+  /** What is on, as Broadcast takes it. */
+  private shown(input: DirectorInput): DirectorChoice | null {
+    const on = this.on;
+    if (!on) return null;
+    if (on.view) return { kind: 'landmark', key: on.key, label: on.view.label, score: 0, landmark: on.view, since: on.since, bridge: true };
+    const s = on.scene;
+    if (!s) return null;
+    const drawn = s.members.filter((id) => input.bodies.some((b) => b.id === id));
+    if (!drawn.length) return null;
+    if (!drawn.includes(on.focus) || this.asleep.has(on.focus)) on.focus = this.face({ ...s, members: drawn }, drawn.includes(on.focus) ? on.focus : s.lead);
+    const does = s.level >= DOING.pause, together = drawn.length > 1;
+    return { kind: 'subjects', key: on.key, label: does ? together ? 'together' : 'busy' : s.level >= DOING.way ? 'walking' : 'idle', score: Math.round(s.worth * 100) / 100, focus: on.focus,
+      members: [on.focus, ...drawn.filter((id) => id !== on.focus)].slice(0, 6), phase: does ? 'working' : s.level >= DOING.way ? 'walking' : 'idle', twoShot: false, stays: true,
+      ...(together && does ? { tier: 1 as const } : {}), why: on.why, ...(s.acts.length ? { acts: s.acts } : {}), ...(on.returning ? { returning: true as const } : {}), ...(on.side ? { side: true as const } : {}) };
+  }
+}

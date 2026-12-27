@@ -493,3 +493,16 @@ test('#7739: a long conversation does not film the same Soul (or the scene) at t
     assert.ok(beats.length >= 6, `seed ${seed}: the conversation is still covered: ${told}`);
   }
 });
+
+test('#10945: a scene its director stays with goes on from picture to picture, however long the camera stands well', () => {
+  // (one picture stays on screen until the next beat is made, a second later the hold lets go; the first beat was made for one of them alone, or for both)
+  for (const alone of [false, true]) for (const id of ['g1', 'g2', 'g3', 'g4']) {
+    const p = new Programme(5), g = group(id, 99, ['a', 'b']), c = { ...choice('scene:1', 'a', ['a', 'b']), stays: true as const }, made: number[] = [], scales: string[] = []; let was: Beat | null = null, began = 0, next = Infinity;
+    for (let t = 0; t < 120; t += .1) {
+      if (t >= next) { began = t; next = Infinity; }
+      const b = p.next(t, { ...(alone && t < 5 ? choice('scene:1', 'a') : c), held: t - began } as ProgrammeChoice, g, began, 0, () => true, []);
+      if (isBeat(b) && b !== was) { if (t > 0) next = t + 1; was = b; made.push(t); scales.push(b.scale!); }
+    }
+    const gaps = made.slice(1).map((t, i) => t - made[i]); assert.ok(made.length >= 5, `${id}: ${made.map((t) => t.toFixed(0))} ${scales}`); assert.ok(Math.max(...gaps) < 32, `${id}: ${made.map((t) => t.toFixed(0))} ${scales}`);
+  }
+});
