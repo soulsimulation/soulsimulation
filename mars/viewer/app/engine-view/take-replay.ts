@@ -6,6 +6,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // Everything is random access in take time, so scrubbing, pausing, the speed
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
+import { LIES, ONCE_DOWN } from './asleep-pose.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
 import {PIANO_FADE,RETURNS,activityFrame} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
@@ -497,7 +498,8 @@ export class TakePeople {
     // activityFrame takes its age from the clock, and the hand was drawn out at the thing again
     // #9684: and how long it had been back from one, for speech that was only coming back to its hands (planLibrary)
     // #9684: and of a clip of the whole body a reach cuts short: it fades from as far as it had come
-    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])){
+    // #11275: and of the clip that takes a body down to the ground or up from it
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])){
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
     // #10503: a move drawn with one arm goes out on the arm that made it
@@ -629,7 +631,8 @@ export class TakePeople {
     const steps=this.walks.has(id)?this.gaitSteps(id):null,walk=steps?walkWeightAt(steps,tick,this.take.dt):0;
     // Native contact/locomotion handoffs retain their own authority; this free-arm layer never invents their origin.
     // #8856: but a walk that cuts a reach at the world's place short takes the arms from where that reach had them
-    if(walk>=.01&&!this.reachNear(id,tick)||e.hands?.left||e.hands?.right||['grip','on','sleepPose','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','instrument'].some(k=>!!st[k])||Array.isArray(st.formPress)&&st.formPress.length)return;
+    // #11275: and one that begins on the ground gets up first, with the arms from where they were there
+    if(walk>=.01&&!this.reachNear(id,tick)&&!this.onTheGround(id,tick)||e.hands?.left||e.hands?.right||['grip','on','sleepPose','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','instrument'].some(k=>!!st[k])||Array.isArray(st.formPress)&&st.formPress.length)return;
     const pointAim=pointAimOf(st.pointAim),consumeMove=recordedConsumeMove(st.consumeMove);
     // #8856: a reach is at a place in the world: a pose in or just after one is the body's where it stood then, not where it
     // has walked to since, so it is also worked out once for a fade and not on each frame of the walk
@@ -695,6 +698,11 @@ export class TakePeople {
    *  per outermost call the work doubled with each change and froze the page (a native-hands body, 16 s into a replay).
    *  A predecessor depends only on its id, tick and the current body model and anchor; nested asks are always earlier. */
   private heldMemo:Map<string,SampledHuman|undefined>|null=null;
+  /** #11275: whether body `id` is down on the ground at `tick`, or has only just set out from there: its walk counts from a little before that. */
+  private onTheGround(id:string,tick:number):boolean{
+    const a=this.acts.get(id),k=a?this.runAt(a,tick):-1,down=(act:string|undefined)=>act==='sit-ground'||act===LIES||ONCE_DOWN.has(act??'');
+    return k>=0&&(down(a!.v[k])||GAIT_ACTS.has(a!.v[k])&&down(a!.v[k-1])&&(tick-a!.t[k])*this.take.dt<2*HELD_ARM_EASE);
+  }
   private heldSampleOnce(id:string,tick:number,current:SampledHuman):SampledHuman|undefined{
     const key=`${id}|${tick}|${current.bodyModel}|${current.p.join()}|${current.yaw}`,memo=this.heldMemo!;
     if(!memo.has(key))memo.set(key,this.heldSample(id,tick,current));
