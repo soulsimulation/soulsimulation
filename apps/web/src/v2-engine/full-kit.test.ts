@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { kindDef } from './creator-kinds.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
-import { ownLights, shines } from './own-lights.ts';
+import { ownLights, saidLights, shines } from './own-lights.ts';
 import { buildKit } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 
@@ -16,21 +16,21 @@ const lib = new MaterialLib();
 const meshes = (a: object) => { const out: THREE.Mesh[] = []; buildKit(a as never, { materials: lib, tint: (_t: unknown, c: string) => c } as never).traverse((o) => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh); }); return out; };
 const ball = { kind: 'sphere', at: [0, 1000, 0], r: 300, color: '#ff3c00', glow: 600 };
 
-test('an unmarked record is drawn as before; one that says v: 2 gets the whole kit', () => {
-  assert.equal(drawnFull(false), false); assert.equal(drawnFull(true), true);
-  const plain = looked({ shapes: [ball] }), full = looked({ v: 2, shapes: [ball] });
+test('a creator\'s own shapes get the whole kit; a record that says v: 1 keeps the old look', () => {
+  assert.equal(drawnFull(undefined), true); assert.equal(drawnFull(1), false);
+  const plain = looked({ v: 1, shapes: [ball] }), full = looked({ shapes: [ball] });
   assert.equal(args(plain).v, undefined); assert.equal(plain.def.components.lights, undefined); assert.equal(plain.shine, undefined);
   assert.equal(args(full).v, 2); assert.equal(args(full).surfaces, true);
   assert.notEqual(plain.def.hash, full.def.hash);
 });
-test('geometry parts are marked in the geometry, and their holes are in metres', () => {
+test('geometry parts get it too, and their holes are in metres', () => {
   const ring = [[-200, -200], [200, -200], [200, 200], [-200, 200]], outer = ring.map((p) => p.map((x) => x * 4));
-  const d = kindDef(`mine:wall@${rev}`, bytes({ kind: 'mine:wall', geometry: { v: 2, bounds_mm: [1600, 200, 1600], parts: [{ kind: 'extrude', at: [0, 0, 0], h: 200, polygon: outer, holes: [ring], material: 'stone' }] } }))!;
+  const d = kindDef(`mine:wall@${rev}`, bytes({ kind: 'mine:wall', geometry: { bounds_mm: [1600, 200, 1600], parts: [{ kind: 'extrude', at: [0, 0, 0], h: 200, polygon: outer, holes: [ring], material: 'stone' }] } }))!;
   assert.deepEqual(args(d).shapes[0].holes, [[[-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2]]]);
   assert.ok(!d.def.name.endsWith('-box'));
 });
 test('the world\'s own kinds and the page\'s keep their look', () => {
-  assert.equal(args(looked({ v: 2, shapes: [ball] }, {}, 'eden:thing')).v, undefined);
+  assert.equal(args(looked({ shapes: [ball] }, {}, 'eden:thing')).v, undefined);
 });
 test('a coloured glow keeps its colour, metal shines, a wall has its hole, a board its words', () => {
   const glow = meshes(fullKit({ shapes: [{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 0.6 }] }))[0];
@@ -51,19 +51,23 @@ test('what contract 2 refuses is drawn as before, an idle field is only left out
   assert.equal(idle.v, 2); assert.equal('arc' in idle.shapes[0], false);
 });
 test('a glow lights the ground in its colour, a pinprick does not, near ones are one light', () => {
-  const one = ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#800000', glow: 0.6 }])!;
+  const one = ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff0000', glow: 1 }])!;
   assert.equal(one.lights.length, 1); assert.equal(one.lights[0].color, '#ff0000'); assert.deepEqual(one.lights[0].at, [0, 1, 0]);
   assert.ok(one.lights[0].range > 5 && one.lights[0].range <= 14);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }]), null);
   assert.equal(ownLights([{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1] }]), null);
   // a hanging strand shines from where it hangs, not from where its thing stands
   const strand = ownLights([{ kind: 'sweep', at: [0, 0, 0], path: [[2, 3, 0], [2, 1, 0]], r: 0.03, glow: 1 }])!;
-  assert.deepEqual(strand.lights[0].at, [2, 2, 0]);
+  assert.deepEqual(strand.lights[0].at, [2, 1, 0]);
   // two dozen beads are not a floodlight
   assert.ok(ownLights(Array.from({ length: 24 }, (_, i) => ({ kind: 'sphere', at: [0.01 * i, 0.8, 0], r: 0.015, glow: 1 })))!.lights[0].range < 6);
   // two colours of neon are two lights, and beads are dimmer than a lamp's bulb
   assert.deepEqual(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 1 }, { kind: 'sphere', at: [0.7, 1, 0], r: 0.3, color: '#2070ff', glow: 1 }])!.lights.map((l) => l.color).sort(), ['#2070ff', '#ff3c00']);
   assert.ok(parseInt(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.05, color: '#ffffff', glow: 1 }])!.lights[0].color.slice(1, 3), 16) < 128);
+  // a large thing that shines faintly lights softly
+  assert.ok(parseInt(ownLights([{ kind: 'box', at: [0, 1, 0], size: [3, 3, 1], color: '#004000', glow: 1 }])!.lights[0].color.slice(3, 5), 16) < 100);
+  // a hoop's light is on its rim, not in the empty middle
+  assert.deepEqual(ownLights([{ kind: 'torus', at: [0, 1.4, 0], r: 0.35, r2: 0.05, glow: 1 }])!.lights[0].at, [0, 1.05, 0]);
   const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
   assert.ok(ownLights(row)!.lights.length <= 8);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
@@ -75,4 +79,10 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   assert.equal(shines(['fire'], fire, { burning: false }), false);
   const logs = ownLights([{ kind: 'cyl', at: [0, 0.2, 0], r: 0.4, h: 0.3, role: 'fire', color: '#4a3220' }], {}, fire)!;
   assert.equal(logs.lights[0].color, '#ff9448'); assert.deepEqual(logs.parts, ['fire']);
+});
+test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
+  const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });
+  assert.deepEqual(lit.def.components.lights, [{ at: [0, 2.4, 0.1], range: 6, color: '#ffc566', on: true }]);
+  assert.equal(looked(undefined as never, { looks: { model } }).def.components.lights, undefined);
+  assert.deepEqual(saidLights(Array.from({ length: 20 }, () => ({ at: [0, 0, 0], reach_mm: 90000 }))).map((l) => l.range), Array(8).fill(14));
 });

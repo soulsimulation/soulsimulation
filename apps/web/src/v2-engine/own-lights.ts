@@ -1,6 +1,7 @@
 // The light a creator's own glowing shapes throw on what stands round them, worked out of the shapes themselves: a lantern
 // lights the path, a neon sign colours the wall's foot, a pinprick lights nothing. They become the lights a library lamp
 // names in its def, so the night draws both the same way.
+import * as THREE from 'three';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { declaredState, looks } from '../../../../packages/form-rules/src/looks.ts';
 
@@ -33,23 +34,26 @@ function area(s: Shape): number {
   const sides = [...nums(s.size), ...(across ? [across, across] : []), ...nums(s.h), ...wide].sort((x, y) => y - x);
   return (sides[0] ?? 0) * (sides[1] ?? 0) * k * k;
 }
-/** Where a shape shines from: a path's middle, else the shape's own place. */
-function middle(s: Shape, at: number[]): [number, number, number] {
-  const path = pathOf(s), n = path.length || 1;
-  return [0, 1, 2].map((i) => at[i] + path.reduce((d, p) => d + p[i], 0) / n) as [number, number, number];
+/** A point of the shape that shines: the middle of its path, a hoop's rim, else the shape's own place. Its halo is drawn there. */
+function shiningAt(s: Shape, at: number[]): [number, number, number] {
+  const path = pathOf(s), r = nums(s.r)[0] ?? 0.5, [pitch, yaw, roll] = [s.pitch, s.yaw, s.roll].map((v) => nums(v)[0] ?? 0), k = nums(s.scale);
+  const p = path.length ? path[Math.floor(path.length / 2)] : s.kind === 'torus' ? [0, -r, 0] : s.kind === 'ring' ? [r, 0, 0] : [0, 0, 0];
+  return new THREE.Vector3(p[0] * (k[0] ?? 1), p[1] * (k[1] ?? 1), p[2] * (k[2] ?? 1)).applyEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ')).add(new THREE.Vector3(at[0], at[1], at[2])).toArray();
 }
+/** How bright a painted colour is, 0 to 1, by its brightest channel as light: a dark green strand shines far less than a white one. */
+const bright = (rgb: readonly number[]) => (Math.max(...rgb) / 255) ** 2.2;
 
 export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<string, string>> = {}, table: unknown = null): OwnLights | null {
   const burns = new Set((Array.isArray(table) ? (table as LookRow[]) : []).filter((r) => r?.do === 'flame').map((r) => r.part));
-  const found: { at: [number, number, number]; rgb: number[]; weight: number; part: string | null }[] = [];
+  const found: { at: [number, number, number]; rgb: number[]; side: number; weight: number; part: string | null }[] = [];
   for (const s of shapes as readonly Shape[]) {
     const fire = typeof s.role === 'string' && burns.has(s.role), at = nums(s.at);
     const glow = typeof s.glow === 'number' ? s.glow : fire || s.material === 'emissive' ? 1 : 0;
     if (glow <= 0 || at.length !== 3 || s.when !== undefined) continue;
     const named = typeof s.tint === 'string' ? palette[s.tint] : undefined, own = typeof s.color === 'string' ? s.color : undefined;
     const c = fire ? FIRE : [named, own].find((x) => x && HEX.test(x)) ?? '#ffe9c4';
-    const weight = area(s) * glow;
-    if (weight > 0) found.push({ at: middle(s, at), rgb: [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), weight, part: typeof s.role === 'string' ? s.role : null });
+    const rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), side = area(s), weight = side * glow * bright(rgb);
+    if (weight > 0) found.push({ at: shiningAt(s, at), rgb, side, weight, part: typeof s.role === 'string' ? s.role : null });
   }
   found.sort((a, b) => b.weight - a.weight);
   const reach = (weight: number) => Math.min(FURTHEST, 13 * Math.sqrt(Math.sqrt(weight)));
@@ -64,9 +68,12 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
   const lights = near.flatMap(({ of, sum }): (Light & { parts: (string | null)[] })[] => {
     const range = reach(sum), mean = (pick: (f: (typeof found)[number]) => number) => of.reduce((n, f) => n + pick(f) * f.weight, 0) / sum;
     if (range < LEAST) return [];
-    // its colour says how strong it is as well: the brightest channel is full for a lamp's bulb and more, less for beads
-    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = Math.min(1, Math.sqrt(sum / BULB));
-    return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: [0, 1, 2].map((i) => Math.round(mean((f) => f.at[i]) * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
+    // its colour says how strong it is as well: the brightest channel is full for a lamp's bulb and more, less for beads, and
+    // less for what shines faintly however large it is
+    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0)));
+    // it stands at the shape nearest the middle of them, so that its halo is on something that shines
+    const heart = [0, 1, 2].map((i) => mean((f) => f.at[i])), off = (f: (typeof found)[number]) => Math.hypot(...f.at.map((x, i) => x - heart[i])), at = of.reduce((a, f) => (off(f) < off(a) ? f : a)).at;
+    return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: at.map((x) => Math.round(x * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
   }).sort((a, b) => b.range - a.range).slice(0, MOST);
   return lights.length ? { lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] } : null;
 }
@@ -76,4 +83,15 @@ export function shines(parts: readonly (string | null)[], table: unknown, state:
   if (!Array.isArray(table) || !table.length || parts.includes(null)) return true;
   const placed = looks({ table: table as LookRow[], state: declaredState(state, units) });
   return parts.some((p) => { const at = placed[p!]; return !at || (at.show !== false && at.glow_permille !== 0 && at.flame_permille !== 0); });
+}
+
+/** The lights a record names for its uploaded model (`looks.lights`: `at` in the model's own frame and `reach_mm`, whole
+ *  millimetres, and a colour), as its def's: a model's glow is known only once its file has come. A malformed one is left out. */
+export function saidLights(said: unknown): Light[] {
+  const lights = (Array.isArray(said) ? said : []).flatMap((v): Light[] => {
+    const l = v as { at?: unknown; reach_mm?: unknown; color?: unknown } | null, at = nums(l?.at);
+    if (at.length !== 3 || typeof l!.reach_mm !== 'number' || !(l!.reach_mm > 0)) return [];
+    return [{ at: at.map((x) => x / 1000) as [number, number, number], range: Math.min(FURTHEST, Math.max(LEAST, l!.reach_mm / 1000)), color: typeof l!.color === 'string' && HEX.test(l!.color) ? l!.color.toLowerCase() : '#ffe9c4' }];
+  });
+  return lights.slice(0, MOST);
 }
