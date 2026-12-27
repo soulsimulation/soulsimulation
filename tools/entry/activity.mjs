@@ -199,7 +199,7 @@ export function expand(s, {from} = {}) {
         const stand = d.stand ?? `by_${slot}`;
         const yaw = d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg};
         points[stand] = {role: 'stand', at_mm: d.stand_mm ?? d.at_mm, ...yaw};
-        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand, ...(d.hands_at !== undefined && {hands_at: d.hands_at})} : {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand, ...(d.hands_at !== undefined && {hands_at: d.hands_at})} : {admits: 'body', most: 1, at_mm: d.at_mm, ...(!standing && d.yaw_mdeg && yaw), stand}; // (on the thing one faces by the place's own yaw, not by its stand point's)
       }
       role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots), ...(own && {posture: 'sit'})};
     }
