@@ -118,6 +118,9 @@ export class Aim {
   }
 }
 
+/** How far one picture looks from another (degrees). */
+const turnOf = (a: Look, b: Look): number => { const u = sub(a.target, a.position), v = sub(b.target, b.position); return Math.acos(clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (len(u) * len(v) || 1), -1, 1)) / D; };
+
 /** What a move does from picture to picture, both ends standing still. */
 export function measure(way: Way, fps = 30): Measures {
   const aim = new Aim(way.aim), n = Math.ceil(way.seconds * fps), m: Measures = { seconds: way.seconds, metres: way.metres, speed: 0, pace: 0, turn: 0, swing: 0, down: 0 };
@@ -314,7 +317,10 @@ export class Opener {
     // (a Soul between two parts of the stream is not gone)
     this.goneFor = s ? 0 : this.goneFor + this.dt; if (s) this.last = s; else if (this.goneFor > .5) return this.cut(i, 'the scene is gone');
     if (s && tooFar(i.over, s.pose)) return this.cut(i, 'too far', true);
-    const to = this.last!, pose = this.seen = m.picture(this.dt, i.over, to.pose);
+    const to = this.last!, was = this.seen, pose = m.picture(this.dt, i.over, to.pose);
+    // (its Soul comes toward the camera, which would turn round after it: every way was measured with the scene standing still)
+    if (was && turnOf(was, pose) > 2 * FIRST_MOVE.turn * clamp(this.dt, 1 / 60, FIRST_MOVE.step)) return this.cut(i, 'it would swing round', true);
+    this.seen = pose;
     if (m.arrived) {
       this.came ??= i.now; const shown = i.now - this.came;
       return !m.waits ? { on: 'scene', pose } : shown < OPENS.waits ? { on: 'move', pose } : this.cut(i, 'the scene was taken from elsewhere', true);

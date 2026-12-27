@@ -260,7 +260,10 @@ export class WorldBroadcast {
   private opener: Opener | null = null; private asked = false; private readonly firstModule: NonNullable<StageLoader['first']>; private behind: CameraPose | null = null;
   private setOff(shot: Shot, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[]): Shot {
     const o = this.overview, over = this.over; this.behind = null; this.unseen = false;
-    if (!o || !over) { if (this.opener) this.settled(); return shot; }
+    if (!o || !over) { if (this.opener) this.settled();
+      // (the overview or the move gave way to a cut: this is its first picture, whatever the planner, which filmed on behind it, says)
+      if (this.broke && shot?.pose) { this.broke = false; if (this.framing) this.framing = { ...(this.framing as Framing), cut: true }; if (shot.planned) return { ...shot, planned: { ...shot.planned, cut: true } }; }
+      return shot; }
     this.unseen = true; const since = this.uncovered(now); if (since === null) return shot;
     this.blank = null;
     const filmed = !!shot && 'planned' in shot, film = this.framing as Framing | null;
@@ -279,7 +282,7 @@ export class WorldBroadcast {
         const c = this.choice; if (c?.kind === 'subjects' && (c.members.length > 1 || activityScore(frame[c.focus]?.activity).score >= 2.5)) this.stays = now + STAYS;
         if (this.stage) this.stage.stays = this.stays; return shot;
       }
-      this.stage?.leave(); if (!r.kept) { this.picker.reset(); this.openingShown(); this.owed = now + FIGURE_WAIT; this.choice = null; this.lastPick = -Infinity; this.refused = null; }
+      this.broke = true; this.stage?.leave(); if (!r.kept) { this.picker.reset(); this.openingShown(); this.owed = now + FIGURE_WAIT; this.choice = null; this.lastPick = -Infinity; this.refused = null; }
     }
     // (the scene goes on behind the picture on screen; the planner is given its own view of it, never this one)
     this.behind = filmed ? shot.pose : over.pose;
@@ -308,7 +311,7 @@ export class WorldBroadcast {
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
   private leaving = false; private stays = -Infinity; private chosen = false; private travels: ReadonlySet<string> = new Set();
   /** The Soul it is about can't be recognised yet: smaller than KNOWN of the picture's height, from the overview or on the way. */
-  private unseen = false;
+  private unseen = false; private broke = false;
   /** Whether anybody there is awake. */
   private stirs = false;
   /** Whom the first move can't go to. */
@@ -525,7 +528,7 @@ export class WorldBroadcast {
 
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
-    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = this.unseen = false; this.went.clear(); this.behind = null; this.over = null;
+    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = this.unseen = this.broke = false; this.went.clear(); this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;

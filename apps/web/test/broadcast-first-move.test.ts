@@ -72,6 +72,19 @@ test('the end goes with Souls who walk on; the scene taken from elsewhere is fad
   }
 });
 
+test('its Soul comes toward the camera and past it: a cut, never a swing round after it', () => {
+  let swung = 0;
+  for (const side of [0, 90, 180, 270]) for (const when of [.6, .75, .85]) {
+    const a = side * Math.PI / 180, b = scene([0, 0, 0], [Math.cos(a) * 6, Math.sin(a) * 6]), f = found(over, b); if (!f) continue; const o = new Opener(); let last: Look | null = null, top = 0, on = '', gone = 0;
+    for (let t = 0; t < 22 && on !== 'cut' && on !== 'scene'; t += 1 / 30) {
+      const m = o.move; if (m && m.t > when * f.m.seconds) gone += 1 / 30; const e = m && last ? last.position : b.position, k = Math.min(1.6, gone * .9), aim: V3 = [b.target[0] + (e[0] - b.target[0]) * k, b.target[1], b.target[2] + (e[2] - b.target[2]) * k + (gone ? 1.6 * Math.min(1, gone) : 0)];
+      const r = o.step({ now: t, over, since: 0, scene: { key: 'a', pose: { ...b, target: aim } }, still: false, bodies: [], rays: (_, run) => run(air) }); on = r.on; if (on === 'move') { if (last) top = Math.max(top, turned(r.pose, last) * 30); last = r.pose; }
+    }
+    assert.ok(top <= 2 * FIRST_MOVE.turn + .5, `${side} ${when}: ${top.toFixed(0)} degrees a second`); if (o.why === 'it would swing round') swung++;
+  }
+  assert.ok(swung >= 6, `${swung}`);
+});
+
 test('what is drawn only from near and stands in the way is gone round, softly and with no cut; the end stays the scene\'s picture', () => {
   let round = 0, cut = 0, n = 0; const why: string[] = [];
   for (const side of [0, 60, 120, 180, 240, 300]) for (const part of [.55, .7, .82]) for (const when of [4.5, 6]) {
@@ -174,6 +187,15 @@ test('the page says whom it shows once that Soul can be recognised: not over the
   for (let t = 0; t < 22; t += 1 / 30) { const s = await p.at(t); if (s?.pose) said.push({ t, who: p.b.subject, far: apart(s.pose.position, [0, 1, 0]), shot: s.shot }); }
   assert.ok(said.filter(q => q.shot === OVER).every(q => q.who === null)); const way = said.filter(q => q.shot === 'first-move'); assert.ok(way.length > 200);
   for (const q of way) assert.equal(q.who, 1.7 / (2 * q.far * Math.tan(Math.PI / 8)) >= .08 ? 'a' : null, `${q.far.toFixed(1)} m off`); assert.equal(said.at(-1)!.who, 'a');
+});
+
+test('a move that breaks off is a cut in the rundown too, though the planner went on filming behind it', async () => {
+  // (the real planner, given a picture near its own, goes on from there and marks no cut)
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { shot(...a: unknown[]): { pose?: object } | null } }).stage, film0 = stage.shot.bind(stage); stage.shot = (...a) => { const s = film0(...a); return s?.pose ? { ...s, pose: { ...s.pose, cut: false } } : s; };
+  let t = 0, was = '', first: { shot: string; planned?: { cut?: boolean } } | null = null;
+  // (from the seventh second on the page is too slow for it)
+  while (t < 14 && !first) { const s = await p.at(t); if (s?.pose) { if (was === 'first-move' && s.shot !== was && s.shot !== OVER) first = s as never; if (s.shot === 'first-move') was = s.shot; } t += t < 7 ? 1 / 30 : .2; }
+  assert.ok(first, 'it broke off'); assert.ok(t > 7 && t < 12, `${t}`); assert.equal(first.planned?.cut, true);
 });
 
 test('nobody there, and a Soul comes in while the overview stands: the usual opening begins from there, a travel or, too far off, a cut', async () => {
