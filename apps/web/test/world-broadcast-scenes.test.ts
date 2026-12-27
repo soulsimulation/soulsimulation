@@ -232,3 +232,13 @@ test('automatic again a moment after the press: the scene is no choice of the di
   for (let t = 10; t < 11; t += .25) d.choose(at(t, true));
   for (let t = 11; t < 40; t += .25) { const c = d.choose(at(t)); assert.ok(c && !c.key.startsWith('scene:'), `${t}: ${c?.key}`); }
 });
+test('#11216: while the viewer stays the lens changes on a cut only, whatever lens Broadcast\'s own next shots have', async () => { for (const leaves of [false, true]) {
+  const w = await onAda(), f = films(w), planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { fov: number } } } }).stage, shot = planner.shot.bind(planner); let lens = 45; planner.shot = (...a) => { const s = shot(...a); s.pose.fov = lens; return s; };
+  let was: { fov: number; eye: readonly number[] } | null = null, moved = 0, cuts = 0; const watched = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { const cut = w.play(.05).at(-1)!.cut, p = w.shot()!.pose, now = { fov: p.fov, eye: [...p.position] };
+    if (was) { if (cut) cuts++; else { assert.equal(now.fov, was.fov, 'the lens changed inside a shot'); moved += Math.hypot(...now.eye.map((x, k) => x - was!.eye[k]!)); } } was = now; } };
+  // (a place near by with nearly the same lens: a slow move; one with a much wider lens: a cut)
+  f.to(0); watched(12); lens = 38; f.to(40); watched(25); assert.ok(moved > 3, `it went there slowly: ${moved}`); assert.equal(w.shot()!.pose.fov, 45); const before = cuts;
+  // (Broadcast chooses again: its own lens comes with a marked cut)
+  if (leaves) { channels.automatic(); watched(2); assert.ok(cuts > before); assert.equal(w.shot()!.pose.fov, 38); w.close(); continue; }
+  lens = 70; f.to(140); watched(35); assert.ok(cuts > before); assert.equal(w.shot()!.pose.fov, 70); w.close();
+} });

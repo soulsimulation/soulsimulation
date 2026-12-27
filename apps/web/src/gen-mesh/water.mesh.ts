@@ -7,6 +7,7 @@ import type { Ground } from '@souls/ground';
 import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, line } from './l3-path.ts';
+import { plankMesh } from './planks.ts';
 import { Soup, drapeArea, h01, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 import { waterMaterial, waterMesh } from './water.ts';
 import { reedMesh, type Reed } from './reeds.ts';
@@ -40,7 +41,7 @@ registerMesh({
     }
     if (idx.length) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('waterUv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-      group.add(waterMesh(geo, waterMaterial({ flow: 0.7, color: '#3f86ad' }), 'river-water'));
+      group.add(waterMesh(geo, waterMaterial({ flow: 0.7, color: '#3f86ad' }), 'river-water', group.name));
     }
     // banks
     const soup = new Soup(), reeds: Reed[] = [], bankCol = rgb(BANKS[banks] ?? BANKS.grass), wet = scale(bankCol, 0.72);
@@ -82,7 +83,7 @@ registerMesh({
     }
     if (fidx.length) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3)); geo.setAttribute('waterUv', new THREE.Float32BufferAttribute(fuv, 2)); geo.setIndex(fidx); geo.computeVertexNormals();
-      group.add(waterMesh(geo, waterMaterial({ flow: 2.2, color: '#cfe6ef', opacity: 0.82 }), 'river-falls'));
+      group.add(waterMesh(geo, waterMaterial({ flow: 2.2, color: '#cfe6ef', opacity: 0.82 }), 'river-falls', group.name));
     }
     const banksMesh = soupMesh(soup, 'river-banks'); if (banksMesh) group.add(banksMesh);
     const reedsMesh = reedMesh(ctx, reeds, 'river-reeds'); if (reedsMesh) group.add(reedsMesh);
@@ -114,6 +115,7 @@ registerMesh({
   gen: 'bridge/1', world: true,
   build(ctx) {
     const e = ctx.entity; if (!e.shape || !('path' in e.shape)) return null;
+    const laid = plankMesh(ctx); if (laid !== undefined) return laid; // #11070: as the world's own planks
     const c = smoothPath(e.shape.path, 1.5, 120), L = line(c), w = num(ctx.params.width, 3);
     const at0 = atOf(ctx.params, e.shape) ?? prepareBridge(queryOf(ctx.model), e.shape.path).at;
     const sp = bridgeSpan(at0, L.total, num(ctx.params.deck, 0.8), num(ctx.params.arch, 0.6));
@@ -129,6 +131,7 @@ registerMesh({
   gen: 'pier/1', world: true,
   build(ctx) {
     const e = ctx.entity; if (!e.shape || !('path' in e.shape)) return null;
+    const laid = plankMesh(ctx); if (laid !== undefined) return laid; // #11070: as the world's own planks
     const c = smoothPath(e.shape.path, 2, 200), L = line(c), w = num(ctx.params.width, 2.4), pl = num(ctx.params.platform, 5);
     const y = (atOf(ctx.params, e.shape) ?? prepareDeck(queryOf(ctx.model), { path: e.shape.path }, ctx.params).at).y ?? 0.7;
     const base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : '#a07a4f'), soup = new Soup(), ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);

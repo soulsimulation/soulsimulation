@@ -63,7 +63,8 @@ export type Pose = {
   high: boolean;
 };
 /** Whether the drawn scene has a clear line from a to b (the page casts a ray; a tool may answer from its own scene). */
-export type Probe = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
+export type Probe = ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) & {
+  /** #11329: all the looks of `run` in one go: the scene, the dear part of a look, is gone through once for all of them. */ together?<T>(run: () => T): T };
 
 export const TUNING = {
   /** Seconds between decisions. */
@@ -149,6 +150,36 @@ const RECENT = 180;
  *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
  *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
+/** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
+ *  shows its back, and half its width (metres).
+ *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
+ *  (`lively` s while something goes on); one of a scene in
+ *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
+export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
+/** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
+ *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about.
+ *  Of two, the camera's side of the line between them counts from `line` off it. */
+export const FRONT = { wide: 0.28, mid: 0.1, side: 0.45, larger: 1.25, line: 10 * DEG };
+/** #11216: within a shot Broadcast's lens stands, so a move of its camera keeps the distance to the shot's first Soul: between
+ *  `least` and `most` times what it was at the cut, never under `near` metres, and no faster round it than 45 degrees a
+ *  second (`turn`, by the forecast, which lags a little). A way that would not is a wish: it is cut to if the limiter has a
+ *  cut to give and none was made for `quiet` seconds, else it lapses and the good picture stays. A beat that asks another
+ *  size (the Soul fills under `small` or over `large` times that) waits twice as long. Only a picture that is bad itself
+ *  for `wrong` seconds, the Soul over `big` or under `tiny` of the frame's height, is cut away from as soon as the last
+ *  cut is `gap` seconds ago; and so is one that shows the Soul under `small` times what is asked for `dim` seconds, the last
+ *  cut `dimGap` ago. Where nothing was cut to for `stale` seconds, the next beat that asks a fresh shot gets one.
+ *  #11298: round a Soul that stands, a move of over `rest` metres is made only out of a bad picture or to a close shot asked for: by a
+ *  cut, else, up to `walk` metres, at `pace` m/s at most. A beat that asks another shot `still` seconds after the last cut
+ *  gets it, by a cut; `stay` seconds after it where something goes on (a talk, a dance). A Soul nearer than `beside` metres has no
+ *  picture from there. */
+export const KEEP = { least: 0.7, most: 1.6, near: 2.2, turn: 35 * DEG, wrong: 1, gap: 6, quiet: 15, stale: 60, dim: 6, dimGap: 8, small: 1 / 3, large: 2.2, big: 1.15, tiny: 0.12, rest: 0.6, pace: 0.45, still: 20, stay: 30, walk: 4, beside: 1.5 };
+/** #11329: a place Broadcast films from has nothing drawn within `near` m (or `part` of the way) of the lens on these lines
+ *  over the middle of the picture (across and up, over the distance); `tries` places are looked at. After `ms` in one frame
+ *  no more is asked than that the subject's head is seen. A cut away from what stands before the lens is not followed by
+ *  another for that within `after` seconds. What hides another Soul's head within `about` m of it hides it from everywhere:
+ *  a place that shows them all but for that comes next. */
+export const OPEN = { near: 1.5, part: 0.5, tries: 6, ms: 4, after: 20, about: 0.5, rays: [[0, 0], [-0.35, 0], [0.35, 0], [-0.35, 0.2], [0.35, 0.2], [0, 0.2], [-0.35, -0.2], [0.35, -0.2]] as const };
+
 /** #5389: the distances a viewer's zoom in Follow may set (metres from the subject, in the ground plane), and how near
  *  the running shot must stay to the hand's bearing and distance for the hand's shot to be said to hold. */
 export const STEER = { near: 1.2, far: 30, holdsAz: 20 * DEG, holdsDist: 1.25, handLost: 1 };
@@ -245,7 +276,7 @@ export class FollowPlanner {
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
-    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
+    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.dull = []; this.blindSince = null;
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = this.blockedSince = null;
     this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.first = null; this.release();
   }
@@ -340,12 +371,97 @@ export class FollowPlanner {
       sun: view.sun ?? null, beat, room, favour: this.side, arriving: arrive,
       close: (this.near && plain && !s.moving) || (plain && !opening && !s.moving && s.stood >= T.settle && beat <= BEAT && t - this.lastClose >= T.closeRest && shot?.kind !== 'close' && !shot?.high),
       wide: this.sceneIn ? opening && (!!this.sceneIn.wide || s.radius > SCENE.big) : plain && opening && !this.direct && this.first !== this.subjectKey && opensWide(this.subjectKey, this.viewer?.at ?? t),
-      ...(this.sceneIn && s.kind === 'group' ? { scene: true } : {}),
+      ...(this.sceneIn && s.kind === 'group' ? { scene: true } : {}), ...(this.direct && this.near && this.facesOf(s).length > 4 ? { past: true } : {}),
       vista: plain && !opening && s.moving && s.walked >= T.vistaWalk && !!shot && !shot.drop && t - this.since >= T.vistaShot && t - this.lastVista >= T.vistaRest,
       ...(this.types.length && !opening ? { recent: this.types } : {}),
       ...(this.hand ? { hand: this.hand } : {}),
       side: shot && !opening ? sideOf(s.line, Math.atan2(e[2] - s.centre[2], e[0] - s.centre[0])) : 0,
     };
+  }
+
+  /** #11216: the shot's first Soul (Broadcast), the camera's distance to it at the last cut, the shot the camera carries out,
+   *  for how long the picture has been bad, and whether the last cut was made from a place not chosen here, or from one that
+   *  has no room for them all. */
+  private whom: readonly number[] | null = null; private held = 0; private going: Shot | null = null; private goingKey = ''; private strayed = 0; private dimmed = 0; private elsewhere = false; private narrow = false;
+  /** The share of the frame's height the beat asks for, the one the last cut's asked for, and the one that cut showed (0
+   *  until it is seen); a way the map calls blocked; a cut away from this picture, on this frame. */
+  private asks = 0; private asked = 0; private filled = 1; private shut = false; private recut = false; private busy = false;
+  /** When the picture last changed by a cut, the planner's first picture of a subject too; and whether a wish may cut now. */
+  private cutAt = -Infinity;
+  private spare(t: number, quiet = KEEP.quiet): boolean { return t - this.cutAt >= quiet && this.rig.cuts.available(t); }
+  /** The share of the distance at the last cut that the first Soul will come near to a standing camera, by its forecast. */
+  nearer = 1;
+  /** The planner cut (or began): from here the shot's distance, size and spacing count. */
+  private reached(t: number, eye: readonly number[], s: Subject, cut: boolean): void {
+    if (cut) { this.cutAt = t; this.filled = 0; this.elsewhere = false; }
+    if (!this.whom) return;
+    this.held = Math.hypot(eye[0] - this.whom[0], eye[2] - this.whom[2]); this.asked = this.asks; this.nearer = 1;
+    if (!this.shot?.anchor) return;
+    for (let i = 0; i + 2 < s.path.length; i += 3) this.nearer = Math.min(this.nearer, Math.hypot(eye[0] - this.whom[0] - s.path[i] + s.path[0], eye[2] - this.whom[2] - s.path[i + 2] + s.path[2]) / (this.held || 1));
+  }
+  /** The share of the frame's height the shot's first Soul fills, through the lens on screen. */
+  private fills(input: SubjectIn, e: readonly number[]): number {
+    const p = this.whom!; return 1.75 / (2 * Math.max(0.3, Math.hypot(e[0] - p[0], e[1] - p[1] - 0.9, e[2] - p[2])) * Math.tan((input.lens! * DEG) / 2));
+  }
+  /** Whether a camera at `eye` keeps the distance of the last cut to a Soul at `p`; or is no further from it than `now`. */
+  private keeps(eye: readonly number[], p: readonly number[], now = this.held): boolean {
+    const d = Math.hypot(eye[0] - p[0], eye[2] - p[2]), h = this.held; if (!h) return true;
+    return d >= Math.min(now, Math.max(KEEP.least * h, Math.min(KEEP.near, 0.9 * h))) - 0.05 && d <= Math.max(now, KEEP.most * h) + 0.05;
+  }
+  /** The shot of the move the stage asked last (`preferMove`). */
+  private asking: Shot | null = null;
+  /** Whether a beat's wish may be cut to: with a cut to spare; or, nothing having been cut to for `still` seconds (`stay` where
+   *  something goes on), by the spacing alone. */
+  private may(t: number): boolean { return this.spare(t) || (t - this.cutAt >= (this.busy ? this.sees >= 2 ? FACES.stay : KEEP.stay : KEEP.still) && this.rig.cuts.urgent(t)); }
+  /** Whether `shot` is a wish of the camera's own (no move the stage asked, no shot that failed) round a Soul that stands. */
+  private idles(s: Subject, shot: Shot): boolean {
+    // (an asked move begins on the frame after its cut, when the stage no longer asks: it is known by its shot)
+    if (shot === this.asking) return false;
+    return !s.moving && s.kind !== 'ride' && !s.rider && (this.reason === 'start' || this.reason === 'better' || this.reason === 'ease');
+  }
+  /** Whether the view on screen shows the shot's first Soul well: whole at the head and chest, in sight, with nobody in front,
+   *  not from behind, and near enough the size asked. */
+  private good(t: number, s: Subject, input: SubjectIn, view: View, fills: number): boolean {
+    const p = this.whom!, e = this.rig.eye, T = TUNING, long = (at: number | null, most: number) => at !== null && t - at >= most;
+    if (long(this.coveredSince, T.covered) || long(this.blockedSince, T.covered)) return false;
+    const own = input.members.find((m) => m.p[0] === p[0] && m.p[2] === p[2])?.facing ?? s.front;
+    if (Math.abs(wrap(Math.atan2(e[2] - p[2], e[0] - p[0]) - own)) > T.back) return false;
+    if (fills && (fills > KEEP.big || fills < KEEP.small * this.asks)) return false;
+    return [1.2, 1.7].every((h) => onScreen(view.eye, view.look, input.lens ?? view.fov, view.aspect, [p[0], p[1] + h, p[2]], 1)) && this.shows(s, e);
+  }
+  /** Whether the map has the first Soul's head in sight from `e`; the thing it uses is no wall. */
+  private shows(s: Subject, e: readonly number[]): boolean {
+    const p = this.whom!, x = e[0] - p[0], z = e[2] - p[2], u = Math.min(0.9, s.shell / (Math.hypot(x, z) || 1));
+    return this.space.sight(e[0], e[1], e[2], p[0] + x * u, p[1] + 1.5, p[2] + z * u) !== 1;
+  }
+  /** A standing shot where the camera comes to rest from the speed it has. */
+  private resting(s: Subject): Shot {
+    const e = this.rig.eye, v = this.rig.vel, c = s.centre, at: Vec3 = [e[0] + v[0] * 0.4, e[1] + v[1] * 0.4, e[2] + v[2] * 0.4];
+    return { kind: 'hold', az: 0, frame: s.front, dist: Math.hypot(at[0] - c[0], at[2] - c[2]), height: at[1] - c[1], fov: 45, anchor: at };
+  }
+  /** Whether the way from where the camera is to `shot` leaves that distance, or goes round the Soul too fast. */
+  private strays(input: SubjectIn, s: Subject, shot: Shot, view: View): boolean {
+    const c = s.centre, f = this.whom!, e = this.rig.eye, to = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), now = Math.hypot(e[0] - f[0], e[2] - f[2]), far = Math.hypot(to[0] - e[0], to[2] - e[2]);
+    if (shot.anchor && far < 1) return false; // (it stays where it is)
+    // (whoever is whole in the picture stays so)
+    if (input.lens) {
+      const all = input.members, n = all.length, m: Vec3 = [0, 0, 0];
+      for (const x of all) { m[0] += x.p[0] / n; m[1] += (x.p[1] + 0.9) / n; m[2] += x.p[2] / n; }
+      const whole = (eye: readonly number[], p: readonly number[]) => [0.1, 1.7].every((h) => onScreen(eye, m, input.lens!, view.aspect, [p[0], p[1] + h, p[2]], 1));
+      if (all.some((x) => whole(e, x.p) && !whole(to, x.p))) return true;
+    }
+    // (a shot that goes along with its subject is ridden round it, and never fast: executor.ts MOTION)
+    if (!shot.anchor) return !this.keeps(to, f, now);
+    const long = Math.max(MOTION.blendMin, (1.875 * far) / MOTION.slide, Math.sqrt((5.7735 * far) / MOTION.slideAccel)), P = s.path, n = P.length / 3 - 1;
+    let last: number | null = null, fast = 0;
+    for (let t = 0.25; t <= long + 0.25; t += 0.25) {
+      const x = Math.min(1, t / long), w = x * x * x * (10 + x * (6 * x - 15)), i = Math.min(n, Math.floor(t / 0.5)), j = Math.min(n, i + 1), u = t / 0.5 - Math.floor(t / 0.5);
+      const at = [f[0] + P[i * 3] + (P[j * 3] - P[i * 3]) * u - c[0], 0, f[2] + P[i * 3 + 2] + (P[j * 3 + 2] - P[i * 3 + 2]) * u - c[2]], eye = [e[0] + (to[0] - e[0]) * w, 0, e[2] + (to[2] - e[2]) * w];
+      if (!this.keeps(eye, at, now)) return true;
+      const a = Math.atan2(eye[2] - at[2], eye[0] - at[0]); fast = last !== null && Math.abs(wrap(a - last)) > KEEP.turn * 0.25 ? fast + 1 : 0; last = a;
+      if (fast >= 2) return true;
+    }
+    return false;
   }
 
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
@@ -362,10 +478,28 @@ export class FollowPlanner {
     // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
+    // (#11216: a picture bad for a second is cut away from, to a fresh shot)
+    this.whom = this.direct ? input.first?.p ?? null : null; this.asks = input.first?.share ?? 0; this.busy = !!input.first?.busy; this.aspect = view.aspect;
+    const fills = this.whom && this.shot && !s.jumped && input.lens ? this.fills(input, this.rig.eye) : 0;
+    const out = !!input.first?.out;
+    if (fills && t > this.cutAt && this.filled === 0) { this.filled = fills; this.narrow = out && !this.elsewhere; } // (as the cut began it: whom it had no room for, no cut helps)
+    const sized = !!fills && (fills > KEEP.big || fills < Math.min(KEEP.tiny, 0.6 * this.filled)), bad = !!input.first?.bad && t >= this.borne;
+    this.strayed = bad || sized ? this.strayed + dt : 0;
+    this.heads = this.direct ? input.members : []; this.lookedAt = 0;
+    const other = !!fills && this.asks !== this.asked && (fills < KEEP.small * this.asks || fills > KEEP.large * this.asks) && this.spare(t, 2 * KEEP.quiet);
+    // (a Soul too small to be seen well, whoever walked off; or another of the shot out of the picture)
+    this.dimmed = fills && (fills < KEEP.small * this.asks || (out && !this.narrow)) ? this.dimmed + dt : 0;
+    const dim = this.dimmed > KEEP.dim && t - this.cutAt >= KEEP.dimGap;
+    // (not on the way into a room or out of one: a cut is made there in any case)
+    const recut = this.recut = (other || dim || (this.strayed > KEEP.wrong && t - this.cutAt >= KEEP.gap)) && (this.room ? !this.leaving(s) : !this.entering(s, true)), had = this.shot, why = this.reason;
+    // (#11329: for what stands before the lens alone, only a place where nothing does is worth a cut; and not again soon)
+    const only = this.only = recut && bad && !sized && !other && !dim && !!had && !this.fresh && !s.jumped && !changed;
+    if (only) this.borne = t + OPEN.after; else if (this.fresh || s.jumped) { this.borne = 0; this.dull = []; }
+    if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
     const indoors = this.indoors(t, dt, s, view);
-    if (indoors) return indoors;
+    if (indoors) { this.only = false; if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
     // (#6512: a move asked on the frame of a cut begins now, from where the cut set the camera down)
     if (this.moveNext) { if (this.shot === this.moveFrom && !s.jumped && !this.fresh) this.take(t, this.moveNext, 'better'); this.moveNext = this.moveFrom = null; }
@@ -374,7 +508,7 @@ export class FollowPlanner {
     // cut inside, or the beat, is coming, and two cuts fell 1.2 s apart at a church door)
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
-    else if (!this.shot || s.jumped || this.fresh) this.begin(t, s, view, (s.jumped && !!this.shot) || this.fresh);
+    else if (!this.shot || s.jumped || this.fresh) this.looks(() => this.begin(t, input, s, view, (s.jumped && !!this.shot) || this.fresh));
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
@@ -382,13 +516,17 @@ export class FollowPlanner {
     else if (this.pending) {
       const p = this.pending, end = Math.min(p.shots.length, p.at + TUNING.slice);
       for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrusted, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
-      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx); }
+      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.looks(() => this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx)); }
     }
     if (this.prefer?.move) this.preferMove(t, s, view);
-    const shot = this.shot!;
+    let shot = this.shot!;
+    if (recut) if (this.reason === 'stuck' && had) { this.shot = { ...had }; this.reason = why; this.standIn = null; this.abroad = false; if (only) this.borne = t + KEEP.gap; } else this.pendingCut = true;
+    if (recut) this.strayed = this.dimmed = 0;
+    this.only = false;
     // C19: the camera takes the side of the scene's line its first shot off the line stands on, and keeps it (a high
     // wide is above the scene, and the way down from it chooses; a big scene's high wide is its shot, and takes it)
-    if (this.sceneIn && this.sceneIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big)) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.sceneIn.line; }
+    const sided = !!this.sceneIn && this.sceneIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big);
+    if (sided) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.sceneIn!.line!; }
     // (#11022: the first shot of other Souls, or after a town view or a stand-in, is cut to when it is farther than the
     // longest move goes at its own speed, whoever chose it: the camera flew there, at up to 31 m/s)
     if (this.abroad && shot !== this.standIn) {
@@ -396,6 +534,36 @@ export class FollowPlanner {
       if (Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]) > REACH) this.pendingCut = true;
       this.abroad = false;
     }
+    if (this.whom && !this.pendingCut && shot !== this.standIn && shot !== this.going && this.going && (this.shut || this.strays(input, s, shot, view))) {
+      const e = this.rig.eye, c = s.centre;
+      if (this.reason !== 'better' && (this.may(t) || this.space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === 1)) this.pendingCut = true;
+      // (the wish lapses: it goes on with the shot it had, or, that being of another Soul, comes to rest where it is)
+      // (a copy: the rig takes it up from where the camera is, and never sets the camera to where that shot would be by now)
+      else this.shot = shot = this.goingKey === this.subjectKey ? { ...this.going } : this.resting(s);
+    }
+    else if (this.shut && this.whom) this.pendingCut = true;
+    // (#11298: nor does the camera leave a Soul that stands, where the picture is good. Out of a bad one it cuts if it has a
+    // cut to give, else it goes once, slowly)
+    else if (this.whom && !this.pendingCut && shot !== this.going && this.going && shot !== this.standIn && this.idles(s, shot)) {
+      const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], tmp2), e = this.rig.eye, far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
+      if (far > KEEP.rest) {
+        const good = !out && this.good(t, s, input, view, fills), wants = this.near || !good, still = t - this.cutAt >= (this.busy && this.sees >= 2 ? FACES.stay : KEEP.still) && this.clearly(s, shot, [e[0], e[1], e[2]]);
+        const long = Math.max(far, Math.hypot(e[0] - c[0], e[2] - c[2]) * Math.abs(wrap(Math.atan2(to[2] - c[2], to[0] - c[0]) - Math.atan2(e[2] - c[2], e[0] - c[0]))));
+        if (this.may(t) && (wants || (this.reason === 'start' && still))) this.pendingCut = true;
+        // (a long way, or one the rig would hurry along since something stands in it, is not gone: the camera waits for its cut)
+        else if (wants && long < KEEP.walk && this.wayClear([to[0], to[1], to[2]], !shot.anchor)) this.shot = shot = { ...shot, over: Math.max(TUNING.push, (1.875 * long) / KEEP.pace), move: shot.move ?? 'push' };
+        else this.shot = shot = this.goingKey === this.subjectKey ? { ...this.going } : this.resting(s);
+      }
+    }
+    // (#11346: a talk, a group: a picture that is cut to is from where the most of their faces are seen; the camera never
+    // travels there for them)
+    if (this.offers && this.pendingCut && shot === this.shot && this.reason === 'start' && shot.kind !== 'close' && !shot.high && !this.moveNext) {
+      const to = this.faced(t, s, shot, this.offers, view), last = this.stood[this.stood.length - 1];
+      if (to && sided) this.sceneSide = this.sceneSideOf(s, to.shot);
+      if (to) { this.shot = shot = to.shot; if (last?.t === t) last.eye = eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]); }
+    }
+    this.offers = null;
+    this.going = shot; this.goingKey = this.subjectKey; this.shut = false;
     const set = this.pendingCut; this.pendingCut = false;
     if (set) this.rig.cut(t, shot, s);
     // (#5771: in Broadcast a better shot of the same subject is the camera's own choice: the rig moves to it, slowly
@@ -404,7 +572,8 @@ export class FollowPlanner {
     if (this.reason === 'better' && this.direct) this.rig.calm = true;
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
-    const cut = set || change === 'cut', above = eye[1] - s.centre[1] > BAND.high;
+    const cut = set || change === 'cut'; if (cut || !this.held) this.reached(t, eye, s, cut);
+    const above = eye[1] - s.centre[1] > BAND.high;
     if (shot.high) this.fromWide = true; else if (!above) this.fromWide = false;
     // the shot as it reads now: its own slow move while that runs (an arc, a push), a close shot, a high wide, else
     // a hold or how the travelling shot stands to its subject
@@ -434,10 +603,11 @@ export class FollowPlanner {
     // (C16: nor through another storey's floor, which the map does not hold.)
     // C16: a settled Soul's close view keeps only the limiter's spacing; a small room's view taken as the Soul went in is
     // cut to at once, like going in (from the room before, door leaves the map does not hold hid a Soul in a kitchen for 16 s)
+    // (#11216: and so does a bad picture)
     // (Broadcast: nor does it wait when the subject is new: a cut is made then in any case, and the ordinary shot cut to
     // in its place stood at the door, looking past two Souls at the air between them)
     const e = this.rig.eye, small = I.atOnce || this.direct && (s.jumped || this.fresh);
-    const wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
+    const wait = !small && !(I.spacedOnly || this.strayed > KEEP.wrong ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
@@ -470,11 +640,11 @@ export class FollowPlanner {
     // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot, unless
     // the close is asked, #6939) (C19: and never from the far side of a scene's line)
     // (#7906: a shot with no other body in front of the subject comes before any with one)
-    return list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot)).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
+    return this.unveiled(s, from, list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot))).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
   }
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
-  private begin(t: number, s: Subject, view: View, jumped: boolean): void {
+  private begin(t: number, input: SubjectIn, s: Subject, view: View, jumped: boolean): void {
     // (#5771: a new angle on what is on screen is a move from the shot in hand: the rig keeps running it, so it moves
     // to the new shot and makes no cut of its own, unless the way there is blocked: the hard rules keep that cut)
     // (#6977: an asked close, and leaving one for a fresh shot, is a cut where the limiter has one to give: a move into
@@ -485,13 +655,13 @@ export class FollowPlanner {
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
     const glide = jumped && this.glide && !!this.shot && !sharp;
     this.abroad = this.direct && (!this.shot || (s.jumped && !this.same));
-    if (!glide) this.rig.reset();
-    this.rig.adopt(view.eye, view.look, glide && s.jumped);
+    if (!glide) { this.rig.reset(); this.going = null; this.cutAt = t; this.filled = 0; this.elsewhere = false; }
+    this.rig.adopt(view.eye, view.look, glide && (s.jumped || !!this.whom));
     if (glide) this.rig.calm = true;
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)
     const opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
-    this.shot = null; this.types = [];
+    this.shot = null; this.types = []; this.faceless = this.hid = null;
     // (#5837: the first Follow of one's own Soul never opens on the high wide; of the others, about one in three does)
     if (this.viewer?.own && !this.known.has(this.subjectKey)) { this.known.add(this.subjectKey); this.first = this.subjectKey; }
     const list = this.scored(t, s, view, view.eye, opening), establish = !!this.sceneIn && opening && (!!this.sceneIn.wide || s.radius > SCENE.big);
@@ -504,6 +674,8 @@ export class FollowPlanner {
     // (#7010: and one that stands through the whole forecast, as a close taken at a beat must: a close about to fail was
     // cut to and left half a second later for a hold further off, the lens closing after it: the shot read as a medium)
     const closes = this.near ? list.filter((c) => c.shot.kind === 'close' && c.v.parts.seen > 0.999 && c.v.lasts >= NEVER) : [];
+    // (#11369: of one Soul of a talk, first from the side the camera was on)
+    if (this.direct && s.faces.length === 4 && this.facesOf(s).length > 4) { const b0 = Math.atan2(view.eye[2] - c0[2], view.eye[0] - c0[0]), round = (c: { shot: Shot }) => Math.floor(Math.abs(wrap(c.shot.frame + c.shot.az - b0)) / (90 * DEG)); closes.sort((a, b) => round(a) - round(b)); }
     this.stood = this.stood.filter((x) => t - x.t <= RECENT && x.t <= t);
     const been = this.stood.filter((x) => x.key === this.subjectKey), anew = (c: { shot: Shot }) => been.every((x) => x.close !== (c.shot.kind === 'close') || from(x.eye)(c));
     const near = this.near ? pick(closes.filter((c) => from(view.eye)(c) && anew(c))) ?? pick(closes.filter(anew)) ?? pick(closes.filter(from(view.eye))) ?? pick(closes) : null;
@@ -526,13 +698,23 @@ export class FollowPlanner {
     // (#11022: none of the first three shows them in the drawn scene, trees stand there, and they are far off: up to six
     // more are tried at once, first those with a face to see, near before far, else the next is taken as it is; the
     // camera does not stand and look at them from afar)
-    if (this.direct && !best && far > REACH && rest.length) {
+    if (this.direct && !this.only && !best && far > REACH && rest.length) {
       const at = (c: { shot: Shot }) => eyeOf(c.shot, c0[0], c0[1], c0[2], tmp2);
       const face = (c: { shot: Shot }) => { const e = at(c); for (let i = 0; i < s.faces.length; i += 4) if (Math.abs(wrap(Math.atan2(e[2] - s.faces[i + 1], e[0] - s.faces[i]) - s.faces[i + 2])) <= 90 * DEG) return 1; return 0; };
       const open = (c: { shot: Shot }) => { const e = at(c); return !this.distrust.some((d) => Math.hypot(e[0] - d.x, e[1] - d.y, e[2] - d.z) < d.r); };
       const l = rest.map((c) => ({ ...c, face: face(c) })).sort((a, b) => b.face - a.face || a.shot.dist - b.shot.dist);
       best = this.confirmed(t, s, l, open) ?? this.confirmed(t, s, l, open) ?? l.find(open) ?? l[0];
     }
+    // (#11216: a shot of the same wish whose way keeps to the rule comes before one that has to be cut to)
+    // (and where nothing was cut to for a minute, a beat that asks a fresh shot gets one, clearly unlike what is on screen)
+    // (#11346: whether this is cut to is decided in `update`, which then takes, of these, the one with the most faces)
+    this.offers = best && this.direct && !near && !establish ? rest : null;
+    const stale = !!best && glide && !!this.whom && this.fresh && this.spare(t, KEEP.stale) && this.clearly(s, best.shot, view.eye);
+    if (best && glide && this.whom && !this.recut && !stale) { const calm = (c: { shot: Shot }) => !this.strays(input, s, c.shot, view); if (!calm(best)) best = pick((near ? closes : this.fresh && fresh.length ? fresh : rest).filter(calm)) ?? best; }
+    // (#11298: a beat that goes on to a Soul right at the camera has no picture of it from there)
+    const w = this.whom, beside = !!best && glide && !!w && ((Math.hypot(view.eye[0] - w[0], view.eye[2] - w[2]) < KEEP.beside && this.rig.cuts.urgent(t)) ||
+      // (#11369: nor of one another body stands in front of: a bad picture, `gap` seconds after the last cut, `lively` while something goes on)
+      (t - this.cutAt >= (this.busy ? FACES.lively : KEEP.gap) && this.veiled(s, view.eye) === 4 && this.veiled(s, eyeOf(best.shot, c0[0], c0[1], c0[2], [0, 0, 0])) < 3));
     if (best && this.direct) this.stood.push({ key: this.subjectKey, eye: eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), t, close: best.shot.kind === 'close' });
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
     else if (!near && this.fresh) this.beforeClose = null;
@@ -543,9 +725,71 @@ export class FollowPlanner {
     // (#5771: a cut only for a new subject or scene; a glide is a move, whatever the framing it goes to, unless no clear
     // way leads there: then the hard rule, no view through what stands between, keeps the cut)
     // (#5837: an opening of Follow is a cut whichever shot it takes, as it was when each took the high wide)
-    if (best && (glide ? !(far > 0.5) || !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor) : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && (best.shot.high || (!this.direct && !this.sceneIn))))) this.pendingCut = true;
+    this.shut = !!best && glide && far > 0.5 && !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor);
+    if (best && (glide ? !(far > 0.5) || (this.shut && !this.whom) || stale || beside : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && (best.shot.high || (!this.direct && !this.sceneIn))))) this.pendingCut = true;
     this.standIn = best ? null : fallback; if (!best) this.abroad = this.direct;
     this.count(this.reason);
+  }
+
+  /** #11346: how many faces the picture shows; since when it has shown none; the frame's width over its height. */
+  private sees = 0; private faceless: number | null = null; private hid: number | null = null; private aspect = 1;
+  private offers: { shot: Shot; v: Verdict }[] | null = null;
+  /** Of `list`, the best place that shows more of their faces than `shot` does, and is not nearly the picture on screen. */
+  private faced(t: number, s: Subject, shot: Shot, list: { shot: Shot; v: Verdict }[], view: View): { shot: Shot; v: Verdict } | null {
+    if (s.moving || s.kind === 'ride' || this.facesOf(s).length <= 4) return null;
+    const c = s.centre, seen = (x: Shot) => this.facesFrom(s, eyeOf(x, c[0], c[1], c[2], [0, 0, 0]), view.aspect), mine = seen(shot);
+    const l = list.map((x) => ({ ...x, n: seen(x.shot) })).filter((x) => x.n > mine && this.aside(s, x.shot, view.eye)).sort((a, b) => b.n - a.n);
+    // (#11329: a place that shows all of them with nothing before the lens is not given up for one that does not)
+    return l.length ? this.confirmed(t, s, l, undefined, false, this.dullAt(eyeOf(shot, c[0], c[1], c[2], tmp2))?.fair !== false) : null;
+  }
+  /** #11369: how a shot of one Soul of a scene from `eye` shows it: 0 its face, and nobody in front; 1 its face, another body beside
+   *  it nearer to the camera and larger; 2 no face, nor its back, and nobody in front; 3 its back; 4 another body in front,
+   *  in the middle of the picture. (0 for every other shot.) */
+  private veiled(s: Subject, eye: readonly number[]): number {
+    const f = this.facesOf(s), F = FRONT; if (!this.direct || s.moving || s.faces.length !== 4 || f.length <= 4) return 0;
+    const dx = f[0] - eye[0], dz = f[1] - eye[2], d = Math.hypot(dx, dz) || 1e-3, share = Math.max(this.asks, 0.2), half = (1.75 / (2 * share * d)) * this.aspect, off = Math.abs(wrap(Math.atan2(-dz, -dx) - f[2])); let beside = false;
+    for (let k = 4; k < f.length; k += 4) {
+      const ax = f[k] - eye[0], az = f[k + 1] - eye[2], z = (ax * dx + az * dz) / d;
+      if (z < 0.3 || z > d - 0.25) continue;
+      const x = Math.abs(ax * dz - az * dx) / d / (z * half);
+      if (x < F.wide / (z * half) + F.mid) return 4;
+      if (x < F.side && (d / z) * Math.min(d / z, 1 / share) > F.larger) beside = true;
+    }
+    return off <= FACES.turn ? (beside ? 1 : 0) : off <= FACES.back && !beside ? 2 : 3;
+  }
+  /** Of `list`, for a shot of one Soul of a scene: the closes that show its face with nobody in front, and of the others those
+   *  that show it best. */
+  private unveiled<C extends { shot: Shot }>(s: Subject, from: readonly number[], list: C[]): C[] {
+    const c = s.centre, f = this.facesOf(s); if (!this.direct || s.moving || s.faces.length !== 4 || f.length <= 4) return list;
+    // (of two: from the camera's side of the line between them, where a place is there, so that they don't change places in the picture)
+    if (f.length === 8) {
+      const side = (e: readonly number[]) => Math.sin(Math.atan2(e[2] - (f[1] + f[5]) / 2, e[0] - (f[0] + f[4]) / 2) - Math.atan2(f[5] - f[1], f[4] - f[0])), on = side(from);
+      const same = Math.abs(on) > Math.sin(FRONT.line) ? list.filter((x) => side(eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) * on > 0) : [];
+      if (same.length) list = same;
+    }
+    const l = list.map((x) => ({ x, veil: this.veiled(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) })), least = Math.min(...l.filter((q) => q.x.shot.kind !== 'close').map((q) => q.veil));
+    return l.filter((q) => q.veil <= (q.x.shot.kind === 'close' ? 0 : least)).map((q) => q.x);
+  }
+  /** The faces of the scene: of its Souls where the page says them, else the subject's own. */
+  private facesOf(s: Subject): number[] { return this.sceneIn?.faces?.length ? this.sceneIn.faces : s.faces; }
+  /** How many of the subject's faces are seen from `eye` (at most `FACES.most`): turned to it within `FACES.turn`, in sight,
+   *  nobody in front; half a face less where the nearest of them has its back to it. */
+  private facesFrom(s: Subject, eye: Vec3, aspect: number, all = false): number {
+    // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
+    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
+    for (let i = 0; i < f.length; i += 4) {
+      const d = Math.hypot(eye[0] - f[i], eye[2] - f[i + 1]), off = Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
+      if (d < near) { near = d; back = off > FACES.back; }
+      if (off > FACES.turn || this.space.sight(eye[0], eye[1], eye[2], f[i], y, f[i + 1]) === 1) continue;
+      let free = true;
+      for (let k = 0; k < f.length && free; k += 4) if (k !== i) {
+        const dx = f[i] - eye[0], dz = f[i + 1] - eye[2], u = ((f[k] - eye[0]) * dx + (f[k + 1] - eye[2]) * dz) / (dx * dx + dz * dz || 1);
+        if (u > 0 && u < 0.97 && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) free = false;
+      }
+      if (free && one && i) { const ax = f[0] - eye[0], az = f[1] - eye[2], a = Math.hypot(ax, az); free = Math.abs(wrap(Math.atan2(f[i + 1] - eye[2], f[i] - eye[0]) - Math.atan2(az, ax))) < Math.atan((0.8 * aspect) / Math.max(this.asks, 0.2) / a); }
+      if (free) n += one && !i ? 1.5 : 1;
+    }
+    return all ? Math.floor(n) : Math.min(FACES.most, n) - (back ? 0.5 : 0);
   }
 
   /** C21 fix round: whether `shot` frames the subject clearly differently from a camera at `eye`, by the executor's
@@ -555,11 +799,21 @@ export class FollowPlanner {
     const c = s.centre;
     return clearlyUnlike(c, eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), eye);
   }
+  /** #11346: whether `shot` stands clearly to another side of the subject than `eye`. (Broadcast's lens is chosen at the cut
+   *  for the size asked: from the same side, a place nearer or further off gives the same picture again.) */
+  private aside(s: Subject, shot: Shot, eye: Vec3): boolean {
+    const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]);
+    return Math.abs(wrap(Math.atan2(to[2] - c[2], to[0] - c[0]) - Math.atan2(eye[2] - c[2], eye[0] - c[0]))) >= TUNING.cutAngle;
+  }
 
   /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
    *  (a start after a change of subject): the rig's limiter counts it, so the planner's own cuts keep their spacing
    *  from every cut on screen. */
-  noteCut(t: number): void { this.rig.cuts.seen(t); }
+  noteCut(t: number): void {
+    this.rig.cuts.seen(t);
+    // (#11216: a new picture, so what was wrong with the one before does not count)
+    if (t > this.cutAt + 0.5) { this.cutAt = t; this.filled = this.strayed = this.dimmed = this.held = 0; this.elsewhere = true; }
+  }
   /** #7980: a solid near the lens covers much of the frame from `eye` (Broadcast measures it on the drawn scene): the
    *  place is distrusted, so the running shot fails there and the planner finds the subject another, as for a view the
    *  drawn scene does not confirm. */
@@ -588,6 +842,12 @@ export class FollowPlanner {
     return false;
   }
 
+  /** Whether the forecast has the subject out of every room within six seconds. */
+  private leaving(s: Subject): boolean {
+    for (const i of [2, 4, 6, 8, 10, 12]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) === 0) return true;
+    return false;
+  }
+
   private mayCut(t: number): boolean {
     return this.rig.cuts.available(t);
   }
@@ -607,16 +867,63 @@ export class FollowPlanner {
     this.distrust.push({ x: eye[0], y: eye[1], z: eye[2], r: TUNING.distrustRadius, until: t + TUNING.distrust });
   }
 
-  /** The best of `list` the drawn scene agrees with (at most three are probed). */
-  private confirmed(t: number, s: Subject, list: { shot: Shot; v: Verdict }[], keep?: (c: { shot: Shot; v: Verdict }) => boolean, body = false): { shot: Shot; v: Verdict } | null {
-    let tried = 0;
+  /** #11329: Broadcast: all the Souls of the shot. */
+  private heads: readonly { p: readonly number[] }[] = [];
+  /** #11329: when this frame's looks for a place began (0: none yet). */
+  private lookedAt = 0;
+  /** #11329: whether this frame's fresh shot is asked only because something covers the picture, and until when that asks none. */
+  private only = false; private borne = 0;
+  /** #11329: the places looked at that hide one of the Souls, or (not `free`) have something close before the lens. */
+  private dull: (Distrust & { free: boolean; fair: boolean })[] = [];
+  private dullAt(e: Vec3): { free: boolean; fair: boolean } | undefined { return this.dull.find((d) => Math.hypot(e[0] - d.x, e[1] - d.y, e[2] - d.z) < d.r); }
+  /** #11329: Broadcast: `run`, a first shot or a decision, with all its looks at the drawn scene in one go. */
+  private looks(run: () => void): void { if (this.direct && this.probe?.together) this.probe.together(run); else run(); }
+  /** #11329: whether nothing drawn stands close before the lens at `eye`, in the middle of the picture (the map knows no
+   *  crown of a tree). */
+  private free(s: Subject, eye: Vec3): boolean {
+    const c = s.centre, x = c[0] - eye[0], y = c[1] + 1.2 - eye[1], z = c[2] - eye[2], f = Math.hypot(x, z) || 1e-6, far = Math.min(OPEN.near, OPEN.part * Math.hypot(f, y));
+    for (const [a, b] of OPEN.rays) {
+      const dx = x / f - (z / f) * a, dy = y / f + b, dz = z / f + (x / f) * a, k = far / Math.hypot(dx, dy, dz);
+      if (!this.probe!(eye[0], eye[1], eye[2], eye[0] + dx * k, eye[1] + dy * k, eye[2] + dz * k)) return false;
+    }
+    return true;
+  }
+  /** #11329: whether the heads of all the shot's Souls are seen from `eye`, up to `short` m before each. */
+  private shown(eye: Vec3, short: number): boolean {
+    return this.heads.every((m) => {
+      const x = m.p[0] - eye[0], y = m.p[1] + 1.5 - eye[1], z = m.p[2] - eye[2], k = Math.max(0, 1 - short / (Math.hypot(x, y, z) || 1));
+      return this.probe!(eye[0], eye[1], eye[2], eye[0] + x * k, eye[1] + y * k, eye[2] + z * k);
+    });
+  }
+  /** The best of `list` the drawn scene agrees with (at most three are probed, six for Broadcast; `clean`: none that hides
+   *  one of its Souls or has something close before the lens). */
+  private confirmed(t: number, s: Subject, list: { shot: Shot; v: Verdict }[], keep?: (c: { shot: Shot; v: Verdict }) => boolean, body = false, clean = this.only): { shot: Shot; v: Verdict } | null {
+    let tried = 0, some: { shot: Shot; v: Verdict } | null = null, fair: { shot: Shot; v: Verdict } | null = null;
+    if (this.direct) this.dull = this.dull.filter((d) => d.until > t);
     for (const c of list) {
       if (keep && !keep(c)) continue;
-      if (this.real(s, eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp), body)) return c;
-      this.doubt(t, tmp);
-      if (++tried >= 3) return null;
+      const eye = eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp);
+      // (#11329: Broadcast's place shows all its Souls with nothing close before the lens; else the first that shows one)
+      if (this.direct && this.probe && this.distrust.some((d) => Math.hypot(eye[0] - d.x, eye[1] - d.y, eye[2] - d.z) < d.r)) continue;
+      if (this.real(s, eye, body)) {
+        if (!this.direct || !this.probe) return c;
+        this.lookedAt ||= performance.now();
+        if (performance.now() - this.lookedAt > OPEN.ms) return fair ?? (clean ? null : some ?? c);
+        // (a place known for a few seconds not to be such a one: looked at no more, and no reason to leave it)
+        const known = this.dullAt(eye), free = known ? known.free : this.free(s, eye), full = !known && free && this.shown(eye, 0), near = known ? known.fair : full || (free && this.shown(eye, OPEN.about));
+        if (full) return c;
+        if (near) fair ??= c; else if (free && !clean) some ??= c;
+        if (known) continue;
+        this.dull.push({ x: eye[0], y: eye[1], z: eye[2], r: TUNING.distrustRadius, until: t + TUNING.distrust, free, fair: near });
+      } else {
+        // (a place beside the camera that shows nothing is no word against where it stands: that one is asked about itself)
+        const e = this.rig.eye, own = this.direct && Math.hypot(eye[0] - e[0], eye[1] - e[1], eye[2] - e[2]) < TUNING.distrustRadius;
+        if (own && this.dullAt(eye)) continue;
+        if (own) this.dull.push({ x: eye[0], y: eye[1], z: eye[2], r: 0.5, until: t + TUNING.distrust, free: false, fair: false }); else this.doubt(t, eye);
+      }
+      if (++tried >= (this.direct ? OPEN.tries : 3)) return fair ?? some;
     }
-    return null;
+    return fair ?? some;
   }
 
   /** #7906: whether the way round the subject from `from` to `to` (bearing, distance and height eased together, as a
@@ -718,7 +1025,7 @@ export class FollowPlanner {
     if (!this.pendingCut && Math.hypot(e[0] - at[0], e[1] - at[1], e[2] - at[2]) > 0.6 && t - this.since < PREFER.settle) { this.preferred = { taken: false, move: p.move, why: 'wait' }; return; }
     const from: Vec3 = this.pendingCut ? at : [e[0], e[1], e[2]];
     const ctx = this.scene(t, s, view), b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.max(2.4, Math.hypot(from[0] - c[0], from[2] - c[2])), h0 = from[1] - c[1];
-    const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: move === 'arc' ? T.arc : T.push, move });
+    const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: Math.max(move === 'arc' ? T.arc : T.push, (1.875 * Math.hypot(d - d0, d0 * wrap(b - b0))) / KEEP.pace), move });
     const fits = (to: Shot) => {
       if (this.crosses(s, to)) return false;
       const v = judge(this.space, s, to, from, t, this.distrusted, true, ctx);
@@ -745,6 +1052,7 @@ export class FollowPlanner {
     if (!to) { const push = place(b0, Math.max(CLOSE.least, d0 * PREFER.push), 'push'); if (Math.hypot(push.anchor![0] - from[0], push.anchor![2] - from[2]) > 0.6 && fits(push)) to = push; }
     this.preferred = { taken: !!to, move: to?.move ?? p.move, why: to ? null : 'path' };
     if (!to) return;
+    this.asking = to;
     if (this.pendingCut) { this.moveNext = to; this.moveFrom = shot; }
     else this.take(t, to, 'better');
   }
@@ -753,6 +1061,7 @@ export class FollowPlanner {
     const T = TUNING, shot = this.shot!, eye = this.rig.eye;
     // (C19: never a shot from the far side of a scene's line)
     if (this.sceneSide) all = all.filter((c) => !this.crosses(s, c.shot));
+    all = this.unveiled(s, eye, all);
     // a close shot is only ever taken on purpose, at its moment (below): never as a successor or an answer to a cut view
     const list = all.filter((c) => c.shot.kind !== 'close');
     this.stats.decisions++;
@@ -828,7 +1137,9 @@ export class FollowPlanner {
       // cuts a minute, `recoverGap` seconds after the last such cut at the earliest. Where nothing is confirmed, it
       // is set down behind the subject on the ground it has just walked, travelling with it, if the map has that
       // place free and in sight. The log's reason is `recover`.
-      if (t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
+      // (#11298: in Broadcast not so soon after a cut while the shot's first Soul is in sight)
+      const soon = !!this.whom && t - this.cutAt < KEEP.gap && this.shows(s, eye);
+      if (!soon && t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
         const cut = cutTo(() => true);
         const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
         const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);
@@ -845,6 +1156,26 @@ export class FollowPlanner {
     this.failAt = cur.lasts < NEVER ? t + cur.lasts : Infinity;
     if (!list.length) return;
     const age = t - this.since;
+    // (#11369: another body has come between the camera and the one Soul the shot is about: another place is cut to)
+    this.hid = !shot.high && this.veiled(s, eye) === 4 ? this.hid ?? t : null;
+    if (this.hid !== null && t - this.hid >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+      const c0 = s.centre, at = (c: { shot: Shot }) => eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]);
+      const l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]]) && this.veiled(s, at(c)) < 3).map((c) => ({ ...c, n: this.facesFrom(s, at(c), this.aspect) })).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
+      const to = l.length ? this.confirmed(t, s, l) : null;
+      if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.hid = this.faceless = null; return; }
+    }
+    // (#11346: Broadcast: they have turned, and no face has been seen for a while: a picture that shows one is cut to)
+    if (this.direct && !shot.high && !this.near) {
+      const m = this.facesOf(s), alone = m.length === 4, mine = this.sees = this.facesFrom(s, [eye[0], eye[1], eye[2]], this.aspect, true);
+      const from = alone && Math.abs(wrap(Math.atan2(eye[2] - m[1], eye[0] - m[0]) - m[2])) <= FACES.back;
+      this.faceless = mine >= 1 || from || !m.length || s.moving || s.kind === 'ride' || s.roam ? null : this.faceless ?? t;
+      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+        const c0 = s.centre, l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, n: this.facesFrom(s, eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]), this.aspect, true) })).filter((c) => c.n >= mine + 1).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
+        // (#11329: as in `faced`: not for a place that hides one of them, where this one shows them all)
+        const to = l.length ? this.confirmed(t, s, l, undefined, false, this.dullAt([eye[0], eye[1], eye[2]])?.fair !== false) : null;
+        if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.faceless = null; return; }
+      }
+    } else { this.sees = 0; this.faceless = null; }
     // a high wide has its time and then the camera comes down to the best shot there is, by a slow move of its own
     // where the way is clear (the executor cuts where it is not)
     if (shot.high) {
@@ -929,7 +1260,7 @@ export class FollowPlanner {
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
     // (#7906: never to a shot with another body in front of the subject, nor by a way round it that passes behind one)
-    for (const c of [...within, ...closes]) if (fit(c) && !c.v.blocked && this.passesClear(s, c.shot, eye) && (!held || this.meets(c.shot, ask!)) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
+    for (const c of [...within, ...closes]) if (fit(c) && !(this.dull.length && this.dullAt(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2))?.fair === false) && !c.v.blocked && this.passesClear(s, c.shot, eye) && (!held || this.meets(c.shot, ask!)) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
     // camera stays behind. Follow keeps this cut: without it the move it makes later on a slope climbs, C17)
     if (!better && behindTired && !this.direct && this.mayCut(t)) {
@@ -940,7 +1271,7 @@ export class FollowPlanner {
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
     if (t - this.betterSince >= T.steady && age >= (behindTired || settling || came ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
-      const c = this.confirmed(t, s, [better], undefined, true);
+      const c = this.confirmed(t, s, [better], undefined, true, true);
       if (!c) return;
       // how the camera goes there. To and from a close shot, and at a beat or on a long hold of a still subject: by a
       // slow move of its own, an arc round it or a push in or out (§4.4). Anything else is the executor's blend.

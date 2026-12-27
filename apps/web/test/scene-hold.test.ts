@@ -81,3 +81,12 @@ test('hidden, and Broadcast\'s own view shows them no better: the camera stands,
   play(1, 0); play(5, 90, { cut: true }); assert.equal(play(20, 90, { sees: false, blind: true }), 0); assert.equal(play(3, 90, { sees: false, blind: null }), 0); assert.equal(play(1.2, 90, { sees: false, blind: false }), 1);
   play(1, 180, { cut: true }); play(15, 180, { blind: false }); assert.ok(!hold.still, 'on its way'); assert.equal(play(10, 180, { sees: false, blind: true }), 0); assert.ok(hold.still);
 });
+test('the lens belongs to the shot: a slow move keeps it, and it stands there until the next cut; where that would crop them, a cut', () => {
+  const lens = (v: HeldView, fov: number): HeldView => ({ ...v, fov }), f = film(); f.play(8, lens(from(0), 40), 'cut'); const rows = f.play(30, lens(from(40), 34), 'cut');
+  assert.ok(rows.every((r) => !r.cut && r.view.fov === 40), 'no change of lens without a cut'); assert.deepEqual(f.last().position, from(40).position); assert.ok(rows.at(-1)!.own, 'the page knows that the picture is not Broadcast\'s own');
+  // (another beat from the same place, with no cut: it stands; Broadcast's camera goes on with a walker: too; hidden there: a cut, and the new shot's own lens)
+  assert.ok(f.play(2, lens(from(40), 30), 'framing').every((r) => r.view.fov === 40)); assert.ok(f.play(2, lens(from(45), 30), null, { walks: true }).every((r) => r.view.fov === 40));
+  const cut = f.play(3, lens(from(170), 30), 'cut', { sees: () => false }), at = cut.findIndex((r) => r.cut); assert.ok(at > 0); assert.ok(cut.slice(0, at).every((r) => r.view.fov === 40) && cut.slice(at).every((r) => r.view.fov === 30));
+  // a much wider lens there (who is whole in it is not in this one), or a much narrower: no move; a cut once the shot has its time
+  for (const fov of [50, 20]) { const g = film(); g.play(8, lens(from(0), 40), 'cut'); const all = g.play(20, lens(from(90), fov), 'cut'), i = all.findIndex((r) => r.cut); assert.ok(i > 0); assert.ok(all.slice(0, i).every((r) => r.view.fov === 40 && r.view.position[0] === 5)); assert.equal(all.at(-1)!.view.fov, fov); }
+});

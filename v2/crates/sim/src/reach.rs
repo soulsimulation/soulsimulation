@@ -248,17 +248,28 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 /// a move with no `at` and no `toward` is at [`AT_SELF`]; one whose `at`, or with no `at` whose `toward`, is a thing
 /// argument is at [`AT_ARG`], that thing (returned). A point of this thing named by `at` stays as it is. An argument
 /// not given as a thing is refused `arg-missing`. The two points are added to the copy's points, at its origin, so the
-/// binder knows them; the world's reach measures them (`worldd`'s `Sight`, the run gate's world).
+/// binder knows them; the world's reach measures them (`worldd`'s `Sight`, the run gate's world). The steps of an act's
+/// `stages` are resolved as its own are (#11112): one thing argument in all.
 pub fn targets(entry: &Json, form: &str, args: &Args) -> Result<(Json, Option<Id>), Refusal> {
     let mut e = entry.clone();
     let mut thing = None;
-    let steps = obj_mut(&mut e, "forms")
-        .and_then(|fs| obj_mut(fs, form))
-        .and_then(|f| obj_mut(f, "steps"));
-    let Some(Json::Arr(steps)) = steps else {
-        return Ok((e, None));
-    };
-    for s in steps.iter_mut() {
+    let mut steps: Vec<&mut Json> = Vec::new();
+    if let Some(Json::Obj(f)) = obj_mut(&mut e, "forms").and_then(|fs| obj_mut(fs, form)) {
+        for (k, v) in f.iter_mut() {
+            match (k.as_str(), v) {
+                ("steps", Json::Arr(all)) => steps.extend(all),
+                ("stages", Json::Arr(stages)) => {
+                    for stage in stages {
+                        if let Some(Json::Arr(all)) = obj_mut(stage, "steps") {
+                            steps.extend(all);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for s in steps {
         let kind = s.get("step").and_then(Json::str);
         if !matches!(kind, Some("move" | "take" | "put")) || s.get("move").is_none() {
             continue;

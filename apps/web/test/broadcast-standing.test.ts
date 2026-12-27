@@ -1,13 +1,18 @@
 // Whom Broadcast takes for riding, for swimming and for a Soul: never by how high a body stands. People live on hills, on
 // upper floors and in basins; and a world may hold a body that is nobody's, a thing in the shape of a person.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import { WorldBroadcast, directed, inDeepWater, type WaterAt } from '../src/WorldBroadcast.ts';
 import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type Landmark } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 import { inFront } from '../src/camera/planner/shots.ts';
+
+// #11223: the page's clock is the film's second, and each film is a new page. By the machine's clock a page counts as arrived once the
+// test's process is 20 s old: on a slow machine that fell into the middle of a test here, and the views before and after differ.
+let film = 0; const machine = performance.now;
+beforeEach(() => { film = 0; performance.now = () => film * 1000; }); afterEach(() => { performance.now = machine; });
 
 type P = [number, number, number];
 /** Three worlds as they stood one day: their named views (the first few), where their Souls were, and the bodies that are nobody's. */
@@ -43,7 +48,7 @@ async function shown(souls: P[], empty: P[], views: (t: number) => typeof PLACES
   const c = new WorldBroadcast(fakeStage(), seed), { frame, records } = cast(souls, empty), seen: string[] = []; let t = 0, poses = 0;
   c.hints = () => ({ soulEntity: () => null, eden: false, daylight, views: views(t) }); await loaded();
   (c as unknown as { watchEmpty(): void }).watchEmpty = () => {}; // (its frame time is a real page's)
-  for (; t < seconds; t += .25) {
+  for (; t < seconds; t += .25) { film = t;
     const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25); if (shot?.pose) poses++;
     const k = (c as unknown as { choice: { kind: string; key: string; focus?: string; members?: string[] } | null }).choice;
     const key = !k ? shot ? 'view' : 'none' : k.kind === 'subjects' ? [k.focus, ...k.members!].join() : 'view'; if (seen.at(-1) !== key) seen.push(key);
@@ -108,7 +113,7 @@ test('a body that is nobody\'s beside a Soul is no company of it: the planner fi
       const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1), filmed = new Set<string>();
       c.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [] }); await loaded(); await loaded();
       (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
-      for (let t = 0; t < 90; t += .1) { c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .1); for (const id of (c as unknown as { framing: { souls: string[] } | null }).framing?.souls ?? []) filmed.add(id); }
+      for (let t = 0; t < 90; t += .1) { film = t; c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .1); for (const id of (c as unknown as { framing: { souls: string[] } | null }).framing?.souls ?? []) filmed.add(id); }
       const say = `${beside} beside, ${search || 'the director as it is'}: ${[...filmed].join()}`;
       assert.ok(filmed.has('v2_b_1'), say); assert.equal(filmed.has('v2_b_3') || filmed.has('v2_b_4'), beside === 'a Soul', say);
     }
@@ -134,7 +139,7 @@ test('a body that is nobody\'s is kept from in front of a Soul, and is never nam
         const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1);
         c.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [] }); await loaded(); await loaded();
         (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
-        for (let t = 0; t < 40; t += 1 / 20) {
+        for (let t = 0; t < 40; t += 1 / 20) { film = t;
           const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 20), f = (c as unknown as { framing: { path: string; souls: string[] } | null }).framing;
           if (!shot?.pose || f?.path !== 'planner') continue;
           const [x, y, z] = shot.pose.position; frames++; if (inFront({ others: body }, x, y, z, 0, .87, 0) || inFront({ others: body }, x, y, z, 0, 1.55, 0)) front++;
@@ -153,7 +158,7 @@ async function idleNight(souls: P[], empty: P[], views: typeof PLACES[string]['v
   try {
     const c = new WorldBroadcast(fakeStage(), seed), { frame, records } = cast(souls, empty), out: { key: string; of: string | null; s: number }[] = [];
     c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views }); await loaded(); (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
-    for (let t = 0; t < 600; t += .25) {
+    for (let t = 0; t < 600; t += .25) { film = t;
       const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25), k = (c as unknown as { choice: { kind: string; key: string; focus?: string } | null }).choice;
       const key = k?.key ?? shot?.shot ?? 'nothing'; if (out.at(-1)?.key !== key) out.push({ key, of: k?.kind === 'subjects' ? k.focus! : null, s: 0 }); out.at(-1)!.s += .25;
     }
@@ -176,7 +181,7 @@ for (const search of ['', '?director=stories']) test(`a night with everybody idl
 test('a night with nobody there: views only, and they change', async () => {
   const { views, empty } = PLACES['a town'], c = new WorldBroadcast(fakeStage(), 1), { frame, records } = cast([], empty), targets = new Set<string>();
   c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views }); await loaded();
-  for (let t = 0; t < 600; t += .25) { const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25); assert.equal((c as unknown as { choice: unknown }).choice, null); if (shot?.pose) targets.add(shot.pose.target.map((v) => Math.round(v / 20)).join()); }
+  for (let t = 0; t < 600; t += .25) { film = t; const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25); assert.equal((c as unknown as { choice: unknown }).choice, null); if (shot?.pose) targets.add(shot.pose.target.map((v) => Math.round(v / 20)).join()); }
   assert.ok(targets.size > 1, [...targets].join(' | '));
 });
 
@@ -256,7 +261,7 @@ test('a Soul who begins something late in its turn at night stays, but not on on
         const plan = this.follow.plan.bind(this.follow); this.follow.plan = (f, input, eye, look) => { if (input.fresh) asked.push(now); return plan(f, input, eye, look); }; } }
       const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1), records = { v2_b_1: { kind: 'human', human: {} } } as unknown as Record<string, Entity>;
       c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views: [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }] }); await loaded(); await loaded(); (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
-      for (; now < 60; now += .1) {
+      for (; now < 60; now += .1) { film = now;
         const shot = c.sample({ v2_b_1: at([0, 0, 0], now >= 27.5 ? 'paint' : 'idle') }, records, scene, 100 + now * 20, .05, 16 / 9, now, .1), k = (c as unknown as { choice: { kind: string } | null }).choice;
         if (k?.kind !== 'subjects' || !shot?.pose) { if (from > 0 && !(to > 0)) to = now; continue; } if (!(from > 0)) from = now; if (to > 0) continue;
         const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (now < from + 24) side = a; else turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))));

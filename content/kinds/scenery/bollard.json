@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [260, 823, 260]},
+  "looks": { "model": "look:bollard" },
   "text": {
     "card": "A short thick post that keeps cars off.",
     "traffic_pillar": "traffic pillar",

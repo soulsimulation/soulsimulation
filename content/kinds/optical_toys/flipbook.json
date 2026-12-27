@@ -441,6 +441,21 @@
           ],
           "tint": "blue",
           "when": "@page=8"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            950,
+            0
+          ],
+          "size": [
+            200,
+            60,
+            140
+          ],
+          "round": 0,
+          "tint": "wood"
         }
       ],
       "palette": {

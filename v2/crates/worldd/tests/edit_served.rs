@@ -4400,6 +4400,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/does_nothing.rs"]
+mod does_nothing;
 #[path = "edit_served/driven_ground.rs"]
 mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
@@ -4412,6 +4414,8 @@ mod entries_back;
 mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/helper_area.rs"]
+mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
 #[path = "edit_served/lines.rs"]
