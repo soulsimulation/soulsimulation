@@ -150,3 +150,26 @@ fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
     let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, usize::MAX);
     assert_eq!(came.set, came.of, "{came:?}");
 }
+
+/// The last low beam of a rack is set in from outside. A crew that stands in the bay with it, or swings it round there,
+/// would shut one of its own in. Refused once, it goes and sets it in from where both stay out.
+#[test]
+fn i11488_a_crew_that_would_shut_one_of_them_in_sets_its_part_in_from_outside() {
+    let lay = lay(&[
+        ("beam_1_high_l", (-4_757, -3_708, 225_000)),
+        ("beam_1_high_r", (-3_315, 7_757, 15_000)),
+        ("beam_1_low_l", (-4_630, 3_377, 255_000)),
+        ("beam_1_low_r", (-4_806, -1_886, 255_000)),
+        ("frame_1", (-7_606, 4_100, 300_000)),
+        ("frame_2", (1_574, -6_028, 165_000)),
+        ("joist_1_1", (2_255, -3_602, 135_000)),
+        ("joist_1_2", (441, 5_497, 285_000)),
+        ("joist_1_3", (-2_631, -2_995, 150_000)),
+        ("joist_1_4", (-5_047, 4_494, 150_000)),
+        ("joist_1_5", (7_778, -2_151, 60_000)),
+        ("sheet_1_1", (6_235, 7_686, 315_000)),
+        ("sheet_1_2", (6_833, 2_735, 165_000)),
+    ]);
+    let came = goes_up("shut-in", PLANS[1], &lay, &Crew::of(vec![USUAL; 6]), 13);
+    assert_eq!(came.set, 13, "{came:?}");
+}
