@@ -38,7 +38,7 @@ test('the same world gives the same view, in whatever order its things come', ()
 
 test('water is not most of the picture where another side shows the same houses', () => {
   const stands = village(0, 0, 3), sea = (x: number, _z: number) => x < -28, all = heartViews({ stands, ground: flat, water: sea, aspect: 1.6, all: true });
-  assert.ok(all[0].water < .1, `${all[0].water}`); assert.ok(all.some((v) => v.water > .25), 'a side with much water is there to choose');
+  assert.ok(all[0].water < .2, `${all[0].water}`); assert.ok(all.some((v) => v.water > .25), 'a side with much water is there to choose');
 });
 
 test('the camera is above the ground and the trees it stands over, and no hill is in front', () => {
@@ -46,6 +46,27 @@ test('the camera is above the ground and the trees it stands over, and no hill i
   assert.ok(v.p[1] > hill(v.p[0], v.p[2])! + 4);
   const wood = { area: [[-200, 25], [200, 25], [200, 200], [-200, 200]], high: 30, box: [-200, 25, 200, 200] as const }, w = heartView({ stands, woods: [wood], ground: flat, aspect: 1.6 })!;
   assert.ok(w.p[2] < 25 || w.p[1] > 30, `${w.p}`);
+});
+
+/** Whether a whole box is in the picture, with this much of its half width and height as air at the edge. */
+const whole = (v: { p: readonly number[]; target: readonly number[] }, s: Stand, aspect: number, air = 0) => {
+  const f = v.target.map((q, k) => q - v.p[k]), l = Math.hypot(...f), n = f.map((q) => q / l), g = Math.hypot(n[0], n[2]), right = [-n[2] / g, 0, n[0] / g], up = [-n[0] * n[1] / g, g, -n[2] * n[1] / g], half = Math.tan(Math.PI / 8);
+  return [0, 1, 2, 3, 4, 5, 6, 7].every((c) => { const d = [s.x + (c & 1 ? s.a : -s.a) - v.p[0], (c & 4 ? s.y1 : s.y0) - v.p[1], s.z + (c & 2 ? s.b : -s.b) - v.p[2]], on = (w: number[]) => w.reduce((q, r, k) => q + r * d[k], 0), z = on(n);
+    return z > 0 && Math.abs(on(right) / z / half / aspect) < 1 - air && Math.abs(on(up) / z / half) < 1 - air; });
+};
+test('a small place is in the picture whole, with some air round it; of a town that goes on, the edge may cut a house', () => {
+  const four = [house(-20, 0), house(14, 6), house(2, -22), house(38, -8)], v = heartView({ stands: four, ground: flat, aspect: 16 / 9 })!;
+  for (const s of four) assert.ok(whole(v, s, 16 / 9, .05), `${s.x},${s.z} from ${v.p}`);
+  const town = village(0, 0, 14), t = heartView({ stands: town, ground: flat, aspect: 16 / 9 })!, cut = town.filter((s) => !whole(t, s, 16 / 9)).length;
+  assert.ok(cut > 20, `${cut} of ${town.length}: it doesn't step back until all of a town is in`);
+});
+test('one large building alone is in the picture whole', () => { for (const s of [house(10, 10, 12), house(0, 0, 25, 9), house(5, 5, 4, 30)]) { const v = heartView({ stands: [s], ground: flat, aspect: 16 / 9 })!; assert.ok(whole(v, s, 16 / 9), `${s.a} m, ${s.y1} m high, from ${v.p}`); } });
+test('of sides that show the heart alike, the one with hills, mountains or water behind it', () => {
+  const stands = village(0, 0, 3), to = (v: { p: readonly number[]; target: readonly number[] }) => { const x = v.target[0] - v.p[0], z = v.target[2] - v.p[2], l = Math.hypot(x, z); return [x / l, z / l]; };
+  const hills = heartView({ stands, ground: (x, z) => (z > 250 ? Math.min(90, (z - 250) * .8) : flat(x, z)), aspect: 1.6 })!; assert.ok(to(hills)[1] > .8, `looks to the hills in the south: ${to(hills)}`);
+  // (compass: 90 is east, x)
+  const range = heartView({ stands, ground: flat, ranges: [{ from: 60, to: 120, h: 1000, d: 12000, profile: [.8, 1, .8] }], aspect: 1.6 })!; assert.ok(to(range)[0] > .75, `looks to the mountains in the east: ${to(range)}`);
+  const round = heartView({ stands, ground: flat, ranges: [{ from: 330, to: 30, h: 1000, d: 12000, profile: [] }], aspect: 1.6 })!; assert.ok(to(round)[1] < -.75, `a range across north: ${to(round)}`);
 });
 
 test('nothing stands: no view of a heart', () => { assert.equal(heartOf([]), null); assert.equal(heartView({ stands: [], ground: flat, aspect: 1 }), null); });
