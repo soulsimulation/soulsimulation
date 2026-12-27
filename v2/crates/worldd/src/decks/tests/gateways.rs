@@ -11,6 +11,8 @@ use sim::host::Runner;
 const OPENS: u64 = 28;
 /// In the ring's side toward z = 64 m, in its middle.
 const IN_SIDE: [i64; 2] = [-60_000, 64_000];
+/// So near before it that a body stands free of the gate's box and in the way of its doorway.
+const IN_ITS_WAY: [i64; 2] = [-60_000, 64_430];
 
 /// The things a creator defines: a gate with the word, or as it was before that.
 fn gate(word: bool) -> Vec<u8> {
@@ -299,7 +301,7 @@ fn a_start_gives_the_old_ones_their_doorway_but_not_over_somebody() {
     let plain = w.define_as(gate(false));
     let plain = w.edit(vec![w.gate(1, &plain, [-45_000, 60_000])]).unwrap()[&1];
     assert_eq!((w.own_doorway(one), w.own_doorway(other)), (None, None));
-    let within = [stands_at(&w, IN_SIDE)];
+    let within = [stands_at(&w, IN_ITS_WAY)];
     let (tree, header) = (w.live.tree(), w.live.header());
     let mut said = Vec::new();
     let sizes = BTreeMap::new();
@@ -341,7 +343,7 @@ fn one_start_gives_a_ring_and_the_gate_in_it_with_somebody_inside() {
         let op = w.gate(1, &kind, IN_SIDE);
         let gate = w.edit_with(vec![op], false).unwrap()[&1];
         if !said {
-            let in_it = [stands_at(&w, IN_SIDE)];
+            let in_it = [stands_at(&w, IN_ITS_WAY)];
             assert_eq!(started(&mut w, &in_it), 1, "the mark alone");
             assert_eq!((w.own_doorway(gate), w.boxes(ring)), (None, None));
             assert_eq!(w.field(ring, F_LAID), Some(int(3)));

@@ -39,9 +39,9 @@ const LOOKS: usize = 4;
 fn row(kind: &str, gate: &Gateway) -> Vec<Value> {
     let kind = Name::new(plain(kind)).map_or(Value::Uint(0), Value::Text);
     let mm = |v: i64| Value::Uint(v.unsigned_abs());
-    let [x, z, yaw] = [0, 0, 0].map(mm);
     let (width, high) = (mm(gate.width), mm(gate.high));
-    vec![kind, x, z, yaw, width, high, Value::Uint(gate.opens)]
+    // Its middle and its turn, in the gate's own frame.
+    vec![kind, mm(0), mm(0), mm(0), width, high, Value::Uint(gate.opens)]
 }
 
 /// Where a node at `position` stands on the plan, mm.
@@ -346,9 +346,9 @@ fn opened_at_start(
     kids.iter().filter_map(one).collect()
 }
 
-/// What a start gives the gates ([`given`]), with the openings round them, and the world with that. What cannot be looked at never holds up a start:
-/// then none gets any. Each line is said in the world's log; a start's maps are cut from the same answer before its clock
-/// runs, `now` 0, which says nothing.
+/// What a start gives the gates ([`given`]), with the openings round them, and the world with that. What cannot be looked
+/// at never holds up a start: then none gets any. Each line is said in the world's log; a start's maps are cut from the
+/// same answer before its clock runs, `now` 0, which says nothing.
 pub fn stand_in(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
