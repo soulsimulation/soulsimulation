@@ -3446,25 +3446,31 @@ impl Engine {
                         let by = (self.stations_off.get(&activity))
                             .and_then(|off| off.get(n)?.kept.by)
                             .map(|w| w.body);
+                        let floor = |j: usize| {
+                            let there = c.body(free[j].body);
+                            there.map(|b| sim::index::place_of(b).0)
+                        };
                         let mut others: Vec<usize> = (0..free.len()).filter(|j| *j != k).collect();
-                        others.sort_by_key(|j| Some(free[*j].body) != by);
+                        others.sort_by_key(|j| (Some(free[*j].body) != by, floor(*j) != floor(k)));
                         for j in others {
+                            if self.hand_up_plans.waits() {
+                                break;
+                            }
                             let mut order = free.clone();
                             order.swap(k, j);
+                            // One handed down goes by its plan: that is as good for two alike on the same floor,
+                            // whichever of them stands where. For two who are not it is planned anew.
+                            let down = work.as_ref().ok().filter(|found| below(found).is_some());
+                            let alike = down.is_some_and(|found| {
+                                let on = |n: usize| found.1.get(n).map(|p| Some(p.0) == ground);
+                                let of = |n: usize| {
+                                    let who = free[n].body;
+                                    (hand_up::is_short(b, who), hand_up::frame_of(c, who))
+                                };
+                                on(k) == on(j) && of(k) == of(j)
+                            });
                             let other = match &work {
-                                // One handed down goes by its plan: that is as good for two alike on the same floor,
-                                // whichever of them stands where.
-                                Ok(found) if below(found).is_some() => {
-                                    let on = |n: usize| found.1.get(n).map(|p| Some(p.0) == ground);
-                                    let of = |n: usize| {
-                                        let who = free[n].body;
-                                        (hand_up::is_short(b, who), hand_up::frame_of(c, who))
-                                    };
-                                    if on(k) != on(j) || of(k) != of(j) {
-                                        continue;
-                                    }
-                                    Ok(found.clone())
-                                }
+                                Ok(found) if alike => Ok(found.clone()),
                                 _ => self.take_stations(
                                     &tree,
                                     b,
@@ -3488,12 +3494,32 @@ impl Engine {
                                 if let Some(off) = self.stations_off.get_mut(&activity) {
                                     off[n].kept.by = None;
                                 }
-                                if let Some(planned) = self.hand_ups.get_mut(&activity) {
+                                if let Some(planned) = self.hand_ups.get_mut(&activity)
+                                    && alike
+                                {
                                     planned.trade(free[k].body, free[j].body);
+                                } else if let Some(job) = other.0
+                                    && below(&other).is_some()
+                                    && let Some(ground) = ground
+                                {
+                                    let who = order.iter().take(other.1.len());
+                                    let who = who.map(|m| m.body).collect();
+                                    let mut planned =
+                                        hand_up::Planned::out(job, (&tree, ground), who, &other.1);
+                                    if let (Some(planned), Some(was)) =
+                                        (&mut planned, self.hand_ups.remove(&activity))
+                                    {
+                                        planned.follows(was);
+                                    }
+                                    self.hand_ups.extend(planned.map(|p| (activity, p)));
                                 }
                                 (work, free) = (Ok(other), order);
                                 break;
                             }
+                        }
+                        // With a plan for one of them still to be made, it goes on as it is, in this pass.
+                        if self.hand_up_plans.put_off() {
+                            continue;
                         }
                     }
                     // #9142: a floor, or the way up to one, is taken once nobody is up there. Members with nothing to do
