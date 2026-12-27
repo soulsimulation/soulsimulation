@@ -202,6 +202,11 @@ impl Index {
             .collect()
     }
 
+    /// How high the land lies at (x, z), µm: none off its tiles, or without any.
+    pub fn land_at(&self, x: i64, z: i64) -> Option<i64> {
+        self.terrain.as_ref()?.height_at(x, z)
+    }
+
     /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
     pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
         self.parts.values().map(|p| &*p.scene)

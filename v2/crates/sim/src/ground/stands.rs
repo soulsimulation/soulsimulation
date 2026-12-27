@@ -53,6 +53,23 @@ pub fn deck_under(tree: &Tree, ground: Id, thing: Id) -> Option<Deck> {
     deck_at(tree, g, foot, floors_of(tree, g).filter(|(c, _)| *c != h))
 }
 
+/// Whether `thing`, which the open ground `ground` holds itself, has its foot on the land, `land` giving its height at a
+/// point. Nearly everything has: a town, which has the land read already, asks this before any deck.
+pub fn on_land(
+    tree: &Tree,
+    ground: Id,
+    thing: Id,
+    land: impl Fn(i64, i64) -> Option<i64>,
+) -> bool {
+    let foot = || foot_of(tree, tree.handle(ground)?, tree.handle(thing)?);
+    foot().is_some_and(|foot| rests(foot, land(foot.x, foot.z)))
+}
+
+/// Whether a foot at `foot` rests on the land, which is `land` high there: 0 where there is none.
+fn rests(foot: Vec3, land: Option<i64>) -> bool {
+    (foot.y - land.unwrap_or(0)).abs() <= ON_GROUND
+}
+
 /// As [`deck_under`], of the floors `floors` alone: a town asks of those it has as ground.
 pub fn deck_among(
     tree: &Tree,
@@ -108,8 +125,7 @@ pub fn deck_at(
         return None;
     }
     let terrain = Terrain::under(tree, tree.node(g)?.id(), &[[foot.x, foot.z]]).ok()?;
-    let land = terrain.and_then(|t| t.height_at(foot.x, foot.z));
-    if (foot.y - land.unwrap_or(0)).abs() <= ON_GROUND {
+    if rests(foot, terrain.and_then(|t| t.height_at(foot.x, foot.z))) {
         return None;
     }
     let stays = |h: Handle| {
