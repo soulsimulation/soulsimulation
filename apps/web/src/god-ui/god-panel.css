@@ -129,6 +129,7 @@
 .gp-build .gp-head { display: flex; align-items: center; gap: 8px; }
 .gp-build .gp-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .gp-build select { max-width: 200px; }
+.gp-hold { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* #5006: the world's whole catalogue, searched; the kinds it finds as chips that scroll */
 .gp-build input[type=search] { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(0, 0, 0, .2); font: inherit; }
 .gp-build-kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-height: 112px; overflow-y: auto; }
