@@ -274,15 +274,20 @@ test('two seconds after a cut a beat goes on to a close shot of a Soul standing 
   }
 });
 
-test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; two cuts keep their six seconds', async () => {
+test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; ten seconds later where something goes on', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
-  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
-  for (let i = 0; i < 80 * 30; i++) {
-    const t = i * dt; if (t < 32 && i % 240 === 0) planner.noteCut(t); // (cuts of other paths, every eight seconds)
-    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, ...(i % 120 === 60 ? { fresh: true } : {}), lens: 45, first: { p: [0, 0, 0], share: 0.42 } }, view);
-    if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: pose.eye, look: pose.look };
-  }
-  assert.ok(cuts.length >= 2 && cuts[0] < 24 + 20 + 4.1, `cuts at ${cuts.map((x) => x.toFixed(1))}`); assert.ok(cuts.every((x, k) => x - (cuts[k - 1] ?? 24) >= 6));
+  const first = (busy: boolean) => {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    for (let i = 0; i < 80 * 30; i++) {
+      const t = i * dt; if (t < 32 && i % 240 === 0) planner.noteCut(t); // (cuts of other paths, every eight seconds)
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, ...(i % 120 === 60 ? { fresh: true } : {}), lens: 45, first: { p: [0, 0, 0], share: 0.42, ...(busy ? { busy: true as const } : {}) } }, view);
+      if (pose.cut && t > 1) cuts.push(t); view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return cuts;
+  };
+  const still = first(false), busy = first(true), say = (x: number[]) => x.map((c) => c.toFixed(1)).join(' ');
+  assert.ok(still.length >= 2 && still[0] < 24 + 20 + 4.1 && still.every((x, k) => x - (still[k - 1] ?? 24) >= 6), `still: cuts at ${say(still)}`);
+  assert.ok(busy.length && busy[0] >= 24 + 30 && busy[0] < 24 + 30 + 4.1, `busy: cuts at ${say(busy)}`);
 });
 
 test('a beat that goes on to a Soul right at the camera is cut to from another place; two cuts that leave the camera where it is are a second apart', async () => {
@@ -346,5 +351,20 @@ test('Broadcast\'s place has nothing drawn close before the lens and shows every
     let short = 0; const seen = new Set<string>(), planner = new FollowPlanner(new SpaceMap(), (ax, ay, az, bx, by, bz) => { if (near([ax, ay, az], [bx, by, bz])) { short++; return az < 0; } seen.add(bx.toFixed(1)); return true; });
     const pose = planner.update(0, 1 / 30, { kind: 'group', members: [{ id: 'a', p: [-0.8, 0, 0], future: [], facing: 0 }, { id: 'b', p: [0.8, 0, 0], future: [], facing: 0 }], ...(direct ? { direct: true, lens: 45 } : {}) }, { eye: [40, 1.6, 40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
     if (direct) { assert.ok(pose.eye[2] < 0, `from ${pose.eye.map((x) => x.toFixed(1))}`); assert.ok(seen.has('-0.8') && seen.has('0.8')); } else assert.equal(short, 0);
+  }
+});
+
+test('Broadcast\'s choice of a place goes through the drawn scene once, and on a slow device stops asking more than the head after a few milliseconds', async () => {
+  const { FollowPlanner, OPEN } = await import('./planner/planner.ts');
+  for (const slow of [0, OPEN.ms + 1]) {
+    let gone = 0, inside = false, out = 0, short = 0;
+    const probe = Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+      if (!inside) out++;
+      if (Math.hypot(bx - ax, by - ay, bz - az) > OPEN.near + 1e-6) return true;
+      short++; for (const end = performance.now() + slow; performance.now() < end;); return false;
+    }, { together: <T>(run: () => T): T => { gone++; inside = true; try { return run(); } finally { inside = false; } } });
+    const pose = new FollowPlanner(new SpaceMap(), probe).update(0, 1 / 30, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, lens: 45 }, { eye: [40, 1.6, 40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
+    assert.deepEqual([gone, out], [1, 0], 'one pass, every look in it');
+    if (slow) { assert.equal(short, 1, `${short} looks close to the lens`); assert.ok(Math.hypot(pose.eye[0], pose.eye[2]) < 30, `it films from ${pose.eye}`); } else assert.ok(short > 1);
   }
 });
