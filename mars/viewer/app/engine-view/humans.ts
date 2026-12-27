@@ -130,7 +130,7 @@ export function pointAimOf(value: unknown): PointAim | undefined {
     ...(typeof p.contact === 'string' ? {contact:p.contact} : {}), ...(typeof p.run === 'string' ? {run:p.run} : {}) };
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
-const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','jumping-jacks','stretch','yoga']);
+const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','nap','jumping-jacks','stretch','yoga']);
 export type ClipOrigin = {
   age: number; sample: SampledHuman;
   /** Earlier contributing boundaries, newest first; no recursive sampled-human tree. */
@@ -140,17 +140,26 @@ export type ClipOrigin = {
   /** Internal collapsed pose, used only by the isolated iterative evaluator. */
   drawn?: DrawnOrigin;
 };
-export type DrawnOrigin = { bones: { p: THREE.Vector3; q: THREE.Quaternion }[]; offset: THREE.Vector3; q: THREE.Quaternion; feet?: THREE.Vector3[]; arms?: { name: string; p: THREE.Vector3; q: THREE.Quaternion }[]; palms?: THREE.Vector3[] };
+export type DrawnOrigin = { bones: { p: THREE.Vector3; q: THREE.Quaternion }[]; offset: THREE.Vector3; q: THREE.Quaternion; tops?: Tops; feet?: THREE.Vector3[]; arms?: { name: string; p: THREE.Vector3; q: THREE.Quaternion }[]; palms?: THREE.Vector3[] };
 function poseBones(model:THREE.Object3D) {
   const joints:THREE.Object3D[]=[];model.traverse(o=>{if((o as THREE.Bone).isBone)joints.push(o);});return joints;
+}
+/** #11334: where a body's trunk and feet are, from its own place in the world: they hang on none of its other bones. One pose lies by tipping the whole
+ *  figure, another by turning its bones; blended each for itself the two halves swing the body up into the air between them, and its feet off its legs. */
+type Tops = { p: THREE.Vector3; q: THREE.Quaternion }[];
+const isTop=(o:THREE.Object3D)=>/^(Body|Foot[LR])$/.test(o.name);
+function topsOf(holder:THREE.Object3D,joints:THREE.Object3D[],root:THREE.Vector3,nativeQ:THREE.Quaternion):Tops {
+  const back=nativeQ.clone().invert();holder.updateMatrixWorld(true);
+  return joints.filter(isTop).map(o=>({p:o.getWorldPosition(V()).sub(root).applyQuaternion(back),q:back.clone().multiply(o.getWorldQuaternion(new THREE.Quaternion()))}));
 }
 function drawnOrigin(model:THREE.Object3D,holder:THREE.Object3D,root:THREE.Vector3,nativeQ:THREE.Quaternion):DrawnOrigin {
   return {bones:poseBones(model).map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),offset:holder.position.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),q:nativeQ.clone().invert().multiply(holder.quaternion)};
 }
-function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:DrawnOrigin['bones'];p:THREE.Vector3;q:THREE.Quaternion},origin:DrawnOrigin,k:number,root:THREE.Vector3,nativeQ:THREE.Quaternion){
+function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:DrawnOrigin['bones'];tops?:Tops;p:THREE.Vector3;q:THREE.Quaternion},origin:DrawnOrigin,k:number,root:THREE.Vector3,nativeQ:THREE.Quaternion){
   target.bones.forEach((s,i)=>{joints[i].position.lerpVectors(origin.bones[i].p,s.p,k);joints[i].quaternion.slerpQuaternions(origin.bones[i].q,s.q,k);});
   holder.position.copy(root).add(origin.offset.clone().lerp(target.p.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),k).applyQuaternion(nativeQ));
   holder.quaternion.copy(nativeQ).multiply(origin.q.clone().slerp(nativeQ.clone().invert().multiply(target.q),k));holder.updateMatrixWorld(true);
+  if(origin.tops&&target.tops)joints.filter(isTop).forEach((o,i)=>{const a=origin.tops![i],b=target.tops![i];place(o,a.p.clone().lerp(b.p,k).applyQuaternion(nativeQ).add(root));setWorldQuat(o,nativeQ.clone().multiply(a.q.clone().slerp(b.q,k)));o.updateMatrixWorld(true);});
 }
 /** The hand that is up in a wave. */
 const raisedIn = (s: SampledHuman) => s.activity === 'wave' ? s.gestureHand ?? WAVE_CLIP_HAND : undefined;
@@ -2714,7 +2723,7 @@ export class HumanViews {
     const cache = v.postureOrigins ??= new Map();
     let origin = cache.get(key);
     const joints=poseBones(v.rig.model);
-    const target = {bones:joints.map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),p:h.position.clone(),q:h.quaternion.clone()};
+    const target = {tops:topsOf(h,joints,new THREE.Vector3(...v.cur.p),nativeQ),bones:joints.map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),p:h.position.clone(),q:h.quaternion.clone()};
     const root = new THREE.Vector3(...v.cur.p);
     if (!origin) {
       const age = phase ? v.since===undefined?undefined:v.since-delta : pc.fromAge===undefined?undefined:Math.max(0,pc.fromAge-1e-6);
@@ -2727,7 +2736,7 @@ export class HumanViews {
         restAge:REST_ACTS.has(from)?age:undefined,restFrom:REST_ACTS.has(from)&&age!==undefined?boundary-age:undefined});
       try {
         evaluator.pose(old,1,undefined,true);
-        origin=drawnOrigin(old.rig.model,old.rig.holder,root,nativeQ);
+        origin=drawnOrigin(old.rig.model,old.rig.holder,root,nativeQ);origin.tops=topsOf(old.rig.holder,poseBones(old.rig.model),root,nativeQ);
       } finally { evaluator.clear(); }
       // Cache only values derived from immutable boundaries. Eviction changes cost, never the evaluated pose.
       if(!sourcePose){if(cache.size>=32)cache.delete(cache.keys().next().value!);cache.set(key,origin!);}
