@@ -293,7 +293,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w * (out.handW?.[0] ?? 1), w * (out.handW?.[1] ?? 1)];
     return out;
   }
-  const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
+  const G = (globalThis as any).GREET ?? {}; const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
   const greets = () => since <= met[0] ? S(Math.max(0, since / Math.max(1e-6, met[0]))) : 1 - S(Math.max(0, Math.min(1, (since - met[1]) / Math.max(1e-6, met[2] - met[1]))));
   const paired = (k: number, to: HandGoal, held: Omit<NonNullable<ActivityFrame['meet']>, 'at' | 'k'>) => { f.pairedContact = true; const at = opts.meets?.at;
     f.hands = [null, at ? HANGS : [0, 1, 2].map((i) => HANGS[i] + (to[i] - HANGS[i]) * k) as unknown as HandGoal]; if (at) f.meet = { at, k, ...held };
@@ -417,11 +417,11 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     // #11263: what two do to each other goes by the world's times: out to where they meet until it has them touch, there until it lets
     // them go, back by its end. The way there is one for all; an act says only how the hand is held.
     case 'handshake': { const k = greets(), shake = Math.sin(Math.max(0, since - met[0]) * 9) * 0.035 * k;
-      paired(k, [mid, -MH, 1.0 - SH + MEET + shake], { off: [0, 0.015, shake], fingers: [1, 0, 0.1], faces: [0, -1, 0] }); f.curl = [0, 0.35 * k]; f.lean = 0.05 * k; f.look = 0.12 * k; return f; }
+      paired(k, [mid, -MH, 1.0 - SH + MEET + shake], { off: [G.off?.[0] ?? 0, G.off?.[1] ?? 0.015, shake], fingers: G.fingers ?? [1, 0, 0.1], faces: [0, -1, 0] }); f.curl = [0, (G.curl ?? 0.35) * k]; f.lean = 0.05 * k; f.look = 0.12 * k; return f; }
     case 'high-five': { const k = greets();
       paired(k, [mid - 0.015, -MH, 1.7 - SH + MEET], { off: [-0.015, 0, 0], fingers: [0.1, 0, 1], faces: [1, 0, 0] }); f.curl = [0, 0]; f.look = -0.15 * k; return f; }
     case 'fist-bump': { const k = greets(); // #8129: the knuckles meet
-      paired(k, [mid - 0.06, -MH, 1.15 - SH + MEET], { off: [-0.06, 0, 0], fingers: [1, 0, 0], faces: [0, 0, -1] }); f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
+      paired(k, [mid - 0.06, -MH, 1.15 - SH + MEET], { off: [G.off?.[0] ?? -0.06, 0, 0], fingers: G.fingers ?? [1, 0, 0], faces: G.faces ?? [0, 0, -1] }); f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
     case 'hug': { f.pairedContact = true; const k = greets(), sway = Math.sin(since * 1.6) * 0.05 * k;
       // both arms around the other's upper back: one over the shoulder, one under the arm; a little forward lean and sway
       // the hands reach past the partner's flanks to the middle of their back (gap + a torso's depth ahead)
