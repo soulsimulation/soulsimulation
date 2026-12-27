@@ -22,6 +22,8 @@ import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { variantOf } from './material-variants.ts';
 import { takesPlace } from '../rendering/newly-come.ts';
 import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
+import { setOnPivots, type ModelPart } from './model-parts.ts';
+import { hangRoles } from './hanging.ts';
 
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
 const MOVING = new Set(['wander', 'graze', 'fly', 'swim', 'follow']);
@@ -33,7 +35,7 @@ const kept = new Set<string>();
 const meshBuilder: MeshBuilder = {
   gen: 'mesh',
   build(ctx) {
-    const make = ctx.def.make as { kind: 'mesh' } & LodMake;
+    const make = ctx.def.make as { kind: 'mesh'; parts?: ModelPart[] } & LodMake, apart = make.parts?.map((p) => p.name);
     const holder = new THREE.Group(); holder.name = `mesh ${ctx.def.name}`;
     const behavior = ctx.def.components.behavior?.kind;
     const phase = hashPhase(ctx.entity.id);
@@ -71,22 +73,22 @@ const meshBuilder: MeshBuilder = {
       holder.userData.lodAsset = sha;
     };
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
-    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
+    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha, apart).then((gltf) => {
       kept.add(sha);
       if (gone) { assetShown(sha, false); return; }   // taken away meanwhile (a page that opens begins with an older state of the world): the card does not wait for it
-      const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
+      const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number], apart: !!apart });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
       // flat things (rugs, boards, plates a few cm thick) would z-fight with gently uneven ground: draw them
       // a hair towards the camera (the materials are shared per asset, so every copy of it gets the same)
       // (the materials are shared per asset and, merged, across assets: the offset is a shared variant, never a write)
       if (ctx.def.size.box[1] <= 0.06) loaded.object.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh || !mesh.material) return; const lift = (m: THREE.Material) => variantOf(m, 'flat-offset', (x) => { x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -4; }); mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lift) : lift(mesh.material); });
       if (v && [...variants.values()].some((x) => x !== v && x.inst)) takesPlace(target);   // the other version stands there
-      target.add(loaded.object); assetShown(sha); if (v) show();
+      target.add(loaded.object); if (make.parts && !loaded.clips.length) { setOnPivots(target, loaded.object, make.parts); if (!ctx.preview) hangRoles(target, ctx.entity.id); } assetShown(sha); if (v) show();   // #11169
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
       // part (glb-instances.ts); the holder (or the model's lod group) stays the anchor the layer eases, carries and removes
       // (a boat keeps its own: how deep it lies is read from its hull, afloat.ts)
-      if (GLB_INSTANCING && !loaded.clips.length && !b && !isBoat(ctx.def) && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
+      if (GLB_INSTANCING && !loaded.clips.length && !apart && !b && !isBoat(ctx.def) && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
       if (loaded.clips.length && !clipHooked) { clipHooked = true; loaded.play('Idle', Date.now() / 1000, { phase }); const hook = clipHook(); hook.userData.animates = true; holder.add(hook); }  // P1: an animated model never freezes (WorldEntityLayer.freeze)
       // a building cut with a `roof` group (the Mars campus pieces): hidden in the roofs-off view (?hideRoofs=1 or the
       // viewer's toggle). PARITY: not when the camera is inside — sim.mars.college keeps every ceiling, and its rooms are

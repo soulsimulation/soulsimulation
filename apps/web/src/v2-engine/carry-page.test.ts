@@ -242,3 +242,13 @@ test('a world that publishes no contacts draws as it does today: no carried hand
  const before=yawAt(1000000);setNativeBodyEntities(byBody);setCarryPage(parts);
  try{assert.equal(yawAt(1000000),before,'the feed set changes nothing');assert(Math.abs(before)<.002,'its travel');}finally{setCarryPage(null);setNativeBodyEntities(new Map());}
 });
+
+test('#11169: a thing of a kind that is carried is drawn where its course has it while it goes on one, with what stands in it, and at its place again after; in hands it is where they hold it',()=>{const{parts,members,byBody,grips,feed}=fixture();
+ const boat=entityId('boat'),box=entityId('box'),load=entityId('load'),course=new Uint8Array([1]);
+ const at=(us:number)=>{const loads=carryPageAt(us,byBody,parts)!.loads;return[boat,box,load].filter(id=>loads[id]);};
+ feed({to:1000000,nodes:[n('boat','ground'),n('box','boat',{pos:[0,500000,0]})]});assert.deepEqual(at(1000000),[boat,box,load]);
+ feed({from:1000000,to:2000000,nodes:[n('boat','ground',{course})]});
+ for(const us of[1000001,1500000,2500000])assert.deepEqual(at(us),[load],'the boat and the box in it go where the course has the boat, from the first of it on');
+ feed({from:2000000,to:3000000,nodes:[n('boat','ground',{pos:[5000000,0,0]})]});assert.deepEqual(carryPageAt(3000000,byBody,parts)!.loads[box].p,[5,.5,0],'put down: at its new place');
+ feed({from:3000000,to:4000000,nodes:[n('boat','crew',{slot:1,course})],carryChanges:[{at:3500000,node:'crew',members},{at:3500000,node:'crew',grips:{...grips(3500000),load:'boat'}}]});for(const us of[3500000,4000000])assert.deepEqual(at(us).slice(0,2),[boat,box],'in the hands of those who carry it, and what stands in it with it, though it keeps the course of its mooring');
+});

@@ -7,6 +7,7 @@ import {nameOf,thingWords,type Load} from './doing.ts';
 import {setCarryHeading} from './carry-heading.ts';
 import type {CarryObservation,RecordedCarry} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
+import type {NodeRec} from './source/source.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
 export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean};
@@ -29,17 +30,22 @@ const headingOf=(source:CarriedParts,body:string|null,at:number)=>{const pose=bo
 /** The same, and whether it still holds: from the moment it lets go the page turns it as any body that stands (#9733). */
 const carrySays=(entity:string,at:number)=>{const held=current!.recorded.holder(at,b=>bodies.get(b)===entity);if(held)return headingOf(current!,held,at);
  const stands=carryHeadingAt(entity,at);return stands===null?null:{stands};};
+/** #11169: whether a thing goes on a course of its own (a boat, a cart somebody drives), or stands in or on one that does: the page
+ *  draws it where the course has it (bridge.ts `things`), not where its record last put it down. Not what a body in it holds. */
+const isBody=(n:NodeRec)=>!!n.soul||/:(body|humanoid)(@|$)/.test(n.kind);
+function goesAlong(records:RecordedCarry,n:NodeRec,at:number,held:ReadonlySet<string>){let goes=false;for(let on:NodeRec|null=n,k=0;on&&k<32;k++){if(isBody(on)||held.has(on.id))return false;goes||=!!on.course;on=on.parent===null?null:records.nodeAt(on.parent,at);}return goes;}
 export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current):CarryPageFrame|null{
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],evidence:CarryPageFrame['evidence']={},ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
  // Static construction parts keep their recorded quaternion too; the actual furnished piece path stays untouched.
- for(const n of records.loadNodesAt(at,new Set(observations.map(o=>o.grips.load)))){const id=n.id;
-  if(n.soul||/:(body|humanoid)(@|$)/.test(n.kind))continue;
+ const held=new Set(observations.filter(o=>o.grips.phase!=='souls:released').map(o=>o.grips.load));
+ for(const n of records.loadNodesAt(at,held)){const id=n.id;
+  if(isBody(n)||goesAlong(records,n,at,held))continue;
   const pose=records.pose(id,at);if(pose){loads[layerDraws(n)&&n.origin?n.origin:entityId(id)]=pose;evidence[id]=records.evidence(id,at);}
  }
  const depicted=[...observations,...records.retiring(at).map(grips=>({grips,members:null,pose:records.pose(grips.load,at),at}))];
  for(const o of depicted.sort((a,b)=>Number(a.grips.phase==='souls:released')-Number(b.grips.phase==='souls:released'))){const g=o.grips;if(!o.pose){errors.push('load-frame:'+g.load);continue;}
-  const n=records.nodeAt(g.load,at);if(!n){errors.push('load-node:'+g.load);continue;}loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=o.pose;
+  const n=records.nodeAt(g.load,at);if(!n){errors.push('load-node:'+g.load);continue;}if(g.phase==='souls:released'&&goesAlong(records,n,at,held))continue;loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=o.pose;
   const released=g.phase==='souls:released';
   if(!released&&!o.members){errors.push('crew-members:'+g.crew);continue;}
   if(!released&&(o.members!.length!==g.holds.length||o.members!.some(m=>!g.holds.some(h=>h.body===m.body))))errors.push('crew-contacts:'+g.crew);
