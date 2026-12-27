@@ -3037,7 +3037,7 @@ fn passed_over_in(
 
 /// #11082: the Soul of `hand` answers build `build`, which asked it aside, that it stays. One who says nothing is led off
 /// after its minute.
-fn says_it_stays(hand: &mut Hand, build: Id, tag: &str) {
+pub(super) fn says_it_stays(hand: &mut Hand, build: Id, tag: &str) {
     let got = hand.act("activity:decline", build, BTreeMap::new());
     assert_eq!(got.kind, 1, "{tag}: it says that it stays: {got:?}");
 }

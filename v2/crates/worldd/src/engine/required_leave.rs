@@ -655,7 +655,14 @@ impl Engine {
             .unwrap()
             .asked
             .get_or_insert(now);
-        let blocked_now = !self.leave_lands_on(c, t, crew, body, now).is_empty();
+        // On its way back to where its load lay, the rest is not asked where the crew stands: only there. Whoever it goes
+        // past with its load over them keeps it from nothing (#11082).
+        let on_its_way = self
+            .departures
+            .returning
+            .get(&crew)
+            .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
+        let blocked_now = !on_its_way && !self.leave_lands_on(c, t, crew, body, now).is_empty();
         // A probe parks the leave before the ordinary bystander check.
         // Report a late arrival without naming it or retaining a new reason.
         let pending = self.probe_out(crew);
@@ -680,12 +687,6 @@ impl Engine {
             || pending
             || self.working(c, crew, now)
             || self.departures.waiting[&id].retry > now);
-        // On its way back to where its load lay, the rest is not asked where the crew stands: only there.
-        let on_its_way = self
-            .departures
-            .returning
-            .get(&crew)
-            .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
         let mut tried =
             (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
         let mut walk = None;
