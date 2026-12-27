@@ -43,11 +43,14 @@ export const asleepWeight = (age: number, up = false) => up ? 1 - S(age / OUT) :
 /** How far the clip it goes down and gets up with is kept on the ground, `age` seconds into it: that clip alone hovers up to 9 cm. */
 export const groundedWeight = (activity: string, age: number) => activity === ASLEEP || activity === GETS_DOWN || activity === LIES_DOWN ? S(age / .3) : activity === GETS_UP || activity === LIES_UP ? 1 - S((age - ASLEEP_UP + .3) / .3) : 0;
 
+/** #11275: how far its soles are held flat on the ground, `age` seconds into it: getting up they let go of it before its seat leaves it, which takes three pictures. */
+export const solesWeight = (activity: string, age: number) => activity === GETS_UP ? 1 - S((age - .1) / .3) : 1;
+
 /** One share per Soul in [0, 1), a different one for each `salt`. */
 const share = (id: string, salt: number) => { let h = 2166136261 ^ salt; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 4294967296; };
 
-/** Poses the body, and keeps it on the ground by `grounded`. `need`: how far a part of it must rise to rest just on the ground, as it is posed then. */
-export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: number, grounded: number, need: (part: AsleepPart) => number, laid = 0): void {
+/** Poses the body, and keeps it on the ground by `grounded`, its soles by `soles`. `need`: how far a part of it must rise to rest just on the ground, as it is posed then. */
+export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: number, grounded: number, need: (part: AsleepPart) => number, soles = 1, laid = 0): void {
   const { spine, legs, arms } = b;
   if (legs.length < 2 || arms.length < 2) return;
   const rise = (by: number) => { if (Number.isFinite(by)) for (const o of [spine.body, ...legs.map((x) => x.foot)]) place(o, o.getWorldPosition(V()).addScaledVector(UP, by)); };
@@ -59,7 +62,7 @@ export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: n
     if (on > 0) {
       b.holder.updateMatrixWorld(true);
       const seat = need('seat'), up = Math.max(need('limbs'), seat - pressed(b) * weight) * on; rise(up); b.holder.updateMatrixWorld(true);
-      by = S(1 - (up - seat) / LANDS) * on * (1 - laid);
+      by = S(1 - (up - seat) / LANDS) * on * (1 - laid) * soles;
     }
     joined(b); shoes(b, by, need);
   }
