@@ -16,7 +16,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
+import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
@@ -91,7 +91,7 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   carryChanges?: CarryChange[] };
 /** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
-type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean };
+type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean; /** #11415 */ shape?: Shape | null };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** The world's time by its newest word, however far the page has played. */
   worldTo?: number;
@@ -721,12 +721,15 @@ export class V2Bridge {
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
       const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot), ...(meet ? { given: true } : {}) });
+      if (to && to !== from) {
+        const touch = meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot);
+        out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch, ...(meet ? { given: true } : touch ? { shape: this.handleOf(c.node, touch, c.at) } : {}) });
+      }
       if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos, ...(meet ? { given: true } : {}) });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
+      if (from) { const put = out.at(-1)!; put.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); if (put.touch && !meet) put.shape = this.handleOf(c.node, put.touch, c.at); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
@@ -755,11 +758,21 @@ export class V2Bridge {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
       const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at, h.slot));
+      const shape = h.given || !touch ? null : h.shape ?? (h.take ? null : this.handleOf(h.node, touch, h.at));
       if (!t || !touch) continue;
-      const g = reachAt(h.at, touch, h.slot, h.given);
+      const g = reachAt(h.at, touch, h.slot, h.given, shape);
       addGesture(t.gestures, g);
       for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from) && !this.assumed.has(from)) this.stale.add(from);
     }
+  }
+
+  /** #11415: of a thing whose one grip stands out at its side as it rests upright at `t` (a cup by its handle), its shape for the hand
+   *  that goes there (take-gestures.ts `Shape`); null for any other. A flat or a long thing is taken from above, as it was. */
+  private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
+    const n = this.nodes.get(id), size = n && (this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
+    if (!size || !at || !top) return null;
+    const [w, h, d] = size, side = Math.min(w, d) / 2, up = top[2] - at[2];
+    return side < 150 && h > side && Math.max(w, d) < 4 * side && up > 0.98 * h && top[2] - touch[2] < 120 && Math.hypot(touch[0] - at[0], touch[1] - at[1]) >= side + 10 ? [at[0], at[1], side, top[2]] : null;
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
