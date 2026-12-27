@@ -393,7 +393,7 @@ export class SceneStay {
         // (nothing better: it stands; while it is worth less than it was, that is asked again when its time is up)
         else if (side) this.nearer(was!, ids, aspect, now);
         else if (!partly) {
-          if (ids.some(id => !was!.of.includes(id))) { const middle = this.middle(ids); was!.of = ids; was!.worth = is.worth; was!.turn = { look: was!.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }; }
+          if (ids.some(id => !was!.of.includes(id))) { const middle = this.middle(ids); was!.of = ids; was!.worth = is.worth; was!.turn = { ...was!.turn, look: was!.pose.target as V3, middle, was: middle }; }
           Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
         }
       } else if (!was) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${choice.label}:hold`, held: true }; }

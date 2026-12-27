@@ -391,3 +391,11 @@ test('who tells the others something: the first place shows that face, and so do
     const w = await stay(who, [30, 1.6, 40], true, aspect, true); for (const id of ids) w.put(id, who[id]!.at, [30, 30], id === 'ada' ? tells : 'listen'); w.again(); const rows = w.play(70), at = cuts(rows);
     for (const p of [rows[0]!.pose.position, ...at.map((t) => rows.find((r) => r.t === t)!.pose.position)]) { assert.ok(w.face(p, 'ada'), `${n}, ${aspect.toFixed(2)}, ${tells}`); /* (five on a phone: no place shows more than four) */ assert.ok(ids.filter((id) => w.sees(p, id)).length >= (n === 5 && aspect < 1 ? 4 : n), `${n}, ${aspect.toFixed(2)}, ${tells}: seen`); } w.close(); }
 });
+test('a newcomer is taken in while the camera turns after the others: the turn goes on, it does not stop dead', async () => {
+  let taken = 0; for (let k = 0; k < 24; k++) for (const wait of [1.6, 2.2]) {
+    const w = await stay(LAWN, [30.8, 1.6, 40]), ids = [...Object.keys(LAWN), 'dee'], a = k * Math.PI / 12; w.play(15); w.put('dee', [30.8 + 1.5 * Math.cos(a), 30.5 + 1.5 * Math.sin(a)], [30.8, 30.5], 'idle'); if (!ids.every((id) => whole(w, id))) { w.close(); continue; } w.play(wait);
+    const from = Object.fromEntries(ids.map((id) => [id, [...w.frame[id]!.p]])), t0 = clock; let at = -1, n = 0; const rows = w.play(6, () => { n++; if (at < 0 && w.inner.stay.staying!.room?.of.includes('dee')) at = n - 2; for (const id of ids) w.frame[id]!.p = [from[id]![0]! + Math.min(2, (clock - t0) * .5), 0, from[id]![2]!] as never; });
+    const r = rates(rows); if (at < 4 || rows.slice(at - 3, at + 4).some((x) => x.cut) || Math.abs(r[at - 2]!) < 1) { w.close(); continue; }
+    taken++; for (let i = at - 2; i < at + 2; i++) assert.ok(Math.abs(r[i]! - r[i - 1]!) < 3, `${k * 15} degrees: ${r.slice(at - 3, at + 4).map((x) => x.toFixed(1))}`); w.close(); }
+  assert.ok(taken >= 3, `${taken}`);
+});
