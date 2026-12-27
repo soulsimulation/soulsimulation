@@ -6716,6 +6716,8 @@ impl Engine {
         // them besides.
         let blocks = std::cell::RefCell::new(BTreeMap::new());
         let waits_too = std::cell::RefCell::new(BTreeSet::new());
+        // Whether nothing else is left than to go where one has no place, and whether somebody from outside is waited for.
+        let (last_resort, waits_for_one) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
             visible(part)?;
@@ -6939,13 +6941,23 @@ impl Engine {
                         spot(o).is_some_and(|q| apart(p, q) <= skills::route::AT_SPOT)
                     })
             };
+            // Whether a walk there ends within reach of its grip, wherever by it that is.
+            let arrives = |k: usize, p: Vec3| {
+                let spot = |o| b.town.walk_spot(o, ground, p);
+                let grip = at(ends[k].1, 0, p.y);
+                let near = |q: Vec3| apart(grip, q) <= sim::activity::carry::GRIP_REACH;
+                (c.body(hands[k].body)).is_none_or(|o| spot(o).is_some_and(near))
+            };
             let side = |all: bool| {
                 self.take_side(
                     tree,
                     (activity, plan),
                     (ground, part, level),
                     load,
-                    (|across| both(across, all), |f, k| spot(0, f) && spot(1, k)),
+                    (
+                        |across| both(across, all).filter(|(f, k)| arrives(0, *f) && arrives(1, *k)),
+                        |f, k| spot(0, f) && spot(1, k),
+                    ),
                     read,
                 )
             };
@@ -6967,13 +6979,25 @@ impl Engine {
                     let beside = |all: bool| {
                         let steps = (1..=5).flat_map(|k| [k * 100_000, -k * 100_000]);
                         let shut = !free(m, grip, own, all);
-                        let stands = |p: &Vec3| free(m, grip, *p, all) && (!all || spot(i, *p));
+                        let ends = |p: &Vec3| if all { spot(i, *p) } else { arrives(i, *p) };
+                        let stands = |p: &Vec3| free(m, grip, *p, all) && ends(p);
                         (steps.map(across)).find(|p| shut && stands(p))
                     };
+                    // #11082: where one who holds a part stands on it, or the ground has no place there, nobody goes while
+                    // there is another part to take, or somebody from outside to wait for.
+                    let may = |p: &Vec3| last_resort.get() || clear(m, *p) && arrives(i, *p);
+                    let there = || Some(own).filter(may);
                     let point = match side {
-                        Some(side) => across(side),
-                        None => beside(true).or_else(|| beside(false)).unwrap_or(own),
+                        Some(side) => Some(across(side)),
+                        None => (beside(true).or_else(|| beside(false))).or_else(there),
                     };
+                    let point = point.ok_or_else(|| {
+                        let (who, part) = (show(m.body), show(part));
+                        refusal(
+                            NO_PLACE_BESIDE,
+                            format!("{who} has no place on the ground within reach of its end of {part}"),
+                        )
+                    })?;
                     check_delta(feet, point)?;
                     let face =
                         sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;
@@ -7006,7 +7030,10 @@ impl Engine {
             }
             let work = consider(stays, slot)?;
             match kept_from(&work) {
-                Some(said) => Err(said),
+                Some(said) => {
+                    waits_for_one.set(true);
+                    Err(said)
+                }
                 None => Ok(work),
             }
         };
@@ -7016,13 +7043,14 @@ impl Engine {
         // on, with all that bears it, and the rest goes on without it.
         let mut again = false;
         let waiting = loop {
-            let mut waiting = None;
+            let (mut waiting, mut no_place) = (None, false);
             waits_too.take();
             for (&slot, kept) in keeps.iter().rev() {
                 if kept.is_empty() && only.is_none_or(|o| o.contains(&slot)) {
                     match consider(&stays, slot) {
                         Ok(job) => return Ok(job),
                         Err(r) => {
+                            no_place |= r.name == NO_PLACE_BESIDE;
                             waiting.get_or_insert(r);
                         }
                     }
@@ -7030,6 +7058,9 @@ impl Engine {
             }
             let kept = blocks.take();
             if again || kept.is_empty() {
+                if no_place && !waits_for_one.get() && !last_resort.replace(true) {
+                    continue;
+                }
                 break waiting;
             }
             again = true;
@@ -7828,6 +7859,8 @@ pub(crate) struct TakeLeft {
 const STOOD_UNDER: &str = "part.stood-under";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
 const NOBODY_REACHES: &str = "member.nobody-reaches";
+/// Who is to take a part out has no place on the ground by its own end of it (#11082).
+const NO_PLACE_BESIDE: &str = "member.no-place-beside";
 /// A place waits until another is filled.
 const WAITS_FOR: &str = "member.support-missing";
 
