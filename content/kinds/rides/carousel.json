@@ -23,7 +23,7 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [
         {"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"},
@@ -36,7 +36,7 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     }
@@ -119,7 +119,7 @@
     "play": "play",
     "merry_go_round": "merry-go-round",
     "roundabout": "roundabout",
-    "howto_ride": "Climb onto a free horse while it stands still; it goes round and lets you off at the exit.",
+    "howto_ride": "Climb onto a free horse while it stands still. It goes twice round and stands again: get off then, where you got on.",
     "fairground_ride": "fairground ride"
   },
   "card": { "text": "card", "category": "play", "synonyms": ["merry_go_round", "roundabout", "fairground_ride"] },
