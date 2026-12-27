@@ -286,10 +286,9 @@ fn motion_effects(
 }
 
 /// The events of a form run's start and its end (`sim::forms`): field 1 the run, 2 its body, and on the end 3 the
-/// ending's name. The reservation's link type, from the body to the thing.
+/// ending's name.
 const RUN_STARTED: &str = "souls:form-started";
 const RUN_ENDED: &str = "souls:form-ended";
-const RUN_RESERVES: &str = "souls:reserves";
 
 /// An intent's entries the world refused as `refusal`, split (0.133 F1b): the ends of runs that started in an earlier
 /// part, and the rest. A run that starts in `group` is written nowhere, so its end stays with the rest. A carved end
@@ -341,7 +340,7 @@ fn refused_ends(
         let held = body.and_then(|body| {
             tree.links_at(body).iter().find_map(|l| {
                 let (ty, at, ..) = tree.link(l.link)?;
-                (ty.as_str() == RUN_RESERVES && at[0] == body).then_some((l.link, at[1]))
+                (sim::forms::uses(ty.as_str()) && at[0] == body).then_some((l.link, at[1]))
             })
         });
         if !unlinked && let Some((link, thing)) = held {
