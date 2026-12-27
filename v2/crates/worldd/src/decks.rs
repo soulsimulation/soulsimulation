@@ -516,7 +516,7 @@ impl<'a> Looks<'a> {
 /// ([`leave_open`]): one, and one more where one ring stands in another. More only where those did not do, since who is
 /// shut in may be a bed, which never walks away: it is not to keep every other one in the world open. The most looks,
 /// too.
-const LEFT_OPEN: [usize; 10] = [1, 1, 2, 4, 8, 16, 32, 64, 128, 512];
+const LEFT_OPEN: [usize; 5] = [1, 1, 8, 64, 512];
 /// The most boxes one start gives: they go into one record of the log, with whatever else that start writes.
 const GIVEN_MOST: usize = 20_000;
 

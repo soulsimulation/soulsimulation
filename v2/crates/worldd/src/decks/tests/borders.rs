@@ -384,8 +384,9 @@ fn a_start_says_that_it_goes_on_and_cuts_its_ground_whole_once() {
     let mut w = W::new();
     assert_eq!(spent(&w), (0, 0, 0));
     w.old(&RING);
+    w.old(&RING.map(|[x, z]| [x + 30_000, z]));
     w.bed();
-    // Two looks: one finds the bed shut in, and one that nobody is.
+    // Two looks: one finds the bed shut in, and one, at what is left, that nobody is.
     assert_eq!(spent(&w), (1, 4, 2));
 }
 
