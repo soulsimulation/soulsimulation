@@ -1366,6 +1366,8 @@ mod tests {
         drop(s);
         let mut s = Store::open(path.clone()).unwrap();
         assert_eq!(again(&mut s), 2, "each came again after a restart");
+        s.put("a", says("said after it"), now).unwrap();
+        assert_eq!(s.kept("a"), 3, "what they said is still known");
         drop(s);
         // As an older gateway leaves the file.
         let file = fs::read_dir(&path)
@@ -1382,8 +1384,8 @@ mod tests {
         assert_eq!(fields.len() + 1, had);
         fs::write(&file, v.to_json()).unwrap();
         let mut s = Store::open(path).unwrap();
-        assert_eq!(s.kept("a"), 2, "it is read");
-        assert_eq!(again(&mut s), 2, "nothing comes twice");
+        assert_eq!(s.kept("a"), 3, "it is read");
+        assert_eq!(again(&mut s), 3, "nothing comes twice");
     }
     /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
     /// opens, every inbox keeps its words, and the restart is a gap for each Soul it does not name.
