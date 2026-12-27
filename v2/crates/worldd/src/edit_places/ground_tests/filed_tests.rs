@@ -550,6 +550,26 @@ fn a_water_taken_away_or_laid_changes_the_course_of_the_boat_on_it() {
     }
 }
 
+/// #11183: a boat that an edit took off the open ground, onto a floor or into a stand, goes on the course it had there no more.
+#[test]
+fn a_boat_taken_off_the_ground_leaves_its_course_behind() {
+    let mut kinds = with_places();
+    kinds.retain(|(k, _)| k == "eden:canoe");
+    let mut f = Field::of(&flat(&kinds, &[]), kinds);
+    let ground = f.w.town.ground;
+    let boat = Id::new(Scope([0x7b; 16]), 1).unwrap();
+    let course = sim::courses::punts::once_through(Vec3::ZERO, &[], 0, 1_500_000).unwrap();
+    let fields = &mut f.things.get_mut("eden:canoe").unwrap().1;
+    fields.insert(replica::schedule::F_COURSE, course.to_value());
+    let put_down = f.create(boat, "eden:canoe", ground, BY_THE_SHORE);
+    let (part, cut) = f.part(vec![put_down]);
+    f.commits(cut, &part);
+    let given = |on: Id| super::super::courses(&f.w.town.tree, on, &f.w.entries, [boat]);
+    assert!(matches!(&given(ground)[..], [(b, Some(_))] if *b == boat));
+    // It stands on none but that one.
+    assert!(matches!(&given(boat)[..], [(b, None)] if *b == boat));
+}
+
 /// The points on the ground where a body stands to get on or off a thing of `entry` that are nearer to one of its own
 /// boxes (`own`) than the body's middle can be, and by how much, mm.
 fn within(entry: &Json, own: Option<&Value>) -> Vec<(String, i64)> {

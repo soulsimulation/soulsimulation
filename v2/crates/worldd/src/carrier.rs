@@ -450,7 +450,9 @@ pub fn one_place(a: Vec3, b: Vec3) -> bool {
 /// #11169: `thing` takes up `course`, its own where it was put down, from `now` ([`Slots::give_course`]): at its home, so
 /// a balloon stands there for its boarding minute first. With no course it goes on none any more: a boat put on dry
 /// ground. What it was on before, and who steered it, is over with either. Nothing for one that is gone, that stands
-/// elsewhere by now, or that has its home there already and goes on its course: it goes on as it goes.
+/// elsewhere by now, or that has its home there already and goes on its course: it goes on as it goes. While somebody is
+/// aboard one that is on a course it goes on with them too, and is given this one when it is empty: its water may be
+/// taken away while they are out on it, and it jumps nowhere with them.
 pub fn begin(
     live: &Tree,
     slots: &mut Slots,
@@ -460,6 +462,10 @@ pub fn begin(
     let n = live.handle(thing).and_then(|h| live.node(h))?;
     let (at, fields) = (n.place()?.position, n.fields());
     let had = home_of(fields);
+    if had.is_some() && !slots.holders(thing).is_empty() {
+        slots.give_course(thing, course);
+        return None;
+    }
     let none = || Value::Map(BTreeMap::new());
     let mut changes = match &course {
         None => {

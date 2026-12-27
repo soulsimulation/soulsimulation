@@ -122,6 +122,15 @@ impl Shore {
         self.of(kind).expect("it was put down")
     }
 
+    /// The water that covers `at`.
+    fn water_at(&self, [x, z]: [i64; 2]) -> Id {
+        let (copy, _) = served_copy(&self.w);
+        let (waters, _) = sim::courses::punts::waters_of(copy.tree(), self.w.ground).unwrap();
+        let at = [x * 1_000, z * 1_000];
+        let over = |w: &&sim::ground::Water| sim::ground::scene::within(&w.ring, at, 0);
+        waters.iter().find(over).expect("a water").place
+    }
+
     /// The thing of `kind` on the ground.
     fn of(&self, kind: &str) -> Option<Id> {
         let (copy, _) = served_copy(&self.w);
@@ -267,6 +276,51 @@ fn a_boat_put_down_in_a_running_world_is_rowed() {
     let _server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     ada.sequence = 2_000;
+    y.rows(&mut ada, boat, MOORED, OUT);
+}
+
+/// The pond is taken away while Ada is out on it: the boat goes nowhere at once, brings her back the way it came, and is on
+/// no course when she has got off. The pond brought back, it is rowed again.
+#[test]
+fn a_boat_whose_water_goes_brings_its_rider_back_first() {
+    let y = seeded("boat-water");
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let boat = y.place(1, "eden:rowing_boat", MOORED);
+    let got = ada.act("eden:ride", boat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "into it: {got:?}");
+    let got = steer(&mut ada, boat, OUT);
+    assert_eq!(got.kind, 1, "off it goes: {got:?}");
+    y.until(boat, OUT, true);
+
+    let node = Ref::Node(y.water_at(OUT));
+    y.edit(30, Op::Remove { node });
+    pass(&y.w, Duration::from_secs(2));
+    let [x, _, z] = y.at(boat);
+    let off = (x - OUT[0]).abs().max((z - OUT[1]).abs());
+    assert!(off < 1_000, "still out there: at {x}, {z}");
+    // Its hold over, it comes back by itself, a boat's length at a time.
+    let (mut last, from) = (y.at(boat), world_tick(&y.w));
+    while (last[0] - MOORED[0]).abs().max((last[2] - MOORED[1]).abs()) > 100 {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(300),
+            "at {last:?}"
+        );
+        pass(&y.w, Duration::from_millis(500));
+        let at = y.at(boat);
+        let step = (at[0] - last[0]).abs().max((at[2] - last[2]).abs());
+        assert!(step < 5_000, "from {last:?} to {at:?}");
+        last = at;
+    }
+    pass(&y.w, Duration::from_secs(3));
+    assert!(y.course(boat).is_some(), "while she sits in it");
+    y.gets_off(&mut ada, boat);
+    pass(&y.w, Duration::from_secs(1));
+    assert!(y.course(boat).is_none(), "on no course");
+
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "{got:?}");
+    pass(&y.w, Duration::from_millis(200));
     y.rows(&mut ada, boat, MOORED, OUT);
 }
 

@@ -1909,8 +1909,9 @@ impl Slots {
     /// Thing `thing`, whose kind has a course of its own (a ride that flies a loop from its stop, a boat at its mooring),
     /// is to be given `course`, or to go on none: put down by an edit, or found at a start with none in the tree. The
     /// world's next tick takes it ([`Slots::courses_given`]), starts it from that tick at its home, writes it into the
-    /// tree and moves the thing on it ([`Slots::moving`]). Until then it stands.
+    /// tree and moves the thing on it ([`Slots::moving`]). Until then it stands. The last one given to a thing counts.
     pub fn give_course(&mut self, thing: Id, course: Option<crate::courses::Course>) {
+        self.given.retain(|(t, _)| *t != thing);
         self.given.push((thing, course));
     }
 

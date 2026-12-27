@@ -887,8 +887,8 @@ pub fn runs(
 /// the one the thing names) and that go on none from where they stand: a world seeded before its rides flew (soul.game's
 /// Eden, whose launch balloon then had neither seats nor a course), a boat that was put down or moved before an edit gave
 /// one (#11169). Each with the course `worldd seed` would give it from there, its lap starting at world time 0; the world
-/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for one that a boat had elsewhere and that
-/// lies on dry ground since.
+/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for a boat that had one and lies on dry ground
+/// since: moved there, or out with somebody when its water was taken away.
 pub fn rides_given(
     town: &Town,
     kinds: &[(String, Json)],
@@ -905,7 +905,10 @@ pub fn rides_given(
             let n = tree.node(h)?;
             let at = n.place()?.position;
             let had = crate::carrier::home_of(n.fields());
-            if had.is_some_and(|home| crate::carrier::one_place(home, at)) {
+            let steer = n.fields().get(&replica::schedule::F_STEER);
+            let out = steer.and_then(sim::courses::punts::Steer::read).is_some();
+            let stays = had.is_some_and(|home| crate::carrier::one_place(home, at));
+            if stays && !out {
                 return None;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
@@ -913,7 +916,11 @@ pub fn rides_given(
             crate::courses::has_own(entry).then_some(())?;
             let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
             let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));
-            (c.is_some() || had.is_some()).then_some((n.id(), c))
+            let anew = match stays {
+                true => c.is_none(),
+                false => c.is_some() || had.is_some(),
+            };
+            anew.then_some((n.id(), c))
         })
         .collect()
 }

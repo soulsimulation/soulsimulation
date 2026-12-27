@@ -1001,8 +1001,9 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
 }
 
 /// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
-/// ([`crate::courses::own_at`]), `None` for a boat on dry ground; things of kinds that have none are left out. The ground's
-/// waters and heights are read once, and only for a kind that has one.
+/// ([`crate::courses::own_at`]), `None` for a boat on dry ground, and for one that an edit took off the open ground (into a
+/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. The ground's waters and
+/// heights are read once, and only for a kind that has one.
 fn courses(
     tree: &Tree,
     ground: Id,
@@ -1015,13 +1016,21 @@ fn courses(
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
             continue;
         };
-        let (true, Some(at)) = (n.parent() == Some(ground), n.place()) else {
+        let (on, had) = (
+            n.parent() == Some(ground),
+            crate::carrier::home_of(n.fields()),
+        );
+        let Some(at) = n.place().filter(|_| on || had.is_some()) else {
             continue;
         };
         let Some(entry) = entry_of(tree, entries, n.kind().as_str(), n.fields()) else {
             continue;
         };
         if !crate::courses::has_own(&entry) {
+            continue;
+        }
+        if !on {
+            out.push((thing, None));
             continue;
         }
         let read = || sim::courses::punts::waters_of(tree, ground).unwrap_or_default();
