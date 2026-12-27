@@ -30,8 +30,14 @@ case "$PART" in
     P=tools/walk-gate/src/bin/drive-probe.rs; mkdir -p tools/walk-gate/src/bin; cp ../.github/trial/drive-probe.rs $P
     t cargo build -q --release -p walk-gate --bin drive-probe
     node ../.github/trial/facts.mjs $(cd ..; pwd) /tmp/facts eden-2026; F=$(ls /tmp/facts/eden-2026.facts.json)
-    E="63.5,0,0:92,-28 63.5,0,90:92,-28 63.5,0,180:92,-28 63.5,0,270:92,-28 63.5,0,0:72,16.2 63.5,0,90:72,16.2 63.5,0,180:72,16.2 63.5,0,270:72,16.2 63.5,0,90:120,60 63.5,0,270:120,60 63.5,0,90:53,57.5"
-    t target/release/drive-probe $F ../content/kinds 1 6 0 $E | cut -c1-420 | tee /tmp/late/probe.txt ;;
+    for y in $(seq 0 15 345); do python3 - $F /tmp/facts/at.json $y <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1])); y=int(sys.argv[3])*1000
+c=json.loads(json.dumps(next(t for t in d['things'] if t.get('name')=='resort-carousel')))
+c.update(id='e_0ca0ca01',name='probe-car',pose=[63500,0,0,y],world=[63500,0,0,y],solids=[[0,0,850,1850,0,0,1400,0,0]])
+d['things'].append(c); d['entities']+=1; json.dump(d,open(sys.argv[2],'w'))
+PY
+      ONE=1 target/release/drive-probe /tmp/facts/at.json ../content/kinds 1 6 0 63.5,0,$y:92,-27.8 63.5,0,$y:72,16.2 2>&1 | grep -v "stage 0 way" | cut -c1-300; done | tee /tmp/late/probe.txt; grep -q "WAY" /tmp/late/probe.txt || a=1 ;;
   quick) t bash tools/ci.sh quick; t cargo clippy -p worldd -p sim --all-targets -- -D warnings; t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; } ;;
   edennew) cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;
   edenold) git checkout -q $MAIN -- crates; cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;
