@@ -103,10 +103,10 @@ const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z 
 
 /** The things among which the heart is looked for: those of one settlement; in a world without one (a few houses) all. */
 function settlement(built: Stand[], arrival: HeartIn['arrival']): Stand[] {
-  const found = settle(built, 1).map(p => p.things), held = new Set(found.flat()), more = found.map((): number[] => []), all = (l: readonly Stand[]) => l.reduce((a, s) => a + s.weight, 0);
-  // (a house off by itself counts with the settlement it is nearest to, if that is near)
-  if (found.length) built.forEach((s, k) => { if (held.has(k)) return; let best = -1, off = 1.5 * PLACE_GAP; found.forEach((l, n) => { for (const o of l) { const d = Math.hypot(built[o].x - s.x, built[o].z - s.z); if (d < off) { off = d; best = n; } } }); if (best >= 0) more[best].push(k); });
-  const places = found.map((l, n) => [...l, ...more[n]].sort((a, b) => a - b).map(k => built[k]));
+  const found = settle(built, 1).map(p => p.things), held = new Set(found.flat()), more = found.map((): number[] => []), alone: Stand[][] = [], all = (l: readonly Stand[]) => l.reduce((a, s) => a + s.weight, 0);
+  // (a house off by itself counts with the settlement it is nearest to; far from all of them it is a place of its own)
+  if (found.length) built.forEach((s, k) => { if (held.has(k)) return; let best = -1, off = 1.5 * PLACE_GAP; found.forEach((l, n) => { for (const o of l) { const d = Math.hypot(built[o].x - s.x, built[o].z - s.z); if (d < off) { off = d; best = n; } } }); if (best >= 0) more[best].push(k); else alone.push([s]); });
+  const places = found.map((l, n) => [...l, ...more[n]].sort((a, b) => a - b).map(k => built[k])).concat(alone);
   if (arrival) { // (no farther off than open ground parts two settlements; a few houses there do as well)
     const off = (s: Stand) => Math.hypot(s.x - arrival[0], s.z - arrival[1]), near = built.filter(s => off(s) <= PLACE_GAP);
     if (all(near) >= LITTLE) { const first = near.reduce((a, s) => off(s) < off(a) ? s : a); return places.find(p => p.includes(first)) ?? near; }
