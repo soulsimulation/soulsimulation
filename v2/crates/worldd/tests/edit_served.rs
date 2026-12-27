@@ -4313,6 +4313,8 @@ mod added_kind_made;
 mod added_place;
 #[path = "edit_served/addons.rs"]
 mod addons;
+#[path = "edit_served/afloat.rs"]
+mod afloat;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]
