@@ -6,6 +6,7 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Mood:** the world's own colours, light, haze and fog (`mood`) read as those (`edit.mood-malformed`).
 //! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
@@ -1131,6 +1132,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
                         return refuse(here, crate::ground_palette::UNKNOWN, why);
                     }
+                    let outlined = || initial_fields.contains_key(&crate::arrival::OUTLINE);
+                    if let Err(why) = crate::mood::check(*f, k, false, outlined, v) {
+                        return refuse(here, crate::mood::MALFORMED, why);
+                    }
                 }
                 if let Ref::Node(p) = parent {
                     parents.push((i, *p));
@@ -1183,6 +1188,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 // #8148: the ground's palette, on the open ground alone and a palette of the list
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
+                }
+                let outlined = || value(*node, crate::arrival::OUTLINE).is_some();
+                if let Err(why) =
+                    crate::mood::check(*field, &k, parent.is_none(), outlined, to)
+                {
+                    return refuse(here, crate::mood::MALFORMED, why);
                 }
                 if defined::is_definition(&k) {
                     return refuse(
@@ -1267,6 +1278,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(
@@ -1395,6 +1409,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         crate::arrival::UNKNOWN,
                         "the arrival is a place's id or none, never a link's row",
                     );
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(

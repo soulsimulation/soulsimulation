@@ -29,6 +29,7 @@ pub mod index;
 pub mod intent_decode;
 pub mod intents;
 pub mod kinds;
+pub mod mood;
 pub mod move_check;
 pub mod moves;
 pub mod operator;

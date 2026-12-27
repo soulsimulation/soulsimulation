@@ -330,3 +330,35 @@ fn a_batch_asks_for_weather_by_its_five_fields_on_the_world_node() {
         PARTIAL
     );
 }
+
+/// A fog comes with a weather and ends with it; the weather's own five are read as before.
+#[test]
+fn a_fog_is_set_with_its_weather_and_ends_with_it() {
+    use replica::edit::{Op, Ref};
+    let world = Id::new(Scope([0x65; 16]), 1).expect("an id");
+    let set = |field: u64, to: Value| Op::Set {
+        node: Ref::Node(world),
+        field,
+        to,
+    };
+    let fog = |end| Value::Array(vec![sky::int(40), sky::int(end)]);
+    let weather = [
+        set(sky::F_WEATHER, Value::Text(name("souls:rain"))),
+        set(sky::F_CLOUD, sky::int(90)),
+        set(sky::F_RAIN, sky::int(20)),
+        set(sky::F_WIND, sky::int(5)),
+        set(sky::F_WEATHER_UNTIL, sky::int(HOUR)),
+    ];
+    let with = |to: Value| {
+        let mut ops = weather.to_vec();
+        ops.push(set(replica::mood::F_FOG, to));
+        asked(&ops, world).expect("asked")
+    };
+    let whole = asked(&weather, world).expect("asked");
+    assert_eq!(with(fog(HOUR)), whole);
+    assert_eq!(with(Value::Array(Vec::new())), whole, "no fog");
+    assert_eq!(with(fog(2 * HOUR)).expect_err("its own end").name, PARTIAL);
+    let alone = [set(replica::mood::F_FOG, fog(HOUR))];
+    let alone = asked(&alone, world).expect("asked");
+    assert_eq!(alone.expect_err("no weather").name, PARTIAL);
+}

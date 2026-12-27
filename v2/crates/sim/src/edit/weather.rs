@@ -6,13 +6,15 @@
 //! (`souls:weather-changed`) for everyone, and `souls:weather` due at the end. The caller writes it as it writes a
 //! fire (the change with its event, then the timer cleared and set again), with the creator as actor and the edit's
 //! intent as cause. When the timer fires at the end, E6's table resumes (`Daylight::fire`). Weather changes nothing
-//! else here: light and warmth are not modelled, and a body moves as before.
+//! else here: light and warmth are not modelled, and a body moves as before. A fog (`replica::mood::F_FOG`) may be set
+//! with it, a level that holds while this weather does.
 
 use crate::daylight::{Daylight, Write};
 use replica::edit::{Op, Ref, Refused};
 use replica::effects::{Change, Event, Rest};
 use replica::encode::{Name, Value};
 use replica::ids::Id;
+use replica::mood;
 use replica::sky::{self, as_int, int};
 use replica::time::Micros;
 
@@ -44,10 +46,12 @@ pub struct Asked {
 
 /// The weather `ops` ask for (#3695): the last value each of [`FIELDS`] is set to on the world node `world`, as plain
 /// sets in the batch; none when the batch sets none of them, [`PARTIAL`] when it sets some but not all five or one is
-/// not of its type (the kind a name, the rest integers). The caller then runs [`set`] after the batch commits, so the
+/// not of its type (the kind a name, the rest integers), or when it sets a fog (`replica::mood::F_FOG`) that does not end
+/// with it. The caller then runs [`set`] after the batch commits, so the
 /// weather's timer and E6's event follow the creator's own record.
 pub fn asked(ops: &[Op], world: Id) -> Option<Result<Asked, Refused>> {
     let mut got: [Option<&Value>; 5] = [None; 5];
+    let mut fog = None;
     for op in ops {
         if let Op::Set { node, field, to } = op
             && *node == Ref::Node(world)
@@ -55,14 +59,20 @@ pub fn asked(ops: &[Op], world: Id) -> Option<Result<Asked, Refused>> {
         {
             got[k] = Some(to);
         }
+        if let Op::Set { node, field, to } = op
+            && (*node, *field) == (Ref::Node(world), mood::F_FOG)
+        {
+            fog = mood::fog(to);
+        }
     }
-    if got.iter().all(Option::is_none) {
+    if got.iter().all(Option::is_none) && fog.is_none() {
         return None;
     }
     let partial = || {
         refused(
             PARTIAL,
-            "a creator's weather sets its kind, cloud, rain, wind and end together".into(),
+            "a creator's weather sets its kind, cloud, rain, wind and end together, and a fog that ends with it"
+                .into(),
         )
     };
     let [Some(Value::Text(kind)), Some(c), Some(r), Some(w), Some(u)] = got else {
@@ -72,6 +82,9 @@ pub fn asked(ops: &[Op], world: Id) -> Option<Result<Asked, Refused>> {
     let [Some(cloud), Some(rain), Some(wind), Some(until)] = ints else {
         return Some(Err(partial()));
     };
+    if fog.is_some_and(|(_, end)| end != until) {
+        return Some(Err(partial()));
+    }
     Some(Ok(Asked {
         kind: kind.clone(),
         levels: [cloud, rain, wind],

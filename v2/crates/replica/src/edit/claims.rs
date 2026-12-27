@@ -379,7 +379,7 @@ pub fn read_zones(v: &Value) -> Result<(), String> {
 pub const F_KIND_WORDS: u64 = 110;
 
 /// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint; no
-/// place for the world's arrival, #5006; no palette for the open ground, #8148, and no rows for the definitions of its
+/// place for the world's arrival, #5006; no palette for the open ground, #8148, no colours of its own for a ground, and no rows for the definitions of its
 /// own that it keeps, 102, #10541, and no openings for a hedge, 172, #11141; and 0 for a title, other names, a
 /// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear` does,
 /// #9804; and 0 for a thing's or a place's hours, since an empty list is a place always closed, and for a named place's
@@ -388,6 +388,7 @@ pub const F_KIND_WORDS: u64 = 110;
 pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
+        crate::mood::F_GROUND_COLOURS => Some(Value::Array(Vec::new())),
         F_DISTRICTS | F_CLAIMS | F_ZONES | 102 | 172 => Some(Value::Array(Vec::new())),
         crate::tint::F_TINT | crate::road::F_ROAD | crate::arrival::F_ARRIVAL => {
             Some(Value::Array(Vec::new()))
