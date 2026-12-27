@@ -2949,8 +2949,9 @@ impl Bodies {
     /// place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of that
     /// place's shape, or its middle when it stands right at it. One ending
     /// within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
-    /// one rule a form's walk keeps too). The turn is its legs' facing input, set by a driver of them, as a place's
-    /// facing is ([`Self::take_places`]).
+    /// one rule a form's walk keeps too). One who leads another by the hand keeps the way it went (#11335): the other
+    /// stands at its side, and a turn would leave them back to front. The turn is its legs' facing input, set by a
+    /// driver of them, as a place's facing is ([`Self::take_places`]).
     fn face(&mut self, world: Option<&World<'_>>, body: Id, target: Id) {
         use sim::ground::scene::{GROUND, PLACE, ROOM};
         let Some((frame, at)) = self.pose(body) else {
@@ -2964,7 +2965,7 @@ impl Bodies {
                     [GROUND, PLACE, ROOM].contains(&kind)
                 })
         });
-        if target == body {
+        if target == body || self.runner.holds_another(body) {
             return;
         }
         // A place it walked to from outside (a range, a sea): its edge, the nearest point of it, else its middle when
