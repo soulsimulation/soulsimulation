@@ -8,7 +8,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
   ENGINE_WITH: ''
-  CLIENT_WITH: ''
+  CLIENT_WITH: 'origin/agent/11240-import-whole'
 jobs:
   import:
     runs-on: ubuntu-24.04
@@ -71,5 +71,11 @@ jobs:
           cp "$V2_REPLICA_PKG/replica.js" "$V2_REPLICA_PKG/replica_bg.wasm" kit/lib/
           node tools/release.mjs build --version 0.6.99 --out "$RUNNER_TEMP/own"
       - run: npm ci --prefix v2/web --no-audit --no-fund
-      - name: A floor under who stands
-        run: node v2/tools/dev/l10-floor.mjs "$RUNNER_TEMP/pinned/client" 9200
+      - name: The camps
+        run: |
+          for t in littlemartians-two; do
+            mkdir -p "worlds/templates/l10-$t"; echo '[0, 0]' > "worlds/templates/l10-$t/entry.json"
+            node v2/tools/import-eden/export/export.ts --template "worlds/templates/$t.json" --out "worlds/templates/l10-$t/facts.json"
+          done
+      - name: A garden under who stands
+        run: node v2/tools/dev/l10-lift.mjs "$RUNNER_TEMP/pinned/client" 9300 "$RUNNER_TEMP/out-lift"
