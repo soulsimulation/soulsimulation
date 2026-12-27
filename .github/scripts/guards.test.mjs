@@ -87,6 +87,27 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
   // And one for acts `acts.json` (#11558).
   const acts = paced.map(c => ({ ...c, file: c.file.replace('paces', 'acts') }));
   assert.deepEqual(checkAddon(acts), { name: 'late-fog', isNew: true, problems: [] });
+  const [rule, test, module] = acts, there = c => ({ ...c, was: '100644' });
+  for (const [changes, why] of [
+    [[...acts, own[1]], /late-fog\/acts\.json: an add-on is/],
+    [[...acts, paced[1]], /late-fog\/acts\.json: an add-on is/],
+    [[...acts, own[1], paced[1]], /late-fog\/acts\.json: an add-on is/],
+    [[...acts, ...plain('v2/addons/late-fog/tides.json')], /tides\.json: an add-on is/],
+    [[rule, ...plain('v2/addons/late-fog/tides.json'), module], /tides\.json: an add-on is/],
+    [[...acts, ...plain('v2/addons/late-fog/ACTS.json')], /ACTS\.json: an add-on is/],
+    [[rule, ...plain('v2/addons/late-fog/ACTS.json'), module], /ACTS\.json: an add-on is/],
+    [[...acts, ...plain('v2/addons/late-fog/acts.json5')], /acts\.json5: an add-on is/],
+    [[...acts, ...plain('v2/addons/late-fog/my-acts.json')], /my-acts\.json: an add-on is/],
+    [[...acts, ...plain('v2/addons/late-fog/deep/acts.json')], /deep\/acts\.json: an add-on is/],
+    [[...acts, ...plain('v2/addons/acts.json')], /^v2\/addons\/acts\.json: outside/],
+    [[...acts, ...plain('v2/crates/worldd/acts.json')], /worldd\/acts\.json: outside/],
+    [[...acts, ...plain('v2/addons/early-fog/acts.json')], /one add-on at a time/],
+    [[rule, { ...test, mode: '120000' }, module], /acts\.json: a link \(mode 120000\)/],
+    [[{ ...there(test), mode: '000000' }], /late-fog\/acts\.json: an add-on is/],
+    [[there(rule), { ...there(own[1]), mode: '000000' }, test], /days\.json: an add-on is/],
+  ]) {
+    assert.match(checkAddon(changes).problems.join('\n'), new RegExp(why.source, 'm'));
+  }
   const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
   assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });
