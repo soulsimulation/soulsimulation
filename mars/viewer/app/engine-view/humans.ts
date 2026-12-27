@@ -2596,16 +2596,22 @@ export class HumanViews {
     if (play && canonicalHeld && !heldArmBlocked && canonicalArmFree && !gait && !water && !v.sip && !v.partner
         && !v.layGlide && !v.given && !works('left') && !works('right') && (v.activity === 'idle' || v.activity === 'sit')) {
       const held = this.heldPictures.get(h.name)?.get(play.id);
-      const pose = held?.hand === play.hand && !besideAs(v, play.id, held) && strumPose(play, held.picture, h.name);
+      const pose = held?.hand === play.hand && !besideAs(v, play.id, held) && strumPose(play, held.picture, h.name, v.dims?.chestDepth ?? .12, v.activity === 'sit');
       if (pose && v.arms.length === 2) {
         const middle = v.arms.reduce((p, arm) => p.add(arm.upper.getWorldPosition(V())), V()).multiplyScalar(.5);
         v.strumTurn = pose.rotation;
         v.arms.forEach((arm, i) => {
           const grips = armSide(v, i) === play.hand;
           const target = middle.clone().addScaledVector(_fwd, pose.forward + (grips ? 0 : pose.face))
-            .addScaledVector(_right, grips ? pose.side : -pose.side).addScaledVector(UP, grips ? pose.up : pose.stroke);
+            .addScaledVector(_right, grips ? pose.side : pose.body).addScaledVector(UP, grips ? pose.up : pose.stroke);
           targets[i] = target;
-          armTo(arm, target, play.weight, .98, h);
+          const pole = grips ? undefined : V().copy(_fwd).multiplyScalar(pose.elbow[0]).addScaledVector(UP, pose.elbow[1]);
+          armTo(arm, target, play.weight, .98, h, pole);
+          // the palm on the strings, the fingers down and across them, not through the wood
+          if (pole) {
+            layHand(arm, palm(arm, V()), V().copy(_right).multiplyScalar(Math.sign(pose.side)).addScaledVector(UP, -1), V().copy(_fwd).negate(), play.weight, h, pole);
+            openFingers(arm, play.weight * .8);
+          }
         });
         h.updateMatrixWorld(true);
       }
