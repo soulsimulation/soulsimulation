@@ -2717,21 +2717,21 @@ fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
     );
 }
 
-/// #11181: the lake's rowing boat (at (-132.54, 36.42) m) lies beside the punt at the lowest of the steps down to the water
-/// (#10448): the jetty's platform is 2.15 m above the lake, too far to step down from.
+/// #11181: the lake's rowing boat (at (-125.5, 33.0) m) lies along the lake's gentle bank between the jetty and the punt's
+/// steps: the jetty's platform is 2.15 m above the lake, too far to step down from, and the punt lands at the steps.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn a_soul_boards_the_lakes_rowing_boat_from_its_steps_and_gets_off_onto_them() {
+fn a_soul_boards_the_lakes_rowing_boat_from_the_bank_and_gets_off_onto_it() {
     boards_from_the_bank_and_rises_onto_it(
-        "-131.1,42.7",
+        "-121.5,37.0",
         "land-west-lake-rowboat",
         "seatlake",
-        -134.1..=-130.3,
+        -125.4..=-121.0,
     );
 }
 
 /// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
-/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the steps.
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the bank.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 fn i11181_edens_moored_boats_lie_within_a_step() {
