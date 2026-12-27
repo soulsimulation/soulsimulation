@@ -44,8 +44,9 @@ import { levelFor, sweepPoses } from './access.ts';
 import { CLIMB_SPEED, frameAccessOk } from './frame.ts';
 import { BODY_MODEL } from '../body/model.ts';
 import { makeWay, registerClearOf } from '../locomotion/walk.ts';
+import { FOOT_BACK, FOOT_OUT, parseStance, STANCE_IN, STANCE_OFF, stanceGeo, stanceId, type StanceRef } from './hold-points.ts';
+export { FOOT_BACK, FOOT_OUT, parseStance, STANCE_IN, STANCE_OFF, stanceGeo, stanceId, type StanceRef };
 
-export const STANCE_IN = 0.3, STANCE_OFF = 0.36, FOOT_OUT = 0.35, FOOT_BACK = 0.25;
 export const HELD_STANCE_MAX = 1.0;
 // reach from body/model.ts (overhead 2.06 m, hands ≤ 0.8 m horizontally from the feet); reaching down while
 // clinging to a frame is limited to 0.5 m below the feet (one hand stays on the bracing)
@@ -69,24 +70,6 @@ export function rungs(defId: string): number[] {
   const out: number[] = [];
   for (let k = 0; k < 20; k++) for (const y of [0.25 + 0.7 * k, 0.91 + 0.7 * k]) if (y <= h - 1.2 + 1e-9) out.push(Math.round(y * 100) / 100);
   return [...new Set(out)].sort((a, b) => a - b);
-}
-
-export type StanceRef = { upright: string; col: 'l' | 'r'; face: 'f' | 'b'; feet: number };
-export const stanceId = (s: StanceRef) => `stance:${s.upright}:${s.col}:${s.face}@${s.feet.toFixed(2)}`;
-export function parseStance(id: string | undefined): StanceRef | null {
-  const m = /^stance:(.+):([lr]):([fb])@(\d+\.\d\d)$/.exec(id ?? '');
-  return m ? { upright: m[1], col: m[2] as 'l' | 'r', face: m[3] as 'f' | 'b', feet: Number(m[4]) } : null;
-}
-
-/** World geometry of a stance: body point, feet height, climb foot on the ground. */
-export function stanceGeo(u: Entity, s: StanceRef): { body: Vec2; y: number; foot: Vec2; groundY: number; facing: number } {
-  const cs = s.col === 'l' ? -1 : 1, fs = s.face === 'f' ? 1 : -1;
-  const sp = seatPoint(u, cs, 0);
-  const colP: Vec2 = [sp[0], sp[2]];
-  const e = rot2([cs, 0], u.pose.yaw), n = rot2([0, 1], u.pose.yaw);
-  const body: Vec2 = [colP[0] - e[0] * STANCE_IN + n[0] * fs * STANCE_OFF, colP[1] - e[1] * STANCE_IN + n[1] * fs * STANCE_OFF];
-  const foot: Vec2 = [colP[0] + e[0] * FOOT_OUT - n[0] * fs * FOOT_BACK, colP[1] + e[1] * FOOT_OUT - n[1] * fs * FOOT_BACK];
-  return { body, y: u.pose.p[1] + s.feet, foot, groundY: u.pose.p[1], facing: datan2(-n[1] * fs, -n[0] * fs) };
 }
 
 /** Why a person cannot stand on this stance now (null = they can). */
