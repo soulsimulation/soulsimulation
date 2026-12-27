@@ -25,7 +25,8 @@ pub(super) fn pieces(with: With) -> impl Iterator<Item = (&'static str, [i64; 2]
 
 /// The shipped road's boxes as a thing of it is put down with now.
 fn today() -> Vec<[i64; 7]> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/scenery/road.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/scenery/road.json");
     let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     let Some(Value::Array(rows)) = replica::kinds::defined::solids_of(&entry) else {
         panic!("a road has a box")
@@ -90,7 +91,11 @@ fn over_and_back(y: &Yard, soul: &mut Hand, x: i64, what: &str) {
 #[test]
 fn i11395_an_old_piece_of_road_beside_todays_is_walked_ridden_and_carried_over_both_ways() {
     let y = seeded_for("low-edge", 3, With::Edge);
-    assert_eq!(today_mm(), 40, "SETUP: today's piece is lower than the old one");
+    assert_eq!(
+        today_mm(),
+        40,
+        "SETUP: today's piece is lower than the old one"
+    );
     let held = y.load.expect("a box");
     let server = y.serve();
     let [mut ada, mut bea, mut cal] = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
@@ -102,7 +107,11 @@ fn i11395_an_old_piece_of_road_beside_todays_is_walked_ridden_and_carried_over_b
     assert_eq!(got.kind, 1, "in both hands: {got:?}");
     over_and_back(&y, &mut bea, START[0] - 2_500, "with a box in both hands");
     let body = body_of(&y.w, bea.soul);
-    assert_eq!(where_is(&y.w, held).0, Some(body), "it is still in their hands");
+    assert_eq!(
+        where_is(&y.w, held).0,
+        Some(body),
+        "it is still in their hands"
+    );
     goes(&y, &mut bea, [START[0] - 9_000, 0]);
 
     for (k, to) in [TO, START].into_iter().enumerate() {
@@ -116,7 +125,10 @@ fn i11395_an_old_piece_of_road_beside_todays_is_walked_ridden_and_carried_over_b
         y.until(&server, None);
         let at = where_is(&y.w, y.bicycle).2;
         let off = [at.x / 1_000 - to[0], at.z / 1_000 - to[1]];
-        assert!(off.iter().all(|v| v.abs() < 500), "ride {k}: {off:?} mm from there");
+        assert!(
+            off.iter().all(|v| v.abs() < 500),
+            "ride {k}: {off:?} mm from there"
+        );
         assert_eq!(at.y, 0, "ride {k}: on the ground");
     }
     let waited = y.waited_for();
@@ -137,7 +149,13 @@ fn i11395_who_stands_sits_or_lies_on_an_old_low_thing_is_there_after_a_restart()
     goes(&y, &mut hands[2], [MAT[0] + 2_000, MAT[1]]);
     let got = hands[2].act("eden:lie", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "lies on the mat: {got:?}");
-    let all = || y.w.souls.iter().take(3).map(|s| where_is(&y.w, body_of(&y.w, *s))).collect::<Vec<_>>();
+    let all = || {
+        y.w.souls
+            .iter()
+            .take(3)
+            .map(|s| where_is(&y.w, body_of(&y.w, *s)))
+            .collect::<Vec<_>>()
+    };
     let was = all();
     assert_eq!([was[1].0, was[2].0], [Some(carpet), Some(mat)], "SETUP");
     drop(hands);

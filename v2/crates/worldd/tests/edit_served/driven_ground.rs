@@ -235,9 +235,9 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         rows.push(more("mat", "sleeping_mat", mat, solid, 0x4932_0005));
     }
     if with.road() {
-        rows.extend(low_edge::pieces(with).map(|(id, at, solid)| {
-            more(id, "road", at, &solid, 0x4932_0007)
-        }));
+        rows.extend(
+            low_edge::pieces(with).map(|(id, at, solid)| more(id, "road", at, &solid, 0x4932_0007)),
+        );
         top.retain(|(key, _)| key != "ground");
         top.push(("ground".into(), low_edge::flat()));
     }

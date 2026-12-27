@@ -1897,14 +1897,28 @@ fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
             covered >= half
         })
         .map_or(highest, |p| p.top.min(h));
-    let most = if highest <= most + LOW_RISE { highest } else { most };
+    let most = if highest <= most + LOW_RISE {
+        highest
+    } else {
+        most
+    };
     let mut rows = vec![[0, 0, w / 2, d / 2, 0, 0, most]];
     let foot = FOOTPRINT_MM / 2;
     rows.extend(
         parts
             .iter()
             .filter(|p| p.top.min(h) > most + LOW_RISE && p.half.iter().all(|x| *x >= foot))
-            .map(|p| [p.at[0], p.at[1], p.half[0], p.half[1], p.yaw, 0, p.top.min(h)]),
+            .map(|p| {
+                [
+                    p.at[0],
+                    p.at[1],
+                    p.half[0],
+                    p.half[1],
+                    p.yaw,
+                    0,
+                    p.top.min(h),
+                ]
+            }),
     );
     if rows.len() > 1 + LOW_PARTS {
         rows = vec![[0, 0, w / 2, d / 2, 0, 0, highest]];
@@ -2953,18 +2967,35 @@ mod tests {
         );
         let slab = r#"{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}"#;
         let kerb = r#"{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}"#;
-        let step = r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 400], "yaw": 90000}"#;
+        let step =
+            r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 400], "yaw": 90000}"#;
         let lip = r#"{"kind": "box", "at": [0, 25, 0], "size": [800, 50, 800]}"#;
         let disc = r#"{"kind": "cyl", "at": [0, 0, 0], "r": 450, "h": 60}"#;
         let low = "[0, 0, 500, 1000, 0, 0, 40]";
         for (shapes, rows) in [
             ([slab, kerb].join(","), low.to_owned()),
             ([kerb, slab].join(","), low.to_owned()),
-            ([slab, step].join(","), format!("{low}, [-250, 700, 200, 200, 90000, 0, 100]")),
-            ([slab, lip].join(","), "[0, 0, 500, 1000, 0, 0, 50]".to_owned()),
-            ([slab, disc].join(","), format!("{low}, [0, 0, 450, 450, 0, 0, 60]")),
+            (
+                [slab, step].join(","),
+                format!("{low}, [-250, 700, 200, 200, 90000, 0, 100]"),
+            ),
+            (
+                [slab, lip].join(","),
+                "[0, 0, 500, 1000, 0, 0, 50]".to_owned(),
+            ),
+            (
+                [slab, disc].join(","),
+                format!("{low}, [0, 0, 450, 450, 0, 0, 60]"),
+            ),
             (kerb.to_owned(), "[0, 0, 500, 1000, 0, 0, 100]".to_owned()),
-            (vec![slab].into_iter().chain([step; 17]).collect::<Vec<_>>().join(","), "[0, 0, 500, 1000, 0, 0, 100]".to_owned()),
+            (
+                vec![slab]
+                    .into_iter()
+                    .chain([step; 17])
+                    .collect::<Vec<_>>()
+                    .join(","),
+                "[0, 0, 500, 1000, 0, 0, 100]".to_owned(),
+            ),
         ] {
             let text = format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
