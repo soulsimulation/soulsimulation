@@ -62,6 +62,22 @@ function forBodies(h: Hangs, id: string, me: Shown, all: Readonly<Record<string,
   return most;
 }
 
+/** #11213: a point on whoever is in a hanging place, that a hand goes along with: of the thing drawn as `in`, in its own frame (m), as it is at
+ *  the end of the way it lies on; `pivot`, `axis`: what it turns about; `p`, `yaw`: where the thing stands in the world. */
+export type Alongside = { in: string; at: P3; pivot: P3; axis: 'x' | 'z'; p: P3; yaw: number };
+/** The parts bodies are in now and how they are turned, by the thing. */
+const inIt = new Map<string, Turn[]>();
+/** Where that point is now, world m; null while nobody is in the place. */
+export function alongside(a: Alongside): [number, number, number] | null {
+  const t = inIt.get(a.in)?.find((x) => Math.hypot(a.pivot[0] - x.pivot[0], a.pivot[1] - x.pivot[1], a.pivot[2] - x.pivot[2]) < 0.005); if (!t) return null;
+  // across the line it turns about, from the pivot: `out` along z (x) for the line x (z); a turn by `r` as the drawn part's rotation has it
+  const x = a.axis === 'x', out = x ? a.at[2] - a.pivot[2] : a.at[0] - a.pivot[0], up = a.at[1] - a.pivot[1], turned = (r: number): [number, number] => x ? [up * Math.cos(r) - out * Math.sin(r), up * Math.sin(r) + out * Math.cos(r)] : [out * Math.sin(r) + up * Math.cos(r), out * Math.cos(r) - up * Math.sin(r)];
+  // the end of the way it is given at is the one it hangs furthest under
+  const end = Math.abs(turned(-SWUNG)[1]) < Math.abs(turned(SWUNG)[1]) ? SWUNG : -SWUNG, [h, o] = turned(t.angle - end);
+  const lx = x ? a.at[0] : a.pivot[0] + o, lz = x ? a.pivot[2] + o : a.at[2], c = Math.cos(a.yaw), s = Math.sin(a.yaw);
+  return [a.p[0] + lx * c + lz * s, a.p[1] + a.pivot[1] + h, a.p[2] - lx * s + lz * c];
+}
+
 /** Turns the parts bodies hang in to where they are at `timeUs`, before the bodies are laid into them; what nobody hangs in any
  *  more is brought to rest. Each frame, with everybody in it. */
 export class Hanging {
@@ -74,7 +90,7 @@ export class Hanging {
       const list = (now ??= new Map()).get(s!.seatIn) ?? []; now.set(s!.seatIn, list);
       list.push({ pivot: h.pivot, axis: h.axis, angle: hangAngle(h, timeUs, forBodies(h, id, bodies[id], bodies)) });
     }
-    if (now) for (const [id, turns] of now) hangers.get(id)?.deref()?.(turns);
+    inIt.clear(); if (now) for (const [id, turns] of now) { inIt.set(id, turns); hangers.get(id)?.deref()?.(turns); }
     for (const id of this.was) if (!now?.has(id)) { hangers.get(id)?.deref()?.([]); this.was.delete(id); }
     if (now) for (const id of now.keys()) this.was.add(id);
   }

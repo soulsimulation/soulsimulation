@@ -58,7 +58,7 @@
       "needs": [{ "need": "linked", "link": "swinger" }, { "need": "hand", "free": true }],
       "steps": [
         { "step": "walk_to", "point": "behind_1" },
-        { "step": "move", "move": "press", "at": "back_1" }
+        { "step": "move", "move": "push_along", "at": "back_1" }
       ],
       "effects": []
     },
@@ -68,7 +68,7 @@
       "needs": [{ "need": "linked", "link": "swinger" }, { "need": "hand", "free": true }],
       "steps": [
         { "step": "walk_to", "point": "behind_2" },
-        { "step": "move", "move": "press", "at": "back_2" }
+        { "step": "move", "move": "push_along", "at": "back_2" }
       ],
       "effects": []
     }

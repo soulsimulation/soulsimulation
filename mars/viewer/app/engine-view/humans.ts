@@ -59,7 +59,7 @@ import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { closeRound, layRound } from './hand-round.ts';
 import type { Round } from './round-thing.ts';
-import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
+import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, ik, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
@@ -85,6 +85,7 @@ import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
+import { alongside } from './hanging.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
 import type { RpsState } from '../../engine/social/rps.ts';
@@ -1828,6 +1829,7 @@ export class HumanViews {
     const leansFree = freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying;
     const leans = !leansFree ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
+      ...(v.formPress ?? []).flatMap((p) => { const at = p.along && alongside(p.along), k = at ? pressWeight(p, tSec) : 0; return at && k > 0 ? [{ at: near(at, h.position, yaw), hand: p.hand, from: [h.position.x, h.position.z] as const, yaw, k }] : []; }),
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT && !l.sits).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
     ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
     const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
@@ -2308,13 +2310,13 @@ export class HumanViews {
         offset.clampLength(0,armLen(arm)*.98);
         // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
         // above only where the world names no point.
-        const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        const goes = press.along && alongside(press.along), target = goes ? V().set(goes[0],goes[1],goes[2]) : press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
         // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
         // slide or a tug goes on from there as it does with no point named (SECOND). One at the feet is pointed at DOWN_OUT before
         // the body (a listed stand-in, while nobody bends for a press): an arm that hung by the side would show nothing.
         if (press.at && press.declared) {
           target.sub(shoulder);
-          const reach = armLen(arm)*.98, down = -target.y, flat = Math.hypot(target.x,target.z);
+          const reach = armLen(arm)*.98, along = goes ? 0 : pressAlong(press,tSec), down = -target.y, flat = Math.hypot(target.x,target.z);
           if (target.length() > reach && down > 0 && flat < down*DOWN_OUT) { target.y = 0; target.addScaledVector(_fwd,.05).normalize().multiplyScalar(down*DOWN_OUT); target.y = -down; }
           target.clampLength(0,reach).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
         }
@@ -2327,6 +2329,8 @@ export class HumanViews {
           from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
         } else from.lerp(target,k);
         armTo(arm,from,k,.98,h,pole);
+        // #11213: on a back the palm lies flat, the fingers up along it
+        if (goes) flatHand(v,arm,from,-Infinity,k,pole,{ F: V().copy(UP).multiplyScalar(Math.cos(HAND_UP)).addScaledVector(_fwd,Math.sin(HAND_UP)), N: V().copy(_fwd).multiplyScalar(Math.cos(HAND_UP)).addScaledVector(UP,-Math.sin(HAND_UP)) });
         h.updateMatrixWorld(true); targets[i] = target; source = 'expression';
       }
     }
@@ -3718,6 +3722,15 @@ function hipsDown(v: View): number {
   return down;
 }
 
+/** #11213: how far before its feet a body leans after what swings away from its hand, m. */
+const LEAN_AFTER = .82;
+/** and how much shorter the arm is with the hand bent up on it, m; and how far from straight up its fingers point there, rad. */
+const HAND_BENT = .13, HAND_UP = .25;
+/** `at` for the lean to it: beyond it by the bent hand, no further than that before the body. */
+function near(at: readonly [number, number, number], from: THREE.Vector3, yaw: number): [number, number, number] {
+  const c = Math.cos(yaw), s = Math.sin(yaw), by = Math.min(HAND_BENT, LEAN_AFTER - (at[0] - from.x) * c - (at[2] - from.z) * s); return [at[0] + by * c, at[1], at[2] + by * s];
+}
+
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far
  *  down as they go for it (#9788), as much of that as it stands (`stands`). */
 function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): number {
@@ -3840,14 +3853,18 @@ function proneBody(v: View, pr: ProneState) {
 /**
  * A hand lying flat on the deck (by `w`): the wrist turned palm down, fingers forward and a little out (the rig's own
  * palm and finger-curl axes), the palm centre back on the point (the arm IK again after the wrist turns), then lifted
- * by whatever of the hand as rendered still dips below the deck.
+ * by whatever of the hand as rendered still dips below the deck. `way`: the fingers along F and the palm to N instead.
  */
-function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number, pole: THREE.Vector3) {
+function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number, pole: THREE.Vector3, way?: { F: THREE.Vector3; N: THREE.Vector3 }) {
   if (!arm.curlAxis) return;
   const fl = V().copy(arm.palmLocal).normalize(), nl = V().crossVectors(arm.curlAxis, fl).normalize(), bl = V().crossVectors(fl, nl);
-  const F = V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = V().set(0, -1, 0), B = V().crossVectors(F, N);
+  const F = way?.F ?? V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = way?.N ?? V().set(0, -1, 0), B = V().crossVectors(F, N);
   const flatQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, N, B).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose()));
   const lay = () => setWorldQuat(arm.hand, arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(flatQ, w));
+  if (way) { // (the arm brings the wrist to where the palm, turned so, is on the point)
+    lay(); const wrist = arm.hand.getWorldPosition(V()), to = V().copy(t).add(wrist).sub(palm(arm, V()));
+    ik(arm.upper, arm.lower, wrist, to, pole, 1, BODY_MODEL.maxExtension); lay(); return;
+  }
   for (let it = 0; it < 2; it++) {
     lay();
     armTo(arm, t, 1, BODY_MODEL.maxExtension, v.rig.holder, pole);

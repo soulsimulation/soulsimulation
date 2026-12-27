@@ -1,3 +1,4 @@
+import type { Alongside } from './hanging.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
@@ -63,6 +64,8 @@ export function propFor(activity: string, prop?: string, instrument?:string): Pr
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number];
   /** #10973: `at` is where the thing's kind declares the contact, not the record's own touch: the hand goes on from it to the second point (SECOND). */
   declared?: boolean;
+  /** #11213: the hand goes along with that point of whoever is in a hanging place, as far as the arm goes. */
+  along?: Alongside;
   /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
   rests?: boolean };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
