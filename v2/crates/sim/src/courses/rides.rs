@@ -19,10 +19,11 @@
 //!   cabin that waits at standing height beside the valley station waits at standing height beside the mountain
 //!   station, on its own cable (two cabins never cross).
 //! - **Round its ring** (`returns` false, three or more seats: a big wheel, a carousel). The seats' declared points are
-//!   a ring in the order `seats` lists them; the ring turns one seat's step at a time and stands [`SEAT_STOP`] after
-//!   each. An upright ring stands with every seat halfway between two declared points (its own and the one before), so
-//!   at the bottom of a wheel two gondolas stand at the platform together. A level one stands with every seat at a
-//!   declared point, where its thing is made with them (#11118). Points evenly round a circle are gone round on that
+//!   a ring in the order `seats` lists them. An upright ring turns one seat's step at a time and stands [`SEAT_STOP`]
+//!   after each, with every seat halfway between two declared points (its own and the one before), so at the bottom of a
+//!   wheel two gondolas stand at the platform together. A level one's riders all get on and off wherever it stands, so it
+//!   stands once, [`RING_STOP`], with every seat at its own declared point, where its thing is made with them (#11118),
+//!   and then goes [`RING_ROUNDS`] times round without a stop (#11280). Points evenly round a circle are gone round on that
 //!   circle ([`Circle`]), in short straight pieces, a level ring's seats turning with it as their courses' headings say:
 //!   each how far it has turned from where it is declared. Points on no circle are gone between by straight ways.
 //! - **Where riders get on and off.** A station is a stop of the seat's run where its height over the floor under its
@@ -132,9 +133,14 @@ pub fn course(
     Some(c)
 }
 
-/// How long a ride's seats stand at each stop of their run (N14), µs: long enough for a rider to walk to a cable car's
+/// How long a ride's seats stand at each stop of their run (N14; a level ring's: [`RING_STOP`]), µs: long enough for a rider to walk to a cable car's
 /// valley station from beside it and sit, short enough that a big wheel's sixteen steps take under an hour.
 pub const SEAT_STOP: Micros = 180_000_000;
+/// How long a level ring stands before it goes round again (#11280), µs: long enough to walk up to it from beside it and
+/// sit, short enough that whoever sits is soon going round.
+pub const RING_STOP: Micros = 30_000_000;
+/// How many times it goes round between two stands.
+pub const RING_ROUNDS: usize = 2;
 
 /// One seat's run (N14): its slot, its course in the thing's frame (µm; what the thing stores and the page reads), and
 /// the seat as it stands at each station where riders get on and off, in the floor's frame.
@@ -315,22 +321,22 @@ impl Circle {
         })
     }
 
-    /// Seat `k`'s way once round from its first stop: each point, whether it stops there, and how far a level ring has
-    /// turned it there from where it is declared, millidegrees from 0 to under a full turn.
+    /// Seat `k`'s way from its first stop until it is to stand there again: each point, whether it stops there, and how
+    /// far a level ring has turned it there from where it is declared, millidegrees from 0 to under a full turn. An
+    /// upright ring goes once round and stops at every step, a level one [`RING_ROUNDS`] times and stops where it began.
     fn way(&self, k: usize) -> impl Iterator<Item = (Vec3, bool, Option<i64>)> + '_ {
         let all = self.points.len();
-        let half = if self.level.is_some() {
-            0
-        } else {
-            self.pieces / 2
+        let (half, rounds, steps) = match self.level {
+            Some(_) => (0, RING_ROUNDS, all * RING_ROUNDS),
+            None => (self.pieces / 2, 1, self.pieces),
         };
-        (0..all).map(move |i| {
+        (0..all * rounds).map(move |i| {
             // At most a ring's few hundred points: the casts cannot fail.
             let yaw =
                 (self.level).map(|s| (s * 360_000 * i as i64 / all as i64).rem_euclid(360_000));
             (
                 self.points[(k * self.pieces + all - half + i) % all],
-                i % self.pieces == 0,
+                i % steps == 0,
                 yaw,
             )
         })
@@ -430,6 +436,7 @@ pub fn seat_runs(
         // The stations (thing frame) and, for each, the stand point it is left at: none for a point it only passes. A
         // level ring's say how far it is turned there (#11118).
         type Stop = (Vec3, Option<Vec3>, Option<i64>);
+        let mut stands = SEAT_STOP;
         let (stations, shape): (Vec<Stop>, Shape) = if ride.returns {
             let Some(o) = stops.iter().position(|(n, _)| n == own) else {
                 continue;
@@ -462,9 +469,14 @@ pub fn seat_runs(
                 continue;
             };
             let st = match &circle {
-                Some(c) => (c.way(k))
-                    .map(|(p, stops, yaw)| (p, stops.then_some(stand), yaw))
-                    .collect(),
+                Some(c) => {
+                    if c.level.is_some() {
+                        stands = RING_STOP;
+                    }
+                    (c.way(k))
+                        .map(|(p, stops, yaw)| (p, stops.then_some(stand), yaw))
+                        .collect()
+                }
                 None => (0..n)
                     .map(|j| mid(declared[(k + j + n - 1) % n].1, declared[(k + j) % n].1))
                     .map(|p| (p, Some(stand), None))
@@ -480,7 +492,7 @@ pub fn seat_runs(
                 .iter()
                 .map(|(at, stand, _)| Station {
                     at: *at,
-                    dwell: if stand.is_some() { SEAT_STOP } else { 0 },
+                    dwell: if stand.is_some() { stands } else { 0 },
                 })
                 .collect(),
             shape,
@@ -764,11 +776,11 @@ mod tests {
             Some(8),
             "half the wheel round, eight steps, then the platform"
         );
-        // The carousel's horses go round too, and every station is one to get on and off at.
+        // The carousel's horses go round too, and get on and off where they stand.
         let c = entry("carousel.json");
         let horses = seat_runs(&c, &places_of(&c), &|p| Some(p), &|_, _| Some(0), 0);
         assert_eq!(horses.len(), 6);
-        assert!(horses.iter().all(|r| r.stops.len() == 6));
+        assert!(horses.iter().all(|r| r.stops.len() == 1));
     }
 
     /// How far `p` is from the line's middle `mid`, µm.
@@ -802,26 +814,56 @@ mod tests {
                     stood.push(p);
                 }
             }
-            // It stands where each horse is declared, from its own on, in the order the ring goes.
-            let from = r.slot as usize - 1;
-            let points: Vec<Vec3> = (0..6)
-                .map(|j| places[&((from + j) as u64 % 6 + 1)].point)
-                .collect();
-            assert_eq!(stood, points, "slot {}", r.slot);
+            // It stands where the horse is declared, and nowhere else (#11280).
+            assert_eq!(stood, [own], "slot {}", r.slot);
             // Whoever sits down or gets up there faces as the horse declared there does, on a ring whose own rows say no
             // turn too (`places_of` gives none).
-            for (j, (_, p)) in r.stops.iter().enumerate() {
-                let there = (from + j) as i64 % 6;
-                assert_eq!(p.yaw.rem_euclid(360_000), (6 - there) % 6 * 60_000);
+            let from = i64::try_from(r.slot).unwrap() - 1;
+            for (_, p) in &r.stops {
+                assert_eq!(p.yaw.rem_euclid(360_000), (6 - from) % 6 * 60_000);
                 // The way it goes round: a quarter turn on from where it is seen from the middle.
                 let (front, q) = (p.front().unwrap(), p.point);
                 let along = (front.z / 1_000) * (q.x / 1_000) - (front.x / 1_000) * (q.z / 1_000);
-                assert!(along > 2_990_000, "slot {} at stop {j}: {along}", r.slot);
+                assert!(along > 2_990_000, "slot {}: {along}", r.slot);
             }
         }
         println!("#11118: at most {inside} µm off the circle, {aside} µm off the turned ring");
         assert!(inside <= 7_000, "{inside} µm off the circle");
         assert!(aside <= 8_000, "{aside} µm off the turned ring");
+    }
+
+    /// #11280: whoever sits on a level ring goes round. From any moment at which a seat may be boarded, it is turning within
+    /// half a minute, all seats together; it then goes all the way round without a stop, and it turns for a third of the
+    /// time at least. The shipped ring stood 3 minutes at each of six places, 2.5 s of turning between.
+    #[test]
+    fn i11280_whoever_sits_on_a_level_ring_goes_all_the_way_round() {
+        let c = entry("carousel.json");
+        let horses = seat_runs(&c, &places_of(&c), &|p| Some(p), &|_, _| Some(0), 0);
+        let tables: Vec<Table> = horses.iter().map(|r| r.course.load().unwrap()).collect();
+        assert_eq!(tables.len(), 6);
+        let period = tables[0].period;
+        let (mut stood, mut longest, mut turned, mut most) = (0, 0, 0, 0);
+        let mut was = tables[0].yaw(0).unwrap().unwrap();
+        for at in (0..2 * period).step_by(50_000) {
+            let still = tables.iter().map(|t| t.stopped(at).unwrap().is_some());
+            let still: Vec<bool> = still.collect();
+            assert!(still.iter().all(|s| *s == still[0]), "all together at {at}");
+            let yaw = tables[0].yaw(at).unwrap().unwrap();
+            if still[0] {
+                stood += 50_000;
+                longest = longest.max(stood);
+                most = most.max(turned);
+                turned = 0;
+            } else {
+                stood = 0;
+                turned += (yaw - was + 540_000).rem_euclid(360_000) - 180_000;
+            }
+            was = yaw;
+        }
+        println!("#11280: a lap of {period} µs, {longest} µs of it standing, {most} millidegrees between");
+        assert!(longest <= 30_000_000, "it stands {longest} µs");
+        assert!(most.abs() >= 350_000, "it goes {most} millidegrees round");
+        assert!(3 * (period - longest) >= period, "{longest} of {period} µs standing");
     }
 
     /// #11118: an upright ring keeps its stops between two seats' points and says no headings; its ways are round.
