@@ -7,19 +7,20 @@ export const PACK_BONE = 'Pack';
 /** What the bone carries: the middle of the pack's sides and its bottom, how tall it is, and the chest's bind pose, both in the bind pose's own frame. */
 export type PackRest = { at: [number, number, number]; tall: number; bind: number[] };
 /** Where it stands, m: BESIDE where they sit down on the edge, towards their head, for their legs come in over the other side (of a place climbed into past the
- *  holds, and BEFORE them, where one stands); on the ground OUT to the side they came from, the same way. Of who was found lying in something raised, with nobody having seen from
+ *  holds, and BEFORE them, where one stands); beside something low PAST_STAND past where they stand, or OUT to one side of who lay down on the spot. Of who was found lying in something raised, with nobody having seen from
  *  which side they got in: past the foot of it (FEET_OFF, SIDE_OFF), until they get up. How long it takes off and on, s, and how long after somebody begins to get up it goes back
  *  (from something raised, from the ground), s: they sit on the edge by then. The way, as parts of it: until OFF back off them to ARM (m), from ROUND to ACROSS
  *  round them, from DOWN on also down; lifted by LIFT, m. The hand is on it from HAND on, and takes TOUCH s to get there and to let go. */
-const BESIDE = 0.48, BEFORE = 0.32, OUT = 0.62, FEET_OFF = 1.3, SIDE_OFF = 0.55, TAKES = 0.8, TAKES_ON = 0.75, ON_AFTER = 0.7, ON_AFTER_GROUND = 0.85, OFF = 0.25, ROUND = 0.1, ACROSS = 0.75, DOWN = 0.4, ARM = 0.5, LIFT = 0.1, HAND = 0.3, TOUCH = 0.2;
-/** How far off it is (0 on the back, 1 on the ground), and when that was; `up`: since when they no longer lie, s; `hand`: how far the near hand is on it; `stood`: where they last were on their feet. */
-export type PackOff = { k: number; t: number; lies: boolean; spot?: Spot; up?: number; hand?: number; stood?: readonly number[] };
+const BESIDE = 0.48, BEFORE = 0.32, BESIDE_LOW = -0.2, PAST_STAND = 0.5, OUT = 0.62, FEET_OFF = 1.3, SIDE_OFF = 0.55, TAKES = 0.8, TAKES_ON = 0.75, ON_AFTER = 0.7, ON_AFTER_GROUND = 0.85, OFF = 0.25, ROUND = 0.1, ACROSS = 0.75, DOWN = 0.4, ARM = 0.5, LIFT = 0.1, HAND = 0.3, TOUCH = 0.2;
+/** How far off it is (0 on the back, 1 on the ground), and when that was; `up`: since when they no longer lie, s; `hand`: how far the near hand is on it. */
+export type PackOff = { k: number; t: number; lies: boolean; spot?: Spot; up?: number; hand?: number };
 /** Who lies at x, z with their feet towards `feet`; `y`: the ground they came from; `at`: where the pack stands, m along them towards the feet and to their side (as `besideThem`). */
 type Spot = { x: number; y: number; z: number; feet: number; raised: boolean; at?: readonly [number, number] };
-/** Where the pack stands of a body that lies at `p` with its feet towards `feet` and got in over `by` (`high`: the top hold of what it climbed). */
-export function besideThem(p: readonly number[], feet: number, by: readonly number[], high = false): readonly [number, number] {
+/** Where the pack stands of a body that lies at `p` with its feet towards `feet` and got in from `by`: over the edge of something raised, from the top hold
+ *  of what it climbed (`high`), or onto something `low`: past where they stand up, for the world moves them there while they still lie. */
+export function besideThem(p: readonly number[], feet: number, by: readonly number[], how?: 'high' | 'low'): readonly [number, number] {
   const x = by[0] - p[0], z = by[2] - p[2], c = Math.cos(feet), s = Math.sin(feet), along = x * c + z * s, side = z * c - x * s;
-  return [along + BESIDE * (high && along > 0 ? 1 : -1), side + (high ? BEFORE * Math.sign(side) : 0)];
+  return [along + (how === 'low' ? BESIDE_LOW : BESIDE * (how && along > 0 ? 1 : -1)), side + (how ? (how === 'high' ? BEFORE : PAST_STAND) * Math.sign(side) : 0)];
 }
 
 type Worn = { a: THREE.Vector3; one: THREE.Vector3; qa: THREE.Quaternion; k: number };
@@ -34,19 +35,18 @@ export function packOf(root: THREE.Object3D): THREE.Object3D | null {
 }
 
 /** How far off it is at `t` (s), from how far it was: `lies`: where they lie on their back now, `since` for so long; null: they got up that long ago,
- *  over `out` (as `besideThem` has it), and `climbs`: are still on their way down by holds, with no hand free for it; `p`: where they are now.
+ *  over `out` (as `besideThem` has it), and `climbs`: are still on their way down by holds, with no hand free for it.
  *  Of one just seen, or after a jump in time, it is where it belongs. */
-export function packOff(was: PackOff | undefined, t: number, lies: Spot | null, since: number, climbs = false, p?: readonly number[], out?: readonly [number, number]): PackOff {
-  const dt = was ? t - was.t : -1, seen = dt >= 0 && dt <= 0.5, stood = lies ? seen ? was!.stood : undefined : p && [...p];
+export function packOff(was: PackOff | undefined, t: number, lies: Spot | null, since: number, climbs = false, out?: readonly [number, number]): PackOff {
+  const dt = was ? t - was.t : -1, seen = dt >= 0 && dt <= 0.5;
   let spot = lies ? { ...lies } : was?.spot;
-  // on the ground nobody says from which side they come: it is the one they last stood on
-  if (lies && !lies.at) spot!.at = !lies.raised && stood && Math.hypot(stood[0] - lies.x, stood[2] - lies.z) > 0.1 ? [BESIDE * -0.8, OUT * (besideThem([lies.x, 0, lies.z], lies.feet, stood)[1] < 0 ? -1 : 1)] : was?.lies && was.spot?.at ? was.spot.at : lies.raised ? undefined : [BESIDE * -0.8, OUT];
+  if (lies && !lies.at) spot!.at = was?.lies && was.spot?.at || (lies.raised ? undefined : [BESIDE_LOW, OUT]);
   if (!lies && out && spot && !spot.at) spot = { ...spot, at: out }; // (found lying: now it is seen on which side they get up)
   const up = lies ? undefined : was?.lies ? t - Math.min(since, Math.max(0, t - was.t)) : was?.up; // since when they no longer lie: whatever they do next (walk off, turn) does not begin it anew
   const after = up === undefined ? since : t - up, wait = spot?.raised ? ON_AFTER : ON_AFTER_GROUND, to = lies ? 1 : was && was.k > 0 && (after < wait || climbs) ? was.k : 0;
-  if (!seen) return { k: lies ? smooth(since / TAKES) >= 1 ? 1 : since / TAKES : 0, t, lies: !!lies, spot, stood };
+  if (!seen) return { k: lies ? smooth(since / TAKES) >= 1 ? 1 : since / TAKES : 0, t, lies: !!lies, spot };
   const k = was!.k + Math.min(Math.abs(to - was!.k), dt / (lies ? TAKES : TAKES_ON)) * Math.sign(to - was!.k), holds = !climbs && k > HAND && (lies ? k < 1 : after > wait - TOUCH) ? 1 : 0, hand = was!.hand ?? 0;
-  return { k, t, lies: !!lies, spot, up, hand: hand + Math.min(Math.abs(holds - hand), dt / TOUCH) * Math.sign(holds - hand), stood };
+  return { k, t, lies: !!lies, spot, up, hand: hand + Math.min(Math.abs(holds - hand), dt / TOUCH) * Math.sign(holds - hand) };
 }
 
 /** The shorter way round by `way`, or the other one where the shorter goes right past `not`, PAST from both its ends: over

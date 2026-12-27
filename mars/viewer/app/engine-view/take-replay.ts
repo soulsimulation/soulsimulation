@@ -598,6 +598,7 @@ export class TakePeople {
     // lying down given up before the world had them in it goes back the way it came, for as long as it had gone on
     const gone = r?.kind === 'lie' && r.cut !== undefined && r.cut <= r.contact ? (r.cut - r.start) / 1e6 : 0, back = kind === 'rise' && gone > 0;
     if (!r?.at || !back && ((r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined && (r.kind === 'rise' ? r.cut < r.contact : r.cut <= r.contact))) return undefined;
+    if (r.by) current.layBy = r.by; // (#11303: also beside something too low for an edge)
     const us = this.take.dt * 1e6, at = (time: number) => {
       const k = time / us - this.take.startTick, take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
       const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);

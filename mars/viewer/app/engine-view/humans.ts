@@ -223,6 +223,8 @@ type View = {
   seatGlide?: SeatGlide;
   /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
   layGlide?: LayGlide;
+  /** #11303: the point they get into, or out of, a lying place from, world m, for as long as that is drawn. */
+  layBy?: [number, number, number];
   seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
@@ -588,6 +590,7 @@ export type SampledHuman = {
   seatGlide?: SeatGlide;
   /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
   layGlide?: LayGlide;
+  layBy?: [number, number, number];
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   /** Existing v2 press record, including its native hand and phase clock. */
@@ -1408,7 +1411,7 @@ export class HumanViews {
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy;
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -2567,8 +2570,8 @@ export class HumanViews {
     const pack = packOf(v.rig.model); // #11303: off while they lie on their back
     if (pack) {
       const g = v.layGlide, p = g?.place.p ?? v.cur.p, feet = g?.lies ?? v.cur.yaw; // on the way in: where they will lie
-      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at: g && besideThem(p, feet, g.by, g.high) } : null;
-      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, v.cur.p, !lies && g ? besideThem(p, feet, g.by, g.high) : undefined); placePack(pack, v.packOff, groundUnder);
+      const at = v.layBy && besideThem(p, feet, v.layBy, g ? g.high && 'high' : 'low'), lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at } : null;
+      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, lies ? undefined : at); placePack(pack, v.packOff, groundUnder);
       // the near hand sets it down and takes it up, if it has nothing else to do
       if (v.packOff.hand && freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
         const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), i = far[0] <= far[1] ? 0 : 1, arm = v.arms[i];
