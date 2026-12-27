@@ -2501,16 +2501,18 @@ mod checker_town_tests {
         let old = Replica::restored(header.clone(), imported.tree.frozen(), next);
         let doors = Doors::new(header.clone(), imported.rules.clone(), next);
         let town = Town::new(imported.tree.frozen(), ground, doors).unwrap();
+        // Whether the edit is in the checker's town, which was first asked for on the older copy.
+        let has = |idle: bool| {
         let mut checker = TownCopy::new(imported.rules.kinds.clone());
         let moving = Moving::default();
-        moving.1.lock().unwrap().seed = Some((next - 1, town));
+        moving.1.lock().unwrap().seed = Some((next - 1, town.duplicate()));
         // A part on a thing the checker's town was never told of, and with it an edit.
         let theirs = Id::new(ground.scope(), 0x7000_0000).unwrap();
         let edit = Arc::new(crate_box(&header, thing, next, 1_234));
         moving.committed(Arc::new(crate_box(&header, theirs, next, 90)), next + 1, None);
         moving.committed(Arc::clone(&edit), next + 1, None);
         checker.add(moving.take());
-        assert!(checker.on(&old, Some(ground), true).is_some());
+        _ = checker.on(&old, Some(ground), idle);
         // The next check waits for the copy that holds both.
         let mut new = Replica::restored(header.clone(), imported.tree.frozen(), next);
         new.apply(&edit).unwrap();
@@ -2519,7 +2521,9 @@ mod checker_town_tests {
         let built = checker.on(&new, Some(ground), false).expect("the town");
         let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
         let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
-        assert!(format!("{solids:?}").contains("1234"), "the edit is in it");
+        format!("{solids:?}").contains("1234")
+        };
+        assert_eq!([has(true), has(false)], [true, true]);
     }
 
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
