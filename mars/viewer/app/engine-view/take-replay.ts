@@ -44,6 +44,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import {shoreDepiction} from './recorded-shore.ts';
 import type {HoldLineTake} from './hold-line-pose.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
+import { Hanging } from './hanging.ts';
 import { leverHands, swungLevers } from './levers.ts';
 import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts';
 import {matchedStairFlights,type SupplementalStair} from './stair-frame.ts';
@@ -299,6 +300,7 @@ export class TakePeople {
   private clipChains = new Map<string,{boundary:number;origin:NonNullable<SampledHuman['clipOrigin']>}>();
   private acts = new Map<string, ActStreams>();
   /** P5d: per person, the ticks at which the recorded sit or rise (`seatMove`, v2 takes.ts) changed, and the records. */
+  private readonly hanging = new Hanging(); // #11134
   private seatMoves = new Map<string, { t: number[]; v: (SeatMoveRec | null)[] }>();
   /** #8116: the sits and rises a window records, by body: read out of its changes once, not again for every body in it. */
   private readonly seatMovesIn = new WeakMap<Take, ReadonlyMap<string, SeatMoveRec[]>>();
@@ -1073,7 +1075,7 @@ export class TakePeople {
     const comps: Record<string, Entity> = {};
     const fixtures: Record<string, Entity> = {};
     const people: SampledHuman[] = [];
-    this.lastGait.clear(); swungLevers.clear();
+    this.lastGait.clear(); swungLevers.clear(); this.hanging.update(frame.entities, (this.take.startTick + frame.tick) * this.take.dt * 1e6);
     const dt = this.take.dt, span = 0.15 / dt; // ±0.15 s speed window
     for (const [id, e] of Object.entries(frame.entities)) {
       const src = recordOf(this.take, id) as Entity | undefined; // pose / phase / contents below come from the frame
