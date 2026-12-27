@@ -117,10 +117,10 @@ export type V2View = {
   /** The last frames (node ids) a sample could not be placed in, and the slot it named, newest last: for checks. */
   unplacedFrames: string[];
   /** `playDelay`: the ticks the page plays behind serverTick (LiveWorld's live delay for this source, B3-4). */
-  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; back?: FurtherBack; quiet?: boolean };
+  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; back?: FurtherBack; drawn?: { tick: number | null }; quiet?: boolean };
   /** #8093, counted, never sent: the delay this viewer's page plays at now, and how often it has changed. */
   follow?: PlayDelay;
-  /** #9657: how much further back it plays while a world is still or its music is heard, and where the playhead is. */
+  /** #9657: how much further back it plays while a world is still or its music is heard. */
   back?: FurtherBack;
   souls: Map<string, V2Soul>;
   /** World time (µs) the parts reach. */
@@ -239,7 +239,10 @@ const tallOf = (look: Record<string, unknown> | undefined): number => {
   return typeof h === 'number' && Number.isFinite(h) && h > 0 ? h / 1.75 : 1;
 };
 export class V2Bridge {
-  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
+  /** #11507: the tick the page drew last (live-target.ts). A guess of it can be behind it where the stream is late: the chunk
+   *  that plays was then taken away, and everybody stepped back to its start. */
+  private readonly drawn: { tick: number | null } = { tick: null };
+  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY, drawn: this.drawn }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new NodeTree();
   private readonly kindSlots = new Map<string, BodyPlace[]>(Object.entries(KIND_SLOTS));
   private readonly kindBounds = new Map<string, number[]>(Object.entries(KIND_BOUNDS));
@@ -1301,7 +1304,7 @@ export class V2Bridge {
   /** The furthest the playhead can be, a tick, within the chunks the page has. */
   private head(now: number): number {
     const t = this.view.takes, end = t.chunks.at(-1)?.toTick ?? -Infinity;
-    return Math.min(end, this.view.back?.tick ?? t.serverTick + Math.min(2, Math.max(0, (now - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay);
+    return Math.min(end, this.drawn.tick ?? t.serverTick + Math.min(2, Math.max(0, (now - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay);
   }
 
   /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. `why`: a part, a still world's
@@ -1418,7 +1421,7 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.take({ serverTick: line, chunks: this.list(), receivedAt: at, playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(this.view.back ? { back: this.view.back } : {}), ...(this.still || why === 'word' ? { quiet: true } : {}) });
+    this.take({ serverTick: line, chunks: this.list(), receivedAt: at, playDelay: PLAY_DELAY, drawn: this.drawn, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(this.view.back ? { back: this.view.back } : {}), ...(this.still || why === 'word' ? { quiet: true } : {}) });
   }
 
   private list(): RecordedChunk[] { return [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick); }
