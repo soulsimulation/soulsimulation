@@ -1158,6 +1158,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A `thing` may state one value, `"default": "me"`: left out, it is the body of who acts, so a `sit_down` with no `spot`
   is done where the Soul is (#11272). A `select` may stand beside it, for a world of 0.201 or before: that one passes
   over `me` and picks by the `select`. Any other thing is chosen by a `select` alone.
+  A `slot` may be given by its name or by its full id, `<thing id>/<slot>`, as the world prints it. One of the asked
+  thing itself is the same slot either way: same posture, same choices, same refusals (#11452). One of another thing is
+  for a form whose `select` looks elsewhere (`in` `here`, `parent`); a form that takes the thing's own slots refuses it
+  `slot-unknown` and says whose slot it is.
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.

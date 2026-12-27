@@ -387,6 +387,66 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// #11452: a place of `node` itself given as the thing and its number (`<id>/upper`, as the look lists it) is that place
+/// by its name from here on, in every slot argument of `form`: held in its own posture, one of the form's choices, free
+/// while one of its places is, as when the name alone is given. One of another thing stays ([`not_its_own`] refuses it
+/// where the form takes only `node`'s), and so does a number `entry` has no place for, refused later.
+fn by_own_name(entry: &Json, form: &str, node: Id, all: &mut skills::form_runner::Args) {
+    use skills::form_runner::Arg;
+    let Some(takes) = entry.get("forms").and_then(|fs| fs.get(form)?.get("takes")) else {
+        return;
+    };
+    let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    for (key, arg) in all.iter_mut() {
+        let Arg::Slot(on, slot) = *arg else { continue };
+        let ty = takes.get(key).and_then(|t| t.get("type"));
+        if on != node || ty.and_then(Json::str) != Some("slot") {
+            continue;
+        }
+        let i = usize::try_from(slot).ok().and_then(|s| s.checked_sub(1));
+        if let Some((name, _)) = i.and_then(|i| names.get(i)) {
+            *arg = Arg::Name(name.clone());
+        }
+    }
+}
+
+/// Whether slot argument `take` is a place of the asked thing itself: it lists its own choices, or selects `in` `this`.
+/// One that selects `in` its `parent` or `here` is a place of another thing (a lecture's seat on a bench).
+fn takes_its_own(take: &Json) -> bool {
+    take.get("type").and_then(Json::str) == Some("slot")
+        && match take.get("select") {
+            Some(select) => select.get("in").and_then(Json::str) == Some("this"),
+            None => take.get("of").is_some(),
+        }
+}
+
+/// #11452: why place `slot` of `on`, given for slot argument `take` of a form of `node`, is not one that form takes:
+/// the argument is a place of `node` itself ([`takes_its_own`]), and `on` is another thing. Without this the body went
+/// to that other thing, and what the form writes was written on `node`.
+fn not_its_own(
+    tree: &Tree,
+    kinds: &Json,
+    (key, take): (&str, &Json),
+    node: Id,
+    (on, slot): (Id, u64),
+) -> Option<Refusal> {
+    if on == node || !takes_its_own(take) {
+        return None;
+    }
+    let show = replica::world_model::show;
+    let place = slot_name(tree, kinds, on, slot).unwrap_or_else(|| format!("slot {slot}"));
+    Some(refusal(
+        "slot-unknown",
+        format!(
+            "{key}: {place} is a place of {}, not of {}; next: ask {} itself, or name a place of {}",
+            show(on),
+            show(node),
+            show(on),
+            show(node)
+        ),
+    ))
+}
+
 /// Whether form `f` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie,
 /// given as that step's name. Such a form asked by a body already in the slot it would take, in the posture it asks,
 /// is done where it is (#7193, `sim::forms`); one that rises and sits again (sit-ups) is not.
@@ -8188,6 +8248,7 @@ impl Acts {
                     continue;
                 }
             };
+            by_own_name(entry, form, *node, &mut all);
             // #8878: so is a thing the caller names; a place it names on such a thing is answered as a place of a thing
             // not in the world is (#8745): no such slot.
             let named_hidden = all.iter().find_map(|(key, a)| match a {
@@ -8265,6 +8326,10 @@ impl Acts {
                             *on,
                             *s,
                         ) {
+                            other = Some(e);
+                        } else if let Some(e) =
+                            not_its_own(tree, &self.kinds, (key, take), *node, (*on, *s))
+                        {
                             other = Some(e);
                         } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
                             named_refused(
@@ -8717,24 +8782,22 @@ impl Acts {
             }
             // #8809: a place the caller named, asked again now that the selectors have chosen the things, still before
             // any walk: a thing a selector picked is judged as one the caller named ([`named_refused`]). Its other
-            // refusals were asked above.
+            // refusals were asked above. A place of the asked thing is asked by its name.
             if bodies.is_some()
                 && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
-                && let Some(e) = all.iter().find_map(|(key, a)| match a {
-                    skills::form_runner::Arg::Slot(on, s) => put_there(f, key, *node, &all)
-                        .and_then(|t| {
-                            named_refused(
-                                tree,
-                                &self.kinds,
-                                self.forms.rules(),
-                                asks,
-                                key,
-                                t,
-                                *on,
-                                *s,
-                            )
-                        }),
-                    _ => None,
+                && let Some(e) = all.iter().find_map(|(key, a)| {
+                    let (on, s) = match a {
+                        skills::form_runner::Arg::Slot(on, s) => (*on, *s),
+                        skills::form_runner::Arg::Name(n) => {
+                            let names = entry.get("slots").and_then(Json::obj)?;
+                            let i = names.iter().position(|(m, _)| m == n)?;
+                            (*node, u64::try_from(i).ok()? + 1)
+                        }
+                        _ => return None,
+                    };
+                    let thing = put_there(f, key, *node, &all)?;
+                    let rules = self.forms.rules();
+                    named_refused(tree, &self.kinds, rules, asks, key, thing, on, s)
                 })
             {
                 first.get_or_insert(e);
