@@ -26,6 +26,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use super::seek::Allows;
 use super::*;
 use crate::activity::places::yaw_of;
 
@@ -1057,6 +1058,13 @@ impl Search {
         self
     }
 
+    /// The same, that comes to its place itself or to none.
+    #[cfg(test)]
+    pub(super) fn exact(mut self) -> Search {
+        self.seek.allows = None;
+        self
+    }
+
     /// How many blocks of the ground were judged for the place it looks for a way to now.
     #[cfg(test)]
     pub(super) fn read(&self) -> usize {
@@ -1080,6 +1088,11 @@ impl Search {
         let near = near.min(Stand::ABOUT);
         let mut search = self.asks_room();
         search.room = search.room.map(|room| room.near(near, kept.clone()));
+        search.seek.allows = Some(Allows {
+            asked: search.asked,
+            far: near,
+            kept: kept.clone(),
+        });
         search.near = Some((near, kept));
         search
     }

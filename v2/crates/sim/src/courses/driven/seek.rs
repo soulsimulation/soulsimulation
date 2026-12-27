@@ -25,6 +25,9 @@ const TRIES_MOST: usize = 6_000;
 const LINES: usize = 3;
 /// How many poses are tried on a line without coming on by half a metre before the next is.
 const STUCK: usize = 400;
+/// And after how many it ends beside a place it may stand elsewhere near ([`Allows`]), so close to it, µm.
+const SOON: usize = 40;
+const CLOSE: i64 = 1_000_000;
 /// How many blocks a slice judges at most for each of its poses.
 pub(super) const BLOCKS_A_POSE: usize = 128;
 /// And from how many it goes on, all of them read already.
@@ -93,6 +96,15 @@ enum Stage {
     Way(Line),
 }
 
+/// Where else than at the point a thing may come to stand ([`Search::near`]): how far from the place asked for, µm, and
+/// what stands or comes to stand about there.
+#[derive(Clone)]
+pub(super) struct Allows {
+    pub asked: Xz,
+    pub far: i64,
+    pub kept: Arc<[Parked]>,
+}
+
 /// The lines where the ground ends about some square of it.
 type Ends = Arc<Vec<[Xz; 2]>>;
 /// By square of [`EASY`]: those within the thing's reach of it, and whether its middle is ground.
@@ -132,6 +144,9 @@ pub struct Seek {
     nearest: Option<(i64, Xz)>,
     /// The pose tried along this line with the least way left: how much, where, and the point of the line it goes toward.
     came: Option<(i64, Xz, usize)>,
+    /// Where else it may end, if anywhere; and the first pose tried along this line that is so close to the point.
+    pub(super) allows: Option<Allows>,
+    close: Option<usize>,
 }
 
 impl Seek {
@@ -148,7 +163,9 @@ impl Seek {
             blocks.untouched(),
             std::mem::take(&mut self.easy),
         );
+        let allows = self.allows.take();
         *self = Seek::over(known, self.make.clone(), self.from, to);
+        self.allows = allows;
     }
 
     /// The same, `blocks` and `easy` being what is known of the ground.
@@ -183,6 +200,8 @@ impl Seek {
             cut: false,
             nearest: None,
             came: None,
+            allows: None,
+            close: None,
         }
     }
 
@@ -431,6 +450,7 @@ impl Seek {
         self.lines += 1;
         self.since = 0;
         self.came = None;
+        self.close = None;
         self.tried = vec![Tried {
             pose: self.from,
             from: None,
@@ -444,6 +464,15 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
+        // It came close to a place it may stand elsewhere near, and only turns about there: that will do.
+        let turns = self.since >= SOON || self.open.is_empty();
+        if let Some(k) = self.close.filter(|_| turns) {
+            let way = self.way(k, Vec::new());
+            if self.slips(&way).is_none() {
+                return Some(Found::Way(way));
+            }
+            self.close = None;
+        }
         let may = self.tries > 0 && self.asked < self.asks && self.since < STUCK;
         if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
             // Not one step from where it stands has room: no other line changes that.
@@ -543,6 +572,20 @@ impl Seek {
     fn there(&self, p: Pose) -> bool {
         let near = if self.short { self.make.reach() } else { 0 };
         len([p.at[0] - self.to[0], p.at[1] - self.to[1]]) <= near + SQUARE / 2
+    }
+
+    /// Whether it may end at `p`, close to the point, where it is allowed to stand elsewhere near it: no farther from the
+    /// place asked for than it says, on no road, with nothing between, and with room for its riders and for what is kept.
+    fn may_end(&mut self, p: Pose) -> bool {
+        let off = |q: Xz| len([p.at[0] - q[0], p.at[1] - q[1]]);
+        let Some(allows) = self.allows.clone().filter(|_| !self.short) else {
+            return false;
+        };
+        let near = off(self.to) <= CLOSE && off(allows.asked) <= allows.far;
+        near && !self.ground.in_road(p.at)
+            && allows.kept.iter().all(|k| k.leaves(&self.make, p, 0))
+            && self.lets_off(p)
+            && self.blocks.sees(&self.ground, self.make.mid(p), self.to)
     }
 
     /// How far it is from `pose` to the end along the line, whose point `next` a way there goes toward: straight to the
@@ -738,8 +781,11 @@ impl Seek {
             back,
             next,
         });
-        self.open
-            .push(Reverse((come + left / 100 * ON, self.tried.len() - 1)));
+        let k = self.tried.len() - 1;
+        self.open.push(Reverse((come + left / 100 * ON, k)));
+        if self.close.is_none() && self.may_end(end) {
+            self.close = Some(k);
+        }
     }
 
     /// The poses to pose `k`, and `last` on from there.
@@ -823,6 +869,20 @@ impl Seek {
             });
         }
         Some(line)
+    }
+}
+
+impl Ground {
+    /// Whether `at` is on a road.
+    fn in_road(&self, at: Xz) -> bool {
+        let mut roads = self.roads.iter();
+        roads.any(|r| {
+            let far = |w: &[Xz]| {
+                let q = on_line(at, [w[0], w[1]]);
+                len([q[0] - at[0], q[1] - at[1]])
+            };
+            r.line.windows(2).any(|w| far(w) <= r.wide / 2)
+        })
     }
 }
 
@@ -929,18 +989,6 @@ impl Stand {
         self.kept.is_empty() || (0..360_000).step_by(15_000).all(free)
     }
 
-    /// Whether `at` is on a road.
-    fn in_road(&self, at: Xz) -> bool {
-        let mut roads = self.ground.roads.iter();
-        roads.any(|r| {
-            let far = |w: &[Xz]| {
-                let q = on_line(at, [w[0], w[1]]);
-                len([q[0] - at[0], q[1] - at[1]])
-            };
-            r.line.windows(2).any(|w| far(w) <= r.wide / 2)
-        })
-    }
-
     /// To a tenth of a metre, as a place is named to whoever steers.
     fn named(p: Xz) -> Xz {
         p.map(|v| (v + 50_000).div_euclid(100_000) * 100_000)
@@ -1025,7 +1073,7 @@ impl Stand {
                         self.over.get_or_insert(at);
                     }
                     (false, false) => return Some(says(self.taken, at)),
-                    (false, true) if !self.in_road(at) => return Some(Room::At(at)),
+                    (false, true) if !self.ground.in_road(at) => return Some(Room::At(at)),
                     // Nothing is stood on a road unasked: steered there it comes to stand in its lane.
                     (false, true) => {
                         self.over.get_or_insert(at);

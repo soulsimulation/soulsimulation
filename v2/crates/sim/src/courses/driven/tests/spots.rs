@@ -87,6 +87,20 @@ fn what_it_keeps_of_the_ground_changes_nothing_it_finds() {
             }
         }
     }
+    // And where its own boxes are still cut out of the ground, as whenever it sets off from where it stands.
+    for n in 0..4 {
+        for make in [bicycle(), car(), sofa()] {
+            let Some((ground, from, what)) = parked(n, &make) else {
+                continue;
+            };
+            let mut d = Dice(n + 177);
+            for near in [0, 6 * M] {
+                let to = [0, 1].map(|_| d.roll(-25_000, 25_000) * 1_000);
+                let what = format!("{n} ({what}), its own cut");
+                both(&ground, &make, from, to, near, &what);
+            }
+        }
+    }
     println!(
         "driven: {ways} ways, {none} times none; {kept} blocks judged, {anew} with nothing kept"
     );

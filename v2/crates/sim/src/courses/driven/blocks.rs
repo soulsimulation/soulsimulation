@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use super::{BODY, COVERS, Ground, Make, len, off_ring};
+use super::{BODY, COVERS, Ground, Make, Size, cut_round, len, off_ring};
 use crate::ground::SQUARE;
 use crate::ground::scene::Xz;
 
@@ -60,7 +60,7 @@ enum Floor {
     /// A body could stand at each point of it, or at none.
     All,
     None,
-    /// The ground may end in it, or what the thing's own boxes cut out of it: each point is asked.
+    /// The ground may end in it, or what the thing's own boxes cut out of it does: each point is asked.
     Each,
 }
 
@@ -220,15 +220,26 @@ impl Blocks {
     fn floor(&mut self, ground: &Ground, at: Xz) -> Floor {
         let (lo, hi) = (at.map(|v| v * SMALL), at.map(|v| (v + 1) * SMALL));
         let mid = lo.map(|v| v + SMALL / 2);
-        if self.forgets()
-            || ground.own_near(mid, SMALL * 70_711 / 100_000 + 1)
-            || !self.edges(ground, lo, hi, 0).is_empty()
-        {
+        if self.forgets() || !self.edges(ground, lo, hi, 0).is_empty() {
             return Floor::Each;
         }
-        match ground.surface.holds(mid) {
+        if ground.surface.holds(mid) {
+            return Floor::All;
+        }
+        let half = SMALL * 70_711 / 100_000 + 1;
+        if !ground.own_near(mid, half) {
+            return Floor::None;
+        }
+        // Off the ground, in what the thing's own boxes cut out of it: what is cut round a box has no dents, so all of the
+        // square is in it where its corners are.
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        let body = Size::Standard.radius_mm();
+        let cut = |r| corners.iter().all(|p| cut_round(r, *p, body));
+        let mut near = ground.near.iter();
+        let free = near.all(|s| off_ring(&s.ring, mid) >= BODY + half);
+        match free && ground.own.iter().any(cut) {
             true => Floor::All,
-            false => Floor::None,
+            false => Floor::Each,
         }
     }
 
