@@ -828,10 +828,7 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
     let down = put(&mut turning).expect("put down when it stands");
     let at = turn.at(now()).expect("at its stop").0;
     let by = [0, 1].map(|k| things_at("carousel")[k] + [at.x, at.z][k] / 1000);
-    println!(
-        "#8827 when it stands: {} mm from the rider",
-        off(down, by)
-    );
+    println!("#8827 when it stands: {} mm from the rider", off(down, by));
     assert!(off(down, by) < 1_600, "by the rider: {down:?}, {by:?}");
 
     until(&|at| flight.at(at).expect("on its course").0.y > 10_000_000);
@@ -1037,7 +1034,9 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     println!("#11280 asked while it turns: {no:?}");
     match no {
         Err((_, said)) if said.contains(" s") => {}
-        other => faults.push(format!("boarding while it turns: {other:?}, not when it stands")),
+        other => faults.push(format!(
+            "boarding while it turns: {other:?}, not when it stands"
+        )),
     }
     if last_rows(&dir)[&waits] != had {
         faults.push("the asker was moved by a ring that turns".to_owned());

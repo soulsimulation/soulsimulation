@@ -862,10 +862,15 @@ mod tests {
             }
             was = yaw;
         }
-        println!("#11280: a lap of {period} µs, {longest} µs of it standing, {most} millidegrees between");
+        println!(
+            "#11280: a lap of {period} µs, {longest} µs of it standing, {most} millidegrees between"
+        );
         assert!(longest <= 30_000_000, "it stands {longest} µs");
         assert!(most >= 350_000, "it goes {most} millidegrees round");
-        assert!(3 * (period - longest) >= period, "{longest} of {period} µs standing");
+        assert!(
+            3 * (period - longest) >= period,
+            "{longest} of {period} µs standing"
+        );
     }
 
     /// #11118: an upright ring keeps its stops between two seats' points and says no headings; its ways are round.
