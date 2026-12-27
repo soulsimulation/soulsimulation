@@ -11,7 +11,8 @@ export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,fw
  const before=weight<1?[arm.upper,arm.lower,arm.hand,...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone(),p:o.position.clone()})):[];
  const f=palm(arm,V()).sub(P(arm.hand)).normalize(),across=P(arm.fingers[1]).sub(P(arm.fingers[13]));
  across.addScaledVector(f,-across.dot(f)).normalize();
- const n=(arm.side>0?V().crossVectors(across,f):V().crossVectors(f,across)).normalize(),inv=arm.hand.getWorldQuaternion(new THREE.Quaternion()).invert();
+ // (the palm is the side to which the fingers of a hanging hand bend, as in hand-games.ts)
+ const n=(arm.side>0?V().crossVectors(f,across):V().crossVectors(across,f)).normalize(),inv=arm.hand.getWorldQuaternion(new THREE.Quaternion()).invert();
  const fl=f.applyQuaternion(inv),nl=n.applyQuaternion(inv),bl=V().crossVectors(fl,nl),N=V().set(0,-1,0),F=fwd.clone(),B=V().crossVectors(F,N);
  const q=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F,N,B).multiply(new THREE.Matrix4().makeBasis(fl,nl,bl).transpose()));
  setWorldQuat(arm.hand,q);
