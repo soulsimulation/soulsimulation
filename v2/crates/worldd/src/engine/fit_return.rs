@@ -1667,6 +1667,35 @@ mod tests {
                 let slots = Slots::new();
                 e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
                 assert!(e.asm.as_ref().unwrap().held_up(a).is_none(), "{s} s");
+                println!("DBG no_ground {} between {:?} out {} carry {:?}", e.no_ground.contains(&a), e.between.get(&a), e.probe_out(a), e.carries.get(&a).map(|k| (k.lowering(), k.hoist, k.ground)));
+                for w in e.activities.stream.iter().flat_map(|w| w.events.iter().flatten()) {
+                    println!("DBG SAID {} {:?}", w.name.as_str(), w.fields);
+                }
+                {
+                    let k = e.carries.get(&a).unwrap();
+                    let entries = Arc::clone(&e.entries);
+                    let on = crate::setdown::bodies_on(&tree, (&*entries, SINCE), &c, k.ground);
+                    println!("DBG bodies_on {:?}", on.map(|v| v.len()));
+                    println!("DBG fixed {:?}", Fixed::of(&tree, k.ground).map(|_| ()).map_err(|r| r.to_string()));
+                    println!("DBG load half {:?} rest {} above {}", k.load.half, k.load.rest, k.load.above);
+                    if let Some(b) = e.barred.as_ref() {
+                        println!("DBG barred by {:?} more {}", b.by, b.more);
+                    }
+                }
+                for id in c.ids() {
+                    println!("DBG BODY {id:?} {:?} member {}", c.body(id).map(|b| (b.pose.frame.node, b.pose.position)), e.member(a, id));
+                }
+                if e.kept.contains_key(&a) {
+                    for n in 1..=400 {
+                        let t = SINCE + s * 1_000_000 + n * 50_000;
+                        e.rider_down(&mut tree, &c, a, t);
+                        if !e.kept.contains_key(&a) {
+                            println!("DBG after {n} more looks {:?}", e.carries.get(&a).map(|k| (k.lowering(), k.hoist)));
+                            break;
+                        }
+                    }
+                    println!("DBG at last no_ground {} between {:?} kept {:?}", e.no_ground.contains(&a), e.between.get(&a), e.kept.get(&a));
+                }
                 let carry = e.carries.get(&a).expect("it comes down");
                 assert!(carry.lowering(), "kept: {:?}", e.kept.get(&a));
                 let to = carry.hoist.unwrap().to.0;
