@@ -36,6 +36,11 @@ fn bodies(v: Option<&Value>) -> Vec<Id> {
 impl World {
     /// Soul `who` offers the pair, in its first role, to `asked`.
     pub(super) fn offer(&mut self, who: usize, asked: BTreeSet<Id>, at: Micros) -> Id {
+        self.offer_as(who, "test:first", asked, at)
+    }
+
+    /// The same, in `role`.
+    fn offer_as(&mut self, who: usize, role: &str, asked: BTreeSet<Id>, at: Micros) -> Id {
         let ask = self.ask(who, at);
         let body = self.bodies[who];
         self.acts
@@ -46,7 +51,7 @@ impl World {
                 ask,
                 body,
                 &n(PAIR),
-                &n("test:first"),
+                &n(role),
                 self.root,
                 asked,
                 None,
@@ -114,6 +119,18 @@ fn a1_a_hug_offered_to_one_soul_starts_when_accepted_in_time() {
     let r = w.accept(1, offer, 2_500).expect_err("answered");
     assert_eq!(r.name, "offer-answered");
     println!("a1: hug offered at 1 ms, accepted and started at 2 ms");
+}
+
+/// #10932: an offer made in the role its kind names for asking says nothing of it; one made in another says which.
+#[test]
+fn i10932_an_offer_in_another_role_names_it() {
+    let mut w = world(3, 0xe8);
+    let asked = BTreeSet::from([w.bodies[1]]);
+    w.offer(0, asked.clone(), 1_000);
+    assert_eq!(event(w.last()).fields.get(&9), None);
+    w.offer_as(2, "test:second", asked, 2_000);
+    let said = event(w.last()).fields.get(&9);
+    assert_eq!(said, Some(&Value::Text(n("test:second"))));
 }
 
 #[test]

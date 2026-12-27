@@ -28,7 +28,7 @@
 //! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
 //! howtos, a building kind's rooms, 24, which a place of it is given in its own edit, and where its crew stands, 26,
 //! checked by [`super::crew::Crew::read`]) sit beside the meaning and are left out, as is `from`, the short file a written entry was expanded from (`tools/entry/activity.mjs`): a comment,
-//! in no section and no hash.
+//! in no section and no hash. So is what [`super::newer`] says in memory of an entry with words of a newer version.
 
 use crate::rules::json::{Value, parse};
 
@@ -55,6 +55,8 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
             "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" | "closed" => {
                 continue;
             }
+            // Which of its acts are refused here (#11180): said in memory only, never by a record.
+            super::newer::KEY => continue,
             // Where its crew stands (#9006): beside the meaning, read by agents, checked here.
             "crew" => {
                 super::crew::Crew::read(&e).map_err(|w| format!("entry-value: {w}"))?;

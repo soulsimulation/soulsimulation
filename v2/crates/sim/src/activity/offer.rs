@@ -40,7 +40,13 @@
 //!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`], or the one who accepts sits in a thing
 //!   on the floor the asker stands on within it (`give.too-far`, saying how far they are), and the one who accepts
 //!   has a free hand, two for a two-handed thing (`give.no-free-hand`). A refused accept leaves the offer open: free a
-//!   hand or come closer, and accept again. A decline or a lapse is any offer's.
+//!   hand or come closer, and accept again. A decline or a lapse is any offer's. Once the give is written the two turn
+//!   to each other ([`Activities::gives_written`], #11243).
+//! - **A step of an activity may make its actor's give** (#10932, `sim::forms::Offered`): the same offer, answered the
+//!   same way. It alone asks first whom it may ask ([`Activities::may_be_handed`]): there is one open give between two
+//!   at a time, and one who said no, or let it lapse, is not asked again for that giver for [`ASK_AGAIN`]. And it counts
+//!   while both are in their roles there ([`Within`]): once one has left, a yes is refused `offer-withdrawn` and the
+//!   giver keeps the thing. A Soul's own give is held to none of the three.
 //!
 //! Not here: lasting groups, a gesture at someone who did not join (E11), swapping and lending (E24's rest), the
 //! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), open offers across a
@@ -57,9 +63,9 @@ use replica::ids::{Id, Minter};
 use replica::pose::Frame;
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, End, show};
+use replica::world_model::{Audience, End, plain, show};
 
-use super::{Activities, Ask, Bound, Live, R, create, minted, name, refuse};
+use super::{Activities, Ask, Bound, Live, R, Turn, create, minted, name, refuse};
 use crate::controller::Controller;
 use crate::slots::hands::{free_hands, hands, transfer};
 use crate::timers::{DueList, Timer};
@@ -68,6 +74,11 @@ use crate::timers::{DueList, Timer};
 pub const GIVEN: &str = "souls:given";
 /// How far apart, µm, two bodies may stand on one floor for a give: an arm's length each.
 pub const GIVE_REACH: i64 = 1_500_000;
+
+/// The give's kind, by its plain name (`replica/fixtures/activities/give.diag`): what a step of an activity offers by.
+const GIVE: &str = "souls:give";
+/// How long a step of an activity leaves one alone who said no to its giver, or let the give lapse, µs (#10932).
+pub const ASK_AGAIN: Micros = 60_000_000;
 
 /// How long an offer stays open at most, as a count of its kind's `proposal_lasts` from the offer: the bound on the
 /// renewals its accepts make, so an offer no one finishes answering still lapses.
@@ -87,6 +98,25 @@ fn ids<'a>(xs: impl IntoIterator<Item = &'a Id>) -> Value {
 }
 
 /// An offer still open to answers.
+/// Between whom a give of an activity's step counts (#10932): one in the role `by` and one in the role `to` of the thing
+/// `at`, by their link types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Within {
+    pub at: Id,
+    pub by: Name,
+    pub to: Name,
+}
+
+impl Within {
+    /// The one of the two that is no longer in its role.
+    fn left(&self, tree: &Tree, giver: Id, taker: Id) -> Option<Id> {
+        let here = tree.links_at(self.at);
+        let is = |body: Id, role: &Name| here.iter().any(|l| l.other == body && tree.ty(l) == role);
+        let both = [(giver, &self.by), (taker, &self.to)];
+        both.into_iter().find(|(b, r)| !is(*b, r)).map(|(b, _)| b)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Open {
     kind: Name,
@@ -111,6 +141,8 @@ pub(super) struct Open {
     taken: bool,
     /// The thing a give hands over: held by the asker when offered.
     given: Option<Id>,
+    /// Between whom it counts, for a give of an activity's step ([`Activities::give_within`]).
+    within: Option<Within>,
 }
 
 /// A pair accepted and not yet started.
@@ -143,8 +175,24 @@ pub(super) struct Offers {
     /// lapse timer is kept for that, so the memory never outgrows the offers still within their time.
     pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
-    /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
-    giving: BTreeMap<Id, (Id, Open, Option<super::Live>)>,
+    /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]); and who turns
+    /// once it is written (#11243).
+    giving: BTreeMap<Id, (Id, Open, Option<super::Live>, Turn)>,
+    /// #10932: until when each who did not want a give is left alone by the steps of its giver's activities, by giver and
+    /// taker ([`ASK_AGAIN`]). Those past their time go whenever one is added, so it holds a minute's answers at most.
+    unwanted: BTreeMap<(Id, Id), Micros>,
+    /// #10932: the gives offered since the last entries were written, by the intent that made each: one whose entries are
+    /// refused there was never told to anybody, and is none ([`Activities::give_unwritten`]).
+    fresh: Vec<(Id, Id)>,
+}
+
+impl Offers {
+    /// `taker` said no to a give of `giver` at `now`, or let it lapse.
+    fn not_wanted(&mut self, giver: Id, taker: Id, now: Micros) {
+        self.unwanted.retain(|_, until| *until > now);
+        let until = now.saturating_add(ASK_AGAIN);
+        self.unwanted.insert((giver, taker), until);
+    }
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -214,16 +262,23 @@ impl Activities {
         if k.role(role).is_none() {
             return refuse("role-unknown", role.as_str());
         }
+        // #11180: neither its own role nor the one it offers has a word this version doesn't know.
+        self.readable(kind, role)?;
+        let named_only = self.by_name_only(kind);
         // #6373: the first accept takes the role one more member would, with the asker in its own.
         let Some(other) = k
-            .next_role(|r| match self.apart.contains(r) {
+            .next_role(|r| match named_only.contains(r) {
                 // #5434: a role apart from the crew is taken by name only, never by an accept.
                 true => usize::MAX,
                 false => usize::from(r == role),
             })
             .map(|r| r.name.clone())
         else {
-            return refuse("activity-full", kind.as_str());
+            let full = Refusal {
+                name: "activity-full",
+                detail: kind.as_str().to_owned(),
+            };
+            return Err(self.no_role(kind, full));
         };
         asked.remove(&body);
         if asked.is_empty() {
@@ -293,6 +348,11 @@ impl Activities {
             fields.insert(7, at(k.proposal_lasts));
             fields.insert(8, at(latest));
         }
+        // #10932: an asker in another role than the kind's own for asking says so: one asked reads what each side does
+        // before its yes, and may not have the offer's node by then.
+        if k.offerer().is_some_and(|r| r.name != *role) {
+            fields.insert(9, Value::Text(role.clone()));
+        }
         // B10: the asker's role link on the activity's thing, when it is offered at one.
         let bound: Vec<Bound> = match given {
             Some(_) => Vec::new(),
@@ -327,6 +387,9 @@ impl Activities {
             name: name(OFFER_TIMER),
         })?;
         self.offers.timers.insert(timer, id);
+        if given.is_some() {
+            self.offers.fresh.push((ask.intent, id));
+        }
         self.offers.open.insert(
             id,
             Open {
@@ -346,6 +409,7 @@ impl Activities {
                 timer,
                 taken: false,
                 given,
+                within: None,
             },
         );
         Ok(id)
@@ -395,6 +459,44 @@ impl Activities {
     pub fn offered_roles(&self, offer: Id) -> Option<[&Name; 2]> {
         let o = self.offers.open.get(&offer)?;
         Some([&o.role, &o.other])
+    }
+
+    /// The kind a give is made of and its giver's role (#10932): what a step of an activity offers by.
+    pub fn give_kind(&self) -> Option<(Name, Name)> {
+        let k = (self.kinds.values()).find(|k| plain(k.name.as_str()) == GIVE)?;
+        Some((k.name.clone(), k.roles.first()?.name.clone()))
+    }
+
+    /// Those of `to` a step of an activity may offer something of `giver`'s at `now` (#10932): none with whom a give is
+    /// open, either way, and none who said no to `giver`, or let its give lapse, in the last [`ASK_AGAIN`].
+    pub fn may_be_handed(&self, giver: Id, mut to: BTreeSet<Id>, now: Micros) -> BTreeSet<Id> {
+        let waits = |from: Id, of: Id| {
+            self.offers.open.values().any(|o| {
+                o.given.is_some()
+                    && o.asker == from
+                    && o.asked.contains(&of)
+                    && !o.answered.contains(&of)
+            })
+        };
+        to.retain(|taker| {
+            let left_alone = self.offers.unwanted.get(&(giver, *taker));
+            *taker != giver
+                && left_alone.is_none_or(|until| *until <= now)
+                && !waits(giver, *taker)
+                && !waits(*taker, giver)
+        });
+        to
+    }
+
+    /// The give just offered by the act `intent` is a step's (#10932): it counts only `within`.
+    pub fn give_within(&mut self, intent: Id, within: Within) {
+        for (by, offer) in &self.offers.fresh {
+            if *by == intent
+                && let Some(o) = self.offers.open.get_mut(offer)
+            {
+                o.within.get_or_insert_with(|| within.clone());
+            }
+        }
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
@@ -462,6 +564,10 @@ impl Activities {
             return self.give(tree, mint, c, due, ask, body, offer, &o, thing);
         }
         let k = &self.kinds[&o.kind];
+        // #11180: an offer made under a newer version, of a role this one can't read.
+        if !o.taken {
+            self.readable(&o.kind, &o.other)?;
+        }
         // #11433: one whose members the world gives their work: one activity whoever comes, and no pair.
         let worked = self.works_on(&o.kind, super::kind_of(tree, o.place).as_ref());
         let own = self.first_role(offer, &o);
@@ -620,7 +726,8 @@ impl Activities {
             return Some(o.other.clone());
         }
         let k = &self.kinds[&o.kind];
-        super::next_in_crew(k, &self.apart, &node.members).map(|r| r.name.clone())
+        let next = super::next_in_crew(k, &self.by_name_only(&o.kind), &node.members);
+        next.map(|r| r.name.clone())
     }
 
     /// Whether `offer`'s activity (open as `o`) goes with the offer when nobody has accepted it: it has not begun and
@@ -663,12 +770,13 @@ impl Activities {
         }
         let link = minted(mint)?;
         // #6373: each later accept takes the role one more member would.
-        let next = super::next_in_crew(k, &self.apart, &l.node.members);
+        let next = super::next_in_crew(k, &self.by_name_only(&o.kind), &l.node.members);
         let Some(role) = next.map(|r| r.name.clone()) else {
-            return refuse(
-                "activity-full",
-                format!("{}: {} members", show(offer), l.node.members.len()),
-            );
+            let full = Refusal {
+                name: "activity-full",
+                detail: format!("{}: {} members", show(offer), l.node.members.len()),
+            };
+            return Err(self.no_role(&o.kind, full));
         };
         let me = Member {
             role,
@@ -815,6 +923,17 @@ impl Activities {
         o: &Open,
         thing: Id,
     ) -> R<Id> {
+        if let Some(gone) = (o.within.as_ref()).and_then(|w| w.left(tree, o.asker, body)) {
+            return refuse(
+                "offer-withdrawn",
+                format!(
+                    "{} has left, so this offer is over; {} keeps {}",
+                    show(gone),
+                    show(o.asker),
+                    show(thing)
+                ),
+            );
+        }
         if holder(tree, thing) != Some(o.asker) {
             return refuse(
                 "give.not-held",
@@ -905,23 +1024,65 @@ impl Activities {
         self.emit(tree, node, o.audience, by, GIVEN, fields, changes)?;
         // #8867: kept until the give is written; refused there, the offer stands as it was.
         let live = self.live.remove(&offer);
+        let members = vec![o.asker, body];
+        let turn = Turn {
+            bodies: (members.iter().copied())
+                .filter(|b| !self.at_something(c, *b))
+                .collect(),
+            members,
+            middle: None,
+        };
         if let Some(open) = self.offers.open.remove(&offer) {
-            self.offers.giving.insert(ask.intent, (offer, open, live));
+            let given = (offer, open, live, turn);
+            self.offers.giving.insert(ask.intent, given);
         }
         self.offers.timers.remove(&o.timer);
         due.cancel((o.expires, o.timer));
         Ok(offer)
     }
 
-    /// The gives accepted since the last call are written (#8867): their offers are over.
-    pub fn gives_written(&mut self) {
-        self.offers.giving.clear();
+    /// Whether `body` is at something it keeps its facing for as it gives or is given a thing (#11243): a skill has a
+    /// hand of it (a form's move, a handshake), or it has its place in a started activity (in a dance's ring, with a
+    /// crew's load). What drives its legs is asked where it turns.
+    fn at_something(&self, c: &Controller, body: Id) -> bool {
+        let hand = c.claims(body).is_some_and(|b| {
+            let mut all = hands(b.family()).into_iter();
+            all.any(|h| b.holder(&h.resource).is_some())
+        });
+        hand || self.live.values().any(|l| {
+            let kind = &self.kinds[&l.kind];
+            l.node.state == State::Started
+                && l.node.members.iter().any(|m| m.body == body)
+                && (kind.places_anyone() || !super::turners(kind, l).contains(&body))
+        })
+    }
+
+    /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to
+    /// each other (#11243), but whoever is `acting`: one who waits in the middle of an act (tea that steeps) has neither
+    /// hand nor legs at it, and stays turned to its thing.
+    pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
+        for (.., mut turn) in std::mem::take(&mut self.offers.giving).into_values() {
+            turn.bodies.retain(|b| !acting(*b));
+            if !turn.bodies.is_empty() {
+                self.gave.push(turn);
+            }
+        }
+        self.offers.fresh.clear();
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): nothing of it was written, so its offer
-    /// stands as it was, open to the bodies asked until it lapses at its own time.
+    /// stands as it was, open to the bodies asked until it lapses at its own time. A give `intent` offered since the last
+    /// entries were written goes with them (#10932): nobody was asked.
     pub fn give_unwritten(&mut self, due: &mut DueList, intent: Id) -> R<()> {
-        let Some((offer, open, live)) = self.offers.giving.remove(&intent) else {
+        for (by, offer) in std::mem::take(&mut self.offers.fresh) {
+            if by != intent {
+                self.offers.fresh.push((by, offer));
+            } else if let Some(o) = self.offers.open.remove(&offer) {
+                self.offers.timers.remove(&o.timer);
+                due.cancel((o.expires, o.timer));
+            }
+        }
+        let Some((offer, open, live, _)) = self.offers.giving.remove(&intent) else {
             return Ok(());
         };
         self.offers.timers.insert(open.timer, offer);
@@ -984,6 +1145,9 @@ impl Activities {
             due.cancel((o.expires, o.timer));
         } else if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
+        }
+        if o.given.is_some() {
+            self.offers.not_wanted(o.asker, body, ask.at);
         }
         Ok(())
     }
@@ -1082,6 +1246,11 @@ impl Activities {
             return Ok(());
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();
+        if o.given.is_some() {
+            for body in &unanswered {
+                self.offers.not_wanted(o.asker, **body, now);
+            }
+        }
         let ended = !o.taken && self.only_offered(offer, &o);
         let (changes, bound) = match ended {
             true => (self.withdraw(offer), self.role_unlinks(tree, offer)),
