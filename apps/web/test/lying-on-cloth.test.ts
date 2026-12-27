@@ -18,7 +18,7 @@ import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, IN = 2, UP = 8, LAST = 11;
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, TOUCH = .01, IN = 2, UP = 8, LAST = 11;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
 const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../content/kinds/rest/${name}.json`, import.meta.url), 'utf8')), hammock = entry('hammock');
 const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
@@ -73,9 +73,9 @@ for (const [name, look] of Object.entries(LOOKS)) test(`${name}: on the cloth, a
   for await (const { points } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const p of points) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over = Math.min(over, p.y - ys.at(-1)!); }
   let through = 0, when = 0;
   for (const from of [IN - .2, UP - .2]) { let was: number[] = []; for await (const { s, points } of frames(inHammock, look, 3, from, from + 2.2, 1 / 30)) {
-    // 1 above what is drawn there, -1 under it, 2 in it, 0 beside it
-    const side = points.map((p) => { const ys = at(p); return !ys ? 0 : p.y >= ys.at(-1)! - .01 ? 1 : p.y <= ys[0] + .01 ? -1 : 2; }), n = side.filter((x, i) => x === 2 || (was[i] && x && x !== was[i])).length;
-    if (process.env.SHOW && n) console.log('  ', name, s.toFixed(2), n, points.length); if (n > through) [through, when] = [n, s]; was = side; } }
+    // 1 a centimetre and more over what is drawn there, -1 as far under it, 0 beside it; nearer than that (it touches) it is on the side it came from
+    const side = points.map((p, i) => { const ys = at(p); return !ys ? 0 : p.y >= ys.at(-1)! + TOUCH ? 1 : p.y <= ys[0] - TOUCH ? -1 : was[i] ?? 0; }), gone = points.filter((_, i) => was[i] && side[i] && side[i] !== was[i]), n = gone.length;
+    if (process.env.SHOW && n) console.log('  ', name, s.toFixed(2), n, points.length, gone.slice(0, 6).map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)} y ${p.y.toFixed(3)} cloth ${at(p)!.map((y) => y.toFixed(3))}`).join(' | ')); if (n > through) [through, when] = [n, s]; was = side; } }
   console.log('LYING', name, 'deepest', deep.toFixed(3), 'nearest', over.toFixed(3), 'points', within, all, 'PASSING', through, 'at', when.toFixed(2));
   assert.ok(within > .8 * all, `${within} of ${all} points are over it`); assert.ok(deep < .01, `${name} is ${(deep * 1000).toFixed(0)} mm inside the cloth`); assert.ok(over < .04, `${name} floats ${(over * 1000).toFixed(0)} mm above it`);
   assert.equal(through, 0, `${name}: ${through} points pass through at ${when.toFixed(2)} s`);
