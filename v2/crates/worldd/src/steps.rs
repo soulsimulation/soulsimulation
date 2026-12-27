@@ -3339,6 +3339,7 @@ impl Engine {
                     let ground = site;
                     let site = (activity, plan);
                     self.hand_up_plans.found_none();
+                    self.hand_up_plans.for_taller();
                     let mut work =
                         self.take_stations(&tree, b, site, &kind, (&members, &free), now);
                     // #9142: what those who come first find no way to hand down is asked for with others of them in their
@@ -3614,6 +3615,7 @@ impl Engine {
                     };
                     self.hand_up_plans.found_none();
                     self.hand_up_plans.for_others();
+                    self.hand_up_plans.for_taller();
                     // No order of them has any of the work there is.
                     let mut nobody = false;
                     let mut next = work(&free);
@@ -6426,6 +6428,10 @@ impl Engine {
                     return Ok((Some((part, slot)), places));
                 }
             }
+            // Where nobody takes it over, all who carry it reach it in its place.
+            if goes.is_none() && matches!(raise, Ok(None)) {
+                self.reached(tree, b, (plan, slot, part), carry, (members, free))?;
+            }
             let up = match &goes {
                 None => Vec::new(),
                 Some(g) => {
@@ -6683,6 +6689,39 @@ impl Engine {
         next
     }
 
+    /// #9142: whether each of the first `carry` of `free` reaches `part` in place `slot` of `plan`, from the ground. Nobody is
+    /// sent to one over their reach: others who are free are asked for then, else the build waits for them, and with too
+    /// few among its `members` it says so before anything is lifted.
+    fn reached(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (plan, slot, part): (Id, u64, Id),
+        carry: usize,
+        (members, free): (&[Member], &[&Member]),
+    ) -> Result<(), crate::assembly::Stated> {
+        let Some(high) = self.held_at(tree, (plan, slot), part) else {
+            return Ok(());
+        };
+        let reaches = |m: &Member| b.slots.reach_of(m.body) >= high;
+        // With too few of them at all, that is what the build says.
+        if free.iter().take(carry).all(|m| reaches(m)) || members.len() < carry {
+            return Ok(());
+        }
+        let those: Vec<Member> = members.iter().filter(|m| reaches(m)).cloned().collect();
+        let ready = free.iter().filter(|m| reaches(m)).count();
+        if ready >= carry {
+            self.hand_up_plans.asks_for_taller();
+        }
+        // Those who hold up what nothing braces yet are waited for as long as somebody else is at work ([`crew_short`]).
+        let held = self.hold_up(tree, plan, &those);
+        let held = if ready + held == those.len() { held } else { 0 };
+        if ready >= carry || carry + held <= those.len() {
+            return Err(refusal(CREW_MISSING, "waiting for the required members").into());
+        }
+        Err(too_low(part, (high, carry), (those.len(), held)))
+    }
+
     /// #9142: the orders to ask `free` in for a part that those who come first find no way to hand up or down, or that
     /// takes more than they are, each as places in it; and how each of them comes in line. Who fits where it is raised,
     /// and who above, is not alike for a wide, a tall or a short one. None where no such part was asked for, or where no
@@ -6706,6 +6745,12 @@ impl Engine {
             return None;
         }
         let mut orders = hand_up::orders(&all);
+        // Those who reach the highest first, for a place that is over the reach of some.
+        if self.hand_up_plans.for_taller() {
+            let mut order: Vec<usize> = (0..free.len()).collect();
+            order.sort_by_key(|k| std::cmp::Reverse(b.slots.reach_of(free[*k].body)));
+            orders.insert(0, order);
+        }
         // Others for a place that some had no way to: the least first, and who is shorter than most last.
         if self.hand_up_plans.for_others() {
             orders.sort_by_key(|order| {
@@ -7022,6 +7067,8 @@ impl Engine {
                     ),
                 ));
             }
+            self.reached(tree, b, (plan, slot, part), hands.len(), (members, free))
+                .map_err(|said| said.refusal)?;
             let world = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
             // #11082: it comes straight down, over nobody. In its crew's hands it would hang there; in its place it is held.
             if let Some(who) = self.stands_beneath(c, (activity, ground), load, &world) {
@@ -8066,6 +8113,35 @@ fn crew_short(part: Id, takes: u64, (members, held): (usize, usize)) -> crate::a
         takes,
         (members, held),
     )
+}
+
+/// #9142: `part` is held `high` over the ground in its place, by `carry` together, and only `reach` of the build reach it
+/// there, of whom `held` hold up what the work has to brace first.
+fn too_low(
+    part: Id,
+    (high, carry): (i64, usize),
+    (reach, held): (usize, usize),
+) -> crate::assembly::Stated {
+    let most = replica::kinds::sizes::Build::STANDARD;
+    // How tall one is who reaches it.
+    let tall = i128::from(high) * i128::from(most.height_mm);
+    let by = i128::from(sim::slots::standing_reach(most)).max(1);
+    let tall = tall.div_euclid(by) + i128::from(tall.rem_euclid(by) > 0);
+    let more = (carry + held).saturating_sub(reach) as u64;
+    let has = match held {
+        0 => format!("{reach} of this build do"),
+        _ => format!("{reach} of this build do, {held} of them holding what is not braced yet"),
+    };
+    let words = format!(
+        "{} takes {carry} together who reach it in its place, {} mm over the ground; {has}; next: {more} more join, \
+         at least {tall} mm tall",
+        show(part),
+        high / 1000
+    );
+    crate::assembly::Stated {
+        refusal: refusal(NOBODY_REACHES, words),
+        tested: Some(sim::activity::Tested::Members { more }),
+    }
 }
 
 /// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
