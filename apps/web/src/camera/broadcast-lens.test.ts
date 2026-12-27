@@ -339,6 +339,20 @@ test('a talk is cut to from where two faces or more are seen, from whichever sid
   assert.deepEqual(few, []);
 });
 
+test('a talk is not cut to from the same side again, nearer or further off, for its faces: the lens makes that the same picture', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const at = [0, 120, 240].map((d) => { const a = (d * Math.PI) / 180; return [Math.cos(a) * 0.9, Math.sin(a) * 0.9, a + Math.PI]; }), same: string[] = []; let cuts = 0;
+  for (let k = 0; k < 24; k++) {
+    const a = (k * 15 * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30; let view = { eye: [Math.cos(a) * 9, 1.6, Math.sin(a) * 9] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    for (let i = 0; i < 60 * 30; i++) {
+      const pose = planner.update(i * dt, dt, { kind: 'group', members: [{ id: 'group:1', p: [0, 0, 0] as Vec3, future: [], facing: 0 }, ...at.map(([x, z, f], n) => ({ id: `s${n}`, p: [x, 0, z] as Vec3, future: [], facing: f }))], scene: { id: 's', line: null, at: [0, 0], faces: at.flatMap((q) => [...q, 1]) }, direct: true, same: true, ...(i && i % (25 * 30) === 0 ? { fresh: true as const } : {}), lens: 45, first: { p: [at[0][0], 0, at[0][1]], share: 0.35 } }, view);
+      if (i && pose.cut) { cuts++; const turn = angle([0, 0, 0], [view.eye[0], 0, view.eye[2]], [pose.eye[0], 0, pose.eye[2]]); if (turn < 25) same.push(`${k * 15}: ${turn.toFixed(0)} degrees round`); }
+      view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+  }
+  assert.ok(cuts >= 24, `${cuts}`); assert.deepEqual(same, []);
+});
+
 test('a talk with a line: the place with the most faces sets the side of it, and the cuts after it may stand on that side', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   // (the line runs along x; two look across it to the one side, the third, and the group's middle, which is no Soul, to the other)
