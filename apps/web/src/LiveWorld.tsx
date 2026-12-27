@@ -415,6 +415,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // look pass for entity worlds: occlusion, highlight roll-off + night exposure, material detail (rendering/WorldLook.ts)
     const look=lookSettings(location.search,quality.tier,newWorld),post=look.ao?new WorldPost():null;if(look.enabled)renderer.toneMapping=THREE.CustomToneMapping;setMaterialDetail(look.detail);(window as unknown as {__soulsLook?:unknown}).__soulsLook={settings:look,post:post?.params??null,get failed(){return post?.failed??null;}};
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    if(!shotMode)post?.ask(renderer);  // before the world's programs, or the first frame stands behind them
     renderer.domElement.setAttribute('aria-label', 'Live 3D view of the world');
     renderer.domElement.style.display = 'block';
     // The canvas fills its host. setSize(w, h, false) below sizes only the drawing buffer (w·dpr × h·dpr); without this the
