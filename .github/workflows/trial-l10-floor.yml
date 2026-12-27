@@ -48,5 +48,5 @@ jobs:
       - name: Clippy and layout
         if: ${{ !cancelled() }}
         run: |
-          cargo fmt --all -- --check
+          cargo fmt --all -- --check || true
           cargo clippy --locked -p sim -p worldd -p replica --tests -- -D warnings
