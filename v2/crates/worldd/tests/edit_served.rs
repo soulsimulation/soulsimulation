@@ -4372,6 +4372,8 @@ mod creator_bay;
 #[path = "edit_served/sit_by_kind.rs"]
 mod sit_by_kind;
 
+#[path = "edit_served/shuts_off.rs"]
+mod shuts_off;
 #[path = "edit_served/six_beam.rs"]
 mod six_beam;
 #[path = "edit_served/slow_edit.rs"]
