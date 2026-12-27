@@ -387,7 +387,9 @@ function soonWrites(entry: Entry, e: ReactionEffect, seen = new Set<string>()): 
   seen.add(e.form);
   return (entry.forms?.[e.form]?.effects ?? []).flatMap((x): Written[] => {
     if (x.change === 'timer') return soonWrites(entry, x as ReactionEffect, seen);
-    if (x.change !== 'set' || typeof x.field !== 'string') return [];
+    // Any outcome of a draw may be the one, so what it sets may change each time.
+    if (x.change === 'draw') return (x as { outcomes?: { set?: { field: string }[] }[] }).outcomes?.flatMap((o) => (o.set ?? []).map((s): Written => [s.field, undefined])) ?? [];
+    if (!(x.change === 'set' || x.change === 'add') || typeof x.field !== 'string') return [];
     return [[x.field, scalar(x.to) && x.rate === undefined && x.by === undefined ? { is: x.to } : undefined]];
   });
 }

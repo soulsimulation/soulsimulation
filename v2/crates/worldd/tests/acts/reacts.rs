@@ -1,7 +1,7 @@
 //! Things that begin something by themselves (`worldd::reacts`, #11548), on a served world (lockstep, 50 ms a tick): a
 //! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
-//! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is there, and a chain that ends. And 770 lamps at
-//! dusk, looked at alone.
+//! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is
+//! there, one that draws, and a chain that ends. And 770 lamps at dusk, looked at alone.
 //! `cargo test -p worldd --test acts reacts -- --nocapture`.
 use replica::kinds::reactions;
 use worldd::reacts::{Now, Reacts};
@@ -62,6 +62,25 @@ fn value(w: &Laid, node: Id, n: u64) -> i64 {
     has.fields().get(&n).and_then(replica::sky::as_int).unwrap_or(0)
 }
 
+/// Each value the log has written to field `n` of `node`, in order.
+fn written(w: &Laid, node: Id, n: u64) -> Vec<i64> {
+    let log = w.run.store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records;
+    let of = records.iter().filter(|r| !sim::recorder::is_input(r));
+    of.flat_map(|r| Part::read(r).unwrap().effects)
+        .flat_map(|e| match e.body {
+            Body::Changes(all) => all,
+            _ => Vec::new(),
+        })
+        .filter_map(|c| match c.change {
+            Change::Set { node: x, field, to, .. } if x == node && field == n => {
+                replica::sky::as_int(&to)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// `who` walks to `to` from tick `at`, and is there `s` seconds later.
 fn walks(w: &mut Laid, who: Id, at: i64, s: i64, to: Vec3) {
     w.one(at, at + s * S, who, "eden:walk", ground(), point(to))
@@ -120,7 +139,8 @@ fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_
     walks(&mut w, w1(), 701, 5, near);
     walks(&mut w, w2(), 801, 5, spot(400_000, 3_600_000));
     assert_eq!(has(&w), (1, 1), "awake again");
-    assert_eq!(said(&w.run, "test:woke").len(), 2, "once for each time");
+    let woke = written(&w, pegs(), runs).into_iter().filter(|v| *v == 1);
+    assert_eq!(woke.count(), 2, "once for each time");
     w.run.stop();
     let w = served(&made, &store, &kinds);
     ran_to(&w, 1_000);
@@ -268,6 +288,44 @@ fn i11548_what_waits_for_two_begins_as_the_second_comes() {
     walks(&mut w, w2(), 340, 5, spot(500_000, 3_500_000));
     assert_eq!(value(&w, pegs(), N), 2, "both again");
     w.run.stop();
+}
+
+/// A fortune: somebody who comes near sets a timer, and its act draws one of three outcomes, by weight, one of them a
+/// field's. What is drawn is in the log: the world started again has the same, and one run again from the start draws the
+/// same.
+#[test]
+fn i11548_a_thing_draws_what_comes_of_somebody_near() {
+    let more = r#""forms": { "falls": { "who": "world", "starts": "timer", "steps": [],
+        "effects": [{ "change": "draw", "outcomes": [
+          { "name": "low", "weight": 2, "event": "low", "set": [{ "field": "drawn", "to": 1 }] },
+          { "name": "high", "weight": 3, "event": "high", "set": [{ "field": "drawn", "to": 2 }] },
+          { "name": "never", "weight": { "field": "luck" }, "event": "never", "set": [{ "field": "drawn", "to": 9 }] }] }] } },
+      "reactions": { "tells": { "when": { "on": "body_entered", "within_mm": 2000 },
+        "do": [{ "change": "timer", "form": "falls", "after_us": 500000 }] } }"#;
+    let state = [count("drawn", N), count("luck", N + 1)].join(", ");
+    let kinds = kinds_with(vec![entry(PEGS, &state, more)]);
+    let made = laid_out(false, &[], Vec::new());
+    let run = || {
+        let store = Mem::with(Vec::new());
+        let mut w = served(&made, &store, &kinds);
+        ran_to(&w, 10);
+        for i in 0..8 {
+            let z = if i % 2 == 0 { 3_500_000 } else { 1_000_000 };
+            walks(&mut w, w1(), 11 + i * 80, 3, spot(-100_000, z));
+        }
+        let (drawn, now) = (written(&w, pegs(), N), value(&w, pegs(), N));
+        w.run.stop();
+        let w = served(&made, &store, &kinds);
+        ran_to(&w, 700);
+        assert_eq!(value(&w, pegs(), N), now, "after a restart");
+        w.run.stop();
+        drawn
+    };
+    let drawn = run();
+    println!("#11548: drawn {drawn:?}");
+    assert_eq!(drawn.len(), 4, "once for each who came");
+    assert!(drawn.iter().all(|d| matches!(d, 1 | 2)), "{drawn:?}");
+    assert_eq!(drawn, run(), "the same world draws the same");
 }
 
 /// A reaction that begins itself again (no creator can define one) ends after eight, and says so; the world goes on.

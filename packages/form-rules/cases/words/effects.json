@@ -3,6 +3,7 @@
   "words": {
     "set": ["field", "field.arg", "to", "to.arg", "by", "rate"],
     "add": ["field", "by"],
+    "draw": ["outcomes", "outcomes[].name", "outcomes[].weight", "outcomes[].weight.field", "outcomes[].event", "outcomes[].set", "outcomes[].set[].field", "outcomes[].set[].to", "outcomes[].set[].to.arg"],
     "reparent": ["what", "what.arg", "into", "into.arg"],
     "link": ["link", "from", "from.next"],
     "unlink": ["link", "from", "to", "to.next"],

@@ -1644,9 +1644,23 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
 /// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
 /// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
-pub const EFFECT_WORDS: [(&str, &[&str]); 10] = [
+pub const EFFECT_WORDS: [(&str, &[&str]); 11] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
     ("add", &["field", "by"]),
+    (
+        "draw",
+        &[
+            "outcomes",
+            "outcomes[].name",
+            "outcomes[].weight",
+            "outcomes[].weight.field",
+            "outcomes[].event",
+            "outcomes[].set",
+            "outcomes[].set[].field",
+            "outcomes[].set[].to",
+            "outcomes[].set[].to.arg",
+        ],
+    ),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
     ("link", &["link", "from", "from.next"]),
     ("unlink", &["link", "from", "to", "to.next"]),

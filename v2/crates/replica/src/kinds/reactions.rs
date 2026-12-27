@@ -506,6 +506,11 @@ fn writes(entry: &Json, does: &[Json], seen: &mut BTreeSet<String>, out: &mut Ve
                 out.push((field(), to.map(compared), across));
             }
             Some("set" | "add" | "rate") => out.push((field(), None, across)),
+            // Any of its outcomes may be the one, so what it sets may change each time.
+            Some("draw") => {
+                let sets = list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
+                out.extend(sets.map(|s| (text(s, "field").unwrap_or("").to_owned(), None, false)));
+            }
             Some("timer") if whole(e.get("after_us")).is_none_or(|us| us < TIMER_LEAST_US) => {
                 let form = text(e, "form").unwrap_or("");
                 let act = entry.get("forms").and_then(|f| f.get(form));

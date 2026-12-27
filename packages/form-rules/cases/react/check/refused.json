@@ -184,6 +184,19 @@
         { "kind": "test:fountain", "rule": "answer", "path": "reactions.answer.do[0].form", "reason": "no_such_form", "form": "calm" },
         { "kind": "test:fountain", "rule": "answer", "path": "reactions.answer.do[0].after_us", "reason": "not_whole_number" }
       ]
+    },
+    {
+      "name": "a_timer_whose_act_draws_the_field_the_rule_looks_at_never_ends",
+      "kinds": [
+        { "kind": "test:die", "owner": "thing", "state": { "face": { "n": 1, "type": "int", "unit": "count", "default": 1, "audience": "public" } },
+          "forms": { "falls": { "who": "world", "starts": "timer", "effects": [{ "change": "draw", "outcomes": [
+            { "name": "one", "weight": 1, "event": "one", "set": [{ "field": "face", "to": 1 }] },
+            { "name": "two", "weight": 1, "event": "two", "set": [{ "field": "face", "to": 2 }] }] }] } },
+          "reactions": { "again": { "when": { "on": "changed", "field": "face" }, "do": [{ "change": "timer", "form": "falls", "after_us": 1 }] } } }
+      ],
+      "expect": [
+        { "kind": "test:die", "path": "reactions", "reason": "cycle", "cycle": ["test:die#face", "test:die#face"], "rules": ["test:die/again"] }
+      ]
     }
   ]
 }

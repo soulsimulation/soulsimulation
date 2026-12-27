@@ -391,6 +391,12 @@ impl Touch {
             | Effect::Timed { field: n, .. } => {
                 self.writes.insert(field(*n)?);
             }
+            // Any of its outcomes may be the one.
+            Effect::Draw { outcomes } => {
+                for (n, _) in outcomes.iter().flat_map(|o| &o.sets) {
+                    self.writes.insert(field(*n)?);
+                }
+            }
             Effect::Transfer {
                 field,
                 from,

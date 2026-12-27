@@ -920,6 +920,20 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// What an outcome of a draw weighs: a whole number, or what a whole-number field of the thing holds then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Is(u64),
+    Held(u64),
+}
+
+/// One outcome of a draw: its weight and the fields of the node it sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub weight: Weight,
+    pub sets: Vec<(u64, encode::Value)>,
+}
+
 /// One effect of a form, bound. The world works each out at the effect's instant, against the tree (`sim::forms`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -930,6 +944,8 @@ pub enum Effect {
     /// Field `field` of the node moved by `by`, as far as the kind's bounds let it (`add`, #2853's word): one that is at
     /// its end stays as it is.
     AddWithin { field: u64, by: i64 },
+    /// One of `outcomes`, drawn by the world by their weights at the effect's instant (`draw`, #2785).
+    Draw { outcomes: Vec<Outcome> },
     /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
     /// above its least (more than the room the target has left is refused, never moved in part), written as the
     /// source's and the target's sets in one part.
@@ -1162,6 +1178,39 @@ fn namespace(entry: &Value) -> &str {
         .and_then(Value::str)
         .and_then(|k| k.split_once(':'))
         .map_or("souls", |(ns, _)| ns)
+}
+
+/// The list `key` of `v`; empty when it has none.
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).and_then(Value::arr).unwrap_or(&[])
+}
+
+/// One outcome of a `draw` (#2785): `weight`, a whole number from 0 or `{"field": <a whole-number field>}`, and `set`,
+/// each a field and its value as a `set` has them.
+fn outcome(entry: &Value, o: &Value, args: &Args) -> Result<Outcome, Refusal> {
+    let weight = match o.get("weight") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok().map(Weight::Is),
+        Some(w) => match w.get("field").and_then(Value::str) {
+            Some(f) => Some(Weight::Held(field_n(entry, f)?)),
+            None => None,
+        },
+        None => None,
+    };
+    let Some(weight) = weight else {
+        return refuse(
+            "effect-malformed",
+            "draw.outcomes: a weight is a whole number from 0 or {\"field\": name}",
+        );
+    };
+    let sets = list(o, "set").iter().map(|s| {
+        let name = set_field(s, args)?;
+        let to = s.get("to").unwrap_or(&Value::Null);
+        Ok((field_n(entry, name)?, set_to(entry, name, to, args)?))
+    });
+    Ok(Outcome {
+        weight,
+        sets: sets.collect::<Result<_, _>>()?,
+    })
 }
 
 /// The value a `set` writes to field `field` (F14), as the entry format allows it: a whole number (refused
@@ -1408,7 +1457,8 @@ pub fn bind_effects_in(
 /// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
 /// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
-/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24) and an `offer` ([`Effect::Offer`], #10932). Refused: `effect-not-built` for any other change
+/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24), an `offer` ([`Effect::Offer`], #10932), an `add` ([`Effect::AddWithin`]) and a
+/// `draw` ([`Effect::Draw`]). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
 /// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
@@ -1519,6 +1569,11 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     name: "effect-malformed",
                     detail: "set.by: a whole number".into(),
                 })?,
+            },
+            ("draw", _) => Effect::Draw {
+                outcomes: (list(e, "outcomes").iter())
+                    .map(|o| outcome(entry, o, args))
+                    .collect::<Result<_, _>>()?,
             },
             ("add", _) => Effect::AddWithin {
                 field: field_n(entry, text(e.get("field"), "add.field")?)?,

@@ -215,7 +215,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       for (const s of row.set) {
         const def = has(entry.state, s?.field ?? '') ? entry.state![s.field] : undefined;
         if (!def) return refuse(i, 'bad_input', { what: 'no_such_field', field: s?.field ?? null });
-        const to = stored(def, s.to);
+        const to = stored(def, arg(s.to, args));
         out.push({ change: 'set', node: self, field: s.field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
       event = { event: row.event.includes(':') ? row.event : namespace + row.event, node: self, changes: [], outcome: row.name };
