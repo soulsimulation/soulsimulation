@@ -1862,3 +1862,38 @@ fn i11082_a_row_comes_down_round_one_under_its_deck_who_stays() {
     (down.stays, down.least) = (true, 29);
     down.all_down(&|_| true, false);
 }
+
+/// #11485: a deck of one bay whose parts lay anywhere round it. Where its first beam lay the crew that brings it back is
+/// refused for good: they set it down elsewhere, and all the rest comes down.
+#[test]
+fn i11485_a_deck_comes_down_whose_beam_cannot_lie_where_it_lay() {
+    let lay = |label: &str| {
+        Some(match label {
+            "beam_1_high_l" => (-5_352, 786, 135_000),
+            "beam_1_high_r" => (-3_268, 7_348, 60_000),
+            "beam_1_low_l" => (4_302, 3_748, 270_000),
+            "beam_1_low_r" => (-979, 4_634, 75_000),
+            "frame_1" => (7_911, 2_157, 45_000),
+            "frame_2" => (4_778, 5_456, 15_000),
+            "joist_1_1" => (-6_032, 7_989, 270_000),
+            "joist_1_2" => (-3_469, -1_611, 210_000),
+            "joist_1_3" => (-6_205, -4_441, 90_000),
+            "joist_1_4" => (3_329, -5_462, 270_000),
+            "joist_1_5" => (1_070, -7_450, 150_000),
+            "sheet_1_1" => (-18, -4_241, 105_000),
+            "sheet_1_2" => (6_864, -2_448, 180_000),
+            _ => unreachable!("{label}"),
+        })
+    };
+    let stand = [
+        (-3_000, -7_000),
+        (-3_500, -6_130),
+        (-4_500, -6_130),
+        (-5_000, -7_000),
+        (-4_500, -7_870),
+        (-3_500, -7_870),
+    ];
+    let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 0);
+    let plan = ("deck_single", &[][..]);
+    set_up_as("11485-deck", plan, (13, 6, None), &lay, false, on).all_down(&|_| true, false);
+}
