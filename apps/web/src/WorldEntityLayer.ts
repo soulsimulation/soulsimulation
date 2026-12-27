@@ -54,6 +54,7 @@ import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { edgePaint } from './gen-mesh/areas.mesh.ts';
+import { weather } from './gen-mesh/thing-wear.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
@@ -2268,7 +2269,7 @@ export class WorldEntityLayer {
     const pdef = parent && m.resolvedDef(parent.def);
     if (pdef && keptBehindDoor(pdef, e.in.slot)) this.keptIn.set(e.id, parent!.id); else this.keptIn.delete(e.id);
     const existing = this.drawn.get(e.id);
-    const defHash = def.hash + ':' + JSON.stringify(e.params ?? {}) + ':' + JSON.stringify(e.state ?? {}) + ':' + JSON.stringify(e.shape ?? null) + ':' + JSON.stringify(e.r ?? 0);
+    const defHash = def.hash + ':' + JSON.stringify(e.params ?? {}) + ':' + JSON.stringify(e.state ?? {}) + ':' + JSON.stringify(e.shape ?? null) + ':' + JSON.stringify(e.r ?? 0) + (e.state?.weathered ? ':' + m.worldPose(e).s : '');   // what wears is dressed at its real size
     const builder = meshFor(def);
     const isWorld = !!builder?.world;
     const wp = m.worldPose(e);
@@ -2337,6 +2338,7 @@ export class WorldEntityLayer {
     const seen = !!existing || this.fromHand.has(e.id) || !!this.past.get(e.id)?.made; if (!seen) comesNew(built);
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
+    if (e.state?.weathered && !isWorld) weather(built, e, wp);   // #11553; what comes from a file is dressed as it comes in (mesh.mesh.ts)
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     if (isWorld) built.userData.laidOn = this.builtLaidOn;

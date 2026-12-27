@@ -55,3 +55,13 @@ for (const [what, sha, file] of [['its file is there', 'a'.repeat(64), async () 
     f.layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: 1e6, by: 'engine', diff: { upserts: [], removes: ['e_00000001'], defs: [], tiles: [] } } as never]);
   });
 }
+
+test('#11553: a thing whose model comes from a file is worn as it comes in, at its real size, and plain again when nothing wears it', async (t) => {
+  const f = await fixture('c'.repeat(64), async () => body()); t.after(() => f.layer.dispose());
+  const drawn = () => { const all: THREE.Mesh[] = []; (f.layer as unknown as { thingsGroup: THREE.Object3D }).thingsGroup.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.name === 'body') all.push(o as THREE.Mesh); }); return all; };
+  const shown = async (more: object) => { f.send(more); for (let n = 0; n < 40; n++) { f.picture(); await later(2); } const [m, ...rest] = drawn(); assert.equal(rest.length, 0, 'one of it'); const by = m.geometry.attributes.wornBy; return by ? [by.getX(0), by.getY(0), by.getW(0)].map((v) => +v.toFixed(3)) : null; };
+  assert.deepEqual(await shown({ state: { weathered: '60 20' } }), [0.6, 0.2, 1]);
+  assert.deepEqual(await shown({ state: { weathered: '60 20' }, s: 2 }), [0.6, 0.2, 2], 'made larger');
+  assert.deepEqual(await shown({ state: { weathered: '10 0' }, s: 2 }), [0.1, 0, 2]);
+  assert.equal(await shown({ state: {}, s: 2 }), null);
+});
