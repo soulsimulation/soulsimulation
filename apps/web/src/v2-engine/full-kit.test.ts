@@ -54,7 +54,7 @@ test('a glow lights the ground in its colour, a pinprick does not, near ones are
   const one = ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff0000', glow: 1 }])!;
   assert.equal(one.lights.length, 1); assert.equal(one.lights[0].color, '#ff0000'); assert.deepEqual(one.lights[0].at, [0, 1, 0]);
   assert.ok(one.lights[0].range > 5 && one.lights[0].range <= 14);
-  assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }]), null);
+  assert.deepEqual(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }])!.lights, []);
   assert.equal(ownLights([{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1] }]), null);
   // a hanging strand shines from where it hangs, not from where its thing stands
   const strand = ownLights([{ kind: 'sweep', at: [0, 0, 0], path: [[2, 3, 0], [2, 1, 0]], r: 0.03, glow: 1 }])!;
@@ -68,6 +68,8 @@ test('a glow lights the ground in its colour, a pinprick does not, near ones are
   assert.ok(parseInt(ownLights([{ kind: 'box', at: [0, 1, 0], size: [3, 3, 1], color: '#004000', glow: 1 }])!.lights[0].color.slice(3, 5), 16) < 100);
   // a hoop's light is on its rim, not in the empty middle
   assert.deepEqual(ownLights([{ kind: 'torus', at: [0, 1.4, 0], r: 0.35, r2: 0.05, glow: 1 }])!.lights[0].at, [0, 1.05, 0]);
+  // what lights the grass is the brightest thing there: a dark paint's glow is drawn stronger, a bright one's as it is
+  assert.deepEqual(['#29503a', '#84743e', '#8a8a70', '#ff3c00'].map((color) => ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color, glow: 1 }])!.gain), [4, 2, 2, 1]);
   const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
   assert.ok(ownLights(row)!.lights.length <= 8);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
