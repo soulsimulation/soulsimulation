@@ -4,6 +4,7 @@
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
 import type { WindDown } from './source/wind-down.ts';
+import { riseLand, type SeatMove } from './take-gestures.ts';
 
 type P = readonly [number, number];
 /** A flat shape something takes up at the height of a sitting body, world metres: closed, or (`open`) a line; `r`: that much wider. */
@@ -79,6 +80,12 @@ export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' |
 export type OnGround = { at: number; as: 'sit-ground' | 'lie-ground' | null };
 /** That posture in the words of a body's record (#11290: it lies there too); one that kneels has no drawing of its own yet. */
 export const groundPosture = (slot: number | null, posture: unknown): OnGround['as'] => slot !== null || typeof posture !== 'string' ? null : /^(souls:)?sit$/.test(posture) ? 'sit-ground' : /^(souls:)?lie$/.test(posture) ? 'lie-ground' : null;
+/** `on` without what a place did: the world writes how a place holds a body a moment before it is in it, and takes it back a moment after it is out.
+ *  So a posture seen on the way into a place (to the move's end) or out of one (to where it lands) is the place's, on no ground. */
+export function offThePlaces(on: readonly OnGround[], moves: readonly SeatMove[] = []): OnGround[] {
+  const places = (t: number) => moves.some((m) => m.start <= t && (m.kind === 'rise' ? t <= riseLand(m) + 100_000 : t <= m.end && !(m.cut !== undefined && m.cut <= m.contact)));
+  return on.filter((o) => !o.as || !places(o.at)).filter((o, k, all) => !k || o.as !== all[k - 1].as);
+}
 /** How it is on the ground at world time `t`; for as long as it takes, that it sits or lies down there or gets up from it. */
 export function groundAt(on: readonly OnGround[] | undefined, t: number): 'sit-ground' | 'get-down' | 'get-up' | 'lie-ground' | 'lay-down' | 'lay-up' | null {
   let k = (on?.length ?? 0) - 1; while (k >= 0 && on![k].at > t) k--;

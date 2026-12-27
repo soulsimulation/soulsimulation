@@ -23,7 +23,7 @@ import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
-import { aroundOf, bodyShape, facesFor, groundAt, groundPosture, sleepsOf, thingsOf, turnsFor, type NearNode, type OnGround, type Rest } from './asleep-ground.ts';
+import { aroundOf, bodyShape, facesFor, groundAt, groundPosture, offThePlaces, sleepsOf, thingsOf, turnsFor, type NearNode, type OnGround, type Rest } from './asleep-ground.ts';
 import { roomOf } from './sleeper-room.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
@@ -1225,7 +1225,7 @@ export class V2Bridge {
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
       out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: offTheLine(t.samples, t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround = offThePlaces(t.onGround, t.seatMoves) } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
