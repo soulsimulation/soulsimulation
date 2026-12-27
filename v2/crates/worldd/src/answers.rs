@@ -139,7 +139,7 @@
 mod check_jobs;
 mod check_times;
 mod owed_map;
-mod several;
+pub(crate) mod several;
 mod support_facts;
 
 use check_times::say_checked;
@@ -7488,6 +7488,17 @@ impl Clock {
                         edit::claims::judge_effects(live, list)?;
                         self.closed
                             .open_to_operator(actor, live.tree(), list, true)?;
+                        // What stands of its things (#11564) is what the check worked out, or it is checked again.
+                        if crate::follows::missing(&self.boot, live.tree(), list, 0)
+                            .map_or(true, |m| !m.is_empty())
+                        {
+                            return Err(Refused {
+                                op: None,
+                                name: "edit.stale",
+                                detail: "a state it depends on changed since the undo was checked"
+                                    .into(),
+                            });
+                        }
                         let mut preview = live.frozen();
                         let refused = |r: Refusal| Refused {
                             op: None,
@@ -11740,7 +11751,7 @@ impl Clock {
         // (#10418) a form's entries go before a crew's part of the same tick, as they are written.
         self.hold_solids(held, now);
         self.parts_out(assembled, now);
-        for (id, mut how, mut why) in self.forms.ended(self.replica.tree()) {
+        for (id, mut how, mut why) in self.forms.ended(self.replica.tree(), now) {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
@@ -11853,7 +11864,12 @@ impl Clock {
             }
             let mut effects = Vec::new();
             if checked.is_ok() {
-                match self.held_lands(id, &h.first, now) {
+                let still = |maps: &buildsafe::PreparedMaps| match (&maps.standing, &self.bodies) {
+                    (Some(j), Some(b)) => j.still(b),
+                    _ => Ok(()),
+                };
+                let standing = checked.iter().flatten().try_for_each(still);
+                match standing.and_then(|()| self.held_lands(id, &h.first, now)) {
                     Ok(landing) => effects = landing,
                     Err(r) => {
                         if let Ok(Some(m)) = &mut checked {
@@ -11874,6 +11890,11 @@ impl Clock {
             if let Some(r) = stale {
                 if let Ok(Some(m)) = &mut checked {
                     kept.push(std::mem::take(&mut m.surfaces));
+                }
+                // What stands of its things then (#11564), as the world is now.
+                let tree = self.replica.tree();
+                if let Ok((again, _)) = crate::follows::with(&self.boot, tree, &h.first) {
+                    h.first = again;
                 }
                 if h.tries < HELD_TRIES && self.held_job(id, h.first.clone(), true) {
                     h.tries += 1;
@@ -11929,7 +11950,13 @@ impl Clock {
                     self.keep_part(Arc::clone(&c.part));
                     self.held_written(id, h.since, &c.part.effects, now);
                 }
-                Err(r) => {
+                Err(mut r) => {
+                    // Who is in the way is named to one who may see it.
+                    if let Some(b) = &self.bodies {
+                        let bodies = buildsafe::moving(b);
+                        let bodies = bodies.iter().map(|w| w.body);
+                        r = self.forms.named_to(self.replica.tree(), id, r, bodies);
+                    }
                     self.forms.unwritten(&first);
                     self.forms.committed(
                         self.replica.tree(),
@@ -11959,7 +11986,18 @@ impl Clock {
         }
         self.still_free(first, &[])?;
         let (tree, bodies) = (self.replica.tree(), self.bodies.as_mut());
-        self.forms.landing(tree, bodies, id, &effects, now)
+        let lands = self.forms.landing(tree, bodies, id, &effects, now)?;
+        if !crate::follows::changes_what_stands(first) {
+            return Ok(lands);
+        }
+        // Another act or an edit may have changed the state or the size meanwhile (#11564): then the map is cut again.
+        match crate::follows::with(&self.boot, self.replica.tree(), &lands)? {
+            (lands, true) => Ok(lands),
+            _ => Err(Refusal {
+                name: "edit.stale",
+                detail: "what stands of it changed since its map was cut".into(),
+            }),
+        }
     }
 
     /// The same for one that shares its map ([`several`]); `None` when nobody waits for it any more.
@@ -17269,19 +17307,29 @@ fn edit_checker(
                             }
                             match &snapshot.map {
                                 None => Ok(None),
-                                Some(source) => part_of(copy.header(), &effects).and_then(|p| {
-                                    buildsafe::PreparedMaps::prepare_part(
-                                        &copy,
-                                        Arc::new(p),
-                                        source,
-                                        &snapshot.movers,
+                                Some(source) => {
+                                    let of = (&snapshot.bodies[..], &snapshot.classes);
+                                    // What it changes of what stands is judged first (#11564): who is in the way is
+                                    // named, and no map is cut for it.
+                                    crate::follows::Judged::of(
+                                        &copy, &mut town, &kinds, of, &effects,
                                     )
-                                    .map(Some)
-                                    .map_err(|r| Refusal {
-                                        name: r.name,
-                                        detail: r.detail,
+                                    .and_then(|standing| {
+                                        let p = part_of(copy.header(), &effects)?;
+                                        let mut maps = buildsafe::PreparedMaps::prepare_part(
+                                            &copy,
+                                            Arc::new(p),
+                                            source,
+                                            &snapshot.movers,
+                                        )
+                                        .map_err(|r| Refusal {
+                                            name: r.name,
+                                            detail: r.detail,
+                                        })?;
+                                        maps.standing = standing.map(Box::new);
+                                        Ok(Some(maps))
                                     })
-                                }),
+                                }
                             }
                         });
                         let checked =
@@ -17714,6 +17762,8 @@ fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
+                                    // What stands of a thing follows its state in the same edit (#11564).
+                                    crate::follows::with_follows(&mut e, &entries, copy.tree())?;
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;

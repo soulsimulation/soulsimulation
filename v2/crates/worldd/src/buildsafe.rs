@@ -1221,6 +1221,8 @@ pub struct PreparedMaps {
     pub surfaces: sim::walk::town::RebindSurfaces,
     /// What a refusal calls the floors the change concerns (#11070), for who is told who stands there.
     called: Option<Called>,
+    /// The guard on what stands of an act's things, where their state says so (#11564).
+    pub standing: Option<Box<crate::follows::Judged>>,
     /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
     pub here: u32,
 }
@@ -1381,6 +1383,7 @@ impl PreparedMaps {
             rebinds,
             surfaces,
             called,
+            standing: None,
             here: 0,
         })
     }

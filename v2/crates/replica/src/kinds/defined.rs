@@ -783,7 +783,14 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             format!("geometry.bounds_mm {big:?} is over {BOUNDS_MOST_MM} mm"),
         ));
     }
-    if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
+    // What follows a state of the thing (#11564): with it, no box at all may be what always stands.
+    super::follows::fits(&entry).or_else(invalid)?;
+    let none = |v: &Json| super::follows::any(&entry) && v.arr().is_some_and(<[Json]>::is_empty);
+    if let Some(v) = entry
+        .get("geometry")
+        .and_then(|g| g.get("solids_mm"))
+        .filter(|v| !none(v))
+    {
         own_solids(v)?;
     }
     activity_checked(&entry, held.then_some(&newer))?;
@@ -1185,6 +1192,8 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
     }
     let boxes = entry.get("geometry").and_then(|g| g.get("solids_mm"));
     let boxes = boxes.and_then(Json::arr).map_or(0, <[Json]>::len);
+    let of_states = super::follows::read(entry).unwrap_or_default();
+    let boxes = boxes + of_states.iter().map(|w| w.solids.len()).sum::<usize>();
     if boxes > SOLIDS_MOST {
         return no(format!(
             "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
@@ -1799,6 +1808,18 @@ pub fn effects_checked(
     // Parallel timers between two forms count once, at the soonest (a negative one, refused when it runs, as 0).
     let mut quick: BTreeMap<&str, BTreeMap<&str, i128>> = BTreeMap::new();
     let offers = |e: &Json| e.get("change").and_then(Json::str) == Some("offer");
+    // A state that boxes follow (#11564) makes the walkers a new map each time: a form that sets one starts itself again
+    // no sooner than [`super::follows::LEAST_US`].
+    let followed = super::follows::read(entry).unwrap_or_default();
+    let follows = |e: &Json| {
+        let field = e.get("field").and_then(Json::str);
+        (followed.iter()).any(|w| Some(w.field.as_str()) == field)
+    };
+    let mut lays: Vec<&str> = Vec::new();
+    let most = match followed.is_empty() {
+        true => TIMER_LEAST_US,
+        false => super::follows::LEAST_US,
+    };
     for (form, f) in forms {
         // #10932: a stage is a form without its kind's roles, so there is nobody it could offer to.
         for stage in f.get("stages").and_then(Json::arr).unwrap_or(&[]) {
@@ -1811,6 +1832,7 @@ pub fn effects_checked(
         }
         for e in f.get("effects").and_then(Json::arr).unwrap_or(&[]) {
             match e.get("change").and_then(Json::str) {
+                Some("set") if follows(e) => lays.push(form.as_str()),
                 Some("offer") => {
                     if let Err((under, why)) = super::handed::offered(entry, f, e) {
                         return no(format!("{form}: offer.{under}: {why}"));
@@ -1862,7 +1884,7 @@ pub fn effects_checked(
                 Some("timer") => {
                     if let (Some(to), Some(Json::Int(us))) =
                         (e.get("form").and_then(Json::str), e.get("after_us"))
-                        && *us < i128::from(TIMER_LEAST_US)
+                        && *us < i128::from(most)
                     {
                         let soonest = quick
                             .entry(form.as_str())
@@ -1879,6 +1901,10 @@ pub fn effects_checked(
     // A ring of quick timers: the shortest way back to each form (Dijkstra over the forms), so the search is
     // polynomial in the record however many timers it has.
     for start in quick.keys() {
+        let least = match lays.contains(start) {
+            true => super::follows::LEAST_US,
+            false => TIMER_LEAST_US,
+        };
         let mut best: BTreeMap<&str, i128> = BTreeMap::from([(*start, 0)]);
         let mut due = std::collections::BinaryHeap::from([std::cmp::Reverse((0i128, *start))]);
         while let Some(std::cmp::Reverse((spent, at))) = due.pop() {
@@ -1887,12 +1913,16 @@ pub fn effects_checked(
             }
             for (to, us) in quick.get(at).into_iter().flatten() {
                 let spent = spent + (*us).max(0);
-                if spent >= i128::from(TIMER_LEAST_US) {
+                if spent >= i128::from(least) {
                     continue;
                 }
                 if to == start {
                     return no(format!(
-                        "{start}: starts itself again by timer within {spent} µs, under {TIMER_LEAST_US}"
+                        "{start}: starts itself again by timer within {spent} µs, under {least}{}",
+                        match least == TIMER_LEAST_US {
+                            true => "",
+                            false => ", the least for one that sets a state geometry.while names",
+                        }
                     ));
                 }
                 if best.get(to).is_none_or(|b| spent < *b) {
@@ -1936,12 +1966,17 @@ pub fn under_open(entry: &Json) -> bool {
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
 ///
+/// Boxes that stand only while a state of the thing says so (#11564, [`super::follows`]) are given as at its defaults.
+///
 /// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
     if entry.get("roams").is_some() {
         return None;
     }
     let g = entry.get("geometry")?;
+    if super::follows::any(entry) {
+        return Some(super::follows::Now::of(entry, &|_| None, 1_000_000)?.solids);
+    }
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();
     }
@@ -2167,6 +2202,11 @@ fn drawn_parts(entry: &Json) -> Option<Vec<LevelShape>> {
 /// a seeded thing's nine (the import's tag and `abs` after them) are refused by name, not read as seven. A value
 /// past [`BOUNDS_MOST_MM`] either way is `kind.too-large`, as a bound past it is, so the µm arithmetic stays in `i64`.
 fn own_solids(v: &Json) -> Result<Value, Why> {
+    solid_rows(v, "geometry.solids_mm")
+}
+
+/// [`own_solids`] of rows that stand elsewhere in the record, at `named`.
+pub(super) fn solid_rows(v: &Json, named: &str) -> Result<Value, Why> {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
@@ -2174,7 +2214,7 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
     const ROW: &str = "[cx, cz, hx, hz, yaw_mdeg, y0, y1]";
     let rows = v.arr().filter(|a| !a.is_empty()).ok_or((
         "kind.invalid",
-        format!("geometry.solids_mm is a list of rows {ROW}"),
+        format!("{named} is a list of rows {ROW}"),
     ))?;
     let mut out = Vec::with_capacity(rows.len());
     for (k, r) in rows.iter().enumerate() {
@@ -2190,27 +2230,27 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
             })
             .ok_or((
                 "kind.invalid",
-                format!("geometry.solids_mm row {k} is whole mm {ROW}"),
+                format!("{named} row {k} is whole mm {ROW}"),
             ))?;
         if n.len() == 9 {
             return invalid(format!(
-                "geometry.solids_mm row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
+                "{named} row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
             ));
         }
         let Ok([cx, cz, hx, hz, yaw, y0, y1]) = <[i128; 7]>::try_from(n) else {
-            return invalid(format!("geometry.solids_mm row {k} is seven values {ROW}"));
+            return invalid(format!("{named} row {k} is seven values {ROW}"));
         };
         let row = [cx, cz, hx, hz, yaw, y0, y1];
         let most = i128::from(BOUNDS_MOST_MM);
         if let Some(big) = row.iter().find(|v| !(-most..=most).contains(*v)) {
             return Err((
                 "kind.too-large",
-                format!("geometry.solids_mm row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
+                format!("{named} row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
             ));
         }
         if hx < 0 || hz < 0 || y0 < 0 || y1 <= y0 {
             return invalid(format!(
-                "geometry.solids_mm row {k}: half sizes and heights none below 0, the top above the bottom"
+                "{named} row {k}: half sizes and heights none below 0, the top above the bottom"
             ));
         }
         // Each is within ±BOUNDS_MOST_MM, so an i64.

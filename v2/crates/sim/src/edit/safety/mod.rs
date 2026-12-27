@@ -848,6 +848,12 @@ impl Guard {
                             .is_some_and(|n| {
                                 replica::fields::sets_appearance(n.fields(), *field)
                             }) => {}
+                    // What an act leaves standing of a thing (#11564) takes nobody's place in it: whether a box now meets
+                    // who sits there, or shuts them in, is asked of the ground.
+                    Change::Set {
+                        field: crate::ground::scene::F_SOLIDS | crate::ground::scene::F_SURFACES,
+                        ..
+                    } if !matches!(e.envelope.actor, Actor::Creator(_)) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {

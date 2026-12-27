@@ -35,6 +35,7 @@ mod edit_places;
 pub mod engine;
 pub mod entry_ends;
 pub mod follow_walks;
+pub mod follows;
 pub mod handover;
 pub mod held_way;
 pub mod kept_ways;

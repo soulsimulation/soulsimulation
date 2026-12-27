@@ -4208,6 +4208,12 @@ impl Forms {
             .then(|| last && begun.last().is_some_and(sat))
     }
 
+    /// The body whose act `intent` is, while it goes on: for a timer's, its thing.
+    pub fn asker(&self, intent: Id) -> Option<Id> {
+        let run = self.by_intent.get(&intent)?;
+        self.runs.get(run).map(|fr| fr.body)
+    }
+
     /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
     pub fn committing(&self, intent: Id) -> bool {
         self.by_intent
@@ -4323,6 +4329,17 @@ impl Forms {
             },
             false => Ok(()),
         };
+        // What stands of the things it changed, in the same part (#11564).
+        let effect = effect.and_then(|()| match w.reach.follows(&self.out, emitted) {
+            Ok(stands) => {
+                self.out.extend(stands);
+                Ok(())
+            }
+            Err(r) => {
+                self.out.truncate(emitted);
+                Err(r.into())
+            }
+        });
         for t in &staged.timers {
             self.by_timer.insert(t.id, run);
         }
@@ -4945,8 +4962,15 @@ impl Forms {
                             let used = move |c: &Controller| {
                                 slots.map(|s| s.in_use(c)).unwrap_or_default()
                             };
-                            let not_here =
-                                |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
+                            // What sets a state that its thing's boxes follow waits for the end (#11564): only there
+                            // the walkers' map is made with it.
+                            let not_here = |e: &form_runner::Effect| match e {
+                                form_runner::Effect::Here => false,
+                                form_runner::Effect::Set { field, .. } => {
+                                    !w.reach.followed(node, *field)
+                                }
+                                _ => true,
+                            };
                             if early
                                 && let Err(r) = self.emit(
                                     w.tree,

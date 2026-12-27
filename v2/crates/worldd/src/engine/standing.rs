@@ -206,8 +206,10 @@ impl Engine {
     ) -> Option<Outdated> {
         entry.get("geometry")?.get("solids_mm")?;
         let had = fields.get(&F_SOLIDS)?;
+        // What of it stands says its state (#11564), whatever size that is.
         if self.laid.seeded.contains(&id)
             || entry.get("roams").is_some()
+            || replica::kinds::follows::any(entry)
             || import_eden::entry_name(kind, fields) != plain(kind)
             || crate::buildsafe::rests_unboxed(
                 entry,

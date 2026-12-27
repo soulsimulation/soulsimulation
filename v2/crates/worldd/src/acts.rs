@@ -3425,6 +3425,16 @@ impl Reach for Sight<'_> {
         (!matches!(how, "one_hand" | "two_hands")).then(|| how.to_owned())
     }
 
+    fn follows(&self, out: &[Effect], from: usize) -> R<Vec<Effect>> {
+        crate::follows::entries_with(self.kinds, self.tree, out, from)
+    }
+
+    fn followed(&self, node: Id, field: u64) -> bool {
+        let n = self.tree.handle(node).and_then(|h| self.tree.node(h));
+        let entry = n.and_then(|n| entry_as_written(self.kinds, self.tree, &n));
+        entry.is_some_and(|e| replica::kinds::follows::fields(&e).contains(&field))
+    }
+
     /// #8300: each body, on whichever floor it stands, whose edge is within the sweep carried onto that floor
     /// ([`Sight::sweeps_onto`]) at a height the parts span, with the place nearest it clear of every part's sweep by its
     /// radius.
@@ -4094,6 +4104,8 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// How often in a row each thing's timer was refused for what is in its way (#11564).
+    again: BTreeMap<(Id, Name), u32>,
     /// The stocks that refill ([`crate::refill`]).
     refills: crate::refill::Refills,
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
@@ -6999,6 +7011,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            again: BTreeMap::new(),
             refills: Default::default(),
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
@@ -10039,6 +10052,62 @@ impl Acts {
         out
     }
 
+    /// `r`, the refusal of act `intent`, without the names of those of `bodies` that its asker may not see.
+    pub fn named_to(
+        &self,
+        tree: &Tree,
+        intent: Id,
+        mut r: Refusal,
+        bodies: impl Iterator<Item = Id>,
+    ) -> Refusal {
+        let Some(asker) = self.forms.asker(intent) else {
+            return r;
+        };
+        for body in bodies {
+            if r.detail.contains(&replica::world_model::show(body))
+                && !self.tells_of(tree, body, asker)
+            {
+                r.detail = crate::unstick::unnamed(&r.detail, body);
+            }
+        }
+        r
+    }
+
+    /// Timer `t`'s run ended as `how`: refused for who or what stands or lies where its thing would, it is set again a
+    /// while later (#11564), as nobody else asks for it.
+    fn timer_over(&mut self, tree: &Tree, t: Timer, how: &str, now: Micros) {
+        let key = (t.node, t.name.clone());
+        let tries = self.again.get(&key).copied().unwrap_or(0);
+        let (Some(wait), Some(_)) = (crate::follows::asks_again(how, tries), tree.handle(t.node))
+        else {
+            self.again.remove(&key);
+            return;
+        };
+        let pending = tree.timers_on(t.node).any(|(id, p)| id != t.id && p.name == t.name);
+        let Ok(timer) = self.mint.mint() else { return };
+        if pending {
+            return;
+        }
+        self.again.insert(key, tries.saturating_add(1));
+        self.forms.out.push(Effect {
+            envelope: replica::effects::Envelope {
+                sequence: 0,
+                at: now,
+                cause: replica::effects::Cause::World,
+                actor: Actor::World,
+                audience: replica::world_model::Audience::Everyone,
+                node: t.node,
+            },
+            body: Body::Timers(vec![TimerRec::Set {
+                timer,
+                due: now.saturating_add(wait),
+                name: t.name,
+            }]),
+            events: None,
+            rest: replica::effects::Rest::new(),
+        });
+    }
+
     /// After a tick's commits, `effects`: the timers of the refills that are due and that nothing started
     /// ([`crate::refill`]), to be written by the world and handed back to [`Acts::effect_timers`].
     pub fn refills(&mut self, tree: &Tree, effects: &[Effect], now: Micros) -> Vec<Effect> {
@@ -10188,7 +10257,7 @@ impl Acts {
     ///
     /// #8941: a sit refused at its wait's bound (`place-way-taken`) names the body then in its way; with either kept
     /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
-    pub fn ended(&mut self, tree: &Tree) -> Vec<(Id, String, Option<String>)> {
+    pub fn ended(&mut self, tree: &Tree, now: Micros) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
         self.stated.clear();
         let named = std::mem::take(&mut self.forms.way_named);
@@ -10215,7 +10284,9 @@ impl Acts {
                     (why, held) => why.or(held),
                 };
                 let id = self.runs.remove(&e.run)?;
-                self.timer_runs.remove(&id);
+                if let Some((t, _)) = self.timer_runs.remove(&id) {
+                    self.timer_over(tree, t, e.how.as_str(), now);
+                }
                 // Known still: an effect of it is in the log.
                 if approach && e.how.as_str() == BLOCKED && !self.forms.known(id) {
                     self.short.insert(id);

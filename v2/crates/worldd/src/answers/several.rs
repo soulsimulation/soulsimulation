@@ -101,7 +101,7 @@ pub(super) fn unseen(work: Vec<CheckJob>) -> Several {
 }
 
 /// `effects` as one part, numbered from `next`.
-fn numbered(header: &Header, next: u64, effects: &mut [Effect]) -> R<Part> {
+pub(crate) fn numbered(header: &Header, next: u64, effects: &mut [Effect]) -> R<Part> {
     for (e, n) in effects.iter_mut().zip(next..) {
         e.envelope.sequence = n;
     }
@@ -208,7 +208,11 @@ pub(super) fn check(
     while !stand.is_empty() {
         let mut effects: Vec<Effect> = stand.iter().flat_map(|s| s.3.iter().cloned()).collect();
         let puts = stand.iter().any(|s| matches!(s.2, One::SetDown(..)));
-        let judged = puts && stand.len() > 1;
+        // One that changes what stands of a thing is judged alone too (#11564), for that alone.
+        let shapes = |s: &(usize, CheckJob, One, Vec<Effect>)| {
+            matches!(s.2, One::Held(_)) && crate::follows::changes_what_stands(&s.3)
+        };
+        let judged = (puts && stand.len() > 1) || stand.iter().any(shapes);
         // A low thing's too, which alone goes down with none and is owed one ([`owed_map`]).
         let new_map = stand.iter().any(|s| match &s.2 {
             One::SetDown(_, c) => c.walk || sim::ground::walked_round(copy.tree(), c.thing),
@@ -223,8 +227,12 @@ pub(super) fn check(
                     // Each judged as its body's, as one set-down is ([`crate::setdown::check`]): G2's bodies name
                     // their Soul by its body, so what a body holds is not counted in use by it.
                     let mut theirs = Vec::with_capacity(effects.len());
-                    for (.., one, its) in &stand {
+                    for s in &stand {
+                        let (.., one, its) = s;
                         for mut e in its.iter().cloned() {
+                            if shapes(s) && !crate::follows::says_what_stands(&e) {
+                                continue;
+                            }
                             if let One::SetDown(_, c) = one {
                                 e.envelope.actor = Actor::Soul(c.body);
                             }
@@ -239,7 +247,10 @@ pub(super) fn check(
                         name: "setdown.unsafe-check",
                         detail,
                     })?;
-                    crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+                    match stand.len() {
+                        1 => crate::follows::verdict(&found)?,
+                        _ => crate::setdown::part_verdict(&found).map_err(|r| r.reason)?,
+                    }
                     Some((guard, by_class))
                 }
                 _ => None,
@@ -319,7 +330,18 @@ impl Clock {
             Some(One::SetDown(id, c)) => {
                 self.set_down.push((id, Ok((*c, shared.maps))));
             }
-            Some(One::Held(id)) => self.held_back.push((id, Ok(shared.maps))),
+            Some(One::Held(id)) => {
+                let Shared { mut maps, guard } = shared;
+                if let (Some(maps), Some((guard, by_class))) = (&mut maps, guard) {
+                    let judged = crate::follows::Judged {
+                        guard,
+                        by_class,
+                        souls,
+                    };
+                    maps.standing = Some(Box::new(judged));
+                }
+                self.held_back.push((id, Ok(maps)));
+            }
             None => {}
         }
     }
