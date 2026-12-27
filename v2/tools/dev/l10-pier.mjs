@@ -15,14 +15,17 @@ const say = (what, x, n) => console.log(`PIER ${what}: ${short(x, n)}`), where =
 const act = (what, ...a) => { const r = soul(...a, '--wait'); say(what, { ok: r.ok, code: r.code, detail: r.detail, phase: r.phase, body: where() }); return r; };
 say('pond', god('place', 'eden:pond', '--at', '0,20', '--size', '24x24')); await sleep(1000);
 act('out of the way', 'walk', '-8,0');
+// There before the deck is laid: they stay the ground's, as in every world that has such things already.
+const old = {}; for (const [k, ...w] of [['sit', 'eden:bench', '--at', '2,0.5,18', '--facing', 'w'], ['take_apple', 'eden:market_stall', '--at', '-2,0.5,20', '--facing', 'e', '--stocked']]) { const r = god('place', w[0], '--in', G, ...w.slice(1)); say(`before the pier: ${w[0]}`, r, 900); old[k] = Object.values(r.names ?? {})[0]; await sleep(900); }
 const pier = god('place', 'eden:pier', '--in', G, '--path', '[[0,0],[0,24]]', '--width', '9'); await sleep(1000);
 say('pier', pier, 1500); assert(pier.ok, 'the pier has to stand, or nothing here means anything');
 const P = pier.walked?.[0]?.id ?? pier.names?.[1], F = nodes().find((n) => n.parent === P && /floor/.test(n.kind));
 assert(F, 'its floor'); say('its floor', { id: F?.id, first: F?.fields?.[14]?.slice?.(0, 2), last: F?.fields?.[14]?.slice?.(-2) });
 act('walk to land beside', 'walk', '-8,0'); act('walk onto the deck', 'walk', '0,10'); const y = body().at[1]; act('walk to its end', 'walk', '0,22'); act('and back to land', 'walk', '-8,0');
+for (const [k, id] of Object.entries(old)) { act('  old: from land', 'walk', '-8,0'); const d = nodes().find((n) => n.id === id); say(`old, ${k}: held by`, d?.parent === G ? 'the ground' : d?.parent === F.id ? 'the deck' : d); act(`  old: ${k} there`, 'act', `${k}:${id}`); act('  old: from the deck', 'walk', '0,8'); act(`  old: ${k} again`, 'act', `${k}:${id}`); act('  up', 'walk', '-8,0'); }
 const put = async (what, ...words) => {
   const r = god('place', ...words); await sleep(900); const id = Object.values(r.names ?? {})[0], d = id ? nodes().find((n) => n.id === id) : null;
-  say(`put ${what}`, { ok: r.ok, code: r.code, detail: r.detail, no_way: r.no_way, parent: d?.parent === G ? 'the ground' : d?.parent === F?.id ? 'the deck' : d?.parent, at: d?.at }); return id;
+  say(`answer to ${what}`, r, 1100); say(`put ${what}`, { ok: r.ok, code: r.code, detail: r.detail, no_way: r.no_way, parent: d?.parent === G ? 'the ground' : d?.parent === F?.id ? 'the deck' : d?.parent, at: d?.at }); return id;
 };
 for (const [what, ...words] of [
   ['a bench, --in the ground, at its height', 'eden:bench', '--in', G, '--at', `2,${y},10`, '--facing', 'w'],
@@ -35,4 +38,5 @@ for (const [what, ...words] of [
 ]) { const id = await put(what, ...words); if (!id) continue; act('  from land', 'walk', '-8,0'); const does = /stall/.test(what) ? 'take_apple' : /lantern/.test(what) ? 'walk' : 'sit'; act(`  ${does} there`, 'act', `${does}:${id}`); act('  up', 'walk', '-8,0'); }
 act('walk into the bench on the deck', 'walk', `2,10`); act('back', 'walk', '-8,0');
 say('no way at all', god('check').no_way ?? null);
+{ const r = god('remove', P); say('the pier taken away', r, 900); await sleep(1500); for (const [k, id] of Object.entries(old)) act(`  old, no pier: ${k}`, 'act', `${k}:${id}`); }
 p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); process.exit(0);
