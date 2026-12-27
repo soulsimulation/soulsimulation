@@ -3,7 +3,7 @@
 //! boarded as before.
 
 use super::*;
-use crate::slots::STEP_ACROSS;
+use crate::slots::{CLIMB_SAMPLE, STEP_ACROSS};
 
 /// How far below the deck the boat's bottom lies, and how high its bench is over that, µm.
 const BELOW: i64 = 700_000;
@@ -100,7 +100,8 @@ fn feet(w: &mut World, t: &mut i64, until: i64) -> Vec<Vec3> {
 /// Level over the deck, level inside the boat, and up or down only between the two.
 fn on_things(what: &str, path: &[Vec3], gap: i64) {
     within_a_walk(what, path);
-    let (deck, inside) = (SIDE + gap, SIDE - clearance());
+    // The boat's side is found to a sample, so the way is level at the latest that much farther in.
+    let (deck, inside) = (SIDE + gap, SIDE - clearance() - CLIMB_SAMPLE);
     for (i, q) in path.iter().enumerate() {
         assert!(
             q.z < deck || q.y == 0,
