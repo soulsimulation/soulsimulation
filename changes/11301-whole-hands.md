@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Hands of Souls in clothes of the Women pack are whole: they have a palm and knuckles again, where the fingers began at the wrist and the back of the hand was open.
+Souls who wear one of nine women's tops have whole hands again, with a palm and knuckles. Before, the fingers began at the wrist, and the back of the hand was open.
