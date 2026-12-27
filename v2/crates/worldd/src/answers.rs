@@ -17671,6 +17671,15 @@ fn edit_checker(
                                         &mut e, &entries, &structure, &parts,
                                     )?;
                                     buildsafe::rest_as_kinds(&mut e, &entries, copy.tree(), &parts);
+                                    // One that brings things in as they stood keeps the heights its file says (#11249).
+                                    if stood.is_none() {
+                                        buildsafe::float_as_kinds(
+                                            &mut e,
+                                            &entries,
+                                            copy.tree(),
+                                            ground,
+                                        );
+                                    }
                                     crate::assembly::turned_into_slots(
                                         &mut e,
                                         &entries,
