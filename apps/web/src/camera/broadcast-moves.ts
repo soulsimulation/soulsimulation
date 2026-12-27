@@ -76,6 +76,8 @@ export type MoveIn = {
   tall?: number;
   /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */
   shown?: number;
+  /** Where the picture on screen looks, when there is one: a stage taken up again turns from there. */
+  on?: Vec3;
   /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
   nearer?: number;
 };

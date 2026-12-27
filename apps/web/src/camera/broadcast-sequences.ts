@@ -562,6 +562,8 @@ export class Lens extends Moves {
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
+    // (after a `reset`, the stage having let go for a frame: where the picture on screen looks)
+    if (!m.pose.cut) this.drawn ??= m.on ?? null;
     const was = this.drawn, e = m.pose.eye, out = this.film(m, a);
     if (m.pose.cut || !was) return out;
     if (apart(e, was, out.look) <= SCALES.snap) return out;
