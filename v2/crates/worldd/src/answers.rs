@@ -178,7 +178,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Counted, Tally};
+use sim::audit::{Auditor, Counted, Tally, Unchanged};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -2431,7 +2431,7 @@ struct Clock {
     tally: Tally,
     audit: usize,
     /// The auditor's faults, one counted line a name a pass, to the thread that prints them (#3422).
-    audit_out: SyncSender<Counted>,
+    audit_out: SyncSender<(u64, Counted)>,
     faults: u64,
     checkpoints: Option<Checkpoints>,
     /// Log records written, the input records included.
@@ -14196,7 +14196,7 @@ impl Clock {
         self.tally.add(&slice.faults);
         if slice.pass_ended {
             for c in self.tally.end() {
-                match self.audit_out.try_send(c) {
+                match self.audit_out.try_send((self.auditor.passes, c)) {
                     Ok(()) => AUDIT.sent(),
                     Err(_) => AUDIT.dropped(),
                 }
@@ -14605,13 +14605,17 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
 
 /// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
 /// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
-/// any line the clock dropped while this thread was behind, how many. A blocked stderr holds this thread, and the
-/// process's stderr lock with it. A write that fails is passed over, so this thread outlives a closed stderr. A drop
-/// happens only while the queue is full, so a line read after it always says it.
-fn print_audit(faults: Receiver<Counted>) {
+/// any line the clock dropped while this thread was behind, how many. A line that says what the pass before said is not
+/// written again ([`Unchanged`], #11380): a fault that stands is written once, and again when it changes. A blocked
+/// stderr holds this thread, and the process's stderr lock with it. A write that fails is passed over, so this thread
+/// outlives a closed stderr. A drop happens only while the queue is full, so a line read after it always says it.
+fn print_audit(faults: Receiver<(u64, Counted)>) {
     let mut said = 0;
-    for f in faults {
-        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+    let mut said_last = Unchanged::default();
+    for (pass, f) in faults {
+        if said_last.news(pass, &f) {
+            let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+        }
         AUDIT.printed();
         let dropped = AUDIT.drops();
         if dropped > said {
@@ -17663,6 +17667,11 @@ fn edit_checker(
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
                                 .and_then(|c| {
                                     crate::made_things::checked(&c.edit, &entries, copy.tree())
+                                        .map(|()| c)
+                                })
+                                // No slot is left with more things than it holds (#11380).
+                                .and_then(|c| {
+                                    crate::slot_room::within(&c.edit, &physical, copy.tree())
                                         .map(|()| c)
                                 })
                                 .map(|c| (basis, update, physical, brought, c))
