@@ -9,12 +9,12 @@
     "lower_3_front": { "role": "stand", "at_mm": [0, 0, 2250] },
     "lower_4_front": { "role": "stand", "at_mm": [437, 0, 2208] },
     "lower_5_front": { "role": "stand", "at_mm": [858, 0, 2080] },
-    "upper_1_front": { "role": "stand", "at_mm": [-1089, 0, 2525] },
-    "upper_2_front": { "role": "stand", "at_mm": [-665, 0, 2668] },
-    "upper_3_front": { "role": "stand", "at_mm": [-223, 0, 2741] },
-    "upper_4_front": { "role": "stand", "at_mm": [223, 0, 2741] },
-    "upper_5_front": { "role": "stand", "at_mm": [665, 0, 2668] },
-    "upper_6_front": { "role": "stand", "at_mm": [1089, 0, 2525] }
+    "upper_1_behind": { "role": "stand", "at_mm": [-1513, 0, 3508] },
+    "upper_2_behind": { "role": "stand", "at_mm": [-924, 0, 3707] },
+    "upper_3_behind": { "role": "stand", "at_mm": [-310, 0, 3807] },
+    "upper_4_behind": { "role": "stand", "at_mm": [310, 0, 3807] },
+    "upper_5_behind": { "role": "stand", "at_mm": [924, 0, 3707] },
+    "upper_6_behind": { "role": "stand", "at_mm": [1513, 0, 3508] }
   },
   "slots": {
     "lower_1": {
@@ -69,7 +69,7 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [-1267, 480, 2938],
-      "stand": "upper_1_front",
+      "stand": "upper_1_behind",
       "row": "upper",
       "place": 1,
       "end": "first"
@@ -79,7 +79,7 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [-774, 480, 3105],
-      "stand": "upper_2_front",
+      "stand": "upper_2_behind",
       "row": "upper",
       "place": 2
     },
@@ -88,7 +88,7 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [-260, 480, 3189],
-      "stand": "upper_3_front",
+      "stand": "upper_3_behind",
       "row": "upper",
       "place": 3
     },
@@ -97,7 +97,7 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [260, 480, 3189],
-      "stand": "upper_4_front",
+      "stand": "upper_4_behind",
       "row": "upper",
       "place": 4
     },
@@ -106,7 +106,7 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [774, 480, 3105],
-      "stand": "upper_5_front",
+      "stand": "upper_5_behind",
       "row": "upper",
       "place": 5
     },
@@ -115,13 +115,13 @@
       "posture": "sit",
       "most": 1,
       "at_mm": [1267, 480, 2938],
-      "stand": "upper_6_front",
+      "stand": "upper_6_behind",
       "row": "upper",
       "place": 6,
       "end": "last"
     }
   },
-  "geometry": { "bounds_mm": [7000, 500, 7000] },
+  "geometry": { "bounds_mm": [7000, 500, 7000], "solids_mm": [[-1431, 2290, 430, 250, -32000, 0, 320], [-744, 2595, 430, 250, -16003, 0, 320], [0, 2700, 430, 250, 0, 0, 320], [744, 2595, 430, 250, 16003, 0, 320], [1431, 2290, 430, 250, 32000, 0, 320], [-1696, 2714, 500, 250, -32000, 0, 480], [-882, 3076, 500, 250, -16003, 0, 480], [0, 3200, 500, 250, 0, 0, 480], [882, 3076, 500, 250, 16003, 0, 480], [1696, 2714, 500, 250, 32000, 0, 480]] },
   "forms": {
     "sit": {
       "who": "anyone",

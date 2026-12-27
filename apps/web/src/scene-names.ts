@@ -5,7 +5,7 @@
 // stream's nodes.
 import { activityWords, knownPlace, looksLikeId } from './place-names.ts';
 import { thingWords } from './v2-engine/doing.ts';
-import type { NodeRec } from './v2-engine/source/source.ts';
+import { USES, type NodeRec } from './v2-engine/source/source.ts';
 import { placedOf } from './v2-engine/world-state.ts';
 
 /** Somebody in a scene: the page's entity id, the public name (null: not known yet), and whether it is the viewer's own. */
@@ -224,7 +224,7 @@ export class SceneReader {
       if (load) out.load = { what: called ? (/^[a-z]/.test(called) ? thingWords(null, called) : called) : thingWords(null, load.kind), to: site && !under(site.kind) ? words(site.placeName ?? site.name) ?? thingWords(null, site.kind) : null };
     } else if (node && members.length > 1 && Number(node.fields?.[2] ?? 2) !== 1) out.shared = sharedWords(node.kind);
     const seat = common((n) => n.parent && !under(nodes.get(n.parent)?.kind ?? ':ground') ? n.parent : null), on = seat ? nodes.get(seat) : undefined;
-    const used = seat ?? common((n) => link(n, 'souls:reserves')), thing = used ? nodes.get(used) : undefined;
+    const used = seat ?? common((n) => n.links?.find(([t]) => USES.has(t))?.[1]), thing = used ? nodes.get(used) : undefined;
     const named = thing && words(thing.placeName), called = thing && (named ?? cap(plain(thing.kind).replace(/[-_]+/g, ' ')));
     // (aboard: it goes on a course, or its kind has its own way of being driven)
     if (on && (on.course || on.roam) && called) out.aboard = called; else if (called) Object.assign(out, { thing: called, bare: !named, going: !seat && !out.idle && /^(walk|run)/.test(out.doing ?? '') });
