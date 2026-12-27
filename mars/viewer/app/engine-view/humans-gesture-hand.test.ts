@@ -54,7 +54,9 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
           t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries(drawn).map(([k,v])=>[k,[v.left.lift.toFixed(3),v.right.lift.toFixed(3)]]))));
           for(const hand of ['left','right'] as const){
             const other=hand==='left'?'right':'left';
-            assert(drawn[hand][hand].lift>drawn[hand][other].lift+.08,`${hand}: the ${hand} arm is the one raised (${drawn[hand][hand].lift} vs ${drawn[hand][other].lift})`);
+            // (#11395: a touch is about as high as a lap: seated, the arm that touches is the one whose palm has left the place where it rests while the other arm touches)
+            if(activity==='touch'&&seated){const gone=(side:'left'|'right')=>Math.hypot(...drawn[hand][side].palm.map((v,k)=>v-drawn[side==='left'?'right':'left'][side].palm[k]));assert(gone(hand)>.08,`${hand}: the ${hand} palm is ${gone(hand)} m from where it rests`);}
+            else assert(drawn[hand][hand].lift>drawn[hand][other].lift+.08,`${hand}: the ${hand} arm is the one raised (${drawn[hand][hand].lift} vs ${drawn[hand][other].lift})`);
           }
           // The same gesture either side: the raised palm about as high on the left as on the right (a standing left wave
           // is the rig's own Wave clip, a little lower than the pose).
