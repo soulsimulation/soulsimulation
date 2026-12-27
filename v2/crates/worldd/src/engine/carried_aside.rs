@@ -11,9 +11,9 @@
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
 //! - **When.** A crew stopped on its way goes aside once it has held its part there for [`GOES_BY`] more.
-//! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, crews of two
-//!   (a larger one holds, as it did). With no place, or past them, the crew holds, the build says who stands where, and
-//!   the set-down is asked again each pass, as before.
+//! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, for crews
+//!   of two or more (#11082), at once where somebody beneath was asked aside and keeps that place. With no place, or past
+//!   them, the crew holds, the build says who stands where, and the set-down is asked again each pass, as before.
 //! - **After it** the part lies free and its place is passed over ([`Engine::passes_over`]) until what stopped it has
 //!   moved: then the build takes the part up again by itself.
 //!
@@ -40,6 +40,8 @@ const STEPS_OFF: Micros = 5_000_000;
 pub(super) const GOES_BY: Micros = crate::assembly::STALLED_CLEARABLE - LED_GIVEN_UP;
 /// How much higher than its carriers' floor a part on bare ground may rest, µm.
 const BARE: i64 = 10_000;
+/// How long after their minute whoever was asked aside is taken to keep their place: one who is idle is led off first.
+const KEEPS: Micros = 5_000_000;
 
 /// How far apart the stretches `a` and `b` lie on the ground, µm: 0 where they cross.
 fn stretches_apart(a: [Vec3; 2], b: [Vec3; 2]) -> i64 {
@@ -68,6 +70,8 @@ pub(in crate::engine) struct Aside {
     went: Vec<Vec3>,
     since: Micros,
     looked: Option<Micros>,
+    /// Since when its crew is as near as it comes, with one of them not at rest.
+    ends: Option<Micros>,
 }
 
 /// Why a crew looks for a place aside.
@@ -117,11 +121,15 @@ fn meets(here: &Quad, ends: [(Vec3, i64); 2], (p, r): ([i64; 2], i64), by: [i64;
         let n = (by[0].abs().max(by[1].abs()) / RING).max(1);
         (1..=n).any(|k| stands_in(&moved(here, by.map(|v| v * k / n)), p, r))
     };
-    part || ends.iter().any(|&(v, own)| {
-        let v = flat(v);
-        let to = Vec3::new(v.x + by[0], 0, v.z + by[1]);
-        off_way(at, [v, to]) < own + r && toward([v, v])
-    })
+    part || ends.iter().any(|end| holder_meets(*end, (p, r), by))
+}
+
+/// The same for one holder alone, who stands at `v` with its radius.
+fn holder_meets((v, own): (Vec3, i64), (p, r): ([i64; 2], i64), by: [i64; 2]) -> bool {
+    let (at, v) = (Vec3::new(p[0], 0, p[1]), Vec3::new(v.x, 0, v.z));
+    let to = Vec3::new(v.x + by[0], 0, v.z + by[1]);
+    let [x, z] = beside_line(at, [v, v]);
+    off_way(at, [v, to]) < own + r && x * i128::from(by[0]) + z * i128::from(by[1]) > 0
 }
 
 impl Engine {
@@ -160,13 +168,18 @@ impl Engine {
             },
             Back::Looking | Back::Turning => Step::Waits(a.said.clone()),
             Back::Hold => {
+                // #11082: one who cannot come to its place by the part walks on the spot, and would never be at rest.
+                let late = now - *a.ends.get_or_insert(now) > STILL;
+                if late {
+                    self.led.remove(&crew);
+                }
                 let c = &b.runner.controller;
                 let crew = self.activities.members(crew).unwrap_or_default();
                 let still = |m: &Member| {
                     b.moving(m.body).is_none()
                         && c.body(m.body).is_some_and(|v| v.linear == Vec3::ZERO)
                 };
-                match crew.iter().all(still) {
+                match late || crew.iter().all(still) {
                     true => Step::Rests(a.why.0.clone(), a.why.1),
                     false => Step::Waits(a.said.clone()),
                 }
@@ -198,6 +211,7 @@ impl Engine {
             went: Vec::new(),
             since: now,
             looked: None,
+            ends: None,
         });
         // A way it was on is over, or this would not be asked: with no other, the crew goes on with its ordinary part.
         a.way = None;
@@ -206,7 +220,11 @@ impl Engine {
             let below = self.beneath(tree, &b.runner.controller, crew, now);
             let members = self.activities.everyone(parent).unwrap_or_default();
             let ours = |id: &Id| members.iter().any(|m| m.body == *id);
+            // #11082: who was asked to go and keeps that place is not waited for, by however many hold the part.
+            let keeps = |id: &Id| self.asked_aside.keeps_there(parent, *id, now - KEEPS);
+            let kept = below.iter().any(keeps);
             let first = match cause {
+                Because::Refused(_) if kept => 0,
                 Because::Refused(most) if below.iter().any(ours) => most.max(STEPS_OFF),
                 Because::Refused(most) => most,
                 Because::Lets(_) => 0,
@@ -227,7 +245,8 @@ impl Engine {
                     (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far)))
                 }
             };
-            if let Some((way, far)) = way {
+            if let Some((mut way, far)) = way {
+                way.aside = true;
                 let who = |ids: &BTreeSet<Id>| {
                     let seen = ids.iter().all(|id| self.open_obstacle(tree, *id));
                     match seen {
@@ -255,7 +274,7 @@ impl Engine {
                     ),
                 );
                 a.went.push(way.front);
-                a.way = Some(way);
+                (a.way, a.ends) = (Some(way), None);
             }
         }
         self.asides.insert(crew, a);
@@ -413,11 +432,13 @@ impl Engine {
     ) -> Option<(Return, i64)> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
-        // A crew of two only, as on a leave's way back: a larger one holds.
-        let [_, _] = self.bound_crew(tree, k)?.crew.as_slice() else {
-            return None;
-        };
+        let all = self.bound_crew(tree, k)?.crew;
         let ((f, front), (h, back)) = self.ends_now(tree, c, crew)?;
+        let beside = all.iter().filter(|m| ![f.body, h.body].contains(&m.body));
+        let beside: Option<Vec<(Id, Vec3)>> = beside
+            .map(|m| Some((m.body, stands_on(tree, c, k.ground, m.body).ok()?)))
+            .collect();
+        let beside = beside?;
         let here = k.landing(front, back).ok()?;
         let radius = |id| class_radius(c, id) * 1000;
         let ends = [(front, radius(f.body)), (back, radius(h.body))];
@@ -431,7 +452,7 @@ impl Engine {
         let level = (front.y + back.y) / 2;
         let on = Onto::with_places(k.ground, places);
         let bodies: Vec<([i64; 2], i64)> = (c.ids())
-            .filter(|id| *id != f.body && *id != h.body)
+            .filter(|id| !all.iter().any(|m| m.body == *id))
             .filter_map(|id| Some((beside_in(tree, c, (&on, level), id)?, radius(id))))
             .filter(|(p, r)| off_way(Vec3::new(p[0], 0, p[1]), [front, back]) <= about + r)
             .collect();
@@ -476,7 +497,14 @@ impl Engine {
         for (shut, by) in rings {
             let (to, back_to) = (over(front, by), over(back, by));
             let lands = moved(&here, by);
+            let barred = |(id, at): &(Id, Vec3)| {
+                let meets =
+                    |&(p, r): &([i64; 2], i64)| holder_meets((*at, radius(*id)), (p, r), by);
+                bodies.iter().any(meets)
+                    || !way_is_ground(c, &b.town, k.ground, *id, *at, over(*at, by))
+            };
             if went.iter().any(|p| apart(*p, to) < RING)
+                || beside.iter().any(barred)
                 || (bodies.iter())
                     .any(|&(p, r)| stands_in(&lands, p, r) || meets(&here, ends, (p, r), by))
                 || !way_is_ground(c, &b.town, k.ground, f.body, front, to)

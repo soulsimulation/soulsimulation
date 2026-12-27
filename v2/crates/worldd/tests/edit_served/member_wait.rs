@@ -115,6 +115,15 @@ fn i9242_a_part_over_a_body_that_stays_is_carried_aside_and_set_down() {
     waits("member-wait-fixed-refused-stays", stays);
 }
 
+/// #9242: nobody is in the way, but something lies under the held part and the part would tip on it. Its crew carries it
+/// aside, sets it down there and has its hands free; the place is passed over as ever.
+#[test]
+fn i9242_a_part_that_would_tip_once_its_place_is_given_up_is_carried_aside_and_set_down() {
+    let clear = waits("member-wait-clear-tips", None);
+    let tips = Some((Blocker::Fixed, clear));
+    waits("member-wait-fixed-refused-tips", tips);
+}
+
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
 /// answered once the body has gone and the part rests, and the place is not passed over.
 #[test]
@@ -704,6 +713,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::write(entries.join("yard_post.json"), POST).unwrap();
     fs::write(entries.join("yard_wall.json"), WALL).unwrap();
+    fs::write(entries.join("yard_stone.json"), STONE).unwrap();
     fs::copy(kinds.join("food/apple.json"), entries.join("apple.json")).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
@@ -725,8 +735,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         short_soul(&w, 5);
     }
     let socket = d.join("s");
-    // A crew of two that finds no place aside (#9242) holds on; the shade's cloth is held by four, who look for none.
-    let holds_on = refused && !shade && (tag.ends_with("-leave") || tag.ends_with("-held"));
+    // A crew that finds no place aside (#9242) holds on.
+    let holds_on = refused && (tag.ends_with("-leave") || tag.ends_with("-held"));
     let no_aside = [("WORLDD_TEST_NO_ASIDE", "1")];
     let server = serve_clocked_env(&w, &socket, if holds_on { &no_aside } else { &[] });
     server.line("listening ", 120);
@@ -1181,10 +1191,16 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         if kept {
             waits_without(&w, stranger);
         }
+        // Once it was asked aside (#11082) the same words go on to say so.
+        let same = |now: &Wait| {
+            let of = |s: &Wait| (s.name.clone(), s.tested, s.body, s.thing);
+            of(now) == of(&said) && now.words.starts_with(&said.words)
+        };
         for _ in 0..40 {
             pass(&w, Duration::from_millis(250));
             assert!(rests(), "{tag}: not taken up under the body");
-            assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
+            let now = said_on(&w, parent);
+            assert!(now.as_ref().is_some_and(same), "{tag}: {now:?}");
         }
         assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
         if own {
@@ -1370,6 +1386,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         // Keep the single-place shade blocked for another twelve seconds.
         let held_until = if shade { 73 } else { 65 };
+        // #11082: one who says nothing is led off some seconds after the minute, and the part goes down then. So once its
+        // place is passed over this one says that it stays, but for the one who joins.
+        let mut silent = !tag.contains("-joins-");
         while !clears && since() < Duration::from_secs(held_until) {
             until_clear();
             let now = said_on(&w, parent);
@@ -1377,6 +1396,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 now.as_ref().is_some_and(|s| s.body == Some(stranger)),
                 "{tag}: named: {now:?}"
             );
+            if silent
+                && waits_since(&w, begun, parent)
+                    .iter()
+                    .any(|(_, s)| passed(s))
+            {
+                says_it_stays(&mut stranger_hand, parent, tag);
+                silent = false;
+            }
             if (at_limit || later) && departure.is_none() && since().as_micros() >= ask_at {
                 let k = bodies
                     .iter()
@@ -2009,8 +2036,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 );
                 if occupied {
                     // The place is passed over a minute from the first refusal, and the held part goes on to the other.
-                    seated_in(&w, parent, stock, (site, next.expect("open")), tag);
                     let over = format!("place {target} is passed over until {it} has moved");
+                    let from = world_tick(&w);
+                    while !(waits_since(&w, cursor, parent).iter())
+                        .any(|(_, s)| s.words.starts_with(&over))
+                    {
+                        let now = said_on(&w, parent);
+                        assert!(world_since(&w, from) < Duration::from_secs(80), "{now:?}");
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    says_it_stays(&mut stranger_hand, parent, tag);
+                    seated_in(&w, parent, stock, (site, next.expect("open")), tag);
                     let said = waits_since(&w, cursor, parent);
                     let (at, over) = said
                         .iter()
@@ -2079,12 +2115,13 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             .contains(&format!("is passed over until {it} has moved")),
                         "{passed:?}"
                     );
-                    assert!(passed.words.ends_with(&wait.words), "{passed:?}");
+                    assert!(passed.words.contains(&wait.words), "{passed:?}");
                     assert_eq!(
                         (&passed.name, passed.tested, passed.body, passed.thing),
                         (&wait.name, Some(1), Some(stranger), None)
                     );
                     // Nothing moved the body, and the part is not taken up again while it stands there.
+                    says_it_stays(&mut stranger_hand, parent, tag);
                     for _ in 0..20 {
                         pass(&w, Duration::from_millis(250));
                         assert_eq!(
@@ -2244,10 +2281,25 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
                         assert_eq!(got.kind, 1, "{got:?}");
                     }
-                    let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
-                    stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
-                    let got = socket_end(&mut stranger_hand.s);
-                    assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
+                    let tips = tag.ends_with("-tips");
+                    if tips {
+                        // Nobody comes: a stone is laid under the part, 350 mm from its middle toward one carrier.
+                        let (dx, dz) = (x / 1000 - testworld::SITE_X, z / 1000 - testworld::YARD_Z);
+                        let mut stone = match (k.x - f.x).abs() > (k.z - f.z).abs() {
+                            true => ground("yard:stone", dx + 350, dz),
+                            false => ground("yard:stone", dx, dz + 350),
+                        };
+                        let Op::Place { name, .. } = &mut stone else {
+                            unreachable!()
+                        };
+                        *name = 1;
+                        edit_more(&w, &socket, author, &[stone]);
+                    } else {
+                        let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
+                        stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
+                        let got = socket_end(&mut stranger_hand.s);
+                        assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
+                    }
                     assert!(
                         world_since(&w, blocked_at) < Duration::from_secs(9),
                         "it stands there before the ten seconds are up"
@@ -2276,7 +2328,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         replayed_state(&w, &served_copy(&w).0);
                         return blocked_by.expect("a blocked build").1;
                     }
-                    if tag.ends_with("-stays") {
+                    if tips || tag.ends_with("-stays") {
                         let mut decided = None;
                         while where_is(&w, stock).0 != Some(w.ground) || decided.is_none() {
                             let now = looked(served_copy(&w).0.tree());
@@ -2300,7 +2352,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             world_since(&w, blocked_at),
                             flat(lies, Vec3::new(x, 0, z)) / 1000
                         );
-                        assert!(aside.is_some(), "{said:?}");
+                        let words = &aside.unwrap_or_else(|| panic!("{said:?}")).1.words;
+                        assert_eq!(words.contains("it would tip"), tips, "{words}");
                         assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
                         assert_eq!(decided.unwrap().thing, thing, "passed over for the thing");
                         replayed_state(&w, &served_copy(&w).0);
@@ -2982,6 +3035,13 @@ fn passed_over_in(
     }
 }
 
+/// #11082: the Soul of `hand` answers build `build`, which asked it aside, that it stays. One who says nothing is led off
+/// after its minute.
+pub(super) fn says_it_stays(hand: &mut Hand, build: Id, tag: &str) {
+    let got = hand.act("activity:decline", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{tag}: it says that it stays: {got:?}");
+}
+
 /// #8717 part 2: waits until `stock` is seated in `place` of `site`, within 90 s of world time.
 fn seated_in(w: &Seeded, build: Id, stock: Id, (site, place): (Id, u64), tag: &str) {
     let from = world_tick(w);
@@ -3432,6 +3492,18 @@ pub(super) fn station_kept(
         }
         return;
     }
+    // #11082: one who says nothing is led off after its minute, and the build is finished. This one says that it stays.
+    until("it is asked aside", 60, &mut || {
+        let log = logged_all(w);
+        let mut events =
+            (log.iter().flat_map(|p| p.effects.iter())).flat_map(|e| e.events.iter().flatten());
+        events.any(|v| {
+            v.name.as_str() == "souls:make-way"
+                && v.fields.contains_key(&8)
+                && v.fields.get(&3) == Some(&by.to_value())
+        })
+    });
+    says_it_stays(&mut b.opener, parent, tag);
     until("every other place is filled", 300, &mut || {
         filled() == slots.len() - short && says().is_some()
     });
@@ -3805,6 +3877,11 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 /// A post 2.4 m tall that no crew can carry.
 const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
   "geometry": {"bounds_mm": [200, 2400, 200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A stone too high to step over: a long part put down on it off its middle would tip.
+const STONE: &str = r#"{"format": "souls-entry/1", "kind": "yard:stone", "owner": "thing",
+  "geometry": {"bounds_mm": [300, 240, 300]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A low wall, as long as the places beside a body are searched along one line.

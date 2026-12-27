@@ -51,6 +51,9 @@
 //!   the target's node, or within half the link's width and half that of its line (placed on the open ground by its
 //!   building's frame).
 
+mod past;
+pub use past::Bystander;
+
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
@@ -268,6 +271,9 @@ pub struct Town {
     /// One route search scratch per thread asking (N17b, #3255): the first is [`Town::view`]'s.
     scratches: Vec<ClassScratch>,
     crossings: BTreeMap<Id, Crossing>,
+    /// Who stands at rest on the floors of things, as the last tick had them, while one of them stays there by its own
+    /// order; else none (#11082, [`Town::past`]).
+    pub stood: Vec<Bystander>,
     /// Where each link is in `buildings` (building, link), the first that holds it: read every tick by each walker
     /// with a link ahead, so not searched for (#3213).
     link_at: BTreeMap<Id, (usize, usize)>,
@@ -1355,6 +1361,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions,
             basis,
             square_pieces,
@@ -3680,6 +3687,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions: self.versions.clone(),
             basis: self.basis.clone(),
             square_pieces: self.square_pieces.clone(),
@@ -3738,6 +3746,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions: Versions::default(),
             basis,
             square_pieces,
@@ -5294,7 +5303,7 @@ impl Town {
                 .ok_or_else(|| refusal("body-class-unprepared", "no prepared geometry"))?;
             (&mut g.map, &g.link_at, g.buildings.as_slice())
         };
-        let (legs, ground, squares, metrics) = plan_on(
+        let (mut legs, ground, squares, metrics) = plan_on(
             &mut MapRef::Own(map),
             &self.tree,
             link_at,
@@ -5307,6 +5316,7 @@ impl Town {
         )?;
         self.planned.insert(body.id, ground);
         self.planned_squares.insert(body.id, squares);
+        self.legs_past(body, &mut legs);
         Ok((legs, metrics))
     }
 }
@@ -6773,12 +6783,17 @@ impl Town {
                     *p = to_here(*p, &b.place).map_err(out)?;
                 }
             }
+            // #11082: beside whoever stays on its middle, as near as may be to where the walker sets out.
+            let [by, off] = self.past(l, near, body, Some(p)).unwrap_or([Vec3::ZERO; 2]);
+            for q in &mut line {
+                *q = Vec3::new(q.x + by.x, q.y, q.z + by.z);
+            }
             if let Some(e) = far {
-                let stand = map
-                    .spot_near(to, e.middle(), AT_EDGE)
-                    .map_or(e.middle(), |s| {
-                        Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
-                    });
+                let m = e.middle();
+                let aim = Vec3::new(m.x + off.x, m.y, m.z + off.z);
+                let stand = map.spot_near(to, aim, AT_EDGE).map_or(aim, |s| {
+                    Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+                });
                 let stand = self
                     .landing(body, to, stand)
                     .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;
