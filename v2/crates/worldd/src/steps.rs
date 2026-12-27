@@ -4876,6 +4876,31 @@ impl Engine {
         next
     }
 
+    /// The way of the part that `crew` carries for place `slot` of `plan`, from the end of the walk that takes its members
+    /// to `ends`, past where its node is to come first when that is known, into that place.
+    fn onward(
+        &self,
+        tree: &Tree,
+        carry: &sim::activity::carry::Carry,
+        crew: Id,
+        (plan, slot): (Id, u64),
+        ends: &[(Id, [Vec3; 2])],
+    ) -> Option<[[Vec3; 2]; 2]> {
+        use crate::assembly::Approach;
+        let [(_, [_, f]), (_, [_, b]), ..] = ends else {
+            return None;
+        };
+        let ground = tree.handle(carry.ground)?;
+        let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, ground).ok()?;
+        let place = places.iter().find(|(k, _)| *k == slot)?.1;
+        let end = Vec3::new((f.x + b.x) / 2, place.y, (f.z + b.z) / 2);
+        let via = match self.asm.as_ref()?.approaches.get(&crew).map(|a| &a.approach) {
+            Some(Approach::Straight(at) | Approach::Feed(at, _)) => *at,
+            _ => end,
+        };
+        Some([[end, via], [via, place]])
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn joined_clearance_place(
         &self,
@@ -4889,7 +4914,7 @@ impl Engine {
         clearance: &mut JoinedClearance,
     ) -> R<Option<(Id, Vec3, Quat)>> {
         let c = &b.runner.controller;
-        let Some((carry, hands, (plan, _))) = self.working_part(tree, c, clearance.child, now)
+        let Some((carry, hands, (plan, slot))) = self.working_part(tree, c, clearance.child, now)
         else {
             clearance.walk = None;
             return Ok(None);
@@ -5107,8 +5132,25 @@ impl Engine {
                 let d = ring * sim::spots::PITCH;
                 [(d, 0), (-d, 0), (0, d), (0, -d)]
             });
-            let candidates = search.filter_map(|(dx, dz)| at.plus(Vec3::new(dx, 0, dz)).ok());
-            for point in candidates.chain(retry_points) {
+            // #11488: past others who stand beside it, or farther off, where none of these will do.
+            let farther = (1..=2 * sim::spots::RINGS).flat_map(|ring| {
+                let d = ring * sim::spots::PITCH;
+                let e = d * 707 / 1_000;
+                let straight = [(d, 0), (-d, 0), (0, d), (0, -d)];
+                ([(e, e), (e, -e), (-e, e), (-e, -e)].into_iter())
+                    .chain(straight.into_iter().filter(move |_| ring > sim::spots::RINGS))
+            });
+            let point = |(dx, dz)| at.plus(Vec3::new(dx, 0, dz)).ok();
+            let mut points: Vec<_> = (search.filter_map(point))
+                .chain(retry_points)
+                .chain(farther.filter_map(point))
+                .collect();
+            // First those its part doesn't come through later, on the rest of its way into its place.
+            if let Some(way) = self.onward(tree, carry, clearance.child, (plan, slot), &ends) {
+                let by = carry.load.half_length + class_radius(c, m.body) * 1000 + STEP_CLEAR_MORE;
+                points.sort_by_key(|p| !way.iter().all(|leg| clear_of_way(*p, *leg, by)));
+            }
+            for point in points {
                 check_delta(at, point)?;
                 let at_capacity = clearance.full(m.intent, ground);
                 let rejection = clearance.rejected.get_mut(&(m.intent, ground, point));
