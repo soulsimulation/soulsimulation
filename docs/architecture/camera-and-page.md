@@ -20,7 +20,9 @@ back to the engine.
 |---|---|
 | The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
 | Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/WorldDirector.ts`, asked by `apps/web/src/WorldBroadcast.ts`; as built in `docs/design/auto-camera.md` |
-| Broadcast: filming a Soul or a scene (one path: the planner, beat by beat, with its pans and zooms) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-programme.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/` |
+| Broadcast: filming a Soul or a scene (one path: the planner, beat by beat; the lens is chosen on the cut and stands until the next, #11216) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-sequences.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/`; indoors `camera/interior.ts` |
+| Broadcast: leaving a picture with nothing to see | `apps/web/src/broadcast-empty.ts` |
+| Broadcast's scenes as channels: ← and →, a sideways swipe or the line under the camera button choose a scene, and Broadcast stays there until "Back to automatic" or the scene's end (#10946) | `apps/web/src/scene-channels.ts`, `scene-press.ts`, `scene-stay.ts`, `scene-hold.ts`, `SceneLine.tsx`, loaded by `scenes-load.ts` |
 | Broadcast: the ride shot and the town views | `apps/web/src/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/WorldTour.ts` |
 | Follow (the default): choosing and holding the shot round one Soul, a ride, a room | `apps/web/src/camera/follow-page.ts` over `camera/planner/` (planner, shots, subject), `camera/executor.ts`, `camera/world-facts.ts`, `camera/rides.ts`, `camera/interior.ts`, `camera/space-map/` |
 | A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
@@ -29,6 +31,7 @@ back to the engine.
 | Manual camera: drag, wheel, pinch, keys, double-click to go into a building or out of it (`apps/web/src/camera/enter-building.ts` chooses the room, the place and the way: through an open door in the light, else by a short dark) or to land at a person's height before a place (`apps/web/src/camera/landing.ts`) | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
+| The lens of the viewer's own camera: back to the page's 45° after Broadcast, in 0.8 s | `apps/web/src/camera/free-lens.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
 | The first framing on arrival | `apps/web/src/viewer-arrival.ts` |
 | A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` exposes `v2.capture` through `LiveWorld.tsx`. The [Soul client's shoot command](https://github.com/soulsimulation/soul/blob/main/src/shoot/shoot.mjs) reads it. |
@@ -46,6 +49,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 | The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `framePlace`, `frameLocation` and the rest. These are presentation only. |
 | The camera's controls and help on screen | `apps/web/src/ViewerFrame.tsx` |
 | Labels, speech, cards over bodies | `LiveWorld.tsx` (labels and the speech layer, which read the same frame as the camera) |
+| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/subtitles.ts`, `Subtitles.tsx` |
 
 ## How the old page's camera reads the new engine's bodies
 
@@ -111,12 +115,13 @@ v2 adapter turns the engine's public stream into that frame's input.
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
 6. **The camera.** For each Soul, `LiveWorld.tsx` looks up its entity in that frame (`at.entities[soul.entityId]?.p`,
-   line 995). For the Soul being followed, that position is the focus (line 1019). Follow aims one metre above it
-   (line 1054), `WorldFollow` chooses the shot, and `WorldFollowMotion` carries the camera there. While the followed
-   Soul rides (its activity is `ride`, or it stands in a ride carrier's basket), the aim tracks it without lag and
-   `WorldFollow.riding` keeps the camera outside the vehicle: at least `RIDE.distance` out and between `RIDE.pitch`
-   and `RIDE.top` above the rider, never in or under the vehicle, which is camera-transparent. Broadcast
-   reads its subject's position from the same frame (line 990).
+   line 995). For the Soul being followed, that position is the focus (line 1019). Follow's planner reads it, and the
+   Soul's next second, from the chunks (`camera/follow-page.ts`). The old Follow, which carries the view after the
+   viewer's drag or zoom and with `?camera=old`, aims one metre above it (line 1054): `WorldFollow` chooses the shot, and
+   `WorldFollowMotion` carries the camera there. While its Soul rides (its activity is `ride`, or it stands in a ride
+   carrier's basket), the aim tracks it without lag and `WorldFollow.riding` keeps the camera outside the vehicle: at
+   least `RIDE.distance` out and between `RIDE.pitch` and `RIDE.top` above the rider, never in or under the vehicle,
+   which is camera-transparent. Broadcast reads its subject's position from the same frame (line 990).
 
 So the camera sees a v2 body exactly where the page draws it, at the same tick. It follows the page's take entity
 (`soul.entityId`, which `bridge.ts` derives from the v2 node id), never a v2 node directly, and it needs nothing from
