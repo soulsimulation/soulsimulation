@@ -144,7 +144,10 @@ impl<'a> Record<'a> {
         let more = all.iter().filter(|(k, _)| !SHOWN.contains(&k.as_str()));
         let inner = self.forms.iter().filter_map(|(_, f)| f.obj()).flatten();
         let odd = inner.filter(|(k, _)| {
-            !["who", "starts", "takes", "needs", "steps", "effects", "stages"].contains(&k.as_str())
+            ![
+                "who", "starts", "takes", "needs", "steps", "effects", "stages",
+            ]
+            .contains(&k.as_str())
         });
         more.chain(odd).any(|(_, v)| names(v, name))
     }
@@ -355,7 +358,11 @@ fn left<'a>(r: &Record<'_>, f: &'a Json) -> Result<BTreeMap<&'a str, Left<'a>>, 
             return Err(match before.by.last() {
                 Some((_, other)) => (
                     at,
-                    format!("it needs that {} and that {}: never both", asks(other), asks(n)),
+                    format!(
+                        "it needs that {} and that {}: never both",
+                        asks(other),
+                        asks(n)
+                    ),
                     "leave one of the two out, or make two acts of it".to_owned(),
                 ),
                 None => (
@@ -363,7 +370,8 @@ fn left<'a>(r: &Record<'_>, f: &'a Json) -> Result<BTreeMap<&'a str, Left<'a>>, 
                     format!("it needs that {}, and {field} is never that", asks(n)),
                     match r.bounds(field) {
                         Some([least, most]) => {
-                            let end = |v: Option<i128>| v.map_or("any".to_owned(), |v| v.to_string());
+                            let end =
+                                |v: Option<i128>| v.map_or("any".to_owned(), |v| v.to_string());
                             format!(
                                 "{field} goes from {} to {}: ask for one of these, or widen its min and max",
                                 end(least),
@@ -387,8 +395,7 @@ fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
     };
     // A state nothing ever gives.
     for (field, left) in &all {
-        let (Some(may), Some(values), Some((i, n))) =
-            (&left.of, r.values(field), left.by.last())
+        let (Some(may), Some(values), Some((i, n))) = (&left.of, r.values(field), left.by.last())
         else {
             continue;
         };
@@ -401,7 +408,10 @@ fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
         });
         return Some((
             format!("needs.{i}"),
-            format!("it needs that {}, and no act or timer of this kind ever makes it so", asks(n)),
+            format!(
+                "it needs that {}, and no act or timer of this kind ever makes it so",
+                asks(n)
+            ),
             format!(
                 "add {{\"change\": \"set\", \"field\": \"{field}\", \"to\": {to}}} to the act that comes before it; or set it \
                  by hand on the thing, if that is meant"
@@ -447,7 +457,10 @@ fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
         };
         // Linked by the actor is linked; the other way round there may be more than one.
         let other = needs.iter().filter_map(|n| link("unlinked", n));
-        if other.into_iter().any(|(o, e)| o.as_ref() == Some(&l) && (!e || end)) {
+        if other
+            .into_iter()
+            .any(|(o, e)| o.as_ref() == Some(&l) && (!e || end))
+        {
             return Some((
                 format!("needs.{i}"),
                 format!("it needs the link \"{l}\" and that there is none: never both"),
@@ -524,7 +537,10 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
     let mut ints = left(r, f).ok()?;
     let steps = list(f, "steps");
     let mut held: Vec<Option<&str>> = Vec::new();
-    for n in list(f, "needs").iter().filter(|n| is(n, "need", "held_by_actor")) {
+    for n in list(f, "needs")
+        .iter()
+        .filter(|n| is(n, "need", "held_by_actor"))
+    {
         held.push(arg_of(n.get("thing")));
     }
     let takes = |a: &str| f.get("takes").and_then(|t| t.get(a));
@@ -559,7 +575,7 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                 let place = r.slot(slot);
                 let admits = place.and_then(|s| word(s, "admits"));
                 if is(e, "what", "actor") {
-                    let seat = place.is_some_and(|s| s.get("posture").is_some());
+                    let sat_on = place.is_some_and(|s| s.get("posture").is_some());
                     let sits = |s: &Json| {
                         matches!(word(s, "step"), Some("sit" | "lie")) && is(s, "slot", slot)
                     };
@@ -567,13 +583,17 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                         return Some((
                             at,
                             format!("it puts who acts into \"{slot}\", a place for things"),
-                            format!("name a slot that \"admits\" a \"body\", or let \"{slot}\" be one"),
+                            format!(
+                                "name a slot that \"admits\" a \"body\", or let \"{slot}\" be one"
+                            ),
                         ));
                     }
-                    if seat && !steps.iter().any(sits) {
+                    if sat_on && !steps.iter().any(sits) {
                         return Some((
                             at,
-                            format!("it puts who acts into the seat \"{slot}\" with no step that sits down there"),
+                            format!(
+                                "it puts who acts into \"{slot}\", where one sits or lies, with no step that does so"
+                            ),
                             format!("add the step {{\"step\": \"sit\", \"slot\": \"{slot}\"}}"),
                         ));
                     }
@@ -583,14 +603,19 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                     return Some((
                         at,
                         format!("it puts a thing into \"{slot}\", a place for a body"),
-                        format!("name a slot that \"admits\" a \"thing\", or let \"{slot}\" be one"),
+                        format!(
+                            "name a slot that \"admits\" a \"thing\", or let \"{slot}\" be one"
+                        ),
                     ));
                 }
                 if this {
                     return Some((
                         at,
-                        format!("it puts the thing into \"{slot}\", a place of its own: nothing holds itself"),
-                        "to show it open, up or lit, set a state and let \"looks\" show it".to_owned(),
+                        format!(
+                            "it puts the thing into \"{slot}\", a place of its own: nothing holds itself"
+                        ),
+                        "to show it open, up or lit, set a state and let \"looks\" show it"
+                            .to_owned(),
                     ));
                 }
                 let kinds = place.map_or(&[][..], |s| list(s, "kinds"));
@@ -630,24 +655,29 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                              thing can go so (not-held)",
                             thing()
                         ),
-                        "let it be taken in hand first, and choose it with \"in\": \"held\"".to_owned(),
+                        "let it be taken in hand first, and choose it with \"in\": \"held\""
+                            .to_owned(),
                     ));
                 }
                 let named = e.get("what").and_then(|w| word(w, "held")).map(plain);
                 let none = |n: &Json| {
                     is(n, "need", "hand")
                         && (n.get("empty").is_some()
-                            || word(n, "holds_none").map(plain).is_some_and(|k| Some(k) == named))
+                            || word(n, "holds_none")
+                                .map(plain)
+                                .is_some_and(|k| Some(k) == named))
                 };
-                let made = list(f, "effects")[..i].iter().any(|e| {
-                    is(e, "change", "create") && is(e, "into", "actor_hand")
-                });
+                let made = list(f, "effects")[..i]
+                    .iter()
+                    .any(|e| is(e, "change", "create") && is(e, "into", "actor_hand"));
                 if let Some(kind) = named.filter(|_| !made)
                     && let Some(n) = list(f, "needs").iter().position(none)
                 {
                     return Some((
                         at,
-                        format!("it uses up a {kind} in the hand, and needs.{n} asks for none there"),
+                        format!(
+                            "it uses up a {kind} in the hand, and needs.{n} asks for none there"
+                        ),
                         format!("need {{\"need\": \"hand\", \"holds\": \"{kind}\"}} instead"),
                     ));
                 }
@@ -676,7 +706,11 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                         at,
                         format!(
                             "it {does}, always past its {}",
-                            if next[0] > most && most.is_some() { "most" } else { "least" }
+                            if next[0] > most && most.is_some() {
+                                "most"
+                            } else {
+                                "least"
+                            }
                         ),
                         format!(
                             "{field} goes from {} to {}: widen its min and max, or need a {field} that leaves room",
@@ -685,12 +719,22 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
                         ),
                     ));
                 }
-                let kept = [next[0].max(least), match (next[1], most) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                }];
+                let kept = [
+                    next[0].max(least),
+                    match (next[1], most) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    },
+                ];
                 let by = Vec::new();
-                ints.insert(field, Left { of: None, from: kept, by });
+                ints.insert(
+                    field,
+                    Left {
+                        of: None,
+                        from: kept,
+                        by,
+                    },
+                );
             }
             Some("transfer") => {
                 for field in ["field", "into_field"].iter().filter_map(|k| word(e, k)) {
@@ -739,13 +783,18 @@ mod tests {
     }
 
     fn one(at: &str, wrong: [&str; 5], right: [&str; 5]) {
-        assert_eq!(acts(&record(wrong)), [("do".to_owned(), at.to_owned())], "{wrong:?}");
+        assert_eq!(
+            acts(&record(wrong)),
+            [("do".to_owned(), at.to_owned())],
+            "{wrong:?}"
+        );
         assert_eq!(acts(&record(right)), [], "{right:?}");
     }
 
     const OPEN: &str = r#""open": {"n": 28, "type": "bool", "default": false}"#;
     const STEP: &str = r#""step": {"n": 29, "type": "int", "default": 0, "min": 0, "max": 3}"#;
-    const UP: &str = r#""up": {"admits": "thing", "kinds": ["eden:railing"], "most": 1, "at_mm": [0, 2000, 0]}"#;
+    const UP: &str =
+        r#""up": {"admits": "thing", "kinds": ["eden:railing"], "most": 1, "at_mm": [0, 2000, 0]}"#;
 
     /// An act of anyone's, `needs`, `steps`, `effects` and `takes`.
     fn act([needs, steps, effects, takes]: [&str; 4]) -> String {
@@ -760,13 +809,17 @@ mod tests {
         )
     }
 
-    const PUT: &str = r#"{"change": "reparent", "what": {"arg": "bars"}, "into": "up", "event": "raised"}"#;
+    const PUT: &str =
+        r#"{"change": "reparent", "what": {"arg": "bars"}, "into": "up", "event": "raised"}"#;
     const TAKE: &str = r#"{"change": "reparent", "what": {"arg": "bars"}, "into": "actor_hand", "event": "taken"}"#;
 
     #[test]
     fn a_part_is_put_only_from_a_hand() {
         let of = |takes: &str, effects: &str| act(["", "", effects, takes]);
-        let (within, held) = (picked("eden:railing", "this"), picked("eden:railing", "held"));
+        let (within, held) = (
+            picked("eden:railing", "this"),
+            picked("eden:railing", "held"),
+        );
         one(
             "effects.0",
             ["", UP, "", "", &of(&within, PUT)],
@@ -806,7 +859,13 @@ mod tests {
         one(
             "effects.0",
             ["", "", "", "", &of(r#"{"need": "hand", "empty": true}"#)],
-            ["", "", "", "", &of(r#"{"need": "hand", "holds": "eden:log"}"#)],
+            [
+                "",
+                "",
+                "",
+                "",
+                &of(r#"{"need": "hand", "holds": "eden:log"}"#),
+            ],
         );
     }
 
@@ -817,7 +876,11 @@ mod tests {
         let opens = format!(
             r#"{alone}, "opens": {{"who": "anyone", "starts": "act", "effects": [{{"change": "set", "field": "open", "to": true, "event": "opened"}}]}}"#
         );
-        one("needs.0", [OPEN, "", "", "", &alone], [OPEN, "", "", "", &opens]);
+        one(
+            "needs.0",
+            [OPEN, "", "", "", &alone],
+            [OPEN, "", "", "", &opens],
+        );
         // Two needs that are never both, and one past the field's most.
         let both = format!(r#"{need}, {{"need": "state", "field": "open", "is": false}}"#);
         one(
@@ -833,7 +896,11 @@ mod tests {
                 "",
             ])
         };
-        one("needs.0", [STEP, "", "", "", &of(4)], [STEP, "", "", "", &of(3)]);
+        one(
+            "needs.0",
+            [STEP, "", "", "", &of(4)],
+            [STEP, "", "", "", &of(3)],
+        );
     }
 
     #[test]
@@ -847,17 +914,26 @@ mod tests {
         };
         // From 1 it goes to 3; from 2 or 3 it never does.
         let one_up = of(3).replace(r#""at_least": 2"#, r#""at_least": 1"#);
-        one("effects.0", [STEP, "", "", "", &of(3)], [STEP, "", "", "", &one_up]);
+        one(
+            "effects.0",
+            [STEP, "", "", "", &of(3)],
+            [STEP, "", "", "", &one_up],
+        );
         let set = |to: i64| {
             let e = format!(r#"{{"change": "set", "field": "step", "to": {to}, "event": "set"}}"#);
             act(["", "", &e, ""])
         };
-        one("effects.0", [STEP, "", "", "", &set(4)], [STEP, "", "", "", &set(3)]);
+        one(
+            "effects.0",
+            [STEP, "", "", "", &set(4)],
+            [STEP, "", "", "", &set(3)],
+        );
     }
 
     #[test]
     fn who_and_what_starts_it() {
-        let link = r#""keeper": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}"#;
+        let link =
+            r#""keeper": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}"#;
         let may = act(["", "", "", ""]).replace(r#""anyone""#, r#"{"link": "keeper"}"#);
         let made = format!(
             r#"{may}, "keep": {{"who": "anyone", "starts": "act", "effects": [{{"change": "link", "link": "keeper", "from": "actor", "event": "kept"}}]}}"#
