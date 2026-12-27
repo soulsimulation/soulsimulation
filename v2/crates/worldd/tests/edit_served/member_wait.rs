@@ -3671,7 +3671,7 @@ pub(super) fn station_kept(
             .collect()
     };
     let from = world_tick(w) * TICK_US;
-    pass(w, Duration::from_secs(150));
+    pass(w, Duration::from_secs(240));
     assert_eq!(
         filled(),
         slots.len() - short,
@@ -3681,14 +3681,16 @@ pub(super) fn station_kept(
     assert!(says().is_some(), "{tag}: {:?}", said_on(w, parent));
     assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
     let steps: Vec<i64> = steps().into_iter().filter(|at| *at >= from).collect();
-    // Tried again in rounds, each a longer while after the one before (a minute, two, four): the walks of one round
-    // follow each other within seconds.
-    let rounds = 1 + steps
-        .windows(2)
-        .filter(|p| p[1] - p[0] > 30_000_000)
-        .count();
-    eprintln!("{tag}: {} steps in {rounds} rounds: {steps:?}", steps.len());
-    assert!(!steps.is_empty() && rounds <= 2, "{tag}: {steps:?}");
+    // Tried again by the clock in rounds, a minute on and then two minutes on: the walks of one round follow each other
+    // within seconds. #11082: while that one stays each wait is longer than the last.
+    let between: Vec<i64> = (steps.windows(2).map(|p| p[1] - p[0]))
+        .filter(|gap| *gap > 30_000_000)
+        .collect();
+    eprintln!("{tag}: {} steps, {between:?} between rounds", steps.len());
+    assert!(
+        matches!(between[..], [gap] if gap >= 100_000_000),
+        "{tag}: {steps:?}"
+    );
 }
 
 /// #8717: the plan `file` built from nothing by four, while a Soul 2 m tall who is no member stands at `at` (mm from the

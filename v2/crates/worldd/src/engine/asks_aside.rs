@@ -233,6 +233,12 @@ impl AskedAside {
             .get(&(build, body))
             .is_some_and(|w| w.stays || had(w))
     }
+
+    /// Whether `body` stays in the way of `build` for as long as it likes, and is waited for no more
+    /// ([`InWay::remains`]): nobody who is only busy for now.
+    pub(in crate::engine) fn remains_there(&self, build: Id, body: Id) -> bool {
+        (self.0.get(&(build, body))).is_some_and(InWay::remains)
+    }
 }
 
 /// What a build waits for somebody to leave free.
@@ -527,8 +533,15 @@ impl Engine {
             let theirs = |slot: u64| {
                 asm.passed_over_for(plan, slot) == Some(who) || left.get(&slot) == Some(&who)
             };
-            // An outer place of a row waits for the inner one.
-            let hangs = |slot: u64| self.inner_first(tree, plan, &waits, slot).is_some();
+            // An outer place of a row waits for the inner one; and what stands only while held, for what braces it.
+            let brace = |slot: u64, ready: &dyn Fn(u64) -> bool| {
+                let ready = |k: u64| ready(k).then_some(1);
+                (asm.structure()).hands_to_brace(tree, plan, slot, ready, |_| true)
+            };
+            let hangs = |slot: u64| {
+                self.inner_first(tree, plan, &waits, slot).is_some()
+                    || brace(slot, &|_| true).is_some() && brace(slot, &|k| !theirs(k)).is_none()
+            };
             let only = open().all(|(slot, _)| theirs(*slot) || hangs(*slot));
             let any = open().any(|(slot, _)| theirs(*slot));
             (only && any).then(|| (crate::assembly::filled(tree, plan), waits.len()))
