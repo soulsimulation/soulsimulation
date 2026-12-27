@@ -79,8 +79,8 @@ struct Variant {
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
-    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes
-    /// and go (#9242).
+    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes,
+    /// say so when they are asked aside (#11082), and go (#9242).
     within: Option<[(i64, i64); 2]>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
@@ -116,7 +116,7 @@ type Met<'a> = (Meets, (Id, Actor), &'a Path);
 enum Meets {
     /// A Soul that never joined stands where the part would come down, and goes after 20 s.
     Soul,
-    /// A Soul that never joined stands beside the held part, between its carriers.
+    /// A Soul that never joined stands beside the held part, between its carriers, and says that it stays (#11082).
     Beside,
     /// A wall stands where the part would come down.
     Wall,
@@ -495,12 +495,10 @@ fn variant_shade_two_come_to_see_and_stay() {
 }
 
 /// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
-/// they walked to a point, so nobody sent them beside it. The build never moves them, keeps nobody's hands full for them
-/// for good, and goes on to its end once they have gone. A gap in the bay: they are not moved and the build names one of
-/// them, but the first frame, set down when they go, leaves the crew of the second no ground to turn it on: it takes that
-/// frame up and puts it down again, and places nothing. The shade is finished.
+/// they walked to a point, so nobody sent them beside it. Asked aside, they say that they stay (#11082). The build never
+/// moves them, names one of them, keeps nobody's hands full for them for good, and goes on to its end once they have gone.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
     run("two inside", "v12in", Variant { within, ..PLAIN });
@@ -1165,6 +1163,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     // it waits for something that was taken aside already.
     let mut held: Option<(String, [Vec3; 6])> = None;
     let mut waits_for_moved: Option<i64> = None;
+    // Those of the two inside whom the build asked aside (#11082), and those of them who said that they stay.
+    let (mut asked, mut stay): (Vec<usize>, Vec<usize>) = Default::default();
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -1274,6 +1274,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                                 lifted_at = Some((child, feet[k], k));
                             }
                             phases.insert(child, phase);
+                        }
+                        "souls:make-way" if stayers.is_some() && ev.fields.contains_key(&8) => {
+                            let who = ev.fields.get(&3);
+                            asked.extend([4, 5].into_iter().filter(|&k: &usize| {
+                                who == Some(&bodies[k].to_value()) && !stay.contains(&k)
+                            }));
                         }
                         "souls:activity-joined"
                         | "souls:activity-left"
@@ -1661,6 +1667,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             stands_by = false;
             eprintln!("{name}: told {reason:?}, the bystander moves off");
             hands[5].walk_to(w.ground, point(-10_000, -2_000));
+        }
+        for k in asked.drain(..) {
+            if !stay.contains(&k) {
+                super::member_wait::says_it_stays(&mut hands[k], parent, name);
+                stay.push(k);
+            }
         }
         if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
             stayers = None;
@@ -2231,8 +2243,14 @@ fn no_rest(
         let mut worst = 0;
         let mut last = String::new();
         let mut went = false;
+        let mut stays = meets != Meets::Beside;
         while gone.len() < 4 && world_tick(w) < start + LIFE + 10_000_000 / TICK_US {
             pass(w, Duration::from_millis(500));
+            if !stays {
+                // Refused until the build has asked it to make room.
+                let got = hands[5].act("activity:decline", parent, BTreeMap::new());
+                stays = got.kind == 1;
+            }
             if meets == Meets::Soul && !went && world_tick(w) - start >= 20_000_000 / TICK_US {
                 went = true;
                 eprintln!("{name}: the Soul goes, having heard {told:?}");
@@ -2369,7 +2387,7 @@ fn no_rest(
             (4, 0, 0),
             "{name}: every leave ends and nothing shares volume"
         );
-        let carried = matches!(meets, Meets::Same | Meets::Soul);
+        let carried = matches!(meets, Meets::Same | Meets::Soul | Meets::Beside);
         for k in &holders {
             let got = &answers[k];
             if carried {
@@ -2413,15 +2431,12 @@ fn no_rest(
         } else {
             assert!(held && hands_on.len() == 2, "{name}");
             assert!(
-                !told.contains("member.leave-carried-back") || meets == Meets::Beside,
+                !told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
-            let last = match meets {
-                Meets::Beside => "(member.leave-way-held)",
-                _ => "(carry.unbalanced)",
-            };
             for k in &holders {
-                assert!(answers[k].detail.contains(last), "{name}: {:?}", answers[k]);
+                let said = &answers[k].detail;
+                assert!(said.contains("(carry.unbalanced)"), "{name}: {said}");
             }
         }
         match meets {
@@ -2433,7 +2448,10 @@ fn no_rest(
                 assert!(told.contains("edit.would-bury"), "{name}: {told:?}");
                 assert!(went, "{name}: the leaves ended before the Soul went");
             }
-            Meets::Beside => assert!(told.contains("member.leave-way-held"), "{name}: {told:?}"),
+            Meets::Beside => {
+                assert!(told.contains("member.leave-way-held"), "{name}: {told:?}");
+                assert!(stays, "{name}: it was asked to make room");
+            }
             _ => {}
         }
         return;
@@ -2868,8 +2886,9 @@ fn i9428_a_soul_on_the_old_place_is_said_and_the_frame_goes_back_once_it_has_gon
     way_back("a way back to a Soul", "i9428o", Meets::Soul);
 }
 
-/// A Soul stands beside the held frame, between its carriers: the walk back is sent and does not get going. The
-/// wait then says the crew stands still on its way (`member.leave-way-held`), and the refusal at expiry quotes that.
+/// A Soul stands beside the held frame, between its carriers, and says that it stays: the walk back does not get going
+/// at first, and the wait says that the crew stands still on its way (`member.leave-way-held`). The crew goes on past
+/// that Soul (#11082), lays the frame where it lay, and every leave is accepted.
 #[test]
 fn i9428_a_way_back_that_is_held_up_is_not_said_to_carry_the_part_back() {
     way_back("a way back held up", "i9428b", Meets::Beside);

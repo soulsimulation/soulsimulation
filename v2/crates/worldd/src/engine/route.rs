@@ -12,7 +12,8 @@
 //!   and what is in the way, so the build goes on with another.
 //!
 //! A body that may walk off is no part of the question: the walk waits for it. One that holds a part up stands still
-//! and is ([`room::Standing`]).
+//! and is ([`room::Standing`]). So is one who was asked aside and keeps its place (#11082), and one
+//! asleep, whom nobody moves (#11441): the crew goes round it.
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -209,7 +210,14 @@ impl Engine {
             }
             Stop::Standing(k) => {
                 let (who, _) = *self.routes.get(&ask.crew)?.read.2.get(k)?;
-                let said = format!("{} stands there, holding", show(who));
+                let on = self.activities.holder(who);
+                let holds = on.and_then(|a| holds_on(tree, a)).is_some();
+                let does = match (self.slept(who), holds) {
+                    (true, _) => "sleeps there",
+                    (_, true) => "stands there, holding",
+                    _ => "stands there, and stays",
+                };
+                let said = format!("{} {does}", show(who));
                 Some((said, Tested::Body(who)))
             }
         }
@@ -222,15 +230,18 @@ impl Engine {
         self.routes.clear();
     }
 
-    /// The bodies on `ground` that hold something in place and stand still while they do, but those of `crew`.
+    /// The bodies on `ground` that hold something in place and stand still while they do, or that keep their place in the
+    /// way of `crew`'s build after it asked them aside, or that sleep there, but those of `crew`.
     pub(super) fn standing(
         &self,
         tree: &Tree,
         c: &Controller,
-        crew: Id,
+        (crew, now): (Id, Micros),
         ground: Id,
     ) -> Vec<(Id, Standing)> {
         let mine = self.activities.members(crew).unwrap_or(&[]);
+        let build = super::steps::member_parent(tree, crew);
+        let keeps = |b: Id| build.is_some_and(|build| self.asked_aside.keeps_there(build, b, now));
         let moving = |a: &Id| {
             self.carries.contains_key(a)
                 || self.carry_landings.contains_key(a)
@@ -240,18 +251,20 @@ impl Engine {
                     .flat_map(|asm| asm.fitting())
                     .any(|(k, _)| k == *a)
         };
+        let holds = |b: Id| {
+            self.activities
+                .holder(b)
+                .filter(|a| !moving(a))
+                .and_then(|a| holds_on(tree, a))
+                .is_some_and(|h| h.of(b).is_some())
+        };
         c.bodies()
             .filter(|b| {
                 b.pose.frame.node == ground
                     && b.pose.frame.slot.is_none()
                     && b.linear == Vec3::ZERO
                     && !mine.iter().any(|m| m.body == b.id)
-                    && self
-                        .activities
-                        .holder(b.id)
-                        .filter(|a| !moving(a))
-                        .and_then(|a| holds_on(tree, a))
-                        .is_some_and(|h| h.of(b.id).is_some())
+                    && (keeps(b.id) || holds(b.id) || self.slept(b.id))
             })
             .map(|b| {
                 let room = Standing {
@@ -273,14 +286,14 @@ impl Engine {
         &self,
         tree: &Tree,
         c: &Controller,
-        crew: Id,
+        (crew, now): (Id, Micros),
         from: (Vec3, Vec3),
         to: Ends,
     ) -> Option<(Ask, Cow<'_, Fixed>, Read)> {
         let carry: &Carry = self.carries.get(&crew)?;
         let (.., fixed, seated) = self.fixed.get(&carry.ground)?;
         let members = self.activities.members(crew)?;
-        let read = self.read_now(tree, c, crew)?;
+        let read = self.read_now(tree, c, (crew, now))?;
         // Its ends, then its sides, as [`Ask::highs`] has them.
         let each = || {
             let ends = members.iter().take(2).map(|m| m.body);
@@ -319,29 +332,29 @@ impl Engine {
         &mut self,
         tree: &Tree,
         c: &Controller,
-        crew: Id,
+        (crew, now): (Id, Micros),
         errand: Errand,
         at: (Vec3, Vec3),
         to: Ends,
     ) -> Option<bool> {
-        let read = self.read_now(tree, c, crew)?;
+        let read = self.read_now(tree, c, (crew, now))?;
         if let Some((e, a, t, r, clear)) = self.ways_judged.get(&crew)
             && (*e, *a, *t) == (errand, at, to)
             && *r == read
         {
             return Some(*clear);
         }
-        let (ask, fixed, _) = self.crew_ask(tree, c, crew, at, to)?;
+        let (ask, fixed, _) = self.crew_ask(tree, c, (crew, now), at, to)?;
         let clear = room::walk_clear(&ask, &fixed);
         self.ways_judged.insert(crew, (errand, at, to, read, clear));
         Some(clear)
     }
 
     /// What a search for `crew` would read now.
-    fn read_now(&self, tree: &Tree, c: &Controller, crew: Id) -> Option<Read> {
+    fn read_now(&self, tree: &Tree, c: &Controller, (crew, now): (Id, Micros)) -> Option<Read> {
         let ground = self.carries.get(&crew)?.ground;
         let (versions, carries, ..) = self.fixed.get(&ground)?;
-        let standing = self.standing(tree, c, crew, ground);
+        let standing = self.standing(tree, c, (crew, now), ground);
         Some((versions.clone(), carries.clone(), standing))
     }
 
@@ -352,7 +365,7 @@ impl Engine {
         &mut self,
         tree: &Tree,
         c: &Controller,
-        crew: Id,
+        (crew, now): (Id, Micros),
         errand: Errand,
         at: (Vec3, Vec3),
         off: Vec3,
@@ -365,7 +378,7 @@ impl Engine {
             return;
         };
         if [off.x, off.z] == to.0
-            && self.way_clear(tree, c, crew, errand, at, on) == Some(true)
+            && self.way_clear(tree, c, (crew, now), errand, at, on) == Some(true)
             && let Some(State::Walking(_, next, done)) =
                 self.routes.get_mut(&crew).map(|r| &mut r.state)
         {
@@ -404,7 +417,9 @@ impl Engine {
             State::Blocked(why, stood, read) => {
                 let (why, stood, read) = (why.clone(), *stood, read.clone());
                 // Proven of what was read: where that has changed since, it is asked again as any other.
-                let same = self.read_now(tree, c, crew).is_some_and(|now| now == read);
+                let same = self
+                    .read_now(tree, c, (crew, now))
+                    .is_some_and(|new| new == read);
                 if same {
                     return Next::Blocked(why, stood);
                 }
@@ -441,8 +456,8 @@ impl Engine {
             Some(State::Walking(.., [_, _, true]))
         );
         if beside && sent {
-            let on =
-                after.filter(|on| self.way_clear(tree, c, crew, errand, at, *on) == Some(true));
+            let on = after
+                .filter(|on| self.way_clear(tree, c, (crew, now), errand, at, *on) == Some(true));
             match (on, self.routes.get_mut(&crew).map(|r| &mut r.state)) {
                 (Some(on), Some(State::Walking(_, next, done))) => {
                     (*next, *done) = (*next + 1, [false; 3]);
@@ -457,7 +472,7 @@ impl Engine {
         // A walk of the way that was held up (`souls:crew-held-up`) is not sent again: its way is searched from here, or,
         // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
-        let clear = self.way_clear(tree, c, crew, errand, at, to) == Some(true);
+        let clear = self.way_clear(tree, c, (crew, now), errand, at, to) == Some(true);
         if held && clear && matches!(self.held_by.get(&crew), Some(super::HeldBy::Body(..))) {
             self.held_again(crew, now);
             return Next::Wait;
@@ -496,6 +511,12 @@ impl Engine {
         }
     }
 
+    /// Whether a way for `crew` with its part is being searched.
+    pub(super) fn way_searched(&self, crew: Id) -> bool {
+        let route = self.routes.get(&crew);
+        route.is_some_and(|r| matches!(r.state, State::Asked(_)))
+    }
+
     /// `crew`'s way is walked no further: what it does next is worked out afresh from where it stands.
     pub(super) fn route_over(&mut self, crew: Id) {
         if let Some(r) = self.routes.get_mut(&crew) {
@@ -509,7 +530,7 @@ impl Engine {
         &mut self,
         tree: &Tree,
         c: &Controller,
-        crew: Id,
+        (crew, now): (Id, Micros),
         errand: Errand,
         at: (Vec3, Vec3),
         (point, face): (Vec3, Quat),
@@ -532,7 +553,7 @@ impl Engine {
             front[0] - (x * span / n) as i64,
             front[1] - (z * span / n) as i64,
         ];
-        if self.way_clear(tree, c, crew, errand, at, (front, back)) != Some(false) {
+        if self.way_clear(tree, c, (crew, now), errand, at, (front, back)) != Some(false) {
             return go;
         }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
@@ -557,7 +578,8 @@ impl Engine {
                 None,
             );
         }
-        let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
+        let Some((ask, fixed, read)) = self.crew_ask(tree, c, (crew, now), at, (front, back))
+        else {
             return go;
         };
         let fixed = Arc::new(fixed.into_owned());
@@ -695,7 +717,7 @@ mod tests {
 
     fn sent(e: &mut Engine, tree: &Tree, c: &Controller, crew: Id, errand: Errand) -> Next {
         let to = (Vec3::new(1_500_000, 0, 5 * M), Quat::IDENTITY);
-        e.way_there(tree, c, crew, errand, AT, to)
+        e.way_there(tree, c, (crew, 0), errand, AT, to)
     }
 
     /// The whole search, slice by slice.
@@ -917,7 +939,7 @@ mod tests {
             );
             if off {
                 let to = Vec3::new(1_500_000, 0, first);
-                e.past_off(&tree, &c, crew, errand, at, to);
+                e.past_off(&tree, &c, (crew, 0), errand, at, to);
             }
             let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at, 0) else {
                 panic!("{first}, {more}, {off}: not sent on");
