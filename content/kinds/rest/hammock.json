@@ -88,7 +88,7 @@
           "segments": 3,
           "tint": "rope",
           "pitch": 137281,
-          "yaw": 90012
+          "yaw": 90012, "role": "hang", "pivot": [0, 1500, 0]
         },
         {
           "kind": "cyl",
@@ -102,7 +102,7 @@
           "segments": 3,
           "tint": "rope",
           "pitch": 137281,
-          "yaw": -90012
+          "yaw": -90012, "role": "hang", "pivot": [0, 1500, 0]
         },
         {
           "kind": "sphere",
@@ -111,8 +111,7 @@
           "segments": 8,
           "tint": "cloth",
           "scale": [1000, 220, 400],
-          "role": "body",
-          "pivot": [0, 850, 0]
+          "role": "hang", "pivot": [0, 1500, 0]
         },
         {
           "kind": "sphere",
@@ -121,8 +120,7 @@
           "segments": 8,
           "tint": "stripe",
           "scale": [1000, 200, 280],
-          "role": "body",
-          "pivot": [0, 860, 0]
+          "role": "hang", "pivot": [0, 1500, 0]
         }
       ],
       "palette": { "wood": "#7a5a3c", "rope": "#d8c49a", "cloth": "#c8553d", "stripe": "#f2ead8" },
@@ -130,7 +128,7 @@
     },
     "table": [
       {
-        "part": "body",
+        "part": "hang",
         "field": "swaying",
         "do": "rotate",
         "axis": "x",
