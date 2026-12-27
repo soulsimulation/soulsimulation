@@ -29,6 +29,22 @@ test('its parts and ranges are the def\'s, in the def\'s order', () => {
   assert.deepEqual(M.PLAIN, L.CLASSIC);
 });
 
+test('every setting is in one table with what it takes, and a setting is refused here when the page refuses it', () => {
+  const tables = [M.PARTS, M.CHOICES, M.RANGES, M.LIMITS, M.COLOURS].flatMap(t => Object.keys(t));
+  assert.deepEqual([...tables].sort(), Object.keys(L.HUMANOID_PARAMS).sort());
+  const page = (k: string, v: unknown) => { try { L.checkLook({[k]: v}); return true; } catch { return false; } };
+  for (const [k, f] of Object.entries(L.HUMANOID_PARAMS)) {
+    if (f.type === 'enum') assert.deepEqual((M.PARTS as Record<string, readonly string[]>)[k] ?? M.CHOICES[k], f.values, k);
+    if (f.type === 'number') assert.deepEqual(M.RANGES[k] ?? M.LIMITS[k], [f.min, f.max], k);
+    if (f.type === 'color') assert.deepEqual(M.COLOURS[k], Object.keys(L.colorNamesOf(k)), k);
+    for (const v of ['none', 'fedora', 'red', 'Dark Teal', 'dark_brown', 'burgundy', '#a03a3a', '#A03A3A', '#fff', '', 0, 1, 1.6, 9, '1', true, null, ['cap']]) {
+      assert.equal(M.settingRefused(k, v) === null, page(k, v), `${k}=${JSON.stringify(v)}`);
+    }
+  }
+  assert.ok(M.settingRefused('shirt', 'red') && M.settingRefused('constructor', 'red') && !page('shirt', 'red'));
+  for (let i = 0; i < 300; i++) for (const [k, v] of Object.entries(M.appearanceFromSeed(i))) assert.equal(M.settingRefused(k, v), null, k);
+});
+
 test('a frame that was given is kept and the rest is drawn for it', () => {
   for (let i = 0; i < 300; i++) for (const frame of ['masc', 'fem'] as const) {
     const look = L.resolveLook(M.appearanceFromSeed(i, {frame}));

@@ -3,7 +3,7 @@
 // they set a look (#11487). No imports: the client carries this file byte for byte (tools/kit/pack.mjs).
 // A change to a table or to the order of the draws changes how living Souls look: src/look-seeded.test.ts holds them to the page's.
 //
-// The parts and ranges below are those of core/humanoid@2 (packages/world-compiler/src/core-kit/humanoid2.ts), in its order; the test compares them.
+// The tables below are those of core/humanoid@2 (packages/world-compiler/src/core-kit/humanoid2.ts), in its order; the test compares them.
 
 const OUTFIT = ['adventurer', 'beach', 'casual-hoodie', 'farmer', 'king', 'spacesuit', 'suit', 'swat', 'woman-adventurer', 'woman-formal',
   'woman-medieval', 'woman-punk', 'woman-scifi', 'woman-soldier', 'woman-suit', 'woman-witch', 'woman-worker', 'worker'];
@@ -20,6 +20,36 @@ export const PARTS = {
 };
 export const RANGES = {height: [1.5, 2], weight: [0.8, 1.6], shoulders: [0.88, 1.15], chest: [0.88, 1.2], hips: [0.88, 1.2],
   faceWidth: [0.88, 1.12], faceLength: [0.9, 1.1], jaw: [0.85, 1.15], build: [0.88, 1.1]};
+/** The other settings of a look: what each takes. With the tables above they are every setting there is. */
+const PATTERNS = ['plain', 'stripes', 'checks', 'knit', 'floral', 'paisley', 'tiedye', 'camo', 'dots', 'print', 'animal'];
+export const CHOICES = {preset: ['none', 'casual', 'punk', 'woman'], frame: ['masc', 'fem'], hairTexture: ['straight', 'wavy', 'curly', 'coily'],
+  hairTone: ['solid', 'tips', 'roots', 'streaks', 'top'],
+  hat: ['none', 'cap', 'beanie', 'sunhat', 'bucket', 'bandana', 'headband', 'helmet', 'brim', 'headwrap'],
+  glasses: ['none', 'round', 'square', 'shades', 'aviator', 'bold'], bag: ['none', 'backpack', 'satchel'], pattern: PATTERNS, bottomPattern: PATTERNS,
+  facialHair: ['none', 'stubble', 'mustache', 'handlebar', 'walrus', 'goatee', 'vandyke', 'soulpatch', 'chinstrap', 'muttonchops', 'beard'],
+  scarf: ['none', 'scarf'], gloves: ['none', 'gloves'], mask: ['none', 'cloth'], jewellery: ['none', 'earrings', 'necklace', 'both'],
+  sleeves: ['auto', 'long', 'elbow', 'short', 'none'], hem: ['auto', 'crop', 'regular', 'tunic'], legs: ['auto', 'long', 'knee', 'shorts'],
+  feet: ['shoes', 'sandals', 'bare'], legFit: ['regular', 'slim', 'wide'], skirt: ['none', 'mini', 'knee', 'midi', 'maxi'], overshirt: ['none', 'open']};
+export const LIMITS = {beardLength: [0, 1], headSize: [0.94, 1.08], walkSpeed: [0.9, 1.4]};
+const HAIR_NAMES = ['black', 'dark-brown', 'brown', 'light-brown', 'auburn', 'ginger', 'copper', 'strawberry-blond', 'blond', 'platinum', 'grey',
+  'salt-pepper', 'white', 'purple', 'pink', 'blue', 'green', 'red', 'teal'];
+const CLOTH_NAMES = ['taupe', 'petrol', 'rust', 'mustard', 'purple', 'forest', 'green', 'plum', 'teal', 'khaki', 'red', 'cream', 'navy', 'olive', 'pink',
+  'charcoal', 'white', 'brown', 'sky', 'terracotta', 'steel-blue', 'moss', 'lavender', 'dark-teal', 'black', 'grey', 'denim', 'orange'];
+/** The colour settings, each with the names it takes beside `#rrggbb` (look.ts COLOR_NAMES has their colours). */
+export const COLOURS = {
+  skin: ['porcelain', 'fair', 'light', 'light-medium', 'medium', 'tan', 'brown', 'dark-brown', 'deep', 'deepest', 'rosy', 'olive', 'golden'],
+  eyes: ['dark-brown', 'brown', 'hazel', 'green', 'blue', 'grey'], hair1: HAIR_NAMES, hair2: HAIR_NAMES, brows: HAIR_NAMES, beard: HAIR_NAMES,
+  ...Object.fromEntries(['top1', 'top2', 'bottom1', 'shoes1', 'soles', 'accent', 'gear', 'accessory'].map(k => [k, CLOTH_NAMES]))};
+/** Why the page takes no look with this setting, in words, or null: it draws nothing of a look with one wrong setting. */
+export function settingRefused(k, v) {
+  const has = (table) => Object.hasOwn(table, k), list = has(PARTS) ? PARTS[k] : has(CHOICES) ? CHOICES[k] : null;
+  if (list) return list.includes(v) ? null : `${k} is one of ${list.join(', ')}`;
+  const range = has(RANGES) ? RANGES[k] : has(LIMITS) ? LIMITS[k] : null;
+  if (range) return typeof v === 'number' && v >= range[0] && v <= range[1] ? null : `${k} is a number from ${range.join(' to ')}`;
+  if (!has(COLOURS)) return `${String(k).slice(0, 40)} is no setting of a look`;
+  const named = typeof v === 'string' && COLOURS[k].includes(v.trim().toLowerCase().replace(/[\s_]+/g, '-'));
+  return named || (typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v)) ? null : `${k} is #rrggbb or one of ${COLOURS[k].join(', ')}`;
+}
 /** Faces with headgear of their own, never drawn; and the plain faces and hair of the first kit. */
 export const HEADGEAR = new Set(['farmer', 'king', 'spacesuit', 'swat', 'worker', 'woman-medieval', 'woman-witch', 'woman-worker']);
 export const PLAIN = {face: ['open', 'pierced', 'soft'], hair: ['short', 'mohawk', 'bob', 'bald']};
