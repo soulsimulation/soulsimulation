@@ -71,6 +71,5 @@ jobs:
           cp "$V2_REPLICA_PKG/replica.js" "$V2_REPLICA_PKG/replica_bg.wasm" kit/lib/
           node tools/release.mjs build --version 0.6.99 --out "$RUNNER_TEMP/own"
       - run: npm ci --prefix v2/web --no-audit --no-fund
-      - name: A path and a mat under who stands, walks, sits, lies
-        if: always()
-        run: node v2/tools/dev/l10-stand.mjs "$RUNNER_TEMP/pinned/client" 9100 "$RUNNER_TEMP/out-stand"
+      - name: Places of the land by hand
+        run: node v2/tools/dev/l10-land.mjs "$RUNNER_TEMP/pinned/client" 9100
