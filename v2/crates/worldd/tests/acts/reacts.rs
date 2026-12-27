@@ -1,6 +1,6 @@
 //! Things that begin something by themselves (`worldd::reacts`, #11548), on a served world (lockstep, 50 ms a tick): a
 //! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
-//! their order, a statue that answers a wave, a store that counts who is there, and a chain that ends. And 770 lamps at
+//! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is there, and a chain that ends. And 770 lamps at
 //! dusk, looked at alone.
 //! `cargo test -p worldd --test acts reacts -- --nocapture`.
 use replica::kinds::reactions;
@@ -189,6 +189,45 @@ fn i11548_a_gate_opens_to_three_bells_in_their_order() {
     assert_eq!((&wrong.0[..], wrong.1), (&[0, 1, 0, 1, 1, 2, 0, 0][..], 0));
     let at_last = played(&[2, 0, 1, 2, 1]);
     assert_eq!((&at_last.0[..], at_last.1), (&[0, 1, 2, 3, 3][..], 1), "and it stays open");
+}
+
+/// A thing answers the one it is tied to, however far that stands, and no other of its kind; also after a restart.
+#[test]
+fn i11548_a_thing_answers_the_one_it_is_tied_to() {
+    let everyone = r#""audience": { "rule": "everyone" }"#;
+    let more = format!(
+        r#""links": {{ "hears": {{ "n": 1, "from": "thing", "most": 1, {everyone} }} }},
+      "reactions": {{ "nods": {{ "when": {{ "on": "linked_changed", "link": "hears", "field": "rings" }},
+        "do": [{{ "change": "add", "field": "nods", "by": 1, "event": "nodded" }}] }} }}"#
+    );
+    let kinds = kinds_with(vec![entry(PEGS, &count("nods", N), &more), bell(CART)]);
+    let (its, other) = (id(180), id(181));
+    let tie = Change::Link {
+        link: id(190),
+        ty: name("test:hears"),
+        ends: [its, pegs()],
+        owner: replica::world_model::End::Second,
+        audience: Audience::Everyone,
+    };
+    let more = vec![
+        create(its, CART, ground(), spot(-14_000_000, 3_500_000)),
+        create(other, CART, ground(), spot(1_500_000, 3_500_000)),
+        (pegs(), tie),
+    ];
+    let (made, store) = (laid_out(false, &[], more), Mem::with(Vec::new()));
+    let mut w = served(&made, &store, &kinds);
+    let nods = |w: &mut Laid, t: i64, bell: Id| {
+        w.one(t, t + 10, w1(), "test:ring", bell, none()).expect("rung");
+        value(w, pegs(), N)
+    };
+    assert_eq!(nods(&mut w, 10, other), 0, "another bell, near");
+    assert_eq!(nods(&mut w, 21, its), 1, "its own, 14 m off");
+    let sent = w.sent;
+    w.run.stop();
+    let mut w = served(&made, &store, &kinds);
+    w.sent = sent;
+    assert_eq!(nods(&mut w, 100, its), 2, "after a restart");
+    w.run.stop();
 }
 
 /// A statue answers a wave made near it by a ring of its bell: not a jump there, nor a wave far off.
