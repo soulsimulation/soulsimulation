@@ -392,8 +392,9 @@ export class WorldBroadcast {
    *  sets it once a page; it is Broadcast's first shot (overviewShot), by day and by night, whoever is about. */
   opening: Overview['view'] | null = null;
   private overview: Overview | null = null;
-  /** Whether the page opens on an overview (it is still to come or on screen): nobody's figure is needed for its first picture. */
-  get opensOnOverview(): boolean { return this.opening !== null || this.overview !== null; }
+  /** Whether the page opens on an overview of its world (still to come, or on screen): nobody's figure is needed for its first picture. Not in
+   *  a recording, nor where a phone only stands on its own first picture. It knows nothing of the other cameras: ask it in Broadcast only. */
+  get opensOnOverview(): boolean { return !!(this.opening ?? (this.overview?.view.id === FIRST ? null : this.overview)) && !this.hints?.()?.past; }
   /** When it was last filmed, since when the rest of the world is built, and when the page's card went (wall seconds). */
   private overviewAt = -Infinity; private built: number | null = null; private cardAt = Infinity;
   /** Set by the viewer: Soul → entity (for who is speaking) and whether Eden's town views apply. */

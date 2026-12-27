@@ -118,7 +118,7 @@ export class BroadcastStage {
   /** #11377: the scene is filmed while the camera is still on its way to it (camera/first-move.ts): its beat waits, and the
    *  planner's cuts are nobody's, so the lens on screen (`f.shown`) stays. */
   arriving: false | 'choosing' | 'going' = false;
-  private met = false;
+  private met = 0;
   /** Until when (`now` of `shot`) the picture it came to stands. */
   stays = -Infinity;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
@@ -157,8 +157,8 @@ export class BroadcastStage {
       this.follow.advance(f);
       this.t += f.step;
       const seen = groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past);
-      // (#11377: whoever stands together as a page opens has for a while: the finder, which waits seconds to be sure, is told so at once)
-      if (this.arriving === 'choosing' && !this.met) { this.met = true; for (let i = 0; i < 40; i++) this.finder.update(this.t += 0.15, 0.15, seen); }
+      // (#11377: whoever stands together as a page opens has for a while: the finder, which waits seconds to be sure, is told so within three pictures)
+      if (this.arriving === 'choosing' && this.met < 9) for (let i = 0; i < 3; i++, this.met++) this.finder.update(this.t += 0.7, 0.7, seen);
       this.groups = this.finder.update(this.t, f.step, seen);
     }
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
