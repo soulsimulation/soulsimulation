@@ -50,7 +50,8 @@ it. An administrator ends it, or refuses a request that still waits, with:
 directoryd site-operator end <request id> --by "<who says so>" --pairing <the directory's pairing store> --env-file <the unit's settings>
 ```
 
-What a connection already has in hand goes on for up to 15 minutes after its end, as below; `take` is the command that
+Without a request id, take the role (below): none of the account's operator connections is good after that. What a connection
+already has in hand goes on for up to 15 minutes after its end, as below; `take` is the command that
 stops somebody at once. Each approval and each end by hand leaves a line that `list` prints. No request over the
 network does either.
 
