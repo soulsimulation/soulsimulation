@@ -21,6 +21,7 @@ use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
 mod filed_tests;
+mod shuts_tests;
 
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
 /// turn, millidegrees, and its boxes.
