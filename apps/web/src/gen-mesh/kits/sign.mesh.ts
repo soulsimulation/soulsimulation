@@ -4,7 +4,7 @@
 // show state `media` (one web link or same-site path per slot: image or looping video), a work
 // kept as text (work.ts), or a small painting. Owner: L4.
 import * as THREE from 'three';
-import { kitArgs, type KitShape } from '@souls/generators';
+import { kitArgs, type KitProgramShape } from '@souls/generators';
 import { buildKit, kitState } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
@@ -353,11 +353,13 @@ export function slidePlane(entity: string, f: Face, index: number, live = true, 
 
 /** #11480: the middle of a face's other side, for words on a cloth (`fabric`): one that hangs free is read from both sides,
  *  and whoever puts it up doesn't have to know which is the front. Null for a board, whose back is its back. */
-export function clothBack(tags: readonly string[], shapes: readonly KitShape[], f: Face): [number, number, number] | null {
+export function clothBack(tags: readonly string[], shapes: readonly KitProgramShape[], f: Face): [number, number, number] | null {
   if (!tags.includes('fabric') || f.yaw || f.pitch) return null;
-  const on = (s: KitShape) => s.kind === 'box' && [0, 1].every((i) => Math.abs(s.at[i]! - f.at[i]!) <= (s.size as number[])[i]! / 2) && Math.abs(s.at[2]! + (s.size as number[])[2]! / 2 - f.at[2]) < 0.05;
-  const cloth = shapes.find(on);
-  return cloth ? [f.at[0], f.at[1], 2 * cloth.at[2]! - f.at[2]] : null;
+  for (const s of shapes) {
+    const at = (s.at ?? [0, 0, 0]).map(Number), size = Array.isArray(s.size) ? s.size.map(Number) : [];
+    if (s.kind === 'box' && [0, 1].every((i) => Math.abs(at[i]! - f.at[i]!) <= size[i]! / 2) && Math.abs(at[2]! + size[2]! / 2 - f.at[2]) < 0.05) return [f.at[0], f.at[1], 2 * at[2]! - f.at[2]];
+  }
+  return null;
 }
 
 registerMesh({
