@@ -49,7 +49,7 @@ import { createRig, libAction, type Rig, type Template } from './people.ts';
 import { MIRRORED } from './mirror-clip.ts';
 import type { OwnPlace } from './own-drawings.ts';
 import { OWN_HAND, layHand, type Way } from './own-hand.ts';
-import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
+import { ASLEEP_DOWN, ASLEEP_UP, BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
@@ -81,7 +81,7 @@ import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SE
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
-import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
+import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, solesWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
@@ -713,9 +713,15 @@ function nearest(list: [number, number, number][], x: number, z: number) {
 }
 
 /** Base activity: what the body does under an eat / serve overlay. */
-const baseOf = (act: string, base?: string) => { if (act === 'cycle') return 'sit'; const b = OVERLAYS.has(act) ? (base ?? 'idle') : act; return b === 'sit-ground' ? 'sit' : b; };
-/** Sitting on the ground (sit-ground, or an overlay layered on it): the seat is the grass. */
-const onGround = (act: string, base?: string) => act === 'sit-ground' || (base === 'sit-ground' && OVERLAYS.has(act));
+const baseOf = (act: string, base?: string) => act === 'cycle' ? 'sit' : OVERLAYS.has(act) ? (base ?? 'idle') : act;
+/** #11275: how a body comes up that walks off from the ground, and in how many seconds; one that was still sitting down goes back up the same way, twice as fast. */
+const UP_AND_OFF: LibraryPick = { clip: 'GroundSit_Exit', mode: 'once', fit: 1.1, body: 'stand' }, LAY_AND_OFF: LibraryPick = { ...UP_AND_OFF, clip: 'LayToIdle', fit: 1.4 }, BACK_UP = 2;
+/** #11290: how far a body lies by the clip that lays it down on the open ground. */
+const laidBy = (lib: LibPlan, cur: number, prev: number) => { let k = 0; for (const [x, w] of [[lib.cur, cur], [lib.prev, prev]] as const) if (x?.clip === 'LayToIdle' && x.pick.body === 'stand') k += w * (1 - smooth(x.time / (.3 * x.act.getClip().duration))); return k; };
+/** #11290: seconds from sitting on the ground to lying there, and back. */
+const SITS_TO_LIES = .9;
+/** Sitting on the ground (sit-ground, or an overlay layered on it), or lying there: the seat is the grass. */
+const onGround = (act: string, base?: string) => act === 'sit-ground' || act === LIES || (base === 'sit-ground' && OVERLAYS.has(act));
 /** Idle variety: now and then (about 6 s in every 25, per person) the Idle_Neutral clip blends in. */
 export const IDLE_VARIETY_ONSET = 1.2;
 /** An idle gesture playing when a reach or a walk starts fades out over this long (s) instead of being cut. */
@@ -1520,7 +1526,7 @@ export class HumanViews {
     const fw = fp?.weight ?? 0;
     if (fp?.facing != null && fw > 0) yaw = lerpAngle(yaw, fp.facing, fw);
     h.rotation.y = -yaw;
-    const w = (a.walkW + (b.walkW - a.walkW) * alpha) * (fp?.kind === 'beam' ? BEAM_WALK_W : 1) * (lib.still ? 0 : 1);
+    const w = (a.walkW + (b.walkW - a.walkW) * alpha) * (fp?.kind === 'beam' ? BEAM_WALK_W : 1) * (lib.still || v.groundSeat ? 0 : lib.up ?? (!ONCE_DOWN.has(v.activity) ? 1 : GAIT_ACTS.has(v.prevAct ?? '') ? 1 - smooth((v.since ?? CLIP_FADE) / CLIP_FADE) : 0));
     const { walk, idle, mixer, extra } = v.rig;
     const wt = b.walkT >= a.walkT ? a.walkT + (b.walkT - a.walkT) * alpha : b.walkT;
     const opening=v.handActuator?.opening;
@@ -1690,7 +1696,7 @@ export class HumanViews {
     // Entry 7 (frisbee clear-v1): the arms lower out of the game on its own recorded clock; idle variety fades in under them
     const gameBlend = v.game?.flightPolicy === 'clear-v1' ? gameArmBlend(v.game, v.gameTick ?? 0, v.gameDt ?? .05) : 1;
     const gameShare = v.activity === 'idle' || v.game?.flightPolicy !== 'clear-v1' ? 1 : 1 - gameBlend;
-    const idleFree = (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || itemReach || reachOpen > 0 || GAIT_ACTS.has(v.activity) || ((v.activity === 'operate' || v.activity === 'reach') && reachFade > 0) || singFade > 0 || (v.activity === 'rps' && hgOff < 1)) && b.sitW === 0 && (!engineHands || carryIdle || reachFade > 0 || (v.itemPose?.idleBlend ?? 0) > 0) && (freeBody || carryIdle) && !lib.cur && !lib.posture;
+    const idleFree = (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || itemReach || reachOpen > 0 || GAIT_ACTS.has(v.activity) || ((v.activity === 'operate' || v.activity === 'reach') && reachFade > 0) || singFade > 0 || (v.activity === 'rps' && hgOff < 1)) && b.sitW === 0 && (!engineHands || carryIdle || reachFade > 0 || (v.itemPose?.idleBlend ?? 0) > 0) && (freeBody || carryIdle) && !lib.cur && !lib.posture && !lib.fromGround;
     // Entry 43 (entry 41's M04 finding): a let-go before a reach fades the gesture out on its own clock; the reach after
     // it then fades none of its own (its gesture is already gone), and the act's own return of the idle (after the arm is
     // down) still applies. A reach with no let-go keeps the fade over the reach. A put of a handle-held item starts
@@ -1736,7 +1742,7 @@ export class HumanViews {
     // normalises, so A is chosen to make that share the gesture level at the walk start × the fade.
     let armsN = 0, armsV = 0;
     const gv = idleVariant(h.name, tSec, both);
-    if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur) {
+    if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur && !lib.fromGround) {
       const g = 1 - smooth(v.walkAge / GESTURE_FADE), on = v.restAgeAtWalk === undefined ? 1 : smooth(Math.min(1, v.restAgeAtWalk / IDLE_VARIETY_ONSET));
       const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * on : 0;
       // entry 44: the gesture level at the walk start is what was shown then: a gesture let go before setting off (let-go,
@@ -2270,7 +2276,9 @@ export class HumanViews {
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        const pole=V().copy(beside).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(ahead, -0.2);
+        // (#11275: on the ground the knees are up at its sides, so its elbows stay by its ribs, not out through its legs)
+        const ribs=v.groundSeat&&!at;
+        const pole=V().copy(beside).multiplyScalar(ribs ? 0 : left ? -0.6 : 0.6).addScaledVector(UP, ribs ? -.3 : elbow).addScaledVector(ahead, ribs ? -.8 : -0.2);
         // (#11302, #11350: an arm that goes aside has its elbow below, and behind it; across the chest, before it)
         pole.lerp(V().addScaledVector(ahead,.6*over).addScaledVector(UP,-.5),Math.abs(over));
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k*(1-Math.abs(over)));
@@ -2354,6 +2362,11 @@ export class HumanViews {
         targets[i]=target; source='carry'; armTo(arm,target,weight,.98,h,V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
         curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true); beside[i]=weight*besideAs(v,id,current); round[i]=beside[i]*heldHandle(current.picture);
       }
+    }
+    // #11275: on the ground the sitting clip has the arms: a bite or a sip takes the hand that holds the thing from there to the mouth and back
+    else if (canonicalHeld && biteK > 0 && v.groundSeat && clipBody && !armsElsewhere && !act?.hands && v.spine?.head && heldIn(bite!.hand)) {
+      const i = v.arms.findIndex((_,k)=>armSide(v,k)===bite!.hand);
+      if (i >= 0) { targets[i]=mouthPalm(i); source='carry'; armTo(v.arms[i],targets[i]!,biteK,.98,h,V().copy(_right).multiplyScalar(bite!.hand === 'left' ? -.6 : .6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2)); h.updateMatrixWorld(true); }
     }
     // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
     // thing is in, and leaves it as the thing is laid down. The thing itself stays with the hand the world names.
@@ -2502,8 +2515,8 @@ export class HumanViews {
     // their full immutable drawn origin, not merely the last named clip or the last rendered frame.
     const origin = v.clipOrigin;
     const originFrame = origin ? activityFrame(origin.sample.activity ?? 'idle', origin.sample.baseActivity ?? 'idle', tSec - origin.age, h.name, { since: origin.sample.activityAge }) : null;
-    // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left
-    const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle'), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
+    // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left (#11275: not on the way to the ground: by way of hanging it goes 13 cm in one picture there)
+    const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle') && !ONCE_DOWN.has(v.activity), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
     const clipBoundary = !!origin && origin.age >= 0 && origin.age < originFade && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.transfer && !v.watering && !v.cup && !v.letGo && !v.lastHandActuator && !v.handHold && !v.rps && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0 && w < .01
       && (outOfFree || !act?.pairedContact && (!act?.hop || ACTIVITY_OVERLAYS.has(v.activity))) && !originFrame?.pairedContact && (!originFrame?.hop || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
       && postureKind(v.activity, v.base) === 'stand' && postureKind(origin.sample.activity ?? 'idle', origin.sample.baseActivity) === 'stand'
@@ -2519,9 +2532,9 @@ export class HumanViews {
     if (freeContacts && !v.layGlide && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
     // #11075: asleep on the ground, over its sitting down there; or just woken (never in the source of a change: it would be laid on twice)
     const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
-    if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
+    if ((asleep || woken || ONCE_DOWN.has(v.activity) || v.groundSeat || lib.up !== undefined || ONCE_DOWN.has(v.prevAct ?? '') && (v.since ?? 9) < 1) && freeBody && v.spine && v.dims && !sourcePose) {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
-      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, shins: v.ankle, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, v.groundSeat || asleep && onGround(v.prevAct ?? '', v.prevBase) ? 1 : lib.up !== undefined ? 1 - lib.up : groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1 || !!v.groundSeat && age > 1, LAYS.has(v.activity) || LAYS.has(v.prevAct ?? '')), solesWeight(v.activity, age), laidBy(lib, curW, prevW));
     }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
@@ -2957,9 +2970,17 @@ export class HumanViews {
     if (rise !== undefined && (out.cur = one({ clip: 'LayToIdle', mode: 'phase', body: 'lie' }, undefined, rise))) { out.rise = rise; out.still = true; return out; }
     const ctx = (activity: string, base: string, ground: boolean, speaking: boolean) => ({ activity, base, ground, seated: SEATED.has(base) && !ground, speaking, speed: v.speed, partner: !!v.partner });
     const now = (speaking: boolean) => libraryPick({ ...ctx(v.activity, v.base, !!v.groundSeat, speaking), ...(v.sleepPose ? { sleep: v.sleepPose.standingFraction } : {}), ...(water ? { water } : {}) });
-    const into = v.into ?? v.since, changing = into !== undefined && into < CLIP_FADE && v.prevAct !== undefined && v.prevAct !== v.activity;
-    const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', v.prevAct === 'sit-ground', speaking)) : null;
-    if (changing) out.fade = smooth(into! / CLIP_FADE);
+    // #11275: who walks off from the ground gets up first (its walk goes on under it meanwhile), and its legs go over to the walk at the end of that; one who
+    // sits there already has sitting down behind it as it falls asleep
+    const was = v.prevAct ?? '', ran = v.prevDuration, sat = onGround(was, v.prevBase), halfDown = (was === GETS_DOWN || was === LIES_DOWN || was === ASLEEP) && ran !== undefined && ran < ASLEEP_DOWN;
+    const offGround = GAIT_ACTS.has(v.activity) && (sat || ONCE_DOWN.has(was)), upFirst = offGround && !halfDown && was !== GETS_UP && was !== LIES_UP, rises = was === LIES ? LAY_AND_OFF : UP_AND_OFF, turns = sat && onGround(v.activity, v.base) && (was === LIES) !== (v.activity === LIES);
+    const fades = turns ? SITS_TO_LIES : !offGround ? CLIP_FADE : upFirst ? rises.fit! : CLIP_FADE + (halfDown ? ran / BACK_UP : Math.max(0, ASLEEP_UP - (ran ?? ASLEEP_UP)));
+    // #11290: lying down, lying there and getting up are one clip, which goes on from where it was: nothing fades
+    const goesOn = LAYS.has(was) && LAYS.has(v.activity), gone = !goesOn || was === LIES || ran === undefined ? 0 : v.activity === LIES_UP ? ASLEEP_UP * Math.max(0, 1 - ran / ASLEEP_DOWN) : v.activity === LIES_DOWN ? ASLEEP_DOWN * Math.max(0, 1 - ran / ASLEEP_UP) : 0;
+    const into = v.into ?? v.since, changing = !goesOn && into !== undefined && into < fades && v.prevAct !== undefined && v.prevAct !== v.activity;
+    const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', onGround(v.prevAct!, v.prevBase), speaking)) : null;
+    if (changing) out.fade = turns ? smooth(into! / fades) : smooth((into! - fades) / CLIP_FADE + 1);
+    if (offGround) { out.fromGround = true; if (changing) out.up = out.fade; }
     // #9659: speech comes and goes over CLIP_FADE, as an activity does: the talking clip has its own share, and what the body
     // does in silence has the rest. With speech all on, or none, the plan is the clip's own or the silent one.
     const level = talkingAt(v, t), talks = (pick: (speaking: boolean) => LibraryPick | null) => { const a = pick(true), b = pick(false); return a && a.clip !== b?.clip ? a : null; };
@@ -2967,8 +2988,8 @@ export class HumanViews {
     // #9684: what the body did before this may itself have begun in this fade, after something without the talking clip: that had come so far
     const back = v.prevDuration !== undefined && v.prevDuration < CLIP_FADE ? smooth(v.prevDuration / CLIP_FADE) : 1;
     const share = level * ((talkNow ? f : 0) + (talkBefore ? (1 - f) * back : 0)), all = share >= 1 - 1e-6;
-    out.cur = one(now(all), v.since, undefined, undefined, v.moveHand);
-    if (changing) out.prev = one(before(all), v.prevDuration === undefined ? undefined : v.prevDuration + into!, undefined, phaseOf(v.prevAct!), v.prevMoveHand); // (#9684: a move left half way fades from there, not from its last picture)
+    out.cur = one(now(all), v.activity === ASLEEP && sat ? Infinity : v.since === undefined ? undefined : v.since + gone, undefined, undefined, v.moveHand);
+    if (changing) out.prev = one(upFirst ? rises : before(all), upFirst ? into : ran === undefined ? undefined : offGround && halfDown ? Math.max(0, ran - into! * BACK_UP) : ran + into!, undefined, phaseOf(v.prevAct!), v.prevMoveHand); // (#9684: a move left half way fades from there, not from its last picture)
     if (out.prev?.pick.body === 'stand' && CLIP_BODY.has(v.prevAct!) && v.prevDrawn !== undefined && v.prevDrawn < CLIP_FADE) out.came = smooth(v.prevDrawn / CLIP_FADE);
     out.prevTalks = all && !!out.prev && !!talkBefore && !talkNow;
     const talk = share > 1e-6 && !all ? one(talkNow ?? talkBefore, undefined) : null;
@@ -2994,10 +3015,9 @@ export class HumanViews {
     for (const [one, wgt] of [[lib.cur, curW], [lib.prev, prevW], [lib.talk ?? null, talkW]] as [LibOne | null, number][]) {
       if (!one || wgt <= 1e-4) continue;
       const body = one.pick.body;
-      if (body === 'seat' || body === 'ground-seat') {
+      if (body === 'seat') {
         const d = one.act.getClip().duration, k = one.clip === 'Sitting_Enter' ? smooth(one.time / d) : one.clip === 'Sitting_Exit' ? 1 - smooth(one.time / d) : 1;
-        const rest = clipProbe(t, body === 'seat' ? 'Sitting_Idle_Loop' : 'GroundSit_Idle_Loop', 0);
-        const seat = body === 'ground-seat' ? GROUND_SEAT : v.seat;
+        const rest = clipProbe(t, 'Sitting_Idle_Loop', 0), seat = v.seat;
         if (rest) {
           seatShift += wgt * k * (seat + PELVIS * (v.rig.template.bodyScale ?? 1) - rest.hip.y); seatW += wgt;
           // The clip sits its pelvis behind its standing origin. The native seat
@@ -3187,6 +3207,10 @@ const talkedAt = (v: View, t: number) => !!v.talking && (v.talking.on || v.talki
 type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number;
   /** #9684: how far `prev` had come in, after what no clip draws, when the body left it again (absent: all the way). */
   came?: number;
+  /** #11275: how far it is up from the ground it walks off from (absent: all the way): its walk's share. */
+  up?: number;
+  /** #11275: the walk began on the ground: no idle turn fades out into it. */
+  fromGround?: boolean;
   /** #9659: the talking clip while speech, or what the body does, comes or goes: its share, and what it leaves `cur` and `prev`. */
   talk?: LibOne & { share: number; cur: number; prev: number };
   /** #9659: speech is all on and what the body just left is the talking clip: `prev` is that clip, with all of its share. */
@@ -3545,10 +3569,10 @@ function headOnBed(v: View, floor: number, k: number): void {
 }
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
 const SEAT_ROUND = .22, _vq = V();
-function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
+function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean, lies = false): number {
   const h = v.rig.holder.position, { leg, foot, hand, body } = v.surf, seat = part === 'seat', hip = v.legs[0].upper.getWorldPosition(V()).add(v.legs[1].upper.getWorldPosition(_vq)).multiplyScalar(.5), round = (SEAT_ROUND * (v.rig.template.bodyScale ?? 1)) ** 2;
   const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [body ?? []] : [...foot.values(), ...hand.values()])].flat();
-  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round || lies && seat) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
   if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
 }
