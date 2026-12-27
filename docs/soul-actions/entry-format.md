@@ -522,6 +522,15 @@ can touch; each may step at most the move's reach to its place, so a pair farthe
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
+In place of `move`, a role may name `moves`, 2 to 8 in order ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `"moves": ["wave", "clap", "bow"]`, common ones and the
+kind's own. All members make their first at one moment, and each next one when the one before has ended for all; whoever
+has a shorter list waits, and one refused a movement (its hands are full) goes on with the next. After the last the
+activity is over; when one of two leaves before that, it is over for both. A movement whose entry names a point of
+another's body (`contact`: a handshake's, a hug's, a hand held) is made at the other, who must stand within its reach;
+any other is made where the member stands, a wave or a bow turned to the other. One that holds comes last, and no role
+goes on after it. Movements in order are made off the beat: no role says `on_beat`. A restart ends them, as it ends one
+move. The world says each role's movements, in order and which of them touch, in its list of activities
+(`activities.json`, `moves`), so whoever is asked knows them before it says yes; a changed list is another activity.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
@@ -1416,7 +1425,7 @@ not prove visible contact.
   their hands are on a load. Left out, they are turned as the activity starts and as others join.
 - **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
   served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
-  of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
+  of an offered kind; its event then names that role (field 9, #10932). An accept, or a join that names no role, takes the role with a free place and the fewest
   members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
@@ -1540,7 +1549,7 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
+(`open`, `part`, `least`, `turns`, `move`, `moves`, `on_beat`, `follows`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
@@ -1724,7 +1733,7 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   "steps": [{ "step": "move", "move": "salute" }] } }
 ```
 
-- **Named by its kind.** A step (`move`) or a role (`move`) of the same record names it plainly. The world stores and
+- **Named by its kind.** A step (`move`) or a role (`move`, `moves`) of the same record names it plainly. The world stores and
   shows it as `<the kind's full name>/<name>` (`mine:board@1220…/salute`), and another kind may write that name to use
   it. The full name holds the hash of the record, so a changed movement is another one and the past keeps its own. A name
   is a small letter, then small letters, digits and `_`, at most 40, never a common move's nor `sit`, `lie` or `rise`.
@@ -1732,6 +1741,10 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 - **One body, where it stands.** No `contact`, `round`, `ground` or `hold_us`, and no step makes it `at` a point of a
   thing unless its keys say `"point"` (below). `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
   that is not aimed is made at the member itself, not at another. `seated` and `uses_held` are as above.
+- **On the way.** One that claims no `locomotion` is made while its Soul walks, when its act is sent during the walk, and
+  the walk goes on to its own end, as with a common wave ([intents.md](../../v2/docs/intents.md) rule 10). One that claims it ends the walk.
+  It takes two acts: to rock a baby on the way home, a Soul walks, then does the baby's own `rock`, a movement with
+  `uses_held` and `loop` under a step with `for_s`. The rocking ends by its own time, also when the walk is over before.
 - **Drawn by keys or by a clip.** `{"keys", "loop"}`: the keys above, 1 to 64, at least 100 ms apart, and beside their
   values `side_mrad` (a lean to the side, + to the right), `feet_mm` (how far each foot stands from the middle) and
   `curl_permille` (`[left, right]`, how far each hand is closed, 1000 a fist). Or `{"clip", "mode": "loop" | "once",

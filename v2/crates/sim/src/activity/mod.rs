@@ -100,7 +100,7 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::newer;
 use replica::kinds::sizes::Size;
-use replica::moves::{Effector, Move};
+use replica::moves::Move;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::{Micros, Timeline};
 use replica::tree::{Rules, Tree};
@@ -109,7 +109,7 @@ use replica::world_model::{Audience, End, plain, show};
 use replica::bodies::SkillShape;
 
 use crate::controller::{Controller, Driver};
-use crate::moves::{Instance, Moves, Reach, made_at, named};
+use crate::moves::{Instance, Moves, Reach, made_at, named, touches};
 use crate::slots::hands;
 use crate::structure::Structure;
 use crate::timers::{DueList, Timer};
@@ -248,6 +248,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 place: r.clone(),
                 claims: Vec::new(),
                 mv: None,
+                then: Vec::new(),
                 stands: Vec::new(),
                 shape: None,
                 within: None,
@@ -581,6 +582,8 @@ pub struct Activities {
     stalled: BTreeSet<(Id, Id)>,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
     ending: BTreeSet<Id>,
+    /// #10932: how many of its roles' movements in order an activity has made, once it has made one and goes on.
+    step: BTreeMap<Id, usize>,
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
     /// members stand on (None: they stand where they are); and each member's stand, its index in its role.
     placing: BTreeMap<Id, BTreeSet<Id>>,
@@ -795,6 +798,7 @@ impl Activities {
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
             ending: BTreeSet::new(),
+            step: BTreeMap::new(),
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
             frames: BTreeMap::new(),
@@ -970,12 +974,11 @@ impl Activities {
         let kind = self.kinds.get(&l.kind)?;
         let contact = |who| {
             let member = l.node.members.iter().find(|m| m.body == who)?;
-            let name = kind.role(&member.role)?.mv.as_ref()?;
-            let mv = library.iter().find(|m| &m.name == name)?;
-            if mv.effector == Effector::Aim {
-                return None;
-            }
-            l.move_target(kind, who)
+            let role = kind.role(&member.role)?;
+            let of = |n: &Name| library.iter().find(|m| m.name == *n);
+            let mut all = role.moves().filter_map(of);
+            let near = all.any(|m| touches(m, role.listed()));
+            near.then(|| l.move_target(kind, who)).flatten()
         };
         let partner = contact(body)?;
         (partner != body && contact(partner) == Some(body)).then_some(partner)
@@ -2273,6 +2276,7 @@ impl Activities {
             .retain(|_, a| *a != activity || withdrawn.contains_key(a));
         self.beats.remove(&activity);
         self.ending.remove(&activity);
+        self.step.remove(&activity);
         self.begun.retain(|a| *a != activity);
         self.holding.retain(|_, a| *a != activity);
         self.talking.retain(|_, a| *a != activity);
@@ -2800,20 +2804,24 @@ impl Activities {
                 continue;
             }
             let audience = l.audience;
-            let aims: Vec<(Member, Option<Id>, Name)> = l
+            // #10932: roles with several movements make one at a time, all members the same one of their lists.
+            let step = self.step.get(&activity).copied().unwrap_or(0);
+            let aims: Vec<(Member, Option<Id>, Name, bool)> = l
                 .node
                 .members
                 .iter()
                 .filter_map(|m| {
-                    let mv = kind.role(&m.role)?.mv.clone()?;
-                    Some((m.clone(), l.move_target(kind, m.body), mv))
+                    let role = kind.role(&m.role)?;
+                    let mv = role.moves().nth(step)?.clone();
+                    let at = l.move_target(kind, m.body);
+                    Some((m.clone(), at, mv, role.listed()))
                 })
                 .collect();
             // A touch whose moves all end by themselves ends with them ([`Activities::finish`]); one that holds (T2's
             // hands) lasts until a member leaves.
             let mut held_any = false;
-            let touches = !aims.is_empty();
-            for (m, other, mv) in aims {
+            let any = !aims.is_empty() || step > 0;
+            for (m, other, mv, listed) in aims {
                 let Some(found) = named(library, tree, &mv) else {
                     refused.push((
                         m.body,
@@ -2827,7 +2835,8 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
-                let (found, target) = (&*found, made_at(&found, m.body, target));
+                let target = made_at(&found, listed, m.body, target);
+                let found = &*found;
                 let kept = match hands::empty_for(tree, &self.rules, c, m.body, found) {
                     Ok(kept) => kept,
                     Err(r) => {
@@ -2874,7 +2883,7 @@ impl Activities {
                     refused.push((m.body, r));
                 }
             }
-            if touches && !held_any {
+            if any && !held_any {
                 self.ending.insert(activity);
             }
         }
@@ -2929,7 +2938,7 @@ impl Activities {
                 }
                 let aimed = match named(library, tree, &mv) {
                     Some(f) => {
-                        let target = made_at(&f, m.body, target);
+                        let target = made_at(&f, false, m.body, target);
                         let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
                         empty.and_then(|empty| {
                             let written = hands::as_written(tree, c, m.body, &f, &empty);
@@ -2994,6 +3003,19 @@ impl Activities {
         let mut refused = Vec::new();
         for activity in done {
             self.ending.remove(&activity);
+            // #10932: a movement of a list is left to make: it begins for all, now that each has ended the one before.
+            let step = (self.step.get(&activity)).map_or(1, |s| s.saturating_add(1));
+            if let Some(l) = self.live.get_mut(&activity) {
+                let kind = &self.kinds[&l.kind];
+                let more =
+                    |m: &Member| (kind.role(&m.role)).is_some_and(|r| r.moves().count() > step);
+                if l.node.state == State::Started && l.node.members.iter().any(more) {
+                    l.moves.clear();
+                    self.step.insert(activity, step);
+                    self.begun.push(activity);
+                    continue;
+                }
+            }
             let members = self
                 .live
                 .get(&activity)
@@ -3011,6 +3033,11 @@ impl Activities {
             }
         }
         refused
+    }
+
+    /// Whether an activity whose roles name several movements is to begin its next one (#10932).
+    pub fn goes_on(&self) -> bool {
+        self.begun.iter().any(|a| self.step.contains_key(a))
     }
 
     /// Whether a touch that ends with its moves is waiting for them to end.
@@ -3265,10 +3292,14 @@ impl Activities {
         // is over and the next hold between them starts.
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
+        // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
                 && (kind.follows.is_some()
+                    || l.node.state == State::Started
+                        && l.node.members.len() == 2
+                        && kind.roles.iter().any(|r| r.listed())
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;
@@ -3356,6 +3387,7 @@ impl Activities {
             self.live.remove(&activity);
             self.member_scopes.remove(&activity);
             self.beats.remove(&activity);
+            self.step.remove(&activity);
         }
         self.crew_again(activity);
         // #7773: one that joins it again takes its claims as any joiner.
@@ -3868,6 +3900,8 @@ impl Activities {
                 // the engine plays as one); the first tick ends it.
                 if !kind.beat && kind.roles.iter().any(|r| r.mv.is_some()) {
                     a.ending.insert(*id);
+                    // (nor does a list go on: none of it is left)
+                    a.step.insert(*id, usize::MAX);
                 }
                 let mut failed = None;
                 for m in &node.members {
