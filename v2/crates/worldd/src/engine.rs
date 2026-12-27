@@ -91,6 +91,7 @@ mod raise;
 #[cfg(test)]
 mod restored_claims;
 mod route;
+mod standing;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -4345,7 +4346,8 @@ impl Engine {
     /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, the
     /// points of the places its entry has beside those a thing lists ([`added_slot_rows`]: a release added them), and what
     /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
-    /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
+    /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already. One that
+    /// somebody put down before its kind's entry listed its boxes gets those ([`standing`], #11384).
     pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         self.resting(tree, now, true)
     }
@@ -4387,6 +4389,7 @@ impl Engine {
         }
         let mut kinds: BTreeMap<&str, Option<KindRest>> = BTreeMap::new();
         let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        let mut outdated = Vec::new();
         let nodes: Vec<_> = without
             .into_iter()
             .filter_map(|(id, h)| Some((id, h, tree.node(h)?)))
@@ -4470,6 +4473,11 @@ impl Engine {
                     sets.push((F_SLOTS, rows));
                 }
             }
+            // #11384: one that was put down before its kind's entry listed its boxes.
+            if start && has_solids {
+                let rows = given.get(&id).or_else(|| fields.get(&F_SLOTS));
+                outdated.extend(self.outdated((id, kind), &rest.entry, fields, rows));
+            }
             if sets.is_empty() {
                 continue;
             }
@@ -4490,6 +4498,12 @@ impl Engine {
             )?);
         }
         if start {
+            let (real, kept) = self.real_boxes(tree, outdated, now)?;
+            // The maps ask at 0, the log at the world's own time: so a start says it once.
+            if let Some(said) = standing::said(real.len(), &kept).filter(|_| now > 0) {
+                println!("{said}");
+            }
+            effects.extend(real);
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
