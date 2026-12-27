@@ -225,14 +225,25 @@ fn i11408_a_beam_over_a_door_on_a_slope_leaves_the_room_there_is_at_the_door() {
             false => foot,
         }
     };
-    let beam = |head: i64| House { head: (head, [-600, 15_000]), ..PLAIN };
+    let mut wrong = Vec::new();
     for foot in [-1_100, 0, 2_000] {
         for by in [-1_000, 1_000] {
-            let go = |head| walked(foot, beam(head), &bank(foot as i32, by as i32), YARD, To::Inside);
-            assert_eq!(go(2_200), Ok(()), "2.2 m of room, foot {foot}, the bank {by}");
-            assert!(go(1_600).is_err(), "1.6 m of room, foot {foot}, the bank {by}");
+            let land = bank(foot as i32, by as i32);
+            for (head, open) in [(2_200, true), (1_600, false)] {
+                let beam = House {
+                    head: (head, [-600, 15_000]),
+                    ..PLAIN
+                };
+                if walked(foot, beam, &land, YARD, To::Inside).is_ok() != open {
+                    let said = if open { "shut" } else { "open" };
+                    wrong.push(format!(
+                        "{head} mm of room is {said}: foot {foot}, the bank {by}"
+                    ));
+                }
+            }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Under a balcony there is a way where a body fits, and none where it does not.
