@@ -94,6 +94,9 @@ the part last came nearer its place. A put whose time is up is asked once more b
 has no such end: a member who has not yet come to its place.
 Of a part that is handed up, a spot it could not go in from is not tried twice while those above stand where they did:
 the crew goes on to the next one.
+A part that is set in from the ground is carried by members who reach its holds where it goes in. With enough of them in
+the build the others do something else; with too few it says how many it takes and how tall they are at least
+(`member.nobody-reaches`), before anybody lifts it.
 
 No build stands without a word (#11082). One that has got nothing done for 60 s, and has no other words for it, says
 `member.nothing-done` on the same field: which part is held, by whom, and what it is seen to wait for. A part in or out,
