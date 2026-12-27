@@ -15,6 +15,9 @@ use carried_aside::Because;
 #[path = "engine/lies_there.rs"]
 mod lies_there;
 pub(super) use lies_there::Lies;
+#[path = "engine/quiet.rs"]
+mod quiet;
+pub(super) use quiet::Quiet;
 #[path = "engine/who_carries.rs"]
 mod who_carries;
 pub(super) use who_carries::Failed;
@@ -2058,6 +2061,8 @@ pub(super) enum BuildWait {
     Refused(Refusal, Option<sim::activity::Tested>),
     /// No answer yet. Carries no fact about what stands in the way.
     CheckingRoom,
+    /// Nothing has got done for long, and no other words say why (#11082, [`quiet`]).
+    Quiet(Refusal),
     Held(Id, Vec3, Refusal),
     Off {
         join: Id,
@@ -2073,7 +2078,7 @@ const CHECKING_ROOM: &str = "member.checking-room";
 /// How often a build that too few have joined to begin is asked again how many more it needs (#10180), µs of world time.
 const COUNTED_AGAIN: Micros = 1_000_000;
 
-/// A first search and interrupted delivery counts live in memory only.
+/// A first search, how long nothing got done and interrupted delivery counts live in memory only.
 /// On recovery, remember the old wait just long enough to take it back.
 pub(super) fn clear_after_restart(value: Option<&Value>) -> bool {
     let Some(Value::Map(fields)) = value else {
@@ -2082,7 +2087,9 @@ pub(super) fn clear_after_restart(value: Option<&Value>) -> bool {
     let Some(Value::Bytes(name)) = fields.get(&2) else {
         return false;
     };
-    name == CHECKING_ROOM.as_bytes()
+    [CHECKING_ROOM, quiet::NOTHING_DONE]
+        .iter()
+        .any(|n| name == n.as_bytes())
         || (matches!(fields.get(&8), Some(Value::Uint(_)))
             && matches!(
                 name.as_slice(),
@@ -2100,9 +2107,15 @@ fn i9202_only_a_delivery_with_a_place_is_retracted_on_restart() {
 }
 
 impl BuildWait {
+    /// Whether it says only that nothing got done: any other words go before it.
+    pub(super) fn quiet(&self) -> bool {
+        matches!(self, BuildWait::Quiet(_))
+    }
+
     /// What the build says of it, and what that was tested against where it says so.
     fn said(&self) -> (Refusal, Option<sim::activity::Tested>) {
         match self {
+            BuildWait::Quiet(r) => (r.clone(), None),
             BuildWait::Refused(r, tested) => (r.clone(), *tested),
             BuildWait::CheckingRoom => (
                 refusal(
@@ -4113,7 +4126,8 @@ impl Engine {
                         .then_some(BuildWait::CheckingRoom)
                 })
                 .or(passing.map(|r| BuildWait::Refused(r, None)))
-                .or_else(|| over.then(parts_out));
+                .or_else(|| over.then(parts_out))
+                .or_else(|| self.quiet_said(activity));
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -4152,6 +4166,7 @@ impl Engine {
                 self.build_wait(&mut tree, a, None, now);
             }
         }
+        self.quiet_builds(&mut tree, b, &busy, walking, now);
     }
 
     /// The same final cut as Put, for each idle worker's own size. Only a destination
