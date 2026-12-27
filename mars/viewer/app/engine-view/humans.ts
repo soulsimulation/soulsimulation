@@ -2442,16 +2442,16 @@ export class HumanViews {
     // their full immutable drawn origin, not merely the last named clip or the last rendered frame.
     const origin = v.clipOrigin;
     const originFrame = origin ? activityFrame(origin.sample.activity ?? 'idle', origin.sample.baseActivity ?? 'idle', tSec - origin.age, h.name, { since: origin.sample.activityAge }) : null;
-    // #11203: a raised hand goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of the wave left
-    const outOfWave = origin?.sample.activity === 'wave' && v.activity !== 'wave', originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
+    // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left
+    const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle'), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
     const clipBoundary = !!origin && origin.age >= 0 && origin.age < originFade && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.transfer && !v.watering && !v.cup && !v.letGo && !v.lastHandActuator && !v.handHold && !v.rps && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0 && w < .01
-      && (outOfWave || !act?.pairedContact && (!act?.hop || ACTIVITY_OVERLAYS.has(v.activity))) && !originFrame?.pairedContact && (!originFrame?.hop || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
+      && (outOfFree || !act?.pairedContact && (!act?.hop || ACTIVITY_OVERLAYS.has(v.activity))) && !originFrame?.pairedContact && (!originFrame?.hop || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
       && postureKind(v.activity, v.base) === 'stand' && postureKind(origin.sample.activity ?? 'idle', origin.sample.baseActivity) === 'stand'
       && origin.sample.walk < .01 && !origin.sample.instrument;
     if (clipBoundary) {
-      this.blendClipOrigin(v, origin!, tSec, sourcePose, originFade, outOfWave ? v.arms.findIndex((_, i) => armSide(v, i) === raisedIn(origin!.sample)) : -1, meetings); faces();
+      this.blendClipOrigin(v, origin!, tSec, sourcePose, originFade, outOfFree, meetings); faces();
     }
-    if (v.seatSample && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted && !v.formPress?.length && !v.instrument && (outOfWave || !act?.pairedContact)) { this.blendSeat(v, tSec, sourcePose, originFade); faces(); }
+    if (v.seatSample && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted && !v.formPress?.length && !v.instrument && (outOfFree || !act?.pairedContact)) { this.blendSeat(v, tSec, sourcePose, originFade); faces(); }
     if (v.seatGlide && freeBody && !gripping && !v.handHold && !v.rps) this.plantSeatFeet(v, tSec, sourcePose);
     // #10414: over whatever the legs go through by themselves: sitting down, getting up, a gesture in the seat
     if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
@@ -2618,7 +2618,7 @@ export class HumanViews {
     h.updateMatrixWorld(true);
   }
 
-  private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean, fade = CLIP_FADE, raised = -1, meetings: readonly (THREE.Vector3 | undefined)[] = []) {
+  private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean, fade = CLIP_FADE, free = false, meetings: readonly (THREE.Vector3 | undefined)[] = []) {
     const h=v.rig.holder, root=new THREE.Vector3(...v.cur.p), nativeQ=new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw);
     const localPalm=(arm:Arm)=>palm(arm,V()).sub(root).applyQuaternion(nativeQ.clone().invert());
     const palms=v.seatSample?undefined:v.arms.map(localPalm);
@@ -2654,14 +2654,15 @@ export class HumanViews {
       }
     }
     if(!origin)return;
-    const k=smooth(c.age/fade);
+    // a hand that waves, or that is above its shoulder
+    const k=smooth(c.age/fade), isUp=(i:number)=>free&&(armSide(v,i)===raisedIn(c.sample)||!!origin?.palms&&!!v.dims&&origin.palms[i].y>v.dims.pivotH+v.dims.sh.up-.1);
     if(v.seatSample)blendSeatDrawn(v,joints,target,origin,k,root,nativeQ);else{
       blendDrawn(h,joints,target,origin,k,root,nativeQ);
-      const up=v.arms[raised];if(up){const from=origin.bones;joints.forEach((o,n)=>{const way=byHanging(v,up,o,from[n].q,target.bones[n].q,k);if(way)o.quaternion.copy(way);});h.updateMatrixWorld(true);}
+      for(const [i,up] of v.arms.entries()){if(!isUp(i))continue;const from=origin.bones;joints.forEach((o,n)=>{const way=byHanging(v,up,o,from[n].q,target.bones[n].q,k);if(way)o.quaternion.copy(way);});h.updateMatrixWorld(true);}
       // Bone slerp can bow a free hand into nearby scenery even when both endpoint poses clear it.
       // Keep the immutable palm chord; the existing fixed-length solver retains its bend/reach policy.
       if(palms&&origin.palms?.length===v.arms.length)v.arms.forEach((arm,i)=>{
-        if(i===raised&&meetings[i])palms[i].lerp(meetings[i]!.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),1-k); // (straight to where two hands meet, not down first)
+        if(isUp(i)&&meetings[i])palms[i].lerp(meetings[i]!.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),1-k); // (straight to where two hands meet, not down first)
         const toLocal=nativeQ.clone().invert(), shoulder=arm.upper.getWorldPosition(V()).sub(root).applyQuaternion(toLocal);
         const goal=palmWay(origin.palms![i],palms[i],shoulder,V().set(0,0,armSide(v,i)==='left'?-1:1),armLen(arm),k).applyQuaternion(nativeQ).add(root);
         if(goal.distanceToSquared(palm(arm,V()))<1e-8)return;

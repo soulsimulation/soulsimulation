@@ -175,7 +175,7 @@ export type ActivityFrame = {
   /** #8653: [left, right]: that hand's goal is only where it rests while the other does the work. When it holds a thing it
    *  keeps it where a carried thing is held instead (humans.ts). */
   rest?: [boolean, boolean];
-  /** #11263: [left, right]: a hand that has a goal is on its way to another body. humans.ts puts it there. */
+  /** #11263: [left, right]: a hand that has a goal is on its way to where it meets another's. humans.ts puts it there. */
   meet?: [Meet | null, Meet | null];
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
@@ -227,7 +227,7 @@ export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' |
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
   return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
-    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}) };
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
