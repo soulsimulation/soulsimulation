@@ -1,0 +1,36 @@
+# Trial, never merged: a place may say it has no walk boxes.
+name: trial-l10-hill
+on: { push: { branches: [trial/l10-hill] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-hill, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: agent/11240-land-is-no-block }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - run: |
+          pnpm test:entry > out.txt 2>&1 || true
+          tail -60 out.txt; ! grep -qE "^(ℹ|#) fail [1-9]" out.txt
+      - if: always()
+        run: pnpm entry 2>&1 | tail -8
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: agent/11240-land-is-no-block }
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+          cargo fmt --all -- --check
+          cargo test --locked -p replica --lib -- kinds:: 2>&1 | grep -E "i11240|FAILED|panicked|test result|^error"
+          cargo test --locked -p worldd --test shaped_places 2>&1 | grep -E "^test |test result|^error"
+          cargo clippy --locked -p replica --all-targets -- -D warnings
