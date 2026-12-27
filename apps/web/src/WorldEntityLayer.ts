@@ -798,6 +798,8 @@ export class WorldEntityLayer {
   async start(signal: AbortSignal, onSnapshot?: () => void, frozen?:EntitySnapshot) {
     this.clearSupplementalStairs();
     this.signal = signal;
+    // #11376: asked for beside the world's records, so that it is here when they are; the page's first part does not carry it (#10759)
+    const framing = this.opensOn ?? import('./arrival-shot.ts').then((m) => m.worldArrivalPose, () => null);
     let snap: EntitySnapshot;
     // lane L3h: the first start takes the snapshot GET index.html sent at page entry (snapshot-prefetch.ts), one request
     // lane W1/O2: the page's edge-cacheable snapshot URL when the server named one (its `now` is then as old as the copy)
@@ -830,7 +832,9 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    // #11376: the picture it opens on, so what is built and asked for first is what stands in it (the framing of all of it: that file did not come)
+    const opens = await framing; if (signal.aborted) return;
+    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : opens?.(this, innerWidth / Math.max(1, innerHeight)) ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
@@ -2566,11 +2570,8 @@ export function nearKeyOf(byId: ReadonlyMap<string, Entity>): (e: Entity) => Nea
     return Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[2]) ? [p[0] as number, p[2] as number] : null;
   };
 }
-/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts), when the poster frames this pose: a world with Souls
- *  opens on its tour's first view instead (arrival-shot.ts worldArrivalPose), so there every near thing still counts. */
+/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts): the poster frames this pose, with Souls or without (#11376). */
 function arrivalViewWedge(pose: { target: readonly number[]; eye: readonly number[] }): ViewWedge | null {
-  const souls = (window as unknown as { __simWorldSouls?: unknown }).__simWorldSouls;
-  if (typeof souls === 'number' && souls > 0) return null;
   return viewWedge(pose.eye, pose.target, 45, innerWidth / Math.max(1, innerHeight));
 }
 /** t4-phone-new: does the arrival camera see a thing (by its root: a building's furniture goes with it)? Its body: its
