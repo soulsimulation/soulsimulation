@@ -94,7 +94,7 @@ export class FirstPicture {
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
       // (the empty hook a thing hangs up while its model is on the way is no picture of it: gen-mesh/gltf-assets.ts, frameHook)
-      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && (this.cutNew(object, this.cutAsked, this.cutting) || isNew(object, this.frameAt, LEFT_OUT_MS)), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
+      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && this.mayCome(object, this.cutAsked, this.cutting), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
       if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
@@ -115,7 +115,7 @@ export class FirstPicture {
   private comes(o: THREE.Object3D) { if (!this.there.has(o)) this.there.set(o, this.turn); wasDrawn(o); }
   /** May its shadow come later? Not if it had one. */
   private casts(object: THREE.Object3D): boolean {
-    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return this.cutNew(object, this.cutShade, this.cuttingShade) || isNew(object, this.frameAt, LEFT_OUT_MS);
+    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return this.mayCome(object, this.cutShade, this.cuttingShade);
     const since = this.noShade.get(object); if (since === undefined) this.noShade.set(object, this.frameAt); return since === undefined || this.frameAt - since < LEFT_OUT_MS;
   }
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
@@ -135,6 +135,10 @@ export class FirstPicture {
   /** The kind of what is drawn into now. */
   private into(): string { const to = this.renderer!.getRenderTarget(); if (to !== this.kindOf || !this.kind) { this.kindOf = to; this.kind = kindOfTarget(to); this.lastUsed = null; } return this.kind; }
   private drawnWith(p: Program) { const kind = this.into(); let had = this.drawnInto.get(p); if (!had) this.drawnInto.set(p, had = new Set()); had.add(kind); }
+  /** May it come later, as new in the world or as new in view? Both are asked each time: each notes when its own time began, and they run side by side. */
+  private mayCome(object: THREE.Object3D, asked: WeakMap<THREE.Object3D, number>, cutting: boolean): boolean {
+    const cut = this.cutNew(object, asked, cutting); return isNew(object, this.frameAt, LEFT_OUT_MS) || cut;
+  }
   /** It came into view with a cut: nobody saw it, it does not take the place of something that was seen, and it is no part of a Soul, whom a shot is about. */
   private cutNew(object: THREE.Object3D, asked: WeakMap<THREE.Object3D, number>, cutting: boolean): boolean {
     let at = asked.get(object); if (at === undefined) asked.set(object, at = cutting && !standsIn(object) && !ofSoul(object) ? this.frameAt : -Infinity); return this.frameAt - at < CUT_MS;

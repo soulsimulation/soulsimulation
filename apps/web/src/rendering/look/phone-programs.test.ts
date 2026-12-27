@@ -87,10 +87,10 @@ void test('after a cut nothing that was seen goes: what is put in its place late
 });
 void test('cut after cut: what waits is left out for six seconds at most, once, and a Soul never', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now);
-  for (const [soul, most] of [[false, 6200], [true, 0]] as const) {
+  for (const [soul, marked, most] of [[false, false, 6200], [false, true, 6200], [true, false, 0]] as const) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), draw = framesOf(p, renderer, scene, camera), frame = () => { seen.drawn = 0; draw(); now += 100; return seen.drawn; };
     p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); const whole = frame(); seen.ready = false;
-    const body = new THREE.Group(), o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); if (soul) body.userData.bodyModel = 'someone'; body.add(o); scene.add(body);
+    const body = new THREE.Group(), o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); if (soul) body.userData.bodyModel = 'someone'; if (marked) comesNew(body); body.add(o); scene.add(body);
     const from = now; let gone = 0; for (let k = 0; k < 300; k++) { if (k % 40 === 0) camera.position.z = camera.position.z === 5 ? 14 : 5; if (frame() === whole) gone = now - from; } // its program never comes, a cut every 4 s
     assert.ok(gone <= most, `left out for ${gone} ms`); assert.ok(soul || gone > 5000); assert.equal(seen.held, 1); p.dispose();
   }
