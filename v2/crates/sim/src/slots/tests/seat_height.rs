@@ -208,11 +208,12 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
     }
     w.c.add(family(), stands).expect("added");
     w.floors.insert(floor, on);
+    // The boat lies by the quay, 0.15 m of water between them.
     let hull = [
-        [-250_000, -250_000],
-        [250_000, -250_000],
-        [250_000, 250_000],
-        [-250_000, 250_000],
+        [-750_000, -1_500_000],
+        [750_000, -1_500_000],
+        [750_000, 1_500_000],
+        [-750_000, 1_500_000],
     ];
     w.slots.footprint(w.chair, vec![hull]);
     let n = get_in(&mut w, Stance::Sit);
