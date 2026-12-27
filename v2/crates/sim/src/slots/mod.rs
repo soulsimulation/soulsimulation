@@ -1357,9 +1357,8 @@ fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Vec<Vec3> {
     }
     let out = clear.clearance();
     let along = |left: i64, y: i64| {
-        let f = |a: i64, b: i64| {
-            a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64
-        };
+        let f =
+            |a: i64, b: i64| a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64;
         Vec3::new(f(foot.x, on.x), y, f(foot.z, on.z))
     };
     let edge = (far - out).max(0);
@@ -4687,7 +4686,7 @@ impl Slots {
         Some(p.position)
     }
 
-    /// Where `body` stands, its way from there into place `spot` of seat `at`, its feet at `top` there (over the rim of
+    /// Where `body` stands, and its way from there into place `spot` of seat `at`, its feet at `top` there (over the rim of
     /// its floor, down and to the seat, [`rim`], #11089). None for a way that is straight.
     fn bend(
         &self,

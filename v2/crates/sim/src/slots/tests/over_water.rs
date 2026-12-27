@@ -102,14 +102,20 @@ fn on_things(what: &str, path: &[Vec3], gap: i64) {
     within_a_walk(what, path);
     let (deck, inside) = (SIDE + gap, SIDE - clearance());
     for (i, q) in path.iter().enumerate() {
-        assert!(q.z < deck || q.y == 0, "{what}, tick {i}: {q:?} in the deck");
+        assert!(
+            q.z < deck || q.y == 0,
+            "{what}, tick {i}: {q:?} in the deck"
+        );
         assert!(
             q.z > inside || q.y == -BELOW,
             "{what}, tick {i}: {q:?} over the boat's bottom"
         );
     }
     let level = |f: &dyn Fn(&Vec3) -> bool| path.iter().filter(|q| f(q)).count();
-    assert!(level(&|q| q.z < inside - 100_000) > 3, "{what}: through the boat");
+    assert!(
+        level(&|q| q.z < inside - 100_000) > 3,
+        "{what}: through the boat"
+    );
 }
 
 #[test]
@@ -156,8 +162,8 @@ fn i11181_a_boat_farther_off_than_a_step_is_boarded_as_before() {
     within_a_walk("far off", &path);
     let b = w.bodies[0];
     assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
-    let at_side = path.iter().find(|q| q.z < SIDE).expect("over the boat");
-    assert!(at_side.y > -BELOW, "one line down to the seat: {at_side:?}");
+    let there = path.iter().find(|q| q.z < SIDE).expect("over the boat");
+    assert!(there.y > -BELOW, "it is still on its way down: {there:?}");
 }
 
 /// Cut on its way through the boat, it goes back by the boat's side and the rim.
@@ -168,7 +174,10 @@ fn i11181_a_way_in_cut_inside_the_boat_goes_back_by_its_side() {
     let n = ask(&mut w).expect("getting in");
     let mut t = 0;
     let mut path = vec![start];
-    while path.last().is_none_or(|q| q.z > SIDE - clearance() - 300_000) {
+    while path
+        .last()
+        .is_none_or(|q| q.z > SIDE - clearance() - 300_000)
+    {
         let next = t + 50_000;
         path.extend(feet(&mut w, &mut t, next));
         assert!(t < 60_000_000, "it gets into the boat");
