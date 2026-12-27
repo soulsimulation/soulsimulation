@@ -76,6 +76,39 @@ impl Stuck {
     }
 }
 
+/// A debug build's switch, so that a test sees what a build does about any stop, whatever brings it: with
+/// `WORLDD_TEST_STOPS=<place>:<times>` every ordinary step of a crew that holds the part of that place is refused, in
+/// the first so many of its lifts.
+pub(in crate::engine) struct Stops {
+    at: Option<(u64, usize)>,
+    lifts: BTreeSet<(Id, Micros)>,
+}
+
+impl Stops {
+    pub(in crate::engine) fn asked() -> Stops {
+        let said = std::env::var("WORLDD_TEST_STOPS").ok();
+        let at = said.filter(|_| cfg!(debug_assertions)).and_then(|s| {
+            let (place, times) = s.split_once(':')?;
+            Some((place.parse().ok()?, times.parse().ok()?))
+        });
+        Stops {
+            at,
+            lifts: BTreeSet::new(),
+        }
+    }
+
+    /// What stops a crew that brings its part to `goal` in this `lift`.
+    pub(super) fn stopped(&mut self, goal: (Id, u64), lift: (Id, Micros)) -> Option<Refusal> {
+        let (_, times) = self.at.filter(|(place, _)| *place == goal.1)?;
+        let new = !self.lifts.contains(&lift);
+        if new && self.lifts.len() == times {
+            return None;
+        }
+        self.lifts.insert(lift);
+        Some(refusal("test.stopped", "no step of this lift is let"))
+    }
+}
+
 impl Engine {
     /// What `build` says for its `wait`: that there is no way out of it, where all the ground was looked over.
     pub(super) fn no_way_out(&self, build: Id, wait: BuildWait) -> BuildWait {
