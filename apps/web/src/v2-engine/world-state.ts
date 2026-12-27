@@ -260,7 +260,7 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
 export type LayerLike = { seq?: unknown; fromStream?: unknown; viewer?: { frustum: { intersectsSphere(s: { center: { x: number; y: number; z: number }; radius: number }): boolean } } | null; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
-  worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
+  worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T; readonly terrain?: { sample(x: number, z: number): number } } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
 
@@ -665,15 +665,19 @@ export class WorldState {
     for (const n of this.nodes.values()) if (n.origin) told.add(n.origin);
     for (const [id, e] of entities) if (/^e_/.test(id) && e.by !== 'v2' && !told.has(id)) this.absent.add(id);
   }
-  /** Whether the camera may see one of the layer's things: by its line or its place, with some metres round it. */
+  /** Whether the camera may see one of the layer's things, by balls round it: its definition's box, each stretch of a line,
+   *  the whole of an outline. A shaped thing has no height of its own: it lies on the ground. */
   private inView(layer: LayerLike, id: string): boolean {
-    const e = layer.model!.entities.get(id), view = layer.viewer?.frustum;
+    const m = layer.model!, e = m.entities.get(id), view = layer.viewer?.frustum;
     if (!e) return false;
     if (!view) return true; // the page has not said where it looks (a phone, until its people are loaded)
-    const at = layer.model!.worldPose!(e), line = Object.values((e.shape ?? {}) as Record<string, unknown>).find(Array.isArray) as number[][] | undefined;
-    const box = (layer.model!.resolvedDef?.(e.def!) as { size?: { box?: number[] } } | undefined)?.size?.box, by = Math.abs(at.s) || 1;
-    return line ? line.some((p, i) => { const q = line[i + 1] ?? p; return view.intersectsSphere({ center: { x: (p[0] + q[0]) / 2, y: at.y, z: (p[1] + q[1]) / 2 }, radius: Math.hypot(p[0] - q[0], p[1] - q[1]) / 2 + VIEW_M }); })
-      : view.intersectsSphere(box ? { center: { x: at.x, y: at.y + box[1] * by / 2, z: at.z }, radius: Math.hypot(...box) * by / 2 + 0.5 } : { center: at, radius: VIEW_M });
+    const { area, ...lines } = (e.shape ?? {}) as Record<string, unknown> & { area?: number[][] }, line = Object.values(lines).find(Array.isArray) as number[][] | undefined;
+    const ball = (x0: number, z0: number, x1: number, z1: number) => { const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+      return view.intersectsSphere({ center: { x, y: m.terrain?.sample(x, z) ?? 0, z }, radius: Math.hypot(x1 - x0, z1 - z0) / 2 + VIEW_M }); };
+    if (area) { const xs = area.map((p) => p[0]), zs = area.map((p) => p[1]); return ball(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)); }
+    if (line) return line.some((p, i) => { const q = line[i + 1] ?? p; return ball(p[0], p[1], q[0], q[1]); });
+    const at = m.worldPose!(e), box = (m.resolvedDef?.(e.def!) as { size?: { box?: number[] } } | undefined)?.size?.box, by = Math.abs(at.s) || 1;
+    return view.intersectsSphere(box ? { center: { x: at.x, y: at.y + box[1] * by / 2, z: at.z }, radius: Math.hypot(...box) * by / 2 + 0.5 } : { center: at, radius: VIEW_M });
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */

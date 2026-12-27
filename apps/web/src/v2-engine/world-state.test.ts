@@ -1,6 +1,7 @@
 // #4176: doors, lamps and the weather of a v2 world, as the old page's entity layer draws them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { coreLibrary } from '@souls/world-compiler';
 import { kitWhen } from '@souls/generators';
@@ -679,6 +680,19 @@ test('what was taken away before goes unseen: under the arrival, or once the cam
   const c = oldScene(); (c.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; c.ws.covered = () => false;
   c.shows([c.house, c.path(OLD_LINE), c.pond(OLD_RING)]); assert.equal(c.ws.diff(c.l, 0), null);
   c.ws.receive(part([c.counter])); c.ws.covered = () => true; c.ws.diff(c.l, 0); assert.ok(c.drawn('e_count1'));
+});
+
+test('a pond or a path taken away before is not seen to go either: the whole of its outline counts, and it lies on the ground', () => {
+  const eyes = (eye: [number, number, number], to: [number, number, number]) => { const c = new THREE.PerspectiveCamera(50, 1.6, 0.1, 500); c.position.set(...eye); c.lookAt(...to); c.updateMatrixWorld(true);
+    return { frustum: new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)) }; };
+  const a = oldScene(); a.ws.covered = () => false; Object.assign(a.was.POND.shape, { area: [[0, 0], [80, 0], [80, 80], [0, 80]] });
+  (a.l as LayerLike).viewer = eyes([40, 20, 40], [40, 0, 40.1]); // over its middle: none of its edges is in the picture
+  a.shows([a.house, a.counter, a.path(OLD_LINE)]); assert.equal(a.ws.diff(a.l, 0), null);
+  (a.l as LayerLike).viewer = eyes([40, 20, -30], [40, 18, -90]); a.apply(a.ws.diff(a.l, 0)); assert.equal(a.drawn('e_pond1'), undefined);
+  const b = oldScene(); b.ws.covered = () => false; Object.assign(b.l.model, { terrain: { sample: () => 20 } });
+  (b.l as LayerLike).viewer = eyes([-14, 21.7, 5], [0, 20, 5]); // the path lies 20 m up, in front of the camera
+  b.shows([b.house, b.counter, b.pond(OLD_RING)]); assert.equal(b.ws.diff(b.l, 0), null);
+  (b.l as LayerLike).viewer = eyes([-14, 21.7, 5], [-60, 20, 5]); b.apply(b.ws.diff(b.l, 0)); assert.equal(b.drawn('e_path1'), undefined);
 });
 
 test('nothing of a captured scene is taken for gone before the stream has shown the whole world', () => {
