@@ -2700,22 +2700,23 @@ impl Slots {
     }
 
     /// #8794: why `thing`'s place in `slot` (with none, the first such place of it) is not offered to `body` though
-    /// nobody holds all of it: its thing has fallen over (#11559), or nobody can stand where it is taken from. `None` when
-    /// that is not why, and for a body seated in another place of `thing`, which moves over to it without standing up (#7265).
+    /// nobody holds all of it: nobody can stand where it is taken from. #11559: or, held or not, its thing has fallen
+    /// over. `None` when neither is why, and for a body seated in another place of `thing`, which moves over to it
+    /// without standing up (#7265).
     pub fn ground_refused(&self, body: Id, thing: Id, slot: Option<u64>) -> Option<Refusal> {
         if self.seated_in(body).is_some_and(|(t, _)| t == thing) {
             return None;
         }
         let range = (thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX));
-        // #11559: a fallen thing's place is none, whatever its ground.
+        // #11559: a fallen thing's place is none, whatever its ground, and to wait until its sitter leaves is no use.
         if let Some((_, n)) = (self.places.range(range.clone()).map(|(key, _)| *key))
-            .find(|key| self.overturned(key.0, key.1) && self.unheld_spot(*key, &|_| true).is_some())
+            .find(|key| self.overturned(key.0, key.1))
         {
             return Some(Refusal {
                 name: PLACE_OVERTURNED,
                 detail: format!(
-                    "slot {n} of {}: it has fallen over, so nobody can sit, lie or stand in this place; next: set it \
-                     upright, or ask for a place on another thing",
+                    "slot {n} of {}: it has fallen over, so nobody can sit, lie or stand in this place; next: ask \
+                     for a place on another thing, or pick it up and set it down again; its creator can stand it up",
                     show(thing)
                 ),
             });

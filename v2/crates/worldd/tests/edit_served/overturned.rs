@@ -69,7 +69,7 @@ async fn i11559_a_chair_tipped_over_is_sat_on_only_once_it_is_upright_again() {
     println!("#11559: a sit on the chair on its side: {refused:?}");
     assert_eq!(refused.kind, 2, "refused: {refused:?}");
     assert_eq!(refused.reason, sim::slots::PLACE_OVERTURNED, "{refused:?}");
-    assert!(refused.detail.contains("next: set it upright"), "{refused:?}");
+    assert!(refused.detail.contains("next: ask for a place on"), "{refused:?}");
 
     // Upright, with a lean of 5 degrees left: a seat again. Its place classes are judged off the clock, so it may be
     // told to ask again first (#9046).

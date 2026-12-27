@@ -88,7 +88,7 @@ fn i11559_a_fallen_seat_is_not_offered_until_it_is_upright_again() {
         let why = ask(&mut w, slot).expect_err("it lies on its side");
         assert_eq!(why.name, PLACE_OVERTURNED, "{}", why.detail);
         assert!(
-            why.detail.contains("has fallen over") && why.detail.contains("next: set it upright"),
+            why.detail.contains("has fallen over") && why.detail.contains("next: ask for a place on"),
             "{}",
             why.detail
         );
@@ -125,6 +125,11 @@ fn i11559_a_ride_and_one_already_seated_are_left_as_they_are() {
         .expect("its own place");
     assert_eq!(w.slots.holder_in(thing, 1), Some(body));
     assert!(w.slots.ground_refused(body, thing, Some(1)).is_none());
+    // Another hears why at once: to wait until the first leaves is no use.
+    for slot in [None, Some(1)] {
+        let why = w.slots.ground_refused(w.bodies[1], thing, slot);
+        assert_eq!(why.expect("fallen").name, PLACE_OVERTURNED);
+    }
 
     let mut w = world(chair());
     let at = w.slots.place(w.chair).expect("the chair").clone();
