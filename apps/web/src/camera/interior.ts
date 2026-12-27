@@ -139,11 +139,11 @@ export const INTERIOR = {
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4, over: 3 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean; /** The line of the talk the subject stands in: a point of it, its way (radians), and the side the camera keeps. */ line?: { at: readonly [number, number]; along: number; side: number } };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -334,7 +334,7 @@ export class RoomPlans {
    *  A place where a Soul fills the picture (`large`) comes after all others, and with `clear`
    *  (the lead's way ahead) not at all, nor one it is about to fill.
    *  It stops (`yield`) before a body whose lines would pass `most` this frame, and goes on from there when asked again. */
-  *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78): Generator<undefined, void, unknown> {
+  *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78, line: Direct['line'] | null = null): Generator<undefined, void, unknown> {
     const p = this.of(i), I = INTERIOR, D = I.direct, lead = bodies[0], all = [...bodies.flat(), ...others];
     if (!p) return;
     const least = p.size === 'tiny' ? I.nearMin : I.leastSmall, spots: [number, number, number][] = p.spots.filter((s) => s.kind === 'corner').map((s) => [s.x, s.z, 0.25]);
@@ -358,9 +358,11 @@ export class RoomPlans {
         let near = false;
         for (let k = 0; k < others.length; k += 3) near ||= Math.hypot(x - others[k], z - others[k + 2]) < 0.9 && Math.abs(others[k + 1] - p.y0) < 1;
         if (near) continue;
+        // (over the line of the talk: only where nothing on the camera's side shows the subject)
+        const over = !!line && (z - line.at[1]) * Math.cos(line.along) * line.side < (x - line.at[0]) * Math.sin(line.along) * line.side;
         const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near) ? 0.01 + big.share : 0;
         if (clear && (share || this.large(e, lead, clear).too)) continue;
-        let score = bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
+        let score = (over ? -S.over : 0) + bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
         // (how large the farthest of them stands, through the lens that holds them all; what stands before their legs)
         const lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
         score -= S.cost * Math.max(0, 1 - 1.75 / (2 * far * Math.tan((lens * DEG) / 2)) / tall);
@@ -728,7 +730,7 @@ export class Interior {
     if (!this.search) {
       if (t - this.noneAt < D.rest && this.noneFor === `${room} ${why}`) return null;
       const out = { best: null as Vantage | null }, avoid = [...this.direct!.avoid, ...this.leftPlaces.filter((a) => a.until > t)];
-      this.search = { room, why, at: t, lead: [bodies[0][0], bodies[0][1], bodies[0][2]], run: P.bodyView(room, bodies.map((b): Vec3 => [b[0], b[1], b[2]]), entry, front, avoid, others, out, from, clear, this.direct!.aspect), out };
+      this.search = { room, why, at: t, lead: [bodies[0][0], bodies[0][1], bodies[0][2]], run: P.bodyView(room, bodies.map((b): Vec3 => [b[0], b[1], b[2]]), entry, front, avoid, others, out, from, clear, this.direct!.aspect, this.direct!.line ?? null), out };
     }
     P.most = now ? D.first : D.lines;
     const { run, out } = this.search, done = run.next().done;
