@@ -385,6 +385,9 @@ export class WorldState {
   private readonly returned = new Set<string>();
   /** Things first shown and not yet compared with the captured scene (the layer's world pose of their entity). */
   private readonly unchecked = new Set<string>();
+  /** Whether the stream has shown the whole world once (`receive`), and whether a captured scene has since been asked what of it is gone. */
+  private whole = false;
+  private asked = false;
   /** What a captured scene had of the things drawn otherwise since, by old entity id: an edit that is undone gives its own looks
    *  back. With each its node, and the layer's entity that was last found to be as its record says: the layer may load that scene
    *  again (`resync`), and they are drawn otherwise again. */
@@ -487,6 +490,9 @@ export class WorldState {
 
   receive(m: Msg): void {
     this.take(m);
+    // the reader posts a `snapshot` only of the whole public copy, once its baseline's hash is right (worker.ts `showAll`). Not
+    // so an edit's early rows, which are taken as one below, nor a part
+    if (m.t === 'snapshot' && (m as { s: { nodes: NodeLike[] } }).s.nodes.some((n) => n.parent === null)) this.whole = true;
     const e = earlyIn(m); // after what the part says: it is from before that edit (source/early-rows.ts)
     if (e) this.take({ t: 'snapshot', s: e } as Msg);
     for (const id of e?.settled ?? []) this.confirmed.add(id);
@@ -617,8 +623,10 @@ export class WorldState {
    *  captured scene has it. Each is compared once, when the layer has its model. */
   private check(layer: LayerLike | null | undefined): void {
     const m = layer?.model;
-    if (!m?.worldPose || !this.unchecked.size) return;
+    if (!m?.worldPose) return;
     const captured = !layer!.fromStream;
+    if (captured && this.whole && !this.asked) { this.asked = true; this.gone(m.entities); }
+    if (!this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
         if (inHand(this.nodes, id)) continue; // once it is set down
@@ -637,6 +645,14 @@ export class WorldState {
       }
     };
     if (m.readPass) m.readPass(pass); else pass();
+  }
+
+  /** The things of a captured scene that the world has no record of: taken away since, so not drawn. Not a body (the bodies'
+   *  adapter draws those), nor what the layer has from the stream already. One that comes back is drawn again (`hands`). */
+  private gone(entities: ReadonlyMap<string, EntityLike & { by?: unknown }>): void {
+    const told = new Set<string>();
+    for (const n of this.nodes.values()) if (n.origin) told.add(n.origin);
+    for (const [id, e] of entities) if (/^e_/.test(id) && e.by !== 'v2' && !told.has(id)) this.hidden.set(id, 0);
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */

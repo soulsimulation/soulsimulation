@@ -642,6 +642,34 @@ test('on such a world an edit\'s early rows and a line that breaks neither undo 
   assert.equal(paths().length, 1); assert.deepEqual(drawn('e_path1')!.shape, LINE);
 });
 
+test('on such a world what was taken away before the page opened is not drawn, and is again once it is back; a path taken away goes', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn } = oldScene();
+  // a thing the page itself has from the stream is not the scene's
+  l.model.entities.set('e_v1abc', { id: 'e_v1abc', by: 'v2', in: { parent: 'world' }, p: [3, 0, 3] } as never);
+  shows([house, pond(OLD_RING)]);
+  const d = ws.diff(l, 0)!; apply(d);
+  assert.deepEqual([...d.diff.removes].sort(), ['e_count1', 'e_path1'], 'not the house, the pond, the page\'s own or a body');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([counter, path(NEW_LINE)])); apply(ws.diff(l, 0)); apply(ws.diff(l, 0));
+  assert.ok(drawn('e_count1'), 'an undo: back');
+  assert.deepEqual(drawn('e_path1')!.shape, { path: [[0, 0], [3, 5], [3, 10]] }, 'back as the world has it');
+  ws.receive(part([], ['n.2'])); apply(ws.diff(l, 0));
+  assert.equal(drawn('e_path1'), undefined, 'taken away while the page is open');
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('nothing of a captured scene is taken for gone before the stream has shown the whole world', () => {
+  const never = oldScene();
+  assert.equal(never.ws.diff(never.l, 0), null, 'a line that says nothing: the scene stands');
+  const { ws, l, apply, shows, house, path, pond, drawn } = oldScene(), all = [...l.model.entities.keys()], stands = (why: string) => { assert.equal(ws.diff(l, 0), null, why); assert.deepEqual([...l.model.entities.keys()], all, why); };
+  ws.receive(part([house])); stands('a part says what changed, not what there is');
+  ws.receive({ t: 'early', e: { nodes: [pond(OLD_RING)], removed: [] } } as never); stands('nor do an edit\'s early rows');
+  ws.receive({ t: 'snapshot', s: { nodes: [], removed: [] } }); stands('nor a picture without its world');
+  shows([house, pond(OLD_RING), path(OLD_LINE)]); apply(ws.diff(l, 0));
+  assert.equal(drawn('e_count1'), undefined, 'the whole world, and no counter in it');
+  ws.receive({ t: 'pointer' } as never); ws.receive({ t: 'error' } as never); assert.equal(ws.diff(l, 0), null, 'a line that breaks later changes nothing');
+});
+
 test('a scene made from the stream is left as it was: nothing is compared with it', () => {
   const b = oldScene(); (b.l as LayerLike).fromStream = true;
   b.shows([b.house, b.path(NEW_LINE)]); assert.equal(b.ws.diff(b.l, 0), null);
