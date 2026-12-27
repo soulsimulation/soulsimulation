@@ -118,6 +118,10 @@ pub fn opens_by(door: &NodeRef<'_>) -> u64 {
     }
 }
 
+/// #11383: a door's mark, 1 while it stands open only for those walking through it, so that the world shuts it behind the
+/// last one, after a start too; 0 or none on any other. The world writes it, nobody outside the engine reads it.
+pub const F_IN_PASSING: u64 = 174;
+
 /// Whether the door `door` of `tree` is shut; one that is gone counts as shut.
 pub fn door_shut(tree: &Tree, door: Id) -> bool {
     let n = tree.handle(door).and_then(|h| tree.node(h));
@@ -1691,6 +1695,12 @@ pub struct Doors {
     /// Every effect written, in order: the stream.
     pub stream: Vec<Effect>,
     asks: BTreeMap<Id, (Id, Cause, Actor)>,
+    /// #11383: where the world's own record says when a door stands open (a served world), each that somebody may go
+    /// through now, with the time from which it is drawn open. `None` where nothing keeps such a record: a door is open as
+    /// soon as it is asked.
+    pub ready: Option<BTreeMap<Id, i64>>,
+    /// Who stands at a door that is not ready, door and body: for the world to take and answer in [`Doors::ready`].
+    pub waiting: BTreeSet<(Id, Id)>,
 }
 
 impl Doors {
@@ -1701,7 +1711,21 @@ impl Doors {
             next,
             stream: Vec::new(),
             asks: BTreeMap::new(),
+            ready: None,
+            waiting: BTreeSet::new(),
         }
+    }
+
+    /// Whether `body` may go through `door` at world time `at`; one that may not yet is noted as waiting there (#11383).
+    pub fn lets(&mut self, door: Id, body: Id, at: i64) -> bool {
+        let Some(ready) = &self.ready else {
+            return true;
+        };
+        let yes = ready.get(&door).is_some_and(|from| *from <= at);
+        if !yes {
+            self.waiting.insert((door, body));
+        }
+        yes
     }
 
     /// Asks that `door` (standing in `link`) be opened, by `actor` for the order `cause`.

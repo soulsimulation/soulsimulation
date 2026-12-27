@@ -61,18 +61,21 @@ export function exportFacts(template, out, map = null, { checkout = REPO_ROOT, o
   return out;
 }
 
-/** Whether `template` is Eden: soul.game's own file, or a copy with things added, under any name, which keeps the name
- *  the template gives itself (#10339: such a copy got no map, and the cups in its cafe could not be taken). */
-const isEden = (template, checkout) => {
-  if (basename(String(template ?? '')) === 'eden-2026.json') return true;
-  try { return JSON.parse(readFileSync(resolve(checkout, String(template)), 'utf8')).name === 'Eden 2026'; } catch { return false; }
+/** Whether `template` is the repository's `<file>.json`, or a copy with things added, under any name, which keeps the
+ *  name the template gives itself (#10339: such a copy of Eden got no map, and the cups in its cafe could not be taken). */
+const isTemplate = (template, checkout, file, name) => {
+  if (basename(String(template ?? '')) === `${file}.json`) return true;
+  try { return JSON.parse(readFileSync(resolve(checkout, String(template)), 'utf8')).name === name; } catch { return false; }
 };
+const isEden = (template, checkout) => isTemplate(template, checkout, 'eden-2026', 'Eden 2026');
 
-/** The world map soul.game's world of this template was imported with (`content/worlds/<world>/map.json`), or null:
- *  Eden's names its things' entries (a cafe's `cup_of_coffee`, not a nameless `cup_of_coffee_pack`, whose offers no
- *  client knows). Only Eden's for now: the other maps are not known to be how their worlds are made. */
+/** The world map this template's things name their entries from (`content/worlds/<world>/map.json`), or null: Eden's
+ *  names a cafe's `cup_of_coffee`, not a nameless `cup_of_coffee_pack`, whose offers no client knows; the Camp's, the
+ *  Mars map, its spoons and its rack yard, as `v2/tools/ci.sh` exports it. Only these two for now: the other maps are
+ *  not known to be how their worlds are made. */
 export function mapFor(template, checkout = REPO_ROOT) {
-  return isEden(template, checkout) ? join(checkout, 'content/worlds/eden/map.json') : null;
+  if (isEden(template, checkout)) return join(checkout, 'content/worlds/eden/map.json');
+  return isTemplate(template, checkout, 'mars-camp', 'Mars camp') ? join(checkout, 'content/worlds/mars/map.json') : null;
 }
 
 /** The stock soul.game's world of this template is seeded with (`content/worlds/<world>/stock.json`, #4837), or null:

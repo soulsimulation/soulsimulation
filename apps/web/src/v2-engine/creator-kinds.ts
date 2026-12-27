@@ -510,7 +510,8 @@ export class CreatorKinds {
     if (n.kind.startsWith('souls:') || isFrame(n.kind) || !n.solids?.length) return null;
     let d = this.boxes.get(n.kind);
     if (d === undefined) {
-      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite));
+      const size = (n.scale || 1_000_000) / 1_000_000; // #11544: its solids are as large as it is, the kind's picture is drawn at its size
+      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite)).map((r) => r.map((v, i) => (i < 7 && i !== 4 ? v / size : v)));
       const bounds = [Math.max(0, ...s.map((r) => 2 * (Math.abs(r[0]) + r[2]))), Math.max(0, ...s.map((r) => r[6])), Math.max(0, ...s.map((r) => 2 * (Math.abs(r[1]) + r[3])))];
       d = s.length && bounds.every((x) => x > 0) ? kindDef(n.kind, new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: plain(n.kind), geometry: { bounds_mm: bounds } }))) : null;
       this.boxes.set(n.kind, d);

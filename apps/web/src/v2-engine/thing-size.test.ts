@@ -64,3 +64,12 @@ test('one the scene has at a size of its own stays so when it is only moved; one
   assert.ok(before.see(root, before.cup({ scale: 600_000 })));
   assert.equal(before.drawn().s, 0.6);
 });
+
+test('one of a kind the page has no entry for is drawn as its boxes, once as small as it is, not twice', () => {
+  const k = new CreatorKinds((h) => h, () => {}), layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  k.apply([root, node('aa.4', 'atelier:plinth@aa', [0, 0, 0], { scale: 500_000, solids: [[0, 0, 250, 250, 0, 0, 500, 3, 0]] })] as never, []); // 1 m at its kind's own size
+  const d = k.next(layer, 1) as WorldDiff | null; apply(layer, d);
+  const drawn = layer.model.entities.get(entityId('aa.4')) as unknown as Up & { def: string };
+  assert.equal(drawn.s, 0.5);
+  assert.match(JSON.stringify(layer.model.defs.get(drawn.def)), /"size":\[1,1,1\]|1000,1000,1000/);
+});
