@@ -6,8 +6,8 @@ use super::*;
 use replica::effects::Part;
 use replica::rules::json::Value as J;
 use replica::world_model::show;
-use skills::wear::{Catalogue, built};
 use sim::activity::F_MEMBER_WAIT;
+use skills::wear::{Catalogue, built};
 use worldd::assembly::in_slot;
 
 /// A plan with a joined build: its entry and that entry's hash.
@@ -161,7 +161,10 @@ pub(super) fn goes_up_beside(
             format!(r#"{{"preset":"soul-{k}","hash":"{hash}","size":"standard","height":{high},"hover":0}}"#)
         })
         .collect();
-    let looks = format!(r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#, looks.join(","));
+    let looks = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#,
+        looks.join(",")
+    );
     std::fs::write(w.dir.join("bodies.json"), &looks).unwrap();
     let socket = d.join("s");
     let server = serve_clocked_env(&w, &socket, &crew.env);
@@ -198,7 +201,9 @@ pub(super) fn goes_up_beside(
     for (k, h) in (0i64..).zip(&mut hands) {
         // Each has its body from its first intent on.
         let k = k as usize;
-        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k)).copied().unwrap();
+        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k))
+            .copied()
+            .unwrap();
         h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} to its place: {got:?}");
@@ -214,7 +219,9 @@ pub(super) fn goes_up_beside(
     let high: Vec<i64> = (bodies.iter().take(tall.len()))
         .map(|b| {
             let body = seen.tree().handle(*b).and_then(|h| seen.tree().node(h));
-            built(Some(&catalogue), body.unwrap().fields()).unwrap().height_mm
+            built(Some(&catalogue), body.unwrap().fields())
+                .unwrap()
+                .height_mm
         })
         .collect();
     eprintln!("{tag}: the bodies are {high:?} mm high");
@@ -313,7 +320,11 @@ pub(super) fn goes_up_beside(
                         let at: Vec<_> = (feet.iter())
                             .map(|p| (p.x / 1000 - x, p.z / 1000 - z))
                             .collect();
-                        eprintln!("{tag}: {s} s {:?} of {:?} {at:?}", ev.fields.get(&3), ev.fields.get(&1));
+                        eprintln!(
+                            "{tag}: {s} s {:?} of {:?} {at:?}",
+                            ev.fields.get(&3),
+                            ev.fields.get(&1)
+                        );
                     }
                 }
             }
@@ -336,8 +347,9 @@ pub(super) fn goes_up_beside(
                 _ => String::new(),
             };
             if now != says {
-                let named = (bodies.iter().enumerate())
-                    .fold(now.clone(), |l, (k, b)| l.replace(&show(*b), &format!("Soul {k}")));
+                let named = (bodies.iter().enumerate()).fold(now.clone(), |l, (k, b)| {
+                    l.replace(&show(*b), &format!("Soul {k}"))
+                });
                 eprintln!("{tag}: {s} s says {named:?}");
                 *said.entry(named).or_default() += usize::from(now != ": ");
                 says = now;
@@ -408,8 +420,12 @@ impl Numbers {
 fn taken(size: [i64; 2], (x, z, yaw): Lies, room: i64) -> [Vec3; 4] {
     let q = Quat::from_yaw_mdeg(yaw).unwrap();
     let [a, b] = size.map(|s| (s / 2 + room) * 1000);
-    [(a, b), (-a, b), (-a, -b), (a, -b)]
-        .map(|(u, v)| q.rotate(v3(u, 0, v)).unwrap().plus(v3(x * 1000, 0, z * 1000)).unwrap())
+    [(a, b), (-a, b), (-a, -b), (a, -b)].map(|(u, v)| {
+        q.rotate(v3(u, 0, v))
+            .unwrap()
+            .plus(v3(x * 1000, 0, z * 1000))
+            .unwrap()
+    })
 }
 
 /// Whether two such pieces of ground are apart.
@@ -439,7 +455,10 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
                 continue;
             };
             let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
-            sizes.insert(field(&entry, "kind").to_owned(), [0, 1, 2].map(|i| mm(&b[i])));
+            sizes.insert(
+                field(&entry, "kind").to_owned(),
+                [0, 1, 2].map(|i| mm(&b[i])),
+            );
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
