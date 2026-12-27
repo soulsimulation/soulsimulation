@@ -1712,11 +1712,26 @@ impl TownCopy {
 
     /// The town as of `copy` (whose open ground is `ground`) with the edits added since the last call installed;
     /// built whole from `copy` when there is none yet (unless `idle`: then it waits for its seed or an edit), the ground
-    /// differs, or an edit can't be installed. `copy` holds every edit committed. Off the clock thread.
+    /// differs, or an edit can't be installed. Off the clock thread.
+    ///
+    /// `copy` holds every edit committed where something is judged on the town for an edit's answer. It may be older
+    /// when nobody waits for it (`idle`: then the edits wait for a copy that holds them) or the publisher is late: a
+    /// town built whole from it does not hold the edits since, so they are installed by the next call.
     pub fn on(&mut self, copy: &Replica, ground: Option<Id>, idle: bool) -> Option<&mut Town> {
         if idle && self.built.is_none() {
             return None;
         }
+        let newer = |c: &&Committed| c.version > copy.version();
+        if idle && self.pending.iter().any(|c| newer(&c)) {
+            return None;
+        }
+        let since = |c: &Committed| Committed {
+            part: Arc::clone(&c.part),
+            version: c.version,
+            map: None,
+            late: c.late,
+        };
+        let since: Vec<Committed> = self.pending.iter().filter(newer).map(since).collect();
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         let mut why = "it has none on this open ground".to_string();
@@ -1772,6 +1787,7 @@ impl TownCopy {
             let town =
                 ground.and_then(|g| crate::measures::EDIT_CHECKS.town_built(&why, || build(g)));
             self.built = Some((copy.version(), ground, town));
+            self.pending = since;
             self.changed = true;
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
