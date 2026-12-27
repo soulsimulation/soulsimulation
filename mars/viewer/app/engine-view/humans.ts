@@ -2453,8 +2453,11 @@ export class HumanViews {
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
     if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);});
-    // #11345: the palm to the thing that stands beside it; from hand to hand both so, whatever the thing is
-    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i);rollBeside(v,arm,Math.max(beside[i]??0,v.given?.[side]!==undefined?smooth(reaching[side]?.k??0)*gone(side):0));});
+    // #11345: the palm to the thing that stands beside it, also while the hand reaches; from hand to hand both so, whatever the thing is
+    if(!act?.lying)v.arms.forEach((arm,i)=>{
+      const side=armSide(v,i),r=reaching[side],giving=v.given?.[side]!==undefined?smooth(r?.k??0)*gone(side):0,has=r&&canonicalHeld?heldIn(side):undefined;
+      rollBeside(v,arm,Math.max(giving,beside[i]??(has?besideAs(v,has.entry.id,has.current):0)));
+    });
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
