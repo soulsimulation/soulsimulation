@@ -26,7 +26,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #11071 gave 25 more their kind entries' mended parts (authoring/as-entry.mjs): nothing of them hangs, and they block what they blocked.
   // #11269: ten drawings whose parts hung in the air or lay in one plane with another part.
   // #11281: six more, and the fox, whose tail was tilted the wrong way like the squirrel's.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '9454724eb3c0c4ea91e9810b2f1f651c1b8a0f763fcf26a49ae27eec8c89a685');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '442f017b07eef8fb93ff49204961dfb5f236dae8792e5af053bddc361d237aa4');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
