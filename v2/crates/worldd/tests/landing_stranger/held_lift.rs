@@ -123,3 +123,63 @@ fn one_leaves_a_lift_somebody_holds_up_whatever_the_other_asks() {
     }
     assert!(refused.is_empty(), "how far off, the other goes on: {refused:?}");
 }
+
+/// PROBE: Soul 2 stands `off`, or walks up as they lift (`later`); one leaves after `secs`.
+fn probe_leave_at(tag: &str, off: i64, later: bool, secs: u64) {
+    let mut c = Case::setup_souls(tag, |_, text| text, 5, &[], &[]);
+    let at = p(0, 8 * M);
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry()).unwrap().places();
+    for (i, z) in [(0, front), (1, back)] {
+        c.walk(i, Vec3::new(at.x + 2 * M, 0, at.z + z));
+        c.walk(i, Vec3::new(at.x + M / 4, 0, at.z + z));
+    }
+    let to = Vec3::new(at.x + off, 0, at.z);
+    c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
+    if !later {
+        c.aim(2, to);
+    }
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    let crew = c.lift_between("crate", invited, false);
+    if later {
+        c.hands[2].walk_to(c.w.ground, to);
+    }
+    std::thread::sleep(Duration::from_secs(secs));
+    let mm = |v: Vec3| ((v.x - at.x) / 1000, v.y / 1000, (v.z - at.z) / 1000);
+    let (on, _, crate_at) = where_is(&c.w, c.nodes["crate"]);
+    let feet: Vec<_> = (0..3).map(|k| mm(c.at(k))).collect();
+    println!("PROBE {tag}: held {} at {:?}, feet {feet:?}", on == Some(crew), mm(crate_at));
+    let asked = Instant::now();
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    println!("PROBE {tag}: leave after {:?}: {} {}", asked.elapsed(), got.kind, got.why);
+}
+
+#[test]
+fn probe_at_700() {
+    probe_leave_at("at-700", 700_000, false, 6);
+}
+
+#[test]
+fn probe_at_780() {
+    probe_leave_at("at-780", 780_000, false, 6);
+}
+
+#[test]
+fn probe_at_850() {
+    probe_leave_at("at-850", 850_000, false, 6);
+}
+
+#[test]
+fn probe_at_920() {
+    probe_leave_at("at-920", 920_000, false, 6);
+}
+
+#[test]
+fn probe_walks_up() {
+    probe_leave_at("walks-up", 600_000, true, 6);
+}
+
+#[test]
+fn probe_at_600_a_minute() {
+    probe_leave_at("at-600-a-minute", 600_000, false, 62);
+}
