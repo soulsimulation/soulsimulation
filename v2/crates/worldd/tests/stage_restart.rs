@@ -1393,7 +1393,7 @@ fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
         let text = facts_without(&d.join("entries"), &[]);
         let at = d.join("entries/big_wheel.json");
         let entry = std::fs::read_to_string(&at).unwrap();
-        let out = entry.replace("[0,27500,0]", "[0,27510,0]");
+        let out = entry.replace("[0,26890,0]", "[0,26900,0]");
         assert_ne!(out, entry, "the top gondola's point");
         std::fs::write(&at, out).unwrap();
         seeded_from(d, text, &[])
