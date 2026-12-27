@@ -7921,6 +7921,15 @@ impl Assembly {
         self.stalls.stalled.remove(&activity);
     }
 
+    /// Whether crew `activity` holds its part refused its place, and the body that it is refused for, when it is one.
+    pub(crate) fn put_refused(&self, activity: Id) -> Option<Option<Id>> {
+        let stalled = self.stalls.stalled.get(&activity)?;
+        Some(match stalled.cause {
+            Stall::PutBody(body) => Some(body),
+            _ => None,
+        })
+    }
+
     /// A voluntary departure on the timeout tick must see the
     /// same decision as the build, without starting a second count.
     pub(crate) fn lift_due(&self, crew: Id, pickup: Micros, now: Micros) -> bool {
@@ -8263,6 +8272,22 @@ impl Assembly {
             .range((plan, 0)..=(plan, u64::MAX))
             .find(|(_, s)| &s.said.refusal == refusal)
             .map(|(&(_, slot), s)| (slot, &s.said))
+    }
+
+    /// Whether `said` is why a place of `plan` is passed over, with a fact, whatever the build adds to it of whom it asked.
+    pub(crate) fn skipped_says(&self, plan: Id, said: &Refusal) -> bool {
+        let so = |s: &Skipped| {
+            let why = &s.said.refusal;
+            why.name == said.name && said.detail.starts_with(&why.detail) && s.said.tested.is_some()
+        };
+        let mut of = self.skipped.range((plan, 0)..=(plan, u64::MAX));
+        of.any(|(_, s)| so(s))
+    }
+
+    /// Whether a place of `plan` is passed over for `body` standing in the way.
+    pub(crate) fn skipped_for_body(&self, plan: Id, body: Id) -> bool {
+        let mut of = self.skipped.range((plan, 0)..=(plan, u64::MAX));
+        of.any(|(_, s)| s.said.tested == Some(Tested::Body(body)))
     }
 
     pub(crate) fn skipped_fact(&self, plan: Id, refusal: &Refusal) -> Option<Tested> {

@@ -1746,17 +1746,19 @@ impl Engine {
             .map(|ra| ra.part)
     }
 
-    /// #7794: the body that keeps crew `activity`'s part from coming down, in its arc or where it would lie: the part,
-    /// its ground, that body, and the line it comes down on, from its foot to its far end, with half its width.
+    /// #7794: the body that keeps crew `activity`'s part from coming down, in its arc or where it would lie, or in its arc
+    /// on its way up (#11082): the part, its ground, that body, and the line it lies on, from its foot to its far end, with
+    /// half its width.
     pub(super) fn lowering_held_by(
         &self,
         c: &Controller,
         activity: Id,
     ) -> Option<(Id, Id, Id, super::steps::Way)> {
-        let ra = self.raising.get(&activity).filter(|ra| !ra.up)?;
+        let ra = self.raising.get(&activity)?;
         let spec = &ra.geo.spec;
         let body = match ra.blocked {
             Some(b) => b.body,
+            None if ra.up => return None,
             None => in_the_way(c, ra)?,
         };
         let (foot, lie) = ra.geo.node(spec.height).ok()?;

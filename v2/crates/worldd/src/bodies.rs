@@ -519,6 +519,8 @@ pub struct Bodies {
     pub unstuck: crate::unstick::Unstuck,
     /// The rule's own move going on each body, by its intent id.
     wind_moves: BTreeMap<Id, Id>,
+    /// #11082: the walk off others' work the world has each such body take ([`Bodies::lead_off`]), by its id.
+    led_off: BTreeMap<Id, Id>,
     /// #5774: each away body the world is lifting out of a standing slot ([`Bodies::stand_away`]), with what it then
     /// steps back from, so it does not stand where the next Soul takes the slot.
     step_back: BTreeMap<Id, StepBack>,
@@ -869,6 +871,7 @@ impl Bodies {
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
+            led_off: BTreeMap::new(),
             step_back: BTreeMap::new(),
             place_moves: BTreeMap::new(),
             places_off: BTreeMap::new(),
@@ -3777,6 +3780,8 @@ impl Bodies {
                 taken: self.taken,
                 next: self.sent,
             });
+            self.town
+                .answers_past(&self.runner.controller, &mut planned);
             self.unstuck.planned(&self.runner, &planned);
             // Observe immediately before each controller step, not at publication: a single call may catch up
             // many ticks, and the first moving sample already contains a whole step of displacement.
@@ -4367,6 +4372,7 @@ impl Bodies {
         self.motion_starts.remove(&r.body);
         self.wind.remove(r.body);
         self.wind_moves.remove(&r.body);
+        self.led_off.remove(&r.body);
         self.sleeping.remove(&r.body);
         self.place_moves.retain(|(_, b), _| *b != r.body);
         self.places_off.retain(|(_, b), _| *b != r.body);
@@ -5112,6 +5118,60 @@ impl Bodies {
         if started.iter().all(|(_, r)| r.is_ok()) {
             self.wind_moves.insert(body, id);
         }
+    }
+
+    /// #11082: `body` walks to `to` on the open ground for others' work, as on an order of its own, by the path every walk
+    /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
+    /// ([`Bodies::ends_lead`]). Whether it starts.
+    pub fn lead_off(&mut self, body: Id, to: Vec3) -> bool {
+        let Ok(id) = self.mint.mint() else {
+            return false;
+        };
+        let ask = Ask::Walk {
+            node: self.town.ground,
+            point: Some(Vec3::new(to.x, 0, to.z)),
+            gait: None,
+        };
+        let started = self.start_own(vec![(
+            id,
+            Asked {
+                body,
+                actor: Actor::World,
+                ask,
+                fallbacks: Vec::new(),
+            },
+        )]);
+        let starts = started.iter().all(|(_, r)| r.is_ok());
+        if starts {
+            self.led_off.insert(body, id);
+        }
+        starts
+    }
+
+    /// Whether `body` walks as [`Bodies::lead_off`] has it.
+    pub fn leads_off(&self, body: Id) -> bool {
+        let led = self.led_off.get(&body);
+        led.is_some_and(|id| self.moving(body) == Some(*id))
+    }
+
+    /// Whether the last walk that [`Bodies::lead_off`] had `body` take was ended by its own agent.
+    pub fn broke_lead(&self, body: Id) -> bool {
+        !self.led_off.contains_key(&body)
+    }
+
+    /// `body`'s own agent does something else with it: its walk off others' work ends where it is, on a ladder at the
+    /// nearer end.
+    pub fn ends_lead(&mut self, body: Id) {
+        let walks = self.leads_off(body);
+        if let Some(id) = self.led_off.remove(&body).filter(|_| walks) {
+            self.cancel(id);
+            self.runner.controller.back_if_nearer(body);
+        }
+    }
+
+    /// When `body`'s own agent last did anything (B16), where the world keeps that.
+    pub fn last_acted(&self, body: Id) -> Option<Micros> {
+        self.wind.state(body).map(|s| s.last)
     }
 
     /// The body lies down where it stands on the ground and is held lying, with no end.

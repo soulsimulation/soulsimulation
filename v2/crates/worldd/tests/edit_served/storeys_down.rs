@@ -17,7 +17,8 @@ use replica::rules::json::Value as J;
 use replica::world_model::{plain, show};
 use sim::activity::carry::grips::RETURN;
 use sim::activity::carry::{F_ORIGIN, origin_taken};
-use sim::ground::scene::{FLOOR, xform_to};
+use sim::ground::scene::{FLOOR, floors_held, stood_on, xform_to};
+use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
 use worldd::engine::steps::F_MEMBER_ACTIVITY;
@@ -26,6 +27,10 @@ use worldd::engine::steps::F_MEMBER_ACTIVITY;
 const STOPPED: Duration = Duration::from_secs(240);
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
+/// How long one who was asked to make room has to answer, µs of world time: from then, or from its first act since.
+const ANSWERS: i64 = 60_000_000;
+/// How soon the next part is out once nobody keeps it in its place any more.
+const GOES_ON: Duration = Duration::from_secs(120);
 
 /// `text`, an assembly's entry, admitting a take-apart.
 fn apart_too(text: &str) -> String {
@@ -105,6 +110,36 @@ struct Down {
     /// somebody who stays under it, for a moment as it goes down.
     beside: i64,
     read: Reader,
+    /// The last so many of them have nothing to do with it.
+    others: usize,
+    /// Who of those says that it stays, once it was asked aside.
+    stays: bool,
+    /// They stand up on it.
+    up: bool,
+    /// Without them led off, up there by a walk down, it does not come down.
+    leads: bool,
+    /// They answer: with a word in the last second of their minute, and on the ladder, led down after the next one, that
+    /// they stay.
+    answers: bool,
+    /// They never answer, and do something every half a minute: a word, then a wave, and so on.
+    restless: bool,
+    /// They come down when asked, to where they are told: otherwise they never move.
+    comes: bool,
+    /// The places that the part of each place is joined to: those hold it up.
+    rests: BTreeMap<String, Vec<String>>,
+    /// Where they stay up on it, what they come down by, besides what they stand on.
+    by: &'static [&'static str],
+    /// So many parts are out at least before who stays goes.
+    least: usize,
+    /// Where each was told to go last, by its node there.
+    told: std::cell::RefCell<BTreeMap<Id, replica::intents::Stand>>,
+    /// When the last of them did anything by itself first after it was asked last, world time µs, and the tick of that
+    /// asking.
+    acted: std::cell::Cell<Option<i64>>,
+    asked_at: std::cell::Cell<i64>,
+    /// Each who was asked aside, and each who was led, when, world time µs.
+    asked: std::cell::RefCell<Vec<(i64, Id)>>,
+    led: std::cell::RefCell<Vec<(i64, Id)>>,
 }
 
 /// Where the part of a place lay before, mm from the site, and its turn; none for a part that nobody carries.
@@ -120,19 +155,54 @@ fn set_up(
     lay: Lay<'_>,
     built: bool,
 ) -> Down {
-    set_up_as(tag, plan, set, lay, built, (&|_| None, &[]))
+    set_up_as(tag, plan, set, lay, built, (&|_| None, &[], 0))
 }
 
 /// [`set_up`], with the parts of the places after the first `set` lying where `rest` has them, and each Soul in turn
-/// walked to its place of `stand`, mm from the site, before anybody joins.
+/// walked to its place of `stand`, mm from the site, before anybody joins. The last `others` of them never do.
 fn set_up_as(
+    tag: &str,
+    plan: (&str, &[(&str, String)]),
+    (set, souls, up): (usize, u64, Option<&str>),
+    lay: Lay<'_>,
+    built: bool,
+    (rest, stand, others): (Lay<'_>, &[(i64, i64)], usize),
+) -> Down {
+    let built = built.then_some(None);
+    comes_up_first(
+        tag,
+        plan,
+        (set, souls, up),
+        lay,
+        built,
+        (rest, stand, others),
+    )
+    .expect("all of it stands")
+}
+
+/// The parts of the plan's first `set` places lie on the ground and go up, past the last of `souls`, who stands in the way
+/// at the last of `stand` and does `past`.
+fn goes_up_past(
+    tag: &str,
+    plan: (&str, &[(&str, String)]),
+    (set, souls): (usize, u64),
+    lay: Lay<'_>,
+    stand: &[(i64, i64)],
+    past: Past,
+) {
+    let on = (&(|_: &str| None) as Lay<'_>, stand, 1);
+    comes_up_first(tag, plan, (set, souls, None), lay, Some(Some(past)), on);
+}
+
+/// [`set_up_as`], its parts put up by the Souls first where `built` is stated. None for a way up past somebody: that is all.
+fn comes_up_first(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
     (set, souls, up): (usize, u64, Option<&str>),
     lay: Lay<'_>,
-    built: bool,
-    (rest, stand): (Lay<'_>, &[(i64, i64)]),
-) -> Down {
+    built: Option<Option<Past>>,
+    (rest, stand, others): (Lay<'_>, &[(i64, i64)], usize),
+) -> Option<Down> {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -206,7 +276,7 @@ fn set_up_as(
     }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
-    if !built {
+    if built.is_none() {
         let (copy, _) = served_copy(&w);
         let lay_at: BTreeMap<u64, Value> = lying
             .iter()
@@ -244,8 +314,18 @@ fn set_up_as(
     }
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    if built {
-        goes_up(&w, &mut hands, site, set);
+    if let Some(past) = built {
+        if past.is_some() {
+            for (h, (dx, dz)) in hands.iter_mut().zip(stand) {
+                h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "goes to its place: {got:?}");
+            }
+        }
+        goes_up(&w, &mut hands, site, set, past);
+        if past.is_some() {
+            return None;
+        }
     }
     let read = Reader::new(&w);
     if let Some(up) = up {
@@ -274,7 +354,8 @@ fn set_up_as(
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
     let apart = created_by(&w, &got.entries, &format!("{kind}@"));
-    for (k, h) in hands.iter_mut().enumerate() {
+    let join = hands.len() - others;
+    for (k, h) in hands.iter_mut().take(join).enumerate() {
         let got = h.act("activity:join", apart, BTreeMap::new());
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
@@ -285,7 +366,7 @@ fn set_up_as(
             (k, (id, label.clone()))
         })
         .collect();
-    Down {
+    Some(Down {
         bodies: w.souls.iter().map(|s| body_of(&w, *s)).collect(),
         w,
         _server: server,
@@ -295,11 +376,51 @@ fn set_up_as(
         parts,
         beside: 0,
         read,
-    }
+        others,
+        stays: false,
+        up: false,
+        leads: false,
+        answers: false,
+        restless: false,
+        comes: false,
+        rests: slots
+            .iter()
+            .map(|(label, slot)| (label.clone(), joined_to(slot)))
+            .collect(),
+        by: &[],
+        least: 0,
+        told: std::cell::RefCell::default(),
+        acted: std::cell::Cell::default(),
+        asked_at: std::cell::Cell::default(),
+        asked: Default::default(),
+        led: Default::default(),
+    })
 }
 
-/// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled.
-fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize) {
+/// The places that the entry `slot` of a place joins its part to.
+fn joined_to(slot: &J) -> Vec<String> {
+    let joins = slot.get("joins").and_then(J::arr).unwrap_or(&[]);
+    let to = |j: &J| j.get("to").and_then(J::str).map(str::to_owned);
+    joins.iter().filter_map(to).collect()
+}
+
+/// What somebody who has nothing to do with a build does once it asks them aside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Past {
+    /// Nothing at all.
+    Silent,
+    /// They go where they are told to.
+    Goes,
+    /// They say that they stay, and go once nothing more has gone in for two and a half minutes, so many parts at least in.
+    Stays(usize),
+}
+
+/// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled: but for the
+/// last of them with `past`, who stands in its way and does that.
+fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Past>) {
+    let (hands, seventh) = hands.split_at_mut(hands.len() - usize::from(past.is_some()));
+    let mut other = seventh.first_mut().zip(past);
+    let other_body = other.as_ref().map(|(h, _)| body_of(w, h.soul));
     let kind = "mars:carry_activity";
     let got = hands[0].act(
         "activity:propose",
@@ -314,14 +435,104 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize) {
     }
     let mut read = Reader::new(w);
     let (from, mut progress, mut filled) = (world_tick(w), world_tick(w), 0);
+    let (mut asked, mut led, mut said, mut gone) = (None, None, None, None);
+    let bodies: Vec<Id> = hands.iter().map(|h| body_of(w, h.soul)).collect();
+    let mut shown = 0;
+    let mut told = None;
     while filled < set {
-        read.read_on();
+        let news = read.read_on();
+        let events = news.iter().flat_map(|p| &p.effects).flat_map(|e| {
+            let of = e.events.iter().flatten();
+            of.map(|v| (e.envelope.at, v))
+        });
+        for (when, v) in events {
+            let at = world_tick(w) - from;
+            if v.name.as_str() == "souls:carry-track" && past.is_some() {
+                println!("tick {at} {:?}", v.fields.get(&3));
+            }
+            let who = v.fields.get(&3).and_then(|v| read_id(v).ok());
+            if other_body.is_none() || who != other_body {
+                continue;
+            }
+            match v.name.as_str() {
+                "souls:make-way" if v.fields.contains_key(&8) => {
+                    println!("tick {at} ASKS, to {:?}", v.fields.get(&7));
+                    asked = Some(when);
+                    let to = v
+                        .fields
+                        .get(&7)
+                        .and_then(replica::intents::Stand::from_value);
+                    let (h, does) = other.as_mut().expect("the one who is asked");
+                    match (*does, to) {
+                        (Past::Goes, Some(to)) => {
+                            h.walk_to(to.on, Vec3::new(to.at[0], to.at[1], to.at[2]));
+                        }
+                        (Past::Stays(_), _) if said.is_none() => {
+                            let got = h.act("activity:decline", build, BTreeMap::new());
+                            assert_eq!(got.kind, 1, "it says that it stays: {got:?}");
+                            said = Some(world_tick(w));
+                        }
+                        _ => {}
+                    }
+                }
+                "souls:step-aside" if v.fields.contains_key(&6) => {
+                    println!("tick {at} LEADS {:?}", v.fields.get(&6));
+                    let asked = asked.expect("asked first");
+                    assert!(when - asked >= ANSWERS, "led {} µs after", when - asked);
+                    assert!(said.is_none(), "it said that it stays");
+                    led = Some(when);
+                }
+                _ => {}
+            }
+        }
         let t = read.copy.tree();
+        let says = super::teardown::says_in(t, build);
+        if says != told {
+            println!("tick {} SAYS {says:?}", world_tick(w) - from);
+            told = says;
+        }
+        if past.is_some()
+            && world_since(w, progress) > Duration::from_secs(60)
+            && world_since(w, shown.max(progress)) > Duration::from_secs(30)
+        {
+            shown = world_tick(w);
+            println!("tick {} STILL at {filled}, says {told:?}", shown - from);
+            for b in bodies.iter().copied().chain(other_body) {
+                let load = sim::slots::hands::on_load(t, b);
+                let its = load.map(|l| (l.activity, l.load));
+                let words = its.map(|(a, l)| {
+                    let at = place_in(t, w.ground, l).2;
+                    (show(l), at, super::teardown::says_in(t, a))
+                });
+                println!("  {} at {:?} has {words:?}", show(b), body_at(w, b));
+            }
+        }
+        if let Some((h, Past::Stays(least))) = other.as_mut()
+            && gone.is_none()
+            && said.is_some()
+            && world_since(w, progress) > Duration::from_secs(150)
+        {
+            let who = show(other_body.expect("it has a body"));
+            let named = told.as_ref().is_some_and(|s| s.contains(&who));
+            assert!(named, "{who} is not named: {told:?}");
+            assert!(filled >= *least, "what does not need its place: {filled}");
+            println!("tick {} GOES {who}, {filled} in", world_tick(w) - from);
+            let far = v3(
+                testworld::SITE_X * 1000,
+                0,
+                testworld::YARD_Z * 1000 - 10_500_000,
+            );
+            h.walk_to(w.ground, far);
+            (gone, progress) = (Some((world_tick(w), filled)), world_tick(w));
+        }
         let now = (1..=set as u64).filter(|k| in_slot(t, site, *k).is_some());
         let now = now.count();
         if now != filled {
             (filled, progress) = (now, world_tick(w));
             println!("tick {} IN {filled} of {set}", progress - from);
+            if let Some((went, _)) = gone.filter(|g| g.1 + 1 == filled) {
+                assert!(world_since(w, went) <= GOES_ON, "it goes on by itself");
+            }
         }
         assert!(
             world_since(w, progress) <= STOPPED,
@@ -329,6 +540,16 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize) {
             super::teardown::says_in(t, build)
         );
         pass(w, Duration::from_millis(250));
+    }
+    if let Some(does) = past {
+        println!("UP {does:?}: {set} parts in {} ticks", world_tick(w) - from);
+        assert!(asked.is_some(), "it was asked");
+        // Whoever sets off but finds a held part across their own way ends short, and says nothing more: led then.
+        println!("UP {does:?}: led {}", led.is_some());
+        assert!(
+            led.is_some() || does != Past::Silent,
+            "led when it says nothing"
+        );
     }
     for (k, h) in hands.iter_mut().enumerate() {
         let got = h.act("activity:leave", build, BTreeMap::new());
@@ -397,11 +618,92 @@ impl Down {
         !all || says.is_some_and(|s| s.starts_with("member.parts-out: "))
     }
 
+    /// Where the last of them is over the ground.
+    fn stands_at(&self, t: &replica::tree::Tree, feet: &BTreeMap<Id, (Id, Vec3)>) -> Option<Vec3> {
+        let (on, p) = feet.get(self.bodies.last()?)?;
+        let to = xform_to(t, t.handle(*on)?, t.handle(self.w.ground)?).ok()?;
+        to.point(*p).ok()
+    }
+
+    /// The places whose parts must stay for whoever stays up on them: what they stand on, what they come down by, and
+    /// all that holds these up. None of them where nobody does.
+    fn must_stay(
+        &self,
+        t: &replica::tree::Tree,
+        feet: &BTreeMap<Id, (Id, Vec3)>,
+    ) -> BTreeSet<String> {
+        let mut next: Vec<String> = Vec::new();
+        if self.up && !self.comes {
+            // A body's radius and what the world keeps free round it, µm: a floor so near bears it too.
+            const NEAR: i64 = 340_000;
+            let at = self.stands_at(t, feet).filter(|p| p.y > 100_000);
+            let bears = |id: Id, p: Vec3| stood_on(&floors_held(t, id, self.w.ground), p, NEAR);
+            let on = self
+                .parts
+                .values()
+                .filter(|(id, _)| at.is_some_and(|p| bears(*id, p)));
+            next.extend(on.map(|(_, label)| label.clone()));
+            next.extend(
+                self.by
+                    .iter()
+                    .filter(|_| at.is_some())
+                    .map(|l| (*l).to_owned()),
+            );
+        }
+        let mut all = BTreeSet::new();
+        while let Some(label) = next.pop() {
+            next.extend(self.rests[&label].iter().cloned());
+            all.insert(label);
+        }
+        if all.is_empty() {
+            return all;
+        }
+        // And what holds one of these up, as the build stands now: its braces.
+        let entries = J::Obj(seeded_entries(&self.w));
+        let keeps = sim::structure::Structure::from_entries(&entries).keeps(t, self.site);
+        let stays = |k: &u64| self.parts.get(k).is_some_and(|(_, l)| all.contains(l));
+        let hold: Vec<String> = (keeps.iter().flatten())
+            .filter(|(_, kept)| kept.iter().any(stays))
+            .filter_map(|(k, _)| Some(self.parts.get(k)?.1.clone()))
+            .collect();
+        all.extend(hold);
+        all
+    }
+
     /// Whether Soul `k` is in the take-apart.
     fn is_in(&self, t: &replica::tree::Tree, k: usize) -> bool {
         let node = t.handle(self.apart).and_then(|h| t.node(h));
         node.and_then(|n| replica::activity::Node::from_fields(n.fields()).ok())
             .is_some_and(|n| n.members.iter().any(|m| m.body == self.bodies[k]))
+    }
+
+    /// Whether the build says by name that it waits for the one who stays, and for what.
+    fn names_who(&self, t: &replica::tree::Tree) -> bool {
+        let who = show(*self.bodies.last().unwrap());
+        let of = ["part.stood-on: ", "member.part-blocked: "];
+        let named =
+            |s: String| s.contains(&who) && (!self.up || of.iter().any(|o| s.starts_with(o)));
+        super::teardown::says_in(t, self.apart).is_some_and(named)
+    }
+
+    /// Where who stays goes at last, off the build or well away from it: until then the build says by name whom it waits
+    /// for, and for what.
+    fn goes_away(
+        &self,
+        t: &replica::tree::Tree,
+        told: Option<&replica::intents::Stand>,
+    ) -> (Id, Vec3) {
+        let who = show(*self.bodies.last().unwrap());
+        let said = super::teardown::says_in(t, self.apart);
+        println!("SAYS {said:?}");
+        assert!(self.names_who(t), "{who} is not named: {said:?}");
+        let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+        let (on, to) = match told.filter(|_| self.up) {
+            Some(told) => (told.on, Vec3::new(told.at[0], told.at[1], told.at[2])),
+            None => (self.w.ground, Vec3::new(x, 0, z - 10_500_000)),
+        };
+        println!("GOES {who}, to {to:?}");
+        (on, to)
     }
 
     /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor when that is
@@ -414,23 +716,88 @@ impl Down {
             Value::Text(t) => t.as_str().to_owned(),
             v => format!("{v:?}"),
         };
-        let wanted: Vec<u64> = (self.parts.iter())
-            .filter(|(_, p)| out(&p.1))
-            .map(|(k, _)| *k)
-            .collect();
-        let n = wanted.len();
-        let all = n == self.parts.len();
+        let wanted = |stay: &BTreeSet<String>| -> Vec<u64> {
+            let out = |p: &str| out(p) && !stay.contains(p);
+            let parts = self.parts.iter().filter(|(_, p)| out(&p.1));
+            parts.map(|(k, _)| *k).collect()
+        };
+        let mut stay = BTreeSet::new();
+        let n = wanted(&stay).len();
+        let keeps = self.stays;
+        let whole = n == self.parts.len();
+        // Who stays went at this tick at last, with how many parts out; and where each was told to go.
+        let mut gone: Option<(i64, usize)> = None;
+        let (mut stood, mut last, mut to_go) = (None, None, BTreeMap::new());
         let (from, began) = (world_tick(&self.w), Instant::now());
         let (mut progress, mut shown) = (from, from);
         let mut feet: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
         let (mut away, mut lain) = (BTreeMap::new(), BTreeMap::new());
         let mut why = String::new();
+        let mut said = false;
+        // One who answers: whether it spoke, how high it stood before it was led down, and whether it stands again since.
+        let (mut spoke, mut high, mut again) = (false, 0, !self.answers);
+        let mut rests = 0;
+        // One who is never still: when it does something next, and how often it did.
+        let (mut next, mut acts) = (0, 0);
         println!("START {n} to come out, {} Souls", self.bodies.len());
         let stopped = loop {
             let now = world_tick(&self.w);
             let at = now - from;
             for part in self.read.read_on() {
                 self.says(&part, at, &told, &mut feet, &mut why);
+            }
+            let told_to = std::mem::take(&mut *self.told.borrow_mut());
+            to_go.extend(told_to.clone());
+            for (who, to) in told_to.into_iter().filter(|_| self.comes) {
+                let k = self.bodies.iter().position(|b| *b == who).unwrap();
+                println!("tick {at} COMES Soul {k}, to {:?}", to.at);
+                let [x, y, z] = to.at;
+                self.hands[k].walk_to(to.on, Vec3::new(x, y, z));
+            }
+            let asked = self.asked.borrow().last().copied();
+            let height = self.stands_at(self.read.copy.tree(), &feet).map(|p| p.y);
+            // In its fifty-ninth second it says a word: that is no answer to the question, but it is awake.
+            if self.answers
+                && !spoke
+                && asked.is_some()
+                && (at - self.asked_at.get()) * TICK_US >= ANSWERS - 1_000_000
+            {
+                let word =
+                    Value::Map([(worldd::words::WORDS, Value::Bytes(b"a moment".to_vec()))].into());
+                let hand = self.hands.last_mut().unwrap();
+                hand.send_to("eden:say", None, BTreeMap::from([(1, word)]));
+                let got = socket_end(&mut hand.s);
+                assert_eq!(got.kind, 1, "it speaks: {got:?}");
+                println!("tick {at} SPEAKS, asked at {}", self.asked_at.get());
+                (spoke, high) = (true, height.unwrap());
+            }
+            if self.restless && at >= next {
+                next = at + 30_000_000 / TICK_US;
+                let me = *self.bodies.last().unwrap();
+                let hand = self.hands.last_mut().unwrap();
+                acts += 1;
+                let got = if acts % 2 == 0 {
+                    let word = Value::Map(
+                        [(worldd::words::WORDS, Value::Bytes(b"la la".to_vec()))].into(),
+                    );
+                    hand.send_to("eden:say", None, BTreeMap::from([(1, word)]));
+                    socket_end(&mut hand.s)
+                } else {
+                    hand.act("eden:wave", me, BTreeMap::new())
+                };
+                println!("tick {at} RESTLESS {acts}: {}", got.kind);
+            }
+            // On the ladder, not half way down.
+            let climbs = !self.led.borrow().is_empty()
+                && height.is_some_and(|y| y < high - 200_000 && y > high * 7 / 10);
+            if let Some((_, who)) =
+                asked.filter(|_| self.stays && !said && (climbs || !self.answers))
+            {
+                let k = self.bodies.iter().position(|b| *b == who).unwrap();
+                let got = self.hands[k].act("activity:decline", self.apart, BTreeMap::new());
+                assert_eq!(got.kind, 1, "Soul {k} says that it stays: {got:?}");
+                println!("tick {at} STAYS Soul {k}");
+                said = true;
             }
             if leaves
                 && leaver.is_none()
@@ -449,6 +816,25 @@ impl Down {
                     break Some("a leave not met");
                 }
             }
+            stay = self.must_stay(t, &feet);
+            let before = last;
+            last = self.bodies.last().and_then(|b| feet.get(b)).copied();
+            rests = if last == before { rests + 1 } else { 0 };
+            if !again && said && rests >= 12 {
+                again = true;
+                let up = self.stands_at(t, &feet).map(|p| p.y);
+                println!("tick {at} STANDS again at {up:?}, before at {high}");
+                assert!(up.is_some_and(|y| y > high - 50_000), "back up the ladder");
+            }
+            stood = stood.filter(|_| again).or(last);
+            for (k, (id, label)) in &self.parts {
+                let there = !stay.contains(label) || in_slot(t, self.site, *k) == Some(*id);
+                assert!(
+                    there,
+                    "tick {at}: {label} was taken from under one who stands on it"
+                );
+            }
+            let wanted = wanted(&stay);
             for k in &wanted {
                 let (id, label) = &self.parts[k];
                 let inside = in_slot(t, self.site, *k) == Some(*id);
@@ -456,6 +842,16 @@ impl Down {
                     println!("tick {at} BACK in its place: {label}");
                 } else if !inside && !away.contains_key(k) {
                     away.insert(*k, at);
+                    if let Some((went, before)) = gone.filter(|g| away.len() == g.1 + 1) {
+                        println!(
+                            "GOES ON {} ticks after they went, {before} were out",
+                            now - went
+                        );
+                        assert!(
+                            world_since(&self.w, went) <= GOES_ON,
+                            "it goes on by itself"
+                        );
+                    }
                     progress = now;
                     println!(
                         "tick {at} OUT {} of {n}: {label}; {:?}",
@@ -477,14 +873,40 @@ impl Down {
             let up = |b: &Id| {
                 (feet.get(b)).is_some_and(|(on, p)| *on != self.w.ground || p.y >= 100_000)
             };
-            if lain.len() == n && !(all && self.bodies.iter().any(up)) {
+            let all = whole && (!keeps || gone.is_some());
+            let done =
+                wanted.iter().all(|k| lain.contains_key(k)) && !(all && self.bodies.iter().any(up));
+            let still = world_since(&self.w, progress) > STOPPED;
+            if done && stay.is_empty() {
                 break None;
+            }
+            let waits = done && self.is_over(false) && self.names_who(t);
+            if keeps && gone.is_none() && (still || waits) {
+                println!(
+                    "STAYED {} of {n} out in {} ticks, {stay:?} stay",
+                    away.len(),
+                    progress - from
+                );
+                assert!(done || !self.up, "all else comes out: {why}");
+                assert!(away.len() >= self.least, "more comes out: {why}");
+                assert_eq!(away.len(), lain.len(), "nothing hangs");
+                let there = stood.zip(last).is_some_and(|((a, p), (b, q))| {
+                    a == b && sim::reach::flat([p.x, p.z], [q.x, q.z]) <= 10_000
+                });
+                let led = self.led.borrow().len();
+                assert!(
+                    there && led == usize::from(self.answers),
+                    "moved from {stood:?} to {last:?}, led {led} times"
+                );
+                let (on, to) = self.goes_away(t, to_go.get(self.bodies.last().unwrap()));
+                self.hands.last_mut().unwrap().walk_to(on, to);
+                (gone, progress) = (Some((now, away.len())), now);
             }
             if world_since(&self.w, shown.max(progress)) >= Duration::from_secs(30) {
                 shown = now;
                 println!("tick {at} stands {:?}", self.stand(t, &feet));
             }
-            if world_since(&self.w, progress) > STOPPED {
+            if still && gone.is_none_or(|g| g.0 != now) {
                 break Some("stopped");
             }
             if began.elapsed() > REAL_MOST {
@@ -493,6 +915,8 @@ impl Down {
             pass(&self.w, Duration::from_millis(250));
         };
         let t = self.read.copy.tree();
+        println!("STAY {} of {n}: {stay:?}", stay.len());
+        let wanted = wanted(&stay);
         let left: Vec<&str> = (wanted.iter())
             .filter(|k| !away.contains_key(k))
             .map(|k| self.parts[k].1.as_str())
@@ -521,7 +945,7 @@ impl Down {
         );
         // The last crew is let go as every other was, and with all of it out the world says that it is over.
         let done = world_tick(&self.w);
-        while stopped.is_none() && !self.is_over(all) {
+        while stopped.is_none() && !self.is_over(whole) {
             for part in self.read.read_on() {
                 let at = world_tick(&self.w) - from;
                 self.says(&part, at, &told, &mut feet, &mut why);
@@ -535,6 +959,13 @@ impl Down {
         let handed = self.handed_down();
         println!("HANDED {handed} of {n} from a floor above");
         assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
+        // Only who has nothing to do with it is asked aside, and led only once it had its minute ([`Down::says`]).
+        let others = &self.bodies[self.bodies.len() - self.others..];
+        let (asked, led) = (self.asked.borrow(), self.led.borrow());
+        assert!(asked.iter().all(|(_, b)| others.contains(b)), "{asked:?}");
+        println!("LED {} times", led.len());
+        assert!(!led.is_empty() || !self.leads, "nobody was led off");
+        drop((asked, led));
         if leaves {
             let (k, _, left) = leaver.expect("three or more at one part");
             let got = socket_end(&mut self.hands[k].s);
@@ -661,7 +1092,16 @@ impl Down {
                 feet.insert(body, (pose.frame.node, pose.position));
             }
         }
-        for v in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+        let own = |e: &&replica::effects::Effect| {
+            e.envelope.actor == Actor::Soul(*self.w.souls.last().unwrap())
+        };
+        let first = part.effects.iter().find(own).map(|e| e.envelope.at);
+        self.acted.set(self.acted.get().or(first));
+        let events = part.effects.iter().flat_map(|e| {
+            let of = e.events.iter().flatten();
+            of.map(|v| (e.envelope.at, v))
+        });
+        for (when, v) in events {
             let text = |k: u64| v.fields.get(&k).map(told).unwrap_or_default();
             match v.name.as_str() {
                 "souls:member-waiting" => {
@@ -687,6 +1127,34 @@ impl Down {
                         text(3),
                         load.map(name).unwrap_or_default()
                     );
+                }
+                "souls:make-way" if v.fields.contains_key(&8) => {
+                    let who = v.fields.get(&3).and_then(|v| read_id(v).ok()).unwrap();
+                    println!("tick {at} ASKS {}, to {:?}", show(who), v.fields.get(&7));
+                    let until = Value::Uint((when + ANSWERS) as u64);
+                    assert_eq!(v.fields.get(&5), Some(&until), "a minute to answer");
+                    self.asked.borrow_mut().push((when, who));
+                    self.asked_at.set(at);
+                    self.acted.set(None);
+                    let to = v.fields.get(&7);
+                    let to = to.and_then(replica::intents::Stand::from_value);
+                    self.told.borrow_mut().extend(to.map(|to| (who, to)));
+                }
+                "souls:step-aside" if v.fields.contains_key(&6) => {
+                    let who = v.fields.get(&3).and_then(|v| read_id(v).ok()).unwrap();
+                    println!("tick {at} LEADS {}: {}", show(who), text(6));
+                    let asked = self.asked.borrow();
+                    let asked = asked.iter().filter(|(_, b)| *b == who).map(|(t, _)| *t);
+                    let asked = asked.max().expect("asked first");
+                    let heard = self.acted.get().unwrap_or(asked);
+                    let had = when - heard;
+                    println!("tick {at} HAD {had} µs, asked {} µs before", when - asked);
+                    // What it did is written once it is done, some seconds after the world took it.
+                    let late = if heard == asked { 0 } else { 5_000_000 };
+                    assert!(had >= ANSWERS - late, "led {had} µs after");
+                    // It gets the minute once more, not again and again.
+                    assert!(self.led.borrow().len() > 1 || when - asked < 5 * ANSWERS);
+                    self.led.borrow_mut().push((when, who));
                 }
                 _ => {}
             }
@@ -788,7 +1256,7 @@ fn i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear() {
     ];
     let plan = ("deck_row_2_storey_2", &[][..]);
     let set = (23, stand.len() as u64, None);
-    set_up_as("9142-under", plan, set, &lay, false, (&lay, &stand)).all_down(&|_| true, false);
+    set_up_as("9142-under", plan, set, &lay, false, (&lay, &stand, 0)).all_down(&|_| true, false);
 }
 
 /// The chest on its post 2 m over the stage's floor, taken down by five who stand on the floor of `up` at first.
@@ -816,11 +1284,12 @@ fn i9142_a_long_chest_comes_down_when_all_who_join_are_on_the_stage() {
 /// clear, and the chest comes down.
 #[test]
 fn i9142_one_who_stands_under_a_long_chest_on_its_way_down_is_sent_clear() {
-    under_the_chest("9142-under-chest").all_down(&|label| label == "chest", false);
+    under_the_chest("9142-under-chest", 0).all_down(&|label| label == "chest", false);
 }
 
-/// Six in the take-down of the chest over a stage, the last of them where it comes down.
-fn under_the_chest(tag: &str) -> Down {
+/// The chest over a stage with six there, the last of them where it comes down. The last `others` have nothing to do
+/// with it.
+fn under_the_chest(tag: &str, others: usize) -> Down {
     let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
     let lay = |label: &str| (label == "chest").then_some((-5_900, -7_800, 0));
     let stand = [
@@ -832,16 +1301,242 @@ fn under_the_chest(tag: &str) -> Down {
         (-1_900, -1_400),
     ];
     let set = (3, stand.len() as u64, None);
-    set_up_as(tag, plan, set, &lay, false, (&|_| None, &stand))
+    set_up_as(tag, plan, set, &lay, false, (&|_| None, &stand, others))
 }
 
-/// And with that sixth none of theirs, who stays there: those who hold the chest are not kept for as long. It comes down
-/// beside, and they are free.
+/// And with that sixth none of theirs: the chest is handed down past them.
+#[test]
+fn i11082_a_long_chest_is_handed_down_past_one_of_nobodys_under_it() {
+    under_the_chest("11082-under", 1).all_down(&|label| label == "chest", false);
+}
+
+/// And when it says that it stays: those who hold the chest are not kept for as long. It comes down beside, and they are
+/// free.
 #[test]
 fn i9142_nobody_is_kept_holding_a_long_chest_over_one_who_stays() {
-    let mut down = under_the_chest("9142-over-one");
-    let got = down.hands[5].act("activity:leave", down.apart, BTreeMap::new());
-    assert_eq!(got.kind, 1, "{got:?}");
-    down.beside = 30_000;
+    let mut down = under_the_chest("9142-over-one", 1);
+    (down.stays, down.beside) = (true, 100_000);
     down.all_down(&|label| label == "chest", false);
+}
+
+/// A timber shade without its cloth, taken down by five, with a sixth who has nothing to do with it where a rail is to
+/// lie, and says that it `stays` or says nothing.
+fn shade_past(tag: &str, stays: bool) {
+    let bent = super::member_crew::bent_of([2, 3]);
+    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let lay = |label: &str| {
+        Some(match label {
+            "bent_a" => (-5_000, -3_000, 90_000),
+            "bent_b" => (-5_000, 3_000, 90_000),
+            "rail_l" => (-2_600, 0, 0),
+            _ => (2_600, 0, 0),
+        })
+    };
+    let mut stand: Vec<_> = (-2..=2).map(|k| (-6_500, k * 1_000)).collect();
+    stand.push((2_600, 0));
+    let set = (4, 6, None);
+    let mut down = set_up_as(tag, plan, set, &lay, false, (&|_| None, &stand, 1));
+    down.stays = stays;
+    down.all_down(&|_| true, false);
+}
+
+/// The same shade put up by five, with a sixth who has nothing to do with it where it `stands`.
+fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
+    let bent = super::member_crew::bent_of([2, 3]);
+    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let lay = |label: &str| {
+        Some(match label {
+            "bent_a" => (-5_000, -3_000, 90_000),
+            "bent_b" => (-5_000, 3_000, 90_000),
+            "rail_l" => (-2_600, 0, 0),
+            _ => (2_600, 0, 0),
+        })
+    };
+    let stand = [-2, -1, 0, 1, 2].map(|k| (-6_500, k * 1_000));
+    let stand = [&stand[..], &[stands]].concat();
+    goes_up_past(tag, plan, (4, 6), &lay, &stand, past);
+}
+
+/// The row of two bays and two storeys put up by six, with a seventh who has nothing to do with it where its first frame
+/// goes.
+fn row_goes_up(tag: &str, set: usize, past: Past) {
+    let mut stand: Vec<_> = [-3, -2, -1, 1, 2, 3].map(|k| (-6_000, k * 1_000)).to_vec();
+    stand.push((0, 0));
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    goes_up_past(
+        tag,
+        plan,
+        (set, 7),
+        &|label| Some(lies(label)),
+        &stand,
+        past,
+    );
+}
+
+/// In the middle of where the shade's first bent goes, mm.
+const IN_A_BENTS_PLACE: (i64, i64) = (0, -1_500);
+
+#[test]
+fn i11082_a_shade_goes_up_where_one_stands_by_a_rail_that_lies_for_it() {
+    shade_goes_up("11082-shade-up-rail", (2_900, 0), Past::Silent);
+}
+
+#[test]
+fn i11082_a_shade_goes_up_where_one_who_says_nothing_stands() {
+    shade_goes_up("11082-shade-up", IN_A_BENTS_PLACE, Past::Silent);
+}
+
+#[test]
+fn i11082_a_shade_goes_up_where_one_stands_who_goes_when_asked() {
+    shade_goes_up("11082-shade-up-goes", IN_A_BENTS_PLACE, Past::Goes);
+}
+
+#[test]
+fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
+    shade_goes_up("11082-shade-up-stays", IN_A_BENTS_PLACE, Past::Stays(0));
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
+fn i11082_a_row_goes_up_where_one_who_says_nothing_stands() {
+    row_goes_up("11082-row-up", 43, Past::Silent);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
+fn i11082_a_row_goes_up_where_one_stands_who_goes_when_asked() {
+    row_goes_up("11082-row-up-goes", 43, Past::Goes);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
+fn i11082_a_row_goes_up_round_one_who_stays_where_a_frame_goes() {
+    row_goes_up("11082-row-up-stays", 43, Past::Stays(0));
+}
+
+/// It stays: the rail's crew goes round it.
+#[test]
+fn i11082_a_shade_comes_down_round_one_where_a_rail_is_to_lie() {
+    shade_past("11082-shade", true);
+}
+
+/// It says nothing: it is asked aside, and nothing waits for it.
+#[test]
+fn i11082_a_shade_comes_down_past_one_who_says_nothing_where_a_rail_is_to_lie() {
+    shade_past("11082-shade-silent", false);
+}
+
+/// The row of two bays and two storeys, taken down by six, with a seventh who has nothing to do with it at `at`, mm from
+/// its middle.
+fn row_past(tag: &str, at: (i64, i64), stays: bool) {
+    let mut down = row_with(tag, 43, at);
+    down.stays = stays;
+    down.all_down(&|_| true, false);
+}
+
+/// The same before anybody does anything.
+fn row_with(tag: &str, parts: usize, at: (i64, i64)) -> Down {
+    let mut stand: Vec<_> = [-3, -2, -1, 1, 2, 3].map(|k| (-6_000, k * 1_000)).to_vec();
+    stand.push(at);
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let lay = |label: &str| Some(lies(label));
+    set_up_as(
+        tag,
+        plan,
+        (parts, 7, None),
+        &lay,
+        false,
+        (&|_| None, &stand, 1),
+    )
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_with_one_at_its_end() {
+    row_past("11082-row-end", (0, 3_400), false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_with_one_beside_it() {
+    row_past("11082-row-side", (2_700, 0), false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_with_one_under_its_deck() {
+    row_past("11082-row-deck", (1_100, 1_400), false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_with_one_up_on_it_who_is_asked_down() {
+    let mut down = row_with("11082-row-up", 43, (0, -1_500));
+    (down.up, down.comes) = (true, true);
+    down.all_down(&|_| true, false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_but_for_what_one_who_stays_stands_on() {
+    let mut down = row_with("11082-row-stood-on", 43, (0, -1_500));
+    (down.up, down.stays) = (true, true);
+    // They stand where the one joist would be handed down from. It rests on the upper beams of that bay, and these come
+    // out between frames that the lower ones brace.
+    down.by = &["joist_1_1_upper", "beam_1_low_l", "beam_1_low_r"];
+    down.all_down(&|_| true, false);
+}
+
+/// One who says nothing up there walks down after a minute, by a ladder that stays until they are down.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_once_one_who_says_nothing_up_on_it_walked_down() {
+    let mut down = row_with("11082-row-walked-down", 43, (0, -1_500));
+    (down.up, down.leads, down.by) = (true, true, &["frame_1", "frame_2"]);
+    down.all_down(&|_| true, false);
+}
+
+/// One who does something every half a minute and never answers has the minute once more, and walks down as well.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_with_one_up_on_it_who_is_never_still() {
+    let mut down = row_with("11082-row-restless", 43, (0, -1_500));
+    (down.up, down.leads, down.restless) = (true, true, true);
+    down.by = &["frame_1", "frame_2"];
+    down.all_down(&|_| true, false);
+}
+
+/// One who speaks in the last second of its minute has another, and one who says half way down the ladder that it stays
+/// is up there again and stays.
+#[test]
+#[ignore = "nightly: a lower storey over two bays taken down but for what one stands on, 25 parts at most"]
+fn i11082_one_who_answers_late_is_not_walked_down() {
+    let mut down = row_with("11082-row-answers", LOWER, (0, 700));
+    (down.up, down.stays, down.answers) = (true, true, true);
+    down.all_down(&|_| true, false);
+}
+
+/// The lower storey alone, and they stand on the one sheet of it that no ladder comes up to but one between two that
+/// have one: of those two one stays, for they come down by it, and so does all that holds both up.
+#[test]
+#[ignore = "nightly: a lower storey over two bays taken down but for what one stands on, 25 parts at most"]
+fn i11082_a_deck_keeps_the_way_down_of_one_up_on_it() {
+    let mut down = row_with("11082-row-way-down", LOWER, (0, 700));
+    (down.up, down.stays, down.by) = (true, true, &["sheet_2_2"]);
+    down.all_down(&|_| true, false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_round_one_beside_it_who_stays() {
+    row_past("11082-row-stays", (2_700, 0), true);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i11082_a_row_comes_down_round_one_under_its_deck_who_stays() {
+    let mut down = row_with("11082-row-deck-stays", 43, (1_100, 1_400));
+    // The other bay comes out with all of its floors but what is over them.
+    (down.stays, down.least) = (true, 29);
+    down.all_down(&|_| true, false);
 }

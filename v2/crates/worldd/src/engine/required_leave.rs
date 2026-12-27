@@ -75,6 +75,8 @@ pub(super) struct Return {
     /// Given up: the place is not what it was checked to be, no way was found, or the load could not rest there
     /// either. The crew holds, as with no such place.
     over: bool,
+    /// To a place aside: a crew of more than two takes it as well (#11082).
+    pub(super) aside: bool,
 }
 
 /// What a crew whose load cannot rest where it stands does about it.
@@ -167,6 +169,7 @@ impl Return {
             going: None,
             seen: (front, now),
             over: false,
+            aside: false,
         })
     }
 
@@ -936,8 +939,9 @@ impl Engine {
             return Back::Hold;
         };
         // A crew of two only, for now: with side holders nothing run shows that each ends on the place worked out
-        // for it, and where the crew stands there is read from its front and back alone. A larger crew holds.
-        if d.crew.len() != 2 {
+        // for it, and where the crew stands there is read from its front and back alone. A larger crew holds, but on a
+        // way that says otherwise: where its part then rests is judged as any set-down is.
+        if d.crew.len() != 2 && !way.as_ref().is_some_and(|w| w.aside) {
             return Back::Hold;
         }
         // Whether it is under way: where its front stands is read each pass.

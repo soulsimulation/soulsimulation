@@ -449,7 +449,15 @@ impl Engine {
                 // world moves for a build, put together or taken apart: its crew asked for nothing and is not to hold it
                 // for as long as somebody stands there (#9142).
                 let ends = s.explicit || s.handed() || steps::member_parent(tree, a).is_some();
-                let check = elapsed >= STALLED_CLEARABLE && ends;
+                // #11082: one who was asked aside and is there still had its time.
+                let stays = || {
+                    let build = steps::member_parent(tree, a)?;
+                    let Some(sim::activity::Tested::Body(by)) = why.tested else {
+                        return None;
+                    };
+                    Some(self.asked_aside.does_without(build, by, now))
+                };
+                let check = ends && (elapsed >= STALLED_CLEARABLE || stays() == Some(true));
                 if check && now < s.retry_rest {
                     return None;
                 }

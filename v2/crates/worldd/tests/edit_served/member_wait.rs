@@ -735,8 +735,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         short_soul(&w, 5);
     }
     let socket = d.join("s");
-    // A crew of two that finds no place aside (#9242) holds on; the shade's cloth is held by four, who look for none.
-    let holds_on = refused && !shade && (tag.ends_with("-leave") || tag.ends_with("-held"));
+    // A crew that finds no place aside (#9242) holds on.
+    let holds_on = refused && (tag.ends_with("-leave") || tag.ends_with("-held"));
     let no_aside = [("WORLDD_TEST_NO_ASIDE", "1")];
     let server = serve_clocked_env(&w, &socket, if holds_on { &no_aside } else { &[] });
     server.line("listening ", 120);

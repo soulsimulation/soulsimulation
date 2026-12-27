@@ -49,6 +49,25 @@ A lift that has begun and that a body then holds says whose body it is after 5 s
 it can return it safely to the pickup point (#9419). While someone stands where it would come down, the build
 names them when visible. A request to leave waits for the same return. After a safe return the build can work
 elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
+Somebody outside the build who stands where it needs the ground is asked aside, once where they stand, after 5 s, by the
+walkers' `souls:make-way` with where to step (#11082). They answer that they stay by declining the build. They have a minute
+to answer: an agent has to be woken, to think and to act. The first thing their agent does meanwhile gives them the minute
+once more; after that only the answer or going does. One who is idle and still there then is led off by the world, 1.5 m at
+most, and `souls:step-aside` says why. Nobody is moved who holds something, sits, lies, moves or is at other work: the
+world waits for the end of that. A question that nobody has needed an answer to for three minutes lapses, and they are
+asked anew. 10 s after the asking, or as soon as they say
+that they stay, the build does without that ground: it takes another part first, sets the part in hand down where its crew
+stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build
+that goes up as well. A part held over somebody who keeps that place is carried aside by all who hold it and set down
+there, never onto anybody, and they take another. A part that is handed down only
+from where they stay stays with what bears it (`member.part-blocked`); the floors that it does not lie over still come out.
+Whoever is up on what is taken down is asked to come down, and where to. One who does not answer walks down there after
+the same minute, as on an order of its own. Whatever its agent does but speak ends that walk, on a ladder at the nearer
+end; with no answer it walks on once it is idle again. While they
+are up there, what they stand on stays, and so do what they come down by, which is what the world refuses to take from them
+(`edit.would-cut-off`), and whatever bears one of these; `part.stood-on` names them. Nobody who said that they stay steps
+aside for the builders' walks: a step from one floor onto the next is crossed beside them. Once nobody is in the way, the
+build goes on by itself.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
@@ -76,7 +95,8 @@ somebody who is not of the build and has come no nearer for some seconds. The bu
 because of whom. The place is passed over until that body has moved or a minute has gone, and then the build takes the
 part up again by itself. One lift is carried aside at most four times, a way that is given up counted too. After that,
 and where no such ground is found, the crew holds the part and the build names who stands beneath it, as before, until
-its way or the ground beneath it is clear. A crew of three or four always does so: it is not carried aside yet. Nor is
+its way or the ground beneath it is clear. A crew of three or four does so as two do (#11082), and all of them at once over
+somebody who was asked aside and keeps the place. Not carried aside is
 one that takes an assembly apart (#7793): it holds, and the activity names who stands there. Nobody outside the build
 is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that was broken off; when
 an assembly is taken apart, not under one that was broken off.

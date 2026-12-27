@@ -76,7 +76,7 @@ use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
-use crate::walk::town::{Found, Plans, Town, View};
+use crate::walk::town::{Bystander, Found, Plans, Town, View};
 use crate::walk::{Leg, Mark, World, node_of};
 
 /// The N lane's answers to T9's closed list of geometry questions, asked for `body`.
@@ -1923,6 +1923,25 @@ impl Runner {
         })
     }
 
+    /// #11082: who stands at rest on the floors of things, while one of them stays there by its own order: a step between
+    /// two such floors is crossed beside them ([`Town::stood`]). Nothing is read while nobody stays on one.
+    fn at_rest_on_floors(&self, ground: Id) -> Vec<Bystander> {
+        let on = |who: Id| {
+            let b = self.controller.body(who)?;
+            let rests = b.linear == Vec3::ZERO && !self.controller.carried(who);
+            (rests && b.pose.frame.slot.is_none() && node_of(b) != ground).then(|| Bystander {
+                who,
+                on: node_of(b),
+                at: b.pose.position,
+                stays: self.staying.contains(&who),
+            })
+        };
+        if !self.staying.iter().any(|who| on(*who).is_some()) {
+            return Vec::new();
+        }
+        self.controller.ids().filter_map(on).collect()
+    }
+
     /// Whether a running walk on `who` still waits for its place: none granted, and not carried by the world's own rule
     /// (a rise's step off its seat, a climb out), from where no walk can start until it has landed.
     fn waits_for_place(&self, who: Id) -> bool {
@@ -2373,6 +2392,7 @@ impl Runner {
         self.reground(town);
         self.leave_spots_for_places();
         let at = self.now + self.tick;
+        town.stood = self.at_rest_on_floors(town.ground);
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
         // tables are its own (K18b).
