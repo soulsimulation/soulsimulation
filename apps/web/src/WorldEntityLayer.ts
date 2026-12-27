@@ -598,15 +598,18 @@ export class WorldEntityLayer {
   }
   private peeled=new Set<THREE.Object3D>();
   /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
-   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). */
+   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). Looking back, a
+   *  thing whose state was another then is drawn by a picture of then (`past`), today's own hidden: the one that is shown swings. */
   private swingRopes(now:number){
-    const swung=new Set<THREE.Object3D>(); // rung again while it swings, it swings by both
+    const swung=new Set<THREE.Object3D>(),rope=(o:THREE.Object3D)=>o.getObjectByName('role:rope'); // rung again while it swings, it swings by both
     for(const s of swinging(now)){
-      let near:Drawn|null=null,best=1,rope:THREE.Object3D|undefined;
-      for(const d of this.drawn.values()){const p=d.to.p,far=Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);if(far>=best||d.removing)continue;const r=d.obj.getObjectByName('role:rope');if(r){best=far;near=d;rope=r;}}
-      if(!near||!rope)continue;
-      if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);
-      rope.rotation.x=(swung.has(rope)?rope.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(rope);this.tugged.add(rope);
+      let near:Drawn|null=null,best=1,hangs:THREE.Object3D|undefined;const far=(p:THREE.Vector3)=>Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);
+      for(const{made}of this.past.values()){const o=made?.object,m=o?.visible?far(o.position):1,r=m<best&&rope(o!);if(r){best=m;hangs=r;}}
+      if(hangs)best-=.01; // today's own hangs hidden at the same place
+      for(const d of this.drawn.values()){const m=far(d.to.p);if(m>=best||d.removing)continue;const r=rope(d.obj);if(r){best=m;near=d;hangs=r;}}
+      if(!hangs)continue;
+      if(near){if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);}
+      hangs.rotation.x=(swung.has(hangs)?hangs.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(hangs);this.tugged.add(hangs);
     }
   }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();

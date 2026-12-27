@@ -68,6 +68,24 @@ test('rung again while it still swings, it swings on without a jump; one ring to
   } finally { none(); }
 });
 
+// Each ring changes a chime's state, and a thing whose state was another then is drawn by a second picture, today's one hidden (things-then.ts).
+test('looking back at a ring before the last one, the picture of then swings, whichever of them is shown', async () => {
+  const g = await garden(), { layer } = g, model = g.inner.model, def = model.resolvedDef('')!, pose = (p: number[] | null) => p && { p, q: [1, 0, 0, 0] } as never;
+  const then = (rung: number) => { const e = { ...model.entities.get('a')!, id: `a then ${rung}`, state: { rung } }, made = layer.pictureThen({ e, defs: [def] })!; return { e, made, rope: made.object.getObjectByName('role:rope')! }; }, before = then(1), after = then(2);
+  /** The page shows one of them, or today's. */
+  const at = (s: number, shown: typeof before | null) => {
+    layer.pastThings({ ...(shown ? { a: { pose: null } } : {}), ...Object.fromEntries([before, after].map((x) => [x.e.id, { pose: pose(shown === x ? [4, 0, 2] : null), made: x.made, e: x.e, inPlaceOf: 'a' }])) } as never);
+    g.at(s); return [before.rope.rotation.x + 0, after.rope.rotation.x + 0, g.pendant('a').rotation.x + 0, g.pendant('b').rotation.x + 0];
+  };
+  try {
+    past([ring(3), ring(6), ring(9)]);
+    assert.deepEqual(at(2.9, before), [0, 0, 0, 0]);
+    const [b, c, a, o] = at(3.3, after); assert.ok(Math.abs(c) > .1, `the one that is shown: ${c}`); assert.deepEqual([b, a, o], [0, 0, 0], 'and no other');
+    assert.deepEqual(at(8.99, before).slice(1), [0, 0, 0], 'one that is hidden again hangs as it did');
+    const today = at(9.3, null); assert.ok(Math.abs(today[2]) > .1); assert.deepEqual([today[0], today[1], today[3]], [0, 0, 0], 'today\'s own, when that is shown');
+  } finally { none(); }
+});
+
 test('on a phone, where still things are frozen, it swings too and rests where it hung', async () => {
   const g = await garden(); g.inner.freezeSettled = true; let now = 1000;
   const frame = (s: number) => { (g.layer as unknown as { update(dt: number, now: number): void }).update(DT, now += 50); g.at(s); g.inner.drawn.get('a')!.obj.updateMatrixWorld(); return g.pendant('a').matrixWorld.elements[9]; };
