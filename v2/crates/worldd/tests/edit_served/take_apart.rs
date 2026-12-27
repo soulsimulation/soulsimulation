@@ -74,6 +74,8 @@ enum BeforeJoining {
     WholeAsLeft,
     /// #7794, an assembly that is no rack: a timber shade's two bents, which nothing turns, and its two rails.
     Shade,
+    /// #11474: the same, and a beam lies across the pile of each rail.
+    CoveredShade,
     CoveredPile,
     PrivateFrames,
     AtEnd,
@@ -88,7 +90,7 @@ impl Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
-        let shade = matches!(before, BeforeJoining::Shade);
+        let shade = matches!(before, BeforeJoining::Shade | BeforeJoining::CoveredShade);
         let plan = kinds.join(match shade {
             true => "carpentry/shade_site.json",
             false => "construction/deck_single.json",
@@ -252,6 +254,26 @@ impl Yard {
                 edit_from(&w, &socket, author, 100, &[block], false)[&1],
             )
         });
+        if matches!(before, BeforeJoining::CoveredShade) {
+            let rails = beams.iter().filter(|b| b.0.starts_with("rail"));
+            let blocks: Vec<Op> = rails
+                .zip(1..)
+                .map(|((_, _, lay), n)| {
+                    // Outwards from the shade, and between the two of the four who stand west of it.
+                    let out = (lay.x - at(0, 0).x).signum();
+                    let to = (lay.x + out * 400_000, lay.z + 800_000);
+                    let mut block = on_ground(&w, &rules, "mars:deck_beam", to);
+                    let Op::Place { name, at, .. } = &mut block else {
+                        unreachable!()
+                    };
+                    *name = n;
+                    at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+                    block
+                })
+                .collect();
+            assert_eq!(blocks.len(), 2);
+            edit_from(&w, &socket, author, 100, &blocks, false);
+        }
         if matches!(before, BeforeJoining::AtEnd) {
             walk_all(
                 &mut hands,
@@ -922,6 +944,26 @@ fn i7794_four_joins_take_a_shades_timbers_down() {
     let y = Yard::prepare("take-down-shade", BeforeJoining::Shade);
     assert_eq!(y.beams.len(), 4);
     all_down(&y);
+}
+
+/// #11474, on what is no rack: a beam lies across the pile of each of a shade's rails. It doesn't move by itself, so the
+/// crew that brings a rail tries one place beside the next at once, and says that it can't lay it there. Before, it stood
+/// ten seconds at each.
+#[test]
+fn i11474_a_rail_that_would_lie_on_something_is_tried_beside_it_at_once() {
+    let y = Yard::prepare("take-down-over", BeforeJoining::CoveredShade);
+    let (rail, _, _) = y.in_hands(0);
+    let from = world_tick(&y.w);
+    let blocked = format!("member.lay-blocked: {} ", show(rail));
+    while !super::teardown::build_says(&y.w, y.apart).is_some_and(|s| s.starts_with(&blocked)) {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(45),
+            "every place beside its pile is tried:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!("all tried after {:?}", world_since(&y.w, from));
 }
 
 /// How many of the parts lay inside the bay's own outline before it was built: while its frames stand no crew gets
