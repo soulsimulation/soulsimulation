@@ -551,9 +551,9 @@ export class Sequences {
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
-// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently)
+// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently; #11365: `room`: in a room, the widest that is; `same`: nobody goes farther from one frame to the next (metres))
 // (#11216: `near`: a Soul on its way to the camera fills at most this share where it comes nearest, its hair above it)
-export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
+export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, room: 45, same: 0.5, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
 
 /** #11216: the one change of lens within a shot: a wide lens a camera brings into a room closes by `soft` degrees a second. */
 export const ZOOM = { soft: 2.5 };
@@ -575,9 +575,11 @@ export const NEAR = { inside: 0.8, back: 1.4, fills: 0.38 } as const;
 export class Lens extends Moves {
   /** The look drawn last, the one wanted then, and how far from the new one (metres) a turn to a new subject began. */
   private drawn: Vec3 | null = null; private wanted: Vec3 | null = null; private from: { off: Vec3; at: number } | null = null;
-  override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
+  override reset(): void { super.reset(); this.drawn = this.wanted = this.from = this.last = null; }
   /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
   private count = 0;
+  /** #11365: where the first of them was on the last frame: a beat that goes on with the same one turns to nobody new, however near they pass. */
+  private last: Vec3 | null = null;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -595,6 +597,7 @@ export class Lens extends Moves {
     const sets = pose.cut || this.lens === null;
     if (pose.cut) this.lastCut = t;
     const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
+    const p = m.souls[0], other = turns && !(p && this.last && Math.hypot(p[0] - this.last[0], p[2] - this.last[2]) < SCALES.same); this.last = p ? [p[0], p[1], p[2]] : null;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
     if (sets && (opens || t - this.beatAt <= MOVES.late && !this.run)) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
@@ -618,9 +621,9 @@ export class Lens extends Moves {
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
-    // it looked, over `reframe`; outdoors a turn of over `snap` is a cut, `asked`, but not within `again` seconds of the last)
+    // it looked, over `reframe`; a turn of over `snap`, in a room at a new beat of over `room`, is a cut, `asked`, but not within `again` seconds of the last; what an earlier turn has left is dropped then, so that the picture jumps the whole way; a Soul that only passes close by ends no turn, nor does a beat that goes on with it)
     const hops = !!this.wanted && apart(eye, this.wanted, look) > Math.max(SCALES.hop, SCALES.fast * dt); this.wanted = look;
-    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (cap < Infinity || t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= SCALES.snap)) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
+    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan') this.from = t - this.lastCut >= SCALES.again && apart(eye, this.drawn, look) > (cap < Infinity ? other ? SCALES.room : Infinity : SCALES.snap) ? other ? null : this.from : { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
     const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
     // (what is left of the difference is added to the look of now, so the picture stays with a Soul that walks on)
     if (x >= 1) this.from = null; else { const w = 1 - ease(x), o = this.from!.off; look = [look[0] + o[0] * w, look[1] + o[1] * w, look[2] + o[2] * w]; }

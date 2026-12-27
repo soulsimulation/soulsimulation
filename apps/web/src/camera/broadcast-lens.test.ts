@@ -189,6 +189,68 @@ test('the stage lets go for a frame and begins again on another Soul from the sa
   }
 });
 
+test('in a room a beat that goes on to another Soul from the same place: up to 45 degrees the picture turns gently, further it is a marked cut', () => {
+  for (const [off, cut] of [[130, true], [60, true], [35, false]] as const) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], a = (off * Math.PI) / 180, first = {}, then = {}; let on: Vec3 = [0, 1, 0], shown = 45, most = 0, cuts = 0, all = 0;
+    for (let i = 0; i < 5 * FPS; i++) {
+      const p: Vec3 = i < 60 ? [3, 0, 0] : [4 * Math.cos(a), 0, 4 * Math.sin(a)];
+      const out = lens.apply({ t: i / FPS, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat: i < 60 ? first : then, kind: 'member', wide: false, souls: [p], cue: false, most: 58, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i >= 60) { const d = angle(eye, on, out.look); if (out.cut) cuts++; else most = Math.max(most, d); all += d; }
+      on = out.look; shown = out.fov;
+    }
+    assert.equal(cuts, cut ? 1 : 0, `${off}`); assert.ok(all > off - 8 && most < 2.5, `${off}: turned by ${all.toFixed(1)}, at most ${most.toFixed(1)} degrees in one picture`);
+  }
+});
+
+test('a wide turn that comes while the picture still turns from the one before: a marked cut, never a jump that is not marked', () => {
+  let marked = 0;
+  for (const most of [58, 0]) for (const gap of [2, 3, 5, 8, 12]) for (const more of [10, 14, 18]) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beats = [{}, {}, {}], turn = most ? 43 : 18; let on: Vec3 = [0, 1, 0], shown = 45;
+    for (let i = 0; i < 4 * FPS; i++) {
+      const n = i < 60 ? 0 : i < 60 + gap ? 1 : 2, a = ([0, turn, turn + more][n] * Math.PI) / 180, p: Vec3 = [4 * Math.cos(a), 0, 4 * Math.sin(a)];
+      const out = lens.apply({ t: i / FPS, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat: beats[n], kind: 'member', wide: false, souls: [p], cue: false, ...(most ? { most } : {}), ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i) { const d = angle(eye, on, out.look); if (out.cut) marked++; else assert.ok(d < 4, `${most ? 'indoors' : 'outdoors'}, ${gap} pictures later, ${more} degrees further: ${d.toFixed(1)} degrees in one picture, not marked`); }
+      on = out.look; shown = out.fov;
+    }
+  }
+  assert.ok(marked > 15, `${marked} cuts`);
+});
+
+test('outdoors a Soul that passes close to the camera, with no new beat: no cut comes of it', () => {
+  for (const [fps, speed] of [[60, 1.4], [60, 4], [30, 1.4], [30, 4], [10, 1.4]]) for (const near of [.8, 1.5]) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beat = {}; let on: Vec3 = [0, 1, 0], shown = 45, cuts = 0;
+    for (let i = 0; i < 8 * fps; i++) {
+      const p: Vec3 = [-6 + Math.max(0, i / fps - 2) * speed, 0, near], out = lens.apply({ t: i / fps, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i && out.cut) cuts++; on = out.look; shown = out.fov;
+    }
+    assert.equal(cuts, 0, `${fps} pictures a second, ${near} m off, ${speed} m/s`);
+  }
+});
+
+test('a new beat on the same Soul, begun just as it passes close to the camera: no cut to it from the same place', () => {
+  // (one who runs by at ten pictures a second is a cut whatever the beat does)
+  for (const most of [0, 58]) for (const fps of [60, 30, 10]) for (const speed of [1.4, 4]) for (const near of [.8, 1.5]) if (fps > 10 || speed < 4) for (const lag of [-.4, -.1, .1, .2, .4, .8]) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], first = {}, then = {}, pass = 2 + 6 / speed; let on: Vec3 = [0, 1, 0], shown = 45, cuts = 0;
+    for (let i = 0; i < (pass + 3) * fps; i++) {
+      const p: Vec3 = [-6 + Math.max(0, i / fps - 2) * speed, 0, near], out = lens.apply({ t: i / fps, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat: i / fps < pass + lag ? first : then, kind: 'member', wide: false, souls: [p], cue: false, ...(most ? { most } : {}), ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i && out.cut) cuts++; on = out.look; shown = out.fov;
+    }
+    assert.equal(cuts, 0, `${most ? 'indoors' : 'outdoors'}, ${fps} pictures a second, ${speed} m/s, ${near} m off, ${lag} s after`);
+  }
+});
+
+test('in a room a Soul that runs past close to the camera, with no new beat: the picture does not swing after it', () => {
+  const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beat = {}; let on: Vec3 = [0.9, 1, -2.4], shown = 45, most = 0, wish = 0, was: Vec3 | null = null;
+  // (it stands for three seconds, and runs; once it is past, the picture turns to it gently)
+  for (let i = 0; i < 6 * FPS; i++) {
+    const p: Vec3 = [0.9, 0, -2.4 + (4 * Math.max(0, i - 3 * FPS)) / FPS], look: Vec3 = [p[0], 1, p[2]]; if (p[2] > 1.2) break;
+    const out = lens.apply({ t: i / FPS, pose: { eye, look, fov: 45, cut: i === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, most: 58, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+    if (i) { most = Math.max(most, angle(eye, on, out.look)); wish += angle(eye, was!, look); }
+    was = look; on = out.look; shown = out.fov;
+  }
+  assert.ok(wish > 90, `it ran through ${wish.toFixed(0)} degrees`); assert.ok(most < 2.5, `at most ${most.toFixed(1)} degrees in one picture`);
+});
+
 test('a scene cut to from the same place, another Soul of it out of the picture, is cut to from a real place eight seconds later; not again where that has no room either', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   for (const room of [true, false]) {
