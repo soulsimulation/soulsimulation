@@ -5299,6 +5299,9 @@ impl Engine {
                     let joins = members.iter().map(|m| m.intent).collect();
                     let off = self.stations_off.entry(key.0).or_default();
                     let was = off.iter().find(|s| (s.node, s.at) == (node, at));
+                    // #11082: one of the build itself, kept off by the same one for the second time.
+                    let same = |by: InTheWay| was?.kept.by.filter(|w| w.body == by.body);
+                    let twice = kept.by.and_then(same).is_some();
                     if let (Some(was), Some(who)) = (was, kept.by)
                         && self.asked_aside.keeps_there(build, who.body, now)
                     {
@@ -5313,10 +5316,11 @@ impl Engine {
                         said: off_place(key.1, node, at, &kept),
                         kept: kept.clone(),
                     });
-                    // #11082: one of the build itself who has nothing to do there stands back for it. Of the two nobody
-                    // else would move.
+                    // #11082: one of the build itself who has nothing to do there stands back for it, when nobody went in
+                    // the other's stead ([`StationOff::lets_another`]). Of the two neither would move.
                     let idle = kept.by.filter(|w| {
-                        w.member
+                        twice
+                            && w.member
                             && self.activities.holder(w.body).is_none()
                             && b.moving(w.body).is_none()
                             && !self.step_clears.contains_key(&w.body)
