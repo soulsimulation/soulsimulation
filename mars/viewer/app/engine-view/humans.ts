@@ -148,6 +148,15 @@ function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:
   holder.quaternion.copy(nativeQ).multiply(origin.q.clone().slerp(nativeQ.clone().invert().multiply(target.q),k));holder.updateMatrixWorld(true);
 }
 export type SeatGlide = { kind: 'sit' | 'rise'; key: string; u: number; after: number; ages: [number, number]; from: { p: [number, number, number]; yaw: number }; to: { p: [number, number, number]; yaw: number }; seatHeight?: number; startSample?: SampledHuman };
+type Spot = { p: [number, number, number]; yaw: number };
+/** #11264: a body on its way between standing beside a raised place and lying in it (take-replay.ts `layGlide`), `age` s after the change. */
+export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; stand: Spot; place: Spot };
+/** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s; how far in front of
+ *  the hips the feet stand, m; how much the hips lift as the legs swing, m; LAY_END, how long a change of posture without a height is drawn, s;
+ *  and the least height a place has an edge at, m. The world has no record of the edge or of the way over it: a listed stand-in. */
+const LAY_SIT = 0.45, LAY_SWING = 0.65, LAY_FEET = 0.42, LAY_LIFT = 0.08;
+export const LAY_END = 1.6, LAY_LEAST = 0.15;
+type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
 function seatFootOffsets(v: View) {
   v.rig.holder.updateMatrixWorld(true);
@@ -177,6 +186,7 @@ function blendSeatDrawn(v: View, joints: THREE.Object3D[], target: { bones: Draw
 }
 type View = {
   postureOrigins?: Map<string, DrawnOrigin>;
+  layEnds?: { key: string; ends: [Laid, Laid] | Laid[] };
   clipOrigins?: Map<string, DrawnOrigin>;
   clipContext?: object;
   clipOrigin?: ClipOrigin;
@@ -184,6 +194,8 @@ type View = {
   seatPlan?: ReturnType<typeof seatTransition>;
   /** #6871: the recorded sit or rise glide being drawn (SampledHuman.seatGlide), and each one's planted feet. */
   seatGlide?: SeatGlide;
+  /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
+  layGlide?: LayGlide;
   seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
@@ -534,6 +546,8 @@ export type SampledHuman = {
    *  its end (`after`, s), the seat's height, and (a sit) the body as drawn the moment before the sit. Read by the feet
    *  (HumanViews.plantSeatFeet); the world's track still moves the body. */
   seatGlide?: SeatGlide;
+  /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
+  layGlide?: LayGlide;
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   /** Existing v2 press record, including its native hand and phase clock. */
@@ -1342,7 +1356,7 @@ export class HumanViews {
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined;
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -1546,7 +1560,7 @@ export class HumanViews {
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
     const pn = lib.posture;
     // A gesture owns its arm fade, not the free body's recorded floor-to-standing transition.
-    const floorChange = v.postureChange;
+    const floorChange = v.layGlide ? undefined : v.postureChange;
     const floorAnchor = !!floorChange && posturePhaseEnds(floorChange,v.base,v.activity).some(end=>end<=floorChange.age&&floorChange.age-end<ACT_BLEND);
     const floorKinds = [postureKind(floorChange?.from??v.activity,floorChange?.fromBase),postureKind(v.activity,v.base)];
     const freeContactBody = freeBody && !nativeHandOwner && !v.formPress?.length && w < .01
@@ -2411,7 +2425,8 @@ export class HumanViews {
     const walkingOrigin=!!pc&&GAIT_ACTS.has(pc.from)&&!!pc.fromWalk&&freeFloor&&pc.age<ACT_BLEND;
     // A known floor-phase endpoint is safe to sample even when its original entry came from locomotion.
     const noOwner = (floorTransition || (POSTURE_ORIGINS.has(pc?.from ?? v.activity)||walkingOrigin||phase!==undefined&&freeFloor) && (POSTURE_ORIGINS.has(v.activity)||floorToMove)) && freeBody && !engineHands && !gripping && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.prop?.obj.visible && !v.shore && !waterFrom && sitW === 0 && (w < .01 || floorToMove || freeFloor);
-    if (pc && pc.age >= 0 && (pc.age < ACT_BLEND || phase !== undefined) && noOwner && ['stand','back','front'].includes(postureKind(pc.from,pc.fromBase)) && ['stand','back','front'].includes(postureKind(v.activity,v.base))) {
+    if (v.layGlide) { this.overTheEdge(v, v.layGlide, tSec, sourcePose); faces(); }
+    else if (pc && pc.age >= 0 && (pc.age < ACT_BLEND || phase !== undefined) && noOwner && ['stand','back','front'].includes(postureKind(pc.from,pc.fromBase)) && ['stand','back','front'].includes(postureKind(v.activity,v.base))) {
       this.blendPostureOrigin(v, pc, tSec, alpha, reach, sourcePose, phase ?? 0); faces();
     } else if (!noOwner) v.postureOrigins?.clear();
     // Upright library ownership changes also suppress idle/procedural layers at zero clip weight. Start from
@@ -2432,7 +2447,7 @@ export class HumanViews {
     // #10414: over whatever the legs go through by themselves: sitting down, getting up, a gesture in the seat
     if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
-    if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
+    if (freeContacts && !v.layGlide && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
     // #11075: asleep on the ground, over its sitting down there; or just woken (never in the source of a change: it would be laid on twice)
     const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
     if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
@@ -2669,6 +2684,35 @@ export class HumanViews {
     blendDrawn(h,joints,target,origin!,k,root,nativeQ);
   }
 
+  /** #11264: into a raised place and out of it over its edge: from standing beside it the body sits down there, facing off it with the feet
+   *  where they stood, and lays itself back as its legs come up; getting up is the same backwards. */
+  private overTheEdge(v: View, g: LayGlide, time: number, sourcePose: boolean) {
+    const h = v.rig.holder, joints = poseBones(v.rig.model), pc = v.postureChange!, hipOf = (view: View) => view.spine?.body.getWorldPosition(V()) ?? view.rig.holder.position.clone();
+    const taken = (view: View): Laid => { view.rig.holder.updateMatrixWorld(true); return { bones: poseBones(view.rig.model).map((o) => ({ p: o.position.clone(), q: o.quaternion.clone() })), p: view.rig.holder.position.clone(), q: view.rig.holder.quaternion.clone(), hip: hipOf(view) }; };
+    let ends = v.layEnds?.key === g.key ? v.layEnds.ends : null;
+    if (!ends) {
+      const dx = g.stand.p[0] - g.place.p[0], dz = g.stand.p[2] - g.place.p[2], off = Math.hypot(dx, dz), k = off > 1e-3 ? Math.max(0, off - LAY_FEET) / off : 0;
+      const drawn = (f: Omit<SampledHuman, 'id'>, age: number) => {
+        const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
+        try { evaluator.setFrame([{ id: h.name, ...f } as SampledHuman], time - g.age - age); const old = evaluator.views.get(h.name)!; evaluator.pose(old, 1, undefined, true); return taken(old); } finally { evaluator.clear(); }
+      };
+      const was = GAIT_ACTS.has(pc.from) ? 'idle' : pc.from, from = g.kind === 'lie' ? g.stand : g.place;
+      ends = [drawn({ p: [...from.p], yaw: from.yaw, walk: 0, activity: was, baseActivity: pc.fromBase, ...(g.kind === 'rise' ? { seatHeight: g.up } : {}) } as unknown as SampledHuman, 0),
+        drawn({ p: [g.place.p[0] + dx * k, g.stand.p[1], g.place.p[2] + dz * k], yaw: Math.atan2(dz, dx), walk: 0, activity: 'sit', baseActivity: 'sit', seatHeight: g.up } as unknown as SampledHuman, 0)];
+      if (!sourcePose) v.layEnds = { key: g.key, ends };
+    }
+    // `up`: 0 standing beside it, 1 sitting on its edge, 2 lying; what is drawn now is the end the body goes to
+    const live = taken(v), up = g.kind === 'lie' ? g.age < LAY_SIT ? g.age / LAY_SIT : 1 + (g.age - LAY_SIT) / LAY_SWING : g.age < LAY_SWING ? 2 - g.age / LAY_SWING : 1 - (g.age - LAY_SWING) / LAY_SIT;
+    if (g.kind === 'lie' ? up >= 2 : up <= 0) return;
+    const swings = up > 1, q = swings ? up - 1 : up, stand = g.kind === 'lie' ? ends[0] : live, lie = g.kind === 'lie' ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];
+    // the knees are straight before the legs come in over the edge, and bend once they are out again
+    const u = swings ? smooth((q - 0.25) / 0.75) : smooth(q), knee = swings ? smooth(q * 2) : u, knees = new Set<THREE.Object3D>(v.legs.map((leg) => leg.lower));
+    joints.forEach((o, i) => { const k = knees.has(o) ? knee : u; o.position.lerpVectors(a.bones[i].p, b.bones[i].p, k); o.quaternion.slerpQuaternions(a.bones[i].q, b.bones[i].q, k); });
+    h.quaternion.slerpQuaternions(a.q, b.q, u); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
+    h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); if (swings) h.position.y += LAY_LIFT * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
+    v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()))); h.updateMatrixWorld(true);
+  }
+
   /**
    * #6871: the feet through a recorded sit's or rise's glide. The world glides the body between its stand point and its
    * seat; drawn as the clip has them, the feet rode that glide (277 mm, 295 mm) and swapped in a standing stance at the
@@ -2800,7 +2844,7 @@ export class HumanViews {
     // posture-transition.ts: a change of posture with no phase of its own in the record is drawn over the next second;
     // getting up from the back or lying down on it is LayToIdle by phase in place of the activity's own frame
     const pc = v.postureChange;
-    const pn = pc && !v.sleepPose && !engineHands && !water ? postureNow(pc, v.activity, v.base, { time: t, id: phaseId }) : null;
+    const pn = pc && !v.sleepPose && !v.layGlide && !engineHands && !water ? postureNow(pc, v.activity, v.base, { time: t, id: phaseId }) : null;
     out.posture = pn?.activity ? null : pn; // a seat's own phase is drawn as that activity (setFrame)
     const rise = out.posture?.rise;
     if (rise !== undefined && (out.cur = one({ clip: 'LayToIdle', mode: 'phase', body: 'lie' }, undefined, rise))) { out.rise = rise; out.still = true; return out; }

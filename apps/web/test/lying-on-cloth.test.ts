@@ -1,5 +1,5 @@
-// #11264: whoever lies in a hammock lies on its cloth, not in it: a plain body, one with a backpack on, a small and a
-// tall one. The world's records through the page's own bridge and body onto the real
+// #11264: whoever lies in a hammock lies on its cloth, not in it: a plain body, one with a backpack on, a small and a tall one, and none
+// of them passes through cloth or ropes on the way in or out. The world's records through the page's own bridge and body onto the real
 // bodies, against the hammock as the page builds it.
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -68,13 +68,20 @@ async function* frames(got: ReturnType<typeof windows>, look: object, stride: nu
     }
   } finally { people.dispose(); }
 }
-for (const [name, look] of Object.entries(LOOKS)) test(`${name}: lies on the cloth`, async () => {
+for (const [name, look] of Object.entries(LOOKS)) test(`${name}: on the cloth, and through none of it on the way in and out`, async () => {
   let deep = 0, over = Infinity, within = 0, all = 0;
   for await (const { points } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const p of points) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over = Math.min(over, p.y - ys.at(-1)!); }
+  let through = 0, when = 0;
+  for (const from of [IN - .2, UP - .2]) { let was: number[] = []; for await (const { s, points } of frames(inHammock, look, 3, from, from + 2.2, 1 / 30)) {
+    // 1 above what is drawn there, -1 under it, 2 in it, 0 beside it
+    const side = points.map((p) => { const ys = at(p); return !ys ? 0 : p.y >= ys.at(-1)! - .01 ? 1 : p.y <= ys[0] + .01 ? -1 : 2; }), n = side.filter((x, i) => x === 2 || (was[i] && x && x !== was[i])).length;
+    if (process.env.SHOW && n) console.log('  ', name, s.toFixed(2), n, points.length); if (n > through) [through, when] = [n, s]; was = side; } }
+  console.log('LYING', name, 'deepest', deep.toFixed(3), 'nearest', over.toFixed(3), 'points', within, all, 'PASSING', through, 'at', when.toFixed(2));
   assert.ok(within > .8 * all, `${within} of ${all} points are over it`); assert.ok(deep < .01, `${name} is ${(deep * 1000).toFixed(0)} mm inside the cloth`); assert.ok(over < .04, `${name} floats ${(over * 1000).toFixed(0)} mm above it`);
+  assert.equal(through, 0, `${name}: ${through} points pass through at ${when.toFixed(2)} s`);
 });
 test('whoever has lain down stays as they lie: in a bed as in a hammock', async () => {
   for (const kind of ['bed', 'hammock']) { let was: THREE.Vector3[] = [], most = 0, when = 0;
-    for await (const { s, points } of frames(windows(entry(kind)), LOOKS.plain, 7, IN + .95, IN + 2, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    for await (const { s, points } of frames(windows(entry(kind)), LOOKS.plain, 7, IN + 1.1, IN + 2, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     assert.ok(most < .03, `${kind}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`); }
 });

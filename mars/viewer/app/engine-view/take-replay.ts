@@ -34,7 +34,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, LAY_LEAST, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -229,11 +229,12 @@ const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: 
  * construction contributor over the frame's components (installed flights with all treads).
  */
 /** P5d: a sit or rise as v2's takes record it (takes.ts `seatMoveRec`), world µs. */
-type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number };
+type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; to?: [number, number, number] };
 function seatMoveRecOf(v: unknown): SeatMoveRec | null {
   const r = v as Partial<SeatMoveRec> | null;
   if (!r || typeof r !== 'object' || !['sit', 'lie', 'rise'].includes(r.kind as string) || ![r.start, r.contact, r.land].every(Number.isFinite)) return null;
-  return { kind: r.kind!, start: r.start!, contact: r.contact!, land: r.land!, ...(Number.isFinite(r.cut) ? { cut: r.cut } : {}) };
+  return { kind: r.kind!, start: r.start!, contact: r.contact!, land: r.land!, ...(Number.isFinite(r.cut) ? { cut: r.cut } : {}),
+    ...(Array.isArray(r.at) && r.at.length === 3 && r.at.every(Number.isFinite) && Number.isFinite(r.up) ? { at: r.at, up: r.up } : {}), ...(Array.isArray(r.to) && r.to.length === 3 && r.to.every(Number.isFinite) ? { to: r.to } : {}) };
 }
 /**
  * P5d D1b: the record a posture change at `tick` (a take tick, fractional allowed) is drawn over, as ages in seconds
@@ -569,6 +570,25 @@ export class TakePeople {
     const seatHeight = kind === 'sit' ? current.seatHeight : current.seatOrigin?.height;
     return { kind, key: `${id}@${(this.take.startTick + change) * this.take.dt}`, u: Math.min(1, (pc.age - g0) / (g1 - g0)), after: Math.max(0, pc.age - g1), ages: [g0, g1], from, to,
       ...(typeof seatHeight === 'number' ? { seatHeight } : {}), ...(start ? { startSample: start } : {}) };
+  }
+
+  /** #11264: the recorded lying down on, or getting up from, a place that is higher than the ground, which `current` is in: where the
+   *  body stands beside it and where it lies, by the world's record. None when either is not here yet, or the move was cut. */
+  private layGlide(id: string, tick: number, current: SampledHuman): LayGlide | undefined {
+    const pc = current.postureChange, kinds = pc && [postureKind(pc.from, pc.fromBase), postureKind(current.activity ?? 'idle', current.baseActivity)].join();
+    if (!pc || pc.age < 0 || pc.age > LAY_END || kinds !== 'stand,back' && kinds !== 'back,stand') return undefined;
+    const change = tick - pc.age / this.take.dt, moves = this.seatMoves.get(id), kind = kinds === 'stand,back' ? 'lie' : 'rise';
+    let r: SeatMoveRec | null = null;
+    for (let i = 0; i < (moves?.t.length ?? 0) && moves!.t[i] <= change + 1 + 1e-6; i++) r = moves!.v[i];
+    if (!r?.at || !(r.up! > LAY_LEAST) || (r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined) return undefined;
+    const us = this.take.dt * 1e6, at = (time: number) => {
+      const k = time / us - this.take.startTick, take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
+      const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);
+      return e ? { p: [...e.p] as [number, number, number], yaw: e.yaw } : undefined;
+    };
+    const from = at(kind === 'lie' ? r.start : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: from?.yaw ?? 0 };
+    if (!from || kind === 'rise' && !r.to) return undefined;
+    return { kind, key: `${id}@${r.kind}@${r.start}`, age: pc.age, up: r.up!, stand: kind === 'lie' ? from : { p: r.to!, yaw: from.yaw }, place: there };
   }
 
   /** #8856: body `id` at moment `t` of a window, read only and kept as long as the window: the fades ask for the same few past
@@ -1127,7 +1147,7 @@ export class TakePeople {
           if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
         }
       }
-      person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;people.push(person);
+      person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;const lay=this.layGlide(id,frame.tick,person);if(lay)person.layGlide=lay;people.push(person);
     }
     this.stairs(comps);
     // PC03 (#682): a recorded loose-material transport is drawn by the entity layer's authored mesh at this same recorded

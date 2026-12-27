@@ -429,6 +429,8 @@ export class V2Bridge {
       if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
+      const lands = seat?.kind === 'rise' && m.land && this.world(m.land.on, 0, m.land.at); // #11264: where it lands, as the record has it
+      if (lands) { const v = rotate(lands.q, m.land!.position); seat.to = [(lands.p[0] + v[0]) / 1e6, (lands.p[1] + v[1]) / 1e6, (lands.p[2] + v[2]) / 1e6]; }
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
