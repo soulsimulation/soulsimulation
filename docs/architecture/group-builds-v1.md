@@ -49,6 +49,14 @@ A lift that has begun and that a body then holds says whose body it is after 5 s
 it can return it safely to the pickup point (#9419). While someone stands where it would come down, the build
 names them when visible. A request to leave waits for the same return. After a safe return the build can work
 elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
+Nobody moves, wakes or carries a sleeper, so the site gives way (#11441). A joined build, up or down, is refused at its
+proposal (`site.somebody-sleeps`) while somebody sleeps where a running build would find them in its way: at its places and
+round what goes into them, by the loose parts it needs, where a part is laid down to be raised, on or under what is taken down. The refusal says who, or
+"somebody" to one who may not see them, and the nearest place at which the whole plan has free ground, if there is one
+near. So a take-down waits for as long as somebody sleeps there. While a build is open, from its proposal on, nobody falls
+asleep on that ground: the wind-down leads out of it by an ordinary walk before anybody lies down, and a place of a thing
+there refuses lying down (`place-worked-on`). A build that has begun goes on round one who lay there before.
+Asleep is who was put to sleep by the wind-down, and who lies in a place of a thing.
 Somebody outside the build who stands where it needs the ground is asked aside, once where they stand, after 5 s, by the
 walkers' `souls:make-way` with where to step (#11082). They answer that they stay by declining the build. They have a minute
 to answer: an agent has to be woken, to think and to act. The first thing their agent does meanwhile gives them the minute
