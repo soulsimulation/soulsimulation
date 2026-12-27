@@ -554,7 +554,10 @@ fn i11181_a_boat_farther_off_than_a_step_says_where_it_would_lie_right() {
     };
     let placed = vec![s.chair([11, 0])];
     let checked = socket_end(&mut s.sends_it(placed.clone(), true));
-    assert!(checked.names.is_empty(), "a check places nothing: {checked:?}");
+    assert!(
+        checked.names.is_empty(),
+        "a check places nothing: {checked:?}"
+    );
     let first = told("checked only", &checked, "");
     let got = socket_end(&mut s.sends(placed));
     let boat = got.names[&1];

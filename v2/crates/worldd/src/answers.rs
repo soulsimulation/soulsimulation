@@ -7825,8 +7825,9 @@ impl Clock {
                     Ok((brought, places)) => {
                         // #11181: a thing it leaves farther off than a step, said before it is put there.
                         let tree = self.replica.tree();
-                        let far = places
-                            .far_to_board(&|thing| self.closed.kept_from_operator(actor, tree, thing));
+                        let far = places.far_to_board(&|thing| {
+                            self.closed.kept_from_operator(actor, tree, thing)
+                        });
                         self.end(id, |_| {
                             let said = crate::undo::said::and(values_brought(brought), far);
                             edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)

@@ -1383,7 +1383,9 @@ impl Projection {
                     found.none.insert((*thing, p.place.slot));
                 } else if *reach > 0 && !near {
                     match sim::slots::apart(view, p, own) {
-                        Some(a) if far.is_none_or(|(_, f)| a.gap < f.gap) => far = Some((p.thing, a)),
+                        Some(a) if far.is_none_or(|(_, f)| a.gap < f.gap) => {
+                            far = Some((p.thing, a))
+                        }
                         Some(_) => {}
                         None => near = true,
                     }

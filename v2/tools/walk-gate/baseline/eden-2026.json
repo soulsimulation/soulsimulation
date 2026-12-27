@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "eden-2026",
-  "totals": {"things": 5212, "roots": 1409, "seats": 2700, "unreachable": 82, "oneWay": 0, "noRoom": 17, "goalless": 37, "float": 57, "unusable": 37},
+  "totals": {"things": 5212, "roots": 1409, "seats": 2700, "unreachable": 82, "oneWay": 0, "noRoom": 15, "goalless": 36, "float": 57, "unusable": 34},
   "places": {
     "alpine-terrace-lights": {"float": 1},
     "botanic-koi-1": {"float": 1, "goalless": 1},
@@ -53,7 +53,7 @@
     "eden-house-4-bedroom": {"unreachable": 1},
     "harbour-motorboat": {"float": 1},
     "harbour-rowing-boat-1": {"float": 1},
-    "harbour-rowing-boat-2": {"float": 1, "goalless": 1, "noRoom": 2, "unusable": 3},
+    "harbour-rowing-boat-2": {"float": 1},
     "harbour-west-pier-bench": {"float": 1},
     "hillside-home-12": {"unreachable": 1},
     "hillside-home-14": {"unreachable": 2},
@@ -207,8 +207,6 @@
   ],
   "oneWay": [],
   "noRoom": [
-    ["harbour-rowing-boat-2 e_d4d2656b board:seat", "harbour-rowing-boat-2"],
-    ["harbour-rowing-boat-2 e_d4d2656b ride:oars", "harbour-rowing-boat-2"],
     ["kitchen-table e_43bd52f7 wipe:side", "hillside-home-9"],
     ["land-harbour-sailboat e_8a26589b board:seat", "land-harbour-sailboat"],
     ["land-harbour-sailboat e_8a26589b sail:seat", "land-harbour-sailboat"],
@@ -236,7 +234,6 @@
     ["commons-pond-swan-1 e_bcfd9f16", "commons-pond-swan-1"],
     ["commons-pond-swan-2 e_eec3015f", "commons-pond-swan-2"],
     ["festival-big-top-canopy e_b4eaba67", "region-festival-meadow-big-top"],
-    ["harbour-rowing-boat-2 e_d4d2656b", "harbour-rowing-boat-2"],
     ["land-east-hillside e_5f056e19", "land-east-hillside"],
     ["land-harbour-sailboat e_8a26589b", "land-harbour-sailboat"],
     ["land-vineyard-rise e_b859319b", "land-vineyard-rise"],
@@ -275,7 +272,7 @@
     ["canal-narrowboat-1 e_13a2e4cf", "1.1", "canal-narrowboat-1"],
     ["canal-rowing-boat e_78dec7c0", "1.1", "canal-rowing-boat"],
     ["harbour-motorboat e_c04b708a", "5.5", "harbour-motorboat"],
-    ["harbour-rowing-boat-1 e_4b754b5c", "5.4", "harbour-rowing-boat-1"],
+    ["harbour-rowing-boat-1 e_4b754b5c", "5.5", "harbour-rowing-boat-1"],
     ["harbour-rowing-boat-2 e_d4d2656b", "5.5", "harbour-rowing-boat-2"],
     ["harbour-west-pier-bench e_074e1b0f", "6.2", "harbour-west-pier-bench"],
     ["lamp-district-60 e_a342199b", "6.1", "lamp-district-60"],
@@ -324,9 +321,6 @@
     ["sea-sailboat-6 e_0cd27184", "5.5", "sea-sailboat-6"]
   ],
   "unusable": [
-    ["harbour-rowing-boat-2 e_d4d2656b slot 1 (sit, no class takes it)", "harbour-rowing-boat-2"],
-    ["harbour-rowing-boat-2 e_d4d2656b slot 2 (sit, no class takes it)", "harbour-rowing-boat-2"],
-    ["harbour-rowing-boat-2 e_d4d2656b slot 3 (sit, no class takes it)", "harbour-rowing-boat-2"],
     ["land-harbour-sailboat e_8a26589b slot 1 (sit, no class takes it)", "land-harbour-sailboat"],
     ["land-harbour-sailboat e_8a26589b slot 2 (sit, no class takes it)", "land-harbour-sailboat"],
     ["land-harbour-sailboat e_8a26589b slot 3 (sit, no class takes it)", "land-harbour-sailboat"],
