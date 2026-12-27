@@ -49,6 +49,7 @@ fn main() {
     heap::start();
     #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
     let _ = worldd::measures::MEMORY.set(memory);
+    let _ = worldd::decks::GOES_ON.set(progress);
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
