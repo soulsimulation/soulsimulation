@@ -321,3 +321,30 @@ test('a Soul with a shoulder out of the picture is not in it', () => {
   const fov = (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI, sees = (x: number) => bustInView([0, 1.4, 6], [0, 1.4, 0], fov, 16 / 9, [x, 0, 0]);
   assert.deepEqual([0, 1.2, 1.4, 1.6, -1.2, -1.4].map(sees), [true, true, false, false, true, false]);
 });
+
+test('a picture the drawn scene stands before is cut away from after a second, six seconds after the last cut; where no better place is found, the camera stays', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const other of [true, false]) {
+    // (leaves over one half of the ground, in the drawn scene alone; or everywhere)
+    let grown = false; const planner = new FollowPlanner(new SpaceMap(), (x, _y, z) => !grown || (other && z < -1)), dt = 1 / 30, cuts: number[] = []; let view = { eye: [4, 1.6, 4] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, eye = view.eye;
+    for (let i = 0; i < 24 * 30; i++) {
+      const t = i * dt; if (i === 10 * 30) { planner.noteCut(t); eye = view.eye; } grown = t >= 14;
+      const bad = grown && view.eye[2] > -1;
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, lens: 45, first: { p: [0, 0, 0], share: 0.42, ...(bad ? { bad } : {}) } }, view);
+      if (pose.cut && t > 10) cuts.push(t);
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    if (other) assert.ok(cuts[0] >= 15.9 && cuts[0] < 17 && view.eye[2] < -1, `cuts at ${cuts.map((c) => c.toFixed(1))}, at the end ${view.eye.map((x) => x.toFixed(1))}`);
+    else assert.deepEqual([view.eye.map((x) => +x.toFixed(1)), cuts], [eye.map((x) => +x.toFixed(1)), []]);
+  }
+});
+
+test('Broadcast\'s place has nothing drawn close before the lens and shows every Soul filmed, where there is one; Follow asks for the head alone, as ever', async () => {
+  const { FollowPlanner, OPEN } = await import('./planner/planner.ts');
+  const near = (e: number[], b: number[]) => Math.hypot(b[0] - e[0], b[1] - e[1], b[2] - e[2]) <= OPEN.near + 1e-6;
+  for (const direct of [true, false]) {
+    let short = 0; const seen = new Set<string>(), planner = new FollowPlanner(new SpaceMap(), (ax, ay, az, bx, by, bz) => { if (near([ax, ay, az], [bx, by, bz])) { short++; return az < 0; } seen.add(bx.toFixed(1)); return true; });
+    const pose = planner.update(0, 1 / 30, { kind: 'group', members: [{ id: 'a', p: [-0.8, 0, 0], future: [], facing: 0 }, { id: 'b', p: [0.8, 0, 0], future: [], facing: 0 }], ...(direct ? { direct: true, lens: 45 } : {}) }, { eye: [40, 1.6, 40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
+    if (direct) { assert.ok(pose.eye[2] < 0, `from ${pose.eye.map((x) => x.toFixed(1))}`); assert.ok(seen.has('-0.8') && seen.has('0.8')); } else assert.equal(short, 0);
+  }
+});

@@ -247,14 +247,14 @@ export class NewFollow {
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
-    this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
+    this.planner = new FollowPlanner(this.space, Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       try {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
         if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, this.interior, seed);
+    }, { together: (looks: () => boolean) => this.visibility.drawn(looks) }), this.interior, seed);
     // (C21: Broadcast makes a second one; the readout stays Follow's)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;

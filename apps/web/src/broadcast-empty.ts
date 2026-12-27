@@ -57,6 +57,10 @@ export const EMPTY = {
    *  lens and the subject. #7991: 0.12, not a sixth: an open leaf beside the Soul a fifth of the frame wide and two thirds
    *  high (0.145 of the area) fills that side of the picture on film, and it measured just under a sixth. */
   cover: .12, facing: .6,
+  /** #11329: whatever stands there and however it is slanted, over this share of the middle of the frame it is in the way: a
+   *  round thing close to the lens, a tree's crown, turns nearly all of itself aside or up. What is no higher than `foot`
+   *  (m) over the feet of the lowest Soul filmed is the ground they stand on. */
+  across: 1 / 3, foot: .3,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
   /** #7991: a shot of Souls left for a reason about the camera's place (`cover`, `near`, `hidden`, `wall`; not `none`,
@@ -83,12 +87,20 @@ export function coverShare(depths: readonly number[], subject: number, area = 1)
   for (let i = 0; i < depths.length; i += 3) if (depths[i] <= before && Math.abs(depths[i + 1]) < EMPTY.floor && depths[i + 2] >= EMPTY.facing) cover++;
   return n ? cover / n * area : 0;
 }
+/** #11329: the share of the sample's points with anything between the lens and a subject `subject` m off, whichever way it
+ *  faces (`depths` without what is on the ground: WorldRenderedVisibility.depths `above`). */
+export function acrossShare(depths: readonly number[], subject: number): number {
+  const n = depths.length / 3; let k = 0;
+  for (let i = 0; i < depths.length; i += 3) if (depths[i] <= EMPTY.short * subject) k++;
+  return n ? k / n : 0;
+}
 /** Why a frame has nothing to see, or null. `depths`: flat `d, ny, facing` per grid point
  *  (WorldRenderedVisibility.depths); `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul,
  *  else whether its lead's head is in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in
  *  view (null: not measured); `subject` (#7980): the eye's distance to the subject (the look point when none); `cover`
- *  (#7991): the share of the frame's area covered (coverShare on COVER_GRID; by default read on the depth grid). */
-export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null, subject = look, cover?: number): EmptyWhy | null {
+ *  (#7991): the share of the frame's area covered (coverShare on COVER_GRID; by default read on the depth grid);
+ *  `across` (#11329): the share of its middle with anything in the way (acrossShare on COVER_GRID). */
+export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null, subject = look, cover?: number, across = 0): EmptyWhy | null {
   const n = depths.length / 3;
   if (!n) return lead === false ? 'hidden' : souls === false ? 'none' : null;
   const near = Math.min(EMPTY.near, EMPTY.short * look);
@@ -101,7 +113,7 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
   if (close / n >= EMPTY.nearShare) return 'near';
   if (lead === false) return 'hidden';
   if (lead === null && wall / n >= EMPTY.wallShare) return 'wall';
-  if (lead !== null && (cover ?? coverShare(depths, subject)) >= EMPTY.cover) return 'cover';
+  if (lead !== null && ((cover ?? coverShare(depths, subject)) >= EMPTY.cover || across >= EMPTY.across)) return 'cover';
   return souls === false ? 'none' : null;
 }
 

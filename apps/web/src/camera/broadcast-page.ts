@@ -111,6 +111,8 @@ export class BroadcastStage {
   /** #7980: the shot on screen, seen from `eye`, is covered near the lens (broadcast-empty.ts `cover`): its place, and the
    *  planner's own place for it, are given up; the planner films the same subject from another. */
   screened(eye: Vec3): void { if (this.away) return; this.follow.screened(eye); if (this.planned) this.follow.screened(this.planned.eye); }
+  /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
+  spoilt = false;
   /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
    *  `cover`, `near`, `hidden`, `wall`), each until its time (wall seconds). They outlive a leave: the next time the
    *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
@@ -189,7 +191,7 @@ export class BroadcastStage {
     const on = this.moved, does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
-    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}) };
+    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}), ...(this.spoilt ? { bad: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';

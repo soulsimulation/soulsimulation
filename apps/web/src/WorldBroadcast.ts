@@ -20,7 +20,7 @@ import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
-import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 type MapTile = Parameters<ViewsModule['builtFromMap']>[0] extends Iterable<infer T> ? T : never;
@@ -536,16 +536,21 @@ export class WorldBroadcast {
     const far = framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
     // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
     // solid in a shot of Souls: most frames meet none and cast no more rays)
-    const [depths, lead, souls, cover] = !rays ? [[], null, framed.length > 0, 0] as const : this.rendered.drawn(() => {
-      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far);
+    // (#11329: nor is what lies on the ground they stand on in the way)
+    const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
+    const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
+      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground) : [];
       return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
-        framing.souls.length && coverShare(d, subject) > 0 ? coverShare(this.rendered.depths(pose, aspect, COVER_GRID, far), subject, COVER_AREA) : 0] as const;
+        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject), filmed.every(x => x === id || sighted(x, frame[x]))] as const;
     });
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover);
+    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover, across);
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
+    // #11329: covered, or another Soul of the shot than its first hidden: the planner cuts away from it as from any bad
+    // picture, where it finds a better one
+    if (this.stage) this.stage.spoilt = framing.path === 'planner' && emptyMode() !== 'keep' && (why === 'cover' || !all);
     const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string; cover: number }[] }).__soulsBroadcastEmpty ??= []);
     log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '', cover: Math.round(cover * 100) / 100 }); if (log.length > 4000) log.shift();
     if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;

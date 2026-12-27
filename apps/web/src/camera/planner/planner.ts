@@ -63,7 +63,8 @@ export type Pose = {
   high: boolean;
 };
 /** Whether the drawn scene has a clear line from a to b (the page casts a ray; a tool may answer from its own scene). */
-export type Probe = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
+export type Probe = ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) & {
+  /** #11329: several looks in one go: the scene is gone through once for all of them. */ together?(looks: () => boolean): boolean };
 
 export const TUNING = {
   /** Seconds between decisions. */
@@ -162,6 +163,9 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  gets it, by a cut. A Soul nearer than `beside` metres has no
  *  picture from there. */
 export const KEEP = { least: 0.7, most: 1.6, near: 2.2, turn: 35 * DEG, wrong: 1, gap: 6, quiet: 15, stale: 60, dim: 6, dimGap: 8, small: 1 / 3, large: 2.2, big: 1.15, tiny: 0.12, rest: 0.6, pace: 0.45, still: 20, walk: 4, beside: 1.5 };
+/** #11329: a place Broadcast films from has nothing drawn within `near` m (or `part` of the way) of the lens on these lines
+ *  over the middle of the picture (across and up, over the distance); `tries` places are looked at. */
+export const OPEN = { near: 1.5, part: 0.5, tries: 6, rays: [[0, 0], [-0.35, 0], [0.35, 0], [-0.35, 0.2], [0.35, 0.2], [0, 0.2], [-0.35, -0.2], [0.35, -0.2]] as const };
 
 /** #5389: the distances a viewer's zoom in Follow may set (metres from the subject, in the ground plane), and how near
  *  the running shot must stay to the hand's bearing and distance for the hand's shot to be said to hold. */
@@ -466,7 +470,8 @@ export class FollowPlanner {
     const fills = this.whom && this.shot && !s.jumped && input.lens ? this.fills(input, this.rig.eye) : 0;
     const out = !!input.first?.out;
     if (fills && t > this.cutAt && this.filled === 0) { this.filled = fills; this.narrow = out && !this.elsewhere; } // (as the cut began it: whom it had no room for, no cut helps)
-    this.strayed = fills && (fills > KEEP.big || fills < Math.min(KEEP.tiny, 0.6 * this.filled)) ? this.strayed + dt : 0;
+    this.strayed = input.first?.bad || (fills && (fills > KEEP.big || fills < Math.min(KEEP.tiny, 0.6 * this.filled))) ? this.strayed + dt : 0;
+    this.heads = this.direct ? input.members : [];
     const other = !!fills && this.asks !== this.asked && (fills < KEEP.small * this.asks || fills > KEEP.large * this.asks) && this.spare(t, 2 * KEEP.quiet);
     // (a Soul too small to be seen well, whoever walked off; or another of the shot out of the picture)
     this.dimmed = fills && (fills < KEEP.small * this.asks || (out && !this.narrow)) ? this.dimmed + dt : 0;
@@ -762,16 +767,34 @@ export class FollowPlanner {
     this.distrust.push({ x: eye[0], y: eye[1], z: eye[2], r: TUNING.distrustRadius, until: t + TUNING.distrust });
   }
 
-  /** The best of `list` the drawn scene agrees with (at most three are probed). */
+  /** #11329: whether nothing drawn stands close before the lens at `eye`, in the middle of the picture (the map knows no
+   *  crown of a tree). */
+  private heads: readonly { p: readonly number[] }[] = [];
+  private free(s: Subject, eye: Vec3): boolean {
+    const c = s.centre, x = c[0] - eye[0], y = c[1] + 1.2 - eye[1], z = c[2] - eye[2], f = Math.hypot(x, z) || 1e-6, far = Math.min(OPEN.near, OPEN.part * Math.hypot(f, y));
+    for (const [a, b] of OPEN.rays) {
+      const dx = x / f - (z / f) * a, dy = y / f + b, dz = z / f + (x / f) * a, k = far / Math.hypot(dx, dy, dz);
+      if (!this.probe!(eye[0], eye[1], eye[2], eye[0] + dx * k, eye[1] + dy * k, eye[2] + dz * k)) return false;
+    }
+    return true;
+  }
+  /** The best of `list` the drawn scene agrees with (at most three are probed, six for Broadcast). */
   private confirmed(t: number, s: Subject, list: { shot: Shot; v: Verdict }[], keep?: (c: { shot: Shot; v: Verdict }) => boolean, body = false): { shot: Shot; v: Verdict } | null {
-    let tried = 0;
+    let tried = 0, some: { shot: Shot; v: Verdict } | null = null;
     for (const c of list) {
       if (keep && !keep(c)) continue;
-      if (this.real(s, eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp), body)) return c;
-      this.doubt(t, tmp);
-      if (++tried >= 3) return null;
+      const eye = eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp);
+      // (#11329: Broadcast's place shows all its Souls with nothing close before the lens; else the first that shows one)
+      if (this.direct && this.probe && this.distrust.some((d) => Math.hypot(eye[0] - d.x, eye[1] - d.y, eye[2] - d.z) < d.r)) continue;
+      if (this.real(s, eye, body)) {
+        if (!this.direct || !this.probe) return c;
+        let all = false; const look = () => this.free(s, eye) && ((all = this.heads.every((m) => this.probe!(eye[0], eye[1], eye[2], m.p[0], m.p[1] + 1.5, m.p[2]))), true);
+        if (this.probe.together ? this.probe.together(look) : look()) { if (all) return c; some ??= c; }
+      }
+      if (some !== c) this.doubt(t, eye);
+      if (++tried >= (this.direct ? OPEN.tries : 3)) return some;
     }
-    return null;
+    return some;
   }
 
   /** #7906: whether the way round the subject from `from` to `to` (bearing, distance and height eased together, as a

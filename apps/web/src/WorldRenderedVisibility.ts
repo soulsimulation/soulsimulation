@@ -138,8 +138,9 @@ export class WorldRenderedVisibility {
   /** #7924: the drawn scene's depth across the frame: for each NDC point of `grid`, the distance from the eye to the
    * first opaque surface the camera sees there (Infinity when none within `far`), and that surface's world normal
    * height (1 a floor seen from above, -1 a ceiling or underside from below, 0 a wall), and (#7980) how squarely it faces
-   * the lens (the cosine of its face to the line of sight: 1 square on, 0 edge on). Flat `d, ny, facing` triples. */
-  depths(pose:CameraPose,aspect:number,grid:readonly (readonly [number,number])[],far:number):number[]{
+   * the lens (the cosine of its face to the line of sight: 1 square on, 0 edge on). Flat `d, ny, facing` triples.
+   * What is met lower than `above` (m) is passed over. */
+  depths(pose:CameraPose,aspect:number,grid:readonly (readonly [number,number])[],far:number,above=-Infinity):number[]{
     const out:number[]=[];if(!this.objects.length){for(let i=0;i<grid.length;i++)out.push(Infinity,0,0);return out;}
     const eye=this.eye.fromArray(pose.position),forward=this.direction.fromArray(pose.target).sub(eye),d=forward.length();
     if(!(d>1e-3)||!(aspect>0)||!Number.isFinite(pose.fov)){for(let i=0;i<grid.length;i++)out.push(Infinity,0,0);return out;}
@@ -147,7 +148,7 @@ export class WorldRenderedVisibility {
     return this.instances.withQuery(this.objects,()=>{
       for(const [x,y] of grid){this.work++;this.point.copy(forward).addScaledVector(right,x*t*aspect).addScaledVector(up,y*t).normalize();this.ray.set(eye,this.point);this.ray.near=.05;this.ray.far=far;this.hits.length=0;
         let nearest=Infinity,ny=0,facing=0;const along=this.instances.along(this.ray,this.along);
-        for(let k=0;k<along.length;k++){const o=along[k];const from=this.hits.length;this.instances.intersect(this.objects[o],this.ray,this.hits,o);for(let h=from;h<this.hits.length;h++){const q=this.hits[h];if(q.distance<nearest&&q.face&&this.opaque(q)){nearest=q.distance;const n=this.worldNormal(q);ny=n.y;facing=Math.abs(n.dot(this.ray.ray.direction));this.ray.far=nearest;}}this.hits.length=0;}
+        for(let k=0;k<along.length;k++){const o=along[k];const from=this.hits.length;this.instances.intersect(this.objects[o],this.ray,this.hits,o);for(let h=from;h<this.hits.length;h++){const q=this.hits[h];if(q.distance<nearest&&q.point.y>=above&&q.face&&this.opaque(q)){nearest=q.distance;const n=this.worldNormal(q);ny=n.y;facing=Math.abs(n.dot(this.ray.ray.direction));this.ray.far=nearest;}}this.hits.length=0;}
         out.push(nearest,ny,facing);}
       return out;});
   }
