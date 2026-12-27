@@ -1,0 +1,243 @@
+# Trial, never merged: tables of joined builds.
+name: trial l27 i
+on: { push: { branches: [trial/l27-i] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-i, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --no-self-update
+      - run: |
+          cd v2; cargo check -p worldd --tests --locked > /tmp/log 2>&1 || { grep -aE '^(error|warning)' -A14 /tmp/log | head -200; exit 1; }
+          grep -aE '^warning' -A8 /tmp/log | head -60 || true; cargo fmt -p worldd; echo "== FMT"; git diff --no-color
+  rack8-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_single 6 beam_1_high_l:-5012,1481,90000 beam_1_high_r:5495,4647,330000 beam_1_low_l:-6234,-1403,240000 beam_1_low_r:1053,6141,255000 frame_1:2729,3153,30000 frame_2:-3294,5871,195000 joist_1_1:7424,-5331,300000 joist_1_2:684,-5293,225000 joist_1_3:4672,7292,15000 joist_1_4:-7844,-6208,210000 joist_1_5:1209,-4452,60000 sheet_1_1:4733,-414,30000 sheet_1_2:6219,-3440,0
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:-4757,-3708,225000 beam_1_high_r:-3315,7757,15000 beam_1_low_l:-4630,3377,255000 beam_1_low_r:-4806,-1886,255000 frame_1:-7606,4100,300000 frame_2:1574,-6028,165000 joist_1_1:2255,-3602,135000 joist_1_2:441,5497,285000 joist_1_3:-2631,-2995,150000 joist_1_4:-5047,4494,150000 joist_1_5:7778,-2151,60000 sheet_1_1:6235,7686,315000 sheet_1_2:6833,2735,165000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 6 beam_1_high_l:-5352,786,135000 beam_1_high_r:-3268,7348,60000 beam_1_low_l:4302,3748,270000 beam_1_low_r:-979,4634,75000 frame_1:7911,2157,45000 frame_2:4778,5456,15000 joist_1_1:-6032,7989,270000 joist_1_2:-3469,-1611,210000 joist_1_3:-6205,-4441,90000 joist_1_4:3329,-5462,270000 joist_1_5:1070,-7450,150000 sheet_1_1:-18,-4241,105000 sheet_1_2:6864,-2448,180000
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          deck_row_2_storey_2 5 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          deck_single 5 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 5 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
+  rack8-first:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_single 6 beam_1_high_l:-5012,1481,90000 beam_1_high_r:5495,4647,330000 beam_1_low_l:-6234,-1403,240000 beam_1_low_r:1053,6141,255000 frame_1:2729,3153,30000 frame_2:-3294,5871,195000 joist_1_1:7424,-5331,300000 joist_1_2:684,-5293,225000 joist_1_3:4672,7292,15000 joist_1_4:-7844,-6208,210000 joist_1_5:1209,-4452,60000 sheet_1_1:4733,-414,30000 sheet_1_2:6219,-3440,0
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:-4757,-3708,225000 beam_1_high_r:-3315,7757,15000 beam_1_low_l:-4630,3377,255000 beam_1_low_r:-4806,-1886,255000 frame_1:-7606,4100,300000 frame_2:1574,-6028,165000 joist_1_1:2255,-3602,135000 joist_1_2:441,5497,285000 joist_1_3:-2631,-2995,150000 joist_1_4:-5047,4494,150000 joist_1_5:7778,-2151,60000 sheet_1_1:6235,7686,315000 sheet_1_2:6833,2735,165000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 6 beam_1_high_l:-5352,786,135000 beam_1_high_r:-3268,7348,60000 beam_1_low_l:4302,3748,270000 beam_1_low_r:-979,4634,75000 frame_1:7911,2157,45000 frame_2:4778,5456,15000 joist_1_1:-6032,7989,270000 joist_1_2:-3469,-1611,210000 joist_1_3:-6205,-4441,90000 joist_1_4:3329,-5462,270000 joist_1_5:1070,-7450,150000 sheet_1_1:-18,-4241,105000 sheet_1_2:6864,-2448,180000
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          deck_row_2_storey_2 5 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          deck_single 5 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 5 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          ROWS
+          echo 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 | base64 -d | gunzip | git apply -R; git diff --stat
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
+  hard2-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          shade_site 5 6
+          shade_site 5 12
+          shade_site 5 14
+          shade_site 5 17
+          shade_site 5 21
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=0,0
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=1500,0
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=0,-2600
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=0,0
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=1500,0
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=0,-2600
+          shade_site 5 1 stays=0,0
+          shade_site 5 1 stays=-1600,0
+          shade_site 5 1 stays=0,-2300
+          shade_site 5 10 stays=0,0
+          shade_site 5 10 stays=-1600,0
+          shade_site 5 10 stays=0,-2300
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
+  hard2-first:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          shade_site 5 6
+          shade_site 5 12
+          shade_site 5 14
+          shade_site 5 17
+          shade_site 5 21
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=0,0
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=1500,0
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000 stays=0,-2600
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=0,0
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=1500,0
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000 stays=0,-2600
+          shade_site 5 1 stays=0,0
+          shade_site 5 1 stays=-1600,0
+          shade_site 5 1 stays=0,-2300
+          shade_site 5 10 stays=0,0
+          shade_site 5 10 stays=-1600,0
+          shade_site 5 10 stays=0,-2300
+          ROWS
+          echo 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 | base64 -d | gunzip | git apply -R; git diff --stat
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
+  l7r-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_row_2_storey_2 6 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0 from=-3000,-8500;-3500,-7630;-4500,-7630;-5000,-8500;-4500,-9370;-3500,-9370 after=0,670,1500,2220,2980,3760
+          deck_row_2_storey_2 1720,1840,1750,1700,1800,1760 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0 from=-3000,-8500;-3500,-7630;-4500,-7630;-5000,-8500;-4500,-9370;-3500,-9370 after=0,670,1500,2220,2980,3760
+          deck_row_2_storey_2 6 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          deck_row_2_storey_2 1720,1840,1750,1700,1800,1760 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
+  downs2-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_single 6 beam_1_high_l:-5012,1481,90000 beam_1_high_r:5495,4647,330000 beam_1_low_l:-6234,-1403,240000 beam_1_low_r:1053,6141,255000 frame_1:2729,3153,30000 frame_2:-3294,5871,195000 joist_1_1:7424,-5331,300000 joist_1_2:684,-5293,225000 joist_1_3:4672,7292,15000 joist_1_4:-7844,-6208,210000 joist_1_5:1209,-4452,60000 sheet_1_1:4733,-414,30000 sheet_1_2:6219,-3440,0
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:-4757,-3708,225000 beam_1_high_r:-3315,7757,15000 beam_1_low_l:-4630,3377,255000 beam_1_low_r:-4806,-1886,255000 frame_1:-7606,4100,300000 frame_2:1574,-6028,165000 joist_1_1:2255,-3602,135000 joist_1_2:441,5497,285000 joist_1_3:-2631,-2995,150000 joist_1_4:-5047,4494,150000 joist_1_5:7778,-2151,60000 sheet_1_1:6235,7686,315000 sheet_1_2:6833,2735,165000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 6 beam_1_high_l:-5352,786,135000 beam_1_high_r:-3268,7348,60000 beam_1_low_l:4302,3748,270000 beam_1_low_r:-979,4634,75000 frame_1:7911,2157,45000 frame_2:4778,5456,15000 joist_1_1:-6032,7989,270000 joist_1_2:-3469,-1611,210000 joist_1_3:-6205,-4441,90000 joist_1_4:3329,-5462,270000 joist_1_5:1070,-7450,150000 sheet_1_1:-18,-4241,105000 sheet_1_2:6864,-2448,180000
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          deck_single 5 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          shade_site 5 6
+          shade_site 5 12
+          shade_site 5 1
+          shade_site 4 2
+          deck_row_2_storey_2 5 usual
+          deck_row_2_storey_2 6 usual
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' $n "$l"; n=$((n+1)); done < /tmp/rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; DOWN_ROW="${1#*$'\t'}" "$B" --nocapture --ignored storeys_down::down_row > /tmp/down.$n 2>&1; c=$?
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | $([ $c = 0 ] && echo complete yes || echo complete no) | out $(grep -ac '^tick [0-9]* OUT' /tmp/down.$n) lies $(grep -ac '^tick [0-9]* LIES' /tmp/down.$n) of $(grep -a '^START' /tmp/down.$n | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' /tmp/down.$n | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' /tmp/down.$n) | $(grep -aE 'panicked' -A2 /tmp/down.$n | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table; for f in /tmp/down.*; do echo "== $f"; grep -avE '^start-up|^walk points' $f | cut -c1-500 | tail -260; done
+  updown-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          none
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          one() { "$B" --nocapture --ignored "$1" > /tmp/up.$1 2>&1; c=$?
+            echo "ROW $1 | $([ $c = 0 ] && echo complete yes || echo complete no) | up $(grep -a 'of 43' /tmp/up.$1 | grep -avc OUT) out $(grep -ac '^tick [0-9]* OUT' /tmp/up.$1) lies $(grep -ac '^tick [0-9]* LIES' /tmp/up.$1) | last $(grep -a '^tick [0-9]* LIES' /tmp/up.$1 | tail -1 | cut -d' ' -f2) ticks | $(grep -a panicked -A2 /tmp/up.$1 | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; "$B" --list --ignored 2>/dev/null | sed -n 's/^\(storeys_down::i9142_six[a-z_0-9]*\): test$/\1/p' | xargs -P 4 -I{} bash -c 'one "$1"' _ {} > /tmp/table || true
+          sort /tmp/table; for f in /tmp/up.*; do echo "== $f"; grep -avE '^start-up|^walk points' $f | cut -c1-400 | tail -500; done
+  fair24-now:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          shade_site 5 1
+          shade_site 5 2
+          shade_site 5 3
+          shade_site 5 4
+          shade_site 5 5
+          shade_site 5 6
+          shade_site 5 7
+          shade_site 5 8
+          shade_site 5 9
+          shade_site 5 10
+          shade_site 5 11
+          shade_site 5 12
+          shade_site 5 13
+          shade_site 5 14
+          shade_site 5 15
+          shade_site 5 16
+          shade_site 5 17
+          shade_site 5 18
+          shade_site 5 19
+          shade_site 5 20
+          shade_site 5 21
+          shade_site 5 22
+          shade_site 5 23
+          shade_site 5 24
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 "$B" --nocapture --ignored parts_anywhere::table > /tmp/table 2>&1 || true
+          grep -a '^ROW' /tmp/table | sort -t' ' -k2n || true; echo '== TABLE'; grep -avE '^start-up|^walk points' /tmp/table | cut -c1-600 | tail -6000
