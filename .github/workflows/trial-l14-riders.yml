@@ -17,21 +17,26 @@ jobs:
       - name: format
         id: fmt
         continue-on-error: true
-        run: cd v2 && cargo fmt --all --check
+        run: |
+          cd v2 && cargo fmt --all --check
       - name: own tests
         id: own
         continue-on-error: true
-        run: cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- i11250 --test-threads 2 --nocapture 2>&1 | tail -150
+        run: |
+          cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- i11250 --test-threads 2 --nocapture 2>&1 | tail -150
       - name: every line test
         id: lines
         continue-on-error: true
-        run: cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- lines:: --test-threads 3 2>&1 | grep -E "^test |test result|panicked|assert|left|right" | tail -150
+        run: |
+          cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- lines:: --test-threads 3 2>&1 | grep -E "^test |test result|panicked|assert|left|right" | tail -150
       - name: unit tests and clippy
         id: unit
         continue-on-error: true
-        run: cd v2 && cargo test -p worldd --locked --lib lines:: 2>&1 | tail -20 && cargo clippy -p worldd --locked --all-targets -- -D warnings 2>&1 | tail -40
+        run: |
+          cd v2 && cargo test -p worldd --locked --lib lines:: 2>&1 | tail -20 && cargo clippy -p worldd --locked --all-targets -- -D warnings 2>&1 | tail -40
       - name: red without the mend
         id: red
         continue-on-error: true
-        run: git checkout 62b9b04ad6d6efecfe7a6f2b9aa193b66ae32e31 -- v2/crates/worldd/src/lines.rs && cd v2 && (cargo test -p worldd --locked --no-fail-fast --test edit_served -- i11250 --test-threads 2 2>&1 | grep -E "^test |test result|panicked" | tail -40)
+        run: |
+          git checkout 62b9b04ad6d6efecfe7a6f2b9aa193b66ae32e31 -- v2/crates/worldd/src/lines.rs && cd v2 && (cargo test -p worldd --locked --no-fail-fast --test edit_served -- i11250 --test-threads 2 2>&1 | grep -E "^test |test result|panicked" | tail -40)
       - run: echo "fmt ${{ steps.fmt.outcome }} own ${{ steps.own.outcome }} lines ${{ steps.lines.outcome }} unit ${{ steps.unit.outcome }} red-shown ${{ steps.red.outcome }}"
