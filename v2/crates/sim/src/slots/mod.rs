@@ -1343,8 +1343,9 @@ fn line_glide(from: Vec3, line: &[Vec3]) -> Micros {
 /// on that floor bends (#11089): level over the floor to its rim, then down, so nobody sinks into a deck on the way to
 /// a boat. The rim is a body's clearance beyond the last point a body stands at ([`Climb::first_on`], as `clear` has
 /// it from the seat). Where the thing's own boxes reach farther than a body's clearance from the seat toward the floor,
-/// the way comes down just inside their side, and goes level from there to the seat (#11181). From the floor to the
-/// seat; empty for a seat less far down, or one with the floor under it.
+/// the way comes down just inside their side, and goes level from there to the seat (#11181); not where the gap before
+/// that side is wider than [`STEP_ACROSS`], which no step crosses: there it stays one line down, as it was. From the
+/// floor to the seat; empty for a seat less far down, or one with the floor under it.
 fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Vec<Vec3> {
     if stands.y - foot.y <= crate::ground::STEP * 1000 {
         return Vec::new();
@@ -1364,7 +1365,7 @@ fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Vec<Vec3> {
     let edge = (far - out).max(0);
     let mut line = vec![along(edge, stands.y)];
     let inside = clear.own_to(on).map_or(0, |own| own - out).min(edge);
-    if inside >= CLIMB_SAMPLE {
+    if inside >= CLIMB_SAMPLE && clear.gap(on).is_some_and(|g| g <= STEP_ACROSS) {
         line.push(along(inside, foot.y));
     }
     line
@@ -3659,29 +3660,7 @@ impl Slots {
         let rise = (r.stance == Stance::Stand || !boarding)
             .then(|| Self::raised(c, at, spot, r.body, r.stance))
             .flatten();
-        let feet = rise.map_or_else(|| c.body(r.body).map_or(0, |b| b.pose.position.y), |r| r.0);
-        // Only a way that is long enough to hold such a gap, or goes up or down, is looked at.
-        let long = c.body(r.body).is_some_and(|b| {
-            plan_between(b.pose.position, at.point) > STEP_ACROSS + rise_bound(build)
-        });
-        let bend = (rise.is_some() || (long && !boarding && !beyond))
-            .then(|| self.bend(c, floors, at, spot, r.body, feet))
-            .flatten();
-        // Nobody walks over nothing (#11181): what lies farther from the floor's edge than a step is not got into.
-        if let Some(gap) = bend.as_ref().and_then(|b| b.2).filter(|&g| !beyond && !boarding && climb.is_none() && g > STEP_ACROSS)
-        {
-            return refuse(
-                "place-too-far-across",
-                format!(
-                    "{}: {} mm of open space between the edge here and its side, a step crosses {} mm; next: bring it \
-                     closer, or get in from an edge nearer to it",
-                    show(r.thing),
-                    gap / 1000,
-                    STEP_ACROSS / 1000
-                ),
-            );
-        }
-        let bend = bend.map(|(from, line, _)| (from, line)).filter(|(_, l)| rise.is_some() && !l.is_empty());
+        let bend = rise.and_then(|(top, _)| self.bend(c, floors, at, spot, r.body, top));
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
         // A sit's glide onto its place across its floor over the start-up ([`Slots::glide_on`]) keeps to a walk at its
@@ -4709,9 +4688,7 @@ impl Slots {
     }
 
     /// Where `body` stands, its way from there into place `spot` of seat `at`, its feet at `top` there (over the rim of
-    /// its floor, down and to the seat, [`rim`], #11089; empty for a way that is straight), and the open gap it steps
-    /// over ([`Climb::gap`], #11181).
-    #[allow(clippy::type_complexity)]
+    /// its floor, down and to the seat, [`rim`], #11089). None for a way that is straight.
     fn bend(
         &self,
         c: &Controller,
@@ -4720,11 +4697,8 @@ impl Slots {
         spot: u32,
         body: Id,
         top: i64,
-    ) -> Option<(Vec3, Vec<Vec3>, Option<i64>)> {
+    ) -> Option<(Vec3, Vec<Vec3>)> {
         let (p, build) = (c.body(body)?.pose, c.build(body)?);
-        if p.frame.node != at.floor {
-            return None;
-        }
         let floor = floors.for_build(build)?.get(&at.floor)?;
         let d = at.facing.rotate(at.spot(spot)).ok()?;
         let foot = Vec3::new(at.point.x + d.x, top, at.point.z + d.z);
@@ -4748,10 +4722,11 @@ impl Slots {
             build,
         };
         let mut line = rim(&clear, foot, p.position);
-        if !line.is_empty() {
-            line.push(foot);
+        if line.is_empty() {
+            return None;
         }
-        Some((p.position, line, clear.gap(p.position)))
+        line.push(foot);
+        Some((p.position, line))
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the

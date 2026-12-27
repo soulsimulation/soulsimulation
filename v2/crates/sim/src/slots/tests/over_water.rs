@@ -1,6 +1,6 @@
 //! #11181: nobody walks through the air into a boat or out of it. The way goes over the deck to its rim, down just inside
-//! the boat's side and level from there to the seat, and back the same way; what lies farther from the deck than a step is
-//! refused with the distance and what to do.
+//! the boat's side and level from there to the seat, and back the same way. A boat farther from the deck than a step is
+//! boarded as before.
 
 use super::*;
 use crate::slots::STEP_ACROSS;
@@ -144,25 +144,20 @@ fn i11181_the_way_into_a_boat_goes_down_at_its_side_and_level_inside_it_and_back
     }
 }
 
+/// A boat moored farther off than a step is got into as before, never refused: down in one line from the rim.
 #[test]
-fn i11181_a_boat_farther_off_than_a_step_is_refused_with_the_distance() {
-    let mut w = moored(2_700_000);
-    let start = w.c.body(w.bodies[0]).expect("a body").pose;
-    let e = ask(&mut w).expect_err("nobody crosses 2.7 m of nothing");
-    assert_eq!(e.name, "place-too-far-across");
-    assert!(e.detail.contains(" 1000 mm; next: "), "{e}");
-    let mm: i64 = e
-        .detail
-        .split(" mm of open space")
-        .next()
-        .and_then(|s| s.rsplit(' ').next())
-        .and_then(|s| s.parse().ok())
-        .expect("the distance");
-    assert!((2_600..=2_800).contains(&mm), "{e}");
+fn i11181_a_boat_farther_off_than_a_step_is_boarded_as_before() {
+    let gap = 2_700_000;
+    let mut w = moored(gap);
+    let n = ask(&mut w).expect("getting in");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
     let mut t = 0;
-    feet(&mut w, &mut t, 1_000_000);
-    assert_eq!(w.c.body(w.bodies[0]).expect("a body").pose, start);
-    assert_eq!(w.slots.holder(w.chair), None);
+    let path = feet(&mut w, &mut t, contact + 1_000_000);
+    within_a_walk("far off", &path);
+    let b = w.bodies[0];
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    let at_side = path.iter().find(|q| q.z < SIDE).expect("over the boat");
+    assert!(at_side.y > -BELOW, "one line down to the seat: {at_side:?}");
 }
 
 /// Cut on its way through the boat, it goes back by the boat's side and the rim.
