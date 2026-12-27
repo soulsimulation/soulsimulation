@@ -224,6 +224,7 @@ fn comes_up_first(
     for (from, to) in [
         ("body/humanoid.json", "humanoid.json"),
         ("seating/stool.json", "stool.json"),
+        ("together/hold_hands.json", "hold_hands.json"),
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
@@ -591,7 +592,9 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
         }
         // Nobody parts the two; they let go of each other once the build says that it waits for that.
         if let (Some((h, _)), Some(both)) = (&mut other, held)
-            && told.as_ref().is_some_and(|s| s.contains(" is still at something with others."))
+            && told
+                .as_ref()
+                .is_some_and(|s| s.contains(" is still at something with others."))
         {
             assert!(led.is_none() && twice, "asked twice, and not led");
             assert_eq!(other_body.map(|b| body_at(w, b)), stood, "it is not moved");
@@ -621,11 +624,18 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
                 n => format!("{n} of {set} parts stand; the rest can go in only once {who} goes."),
             };
             let says = |words: &str| told.as_ref().is_some_and(|s| s.contains(words));
-            assert!(says(&rest) && says(&format!("{who} says that it stays.")), "{told:?}");
+            assert!(
+                says(&rest) && says(&format!("{who} says that it stays.")),
+                "{told:?}"
+            );
             // The same part is not lifted over and over for a place that is as it was.
             assert!(says(" minutes have passed"), "{told:?}");
             let holds = |b: &&Id| sim::slots::hands::on_load(t, **b).is_some();
-            assert_eq!(bodies.iter().find(holds), None, "nobody is left with a part");
+            assert_eq!(
+                bodies.iter().find(holds),
+                None,
+                "nobody is left with a part"
+            );
             assert_eq!(other_body.map(|b| body_at(w, b)), stood, "it is not moved");
             break;
         }
@@ -637,7 +647,10 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
         pass(w, Duration::from_millis(250));
     }
     if let Some(does) = past {
-        println!("UP {does:?}: {filled} parts in {} ticks", world_tick(w) - from);
+        println!(
+            "UP {does:?}: {filled} parts in {} ticks",
+            world_tick(w) - from
+        );
         assert!(asked.is_some(), "it was asked");
         // Whoever sets off but finds a held part across their own way ends short, and says nothing more: led then.
         println!("UP {does:?}: led {}", led.is_some());
