@@ -875,7 +875,8 @@ pub enum Answer {
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
     /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something an edit or an
     /// undo put down where it lies (`souls:no-ground`, #10384); an edit shut off what was open (`souls:shuts-off`,
-    /// #11342) or put something where nobody can come to it (`souls:no-way-there`, #11484); an undo or a redo left what somebody has changed since as
+    /// #11342) or put something where nobody can come to it (`souls:no-way-there`, #11484);
+    /// an undo or a redo left what somebody has changed since as
     /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),
     /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down counts as somebody
     /// else's now (`souls:counts-as`); the edit an undo or a redo turned was an operator's of the site
