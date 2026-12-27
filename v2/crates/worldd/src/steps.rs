@@ -4130,6 +4130,7 @@ impl Engine {
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
                 .or(stopped)
                 .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten())
+                .or_else(|| self.still_beneath(&tree, b, activity, now))
                 .or_else(|| {
                     self.room_checks
                         .get(&activity)?
@@ -5611,6 +5612,22 @@ impl Engine {
         let seen = |id: &Id| self.visible_beside(tree, activity, *id);
         let who = there.into_iter().find(seen);
         who.map(sim::activity::Tested::Body)
+    }
+
+    /// #11082: what build `activity` says of somebody who stands where its crew's part would come down, for as long as that
+    /// is so: not taken back between one asking to set it down and the next.
+    fn still_beneath(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        activity: Id,
+        now: Micros,
+    ) -> Option<BuildWait> {
+        let BuildWait::Refused(r, who @ Some(_)) = self.build_waits.get(&activity)? else {
+            return None;
+        };
+        (self.under_crew(tree, b, activity, r, now) == *who)
+            .then(|| BuildWait::Refused(r.clone(), *who))
     }
 
     /// #11082: `r`, which build `activity` waits for, with whom it is for and that they were asked aside, where they were.
@@ -12489,7 +12506,7 @@ impl Engine {
                         && kept.by.is_none()
                         && matches!(kept.until, Until::At(_))
                         && (self.led_stalls.get(&crew))
-                            .is_some_and(|l| led_stalled(l.2, now) == Stalled::Said)
+                            .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going)
                         && (self.led_near.get(&crew).and_then(|s| s.named)).is_some_and(
                             |(id, was)| {
                                 (c.body(id)).is_some_and(|p| apart(was, p.pose.position) < LED_NEARER)

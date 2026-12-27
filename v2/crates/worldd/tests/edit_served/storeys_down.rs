@@ -622,15 +622,20 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             let t = read.copy.tree();
             println!("STAYED {filled} of {set} in, says {told:?}");
             assert_eq!(filled, *most, "all that does not need its place");
+            // It counts all that its plan has, also what nobody brought here.
             let rest = match filled {
-                0 => format!("None of the {set} parts can go in before {who} goes."),
-                n => format!("{n} of {set} parts stand; the rest can go in only once {who} goes."),
+                0 => (
+                    "None of the ".to_owned(),
+                    format!(" parts can go in before {who} goes."),
+                ),
+                n => (
+                    format!("{n} of "),
+                    format!(" parts stand; the rest can go in only once {who} goes."),
+                ),
             };
             let says = |words: &str| told.as_ref().is_some_and(|s| s.contains(words));
-            assert!(
-                says(&rest) && says(&format!("{who} says that it stays.")),
-                "{told:?}"
-            );
+            let stays = says(&format!("{who} says that it stays."));
+            assert!(says(&rest.0) && says(&rest.1) && stays, "{told:?}");
             // The same part is not lifted over and over for a place that is as it was.
             assert!(says(" minutes have passed"), "{told:?}");
             let holds = |b: &&Id| sim::slots::hands::on_load(t, **b).is_some();
