@@ -76,6 +76,8 @@ export type MoveIn = {
   tall?: number;
   /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */
   shown?: number;
+  /** Where the picture on screen looks, when there is one: a stage taken up again turns from there. */
+  on?: Vec3;
   /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
   nearer?: number;
 };
@@ -109,6 +111,12 @@ export function onScreen(eye: readonly number[], look: readonly number[], fov: n
 /** A Soul standing at `p` is in the picture: its head and its feet. */
 export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
   return onScreen(eye, look, fov, aspect, [p[0], p[1] + CROWN, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+}
+
+/** #11298: a Soul standing at `p` has its head and both its shoulders (0.22 m from its middle) in the picture. */
+export function bustInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  const x = p[0] - eye[0], z = p[2] - eye[2], n = 0.22 / (Math.hypot(x, z) || 1);
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.55, p[2]], 1) && [n, -n].every((k) => onScreen(eye, look, fov, aspect, [p[0] - z * k, p[1] + 1.2, p[2] + x * k], 1));
 }
 
 /** `look` turned round the vertical through `eye` by `a` radians. */
