@@ -17692,15 +17692,6 @@ fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
-                                    // And what it puts on a deck is the deck's (#11484).
-                                    if let Some(ground) = ground {
-                                        crate::on_decks::with_things_on_decks(
-                                            &mut e,
-                                            &entries,
-                                            copy.tree(),
-                                            ground,
-                                        );
-                                    }
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
