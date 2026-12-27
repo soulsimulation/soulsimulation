@@ -4464,10 +4464,14 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/roams.rs"]
 mod roams;
+#[path = "edit_served/sleepers.rs"]
+mod sleepers;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/storeys_down.rs"]
+mod storeys_down;
 #[path = "edit_served/take_apart.rs"]
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]

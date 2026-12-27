@@ -5019,6 +5019,10 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take.
+            if crate::words::form(&intent) == crate::words::Form::Other {
+                b.ends_lead(body);
+            }
             // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
             self.forms.acted(body);
         }
@@ -10636,6 +10640,12 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        // #11441: where its open builds work, before anybody lies down in this step.
+        if let Some(grounds) =
+            (self.engine.as_mut()).and_then(|e| e.grounds_changed(self.replica.tree(), b, now))
+        {
+            b.work_on(grounds, now);
+        }
         let engine = self.engine.as_ref().map(Engine::hand_rules);
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
         b.hands_in(self.replica.tree(), rules);
@@ -11435,14 +11445,17 @@ impl Clock {
                     if let (engine::Verb::Steer, Some(t)) = (a.verb, a.target) {
                         e.steer_leaves(t, self.forms.forms.comers(t).collect());
                     }
-                    e.act_told(
-                        self.replica.tree(),
-                        &mut b.runner.controller,
-                        &mut b.slots,
-                        &b.town,
-                        &a,
-                        now,
-                    )
+                    match e.site_free(self.replica.tree(), b, &a) {
+                        Err(taken) => Err(taken),
+                        Ok(()) => e.act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        ),
+                    }
                 }
                 _ => Err(Told::from(Refusal {
                     name: "engine-acts-off",

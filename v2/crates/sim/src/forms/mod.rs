@@ -2551,6 +2551,20 @@ impl Forms {
                 detail: replica::world_model::show(body),
             });
         }
+        // #11441: a place on ground that is worked on is not walked to for lying down in it.
+        if let Some(p) = w.places.as_ref() {
+            for s in &steps {
+                if let Step::Sit {
+                    slot,
+                    lie: true,
+                    stand: false,
+                    on,
+                } = s
+                {
+                    p.slots.may_lie(body, on.unwrap_or(node), Some(*slot))?;
+                }
+            }
+        }
         // An act that waits behind its run's seat step (below) keeps its steps and effects as asked: it is turned and
         // fitted to the body's place once, when it starts and is opened again, never twice (nor its own seat's sit and
         // link dropped for a seat the run under way is leaving, #7193 review).
