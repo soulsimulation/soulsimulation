@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-When Broadcast goes to Souls far away, also after a view of the town, it cuts to them. It could stand and look from afar and then fly there. When it moves to another Soul near by, it now begins and ends gently instead of being thrown across in the first second.
+When Broadcast goes to Souls far away, or to another side of a small world, it cuts there instead of flying or swinging round. When it moves to another Soul near by, it begins and ends gently.
