@@ -118,6 +118,33 @@ fn the_same_kind_placed_at_a_point_keeps_its_box() {
     assert!(placed(HEDGE, BTreeMap::new()).contains_key(&F_SOLIDS));
 }
 
+/// #11240: a hill, a lake or a rock field set down at a point is the land's: it closes no ground. Nor does a copy of one that
+/// had none. What is low, what lists its own boxes and a thing keep theirs.
+#[test]
+fn a_place_of_the_land_set_down_at_a_point_is_no_block() {
+    let hill = |high: i64, more: &str| {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "h6732:path", "owner": "place",
+    "geometry": {{"bounds_mm": [200000, {high}, 200000]{more}}}, "looks": {{"shape": {{"shapes": [{{"kind": "box", "at": [0, 30, 0], "size": [200000, 60, 200000]}}]}}}}}}"#
+        )
+    };
+    let boxes = |record: &str, had: BTreeMap<u64, Value>| {
+        let fields = placed(record, had);
+        match fields.get(&F_SOLIDS) {
+            Some(Value::Array(rows)) => Some(rows.len()),
+            _ => None,
+        }
+    };
+    let none = BTreeMap::new;
+    assert_eq!(boxes(&hill(40_000, ""), none()), Some(0));
+    let empty = BTreeMap::from([(F_SOLIDS, Value::Array(Vec::new()))]);
+    assert_eq!(boxes(&hill(40_000, ""), empty), Some(0));
+    assert_eq!(boxes(&hill(100, ""), none()), Some(1));
+    let own = r#", "solids_mm": [[0, 0, 100, 100, 0, 0, 900]]"#;
+    assert_eq!(boxes(&hill(40_000, own), none()), Some(1));
+    assert_eq!(boxes(HEDGE, none()), Some(1));
+}
+
 /// N2's test world with a creator's own kind of hedge defined in it.
 struct Own {
     live: Replica,
