@@ -340,6 +340,8 @@ pub fn tiles_box(side: i64, keys: &[(i64, i64)]) -> Option<[i64; 4]> {
 #[derive(Default, PartialEq, Eq)]
 struct Tops {
     list: Vec<(Vec<Xz>, i64, [i64; 4])>,
+    /// Each one's outline as it is drawn, in the list's order: what hangs over it is cut to that ([`Terrain::tops_by`]).
+    drawn: Vec<Vec<Xz>>,
     grid: super::grid::BoxGrid,
 }
 
@@ -974,23 +976,24 @@ impl Terrain {
     /// outline. Its tiles stay shared.
     pub fn with_tops(&self, covers: &[Surface]) -> Terrain {
         let covers = covers.iter().filter(|s| s.ring.len() >= 3);
-        self.topped(covers.map(|s| (widened(&s.ring, RIM), s.y)))
+        self.topped(covers.map(|s| (widened(&s.ring, RIM), s)))
     }
 
-    /// The same terrain with these rings at these heights as its tops.
-    fn topped(&self, rings: impl Iterator<Item = (Vec<Xz>, i64)>) -> Terrain {
+    /// The same terrain with these covers as its tops, each stood on within the ring beside it.
+    fn topped<'a>(&self, covers: impl Iterator<Item = (Vec<Xz>, &'a Surface)>) -> Terrain {
         let mut tops = Tops::default();
         // In one order whatever order the covers came in, so the same covers make the same tops.
-        let mut covers: Vec<_> = rings
-            .map(|(ring, y)| {
+        let mut covers: Vec<_> = covers
+            .map(|(ring, s)| {
                 let bb = xz_bounds(&ring);
-                (ring, y, bb)
+                ((ring, s.y, bb), &s.ring)
             })
             .collect();
-        covers.sort_by(|a, b| (a.2, a.1, &a.0).cmp(&(b.2, b.1, &b.0)));
-        for (k, c) in (0u32..).zip(covers) {
-            tops.grid.enter(k, c.2);
-            tops.list.push(c);
+        covers.sort_by(|(a, r), (b, q)| (a.2, a.1, &a.0, r).cmp(&(b.2, b.1, &b.0, q)));
+        for (k, (top, drawn)) in (0u32..).zip(covers) {
+            tops.grid.enter(k, top.2);
+            tops.list.push(top);
+            tops.drawn.push(drawn.clone());
         }
         Terrain {
             side: self.side,
@@ -1060,10 +1063,10 @@ impl Terrain {
     }
 
     /// The tops it carries whose bounds may come into the box `b` (µm), in their one order: each one's height and its
-    /// outline.
+    /// outline as it is drawn.
     pub(super) fn tops_by(&self, b: [i64; 4]) -> impl Iterator<Item = (i64, &[Xz])> {
         let near = self.tops.grid.near(b).into_iter();
-        near.map(|k| (self.tops.list[k].1, &self.tops.list[k].0[..]))
+        near.map(|k| (self.tops.list[k].1, &self.tops.drawn[k][..]))
     }
 
     /// Whether `other` carries the same tops (its tiles aside).
@@ -4166,7 +4169,7 @@ mod legs {
 
     /// `land` with `covers` as its tops, just as wide as they are: the marked places lie on their edges.
     fn as_drawn(land: Terrain, covers: &[Surface]) -> Terrain {
-        land.topped(covers.iter().map(|c| (c.ring.clone(), c.y)))
+        land.topped(covers.iter().map(|c| (c.ring.clone(), c)))
     }
 
     /// Flat, hilly and covered ground, each with the heights a leg over it is asked at.
@@ -4762,8 +4765,9 @@ mod tops_moved {
                 assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
             }
             let past = end + RIM;
+            // The land of this test ends at 0: a top is read past it, a height is not.
             for (x, z) in [(at, past), (past, at), (at, -RIM), (-RIM, at)] {
-                assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
+                assert_eq!(deck.top_over(x, z), Some(y), "at {x}, {z}");
             }
             for (x, z) in [(at, past + 1), (past + 1, at)] {
                 assert_eq!(deck.height_at(x, z), sea.height_at(x, z), "at {x}, {z}");
