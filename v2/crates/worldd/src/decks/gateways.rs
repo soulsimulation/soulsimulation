@@ -1,7 +1,7 @@
 //! A thing that is a doorway by itself (#11141, `geometry.doorway`, [`Gateway`]): a garden gate, a field gate. One on the
 //! open ground has a doorway of its own there, as a gate in a wall has: a link from the thing to the ground, its row on
-//! the thing and in its frame, and the thing the door that stands in it. So while it is shut it stops who comes, whoever
-//! walks through opens it, nobody walks into its posts, and its doorway goes where it goes.
+//! the thing and in its frame, and the thing the door that stands in it. So a shut one stops a body without hands, any
+//! other walks through as through a house's door, nobody walks into its posts, and its doorway goes where it goes.
 //!
 //! - **With the thing.** The edit that places one brings its doorway ([`with_gateways`]), so one undo takes both back.
 //! - **Set in a hedge**, or anything else that stands up along its line, it has its opening there in the same edit

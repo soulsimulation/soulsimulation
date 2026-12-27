@@ -1,5 +1,6 @@
-//! A gate is a doorway by itself (#11141): shut, it stops who comes; whoever walks through opens it; it goes where the
-//! gate goes; and one that stood before its kind had the word gets it at a start.
+//! A gate is a doorway by itself (#11141): shut, it stops a body without hands, and any other walks through as through a
+//! house's door, which the walkers' own map opens for it; it goes where the gate goes; and one that stood before its kind
+//! had the word gets it at a start.
 
 use super::borders::{MIDDLE, OUTSIDE, RING, soul, stands_at};
 use super::*;

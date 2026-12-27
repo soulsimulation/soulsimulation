@@ -143,9 +143,9 @@ then. Without the word a thing is drawn along its line and walked through.
 
 **A gate** (section 7's `doorway`, [#11141](https://github.com/soulsimulation/soulsimulation/issues/11141)). `"doorway":
 "open"` names a state of the thing, a `bool` that begins as `false`: whether it stands open. Placed on the open ground
-it is a doorway there, as wide as its `bounds_mm` (0.8 to 20 m), by the same edit: shut, it stops who comes; a Soul that
-walks through opens it, as a house's door; its two posts stand in the way, open or shut. It goes where the gate is moved
-to and away with it. Set in what has a `border`, or that laid over it, it gets its opening there in the same edit, as
+it is a doorway there, as wide as its `bounds_mm` (0.8 to 20 m), by the same edit: open, it lets everybody through; shut,
+only a body with hands, which walks through as through a house's shut door; its two posts stand in the way, open or shut.
+A walk through leaves its state as it is. It goes where the gate is moved to and away with it. Set in what has a `border`, or that laid over it, it gets its opening there in the same edit, as
 wide as the gate, unless one is there; the opening stays when the gate goes. A gate placed before its kind had the word
 gets its doorway at the world's next start, and what it stands in its opening; one with a Soul in its way does at a
 start that finds nobody there. In a house, or in another thing, it is a thing with a box, open or shut.

@@ -226,7 +226,7 @@ impl Border {
 /// A thing that is a doorway by itself (#11141, `geometry.doorway`): a gate between its two posts. The word names the
 /// state that says whether it stands open, a yes or no that begins as no (`"doorway": "open"`). One on the open ground
 /// has a doorway of its own from the world (`worldd::gateways`), as wide as the thing: shut, it stops who comes, and
-/// whoever walks through opens it, as a house's door.
+/// a body with hands walks through it, as through a house's door.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gateway {
     /// The number of the state's field.
