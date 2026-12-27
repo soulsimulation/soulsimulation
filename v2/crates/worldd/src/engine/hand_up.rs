@@ -718,8 +718,6 @@ struct Kept {
     none: bool,
     /// Others are to be asked for a place that some had no way to.
     others: bool,
-    /// Others are to be asked for a place that is over the reach of some.
-    taller: bool,
     /// When all of a build's members were last asked for in every order ([`orders`]) and none was better, and who they
     /// were.
     asked: BTreeMap<Id, (Micros, Vec<Asks>)>,
@@ -788,18 +786,6 @@ impl Plans {
     /// Whether others were to be asked since this was last read for a place that some had no way to.
     pub(super) fn for_others(&self) -> bool {
         (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.others))
-    }
-
-    /// Notes that those of the build who reach the highest are to be asked first.
-    pub(super) fn asks_for_taller(&self) {
-        if let Ok(mut kept) = self.0.lock() {
-            (kept.none, kept.taller) = (true, true);
-        }
-    }
-
-    /// Whether others were to be asked since this was last read for a place that is over the reach of some.
-    pub(super) fn for_taller(&self) -> bool {
-        (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.taller))
     }
 
     /// Whether since this was last read a plan was asked for that finds those who were to do it no place, or takes more
@@ -985,16 +971,6 @@ impl Engine {
         let (hands, above) = who.split_at_checked(carry)?;
         goes.decks = self.decks(tree, b, &goes, (hands, above));
         (!goes.decks.is_empty()).then_some(goes)
-    }
-
-    /// How high over the ground of `plan` the lowest of the grips of part `part` is in place `slot`, µm. Who does not
-    /// reach that high from there neither sets it in nor takes it out.
-    pub(super) fn held_at(&self, tree: &Tree, (plan, slot): (Id, u64), part: Id) -> Option<i64> {
-        let ground = tree.node(tree.handle(plan)?)?.parent()?;
-        let turned = lies(tree, part, ground)?.1;
-        let goes = self.goes_in(tree, (plan, slot), (part, turned))?;
-        let low = (self.grips_there(&goes, false).into_iter().map(|g| g.y)).min()?;
-        Some(low.saturating_sub(goes.level))
     }
 
     /// Part `part`, turned as `turned` on the plan's ground now, as it goes into place `slot` of `plan`.

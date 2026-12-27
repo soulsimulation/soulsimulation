@@ -111,8 +111,7 @@ fn files_reach(size: replica::kinds::sizes::Size, place: Place) -> bool {
 /// #9142: who of `crew` stands where as the standing part `part`, its foot at `at` and turned `rot`, is laid down toward
 /// `toward`: the one who asks first, the footer second, then the other lifters, each by its number in `crew` with its
 /// point. Those are the places [`Engine::raise_act`] reads them at. Of all the ways to share them out it is the one with
-/// the least to walk, and who holds the part already (`true`) is the last to give up where it stands. Of two with as
-/// little it is the one where nobody goes far: in the other, one of a row would go past the next to the place beyond.
+/// the least to walk, and who holds the part already (`true`) is the last to give up where it stands.
 pub(super) fn down_stations(
     (spec, grips): (Spec, &[grips::Grip]),
     (part, at, rot): (Id, Vec3, Quat),
@@ -176,9 +175,9 @@ pub(super) fn down_stations(
                 to,
             ))
         };
-        share_out(crew.len(), &goes, (&mut Vec::new(), 0, 0), &mut best);
+        share_out(crew.len(), &goes, (&mut Vec::new(), 0), &mut best);
     }
-    best.map(|(.., places)| places).ok_or_else(|| {
+    best.map(|(_, places)| places).ok_or_else(|| {
         refusal(
             "part.grip-out-of-reach",
             format!(
@@ -190,32 +189,22 @@ pub(super) fn down_stations(
     })
 }
 
-/// The best way found to share places out: how far everybody goes for it, how far one of them at most, and who goes where.
-type Shared = Option<(i64, i64, Vec<(usize, Vec3)>)>;
+/// The best way found to share places out: how far everybody goes for it, and who goes where.
+type Shared = Option<(i64, Vec<(usize, Vec3)>)>;
 
-/// Two ways to share places out are as short as each other when they differ by no more, µm: people never stand just so.
-const AS_SHORT: i64 = 200_000;
-
-/// Every way to give the places after those `taken` (`far` to go for them, `most` for one of them) to others of the `n`,
-/// the nearest kept in `best`, the first of two as near.
+/// Every way to give the places after those `taken` (`far` to go for them) to others of the `n`, the nearest kept in
+/// `best`, the first of two as near.
 fn share_out(
     n: usize,
     goes: &dyn Fn(usize, usize) -> Option<(i64, Vec3)>,
-    (taken, far, most): (&mut Vec<(usize, Vec3)>, i64, i64),
+    (taken, far): (&mut Vec<(usize, Vec3)>, i64),
     best: &mut Shared,
 ) {
-    let least = best.as_ref().map(|b| (b.0, b.1));
-    if least.is_some_and(|(least, _)| far > least.saturating_add(AS_SHORT)) {
+    if best.as_ref().is_some_and(|(least, _)| far >= *least) {
         return;
     }
     if taken.len() == n {
-        let nearer = least.is_none_or(|(least, one)| {
-            let shorter = |a: i64, b: i64| a.saturating_add(AS_SHORT) < b;
-            shorter(far, least) || shorter(most, one) || far < least && most <= one
-        });
-        if nearer {
-            *best = Some((far, most, taken.clone()));
-        }
+        *best = Some((far, taken.clone()));
         return;
     }
     for k in 0..n {
@@ -224,8 +213,7 @@ fn share_out(
         }
         if let Some((more, to)) = goes(taken.len(), k) {
             taken.push((k, to));
-            let gone = (&mut *taken, far.saturating_add(more), most.max(more));
-            share_out(n, goes, gone, best);
+            share_out(n, goes, (&mut *taken, far.saturating_add(more)), best);
             taken.pop();
         }
     }
@@ -3629,17 +3617,6 @@ pub(super) mod contact_tests {
         near(
             &share(M, &wide).unwrap(),
             &[[-end, 0], [end, FILE], [out, 0], [-end, FILE]],
-        );
-        // Two of a row move up by one: neither goes past the other to the place beyond it.
-        let row = [
-            (Standard, at(-end, 0), false),
-            (Standard, at(-end, FILE), false),
-            (Standard, at(end, 0), false),
-            (Standard, at(end, -700_000), false),
-        ];
-        near(
-            &share(M, &row).unwrap(),
-            &[[-end, 0], [-end, FILE], [end, FILE], [end, 0]],
         );
         // One that reaches from none of the places has none.
         let giant = [
