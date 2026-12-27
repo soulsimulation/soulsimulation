@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p .local; F=packages/generators/src/areas.ts; E="node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json"
           $E --out .local/new.json; git checkout -q origin/main -- $F; $E --out .local/old.json; git checkout -q HEAD -- $F
-          node -e 'const [a, b] = ["old", "new"].map((f) => JSON.parse(require("fs").readFileSync(`.local/${f}.json`)).things); let n = 0; a.forEach((t, i) => { if (JSON.stringify(t) !== JSON.stringify(b[i])) { n++; console.log("differs:", t.name); } }); console.log(a.length, b.length, "things,", n, "differ")'
+          node -e 'const [a, b] = ["old", "new"].map((f) => JSON.parse(require("fs").readFileSync(`.local/${f}.json`)).things); let n = 0; a.forEach((t, i) => { if (JSON.stringify(t) !== JSON.stringify(b[i])) { n++; console.log("differs:", t.name); } }); console.log(a.length, b.length, "things,", n, "differ"); [["old", a], ["new", b]].forEach(([w, l]) => console.log("COURT", w, JSON.stringify(l.find((t) => t.name === "sports-tennis-1"))))'
       - name: The net's own tests
         run: node --test packages/generators/src/areas.test.ts
       - name: Install the pinned Rust toolchain
