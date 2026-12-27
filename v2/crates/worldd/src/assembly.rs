@@ -3142,6 +3142,16 @@ pub fn turned_as_seated(held: Quat, seated: Quat) -> R<bool> {
     Ok(dot * 1000 >= FEED_COS << 40)
 }
 
+/// Whether a crew that holds its part at the turn `held` has to come round, about the upright, before it sets it in at
+/// the turn `seated` ([`turned_as_seated`]).
+fn comes_round(held: Quat, seated: Quat) -> R<bool> {
+    let up = |q: Quat| {
+        q.rotate(Vec3::new(0, 1_000_000, 0))
+            .map_err(|e| refusal("part-pose", format!("{e:?}")))
+    };
+    Ok(unshifted(up(held)?, up(seated)?) && !turned_as_seated(held, seated)?)
+}
+
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
 /// height, then slid level; else, handed to members apart, up in steps ([`over`]). A blocked load sweep may instead
 /// align position and turn to the target's lengthwise line during the first leg. An admitted original feed retains its
@@ -4338,7 +4348,8 @@ pub fn waits_at_commit(
     rest
 }
 
-/// Only the straight approach has been admitted. Feed names a geometric possibility only.
+/// Only the straight approach has been admitted, for the crew turned as it is. Feed names a geometric possibility only:
+/// where the crew's node comes, and turned how.
 #[derive(Clone, Debug)]
 pub(crate) enum Approach {
     Straight(Vec3),
@@ -5434,6 +5445,19 @@ impl Assembly {
             )
             .is_ok_and(|inside| !inside)
         };
+        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
+        // A set-in swings its part no further than a feed does. A build's crew that holds it further round finds no place
+        // to set it in from, however near it comes: it comes turned as the part is seated, and its places are looked
+        // for so. A part that rests on others is brought round to its feed.
+        let across = !rests
+            && crate::engine::steps::member_parent(tree, activity).is_some()
+            && comes_round(from.1, end.1)?;
+        let (node, placed) = if across {
+            let node = (from.0, end.1);
+            (node, carriers_at(&judged, from, node)?)
+        } else {
+            (from, judged.clone())
+        };
         // Preserve the same translation of the actual end feet that admitted_clear_from
         // checked, including the sub-millimetre residuals omitted from the public hint.
         let mut admit = |p: Vec3| {
@@ -5449,7 +5473,10 @@ impl Assembly {
                         part,
                         goal: (to, slot),
                         joins: members.iter().map(|m| m.intent).collect(),
-                        approach: Approach::Straight(front),
+                        approach: match across {
+                            true => Approach::Feed(p, end.1),
+                            false => Approach::Straight(front),
+                        },
                     },
                 );
             }
@@ -5458,7 +5485,6 @@ impl Assembly {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
-        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         // #8511: a part goes into a place of an assembly on a way clear of installed material: the straight set-in is
         // swept as a feed's legs are (`feed.clear`), and one that is blocked is not taken (a resting part is fed
         // instead, below).
@@ -5576,13 +5602,15 @@ impl Assembly {
         };
         let mut look = |tree: &Tree, leave, pair_waiting, way: &dyn Fn(Vec3, Vec3) -> bool| {
             let try_at = |p, round: bool, t: &Tried| {
-                let start = |at| match round {
-                    true => round_from(end.0, at),
-                    false => Some(from.0),
+                let start = |at| match (round, across) {
+                    (true, _) => round_from(end.0, at),
+                    // How it comes there and turns on the way is its walk's to find.
+                    (false, true) => Some(at),
+                    (false, false) => Some(from.0),
                 };
                 let coming: Coming = (&start, way);
                 let at = admitted_at(
-                    &judged, ends, from, end, walkable, &clear, coming, p, &t.refused,
+                    &placed, ends, node, end, walkable, &clear, coming, p, &t.refused,
                 )?;
                 start(at).filter(|_| round).or(Some(at))
             };
@@ -5590,7 +5618,8 @@ impl Assembly {
             // #9202: a build's crew comes round only where the part cannot be fed in from either end of its place. A
             // Soul's own put is told only of a place with a straight way to it.
             let rounds = || {
-                crate::engine::steps::member_parent(tree, activity).is_some()
+                !across
+                    && crate::engine::steps::member_parent(tree, activity).is_some()
                     && feed
                         .filter(|_| rests)
                         .is_none_or(|f| fed_from(tree, end, from.0, f).is_none())
@@ -5606,7 +5635,12 @@ impl Assembly {
             let (turns, searched) = &mut *turns.borrow_mut();
             **searched = Some(activity);
             let asks = (&tries, &try_at as &TryAt);
-            Self::look(searches, turns, (activity, now), sought(), &reads, asks)
+            let sought = Sought {
+                from: node,
+                carriers: placed.clone(),
+                ..sought()
+            };
+            Self::look(searches, turns, (activity, now), sought, &reads, asks)
                 .ok_or_else(|| refusal(SEARCHING, show(activity)))
         };
         let mut feeding = None;
@@ -5792,7 +5826,7 @@ impl Assembly {
                         let near = match r.name {
                             "part.grip-out-of-reach" | "part.out-of-reach" => {
                                 let clear =
-                                    |a, b| (feed.clear)(&*tree, (a, from.1), (b, from.1)).is_ok();
+                                    |a, b| (feed.clear)(&*tree, (a, node.1), (b, node.1)).is_ok();
                                 match look(
                                     &*tree,
                                     if far { TRIES / 2 } else { 0 },
@@ -5898,7 +5932,7 @@ impl Assembly {
                 if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
                 if let Some(p) = look(&*tree, 0, false, &|a, b| {
-                    feed.is_none_or(|f| (f.clear)(&*tree, (a, from.1), (b, from.1)).is_ok())
+                    feed.is_none_or(|f| (f.clear)(&*tree, (a, node.1), (b, node.1)).is_ok())
                 })? {
                     admit(p);
                     r.detail = format!(
