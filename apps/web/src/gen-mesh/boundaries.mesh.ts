@@ -83,10 +83,10 @@ registerMesh({
     const col = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : '#e9e2d0'), iron = rgb('#2b2e31');
     const c = style === 'iron' ? iron : style === 'wire' ? rgb('#7a5a3a') : col;
     const g = (x: number, z: number) => ctx.model.terrain.sample(x, z), soup = new Soup();
-    const runs = pieces(path, spacing);
-    for (const r of runs) {
+    // #11141: its rails end at a gate's edges, with a post at each: there the world's boxes end
+    for (const r of pieces(path, spacing, edges(gates))) {
       const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
-      if (!inGate(gates, r.s0 + 0.01, 0.05)) { const y = g(r.a[0], r.a[1]); soup.box([r.a[0], y + (h + 0.1) / 2 - 0.05, r.a[1]], [0.11, h + 0.1, 0.11], Math.atan2(-(r.b[1] - r.a[1]), r.b[0] - r.a[0]), scale(c, 0.9), 0.02); if (style !== 'iron') soup.cone([r.a[0], y + h + 0.05, r.a[1]], 0.08, 0.08, scale(c, 0.9), 4); }
+      if (!inGate(gates, r.s0, -0.01)) { const y = g(r.a[0], r.a[1]); soup.box([r.a[0], y + (h + 0.1) / 2 - 0.05, r.a[1]], [0.11, h + 0.1, 0.11], Math.atan2(-(r.b[1] - r.a[1]), r.b[0] - r.a[0]), scale(c, 0.9), 0.02); if (style !== 'iron') soup.cone([r.a[0], y + h + 0.05, r.a[1]], 0.08, 0.08, scale(c, 0.9), 4); }
       if (inGate(gates, r.s0 + len / 2)) continue;
       const ya = g(r.a[0], r.a[1]), yb = g(r.b[0], r.b[1]);
       const rails = style === 'rail' ? [0.35, 0.7, h - 0.05] : style === 'wire' ? [0.3, 0.6, 0.9].filter((v) => v < h) : style === 'iron' ? [0.12, h - 0.08] : [0.3, h - 0.25];
