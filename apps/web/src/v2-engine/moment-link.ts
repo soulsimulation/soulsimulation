@@ -41,3 +41,20 @@ export function landingNow(shown: number | null, moment: number, wallUs: number)
   if (shown === null) return null;
   return shown >= moment || wallUs - shown * TICK_US <= NEAR_US ? shown : null;
 }
+
+/** A link's moment is on its way: said by the page's frame (ViewerFrame) from its first render until the recording is
+ *  there or the link gives up, read by the view's opening gate each frame (LiveWorld). */
+export const linkOpening = { awaitsPast: false };
+
+/** Whether the opening gate may list now what its first picture needs. The list is taken once, from the first picture
+ *  it is given. While a link's moment is on its way that is the recording's (`past`), not the present's: from the
+ *  present the page would wait for the models of who is here now, and show who was there then before theirs had come.
+ *  The loading card is up until then anyway. A world that keeps no `history` is sought only once its present is drawn
+ *  (ViewerFrame `open`), so its opening never waits. */
+export const mayListOpening = (past: boolean, history: boolean) => past || !history || !linkOpening.awaitsPast;
+
+/** Whether a past that has come but cannot be drawn is given up. It never gives the opening its list, or its first
+ *  picture where the drawing fails after the list, and the present gives none while the past is shown: the loading card
+ *  would stay for good. A second of it: one bad frame is not the end of a link. Once the opening has its list and a
+ *  picture `stands`, the card goes, and the view says itself what it cannot draw. */
+export const openingGivesUp = (past: boolean, stands: boolean, brokenMs: number) => past && !stands && brokenMs >= 1000;

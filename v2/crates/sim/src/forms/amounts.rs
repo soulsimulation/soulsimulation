@@ -47,7 +47,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use replica::effects::{
@@ -618,6 +618,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
+        | Bound::Offer { .. }
         | Bound::Here => Vec::new(),
         Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
@@ -852,19 +853,26 @@ impl Cx<'_> {
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
     /// of the name: its number and the value written. A whole number within its least and capacity (`out-of-range`),
     /// a flag, or one of its enum's values, written as a name in the made kind's namespace as a set writes one
-    /// (`not-allowed`). Refused `field-unknown` when the kind has no such field, or its fields are not loaded here (a
-    /// creator's kind, or a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of
-    /// another type.
+    /// (`not-allowed`). A kind the world defines after its start (a creator's) is read from its record in the tree, as
+    /// its amounts are (#11041). Refused `field-unknown` when the kind has no such field, or its fields are not loaded
+    /// here (a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of another type.
     fn init(&self, kind: &Name, name: &Name, to: &Init) -> R<(u64, Value)> {
-        let Some(fields) = of_kind(self.defs, kind.as_str()) else {
-            return refuse(
-                "field-unknown",
-                format!(
-                    "field {} of {}: kind not loaded",
-                    name.as_str(),
-                    kind.as_str()
-                ),
-            );
+        let own;
+        let fields = if let Some(fields) = of_kind(self.defs, kind.as_str()) {
+            fields
+        } else {
+            own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+            let Some(d) = &own else {
+                return refuse(
+                    "field-unknown",
+                    format!(
+                        "field {} of {}: kind not loaded",
+                        name.as_str(),
+                        kind.as_str()
+                    ),
+                );
+            };
+            &d.state
         };
         let (n, f) = fields
             .iter()
@@ -1403,16 +1411,12 @@ impl Cx<'_> {
             }
             Bound::Remove { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 // #8725: nor one a body uses a place of, wherever it is held (a thing parked in this one's slot).
                 self.not_in_use(thing)?;
-                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
-                // body on or in it: its subtree goes with it.
-                if thing == self.node
-                    && let Some(b) = self
-                        .controller
-                        .ids()
-                        .find(|b| *b != thing && self.view.within(*b, thing))
-                {
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies). It, or a
+                // thing in it or in the hand, never goes with a body on or in it: its subtree goes with it.
+                if let Some(b) = self.controller.ids().find(|b| self.view.within(*b, thing)) {
                     return refuse(
                         crate::slots::THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
@@ -1500,6 +1504,7 @@ impl Cx<'_> {
             }
             Bound::Take { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 crate::slots::hands::not_held_by_another(
                     self.controller,
                     self.view.at(thing),
@@ -1517,6 +1522,7 @@ impl Cx<'_> {
             }
             Bound::Put { what, slot, on } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 let into = on.unwrap_or(self.node);
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
                 // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
@@ -1661,6 +1667,11 @@ impl Cx<'_> {
                 Audience::Everyone,
                 Body::Changes(Vec::new()),
             )]),
+            // The world makes the give itself (`Forms::emit`, #10932): here it is only asked whether there is one to make.
+            Bound::Offer { kind, to, .. } => self.offered(kind, to).map(|_| {
+                let nothing = Body::Changes(Vec::new());
+                vec![(self.node, Audience::Everyone, nothing)]
+            }),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",
@@ -1673,6 +1684,55 @@ impl Cx<'_> {
                 )]),
             },
         }
+    }
+
+    /// What an `offer` of kind `kind` to the holders of role link `to` offers, and whom it asks (#10932): the first thing
+    /// of the kind in the body's hands that everybody sees and no other run has in use, and every holder of that role
+    /// but the body itself. `not-held`, `offer-not-for-all` (each it holds is shown to some alone), `offer-to-nobody`.
+    pub fn offered(&self, kind: &Name, to: &Name) -> R<(Id, BTreeSet<Id>)> {
+        let mut held: Vec<Id> = self.view.held_by(self.body);
+        held.retain(|t| {
+            let of = self.view.kind(*t);
+            of.is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                && !self.reserved.iter().any(|r| self.view.within(*r, *t))
+        });
+        if held.is_empty() {
+            return refuse(
+                "not-held",
+                format!(
+                    "{} holds no {}; next: take one in hand, then ask again",
+                    show(self.body),
+                    plain(kind.as_str())
+                ),
+            );
+        }
+        let Some(thing) = (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
+        else {
+            return refuse(
+                "offer-not-for-all",
+                format!(
+                    "the {} {} holds is not shown to everybody; next: give it yourself",
+                    plain(kind.as_str()),
+                    show(self.body)
+                ),
+            );
+        };
+        let mut asked: BTreeSet<Id> =
+            super::links::holders(&self.view, self.node, std::slice::from_ref(to))
+                .into_iter()
+                .collect();
+        asked.remove(&self.body);
+        if asked.is_empty() {
+            return refuse(
+                "offer-to-nobody",
+                format!(
+                    "nobody else holds {} at {}; next: wait until somebody joins there, or keep it",
+                    to.as_str(),
+                    show(self.node)
+                ),
+            );
+        }
+        Ok((thing, asked))
     }
 
     /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body
@@ -1694,6 +1754,24 @@ impl Cx<'_> {
             Some((t, user)) => Err(crate::slots::thing_in_use(Some(self.body), *t, *user)),
             None => Ok(()),
         }
+    }
+
+    /// `not-a-thing` for a body, by the controller or by its Soul's link: it goes where its own acts take it, never into
+    /// a hand or a place, or out of the world, by another's.
+    fn no_body(&self, thing: Id) -> R<()> {
+        let links = self.view.tree.links_at(thing);
+        let a_body = self.controller.body(thing).is_some()
+            || (links.iter()).any(|e| self.view.tree.ty(e).as_str() == super::BODY_OF);
+        if a_body {
+            return refuse(
+                "not-a-thing",
+                format!(
+                    "{} is a body; next: name a thing; a Soul goes only by its own acts",
+                    show(thing)
+                ),
+            );
+        }
+        Ok(())
     }
 }
 

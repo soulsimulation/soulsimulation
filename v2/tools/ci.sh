@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
 # the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
@@ -15,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -254,8 +254,9 @@ nightly_tests() {
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
 }
-# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197): its download and one
-# test, about a minute once this leg's tests are built.
+# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197), and to the same one,
+# which knows no operators, with an operator's edits in the log: its download and two tests, about two minutes once this
+# leg's tests are built.
 older_worldd() { step older-worldd older_run; }
 # Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
 # from another machine, and a fetch that fails says nothing of this commit's other tests.
@@ -264,7 +265,8 @@ older_run() {
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
     export OLDER_WORLDD
     cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
-      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it' || older_failed=1
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it \
+      operator::a_world_with_an_operators_edits_goes_back_to_an_older_engine' || older_failed=1
 }
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
@@ -281,8 +283,8 @@ tests_worldd_slots() {
 }
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
-# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: two legs for sim and
-# seven for worldd (facts-<crate>-<k>), each every second or seventh chosen test, and one for the tools' crates (facts-tools), so each leg keeps about 15 minutes
+# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: five legs for sim and
+# seven for worldd (facts-<crate>-<k>), how each is cut stands where they are called, and one for the tools' crates (facts-tools), so each leg keeps about 15 minutes
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
@@ -300,23 +302,45 @@ export_facts() {
 }
 # A crate's folder: crates/<crate>, or tools/<crate> for the tools' crates.
 crate_dir() { if [[ -d crates/$1 ]]; then echo "crates/$1"; else echo "tools/$1"; fi; }
-# The test names under the crate's folder: the first `fn` after each matching attribute (the attribute can sit above
-# `#[tokio::test]` or a doc line), one per attribute.
+# The files of a crate that hold such a test, each after the options that build its test program: a file under tests/ is in
+# the program of its first name there, any other in the library's or the program's own. $2 picks programs: `all`, one by
+# its name (`eden`), or part k of n of all but that one (`-eden:k/n`; whole programs, in the order of their names).
+facts_files() {
+  (cd "$(crate_dir "$1")" && grep -rlE '#\[ignore = "needs [^"]*facts' --include='*.rs' .) | sed 's|^\./||' |
+    awk -F/ -v dir="$(crate_dir "$1")" '
+      { p = "--lib --bins" }
+      $1 == "tests" { p = $2; sub(/\.rs$/, "", p); p = "--test " p }
+      { print p "\t" dir "/" $0 }' | sort |
+    awk -F'\t' -v which="$2" '
+      BEGIN { split(which, w, /[:\/]/) }
+      which == "all" { print; next }
+      which !~ /^-/ { if ($1 == "--test " which) print; next }
+      $1 == "--test " substr(w[1], 2) { next }
+      !($1 in at) { at[$1] = n++ }
+      at[$1] % w[3] == w[2]'
+}
+# The test names in the files it reads the names of: the first `fn` after each matching attribute (the attribute can sit
+# above `#[tokio::test]` or a doc line), one per attribute.
 facts_names() {
-  find "$(crate_dir "$1")" -name '*.rs' | sort | xargs awk '
+  xargs awk '
     FNR == 1 { want = 0 }
     /#\[ignore = "needs [^"]*facts/ { want = 1; next }
     want && match($0, /fn [a-z0-9_]+\(/) { print substr($0, RSTART + 3, RLENGTH - 4); want = 0 }'
 }
 # A name is a substring filter (`eden` would pick every ignored test with eden in its name), so the tests run by their
 # full paths, `--exact`: the crate's ignored tests as cargo lists them, those whose last segment is a chosen name. The
-# attributes, the names, the paths and the tests cargo ran must all be the same count, or the step fails.
+# attributes, the names, the paths and the tests cargo ran must all be the same count, or the step fails. Cargo builds
+# only the test programs that hold them (17 of worldd's hundred; building all took up to 19 of a leg's minutes, #11154).
 tests_facts() {
-  local crate=$1 part=$2 attrs names n paths p log ran failed failing= dir set_aside aside line k of
-  shift 2 # part: k/n, this leg runs the chosen tests k, k+n, ... in cargo's order (0/1: all); the rest: cargo's options
+  local crate=$1 which=$2 part=$3 files attrs names n paths p log ran failed failing= dir set_aside aside line k of
+  shift 3 # which: programs (facts_files); part: k/n, this leg runs their tests k, k+n, ... in cargo's order (0/1: all)
+  files=$(facts_files "$crate" "$which") # the rest: cargo's options
+  [[ -n $files ]] || { echo "v2: facts-$crate: no test program for '$which'" >&2; return 1; }
+  # shellcheck disable=SC2046 # one word per option
+  set -- "$@" $(cut -f1 <<<"$files" | sort -u)
   k=${part%/*} of=${part#*/}
-  attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "$(crate_dir "$crate")" | wc -l | tr -d ' ')
-  names=$(facts_names "$crate")
+  attrs=$(cut -f2 <<<"$files" | xargs grep -hE '#\[ignore = "needs [^"]*facts' | wc -l | tr -d ' ')
+  names=$(cut -f2 <<<"$files" | facts_names)
   n=$(printf '%s\n' "$names" | grep -c . || true)
   local eden=()
   [[ $crate == sim ]] || eden=(--map content/worlds/eden/map.json)
@@ -326,7 +350,7 @@ tests_facts() {
     sed -n 's/: test$//p' | awk 'NR == FNR { want[$0] = 1; next } { k = $0; sub(/.*::/, "", k) } want[k]' \
       <(printf '%s\n' "$names") -)
   p=$(printf '%s\n' "$paths" | grep -c . || true)
-  echo "v2: facts-$crate: $attrs attributes, $n test names, $p tests listed by them"
+  echo "v2: facts-$crate ($which): $attrs attributes, $n test names, $p tests listed by them"
   [[ $attrs == "$n" && $n == "$p" && $n -gt 0 ]] || { echo "v2: facts-$crate: the counts differ" >&2; return 1; }
   # A filter runs in every test binary, so two files' tests of one name (sim's a3_eden_routes_before_and_after) are one
   # filter: split the distinct filters, and expect as many tests as the listing has for this part's.
@@ -351,7 +375,7 @@ tests_facts() {
   # None set aside is a count of 0, not a failed grep.
   aside=$({ grep -rhE '#\[ignore = "fails: #[0-9]+' "$(crate_dir "$crate")" || true; } | wc -l | tr -d ' ')
   set_aside=$({ grep -rhoE '#\[ignore = "fails: #[0-9]+' "$(crate_dir "$crate")" || true; } | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
-  line="facts tests ($crate, part $part): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
+  line="facts tests ($crate, $which, part $part): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
   echo "v2: $line"
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
   [[ -z $failing ]] || return 1
@@ -399,6 +423,12 @@ step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
+# What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
+step ready node --test tools/dev/ready.test.mjs
+# What a copy says and does about the time its computer slept (#10888).
+step slept node --test tools/dev/slept.test.mjs
+# A copy that another engine runs, and the way back from it (#10888).
+step before node --test tools/dev/before.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
@@ -412,8 +442,8 @@ step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools
 # The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
-  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
-  tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
+  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
+  tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
@@ -664,6 +694,8 @@ step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
 # The operator's archive there and back on a real world that has stopped answering (#8083), and on another build (#9704).
 step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
+# One account's Souls retired by a list, and a figure nobody lives in removed by its id, on a running world (#10952).
+step retire-souls bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --bins --locked --quiet && cargo build -p assets --bin assets-check --locked --quiet && node --test tools/ops/tests/retire-souls.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
@@ -680,7 +712,7 @@ step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 # The exporter's things and slots against the entries the engine numbers them by, and the two operators' tools that read
 # Eden's things, on the same linked packages (#8840).
-step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
+step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/road.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }
@@ -828,29 +860,33 @@ if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
-for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
+# Five legs for sim: in three and in four, its slowest tests shared one (34 and 32 minutes, #11154). The two steps below are
+# on the legs with the shortest tests.
+for k in 0 1 2 3 4; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim all "$k/5" --release; fi; done
 # The template publish test's Eden case, which needs Eden's facts (the client leg has none and skips it; #7684): here on
 # the export the sim leg just made, and a skip fails the step.
-if on facts-sim-0 && [[ -n $full ]]; then
+if on facts-sim-1 && [[ -n $full ]]; then
   step templates-publish-eden bash -c 'set -o pipefail; export EDEN_FACTS=$(cd .. && pwd)/.local/import-eden/eden-2026.facts.json &&
     cargo build -p worldd -p templates --locked --quiet && node --test --test-reporter=tap tools/templates/publish.test.mjs |
     tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
 # The walk gate (#7805): every committed template's world, walked by the engine's own rules, against its baseline
 # (tools/walk-gate/baseline), and the faults it plants; each template exported here, so a skip fails the step.
-if on facts-sim-1 && [[ -n $full ]]; then
+if on facts-sim-2 && [[ -n $full ]]; then
   step walk-gate bash -c 'set -o pipefail; cd .. && node --test --test-reporter=tap --test-concurrency=1 \
     v2/tools/walk-gate/walk-gate.test.mjs | tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
-for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
+# worldd's: tests/eden.rs has three quarters of them, so five legs share its tests and two the other programs, each whole.
+for k in 0 1 2 3 4; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd eden "$k/5" --release; fi; done
+for k in 0 1; do if on "facts-worldd-$((k + 5))" && [[ -n $full ]]; then tests_facts worldd "-eden:$k/2" 0/1 --release; fi; done
 # The tools' crates' facts tests (#7684), each crate's all, on a leg of their own: after worldd's part on its last leg
 # their builds took that leg past its 45-minute limit (#7648).
-if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
+if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" all 0/1 --release; done
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
-# `on`: a run of every leg has it above, with the faults it plants (facts-sim-1), and in the gate's V3-walk.
+# `on`: a run of every leg has it above, with the faults it plants (facts-sim-2), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
 # Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
 # turns them red: each water has its punt, and a medium body can use what a standard one can.

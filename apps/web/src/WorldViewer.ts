@@ -40,6 +40,8 @@ export interface WorldViewerHandle {
   selectEntity(id: string | null): boolean;
   /** `now`: the world's take tick now where the caller knows it better than the stream does (moment-link.ts landingNow). */
   seek(tick: number, now?: number): Promise<void>;
+  /** The world's take tick now as the stream has it, drawn or not; null before its first part. */
+  streamNow?(): number | null;
   live(): void;
   setPlaying(playing: boolean): boolean;
   setManualNavigation?(mode: ManualNavigation): void;
@@ -109,6 +111,8 @@ export interface WorldViewerPort {
   select(soulId: string | null, entityId: string | null): void;
   /** `now`: the world's take tick now where the caller knows it better than the stream does (moment-link.ts landingNow). */
   seek(tick: number, now?: number): Promise<void>;
+  /** The world's take tick now as the stream has it, drawn or not; null before its first part. */
+  streamNow?(): number | null;
   live(): void;
   setPlaying(playing: boolean): boolean;
   setManualNavigation?(mode: ManualNavigation): void;
@@ -139,6 +143,7 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
     selectSoul: id => { const p = current(); if (id !== null && !p.hasSoul(id)) return false; p.select(id, null); return true; },
     selectEntity: id => { const p = current(); if (id !== null && !p.hasEntity(id)) return false; p.select(null, id); return true; },
     seek: (tick, now) => Number.isFinite(tick) ? current().seek(tick, now) : Promise.resolve(),
+    streamNow: () => current().streamNow?.() ?? null,
     live: () => current().live(),
     setPlaying: playing => current().setPlaying(playing),
     setManualNavigation: mode => { if(mode==='free'||mode==='orbit')current().setManualNavigation?.(mode); },

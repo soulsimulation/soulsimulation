@@ -265,6 +265,7 @@ fn setdown_with(
         facing,
         bodies,
         reach: None,
+        ahead: sim::setdown::AHEAD,
     };
     sim::setdown::plan(&mut world, &ask, 2)
 }

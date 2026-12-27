@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:far_land",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The land far off, seen from here and never walked to.",
+    "land": "land",
+    "horizon": "horizon",
+    "distant_land": "distant land",
+    "mountains": "mountains"
+  },
+  "card": { "text": "card", "category": "land", "synonyms": ["horizon", "distant_land", "mountains"] }
+}

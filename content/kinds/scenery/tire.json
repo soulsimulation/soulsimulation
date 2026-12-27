@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tire",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [620, 420, 210]},
+  "looks": { "model": "look:tire" },
+  "text": {
+    "card": "A loose old tire on the ground.",
+    "junk": "junk",
+    "tyre": "tyre",
+    "old_tire": "old tire",
+    "wheel": "wheel"
+  },
+  "card": { "text": "card", "category": "junk", "synonyms": ["tyre", "old_tire", "wheel"] }
+}

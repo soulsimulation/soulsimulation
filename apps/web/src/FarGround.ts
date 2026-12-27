@@ -60,7 +60,7 @@ export class FarGround {
   private readonly hidden = new Set<number>();
   /** Heights at the corners, one grid over the whole world (rows of `gw`); NaN outside the ground. */
   private readonly grid: Float32Array; private readonly gw: number; private readonly gh: number;
-  private readonly tiles: readonly [number, number, number, number];
+  readonly tiles: readonly [number, number, number, number];
   /** Per cell, from the real ground in it: the mean slope to +x and +z of its four quarters, and its steepest (rise over run). */
   private readonly lean: Float32Array; private readonly steepest: Float32Array;
   /** The same at the corners, where the source gives forms: mean slope to +x and +z, steepest slope. */

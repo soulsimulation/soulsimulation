@@ -236,7 +236,7 @@ test('the open ground is handed over when something in it is new to the page, an
     [{ fields: [ground(DUG, 'souls:snow')], set: [[2, 10]] }, [], ['2', '10']], // a cycle
   ];
   const LAST = steps.length - 1, short = (ids: string[]) => ids.map((id) => id.split('.')[1]).sort((a, b) => Number(a) - Number(b));
-  for (const [what, behind] of [['a page', 0], ['a second one, far behind', 100]] as const) { // that one catches up: two whole copies, then parts
+  for (const [what, behind] of [['a page', 0], ['a second one, far behind', 100]] as const) { // that one catches up: its whole copy is the caught-up one, then parts
     const world = new World(START, [...Array.from({ length: behind }, () => ({})), ...steps.map(([s]) => s)]);
     world.fields.set(...ground(FLAT));
     const copies: NodeRec[][] = [];
@@ -254,7 +254,7 @@ test('the open ground is handed over when something in it is new to the page, an
         if (g) assert.deepEqual([g.tiles, g.groundPalette], [[[0, 0, Uint8Array.from(DUG), Uint8Array.of(1, 1, 1, 1, 1)], [0, 1, Uint8Array.of(5, 6, 7), Uint8Array.of(2)]], k < 3 ? 'souls:green' : 'souls:snow'], `${what}, part ${k}: all of it`);
       }
     }, `ground-${behind}`);
-    assert.equal(copies.length, behind ? 2 : 1, what);
+    assert.equal(copies.length, 1, what);
     for (const c of copies) assert.deepEqual(c.find((n) => n.id === keyOf(2))?.tiles?.map((t) => [...t[2]]), [FLAT, [5, 6, 7]], 'a whole copy holds the ground, said before or not');
     assert.equal(parts, steps.length);
   }

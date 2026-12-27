@@ -1,0 +1,18 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:timber_pile",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [1220, 560, 2400]},
+  "looks": { "model": "look:timber_pile" },
+  "text": {
+    "card": "A pile of timber.",
+    "supplies": "supplies",
+    "lumber": "lumber",
+    "wood_pile": "wood pile",
+    "planks": "planks",
+    "beams": "beams"
+  },
+  "card": { "text": "card", "category": "supplies", "synonyms": ["lumber", "wood_pile", "planks", "beams"] }
+}

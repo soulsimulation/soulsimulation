@@ -193,8 +193,8 @@ export class WorldVisibilityInstances {
   this.query=this.members?new Map():undefined;
   // #7948: an instanced mesh the grid lists by its instances is validated now, not when a ray first reaches it:
   // changed instances (a new cache) make it moved, visited by its whole sphere until the grid is built again.
-  if(kept.grid)for(const i of kept.chunked){const mesh=objects[i],c=mesh instanceof THREE.InstancedMesh?this.query?this.queried(mesh):this.prepare(mesh):undefined;
-   if(c!==kept.chunkCaches[i]&&!kept.isMoved[i]){kept.isMoved[i]=1;kept.moved.push(i);}}
+  for(const [slot,cache] of kept.chunked){const i=kept.now[slot];if(i<0||kept.isMoved[i])continue;const mesh=objects[i],c=mesh instanceof THREE.InstancedMesh?this.query?this.queried(mesh):this.prepare(mesh):undefined;
+   if(c!==cache){kept.isMoved[i]=1;kept.moved.push(i);}}
   this.queryObjects=objects;const previousBounds=this.bounds,previousBoundsObjects=this.boundsObjects,previousKept=this.keptNow;this.bounds=kept.bounds;this.boundsObjects=objects;this.keptNow=kept;this.stats.boundsPasses++;this.queryDepth++;
   try{return run();}finally{this.queryDepth--;if(this.generation===generation){this.query=previous;this.members=previousMembers;this.queryObjects=previousObjects;this.bounds=previousBounds;this.boundsObjects=previousBoundsObjects;this.keptNow=previousKept;}}
  }
@@ -225,13 +225,10 @@ export class WorldVisibilityInstances {
   // Built when first needed and kept while the scene stands still (#7948: across queries). An object whose bounds
   // changed since is `moved`: still listed where it was, and visited too wherever its new sphere meets the segment
   // (the same test intersect() pre-rejects by). Too many moved and the grid is built again.
-  if(!kept.grid||kept.moved.length>Math.max(MOVED_MIN,objects.length>>MOVED_SHIFT)){for(const i of kept.chunked)kept.chunkCaches[i]=undefined;kept.chunked.length=0;
-   kept.grid=gridOf(b,objects.length,kept.silent,(i)=>{const mesh=objects[i];if(!(mesh instanceof THREE.InstancedMesh))return undefined;const c=this.query?this.queried(mesh):this.prepare(mesh);if(!c)return undefined;kept.chunkCaches[i]=c;kept.chunked.push(i);return c.spheres;});
-   for(const i of kept.moved)kept.isMoved[i]=0;kept.moved.length=0;}
-  const g=kept.grid,moved=kept.moved;
+  this.lay(kept,objects,Infinity);const g=kept.grid!,moved=kept.moved,now=kept.now;
   if(this.seen.length<objects.length)this.seen=new Uint32Array(objects.length);if(++this.seenGen>=0xffffffff){this.seen.fill(0);this.seenGen=1;}const gen=this.seenGen;
-  const take=(cell:number)=>{for(let k=g.start[cell],e=g.start[cell+1];k<e;k++){const i=g.items[k];if(this.seen[i]!==gen){this.seen[i]=gen;out.push(i);}}};
-  for(let k=0;k<g.always.length;k++){const i=g.always[k];this.seen[i]=gen;out.push(i);}
+  const take=(cell:number)=>{for(let k=g.start[cell],e=g.start[cell+1];k<e;k++){const i=now[g.items[k]];if(i>=0&&this.seen[i]!==gen){this.seen[i]=gen;out.push(i);}}};
+  for(let k=0;k<g.always.length;k++){const i=now[g.always[k]];if(i>=0){this.seen[i]=gen;out.push(i);}}
   for(let k=0;k<moved.length;k++){const i=moved[k];if(this.seen[i]!==gen&&!segmentMisses(b,i,raycaster)){this.seen[i]=gen;out.push(i);}}
   // The segment's XZ path, column by column along its longer axis; each column's span on the other axis (padded).
   const ax=o.x+d.x*near,az=o.z+d.z*near,bx=o.x+d.x*far,bz=o.z+d.z*far,xMajor=Math.abs(bx-ax)>=Math.abs(bz-az);
@@ -247,6 +244,21 @@ export class WorldVisibilityInstances {
   if(out.length*8<objects.length)return out.sort((x,y)=>x-y);
   out.length=0;for(let i=0;i<objects.length;i++)if(this.seen[i]===gen)out.push(i);return out;
  }
+ /** The grid of a query list, when it has none or too much has moved, come or gone since; until `until` (performance.now()).
+  *  false: not done, gone on with the next time, or finished by the first ray. */
+ private lay(k:Kept,objects:readonly THREE.Object3D[],until:number):boolean{
+  const n=objects.length,most=Math.max(MOVED_MIN,n>>MOVED_SHIFT);
+  if((!k.grid&&!k.making)||k.moved.length>most||k.gone>most){
+   // From here on what changes is `moved`: the grid is made from the list, the bounds and the silent ones as they are now.
+   k.grid=undefined;k.chunked=[];k.gone=0;for(const i of k.moved)k.isMoved[i]=0;k.moved.length=0;k.now=Int32Array.from({length:n},(_,i)=>i);
+   const list=objects.slice(),chunked=k.chunked;
+   k.making=gridOf(k.bounds.slice(),n,k.silent.slice(),(slot)=>{const mesh=list[slot];if(!(mesh instanceof THREE.InstancedMesh))return undefined;const c=this.query?this.queried(mesh):this.prepare(mesh);if(!c)return undefined;chunked.push([slot,c]);return c.spheres;});
+  }
+  while(k.making){const step=k.making.next();if(step.done){k.grid=step.value;k.making=undefined;}else if(performance.now()>=until)return false;}
+  return true;
+ }
+ /** #10665: does the above beforehand, in pieces, so the first ray of a query over a whole town makes no long frame. */
+ layGrid(objects:readonly THREE.Object3D[],until:number):boolean{return this.withQuery(objects,()=>!this.keptNow||this.lay(this.keptNow,objects,until));}
  /** Stock Mesh.raycast's own first tests, the whole mesh's sphere and box: a mesh the ray passes needs no cells made. */
  private passes(mesh:THREE.Mesh,raycaster:THREE.Raycaster):boolean{
   const g=mesh.geometry;if(!g.boundingSphere)return false;
@@ -329,12 +341,14 @@ export class WorldVisibilityInstances {
  }
 }
 /** #7948: one query list's objects as last seen, its instanced members, its world bounds, which objects answer no ray
- *  (silent), its grid, the instanced meshes the grid lists by their instances (chunked, with the instance cache each was
- *  listed from) and the objects whose bounds changed since the grid was built. Up to a quarter of the list may move before the grid is built again: a moved
+ *  (silent), its grid and the objects whose bounds changed since the grid was begun. The grid names the objects by their
+ *  places in the list it was begun from; `now` says where each is in today's list (-1: gone; how many: `gone`), so an object that comes or goes
+ *  costs no new grid. chunked: the instanced meshes the grid lists by their instances (such a place, and the instance cache
+ *  it was listed from). Up to a quarter of the list may move or go before the grid is built again: a moved
  *  object costs each ray one sphere test, a new grid a pass over every object. */
-type Kept={n:number;objects:(THREE.Object3D|undefined)[];members?:Set<THREE.InstancedMesh>;bounds:Float64Array;silent:Uint8Array;grid?:Grid;moved:number[];isMoved:Uint8Array;chunked:number[];chunkCaches:(Cache|undefined)[]};
+type Kept={n:number;objects:(THREE.Object3D|undefined)[];members?:Set<THREE.InstancedMesh>;bounds:Float64Array;silent:Uint8Array;grid?:Grid;making?:Generator<undefined,Grid>;now:Int32Array;gone:number;moved:number[];isMoved:Uint8Array;chunked:[number,Cache][]};
 const MOVED_MIN=64,MOVED_SHIFT=2;
-const newKept=():Kept=>({n:-1,objects:[],bounds:new Float64Array(0),silent:new Uint8Array(0),moved:[],isMoved:new Uint8Array(0),chunked:[],chunkCaches:[]});
+const newKept=():Kept=>({n:-1,objects:[],bounds:new Float64Array(0),silent:new Uint8Array(0),now:new Int32Array(0),gone:0,moved:[],isMoved:new Uint8Array(0),chunked:[]});
 /** #7948: a raycast that takes nothing and does nothing (`raycast(){}`, `()=>{}`, `function(){}`; the page's shadow
  *  proxies and derived drawings) can add no hit, so a ray need not visit it. Read from its source once per function. */
 const silentRaycasts=new WeakMap<Function,boolean>(),SILENT=/^(?!async\b)(?:function\b\s*[\w$]*\s*|[\w$]+\s*)?\(\s*\)\s*(?:=>\s*)?\{\s*\}$/;
@@ -353,11 +367,10 @@ export function answersNothing(f:unknown):boolean{
 // finiteness test is on the result; a sphere that stays finite under such a matrix would bound the same points.
 function refresh(objects:readonly THREE.Object3D[],k:Kept){
  const n=objects.length;
- if(k.n!==n){k.n=n;k.bounds=new Float64Array(n*4).fill(NaN);k.grid=undefined;k.moved=[];k.isMoved=new Uint8Array(n);k.objects=new Array(n);k.silent=new Uint8Array(n);k.chunked=[];k.chunkCaches=new Array(n);}
- const out=k.bounds,isMoved=k.isMoved,moved=k.moved,gridded=!!k.grid,seen=k.objects,silent=k.silent;
+ let same=k.n===n;for(let i=0;same&&i<n;i++)same=k.objects[i]===objects[i];if(!same)relist(objects,k);
+ const out=k.bounds,isMoved=k.isMoved,moved=k.moved,gridded=!!(k.grid||k.making),silent=k.silent;
  for(let i=0;i<n;i++){
   const o=objects[i];let s:THREE.Sphere|null=null;const kind:unknown=o.constructor;
-  if(seen[i]!==o){seen[i]=o;k.members=undefined;}
   if(kind===THREE.InstancedMesh&&o.raycast===instanceRaycast)s=(o as THREE.InstancedMesh).boundingSphere;
   else if(kind===THREE.Mesh&&o.raycast===meshRaycast)s=(o as THREE.Mesh).geometry.boundingSphere;
   // A silent object is left out of the grid; one that answers again is visited as moved until the grid is built again.
@@ -377,21 +390,31 @@ function refresh(objects:readonly THREE.Object3D[],k:Kept){
   if(gridded&&!isMoved[i]){isMoved[i]=1;moved.push(i);}
  }
 }
+/** Another list than last time: what is known of an object goes to its new place, and one that was not there is `moved`. */
+function relist(objects:readonly THREE.Object3D[],k:Kept){
+ const n=objects.length,was=new Map<THREE.Object3D,number>(),to=new Int32Array(k.objects.length).fill(-1),{bounds,silent,isMoved}=k,gridded=!!(k.grid||k.making);
+ k.objects.forEach((o,i)=>was.set(o!,i));k.n=n;k.bounds=new Float64Array(n*4).fill(NaN);k.silent=new Uint8Array(n);k.isMoved=new Uint8Array(n);k.moved=[];k.members=undefined;
+ for(let i=0;i<n;i++){const at=was.get(objects[i]);
+  if(at===undefined){if(gridded){k.isMoved[i]=1;k.moved.push(i);}continue;}
+  was.delete(objects[i]);to[at]=i;for(let q=0;q<4;q++)k.bounds[i*4+q]=bounds[at*4+q];k.silent[i]=silent[at];if(isMoved[at]){k.isMoved[i]=1;k.moved.push(i);}}   // (one listed twice is new the second time)
+ k.objects=objects.slice();k.gone=0;for(let slot=0;slot<k.now.length;slot++){const i=k.now[slot];if((k.now[slot]=i<0?-1:to[i])<0)k.gone++;}
+}
 /** #2617: query objects by XZ cell (counting sort). An object whose sphere spans more than GRID_SPAN cells a side, or
  *  has no known bounds, is in `always`; a silent one (answersNothing, #7948) is in neither. Cells are GRID_SIZE m, or
- *  larger when the scene would need too many. */
+ *  larger when the scene would need too many. A generator: it may be left between two steps (GRID_STEP entries each). */
 type Grid={size:number;x0:number;z0:number;nx:number;nz:number;start:Int32Array;items:Int32Array;always:Int32Array};
-const GRID_SIZE=8,GRID_SPAN=4,GRID_CELLS=1<<16,GRID_PAD=.01;
-function gridOf(b:Float64Array,n:number,silent?:Uint8Array,parts?:(i:number)=>readonly THREE.Sphere[]|undefined):Grid{
+const GRID_SIZE=8,GRID_SPAN=4,GRID_CELLS=1<<16,GRID_PAD=.01,GRID_STEP=512;
+function* gridOf(b:Float64Array,n:number,silent:Uint8Array,parts:(i:number)=>readonly THREE.Sphere[]|undefined):Generator<undefined,Grid>{
  // Entries: an object's own sphere, or (#7948) for an instanced mesh too large for the grid, its instances' spheres:
  // every hit on it lies in one of them (the spheres its per-instance raycast tests first). The grid covers every
  // entry's padded square, so no clamping at its edge can drop one.
  const owner:number[]=[],ex:number[]=[],ez:number[]=[],er:number[]=[],unbounded:number[]=[];
  for(let i=0;i<n;i++){
-  if(silent?.[i])continue;const r=b[i*4+3];if(!(r>=0)){unbounded.push(i);continue;}
-  const spheres=2*r>GRID_SPAN*GRID_SIZE?parts?.(i):undefined;
+  if(silent[i])continue;const r=b[i*4+3];if(!(r>=0)){unbounded.push(i);continue;}
+  const spheres=2*r>GRID_SPAN*GRID_SIZE?parts(i):undefined;
   if(spheres&&spheres.length)for(const k of spheres){owner.push(i);ex.push(k.center.x);ez.push(k.center.z);er.push(k.radius);}
   else{owner.push(i);ex.push(b[i*4]);ez.push(b[i*4+2]);er.push(r);}
+  if(spheres||(i+1)%GRID_STEP===0)yield;
  }
  const m=owner.length;let size=GRID_SIZE,x0=0,z0=0,x1=0,z1=0;
  // An object any of whose entries spans more than GRID_SPAN cells is visited by every ray.
@@ -399,16 +422,16 @@ function gridOf(b:Float64Array,n:number,silent?:Uint8Array,parts?:(i:number)=>re
  for(;;size*=2){
   widen();x0=Infinity;z0=Infinity;x1=-Infinity;z1=-Infinity;
   for(let k=0;k<m;k++){if(wide[owner[k]])continue;const r=er[k]+2*GRID_PAD;x0=Math.min(x0,ex[k]-r);x1=Math.max(x1,ex[k]+r);z0=Math.min(z0,ez[k]-r);z1=Math.max(z1,ez[k]+r);}
-  if(!(x1>=x0&&z1>=z0)||Math.ceil((x1-x0)/size)*Math.ceil((z1-z0)/size)<=GRID_CELLS)break;
+  yield;if(!(x1>=x0&&z1>=z0)||Math.ceil((x1-x0)/size)*Math.ceil((z1-z0)/size)<=GRID_CELLS)break;
  }
  const always:number[]=[...unbounded];for(let i=0;i<n;i++)if(wide[i])always.push(i);always.sort((p,q)=>p-q);
  if(!(x1>=x0&&z1>=z0))return {size,x0:0,z0:0,nx:1,nz:1,start:new Int32Array(2),items:new Int32Array(0),always:Int32Array.from(always)};
  const nx=Math.max(1,Math.ceil((x1-x0)/size)),nz=Math.max(1,Math.ceil((z1-z0)/size)),count=new Int32Array(nx*nz+1);
  const span=(c:number,r:number,org:number,cells:number):[number,number]=>[Math.max(0,Math.floor((c-r-GRID_PAD-org)/size)),Math.min(cells-1,Math.floor((c+r+GRID_PAD-org)/size))];
- for(let k=0;k<m;k++){if(wide[owner[k]])continue;const [a0,a1]=span(ex[k],er[k],x0,nx),[c0,c1]=span(ez[k],er[k],z0,nz);for(let z=c0;z<=c1;z++)for(let x=a0;x<=a1;x++)count[z*nx+x+1]++;}
+ for(let k=0;k<m;k++){if((k+1)%GRID_STEP===0)yield;if(wide[owner[k]])continue;const [a0,a1]=span(ex[k],er[k],x0,nx),[c0,c1]=span(ez[k],er[k],z0,nz);for(let z=c0;z<=c1;z++)for(let x=a0;x<=a1;x++)count[z*nx+x+1]++;}
  for(let c=0;c<nx*nz;c++)count[c+1]+=count[c];
  const start=count.slice(),fill=count.slice(0,nx*nz),items=new Int32Array(start[nx*nz]);
- for(let k=0;k<m;k++){if(wide[owner[k]])continue;const [a0,a1]=span(ex[k],er[k],x0,nx),[c0,c1]=span(ez[k],er[k],z0,nz);for(let z=c0;z<=c1;z++)for(let x=a0;x<=a1;x++)items[fill[z*nx+x]++]=owner[k];}
+ for(let k=0;k<m;k++){if((k+1)%GRID_STEP===0)yield;if(wide[owner[k]])continue;const [a0,a1]=span(ex[k],er[k],x0,nx),[c0,c1]=span(ez[k],er[k],z0,nz);for(let z=c0;z<=c1;z++)for(let x=a0;x<=a1;x++)items[fill[z*nx+x]++]=owner[k];}
  return {size,x0,z0,nx,nz,start,items,always:Int32Array.from(always)};
 }
 /** Group nearby instances (XZ grid order) and enclose each group's spheres. */

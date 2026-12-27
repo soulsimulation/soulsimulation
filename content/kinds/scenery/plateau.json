@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:plateau",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Ground that stands higher than what is round it, with a flat top.",
+    "land": "land",
+    "bank": "bank",
+    "rise": "rise",
+    "berm": "berm",
+    "mound": "mound"
+  },
+  "card": { "text": "card", "category": "land", "synonyms": ["bank", "rise", "berm", "mound"] }
+}

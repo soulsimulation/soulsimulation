@@ -78,7 +78,7 @@ test('LiveWorld sends the shot clock to lighting/atmosphere and the real clock t
   // 3.2: a visitor's time-of-day preview (visitor-hour.ts, view only) stands in for the shot hour when no shot hour is set
   // P7d: before its first take, an adopted early renderer's clock (the page's HTML clock, early-render.ts) stands in
   // #1649 part 3: the world clock passes through the sky easer (a 20+ minute jump eases; shots, scrubbing and reduced motion cut)
-  assert.match(source, /clock:shotClockAt\(skyEase\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null,\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
+  assert.match(source, /clock:shotClockAt\(skyEase\(stagedClock\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null\),\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
   assert.match(source, /cutClock=\(\)=>!!past\.current\|\|shotMode\|\|/);
   // #10225: the past keeps its sky, with the weather of then, for the sky and the lightning alike
   assert.match(source, /eden:skyDrawn\(\{god:!!godSky,expansion:!!expansion,past:!!past\.current,scene:sceneKey\}\)/);
@@ -164,4 +164,19 @@ test('#10225: looking back shows the weather of then at once, not today\'s and n
     assert.ok(show(0.3, false, { weather: clear }) > 0.7, 'without a jump the weather eases, as before');
     assert.equal(living.atmosphere(100, { weather: null }).weather, null, 'a history that says no weather: none of today\'s');
   } finally { atmosphere.dispose(); living.dispose(); }
+});
+
+test('#10212: the weather a world has set is there when the world opens, though word of it comes after the first frame', () => {
+  const scene = new THREE.Scene(), atmosphere = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera();
+  const fog = { kind: 'fog', clouds: 0.6, rain: 0, wind: 0.1, fog: 1, intensity: 1 }, clear = { ...fog, kind: 'clear', clouds: 0, fog: 0 };
+  const show = (seconds: number, cut: boolean, weather: typeof fog | null) => {
+    atmosphere.update({ seconds, dt: 1 / 30, clock: '2026-10-15T12:00:00', daylight: 1, camera, eden: true, profile: 'world', reducedMotion: true, cut, weather });
+    return atmosphere.inspect().state.fog;
+  };
+  try {
+    show(0, true, null);
+    assert.equal(show(0.1, true, fog), 1, 'under the cover: all of it in the same frame');
+    assert.equal(show(0.2, false, fog), 1, 'the world opens in it');
+    assert.ok(show(0.3, false, clear) > 0.9, 'once it is open a change of the weather eases, as before');
+  } finally { atmosphere.dispose(); }
 });

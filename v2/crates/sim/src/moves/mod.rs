@@ -24,6 +24,7 @@
 //!
 //! Not here: contact with a body (B6), seats (B3), holding (B4, `crate::slots`), the beat (B8), a move waiting for its resource.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -31,8 +32,10 @@ use replica::bodies::{Class, Want};
 use replica::effects::{Refusal, Told, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
+use replica::kinds::own_moves;
 use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
 use replica::time::Micros;
+use replica::tree::Tree;
 
 use crate::controller::{Controller, Driver, Part};
 use crate::timers::{DueList, Key, Timer};
@@ -462,6 +465,32 @@ pub fn library(dir: &Path) -> Result<(Library, Vec<String>), String> {
         .map(|(l, r)| format!("{l}: {r}"))
         .collect();
     Ok((lib, refused))
+}
+
+/// The move a step or a role names: one of `library`, or a movement of a creator's kind by its full name, read from the
+/// definition `tree` holds (#10933). None when the world has no such move.
+pub fn named<'a>(library: &'a [Move], tree: &Tree, mv: &Name) -> Option<Cow<'a, Move>> {
+    let there = library.iter().find(|m| m.name == *mv).map(Cow::Borrowed);
+    there.or_else(|| own_moves::find(tree, mv).map(Cow::Owned))
+}
+
+/// Whether a role's move is made at the other member. A movement of a creator's kind that reaches with the hand touches
+/// nobody, so it is made at the member's own body (#10933); so is one of several in order (`listed`, #10932) whose entry
+/// names no point of another's body, as a handshake's or a hug's does (a clap, a cheer). Every other is made at the other.
+pub fn at_other(mv: &Move, listed: bool) -> bool {
+    let nowhere = ["souls:surface", "souls:contact"].contains(&mv.contact.as_str());
+    let own = own_moves::parts(mv.name.as_str()).is_some();
+    mv.effector == Effector::Aim || !(own || listed && nowhere)
+}
+
+/// Whether a role's move touches the other member: made at it ([`at_other`]), and more than turned to it (a wave).
+pub fn touches(mv: &Move, listed: bool) -> bool {
+    mv.effector != Effector::Aim && at_other(mv, listed)
+}
+
+/// The body a role's move is made at, `other` being the member it is aimed at ([`at_other`]).
+pub fn made_at(mv: &Move, listed: bool, body: Id, other: Id) -> Id {
+    if at_other(mv, listed) { other } else { body }
 }
 
 fn timer_name() -> Name {

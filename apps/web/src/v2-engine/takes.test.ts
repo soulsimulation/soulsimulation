@@ -227,3 +227,16 @@ test('#9194: a body whose catalogue row gives a size class carries it in the tak
   const take = chunkOf([{ ...walker, size: 'medium' }, stander], FROM, frame).take as unknown as Take, at = sampleTake(take, 0.5).entities;
   assert.deepEqual([at.v2_a_1.state.bodySize, at.v2_a_2.state.bodySize], ['medium', undefined]);
 });
+
+test('#11367: whoever has lain down lies there until the world says anything else of them, however late it tells the place', () => {
+  const s = 1_000_000, seat = { height: 1430, lie: true }, goes = { at: 2 * s, p: [0, 1430, 0], seat } as Body['samples'][number], edge = { at: 2 * s, p: [490, 1100, 600] } as Body['samples'][number];
+  const b = (more: Body['samples'], cut?: number): Body => ({ entity: 'e', soul: 's', name: 'Ada', heading: 0, samples: [{ ...edge, at: 0 }, edge, ...more], seatMoves: [{ kind: 'lie', start: s, contact: 2 * s, end: 2.6 * s, goes, ...(cut === undefined ? {} : { cut }) }] });
+  for (const t of [1.5, 2, 2.1, 2.5, 3.4]) assert.equal(activityAt(b([]), t * s), 'lie', `at ${t}`);
+  assert.equal(activityAt(b([{ ...goes, at: 3 * s }]), 3.4 * s), 'lie', 'and in the place once it is told');
+  assert.equal(activityAt(b([{ ...edge, at: 3 * s }]), 3.4 * s), 'idle', 'elsewhere, when the world has them there');
+  assert.equal(activityAt(b([], 1.5 * s), 2.5 * s), 'idle', 'not when it was given up');
+  // up again soon after (the record has the end already when one looks back): lying from the contact until then, the place told late or not
+  for (const more of [[], [{ ...goes, at: 2.35 * s }]]) assert.equal(activityAt(b(more, 2.4 * s), 2.2 * s), 'lie', 'a later end takes nothing back');
+  assert.equal(activityAt(b([], 2.4 * s), 2.5 * s), 'idle', 'and not after it');
+  assert.equal(activityAt(b([], 2 * s), 2.1 * s), 'idle', 'refused at the contact');
+});

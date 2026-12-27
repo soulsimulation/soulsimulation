@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {turn,UP} from '../../../mars/viewer/app/engine-view/rig.ts';
+import {turn as turnBone,UP} from '../../../mars/viewer/app/engine-view/rig.ts';
 /** Idle life for Souls: render-time additive bone motion so bodies never look
  * frozen. Breathing (torso pitch), slow weight shifts (hips roll), heads that
  * turn toward the nearest Soul nearby, and nods/torso sway while speaking.
@@ -63,9 +63,17 @@ export class WorldIdleLife{
  private find(root:THREE.Object3D):Bones{let b=this.bones.get(root);if(b)return b;b={};
   root.traverse(o=>{if(!(o as THREE.Bone).isBone)return;if(o.name==='Head'&&!b!.head)b!.head=o;else if(o.name==='Torso'&&!b!.torso)b!.torso=o;else if(o.name==='Hips'&&!b!.hips)b!.hips=o;else if(o.name==='Abdomen'&&!b!.abdomen)b!.abdomen=o;});
   this.bones.set(root,b);return b;}
- private keep(o:THREE.Object3D){this.saved.push({o,q:o.quaternion.clone()});}
+ private keep(o:THREE.Object3D){this.saved.push({o,q:o.quaternion.clone()});if(!this.turned.includes(o))this.turned.push(o);}
+ /** The bones of the body in hand that were turned. #8116: a turn reads only what is above its bone, and that is brought up to
+  *  date for it; so what hangs on them all follows once, when the body is done, not after each of up to nine turns. */
+ private turned:THREE.Object3D[]=[];
+ private settle(){
+  for(const o of this.turned){let up=o.parent;while(up&&!this.turned.includes(up))up=up.parent;if(!up)o.updateMatrixWorld(true);}
+  this.turned.length=0;
+ }
  /** Call once per frame after people are posed and before renderer.render. */
  apply(souls:readonly IdleSoul[],seconds:number,dt:number,reducedMotion=false){
+  const turn=(o:THREE.Object3D,axis:THREE.Vector3,angle:number)=>turnBone(o,axis,angle,false);
   const k=1-Math.exp(-3*Math.max(0,Math.min(.1,dt)));
   const fade=Math.max(0,Math.min(.1,dt))/CONTACT_FADE;
   for(const s of souls){if(!s.root||s.offscreen||s.contactOwned)continue;const b=this.find(s.root),ph=phaseOf(s.id),rigid=RIGID.test(s.activity),amp=reducedMotion?.4:1;
@@ -73,7 +81,7 @@ export class WorldIdleLife{
    const w=Math.max(0,Math.min(1,(this.free.get(s.id)??1)+(s.handContact?-fade:fade)));if(w<1)this.free.set(s.id,w);else this.free.delete(s.id);
    // Breathing: everyone, always (gentle torso pitch, ~4.5 s, per-Soul phase).
    if(b.torso&&w>0){this.keep(b.torso);this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.torso,this.axis,w*.018*amp*Math.sin(seconds*2*Math.PI/(4.2+ph)+ph*6.28));}
-   if(rigid){this.look.delete(s.id);this.bodyLook.delete(s.id);this.lift.delete(s.id);continue;}
+   if(rigid){this.look.delete(s.id);this.bodyLook.delete(s.id);this.lift.delete(s.id);this.settle();continue;}
    const seated=s.seated??s.activity==='sit';
    // A current conversation selects real peers instead of an unrelated nearest passer-by.
    // Only idle standing bodies turn as a whole; supported work/seats retain their recorded orientation.
@@ -98,6 +106,7 @@ export class WorldIdleLife{
     const liftWant=!seated||pointing?0:faced?faced.lift:s.attention?.length&&chosen?.soul?liftTo(s,chosen.soul):0,liftCur=this.lift.get(s.id)??0,liftNext=liftCur+(liftWant-liftCur)*k;
     if(Math.abs(liftNext)>1e-6){this.lift.set(s.id,liftNext);this.axis.set(-Math.sin(s.yaw+next),0,Math.cos(s.yaw+next));turn(b.head,this.axis,liftNext);}else this.lift.delete(s.id);
     if(s.speaking){this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.head,this.axis,.07*amp*Math.sin(seconds*5.3+ph*4));if(b.torso&&w>0)turn(b.torso,UP,w*.05*amp*Math.sin(seconds*1.7+ph));}}
+   this.settle();
   }
  }
  /** Undo this frame's offsets (call right after renderer.render). */

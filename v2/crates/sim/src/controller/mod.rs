@@ -13,6 +13,8 @@
 //!   Anything else is refused as `resource-not-held` or `resource-missing`.
 //! - **Neutral.** A resource no driver holds gets the neutral input: standing still, hands down (no move). Facing
 //!   is kept. A neutral input never moves a body: its velocity is zero.
+//! - **It stands the way it came.** A body that walked stops facing the way of its last step, unless something turned it
+//!   since: the world's record then says what is seen ([`Slot::settle`]).
 //! - **Logged when it changes.** A body's input enters the log only when it differs from the last one logged, so a
 //!   body walking a straight line adds no record ([`Logged`]). The log holds inputs, not motion: the mover's motion
 //!   samples are its own output.
@@ -390,6 +392,18 @@ impl Glide {
     /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
     /// straight line of that length; [`Glide::at`] itself when `via` is empty.
     pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        self.through(from, via, |a, b| line_len(a, &[b]), t)
+    }
+
+    /// [`Glide::along`], each piece of the line taking its share of the time by `cost` and not by its length: with
+    /// [`carried_as`] a level piece goes at a walk and only a steep one slower (#11089).
+    fn through(
+        &self,
+        from: Vec3,
+        via: &[Vec3],
+        cost: impl Fn(Vec3, Vec3) -> i64,
+        t: Micros,
+    ) -> Vec3 {
         if via.is_empty() {
             return self.at(from, t);
         }
@@ -397,10 +411,7 @@ impl Glide {
         pts.push(from);
         pts.extend_from_slice(via);
         pts.push(self.to);
-        let lens: Vec<i64> = pts
-            .windows(2)
-            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
-            .collect();
+        let lens: Vec<i64> = pts.windows(2).map(|w| cost(w[0], w[1])).collect();
         let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
         // How far along: a straight glide of the line's length from 0, read on its x.
         let straight = Glide {
@@ -450,6 +461,15 @@ impl Glide {
             part(from.z, self.to.z),
         )
     }
+}
+
+/// How far a body walks on the level in the time the world carries it straight from `a` to `b`, µm (#11089): the way's
+/// length, or where it is steep as much as it takes at [`crate::slots::CLIMB_RATE`].
+pub(crate) fn carried_as(a: Vec3, b: Vec3) -> i64 {
+    let rise = i128::from(a.y) - i128::from(b.y);
+    let climb = rise.abs() * i128::from(crate::gaits::WALK.speed)
+        / i128::from(crate::slots::CLIMB_RATE.max(1));
+    line_len(a, &[b]).max(i64::try_from(climb).unwrap_or(i64::MAX))
 }
 
 /// How long a line is from `from` through each of `line`'s points, µm.
@@ -589,9 +609,13 @@ struct Slot {
     /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
     /// [`Controller::glide_along`]); empty for a straight glide.
     glide_via: Vec<Vec3>,
+    /// Whether each piece of that way has its own pace ([`Controller::glide_over`]).
+    glide_paced: bool,
     /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
     /// the point. It counts only while its track still lands there.
     out_to: Option<(Id, Vec3)>,
+    /// The way of its last step on its feet since it last stood still or was turned, x and z, µm ([`Slot::settle`]).
+    gone: Option<[i64; 2]>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -764,6 +788,7 @@ fn hand(
     s.moved.linear = Vec3::ZERO;
     s.touched = true;
     s.glide = None;
+    s.gone = None;
     to.insert(body, s);
     let (from, to) = if into_slot {
         (Owner::Mover, Owner::Slot)
@@ -782,6 +807,39 @@ fn hand(
 }
 
 impl Slot {
+    /// A body asked to go no further faces the way of its last step, as whoever watches saw it go. Called before the
+    /// step it stops in, so the stop's own input and record carry it. A turn made since that last step wins, and so do a
+    /// seat and a glide; one made later is made from here (a walk's end at a thing). It is a facing input as any other:
+    /// logged, and kept until the next.
+    fn settle(&mut self) {
+        if self.input.velocity != Vec3::ZERO || self.track.is_some() || self.glide.is_some() {
+            return;
+        }
+        if let Some(way) = self.gone.take()
+            && let Ok(facing) = crate::activity::carry::yaw_toward(way)
+            && facing != self.input.facing
+        {
+            self.input.facing = facing;
+            self.touched = true;
+        }
+    }
+
+    /// Takes in the step that brought it here from `was` ([`Slot::settle`]). A glide has no way (a sit, a step off a
+    /// seat), a step of less than a millimetre is none, and one onto another floor leaves the way it had, as it leaves
+    /// the facing.
+    fn went(&mut self, was: Pose, glided: bool) {
+        let now = self.moved.pose;
+        if glided {
+            self.gone = None;
+        } else if now.frame == was.frame {
+            let (to, from) = (now.position, was.position);
+            let way = [to.x - from.x, to.z - from.z];
+            if way.iter().map(|v| i128::from(*v).pow(2)).sum::<i128>() >= 1_000_000 {
+                self.gone = Some(way);
+            }
+        }
+    }
+
     /// The voice's utterance ends when its time is up, and the next waiting one starts (B11), listed in `said`.
     fn speak(&mut self, id: Id, at: Micros, said: &mut Vec<(Id, Line, Micros)>) {
         if self.voice.now.as_ref().is_some_and(|(_, ends)| *ends <= at) {
@@ -958,7 +1016,9 @@ impl Controller {
                 lands: None,
                 glide: None,
                 glide_via: Vec::new(),
+                glide_paced: false,
                 out_to: None,
+                gone: None,
             },
         );
         Ok(())
@@ -1485,6 +1545,7 @@ impl Controller {
     /// driver's, and the mover turns it as it turns to any facing input.
     pub fn face(&mut self, body: Id, facing: Quat) -> R<()> {
         let s = self.slot(body)?;
+        s.gone = None;
         if s.input.facing != facing {
             s.input.facing = facing;
             s.touched = true;
@@ -1834,6 +1895,7 @@ impl Controller {
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
         s.glide_via = Vec::new();
+        s.glide_paced = false;
         Ok(())
     }
 
@@ -1843,6 +1905,22 @@ impl Controller {
         self.glide(body, g)?;
         self.slot(body)?.glide_via = via;
         Ok(())
+    }
+
+    /// [`Controller::glide_along`], each piece of the way at its own pace ([`carried_as`]): over a deck at a walk, then
+    /// down to a boat no faster than a walk's climb (#11089).
+    pub fn glide_over(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide_along(body, g, via)?;
+        self.slot(body)?.glide_paced = true;
+        Ok(())
+    }
+
+    /// The points `body`'s glide goes through before its end ([`Controller::glide_along`]); none while it does not glide.
+    pub fn glide_via(&self, body: Id) -> &[Vec3] {
+        self.bodies
+            .get(&body)
+            .filter(|s| s.glide.is_some())
+            .map_or(&[], |s| &s.glide_via)
     }
 
     /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
@@ -1951,6 +2029,26 @@ impl Controller {
                         && (line_len(s.moved.pose.position, &t.line) - left).abs() < room
                 })
             })
+    }
+
+    /// Whether a body being carried over another link than `track`'s, or by the world itself, lands within `room` (x and
+    /// z) of where `track` lands: two links whose ends lie close together (the steps on the two sides of a short piece
+    /// of deck) are two tracks to one place, so whoever sets out second waits until the first has landed and gone on.
+    /// One across `track`'s own link is [`Controller::oncoming`]'s and [`Controller::abreast`]'s to tell. One already
+    /// waiting at its end for somebody to leave where it lands is not counted: `body` may be the one it waits for.
+    pub fn landing_met(&self, body: Id, track: &Track, room: i64) -> bool {
+        let lands = |t: &Track| t.arrive.or_else(|| t.line.last().copied());
+        let Some(at) = lands(track) else {
+            return false;
+        };
+        let room = i128::from(room).pow(2);
+        self.bodies
+            .iter()
+            .filter(|(id, s)| **id != body && s.landing == 0)
+            .filter_map(|(_, s)| s.track.as_ref())
+            .filter(|t| t.to == track.to && (t.link.is_none() || t.link != track.link))
+            .filter_map(lands)
+            .any(|p| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) < room)
     }
 
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
@@ -2111,6 +2209,7 @@ impl Controller {
             Part::Facing(q) => {
                 s.steers(driver)?;
                 s.input.facing = q;
+                s.gone = None;
             }
             Part::Stance(st) => {
                 s.steers(driver)?;
@@ -2459,7 +2558,10 @@ impl Controller {
                     s.stand_held(id, at, o);
                 }
                 Some(on) => {
+                    s.settle();
+                    let (was, glided) = (s.moved.pose, s.glide.is_some());
                     let put = s.step_one(id, on, near, dt, at, o);
+                    s.went(was, glided);
                     o.put.push(put);
                 }
                 None => {
@@ -2810,7 +2912,10 @@ impl Slot {
             }
         };
         let end = at;
-        let p = g.along(from, &self.glide_via, end);
+        let p = match self.glide_paced {
+            true => g.through(from, &self.glide_via, carried_as, end),
+            false => g.along(from, &self.glide_via, end),
+        };
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -4377,5 +4482,237 @@ mod class_tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(run(), run());
+    }
+}
+
+/// A body that walked stands the way it came ([`Slot::settle`]).
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+    use crate::ground::Piece;
+    use replica::bodies::{Resource, Want};
+    use replica::ids::Scope;
+
+    const TICK: Micros = 50_000;
+    /// A walking pace, µm/s.
+    const PACE: i64 = 1_400_000;
+
+    struct World {
+        c: Controller,
+        body: Id,
+        floors: BTreeMap<Id, Surface>,
+        now: Micros,
+        /// The body's facings as the log has them, each input that changed it.
+        turns: Vec<Quat>,
+    }
+
+    fn legs(name: &str) -> SkillShape {
+        SkillShape {
+            name: Name::new(name).unwrap(),
+            claims: vec![Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: vec![Class::Locomotion],
+        }
+    }
+
+    impl World {
+        /// One body in the middle of a wide floor, facing east.
+        fn new() -> World {
+            let body = Id::new(Scope([0x65; 16]), 1).unwrap();
+            let corners = [
+                [-20_000, 0, -20_000],
+                [20_000, 0, -20_000],
+                [20_000, 0, 20_000],
+                [-20_000, 0, 20_000],
+            ];
+            let floor = Surface::new(
+                body,
+                vec![Piece {
+                    outline: vec![corners.to_vec()],
+                    vertices: corners.to_vec(),
+                    triangles: vec![[0, 1, 2], [0, 2, 3]],
+                    ground: Ground::Dry,
+                }],
+            );
+            let family = Family {
+                name: Name::new("souls:humanoid").unwrap(),
+                resources: vec![Resource {
+                    name: Name::new("souls:legs").unwrap(),
+                    class: Class::Locomotion,
+                    slot: None,
+                }],
+            };
+            let frame = Frame {
+                node: body,
+                slot: None,
+            };
+            let placed = floor
+                .place(body, frame, Vec3::ZERO, Quat::IDENTITY)
+                .unwrap();
+            let mut c = Controller::new();
+            c.add(family, placed).unwrap();
+            World {
+                c,
+                body,
+                floors: BTreeMap::from([(body, floor)]),
+                now: 0,
+                turns: vec![Quat::IDENTITY],
+            }
+        }
+
+        fn step(&mut self) {
+            self.now += TICK;
+            let out = self.c.step(&self.floors, TICK, self.now);
+            assert!(out.refused.is_empty(), "{:?}", out.refused);
+            let facing = self.facing();
+            if self.turns.last() != Some(&facing) {
+                assert_eq!(self.c.input(self.body).unwrap().facing, facing);
+                self.turns.push(facing);
+            }
+        }
+
+        fn stand(&mut self, ticks: usize) {
+            (0..ticks).for_each(|_| self.step());
+        }
+
+        /// Walks `mm` toward `way` (x, z of a unit step in thousandths) under a driver of its own, let go at its end.
+        fn walk(&mut self, way: [i64; 2], mm: i64) {
+            let d = self.c.claim(self.body, &legs("souls:walk")).unwrap();
+            let ticks = mm * 1_000_000 / (PACE / 1_000 * TICK);
+            for k in 0..=ticks {
+                let left = (mm * 1_000 - k * PACE / 1_000 * TICK / 1_000).max(0);
+                let v = PACE.min(left * 1_000_000 / TICK);
+                let v = Vec3::new(way[0] * v / 1_000, 0, way[1] * v / 1_000);
+                self.c
+                    .set(self.body, d, Part::Velocity(v, Mode::Surface))
+                    .unwrap();
+                self.step();
+            }
+            self.c.release(self.body, d).unwrap();
+        }
+
+        /// A driver turns it.
+        fn turn(&mut self, to: Quat) {
+            let d = self.c.claim(self.body, &legs("souls:face")).unwrap();
+            self.c.set(self.body, d, Part::Facing(to)).unwrap();
+            self.c.release(self.body, d).unwrap();
+        }
+
+        fn facing(&self) -> Quat {
+            self.c.body(self.body).unwrap().pose.orientation
+        }
+    }
+
+    /// The facing that looks toward `way`, x and z.
+    fn toward(way: [i64; 2]) -> Quat {
+        facing_toward(Vec3::ZERO, Vec3::new(way[0] * 1_000, 0, way[1] * 1_000)).unwrap()
+    }
+
+    /// Within a degree of each other, on the level.
+    fn alike(a: Quat, b: Quat) -> bool {
+        let f = |q: Quat| q.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+        let (a, b) = (f(a), f(b));
+        (a.x - b.x).abs() < 17_000 && (a.z - b.z).abs() < 17_000
+    }
+
+    #[test]
+    fn a_body_that_walked_stops_facing_the_way_it_went() {
+        for way in [
+            [-1_000, 0],
+            [0, 1_000],
+            [0, -1_000],
+            [600, 800],
+            [-800, 600],
+        ] {
+            let mut w = World::new();
+            w.walk(way, 3_000);
+            assert_eq!(w.facing(), Quat::IDENTITY, "{way:?}: not while it walks");
+            w.stand(1);
+            assert!(alike(w.facing(), toward(way)), "{way:?}: {:?}", w.facing());
+            w.stand(200);
+            assert_eq!(w.turns.len(), 2, "{way:?}: one turn, written once");
+        }
+    }
+
+    #[test]
+    fn stopped_in_the_middle_of_a_leg_it_faces_that_leg_and_round_a_corner_the_last_one() {
+        let mut w = World::new();
+        w.walk([0, 1_000], 2_000);
+        w.walk([-1_000, 0], 700);
+        w.stand(3);
+        assert!(alike(w.facing(), toward([-1_000, 0])), "{:?}", w.facing());
+        assert_eq!(w.turns.len(), 2, "no turn at the corner");
+    }
+
+    #[test]
+    fn a_turn_made_since_its_last_step_wins() {
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        // turned in the step it stops in
+        w.turn(toward([0, 1_000]));
+        w.stand(20);
+        assert_eq!(w.turns, [Quat::IDENTITY, toward([0, 1_000])]);
+        // as a walk's end at a thing turns it, once the walk is found to have ended: from the way it came, for good
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        w.stand(1);
+        let came = w.facing();
+        w.turn(toward([0, 1_000]));
+        w.stand(20);
+        assert_eq!(w.turns, [Quat::IDENTITY, came, toward([0, 1_000])]);
+        // the way the world turns who holds something with others, to the facing it has already
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        w.c.face(w.body, Quat::IDENTITY).unwrap();
+        w.stand(20);
+        assert_eq!(w.turns, [Quat::IDENTITY]);
+    }
+
+    #[test]
+    fn a_step_aside_of_ten_centimetres_is_a_way_and_the_same_way_again_is_no_turn() {
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        w.walk([0, 1_000], 100);
+        w.stand(3);
+        assert!(alike(w.facing(), toward([0, 1_000])), "{:?}", w.facing());
+        assert_eq!(w.turns.len(), 2, "one turn, to its last step's way");
+        for _ in 0..20 {
+            w.walk([0, 1_000], 100);
+            w.stand(3);
+        }
+        assert_eq!(w.turns.len(), 2, "on the same way, wait by wait");
+    }
+
+    #[test]
+    fn a_glide_and_a_place_are_no_way() {
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        let at = w.c.body(w.body).unwrap().pose.position;
+        let to = Vec3::new(at.x, at.y, at.z + 900_000);
+        let g = Glide {
+            to,
+            land: Some(w.body),
+            from_at: w.now,
+            by: w.now + 500_000,
+        };
+        w.c.glide(w.body, g).unwrap();
+        w.stand(30);
+        assert_eq!(w.c.body(w.body).unwrap().pose.position.z, to.z, "it glided");
+        assert_eq!(w.turns, [Quat::IDENTITY]);
+        // into a place in the tick its walk ended, and out again: the walk before it is not remembered
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        let placed = *w.c.body(w.body).unwrap();
+        let d = w.c.claim(w.body, &legs("souls:sit")).unwrap();
+        let place = Frame {
+            node: w.body,
+            slot: Some(1),
+        };
+        w.c.slot_in(w.body, d, place, w.now).unwrap();
+        w.stand(4);
+        w.c.stand(w.body, d, placed, w.now).unwrap();
+        w.c.release(w.body, d).unwrap();
+        w.stand(20);
+        assert_eq!(w.facing(), Quat::IDENTITY);
     }
 }

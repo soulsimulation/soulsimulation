@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:market_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wooden sign on a post that says The Market, cold drinks.",
+    "sign": "sign",
+    "shop_sign": "shop sign",
+    "store_sign": "store sign",
+    "signpost": "signpost"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["shop_sign", "store_sign", "signpost"] }
+}

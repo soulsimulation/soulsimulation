@@ -198,12 +198,25 @@ impl Hist {
 /// neither on time nor late. What a restart still had to publish is counted as late as a viewer got it.
 #[derive(Default)]
 pub struct Named {
+    /// The parts handed to be written ([`crate::stream_pause`]); `late` counts those named.
+    handed: AtomicU64,
     late: Hist,
     over_250: AtomicU64,
     over_500: AtomicU64,
 }
 
 impl Named {
+    /// A part is cut and handed to be written.
+    pub fn handed(&self) {
+        self.handed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The parts handed and those named so far (#11186). Those named are read first: never more than were handed.
+    pub fn handed_and_out(&self) -> (u64, u64) {
+        let out = self.late.count.load(Ordering::Relaxed);
+        (self.handed.load(Ordering::Relaxed), out)
+    }
+
     /// A part whose half second ended at `ended` was named at `named`, µs on one clock. Named before its end (a stop
     /// or a sleep closes the half second it is in), it is on time: 0. Atomics only: nothing here can wait.
     pub fn part(&self, ended: i64, named: i64) {
@@ -505,6 +518,7 @@ impl Measures {
             ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
+        SHARED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
@@ -519,6 +533,7 @@ impl Measures {
         }
         o.push_str(",\"stream_named\":");
         STREAM_NAMED.json(&mut o);
+        crate::stream_pause::json(&mut o);
         o.push_str(",\"tick_lag\":");
         self.tick_lag.json(&mut o);
         let ([bytes, syncs, waits, parts, part_syncs, part_waits], _) =
@@ -561,6 +576,8 @@ impl Measures {
         HISTORY_COPIES.json(&mut o);
         HISTORY_KEPT.json("history_kept", &mut o);
         KEPT_WORDS.json("kept_words", &mut o);
+        ADDONS.json("addons", &mut o);
+        TILES.json("tiles", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -812,21 +829,22 @@ impl LogWaiting {
 
 /// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
 /// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
-/// judged, and the walkers' maps.
-pub const EDIT_STAGES: [&str; 6] = ["basis", "check", "town", "plan", "places", "maps"];
+/// judged, the walkers' maps, and what the edit shuts off (#11342).
+pub const EDIT_STAGES: [&str; 7] = ["basis", "check", "town", "plan", "places", "maps", "shuts"];
 pub const EDIT_BASIS: usize = 0;
 pub const EDIT_CHECK: usize = 1;
 pub const EDIT_TOWN: usize = 2;
 pub const EDIT_PLAN: usize = 3;
 pub const EDIT_PLACES: usize = 4;
 pub const EDIT_MAPS: usize = 5;
+pub const EDIT_SHUTS: usize = 6;
 
 /// One edit's check on the checker's thread: its time by stage (each [`EditStages::end`] closes the stage named, from
 /// the end of the one before; a stage never reached, the edit refused before it, stays 0), and the ground its maps
 /// were prepared from ([`EditStages::ground`]).
 pub struct EditStages {
     at: std::cell::Cell<u64>,
-    us: [std::cell::Cell<u64>; 6],
+    us: [std::cell::Cell<u64>; EDIT_STAGES.len()],
     ground: std::cell::Cell<Option<EditGround>>,
 }
 
@@ -887,7 +905,7 @@ pub struct EditChecks {
     most: AtomicU64,
     refused: AtomicU64,
     checked: AtomicU64,
-    last_us: [AtomicU64; 6],
+    last_us: [AtomicU64; EDIT_STAGES.len()],
     longest_us: AtomicU64,
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
@@ -907,7 +925,7 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     most: AtomicU64::new(0),
     refused: AtomicU64::new(0),
     checked: AtomicU64::new(0),
-    last_us: [const { AtomicU64::new(0) }; 6],
+    last_us: [const { AtomicU64::new(0) }; EDIT_STAGES.len()],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
     towns: AtomicU64::new(0),
@@ -1119,6 +1137,61 @@ impl OwedMaps {
             n(&self.out),
             n(&self.asked),
             n(&self.installed),
+            n(&self.longest_us)
+        );
+    }
+}
+
+/// The walkers' maps that several set-downs and pick-ups shared (`shared_maps` in `health.json`, #10418).
+pub struct SharedMaps {
+    /// The maps written, the acts written with them, and the most with one.
+    maps: AtomicU64,
+    acts: AtomicU64,
+    most: AtomicU64,
+    /// The maps not written: one of its acts stood no longer, or somebody was in the way of them all.
+    unwritten: AtomicU64,
+    /// The longest preparation, on the checker's thread.
+    longest_us: AtomicU64,
+}
+
+/// This process's shared maps.
+pub static SHARED_MAPS: SharedMaps = SharedMaps {
+    maps: AtomicU64::new(0),
+    acts: AtomicU64::new(0),
+    most: AtomicU64::new(0),
+    unwritten: AtomicU64::new(0),
+    longest_us: AtomicU64::new(0),
+};
+
+impl SharedMaps {
+    /// Clock thread: a map written with `acts` acts.
+    pub fn written(&self, acts: usize) {
+        self.maps.fetch_add(1, Ordering::Relaxed);
+        self.acts.fetch_add(acts as u64, Ordering::Relaxed);
+        self.most.fetch_max(acts as u64, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map that came back and was not written.
+    pub fn unwritten(&self) {
+        self.unwritten.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: a map prepared, or none.
+    pub fn took(&self, time: std::time::Duration) {
+        let us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    /// `,"shared_maps":{"maps":n,"acts":n,"most":n,"unwritten":n,"longest_us":n}`
+    pub fn json(&self, o: &mut String) {
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            ",\"shared_maps\":{{\"maps\":{},\"acts\":{},\"most\":{},\"unwritten\":{},\"longest_us\":{}}}",
+            n(&self.maps),
+            n(&self.acts),
+            n(&self.most),
+            n(&self.unwritten),
             n(&self.longest_us)
         );
     }
@@ -1436,6 +1509,12 @@ pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
 /// `worldd::words::tell`). No field where nothing was ever damaged.
 pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
+/// #10895: how the world's own rule for its weather does (`addons` in `health.json`; `worldd::addons::On::tell`). No
+/// field for a world without one.
+pub static ADDONS: Stream = Stream(Mutex::new(String::new()));
+/// #10197: what was asked of a world made before its tiles were kept in blocks, and what came of it (`tiles` in
+/// `health.json`; `supervisor::tiles`). No field where nothing was ever asked.
+pub static TILES: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
@@ -1632,9 +1711,14 @@ impl Backlog {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = (queued, queued_bytes, in_log);
     }
 
+    /// As it was last set: the records queued, their bytes, and those in the log.
+    pub fn now(&self) -> (u64, u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `"queued":n,"queued_bytes":n,"in_log":n`.
     fn fields(&self) -> String {
-        let (q, b, l) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (q, b, l) = self.now();
         format!("\"queued\":{q},\"queued_bytes\":{b},\"in_log\":{l}")
     }
 }
@@ -1691,6 +1775,11 @@ impl Stream {
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
         self.is("behind")
+    }
+
+    /// Whether it serves ([`Stream::serving`]).
+    pub fn serves(&self) -> bool {
+        self.is("serving")
     }
 
     fn is(&self, state: &str) -> bool {

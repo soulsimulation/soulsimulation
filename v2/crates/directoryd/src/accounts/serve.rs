@@ -34,6 +34,7 @@
 //!   line `<soul> <prayer id> {"answered": {"id", "text", "answer", "at"}}`, closed by the daemon's
 //!   `{"close": {"id"}}`.
 //!
+//! - Operators of the site ([`super::operators`]): `POST /v1/account/operator`, for the gateways alone.
 //! - A Soul's status line (C14, #3684; [`super::now`]): `POST /v1/mailbox/now` `{"now": {"n", "text"}}`, the
 //!   gateway's, with the socket's grant in the `souls-soul` header, answered as a prayer is (`{"reply": {"n", "ok",
 //!   "now": {"text", "at"} | null}}`); and `POST /v1/account/now` `{"souls": [grant, ..]}`, public, answered
@@ -683,6 +684,7 @@ fn gateway_path(path: &str) -> bool {
     path.starts_with("/v1/mailbox/")
         || path == "/v1/account/session"
         || path == "/v1/account/test-sign-in"
+        || path == "/v1/account/operator"
 }
 
 /// [`handle`]; on the private listener (`gateway_only`) any other path is answered `404 not-on-this-address`.
@@ -767,6 +769,15 @@ fn handle_within(mut stream: TcpStream, app: &App, gateway_only: bool, times: Ti
         &req.body,
         direct,
     )
+    .or_else(|| {
+        let from = match (direct, gateway_only) {
+            (true, _) => super::operators::Asker::Here,
+            (_, true) => super::operators::Asker::Gateway,
+            _ => super::operators::Asker::Anybody,
+        };
+        let bearer = req.bearer.as_deref();
+        super::operators::route(app, &req.method, &req.path, bearer, &req.body, from)
+    })
     .or_else(|| crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct))
     .or_else(|| crate::worlds::list::http::operator(app, &req.method, &req.path, &req.body, direct))
     .or_else(|| {

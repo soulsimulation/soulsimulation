@@ -115,6 +115,8 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   // One that hauls others along a way of its own: its riders may step off to both sides, never over an end.
   const train = copy(load('content/kinds/vehicles/locomotive.json'));
   assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
+  // An engine somebody set off by its old entry holds a value here: with the field gone a world keeps that old entry (#10108).
+  assert.equal(train.state.under_way.n, 29);
   x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
   x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
   // What a line hauls runs none of its own, whichever of the two is written later.
@@ -127,6 +129,22 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   assert.deepEqual(F.haulErrors(x, kinds).map(r => [r.path, r.reason.includes(train.kind)]), [['ride.line', true]]);
   // A ride with stops of its own keeps its keys: a line's are refused there.
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
+});
+
+test('#10926: a line may say the place it is driven from: one the world gives to nobody unasked, that one act takes', () => {
+  const e = copy(load('content/kinds/vehicles/open_bus.json'));
+  assert.equal(e.ride.line.driver, 'seat_4');
+  assert.deepEqual(e.forms.take_the_wheel.effects.map(x => x.into), ['seat_4']);
+  // Without the word it goes by itself, as the train does.
+  let x = copy(e); delete x.ride.line.driver; assert.deepEqual(F.validateEntry(x), []);
+  assert.equal(load('content/kinds/vehicles/locomotive.json').ride.line.driver, undefined);
+  x = copy(e); x.ride.line.driver = 'seat_9'; refused(x, 'ride.line.driver', 'one body, sitting');
+  x = copy(e); x.ride.line.driver = 'seat_1'; refused(x, 'ride.line.driver', 'nobody unasked');
+  x = copy(e); x.slots.seat_4.by_name = 'yes'; refused(x, 'slots.seat_4.by_name', 'nobody who did not ask');
+  x = copy(e); x.slots.rack = {admits: 'thing', most: 1, at_mm: [0, 0, 0], by_name: true}; refused(x, 'slots.rack.by_name', "body's slot");
+  // No act may pick it for whoever leaves the place out.
+  x = copy(e); x.forms.board.takes.seat.of.push('seat_4'); refused(x, 'forms.board.takes.seat.of', 'without "seat_4"');
+  x = copy(e); delete x.forms.board.takes.seat.of; refused(x, 'forms.board.takes.seat.of', 'without "seat_4"');
 });
 
 test('A2b: the sailboat is a vehicle on deep water, steered from its helm at the tiller (#7376), with dismount cases', () => {

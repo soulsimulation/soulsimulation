@@ -38,7 +38,7 @@ export function findingsOf(steps, { repro }) {
     }
   }
   const errs = steps.flatMap((s) => (s.consoleErrors ?? []).map((e) => `${s.id}: ${e}`));
-  if (errs.length) out.push({ step: [...new Set(errs.map((e) => e.split(':')[0]))].join(', '), title: `The page logs ${errs.length} console error(s) during the first day`, expected: 'No console errors.',
+  if (errs.length) out.push({ step: [...new Set(errs.map((e) => e.split(':')[0]))].join(', '), title: `The page logs ${errs.length} console error(s) during the first day`, expected: `No console errors.${errs.some((e) => /404 \S*\/views\//.test(e)) ? ' (404 on /views/: the page asks for a part of the stream before the world has written it; a fault only if the same part is still missing after 10 s.)' : ''}`,
     seen: [...new Set(errs)].slice(0, 6).join(' | ').slice(0, 900), screenshot: null, severity: 'minor', repro: 'Open the Eden page with the browser console open and walk the first day.' });
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
 }

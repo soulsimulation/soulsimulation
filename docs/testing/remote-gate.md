@@ -60,7 +60,7 @@ table.
 | V2-build-root | CI `types-web` | same web build |
 | V3-client-cli | CI `client-cli` | same command, `pnpm test:client` |
 | V3-launcher-unit | CI `launcher` | same command |
-| V4-web | CI `web-0` … `web-2` | same script, `web-suite.sh`, each leg its share (`test-legs.mjs web`) |
+| V4-web | CI `web-0` … `web-3` | same script, `web-suite.sh`, each leg its share (`test-legs.mjs web`) |
 | V5-server-full | CI `server-0` … `server-<SERVER_SHARDS-1>` and `latency` | the same recursive server inventory, sharded |
 | V2-build-worlds | Modal | CI builds only the root base |
 | V3-harness, V3-walk | Modal | no CI job runs them |

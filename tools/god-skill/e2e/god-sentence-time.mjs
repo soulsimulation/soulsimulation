@@ -6,9 +6,9 @@
 //   2. seen to first edit: the agent's answer to its first edit reaching the world. A live agent's model turns are in
 //      here; this tool's agent is a stand-in with none (the fixed commands an agent runs for the sentence, each one a
 //      fresh process of the creator client, as an agent's shell runs them), so what it records here is ours alone;
-//   3. edit to drawn: the first edit reaching the world to the last new thing landed. One edit's things drop in one
-//      after another (#6519: starts spread over up to 2 s, 2.5 s each), so a thing in the page's entity layer is not yet
-//      one the owner sees standing. And edit to shown: drawn and the camera at rest on it (a fresh build flies the
+//   3. edit to drawn: the first edit reaching the world to the last new thing landed. One thing placed on its own drops in
+//      (0.6 s; many at once stand in the first picture), so a thing in the page's entity layer is not yet one the owner
+//      sees standing. And edit to shown: drawn and the camera at rest on it (a fresh build flies the
 //      camera there, fresh-build.ts; #8254: God Mode stays open over it, with the command's ticket at Done).
 //
 //   node tools/god-skill/e2e/god-sentence-time.mjs <world page url> --home <creator's souls home> [--dev-name ada]

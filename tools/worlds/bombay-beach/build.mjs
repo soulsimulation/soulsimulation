@@ -174,9 +174,12 @@ const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.p
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
 /** Bare earth driven pale. */
 const DIRT = '#b8b0a6';
+/** Cars drive on it both ways: what is driven keeps to it and to its right side. On the paved roads only: on dirt nobody has to keep to
+ *  a side, and Camp Road, the straight way to the town, would keep every car off the highway. */
+const DRIVEN = { drive: 'both' };
 /** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
 const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
-const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
+const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED, ...DRIVEN }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
 /** The lanes are bare light sand, a little paler than the ground, worn into it: a way more than a road. */
 const SAND_WAY = { material: 'sand', color: '#b5aca2', wear: 0.5, shoulder: 0, maxGrade: 0 };
@@ -188,7 +191,7 @@ const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1'
 /** Only a line to go along, over open ground: what is seen of it are the worn tracks of the land (`L.TRACKS`). */
 const OPEN = { surface: false, shoulder: 0, maxGrade: 0 };
 const roads = [
-  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
+  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY, ...DRIVEN },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
   ...path('core/track@1', 'camp-road', L.CAMP_ROAD, { width: 9, ...OPEN },
     { title: 'Camp Tracks', what: 'Worn tracks over open ground from the camp to 1st Street in Bombay Beach: no road, everybody goes where others went.', aliases: ['camp road', 'road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
@@ -291,7 +294,7 @@ const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-s
 /** The bus: on its line before the camp's stop, turned the way it drives. The world lays its line from the round and the
  *  stops beside it, and its timetable with it; nothing of that is written here. */
 const bus = L.STOPS.filter((s) => s.id === 'camp').map(({ at, dir }) => ({ op: 'place', def: 'core/open-bus@1', name: 'the-bus', p: [r3(at[0] + dir[1] * L.STOP), r3(at[1] - dir[0] * L.STOP)], r: r3(Math.atan2(dir[0], dir[1])),
-  about: { title: 'The Bus', what: 'An open bus that goes round by itself: from the camp to the inn, the beach, the café and back.', aliases: ['bus', 'the town bus'], kind: 'bus', role: 'landmark', salience: 3 } }));
+  about: { title: 'The Bus', what: 'An open bus. With somebody at its wheel it goes from the camp to the inn, the beach, the café and back; with nobody there it stands at a stop.', aliases: ['bus', 'the town bus'], kind: 'bus', role: 'landmark', salience: 3 } }));
 const THING = { 'fence-fallen': ['lot-fence-fallen@1'], pallets: ['pallet-stack@1'], 'flat-tire': ['core/tire@1', { pose: 'flat', burial: 0.1 }], wreck: ['old-car@1', { shape: 'sedan', paint: '#8f7058', state: 'wreck' }], 'heap-boards': ['yard-heap-boards@1'], 'heap-tyres': ['yard-heap-tyres@1'], 'heap-boat': ['yard-heap-boat@1'], boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
@@ -326,7 +329,7 @@ const driveIn = [
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roof: 'hip', roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
-  { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { ...PLAIN, roofPitch: 8, wear: 0.3, wall: '#ece6d8', trim: '#8a7a66', roofColor: '#b5a893' },
+  { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { ...PLAIN, doorLamp: true, roofPitch: 8, wear: 0.3, wall: '#ece6d8', trim: '#8a7a66', roofColor: '#b5a893' },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('cafe-sign', ['The Cafe', 'open'], '#9db8b2'), p: [T.CAFE.at[0] - 9, T.CAFE.at[1] - 11.5], r: r3(Math.PI - 0.5), s: 2 },
   // the height counts from the water: 0.2 m above the beach, a step a walker takes from the sand

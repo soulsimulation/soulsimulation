@@ -46,6 +46,29 @@ pub const ROW_LEAST: usize = 1024;
 const FIELDS: u64 = 1 << 16;
 const PLACES: i64 = 1 << 21;
 
+/// The world's root's field that says its fields of tiles are cut into blocks, in a world whose header doesn't: one made
+/// before there were any, turned since ([`mark`]). The world alone writes it, as an entry of its log, so every copy of it
+/// turns at that entry ([`super::Tree::tiles_in_blocks`]) and its header, which its whole log names, stays as it is.
+/// [`unmark`] turns it back, for a build that reads no blocks. An edit that names it is refused [`IN_BLOCKS_REFUSED`].
+pub const F_IN_BLOCKS: u64 = 168;
+/// The refusal of an edit that writes [`F_IN_BLOCKS`].
+pub const IN_BLOCKS_REFUSED: &str = "edit.tiles-in-blocks";
+
+/// What [`F_IN_BLOCKS`] holds in a world that was turned.
+pub fn mark() -> Value {
+    Value::Uint(1)
+}
+
+/// What it holds in a world that was turned back: its tiles are in one piece, as when it was made.
+pub fn unmark() -> Value {
+    Value::Uint(0)
+}
+
+/// Whether the fields of a world's root say that it was turned, and not back since.
+pub fn marked(root: &BTreeMap<u64, Value>) -> bool {
+    matches!(root.get(&F_IN_BLOCKS), Some(Value::Uint(1)))
+}
+
 /// The key a block's or an index's record is kept under beside its node's (`super::Sealed`'s `ids`): above every
 /// field number and below [`super::CHUNK_KEY`].
 pub const BLOCK_KEY: u64 = 1 << 62;
@@ -357,6 +380,37 @@ pub struct Kept {
     given: BTreeSet<u64>,
 }
 
+/// The blocks of the squares a change touched, cut once for every copy of a tree that makes the change
+/// ([`super::rowed`]).
+pub struct Cut {
+    of: Of,
+    blocks: BTreeMap<At, (Vec<u64>, Record)>,
+}
+
+impl Cut {
+    /// Those of the field `to` that `rows` made of `now`: where the rows it names lie, and those past its new length,
+    /// which are gone. None when the field is not cut into blocks.
+    pub fn new(of: Of, now: &Value, to: &Value, rows: &[Value]) -> Option<Cut> {
+        let (Value::Array(was), Value::Array(is)) = (now, to) else {
+            return None;
+        };
+        let mut touched = self::touched(rows)?;
+        touched.extend(self::touched(was.get(is.len()..).unwrap_or_default())?);
+        let mut places: BTreeMap<At, Vec<u64>> = BTreeMap::new();
+        for (i, at) in squares(of.field, to)?.into_iter().enumerate() {
+            if touched.contains(&at) {
+                places.entry(at).or_default().push(i as u64);
+            }
+        }
+        let block = |(at, places): (At, Vec<u64>)| {
+            let record = Record::block(&of, is, &places).ok()?;
+            Some((at, (places, record)))
+        };
+        let blocks = places.into_iter().map(block).collect::<Option<_>>()?;
+        Some(Cut { of, blocks })
+    }
+}
+
 /// Where a seal puts what it gives: the records, whose each is, and the places that hold none any more.
 pub struct Giving<'a> {
     pub nodes: &'a mut Vec<(Hash, Vec<u8>)>,
@@ -389,6 +443,15 @@ impl Kept {
         match squares {
             Some(s) => self.blocks.retain(|at, _| !s.contains(at)),
             None => self.blocks.clear(),
+        }
+    }
+
+    /// Takes the blocks that were `cut` of the field as it now is, where these are of the same one: [`Kept::cut`] packs them
+    /// no more.
+    pub fn take(&mut self, cut: &Cut) {
+        if self.of == Some(cut.of) {
+            let blocks = cut.blocks.iter();
+            self.blocks.extend(blocks.map(|(at, b)| (*at, b.clone())));
         }
     }
 

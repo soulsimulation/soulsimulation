@@ -10,6 +10,8 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { reliefOf } from './ranges.ts';
+import { lightFar } from '../rendering/look/sky/dome.ts';
 import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
@@ -83,12 +85,43 @@ test('far-land/1: a world of 4 km has its ring 300 m past its farthest corner, a
   assert.ok(Math.abs(near - want) < 0.01 && Math.abs(far - want) < 0.01, `${near} to ${far}, not ${want}`);
 });
 
+test('#10837: a range spans one turn at most, whatever its bearings say; one that is no number draws nothing', () => {
+  const w = world(), entity = [...w.entities.values()].find((e) => (w.resolvedDef(e.def)?.make as { gen?: string } | undefined)?.gen === 'panorama/1')!, water = (entity.params as { water?: unknown }).water;
+  const drawn = (from: unknown, to: unknown, wet: unknown = water) => {
+    entity.params = { ...entity.params, water: wet, ranges: [{ from, to, d: 15000, h: 500, foothills: 0 }] } as never;
+    const mesh = build(w, 'panorama/1').obj.children[0] as THREE.Mesh, at = (n: string) => mesh.geometry.attributes[n].array as Float32Array;
+    assert.ok(!at('position').some((v) => !Number.isFinite(v)), `${from} to ${to}`);
+    return { ...(mesh.userData.panorama as { tris: number; ranges: number }), position: at('position'), color: at('color'), far: at('far') };
+  };
+  const none = drawn(NaN, 90), turn = drawn(0, 360), quarter = drawn(300, 390); assert.equal(none.ranges, 0); assert.equal(turn.ranges, 1);
+  assert.equal(turn.tris - none.tris, 1200 * 20, 'a turn is 1,200 columns'); assert.equal(quarter.tris - none.tris, 300 * 20);
+  // the small ones first: a page that still counts them all fails here, and does not stand still at 1e9
+  for (const [from, to] of [[0, 1e4], [0, 1e9], [0, Number.MAX_VALUE], [1e9, 2e9], [-1e9, 1e9]]) assert.equal(drawn(from, to).tris, turn.tris, `${from} to ${to}`);
+  for (const [from, to] of [[0, Infinity], [0, -Infinity], [0, NaN], [Infinity, 90], [-Infinity, Infinity], [1e300, 90]]) assert.equal(drawn(from, to).tris, none.tris, `${from} to ${to}`);
+  // `to` before `from`: over north, the same mountains as with 360 added, however many turns it lies back
+  for (const to of [30, -330, 30 - 3.6e9]) { const over = drawn(300, to); for (const k of ['position', 'color', 'far'] as const) assert.deepEqual(over[k], quarter[k], `300 to ${to}: ${k}`); }
+  assert.ok(drawn(0, -1e9).tris <= turn.tris);
+  // the far sea's bearings are reckoned too: from 3.6e9 + 135 is from 135
+  const sea = drawn(0, 90, { from: 135, to: 225 }); for (const wet of [{ from: 3.6e9 + 135, to: 225 }, { from: 135, to: 225 - 3.6e9 }]) assert.deepEqual(drawn(0, 90, wet).color, sea.color, JSON.stringify(wet));
+});
+
+test('#10837: the shore of a far sea is reckoned from its bearings too, however many turns they lie back', () => {
+  const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
+  const shore = (water: unknown) => {
+    const w = world(1200, land, { ...(MARS_PANORAMA as object), water }), t = process.cpuUsage(), { obj } = build(w, 'far-land/1'), { user } = process.cpuUsage(t);
+    return { at: (obj.getObjectByName('far land: sea beyond') as THREE.Mesh).geometry.attributes.position.array, s: user / 1e6 };
+  };
+  const sea = shore({ from: 100, to: 262 }); assert.notDeepEqual(shore({ from: 185, to: 262 }).at, sea.at, 'the bearings say where the shore is');
+  // about as far back as an edit may say (1e12): a page that counts the turns takes seconds for it
+  const back = shore({ from: 100, to: 262 - 360 * 2.7e9 }); assert.deepEqual(back.at, sea.at); assert.ok(back.s < sea.s + 1, `${back.s} s, not ${sea.s}`);
+});
+
 test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {
   const w = world(), { obj } = build(w, 'panorama/1');
   const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };
   const given = (MARS_PANORAMA.ranges as { foothills?: number }[]).length, withFoot = (MARS_PANORAMA.ranges as { foothills?: number }[]).filter((r) => (r.foothills ?? 0.5) > 0).length;
   assert.equal(st.ranges, given + withFoot);
-  assert.ok(st.tris < 30000, `tris ${st.tris}`);
+  assert.ok(st.tris < 45000, `tris ${st.tris}`);   // #10774: ranges have valleys; on a phone nothing more (scenery-phone.test.ts)
   assert.equal(mesh.frustumCulled, false); assert.ok(mesh.renderOrder < 1e6, 'drawn before the sky dome');
   assert.equal((mesh.material as THREE.ShaderMaterial).uniforms.uSkyDepth, SKY_DEPTH, 'it stands before the sky, wherever that is (#10191)');
   const far = mesh.geometry.attributes.far as THREE.BufferAttribute;
@@ -276,4 +309,47 @@ test('sky, foot of the mountains, land, ways and ranges stand apart in steps of 
       assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 8, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 4.5, `ways and sea ${over - ground} before the land`); assert.ok(ranges - ground >= 4.5, `the ranges ${ranges - ground} before the land`);
     } finally { SKY_DEPTH.value = skyDepth(2400); }
   }
+});
+
+test('a range is a relief that the light of the hour falls on; a smooth wall keeps the light it is painted with (#10774)', () => {
+  const line = Float32Array.from({ length: 134 }, (_, i) => 700 + 120 * Math.sin(i * 0.31) + 60 * Math.sin(i * 1.7)), m = reliefOf({ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, seed: 3 }, line);
+  let left = 0, right = 0; for (let c = 0; c < m.columns; c++) { assert.equal(m.up[(c + 1) * m.rows - 1], line[c], 'the crest is the one it was given'); for (let j = 1; j < m.rows; j++) assert.ok(m.up[c * m.rows + j] >= m.up[c * m.rows + j - 1], 'it rises from the foot to the crest'); }
+  for (const a of m.along) if (a > 0.15) left++; else if (a < -0.15) right++;
+  assert.ok(left > m.along.length * 0.15 && right > m.along.length * 0.15, `slopes to both sides, ${left} ${right}`);
+  assert.equal(reliefOf({ from: 0, to: 40, d: 20_000, h: 1e12, rough: 0.3, seed: 3 }, line).columns, 134, 'an absurd height does not hold up the page');
+  for (const [rough, foothills, relief] of [[0.3, 0, true], [0.3, 0.5, true], [0.06, 0, false], [0.06, 0.5, false]] as const) {
+    const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough, foothills }] }), 'panorama/1').obj.children[0] as THREE.Mesh, g = mesh.geometry, look = { uniforms: {}, vertexShader: '', fragmentShader: (mesh.material as THREE.ShaderMaterial).fragmentShader };
+    assert.ok(lightFar(look as never)); assert.match(look.fragmentShader, /float dims = uAirFar;/, 'the look dims it with all far land'); const { far, stands, position } = g.attributes;
+    for (let i = 0; i < far.count; i++) { const l = Math.hypot(stands.getX(i), stands.getY(i), stands.getZ(i)); assert.ok(far.getZ(i) > 0 && relief ? Math.abs(l - 1) < 1e-4 : l === 0, `${rough} at ${position.getY(i)}: ${l}`); }
+  }
+});
+
+test('a range has the same light from the sky whether the lamp gives all of it or a sky map takes a share over, and the sun leaves it from the foot up (#10774)', async () => {
+  (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
+  const { Daylight } = await import('../daylight.ts');
+  const scene = new THREE.Scene(), light = new Daylight(scene); light.update('2026-06-21T17:00:00.000');
+  const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh, { uSkyLit, uGroundLit, uShade, uSunFar } = (mesh.material as THREE.ShaderMaterial).uniforms;
+  const drawn = () => { scene.updateMatrixWorld(true); mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never); return [uSkyLit.value.clone(), uGroundLit.value.clone()] as THREE.Color[]; };
+  const [sky, ground] = drawn(), lamp = light.hemi.intensity; light.setSkyShare(0.35); const [shared, level] = drawn();
+  assert.ok(sky.b > 0.05, `there is a sky: ${sky.b}`); assert.ok(Math.abs(light.hemi.intensity / lamp - 0.35) < 1e-9, 'the lamp gives its share only');
+  for (const k of ['r', 'g', 'b'] as const) { assert.ok(Math.abs(shared[k] / sky[k] - 1) < 1e-6, `${k}: ${shared[k]} for ${sky[k]}`); assert.ok(level[k] < ground[k], 'level land counts the lamps alone, as before'); }
+  // the lamp stays a little above the horizon after sunset; the earth's shadow says what of a range it still reaches
+  const lit = (metres: number) => THREE.MathUtils.smoothstep(metres, uShade.value - 150, uShade.value + 450); let day = 0, glow = 0, gone = 0, night = 0;   // of the lamp's light, whatever that is just then
+  for (let minute = 0; minute < 24 * 60; minute++) {
+    light.update(`2026-06-21T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00.000`); drawn(); const up = light.elevation!;
+    if (up > 1) { day++; assert.equal(lit(0), 1, `${up} degrees up: down to the foot`); } else if (up < -0.6 && up > -0.8) { glow++; assert.ok(lit(100) === 0 && lit(1500) > 0.9, `${up} degrees: the upper slopes alone`); } else if (up < -2) { if (uSunFar.value.r > 0) gone++; else night++; assert.equal(lit(2500) * uSunFar.value.r, 0, `${up} degrees: no more`); }
+  }
+  assert.ok(day > 300 && glow > 0 && gone > 0 && night > 0, `${day} by day, ${glow} at sunset, ${gone} with the lamp still on, ${night} without`);
+});
+
+test('the far land begins in the colour of the paint that reaches the world\'s edge, and in the ground\'s own where none does (#10677)', () => {
+  const far = { ground: '#93612f', mottle: 0, areas: [], strips: [], roads: [], sea: null }, plain = world(1200, far), painted = world(1200, far);
+  const lay = (area: number[][], params: Record<string, unknown>) => { const r = applyBatch(painted, { ops: [{ op: 'place', def: 'core/ground-paint@1', shape: { area }, params: { material: 'sand', edge: 0, stripes: false, ...params } }] } as never, 'god', 2); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); };
+  lay([[-603, -603], [0, -603], [0, 603], [-603, 603]], { color: '#a67847' });          // the west half, up to the edge and past it
+  lay([[100, -590], [590, -590], [590, 590], [100, 590]], { color: '#203040' });         // ends 10 m before the edge: no matter out there
+  const ring = (w: WorldModel) => { const g = (build(w, 'far-land/1').obj.getObjectByName('far land: ground') as THREE.Mesh).geometry, p = g.attributes.position, c = g.attributes.color, out: [number, number, number[]][] = []; for (let i = 0; i < p.count; i++) if (Math.abs(Math.max(Math.abs(p.getX(i)), Math.abs(p.getZ(i))) - 640) < 0.01) out.push([p.getX(i), p.getZ(i), [c.getX(i), c.getY(i), c.getZ(i)]]); return out; };
+  const was = ring(plain), now = ring(painted), paint = new THREE.Color('#a67847').toArray(); assert.ok(now.length >= 300, `${now.length}`); let west = 0;
+  const level = (v: number) => new THREE.Color(v, v, v).convertLinearToSRGB().r * 255, apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(level(v) - level(b[i]))));
+  now.forEach(([x, , c], i) => { if (x < -5) { west++; assert.ok(apart(c, paint) < 3, `${x}: ${c.map(level)}`); assert.ok(apart(was[i][2], paint) > 20, 'this test tells the two apart'); } else if (x > 5) assert.deepEqual(c, was[i][2]); });
+  assert.ok(west > 100);
 });

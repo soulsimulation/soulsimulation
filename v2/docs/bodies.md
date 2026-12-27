@@ -85,7 +85,21 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
    END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
    on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
-   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   toward it (#6263). **Two links to one place (#10258).** The ends of two links can lie nearer each other than two
+   bodies' room (the steps on the two sides of a short piece of deck). An ordinary crossing waits while somebody being
+   carried over another link lands within 315 mm of where it would land. Whoever stands in the mouth a body is carried
+   toward keeps out of it until that one has landed: straight back. Whoever waits at a step also goes aside along the edge
+   where straight back leads nowhere (the ground ends, or a body stands there), keeps out of the mouth it landed from
+   as well, steps out of the way of a walker let in close by, and makes room for one that has to come out of a mouth;
+   at a stair or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
+   between two floors is walked over without turns until it has stood still for 2 s while somebody waited: from then
+   until nobody waits for it its walkers go by its turns too (it shows fields 42 and 43), and a turn not used within 2 s
+   passes on to the next; so does a direction in which nobody could land for 2 s, when the other can. Neither starts
+   the ladder's clocks again: at a step only a walker let in does, and at any other link a direction that changes
+   before anybody was let in doesn't, so where somebody stays by each end, those who wait are told. A walk the ladder gave a new route that leads over
+   other links and back to the leg's end it left goes on there with the time it had stood. The ladder's make-way asks
+   whoever stands beyond the link a walker stands at the end of, whether the walker waits for a turn or not.
+   **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
@@ -244,6 +258,13 @@ the driver holding all the body's locomotion, and one move per resource, set by 
 is `resource-not-held` or `resource-missing`. An unheld resource gets the neutral input (still, hands down, facing
 kept), which never moves a body. An input is logged only when it changes.
 
+**A body stands the way it came.** One that walked stops facing the way of its last step (of a millimetre or more), as
+whoever watched saw it go: the page draws a standing body the way of its last step too, down to the same millimetre. It
+is a facing input as any other, written by the controller itself with the stop: the stop's own record carries it, and
+none is added. A turn made since its last step wins (a hold, a form's stand point), and so do a seat and a glide, which
+have no way; a walk that ends at a thing or another Soul turns to it from there. A restart reads each body's facing back
+and turns nobody.
+
 Gaze and voice (B11 #2742). Where a body looks is part of its input (a node, a point or ahead, record field 8), set
 by the driver holding its gaze and logged when it changes. Its voice carries one utterance at a time: a new one
 replaces the one under way or waits behind it, by the intent's `replace`, and lasts its length from its words, one
@@ -310,8 +331,13 @@ Neither is a jump (P4d). Over the sit's start-up the world glides the body from 
 seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
 long as a sit's lowering), or for a longer step 1.5 times as long as a walk takes over it, so at its fastest it moves
-at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
-support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing.
+A seat far below or above the floor it is taken from (a boat's bench below its jetty, #11089) is gone down or up to on
+the way, no faster than a walk climbs (`slots::climb_glide`), so the start-up or the step off lasts as long as the
+longer of the two; each glide ends or begins where the feet are on the seat: at its thing's foot, or
+`slots::LEGS_HANG` below a higher seat. Where the floor ends on the way down to a seat more than a step below it, the
+way goes level to the floor's rim first and then down, and comes back by the same rim (`slots::rim`), so nobody sinks
+into a deck. The feet's support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
 handed over at once (#5669): at the rise's contact it is on the floor's frame at the slot's point, its height kept,
@@ -632,7 +658,12 @@ state); a restart rebuilds the rule from those records. Choices come from a hash
 random source. It never moves a body something else holds (an open act, an order, a carry). A sleeping body is on no
 due list. BUILDSAFE judges it as any body on the ground, so an edit cannot bury it. `WORLDD_WIND_DOWN=wander,zombie,
 leg_min,leg_max,bound` (seconds) shortens the clocks in a test world. The page's Soul card reads its word from the
-records. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
+records. The body says it too (#10989): field 171 (`replica::wind_down::F_AWAKE`), `[state, since]`, 0 awake, 1 idle, 2
+zombie, 3 asleep, and the world time that state began. It is set in the record whose event says the word, once a state,
+so every copy of the world holds it, also one made long after. No field, or a state a reader does not know: awake. A
+start sets it, in a record without an event, on each body that does not say what the rule holds of it (a world from
+before the field; an hour that ran out while the world was down); one already asleep then says since when it went to
+lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
 
 ## The code hatch, shape only
@@ -726,6 +757,15 @@ and fork carry only its validated bytes. Without field7 the legacy support encod
 
 The prepared catalogue also pins canonical released BODY-v1 definitions for account migration. Mapped `import-accounts --bodies` (removed in 0.134 D3) recorded choices only in the private per-world birth file. Serve validates that fixed `births.json` against its actual header and catalogue before handing choices to the existing C3 path. Existing bodies and subsequent wear are unchanged; private birth choices are never public boot support. A look the catalogue cannot carry (a custom humanoid look, an unknown definition, another URL form) is born in the default body, counted by reason in the import's row, and kept whole in the private account store for a later migration; it never silently becomes the default and never drops the Soul. A `births.json` row with no body may carry `look`, a humanoid look's params as JSON text (one object, at most 2,048 bytes, as `life:look` takes): that Soul's body is born on the default body wearing it, as if its first act had been `life:look` (Eden's old residents, `v2/tools/ops/cutover/eden-residents.mjs`). A row with both, or a look that is not one object or is too long, refuses the file.
 
+A Soul that leaves the world and comes back is born in what it left in (#11034, `worldd::worn`): the hash of its body
+or the params of its look, kept at the leave in the world's text store as a record for that Soul alone, which nothing
+in the log or a checkpoint names. A body the join itself names goes first (`life:join`'s parameter 4), then a look its
+owner paired it with since it left, then a look the join carries (parameter 3; the paired one in its place, where there
+is one), then that record, then what a new Soul is born in. The join the world records carries it. What a Soul wears
+never keeps it out: with a body that is no longer among the world's it is born as a new Soul, with one too large for
+where Souls arrive in the usual size with its look, and the join's receipt says so (`souls:worn-gone`). Retiring a Soul
+for good erases its records; a fork reads none of its parent's.
+
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.
 It is written only by the Soul's own `life:look` (parameter 1: the params' bytes, one JSON object of at most 2 KiB), one
@@ -733,7 +773,7 @@ It is written only by the Soul's own `life:look` (parameter 1: the params' bytes
 when it already carries those bytes and `look.malformed` otherwise. The world reads one field of it, `height` (#7427):
 metres as decimal digits to whole millimetres (no float parsing), clamped to 1500-2000, absent, malformed or not above
 zero meaning 1750. That height is the body's admitted build (the default class and hover), on the write, at a birth
-from `births.json` and on every restart, so its standing reach scales with it; a new height is refused
+in a look and on every restart, so its standing reach scales with it; a new height is refused
 `body-change-in-use` while the body is busy, as a wear is. The rest of the look is a costume a page draws over the
 default body. A worn hash always wins.
 

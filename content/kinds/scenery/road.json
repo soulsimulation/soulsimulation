@@ -1,0 +1,20 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:road",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [8000, 100, 6000]},
+  "looks": { "model": "look:road", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 20, 0], "size": [8000, 40, 6000], "tint": "cobble"},
+    {"kind": "box", "at": [0, 45, -2900], "size": [8000, 90, 200], "tint": "kerb"},
+    {"kind": "box", "at": [0, 45, 2900], "size": [8000, 90, 200], "tint": "kerb"}
+  ], "palette": {"cobble": "#8f8a82", "kerb": "#b9b4aa"} } },
+  "text": {
+    "card": "A road that leads through the place.",
+    "street": "street",
+    "way": "way",
+    "lane": "lane"
+  },
+  "card": { "text": "card", "category": "street", "synonyms": ["way", "lane"] }
+}

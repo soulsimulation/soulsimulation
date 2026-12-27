@@ -66,6 +66,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | work on God Mode | [God Mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | the kinds in `content/kinds` ([entry format](soul-actions/entry-format.md)) |
 | add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
+| give a new thing, place or activity the words a Soul finds it by | [the words it brings along](soul-actions/words.md) |
 | add an activity Souls do together, with a new move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
 | work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
 | know what a Soul can stand on and climb, and what holds a rack up | [support and access](architecture/support-and-access.md) |
@@ -78,6 +79,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | know how the version lines relate and what a release carries | [versioning](process/versioning.md) |
 | operate the production host | [operations](operations.md) |
 | take an issue to a merged PR as an agent | [agent lifecycle](process/agent-lifecycle.md), [agent workflow](process/agent-workflow.md) |
+| change how Broadcast or Follow films | [the automatic camera](design/auto-camera.md) |
 | know what a Mars building or place is | [Mars campus](mars/campus.md) |
 
 ## Contents

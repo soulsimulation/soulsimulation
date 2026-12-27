@@ -20,15 +20,18 @@ back to the engine.
 |---|---|
 | The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
 | Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/WorldDirector.ts`, asked by `apps/web/src/WorldBroadcast.ts`; as built in `docs/design/auto-camera.md` |
-| Broadcast: filming a Soul or a scene (one path: the planner, beat by beat, with its pans and zooms) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-programme.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/` |
+| Broadcast: filming a Soul or a scene (one path: the planner, beat by beat; the lens is chosen on the cut and stands until the next, #11216) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-sequences.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/`; indoors `camera/interior.ts` |
+| Broadcast: leaving a picture with nothing to see | `apps/web/src/broadcast-empty.ts` |
+| Broadcast's scenes as channels: ← and →, a sideways swipe or the line under the camera button choose a scene, and Broadcast stays there until "Back to automatic" or the scene's end (#10946) | `apps/web/src/scene-channels.ts`, `scene-press.ts`, `scene-stay.ts`, `scene-hold.ts`, `SceneLine.tsx`, loaded by `scenes-load.ts` |
 | Broadcast: the ride shot and the town views | `apps/web/src/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/WorldTour.ts` |
 | Follow (the default): choosing and holding the shot round one Soul, a ride, a room | `apps/web/src/camera/follow-page.ts` over `camera/planner/` (planner, shots, subject), `camera/executor.ts`, `camera/world-facts.ts`, `camera/rides.ts`, `camera/interior.ts`, `camera/space-map/` |
 | A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
 | The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
 | The stream handed to the camera (Follow's and Broadcast's planner, and the camera log) | `apps/web/src/camera/stream-tap.ts` |
-| Manual camera: drag, wheel, pinch, keys, double-click to focus | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
+| Manual camera: drag, wheel, pinch, keys, double-click to go into a building or out of it (`apps/web/src/camera/enter-building.ts` chooses the room, the place and the way: through an open door in the light, else by a short dark) or to land at a person's height before a place (`apps/web/src/camera/landing.ts`) | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
+| The lens of the viewer's own camera: back to the page's 45° after Broadcast, in 0.8 s | `apps/web/src/camera/free-lens.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
 | The first framing on arrival | `apps/web/src/viewer-arrival.ts` |
 | A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` exposes `v2.capture` through `LiveWorld.tsx`. The [Soul client's shoot command](https://github.com/soulsimulation/soul/blob/main/src/shoot/shoot.mjs) reads it. |
@@ -46,6 +49,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 | The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `framePlace`, `frameLocation` and the rest. These are presentation only. |
 | The camera's controls and help on screen | `apps/web/src/ViewerFrame.tsx` |
 | Labels, speech, cards over bodies | `LiveWorld.tsx` (labels and the speech layer, which read the same frame as the camera) |
+| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/subtitles.ts`, `Subtitles.tsx` |
 
 ## How the old page's camera reads the new engine's bodies
 
@@ -71,22 +75,49 @@ v2 adapter turns the engine's public stream into that frame's input.
    carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
    `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
    Neither parenting relationship alone proves final-draw contact.
+   An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
+   and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
+   second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
+   A body in a place of a thing is drawn moved as that thing's own drawing moves (`drawn-frame.ts`: a boat's bob, a
+   see-saw's plank). It comes into that motion from the start of sitting down to its contact, and out of it from the start
+   of getting up to its contact, by the world's record of the move. Where one part of the thing carries the seat (the
+   plank), the body's feet stay on the ground the thing stands on, however low the seat goes: the shins swing out ahead.
+   **Stand-ins:** how the way in and out is eased, and where the feet are then.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
    under the page's id for that thing, where the replica's `courseAt` has it at each tick. The page's own layers draw
    it (the entity layer moves a god's balloon to it); the take only lets the camera follow it and frame a ride with it.
    A body in its slot rides with it, standing, activity `ride` (hands on the rim), which Broadcast scores as riding.
+   Whoever sits in the slot named by `vehicle.drive` of a thing with two hand levers (a boat's oars) has a hand on each
+   while it goes (`mars/viewer/app/engine-view/levers.ts`). The entry says which: two `contact` points, each on a part
+   of its shape with the role `lever` and a `pivot`. **A stand-in:** the world says that the thing goes and from when to
+   when, not how it is rowed, so the stroke is the page's own, one in 2 s by the world's clock. It moves nothing in the
+   world; replay and a page opened late draw the same instant alike.
+   Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar), `round-thing.ts` reads from the shape
+   the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
+   fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
+   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
+   sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
+   A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
+   The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
+   Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
+   from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
+   live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
+   Whoever lies down on something higher than the ground, or gets up from it, goes over its edge: sits down on it, brings the
+   legs up, lies back (`overTheEdge` in `humans.ts`). **A stand-in:** the world records where the body stood, where it lies and
+   when it took and left the place, not the edge or the way over it.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
 6. **The camera.** For each Soul, `LiveWorld.tsx` looks up its entity in that frame (`at.entities[soul.entityId]?.p`,
-   line 995). For the Soul being followed, that position is the focus (line 1019). Follow aims one metre above it
-   (line 1054), `WorldFollow` chooses the shot, and `WorldFollowMotion` carries the camera there. While the followed
-   Soul rides (its activity is `ride`, or it stands in a ride carrier's basket), the aim tracks it without lag and
-   `WorldFollow.riding` keeps the camera outside the vehicle: at least `RIDE.distance` out and between `RIDE.pitch`
-   and `RIDE.top` above the rider, never in or under the vehicle, which is camera-transparent. Broadcast
-   reads its subject's position from the same frame (line 990).
+   line 995). For the Soul being followed, that position is the focus (line 1019). Follow's planner reads it, and the
+   Soul's next second, from the chunks (`camera/follow-page.ts`). The old Follow, which carries the view after the
+   viewer's drag or zoom and with `?camera=old`, aims one metre above it (line 1054): `WorldFollow` chooses the shot, and
+   `WorldFollowMotion` carries the camera there. While its Soul rides (its activity is `ride`, or it stands in a ride
+   carrier's basket), the aim tracks it without lag and `WorldFollow.riding` keeps the camera outside the vehicle: at
+   least `RIDE.distance` out and between `RIDE.pitch` and `RIDE.top` above the rider, never in or under the vehicle,
+   which is camera-transparent. Broadcast reads its subject's position from the same frame (line 990).
 
 So the camera sees a v2 body exactly where the page draws it, at the same tick. It follows the page's take entity
 (`soul.entityId`, which `bridge.ts` derives from the v2 node id), never a v2 node directly, and it needs nothing from
@@ -101,7 +132,8 @@ layer's snapshot from the stream's first copy of the world (the open ground's te
 Mars camp's floor is desert and not the default grass; waters; and each imported
 thing at its world pose with its library def, or the world's own def, which the open ground keeps once (import-eden's field 102),
 and its def's params, field 19), and the layer takes it through `scene-offer.ts`. A rowing punt (on a course, no library
-def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). The page's layout then falls back to a plain
+def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). A floating boat is drawn lower than the world
+has it, by a third of its own hull (`gen-mesh/afloat.ts`): a stand-in, as the world has no draught. The page's layout then falls back to a plain
 field (`LiveWorld.tsx`, a 404 from `/v1/scene` on a v2 page). What the stream does not carry is drawn plain: from a world
 imported before W3 (no field 19), a def's params beyond a building's size and storeys take the def's defaults; a def
 neither the library nor the stream has (a world imported before field 102) is drawn from the thing's solids as boxes, and
@@ -129,6 +161,20 @@ no state, and its looks read a missing key differently (a kit part's `when: on` 
 gets its state explicitly once. The layer's lights and glows go out for `on: false` or `lit: false`. The world starts
 the way today's world was captured: import-eden seeds each thing's entry fields from the exported state (a lamp that
 was on is on, a burning fire is lit), so the page does not darken an imported world.
+
+A click on a thing or a sign opens its card, in the panel a Soul's card uses (`ThingCard.tsx`; `thing-facts.ts` has what
+it says). The mouse finds the thing by the entity id on what is drawn, and by `EntityInstancer.copyAt` for one of many
+copies in a single mesh; that id is the stream's node (its origin, or `entityId` of its id). The card says the name its
+creator gave it, else its kind's; the one line its entry has for people (the text its `card.text` names: `kind-cards.json`, a data file the
+build writes from `content/kinds`, fetched with the first card; a creator's own kind is read from its definition in the
+stream); its creator's description; and the words on it in full, as plain text. An entry's words show only where they
+stand open to read (a face shows them; or it has no face and its look is tagged as a sign, board, notice, note, poster or
+page): a letter's or a closed book's do not. The card leaves the camera and the followed Soul as they are, a drag opens
+nothing, and a tap on a phone that follows a Soul still only lets the camera go; there a long touch opens the card. The card
+opens `CLICK_PIVOT_DELAY_MS` after the click, and the next press takes it back (`WorldHover.click`), so a double-click and a
+double-tap fly as before. The name and ring under the mouse show for a thing of at most a person's size, a sign, or a thing
+with places to use. The card stands over a Soul's card, which comes back when it closes (`thing-panel.ts`), and never takes
+the account panel's place.
 
 A crew-carried load rides the carry node's motion samples. `take-parts.ts` samples its position for the requested
 page time and passes it through `creator-kinds.ts` and `world-state.ts`. This currently runs on the 200 ms poll in

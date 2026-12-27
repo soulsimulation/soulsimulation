@@ -11,12 +11,10 @@ export const LAYER = { grains: 0, lumps: 1, crust: 2, ripples: 3, bedrock: 4, so
 /** Slope that the ends of the 8-bit range stand for. */
 export const SLOPE = 1.6;
 
-const VERTEX = 'out vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
-const FRAGMENT = /* glsl */`
-precision highp float; precision highp int;
-in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
-float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
-ivec2 wrap( ivec2 p, int n ) { return ( p % n + n ) % n; }
+/** Noise, strewn bodies and plates that all close into a tile. */
+export const TILE_NOISE = /* glsl */`float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
+/** The cell on the other side of the tile. What % gives for a number below zero is left open, and one card gives another cell: a stone cut off at the edge. */
+ivec2 wrap( ivec2 p, int n ) { return ( p + 8 * n ) % n; }
 /** Smooth noise that repeats after n cells. */
 float noise( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
@@ -42,7 +40,12 @@ vec2 plates( vec2 uv, int n, int s ) {
   for ( int y = -2; y <= 2; y ++ ) for ( int x = -2; x <= 2; x ++ ) { ivec2 c = cell + ivec2( x, y ), w = wrap( c, n ); vec2 d = vec2( c ) + 0.1 + 0.8 * vec2( hash( w, s ), hash( w, s + 1 ) ) - p; if ( dot( d - mine, d - mine ) > 1e-5 ) edge = min( edge, dot( 0.5 * ( d + mine ), normalize( d - mine ) ) ); }
   return vec2( edge, hash( wrap( cell, n ), s + 2 ) );
 }
-/** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
+`;
+export const VERTEX = 'out vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
+const FRAGMENT = /* glsl */`
+precision highp float; precision highp int;
+in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
+${TILE_NOISE}/** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
 float forks( vec2 uv ) {
   float v = 0.0;
   for ( int k = 0; k < 12; k ++ ) {
@@ -84,6 +87,7 @@ vec2 relief( vec2 uv ) {
   float along = smoothstep( 0.30, 0.66, noise( uv, 17, 47 ) * 0.55 + noise( uv, 31, 48 ) * 0.45 ), strength = 0.10 + 0.90 * along * ( 0.45 + 0.55 * smoothstep( 0.3, 0.6, fbm( uv, 6, 49, 3 ) ) );
   return vec2( 0.0125 * strength * crest + 0.0022 * fbm( uv, 40, 145, 3 ), fbm( uv, 5, 143, 5 ) );
 }
+#ifdef AT_ONCE
 void main() {
   if ( uLayer == ${LAYER.soft} ) { result = vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ); return; }
   float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
@@ -91,23 +95,53 @@ void main() {
   vec2 slope = vec2( x, y ) / ( 2.0 * e * tile );
   float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == 3 ? 0.0125 : 0.10;
   result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.x / full, 0.0, 1.0 ), here.y );
+}
+#else
+void main() { result = uLayer == ${LAYER.soft} ? vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ) : vec4( relief( at ), 0.0, 1.0 ); }
+#endif`;
+/** A layer from its heights: the slope is the difference of the points beside it. Worked out in one program for all layers (AT_ONCE) it takes every
+ *  relief five times over, and a driver that has never seen that is at it for nine seconds, with the ground and all that grows on it behind it. */
+const SLOPES = /* glsl */`
+precision highp float; precision highp int;
+out vec4 result; uniform int uLayer; uniform highp sampler2D uRelief;
+vec2 relief( ivec2 p ) { return texelFetch( uRelief, p & ( textureSize( uRelief, 0 ) - 1 ), 0 ).xy; }
+void main() {
+  ivec2 p = ivec2( gl_FragCoord.xy );
+  float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)};
+  float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == 3 ? 0.0125 : 0.10;
+  vec2 here = relief( p ), slope = vec2( relief( p + ivec2( 1, 0 ) ).x - relief( p - ivec2( 1, 0 ) ).x, relief( p + ivec2( 0, 1 ) ).x - relief( p - ivec2( 0, 1 ) ).x ) * float( textureSize( uRelief, 0 ).x ) / ( 2.0 * tile );
+  result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.x / full, 0.0, 1.0 ), here.y );
 }`;
 
 export class GroundDetail {
-  readonly target: THREE.WebGLArrayRenderTarget;
-  private drawn = false; private readonly material: THREE.ShaderMaterial;
+  readonly target: THREE.WebGLArrayRenderTarget; private readonly size: number;
+  private drawn = false; private relief: THREE.ShaderMaterial | null = null; private slopes: THREE.ShaderMaterial | null = null; private heights: THREE.WebGLRenderTarget | null = null;
   constructor(size = 1024, anisotropy = 8) {
+    this.size = size;
     this.target = new THREE.WebGLArrayRenderTarget(size, size, 6, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
-    this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / size } }, depthTest: false, depthWrite: false, toneMapped: false });
   }
   get texture() { return this.target.texture; }
-  /** Once; true when it is there. Its program takes the driver a second or more: `whole` asks for it, and this is called again (#10212). */
+  /** Once; true when it is there. Its programs take the driver a while: `whole` asks for them, and this is called again (#10212). */
   draw(renderer: THREE.WebGLRenderer, whole: Whole = plainly): boolean {
-    const { material } = this;
-    if (this.drawn || !whole(() => drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } }), true)) return this.drawn;
-    material.dispose(); return this.drawn = true;
+    if (this.drawn) return true;
+    if (!this.relief) this.begin(renderer.extensions.has('EXT_color_buffer_float'));
+    const relief = this.relief!, { slopes, heights } = this, lay = (i: number, work: () => void) => { relief.uniforms.uLayer.value = i; if (slopes) slopes.uniforms.uLayer.value = i; work(); };
+    if (!whole(() => drawFull(renderer, relief, (draw) => {
+      if (!slopes || !heights) { for (let i = 0; i < 6; i++) lay(i, () => draw(this.target, i)); return; }
+      drawFull(renderer, slopes, (over) => { for (let i = 0; i < LAYER.soft; i++) lay(i, () => { draw(heights); over(this.target, i); }); });
+      lay(LAYER.soft, () => draw(this.target, LAYER.soft));
+    }), true)) return false;
+    this.end(); return this.drawn = true;
   }
-  dispose() { this.target.dispose(); this.material.dispose(); }
+  /** `exact`: heights can be kept as numbers of 32 bits; a slope is the difference of two that may be a hundredth of a millimetre apart. */
+  private begin(exact: boolean) {
+    const step = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, defines = {}) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader, defines, uniforms: { uLayer: { value: 0 }, ...uniforms }, depthTest: false, depthWrite: false, toneMapped: false });
+    if (!exact) { this.relief = step(FRAGMENT, { uTexel: { value: 1 / this.size } }, { AT_ONCE: '' }); return; }
+    this.heights = new THREE.WebGLRenderTarget(this.size, this.size, { depthBuffer: false, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.relief = step(FRAGMENT, {}); this.slopes = step(SLOPES, { uRelief: { value: this.heights.texture } });
+  }
+  private end() { for (const x of [this.relief, this.slopes, this.heights]) x?.dispose(); this.relief = this.slopes = this.heights = null; }
+  dispose() { this.target.dispose(); this.end(); }
 }
 
 /** Full-screen draws that leave the renderer as they found it. */

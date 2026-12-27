@@ -65,8 +65,8 @@ test('a phone keeps the sea it had, letter by letter: a sea that asks for calm h
   const text = (letGo: { x: number; z: number; r: number } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }, m = waterMaterial({ color: '#16507a', opacity: 0.9, still: seaCalm({ calm: 1, shallow: '#6f7f6c' }), letGo }); m.onBeforeCompile(shader as never, undefined as never); return [m.customProgramCacheKey(), sha(shader.vertexShader), sha(shader.fragmentShader), `#${m.color.getHexString()}`]; };
   try {
     page.window = globalThis; page.location = { search: '?quality=phone' }; assert.equal(seaCalm({ calm: 1 }), null);
-    // the texts of 25 Dec 2026, before a sea could be calm
-    assert.deepEqual(text(null), ['l3-water-still', '0bc915c595246f7a', '45789820a949a1b7', '#16507a']); assert.deepEqual(text({ x: 0, z: 0, r: 2400 }), ['l3-water-still-let-go', '0bc915c595246f7a', '4cb9244847cddf8b', '#16507a']);
+    // the texts of 27 Dec 2026, from before a sea could be calm
+    assert.deepEqual(text(null), ['l3-water-still', '0bc915c595246f7a', '09ef330081dce301', '#16507a']); assert.deepEqual(text({ x: 0, z: 0, r: 2400 }), ['l3-water-still-let-go', '0bc915c595246f7a', '7c3e6c2d0a3cfa52', '#16507a']);
   } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
 });
 test('a calm sea has no twinkling points of light, which read as crumbs on it; other water keeps them', async () => {

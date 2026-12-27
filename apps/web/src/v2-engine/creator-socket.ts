@@ -28,10 +28,10 @@ export type Op =
   | { op: 'place'; name: number; kind: string; parent: string; at: Spot; on?: boolean; fields?: Map<number, unknown> }
   | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null }
   | { op: 'remove'; node: string };
-/** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of the newest edit (G4).
+/** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of this creator's newest edit (G4), or of the one whose `first` is `of` (#10541).
  *  `kept` asks and changes nothing: the edits the world keeps for undo, the newest (null) or those before that `first` (#8862;
  *  a `first` may be 0, so 0 never means the newest: #8936). */
-export type Asked = { undo: 'undo' | 'redo' } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
+export type Asked = { undo: 'undo' | 'redo'; of?: number } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
 /** An answer, as the panel reads it: a receipt lists the log entries that carried the edit out, and maps a place's batch name
  *  to its new id (`<scope hex>.<counter>`); an undo's says in `left` what it left as it is, when it did (#9771). */
 export type Frame =
@@ -49,8 +49,9 @@ const AGAIN = new Set(['edit.stale', 'intent.seq-in-use']);
 /** The gateway's protocol version (v2/web/src/source/socket.ts `PROTOCOL`). */
 const PROTOCOL = 2;
 const EXPIRY = 9223372036854775807n;
-/** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes. */
-const UNDO = 5;
+/** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes; `{5: 1, 9: first}` the one
+ *  of that `first` in the kept edits (#10541). */
+const UNDO = 5, WHICH = 9;
 /** #8862: `{8: []}` asks for the newest kept edits, `{8: [first]}` for those before that edit (#8936); a world before it
  *  refuses the bytes unread, under no sequence. */
 const KEPT = 8, UNREAD = 'intent.edit-not-a-batch';
@@ -107,7 +108,7 @@ export function opValue(o: Op): Map<number, unknown> {
 /** The edit intent's value (v2/web/src/panel/edit.ts `editIntent`): by the creator, its sequence, planned against `basis`. */
 export function intentOf(creator: IdValue, sequence: number, basis: Version, asked: Asked): Map<number, unknown> {
   const params = 'undo' in asked
-    ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2]])
+    ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2], ...(asked.of === undefined ? [] : [[WHICH, asked.of] as [number, unknown]])])
     : 'kept' in asked ? new Map<number, unknown>([[KEPT, asked.kept === null ? [] : [asked.kept]]])
     : 'ops' in asked ? new Map<number, unknown>([[1, asked.ops.map(opValue)]])
     : new Map<number, unknown>([[1, asked.sets.map((s) => new Map<number, unknown>([[1, 3], [2, idOf(s.node)], [3, s.field], [4, s.value]]))]]);
@@ -431,10 +432,12 @@ export class V2Creator {
   }
   private entriesAsked: Promise<unknown[] | null> | null = null;
 
-  /** The newest edit undone, or the newest undo redone, and what that took back or brought back, by name (#8862); the
-   *  general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). */
-  async undo(which: 'undo' | 'redo'): Promise<string> {
-    const s = await this.open(), f = await s.edit({ undo: which }), done = which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
+  /** This creator's newest edit undone, or newest undo redone, and what that took back or brought back, by name (#8862);
+   *  the general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). `of`: the
+   *  kept edit of that `first` instead, whoever made it: an operator's of the site is turned only so. */
+  async undo(which: 'undo' | 'redo', of?: number): Promise<string> {
+    const s = await this.open(), f = await s.edit({ undo: which, ...(of === undefined ? {} : { of }) });
+    const done = of !== undefined ? `${which === 'undo' ? 'Undid' : 'Redid'} that edit.` : which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
     const a = f.entries.length ? await keptPage(s, null) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
     const left = f.left ? ` ${f.left[0]!.toUpperCase()}${f.left.slice(1)}.` : '';

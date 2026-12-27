@@ -129,6 +129,6 @@ export const isFarLand = (m: THREE.Material) => { const s = m as THREE.ShaderMat
 export function lightFar(shader: LookShader): boolean {
   if (!FAR.every((text) => shader.fragmentShader.includes(text))) return false;
   for (const text of FAR) shader.fragmentShader = shader.fragmentShader.replace(text, () => text.replace(/uLight/g, '(uLight * uAirFar)'));
-  shader.fragmentShader = `uniform float uAirFar;\n${shader.fragmentShader}`;
+  shader.fragmentShader = `uniform float uAirFar;\n${shader.fragmentShader.replace('float dims = 1.0;', 'float dims = uAirFar;')}`;   // ranges in relief have their own light (#10774)
   return true;
 }

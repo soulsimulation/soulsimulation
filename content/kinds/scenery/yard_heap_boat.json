@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:yard_heap_boat",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A small dry boat on blocks with crates round it.",
+    "boat": "boat",
+    "rowboat": "rowboat",
+    "old_boat": "old boat",
+    "crates": "crates"
+  },
+  "card": { "text": "card", "category": "boat", "synonyms": ["rowboat", "old_boat", "crates"] }
+}

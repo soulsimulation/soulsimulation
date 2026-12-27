@@ -113,6 +113,7 @@ use replica::encode::{self, Name};
 use replica::hatch::Loaded;
 use replica::host::{Answers, Hatch, Host, Progress, Read, Skill};
 use replica::ids::Id;
+use replica::kinds::newer;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value;
 use replica::time::Micros;
@@ -1030,6 +1031,10 @@ pub enum Effect {
     /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
     /// and releases no one: each member leaves by its own leave.
     End { why: Name, roles: Vec<Name> },
+    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` by its role `by` (their link
+    /// types, #10932): the world makes the actor's own give of it, as if it had asked itself. It changes nothing: each
+    /// of them takes it by its own yes, or leaves it.
+    Offer { kind: Name, to: Name, by: Name },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1396,7 +1401,7 @@ pub fn bind_effects_in(
 /// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
 /// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
-/// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
+/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24) and an `offer` ([`Effect::Offer`], #10932). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
 /// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
@@ -1411,6 +1416,10 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return refuse("form-unknown", form);
     };
+    // #11180: whoever starts it, a timer or a role's part too.
+    if let Some(word) = newer::of_act(entry, form) {
+        return refuse(newer::REFUSED, newer::says(form, word));
+    }
     let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
     // The form's `reparent` into `into`, if it has one: its index.
     let reparent = |into: &Value| {
@@ -1595,6 +1604,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
+            ("offer", _) => offer(entry, f, e)?,
             (other, _) => return refuse("effect-not-built", other),
         });
         // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
@@ -1617,6 +1627,23 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
         out.push(end);
     }
     Ok(out)
+}
+
+/// An `offer` of what the actor holds of a kind to a role of the node (#10932), bound as the entry says it
+/// ([`replica::kinds::handed::offered`]): `effect-malformed` where it does not, so a role that does not say it is handed
+/// that kind by the actor's role is never asked.
+fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
+    let [held, to, by] =
+        replica::kinds::handed::offered(entry, form, e).map_err(|(at, why)| Refusal {
+            name: "effect-malformed",
+            detail: format!("offer.{at}: {why}"),
+        })?;
+    let kind = text(entry.get("kind"), "kind")?;
+    Ok(Effect::Offer {
+        kind: a_name(held)?,
+        to: a_name(&replica::audience::link_type(kind, to))?,
+        by: a_name(&replica::audience::link_type(kind, by))?,
+    })
 }
 
 /// A form's `ends` (#6929): the text key of why its activity is over once its effects are written, bound to
@@ -2429,6 +2456,9 @@ pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
 pub struct Limits {
     pub walk: Micros,
     pub step_move: Micros,
+    /// The longest movement of a creator's kind the run makes, with its margin (#10933), 0 when it makes none: such a
+    /// movement may last a minute, so its step is given that when it is more ([`Limits::of_move`]).
+    pub own_move: Micros,
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
@@ -2442,10 +2472,18 @@ impl Default for Limits {
         Limits {
             walk: 60_000_000,
             step_move: 10_000_000,
+            own_move: 0,
             speed: 1_400_000,
             tick: 50_000,
             on_spot: false,
         }
+    }
+}
+
+impl Limits {
+    /// The deadline of a move step.
+    pub fn of_move(&self) -> Micros {
+        self.step_move.max(self.own_move)
     }
 }
 
@@ -3133,7 +3171,7 @@ impl Runner {
                 self.again_move = false;
                 self.recorded = self.since;
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 Next::Move {
                     name: mv,
                     node: on.unwrap_or(self.node),
@@ -3355,7 +3393,7 @@ impl Runner {
                     host.clear_timer(t);
                 }
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 // A record again once REWRITE_US have passed since the last, so a viewer who comes in mid-dance (a
                 // page opened, reloaded or caught up) is given it within that long; else none.
                 let now = host.now();

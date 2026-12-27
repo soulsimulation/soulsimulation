@@ -1,9 +1,15 @@
 //! The world: tree, clock, controllers, movers, log. Native only (Engine v2, #2635). Empty so far (K1, #2638).
 #![forbid(unsafe_code)]
 
+/// `eprintln!` in this library: a line the clock says never holds it up (#6395, [`said::line`]).
+macro_rules! eprintln {
+    ($($line:tt)*) => { $crate::said::line($crate::said::To::Err, format!($($line)*)) };
+}
+
 pub mod activity;
 pub mod assembly;
 pub mod audit;
+pub mod borders;
 pub mod checkpoint;
 pub mod clock;
 pub mod commit;
@@ -11,6 +17,7 @@ pub mod compare;
 pub mod controller;
 pub mod courses;
 pub mod daylight;
+pub mod decks;
 pub mod edit;
 pub mod expiry;
 pub mod forms;
@@ -34,12 +41,14 @@ pub mod recorder;
 pub mod refresh;
 pub mod roam;
 pub mod routes;
+pub mod said;
 pub mod setdown;
 pub mod slots;
 pub mod speech;
 pub mod spots;
 pub mod structure;
 pub mod text;
+pub mod threads;
 pub mod timed;
 pub mod timers;
 pub mod tracks;

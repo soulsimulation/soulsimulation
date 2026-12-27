@@ -27,7 +27,8 @@ void test('panes and round bodies share one shader with values of their own; not
   const a = pane('pane-1'), b = pane('x:round'), both = pane('pane:round'), wall = pane('wall'), solid = pane('pane-2', 1, { transparent: false });
   const look = view('full', a, b, both, wall, solid);
   assert.deepEqual([a, b, both, wall, solid].map(film), [[0.1, 0.75, 3, 1], [0.08, 1.3, 3, 1.4], [0.08, 1.3, 3, 1.4], undefined, undefined]);
-  assert.equal(compile(a).fragmentShader, compile(b).fragmentShader);
+  const fill = /\n\t#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS[\s\S]*?filmFill\.directSpecular[^\n]*\n\t#endif/;
+  assert.equal(compile(a).fragmentShader.replace(fill, ''), compile(b).fragmentShader, 'but for the fill, which panes do not mirror');
   assert.deepEqual([a, wall].map((m) => (m.material as THREE.Material).premultipliedAlpha), [true, false]);
   look.set(false);
   assert.equal((a.material as THREE.Material).premultipliedAlpha, false);
@@ -44,6 +45,18 @@ void test('three still has the names the film reads, and a shader without them i
   assert.ok(physical.indexOf('<opaque_fragment>') < physical.indexOf('<tonemapping_fragment>') && physical.indexOf('<fog_fragment>') < physical.indexOf('<premultiplied_alpha_fragment>'));
   const a = pane('pane-1'), look = view('full', a), text = '#include <common>\n#include <opaque_fragment>';
   assert.equal(compile(a, text).fragmentShader, text);
+  look.dispose();
+});
+
+void test('a pane mirrors the lights that throw a shadow, and not the page\'s fill, which stands for no sun', () => {
+  const a = pane('pane-1'), b = pane('x:round'), look = view('full', a, b), text = compile(a).fragmentShader;
+  const asked = /#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS([\s\S]*?)filmSpark = max\( filmSpark - filmFill\.directSpecular/.exec(text);
+  assert.ok(asked, 'taken out only where another light throws a shadow'); assert.ok(asked[1].includes('#if UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS'), 'those with a shadow come first, and stay');
+  assert.ok(text.includes('vec3 filmMirror = filmSpark + ')); assert.ok(!compile(b).fragmentShader.includes('filmFill'), 'round bodies keep it');
+  // what it calls is still in three under these names, and has these parts
+  const { lights_fragment_begin: lights, common } = THREE.ShaderChunk;
+  for (const call of ['getDirectionalLightInfo( directionalLight, directLight );', 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );']) assert.ok(lights.includes(call), call);
+  assert.match(common, /struct ReflectedLight \{\s*vec3 directDiffuse;\s*vec3 directSpecular;\s*vec3 indirectDiffuse;\s*vec3 indirectSpecular;\s*\};/);
   look.dispose();
 });
 

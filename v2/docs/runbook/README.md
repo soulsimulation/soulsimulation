@@ -30,6 +30,7 @@ examples on the other pages against their source files. It reads the documents a
 
 - [install.md](install.md): what the install put where, and the owner's steps after it.
 - [log-shipping.md](log-shipping.md): how each world's log reaches the bucket, and its two marks.
+- [operators.md](operators.md): who may edit every world of the site, and how that is given and taken away.
 - [mcp.md](mcp.md): the MCP endpoint that apps which take only a URL use to run a Soul.
 - [limits-run.md](limits-run.md): the limits run (0.133 P3), measured once on the production machine after every world has moved.
 

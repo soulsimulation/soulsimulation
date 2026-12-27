@@ -752,6 +752,39 @@ fn a_thing_borrowing_an_entry_sits_at_its_own_slots() {
     );
 }
 
+/// #4932: a way whose facts say how it is driven is a road (field 120), beside its line and its width; one that does not
+/// say so is only a way, and one whose numbers do not read is refused.
+#[test]
+fn a_way_that_says_how_it_is_driven_is_a_road() {
+    let with = |road: &str| {
+        let text = SMALL.replace(
+            r#"    {"id": "e_lake""#,
+            &format!(
+                r#"    {{"id": "e_way", "def": "core-lake@1", "ref": "core-lake@1", "parent": null,
+     "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "a way", "worldShape": true,
+     "shape": {{"path": [[40000, 0], [40000, 30000]], "width": 8000{road}}}}},
+    {{"id": "e_lake""#
+            ),
+        );
+        assert_ne!(text, SMALL);
+        load(&text)
+    };
+    let field = |road: &str| {
+        let im = with(road).expect("loads");
+        let id = im.nodes["e_way"];
+        let n = im.tree.node(im.tree.handle(id).unwrap()).unwrap();
+        assert!(n.fields().contains_key(&16) && n.fields().contains_key(&17));
+        n.fields()
+            .get(&replica::road::F_ROAD)
+            .map(|v| replica::road::read(v).unwrap().unwrap())
+    };
+    let road = |both, left| Some(replica::road::Road { both, left });
+    assert_eq!(field(""), None);
+    assert_eq!(field(r#", "road": [2]"#), road(true, false));
+    assert_eq!(field(r#", "road": [1, 1]"#), road(false, true));
+    assert!(with(r#", "road": [3]"#).is_err());
+}
+
 /// A court far from the world's origin, as Eden 2026 places its tennis courts (an area with no pose: its outline in the
 /// world's frame, 12 m across x and 18 m along z): `kind` its kind's name, `entry` the entry it names, if any.
 fn with_court(kind: &str, entry: Option<&str>) -> String {

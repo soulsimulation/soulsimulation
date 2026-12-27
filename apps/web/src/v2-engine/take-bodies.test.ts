@@ -9,7 +9,7 @@ import { entityOf, V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 import { bodySlotsOf, bodiesUrl, catalogueOf, defaultLookOf, entityWithLook, heldAt, legacyBodyOf, lookBodyOf, LOOKS, postureOf, propOf, seatOf } from './take-bodies.ts';
 import { lookBody } from '../humanoid/look.ts';
-import { PROPS, carriedProp, carrySide } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { PROPS, carriedProp, carrySide, propFor } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
 
@@ -100,7 +100,7 @@ test('the pure parts: seats, postures, props and what is held when', () => {
   assert.equal(postureOf({ height: 400, lie: true }), 'lie');
   assert.equal(propOf('eden:tea-cup@1'), 'cup');
   assert.equal(propOf('eden:paperback_book@2'), 'book');
-  assert.equal(propOf('eden:crate@1'), 'tool');
+  assert.equal(propOf('eden:crate@1'), 'thing', 'one with no stand-in is not drawn as another thing');
   assert.equal(propOf('eden:basket@1'), 'basket', 'a basket is drawn as one, not as a tool');
   assert.equal(propOf('eden:dumbbell_2kg@1'), 'dumbbell');
   const held = [{ at: 10, prop: 'cup' }, { at: 20, prop: null }];
@@ -222,6 +222,7 @@ test('V5: a state that lists a seated body before its chair (a history bundle\'s
 test('every prop the page hands the old renderer is one it draws; a held book is carried closed and read open', () => {
   for (const k of ['book', 'cup', 'mug', 'plate', 'hammer', 'tulip', 'basket', 'letter', 'pen', 'brush', 'spoon', 'bread', 'apple', 'guitar', 'dumbbell_2kg'])
     assert.ok((PROPS as readonly string[]).includes(propOf(`eden:${k}@1`)), `${k}: ${propOf(`eden:${k}@1`)}`);
+  assert.equal(propFor('cook', propOf('eden:crate@1')), 'thing', 'nor is the tool of what the body does drawn for a held thing without a stand-in');
   assert.equal(carriedProp('book', 'idle'), 'tome');
   assert.equal(carriedProp('book', 'walk'), 'tome', 'walking with it, the book is closed');
   assert.equal(carriedProp('book', 'read'), 'book', 'read, it is open in both hands');
@@ -240,7 +241,11 @@ test('whoever sits in the open car rests the feet on its floor: a contact point 
     assert.deepEqual(seatOf('eden:open_car@1', p.row, p), { height: p.row[2] - top, lie: false }, 'the body stands on the floor, its seat as high as a chair over it');
   }
   // What is pedalled has its cranks for the feet, and a chair stands on the ground.
-  for (const kind of ['vehicles/bicycle', 'vehicles/open_bus']) for (const p of bodySlotsOf(read(kind))) assert.equal(p.feet, undefined, kind);
+  for (const p of bodySlotsOf(read('vehicles/bicycle'))) assert.equal(p.feet, undefined, 'bicycle');
+  // #10926: whoever drives the bus has both hands on its wheel and the feet on its floor; its riders hold nothing, and have the floor that is drawn (#11278).
+  const bus = bodySlotsOf(read('vehicles/open_bus'));
+  assert.deepEqual(bus.map((p) => [p.row[0], p.holds, p.feet, p.line]), [[1, undefined, 620, undefined], [2, undefined, 620, undefined], [3, undefined, 620, undefined], [4, [700, 1290, 4620], 600, true]]);
+  assert.deepEqual(bodySlotsOf(read('vehicles/open_car')).filter((p) => p.line), [], 'the car goes by its own steering, along no line');
   // Turned about, the point before a place is before it still.
   const turned = { owner: 'thing', points: { rest: { role: 'contact', at_mm: [500, 150, 0] } }, slots: { a: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: 90000 }, b: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: -90000 } } };
   assert.deepEqual(bodySlotsOf(turned).map((p) => p.feet), [150, undefined]);

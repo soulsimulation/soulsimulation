@@ -25,16 +25,20 @@ const TICK_FAR: i64 = 150_000;
 const NEAR: i64 = 18;
 /// A standard body's radius and height, µm.
 const BODY: (i64, i64) = (280_000, 1_750_000);
+/// How high it reaches, µm.
+const REACH: i64 = 2_060_000;
 
 pub(super) struct Deck {
     pub(super) w: Seeded,
-    server: Served,
+    pub(super) server: Served,
     socket: PathBuf,
     author: (Id, Actor),
     pub(super) hands: Vec<Hand>,
     pub(super) bodies: Vec<Id>,
-    slots: Vec<(String, J)>,
+    pub(super) slots: Vec<(String, J)>,
     pub(super) row: Id,
+    /// How high the tallest of them reaches above its feet, µm.
+    pub(super) reach: i64,
     loose: BTreeMap<u64, Id>,
     floors: [Id; 2],
 }
@@ -113,6 +117,7 @@ impl Deck {
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut k = Deck {
             row: ids[&1],
+            reach: REACH,
             loose: (0..loose.len() as u64)
                 .map(|n| (n, ids[&(n + 2)]))
                 .collect(),
@@ -168,9 +173,15 @@ impl Deck {
             hands,
             slots,
             row,
+            reach: REACH,
             loose: BTreeMap::new(),
             floors: [row; 2],
         }
+    }
+
+    /// Where the creator's edits go, and who that is.
+    pub(super) fn creator(&self) -> (&Path, (Id, Actor)) {
+        (&self.socket, self.author)
     }
 
     fn number(&self, name: &str) -> u64 {
@@ -235,7 +246,7 @@ impl Deck {
     }
 
     /// Where body `b` last was, mm from the row's middle.
-    fn mm(&self, b: Id) -> [i64; 3] {
+    pub(super) fn mm(&self, b: Id) -> [i64; 3] {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let ground = t.handle(self.w.ground).unwrap();
@@ -683,7 +694,7 @@ impl Deck {
             "{name}: {ticks} ticks, seated {done}"
         );
         assert!(
-            far <= 700_000 && high <= 2_060_000,
+            far <= 700_000 && high <= self.reach,
             "{name}: said to hold it from {far} µm off, {high} µm below it"
         );
         assert!(bad.is_empty(), "{name}: {bad:#?}");

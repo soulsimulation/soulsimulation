@@ -16,6 +16,35 @@ use super::*;
 
 const M: i64 = 1_000_000;
 
+/// A driver waits for those on their way in for ten seconds in all, however many come one after the other; one told to wait
+/// long ago waits anew.
+#[test]
+fn a_driver_waits_ten_seconds_in_all_for_those_on_their_way_in() {
+    let mut since = 5 * M;
+    let waits = [5, 9, 15, 16, 40, 65].map(|s| waits_on_for(&mut since, s * M));
+    assert_eq!(waits, [true, true, true, false, false, false]);
+    assert!(waits_on_for(&mut since, 66 * M));
+    assert_eq!(since, 66 * M);
+}
+
+/// One who is on the way in, breaks off and starts again, over and over, holds a thing for those ten seconds and no longer.
+#[test]
+fn whoever_breaks_off_and_starts_again_holds_it_no_longer() {
+    let at = Vec3::new(5_650_000, 0, -8 * M);
+    let (mut e, _, c, _, thing) = on_its_way_past(Some(at));
+    e.road.on.remove(&thing);
+    let b = c.bodies().find(|b| b.pose.position == at).expect("them");
+    let (who, (ground, there)) = (b.id, sim::index::place_of(b));
+    let mut waits = |s: i64| {
+        let comes = if s % 3 == 2 { vec![] } else { vec![who] };
+        e.steer_leaves(thing, comes);
+        let waits = e.still_comes(&c, (thing, there, ground), thing, (5 + s) * M);
+        waits.is_some()
+    };
+    let held: Vec<i64> = (0..=30).filter(|s| waits(*s)).collect();
+    assert_eq!(held, [0, 1, 3, 4, 6, 7, 9, 10]);
+}
+
 /// What the engine wrote is taken by the world.
 fn taken(e: &Engine, tree: &mut Tree, mut out: Vec<Effect>) {
     for (e, n) in out.iter_mut().zip(tree.next()..) {
@@ -311,6 +340,8 @@ fn on_its_way_past(third: Option<Vec3>) -> (Engine, Tree, Controller, Town, Id) 
         to: to.at,
         does: Does::Goes,
         ways: 0,
+        near: 0,
+        stands: None,
     };
     let going = Moving {
         make: make(),
@@ -594,7 +625,7 @@ fn looks_at(e: &mut Engine, tree: &Tree, c: &Controller, id: Id, now: Micros) ->
     let mut d = e.road.on.remove(&id).expect("on its way");
     let phase = d.going.span(now)[0];
     e.drive_waits(tree, c, id, &mut d, phase, now);
-    let said = (d.order.does, d.looks == Looks::Ask(d.order.to, None));
+    let said = (d.order.does, d.looks == Looks::Ask((d.order.to, 0), None));
     e.road.on.insert(id, d);
     said
 }
@@ -667,4 +698,168 @@ fn i4932_of_two_in_each_others_way_one_goes_first() {
     println!("#4932 they look for a way round at {asks:?}");
     let when = [(first, start + WAITS), (then, start + WAITS_BY)];
     assert_eq!(asks, BTreeMap::from(when));
+}
+
+/// How far from the point another place will do, in the tests of two steered to one.
+const NEAR: i64 = 6 * M;
+
+/// Two on their way to one point that let them stand near it: the first comes to stand at it, and the other looks for a
+/// way round; with the way on from where that stands to `end`.
+fn two_to_one(end: Pose) -> (Engine, Tree, Controller, Town, [Id; 2], (Pose, Found)) {
+    let start = 6_000_000;
+    let from = Pose {
+        at: [8 * M, -8 * M],
+        yaw: 0,
+    };
+    let (mut e, tree, c, town, [one, two]) = two_that_wait(from, end, start);
+    for d in e.road.on.values_mut() {
+        (d.order.to, d.order.near) = ([5 * M, 8 * M], NEAR);
+    }
+    let d = e.road.on.get_mut(&two).unwrap();
+    d.looks = Looks::Out(None);
+    let is = d.going.at(start + WAITS);
+    (
+        e,
+        tree,
+        c,
+        town,
+        [one, two],
+        (is, Found::Way(vec![is, end])),
+    )
+}
+
+/// A way that comes back to a place another comes to stand at by now is not gone: the next place is looked for, no more
+/// often than any way round, and then it is put down. Whichever of the two came back first: of two that were searched at
+/// once the first taken holds the place.
+#[test]
+fn i4932_a_place_taken_while_its_way_was_searched_is_not_gone_to() {
+    let end = Pose {
+        at: [5 * M, 8 * M],
+        yaw: 0,
+    };
+    let (mut e, tree, c, town, [one, two], (from, found)) = two_to_one(end);
+    let mut slots = Slots::new();
+    let now = 6_000_000 + WAITS;
+    let to = e.road.on[&two].order.to;
+    let mut back = |e: &mut Engine, id: Id, from: Pose, found: &Found| {
+        let d = e.road.on.get_mut(&id).unwrap();
+        (d.looks, d.unwritten) = (Looks::Out(None), false);
+        e.way_round(
+            &tree,
+            &c,
+            &mut slots,
+            &town,
+            (id, from, to, found.clone()),
+            now,
+        );
+        let d = &e.road.on[&id];
+        assert!(d.unwritten, "a world started anew goes on from there");
+        (d.looks, d.order.ways, d.order.does)
+    };
+    for ways in 1..=WAYS_MOST {
+        let (looks, n, does) = back(&mut e, two, from, &found);
+        assert_eq!((looks, n), (Looks::Ask((to, NEAR), None), ways), "{does:?}");
+    }
+    let (looks, _, does) = back(&mut e, two, from, &found);
+    assert!(looks == Looks::No && matches!(does, Does::Stops { .. }));
+    // The first is steered away, or is told to stop where it is: it comes to stand there no more.
+    let (mut e, tree, c, town, [_, two], (from, found)) = two_to_one(end);
+    e.road.on.get_mut(&one).unwrap().order.does = Does::Stops { on: None };
+    let mut slots = Slots::new();
+    e.way_round(&tree, &c, &mut slots, &town, (two, from, to, found), now);
+    let d = &e.road.on[&two];
+    assert!(d.order.does == Does::Goes && d.order.stands == Some(end.at));
+    // Now the first's own way there comes back late: the other holds the place.
+    let d = e.road.on.get_mut(&one).unwrap();
+    d.does(Does::Waits {
+        since: now - WAITS,
+        until: now,
+        on: None,
+        round: true,
+    });
+    d.looks = Looks::Out(None);
+    let from = d.going.at(now);
+    let late = (one, from, to, Found::Way(vec![from, end]));
+    e.way_round(&tree, &c, &mut slots, &town, late, now);
+    let d = &e.road.on[&one];
+    assert_eq!(d.looks, Looks::Ask((to, NEAR), None), "{:?}", d.order);
+}
+
+/// What comes to stand near a point: each on its way where that ends, or where it brakes to a stand; and never what only
+/// goes by there.
+#[test]
+fn i4932_only_where_another_ends_is_kept_from_whoever_comes_to_stand() {
+    let end = Pose {
+        at: [8 * M, 20 * M],
+        yaw: 0,
+    };
+    let (mut e, tree, _, town, [one, two], _) = two_to_one(end);
+    let (slots, now) = (Slots::new(), 6_000_000);
+    let to = [5 * M, 8 * M];
+    let about = |e: &Engine, id: Id| -> Vec<Pose> {
+        let all = e.parked_about(&tree, &slots, &town, (id, to), now);
+        all.iter().map(|p| p.at).collect()
+    };
+    assert_eq!(about(&e, one), [end], "past there, not at it");
+    let order = |e: &Engine, id: Id| e.road.on[&id].order;
+    let poses = |x: i64| {
+        [
+            Pose {
+                at: [x, -8 * M],
+                yaw: 0,
+            },
+            Pose {
+                at: [x, 8 * M],
+                yaw: 0,
+            },
+        ]
+    };
+    let goes = |e: &Engine, x: i64, near: i64| {
+        let order = Order {
+            near,
+            ..order(e, one)
+        };
+        e.leaves_room(&tree, &slots, &town, (one, &make(), order), &poses(x), now)
+    };
+    assert!(goes(&e, 8 * M, NEAR), "the other goes by there");
+    e.road
+        .on
+        .get_mut(&two)
+        .unwrap()
+        .does(Does::Stops { on: None });
+    let is = about(&e, one);
+    assert_eq!(is, [e.road.on[&two].going.at(now)], "it stops where it is");
+    // Put down and not on the walkers' map yet it holds its place, for whoever may stand elsewhere.
+    let there = Pose {
+        at: [5 * M, 8 * M],
+        yaw: 0,
+    };
+    let d = e.road.on.remove(&two).unwrap();
+    e.road
+        .parked
+        .insert(two, Swept::standing(&d.going.make, there));
+    assert_eq!(about(&e, one), [there]);
+    assert!(!goes(&e, 5 * M, NEAR) && goes(&e, 5 * M, 0) && goes(&e, 9 * M, NEAR));
+}
+
+/// What a steer lets the thing do is read again as it was written; one without another place is written as ever.
+#[test]
+fn i4932_how_near_will_do_is_kept_with_the_order() {
+    let (e, _, _, _, thing) = on_its_way();
+    let order = e.road.on[&thing].order;
+    let Value::Map(m) = order.to_value() else {
+        panic!("a map")
+    };
+    assert_eq!(m.keys().copied().collect::<Vec<_>>(), [1, 5, 6]);
+    let near = Order {
+        near: NEAR,
+        stands: Some([4 * M, 3 * M]),
+        ..order
+    };
+    for o in [order, near] {
+        assert_eq!(Order::read(&o.to_value()), Some(o));
+    }
+    let far = |v: i64| super::near(&BTreeMap::from([(2, int(v))])).ok();
+    assert_eq!(super::near(&BTreeMap::new()).ok(), Some(0));
+    assert_eq!([far(-1), far(NEAR), far(9 * M)], [None, Some(NEAR), None]);
 }

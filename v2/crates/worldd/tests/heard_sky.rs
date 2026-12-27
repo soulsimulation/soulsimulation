@@ -24,6 +24,11 @@ use worldd::answers::{self, Config, Event, Ran, World};
 use worldd::bodies::{Bodies, Placed};
 use worldd::checkers::toggles;
 
+#[path = "heard_sky/own_rule.rs"]
+mod own_rule;
+#[path = "heard_sky/rule_module.rs"]
+mod rule_module;
+
 const LINEAGE: Scope = Scope([0xc5; 16]);
 
 fn name(s: &str) -> Name {

@@ -1,0 +1,17 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-27 (#11264). core-hammock@1 has a new hash: its cloth is hollow and lies at the height of the place, in place of a solid body that whoever lay in it sank into. Its overrun of the draw budget, documented before for the same two fields, is the same 12 draws: only under construction, where the scaffold is drawn too, and in one random sample. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-hammock@1",
+      "hash": "efc9f5c1556e4bef3f30419cd063ff5e1f36d9c616db02cc1dee24ff33d00f77",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "12 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[1]"
+      ]
+    }
+  ]
+}

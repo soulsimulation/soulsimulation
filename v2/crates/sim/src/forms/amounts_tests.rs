@@ -3350,6 +3350,64 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
     assert_eq!(remove(a, &[(a, user)]).expect("the parked one is free"), 1);
 }
 
+/// A body is never removed by a form, nor does one go with what is: named itself, standing on the thing the form is
+/// done at, it is `not-a-thing`; the thing in that one's place that it stands on is `thing-in-use`, and is removed once
+/// nobody is on it.
+#[test]
+fn a_removal_takes_no_body_and_nothing_a_body_stands_on() {
+    let b = Bench::new(3, 1, &[0]);
+    let (deck, upper) = (id(100), id(101));
+    let kinds = "{1: \"f4:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}\n\
+         {1: \"f4:walker\", 2: \"family\"}\n\
+         {1: \"f4:deck\", 2: \"thing\", 6: {1: [\"thing\"]}, 11: [\"body\"]}";
+    let tree = |third_on: u64| {
+        let world = format!(
+            "{{1: [], 2: {{}}, 3: [{{1: 1, 2: \"f4:ground\"}}, {{1: 2, 2: \"f4:walker\", 3: 1}}, \
+             {{1: 100, 2: \"f4:deck\", 3: 1}}, {{1: 101, 2: \"f4:deck\", 3: 100, 4: 1}}, \
+             {{1: 3, 2: \"f4:walker\", 3: 100}}, {{1: 4, 2: \"f4:walker\", 3: {third_on}}}], 4: []}}"
+        );
+        Tree::load(&parse_world(&parse_kinds(kinds).expect("kinds"), &world).expect("a world"))
+            .expect("loads")
+            .0
+    };
+    let limits = super::amounts::limits(&b.kinds);
+    let remove = |tree: &Tree, other: Id| {
+        let args = BTreeMap::from([("other".to_owned(), other)]);
+        let effect = bind_effects_with(&b.entry, "remove", &args).expect("bound")[0].clone();
+        let cx = super::amounts::Cx {
+            view: View { tree, out: &[] },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&b.header),
+            body: id(2),
+            soul: id(2),
+            hands: &[],
+            controller: &b.p.c,
+            node: deck,
+            reserved: &[],
+            used: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
+            body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
+        };
+        cx.entries(&mut Minter::new(Scope([0xe5; 16])), &effect)
+            .map(|out| out.len())
+    };
+    let on_it = tree(101);
+    let why = remove(&on_it, id(3)).expect_err("a body");
+    assert_eq!(why.name, "not-a-thing", "{}", why.detail);
+    assert!(why.detail.contains("next: name a thing"), "{}", why.detail);
+    let why = remove(&on_it, upper).expect_err("a body stands on it");
+    assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
+    assert_eq!(remove(&tree(1), upper).expect("nobody is on it"), 1);
+}
+
 /// #8899: a thing made into a hand is put there by the one rule of free hands (`slots::hands::free_hands`). The kind is
 /// two-handed: the first made fills both of the body's hands, so the second is refused `hands-full`, where before it was
 /// made into the other hand, its slot being empty.

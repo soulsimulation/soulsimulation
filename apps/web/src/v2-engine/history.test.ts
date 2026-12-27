@@ -99,6 +99,33 @@ test('a window past the newest bundle (a quiet minute writes none) is played fro
   assert.ok(Math.abs(at(got[0]) - 20) < 0.01 && Math.abs(at(got.at(-1)!) - 20) < 0.01, `${at(got[0])} m: where it stopped`);
 });
 
+test('a moment long after the last kept minute makes its own seconds, not the hour before them, and they are the same', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // the minute 0:00 to 1:00 and the next one two hours later: an hour kept as its first minute, or a still stretch
+  const sky = { 60: 86_400, 61: Date.UTC(2026, 5, 21, 10, 30) * 1000 }, NEXT = T0 + 120 * BUNDLE;
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const start = m.at < NEXT ? T0 : NEXT, samples: Seeked['samples'] = [];
+    for (let t = start; t <= start + 31_000_000; t += 1_000_000) samples.push(['b.7', 'w.0', null, t, t - start, 0, 0]);
+    const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: start === T0 ? NEXT : null, nodes: [{ ...place, sky }, body(0)], samples: [], timeline: { from: start, transitions: samples.map((x) => ({ at: x[3], nodes: [], removed: [], samples: [x] })) } } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const made = new Set<number>(), real = V2Bridge.prototype.receive;
+  V2Bridge.prototype.receive = function (m) { real.call(this, m); for (const c of this.view.takes.chunks) made.add(c.fromTick); };
+  try {
+    for (const minutes of [1.5, 20, 59, 100, 119.7]) { // the last goes on into the next kept minute
+      const read = (from: number, limit: number) => new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }).chunks(from, to, limit, undefined, (NEXT + 10 * BUNDLE) / TICK_US);
+      const from = (T0 + minutes * BUNDLE) / TICK_US, to = from + 40 * TICKS;
+      made.clear();
+      const got = await read(from, 120), count = made.size;
+      assert.equal(got.length, 40, `${minutes} min: every second of the window`);
+      assert.ok(count <= 40 + 120, `${minutes} min after the kept minute began: ${count} seconds made for 40`);
+      // the same seconds of one window that is read from the kept minute on, which makes all of them on the way
+      const all = await read(T0 / TICK_US, Infinity);
+      assert.deepEqual(got, all.filter((c) => c.fromTick >= from), `${minutes} min: the seconds themselves`);
+    }
+  } finally { V2Bridge.prototype.receive = real; }
+});
+
 test('the history export: the route\'s, else beside the stream\'s views', () => {
   assert.equal(historyBase('/s/w/eden/views/a/b/', { v2History: '/s/w/eden/history/' }), '/s/w/eden/history/');
   assert.equal(historyBase('/s/v2w/views/a/b/', {}), '/s/v2w/history/');
@@ -362,6 +389,14 @@ test('#3358: a read ahead asks the worker for the window\'s first bundle, from t
     assert.equal(posted.length, n + 1, 'the same window is not asked for twice');
     await link.prepare(first / TICK_US - 100, null, true); // a link to before the world began: its day at once, then from the first moment
     assert.deepEqual(posted.slice(n + 1).map((m) => [m.at, m.floor]), [[first - 100 * TICK_US - 10_000_000, day * DAY], [first, first]]);
+    // a browser that asks to save data: a link's moment is read, nothing on a guess
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), m = posted.length;
+    Object.defineProperty(globalThis, 'navigator', { value: { connection: { saveData: true } }, configurable: true });
+    try {
+      await h.prepare(back, now / TICK_US); await h.foresee(now - 60_000_000, now); assert.equal(posted.length, m);
+      await link.prepare(back, null, true); assert.equal(posted.length, m + 1);
+    } finally { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete (globalThis as { navigator?: unknown }).navigator; }
+    await h.foresee(now - 60_000_000, now); assert.deepEqual([posted.length, posted.at(-1)!.ahead], [m + 2, 'newest']);
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }
@@ -516,4 +551,36 @@ test('#10378: who left while the world kept nothing is gone from the next kept m
   assert.deepEqual(there, [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) => [t, t < 0 ? 3 : 1]));
   const moved = (t: number) => h.moved((T0 + HOUR + t * S) / 1000).map((b) => b.id);
   assert.deepEqual([moved(-2), moved(-0.1), moved(0.1), moved(3)], [['a.1'], ['a.1'], [], []]);
+});
+
+// #11025: a wheel or a merry-go-round moves on by one seat every three minutes. The past read the way of a thing, not of its seats: its
+// riders sat where the seats were built and the ring under them stood as the live copy last had it.
+test('#11025: looking back over a step of a ring, its riders and the ring go round together, a ring nobody rides too', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const { nodeRec } = await import('./history-nodes.ts'), { coursesOver } = await import('./course-samples.ts'), { decode, encode } = await import('cborg');
+  const { seatTurnAt, setSeatTurns } = await import('./seat-turns.ts'), { setV2History } = await import('./history.ts'), { layerId } = await import('./entity-id.ts');
+  const R = 3_000_000, STEP = Math.PI / 3, HALF = STEP / 2, six = [0, 1, 2, 3, 4, 5], id = (n: number) => [new Uint8Array(16).fill(7), n] as [Uint8Array, number];
+  const on = (k: number, a: number) => [Math.round(R * Math.sin(k * STEP + a)), 1_000_000, Math.round(R * Math.cos(k * STEP + a))];
+  const turned = (t: number) => HALF + STEP * Math.min(1, Math.max(0, (t - T0 - 30_000_000) / 2_500_000)); // stands half a step on, and from 0:30 goes one on
+  const courseAt = ((f: Uint8Array, t: bigint) => [...on(decode(f) as number, turned(Number(t))).map(BigInt), 0n, 0n, 0n]) as never;
+  const ring = (n: number, x: number) => ({ ...nodeRec(new Map<number, unknown>([[1, id(n)], [2, 'test:ring@1'], [3, id(0)], [6, new Map([[88, new Map(six.map((k) => [k + 1, k]))]])],
+    [7, new Map<number, unknown>([[2, [x, 0, 0]], [3, [Q, 0, 0, 0]]])]])), slots: six.map((k) => { const p = on(k, 0); return [k + 1, p[0] / 1000, p[1] / 1000, p[2] / 1000, 0, 1]; }) });
+  const floor = nodeRec(new Map<number, unknown>([[1, id(0)], [2, 'souls:place@1'], [7, new Map<number, unknown>([[2, [0, 0, 0]], [3, [Q, 0, 0, 0]]])]]));
+  const ridden = ring(1, 0), empty = ring(2, 20_000_000), rider = { ...body(0), parent: ridden.id, slot: 2 }, nodes = [floor, ridden, empty, rider];
+  assert.deepEqual(Object.values(ridden.seats!), six.map((k) => encode(k)), 'the past reads the way of each seat');
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes, samples: [], courses: coursesOver(courseAt, nodes as never, [], T0, T0 + BUNDLE) } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent)); }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  setV2History(h); setSeatTurns({ at: () => ({ axis: 'y', angle: 2 }), entities: () => [] }); // the live copy knows only the last minutes
+  try {
+    const from = (T0 + 26_000_000) / TICK_US, got = await h.chunks(from, from + 12 * TICKS, 12); assert.equal(got.length, 12);
+    for (const s of [27, 30.5, 31.5, 33, 36]) {
+      const tick = T0 / TICK_US + Math.round(s / 0.05), c = got.find((x) => x.fromTick <= tick && tick < x.toTick)!, a = turned(tick * TICK_US);
+      const p = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * 0.05).entities[E].p, seat = on(1, a);
+      assert.ok(Math.hypot(p[0] - seat[0] / 1e6, p[2] - seat[2] / 1e6) < 0.03, `the rider on its seat at ${s} s`);
+      for (const n of [ridden, empty]) { const t = seatTurnAt(layerId(n), tick * TICK_US); assert.equal(t?.axis, 'y'); assert.ok(Math.abs(t!.angle - a) < 0.01, `the ring at ${s} s: ${t!.angle}, not ${a}`); }
+    }
+    assert.equal(seatTurnAt(layerId(ridden), T0 + 600_000_000)?.angle, 2, 'outside the past window the live copy answers');
+  } finally { setV2History(null); setSeatTurns(null); }
 });

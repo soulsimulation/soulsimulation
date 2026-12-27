@@ -2,6 +2,8 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { WorldCameraMode } from './WorldBroadcast.ts';
 import { FOLLOW_NEAR, FOLLOW_MAX } from './WorldFollow.ts';
+import { editableEvent } from './presses.ts';
+export { editableEvent };
 export type ManualNavigation = 'orbit' | 'free';
 /** C1: the farthest your camera's eye may be from its pivot (metres). The wheel stops sooner on a small world
  * (WorldRtsCamera.farLimit); this bounds OrbitControls (touch pinch) and keeps the 2400 m far plane beyond the map. */
@@ -39,13 +41,6 @@ export function rotateWorldView(camera:PerspectiveCamera,target:Vector3,yawDelta
   const pitch=Math.max(-Math.PI*.47,Math.min(Math.PI*.47,Math.asin(Math.max(-1,Math.min(1,direction.y)))+pitchDelta));
   direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
   target.copy(camera.position).addScaledVector(direction,distance);camera.up.set(0,1,0);camera.lookAt(target);
-}
-export function editableEvent(event: KeyboardEvent): boolean {
-  if(event.isComposing || event.keyCode===229) return true;
-  return event.composedPath().some(target => {
-    const element=target as HTMLElement;
-    return /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName??'') || element.isContentEditable || element.getAttribute?.('role')==='textbox';
-  });
 }
 
 /** Recreate through the public API to discard latent drag/damping state.

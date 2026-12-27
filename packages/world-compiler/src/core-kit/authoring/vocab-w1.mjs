@@ -9,6 +9,15 @@ const C = { stone: '#b9b3a6', concrete: '#a9a49a', oak: '#9a6b43', walnut: '#5e3
   red: '#c23a2b', glass: '#bcd9e0', flame: '#ffb347', white: '#f4f2ec', sage: '#3f6b5c', terracotta: '#c46a43', mustard: '#d9a63a', teal: '#2f6b6b', soot: '#2b2623', orange: '#f07c2a',
   brick: '#9b5a43', slate: '#4f5559', felt: '#2f6b4a', dirt: '#7a5a3c', rust: '#8a4f32', navy: '#2f4a6b', smoke: '#9a9894' };
 const PI = Math.PI;
+/** #11264: one lies on the hammock's cloth, so it is open and hollow, its upper side at the place's height: three lengths of one cut (flat
+ *  in the middle, the ends rising to a bar), a stripe along it, and two ropes from each bar to its post. */
+function hammockCloth() {
+  const Y = 0.774, MID = 0.75, END = 0.5, rise = 5 * PI / 180, upper = [[-0.38, 0.018], [-0.26, 0.004], [-0.15, 0], [0.15, 0], [0.26, 0.004], [0.38, 0.018]];
+  const cut = [...upper, ...upper.map(([x, y]) => [x, y - 0.012]).reverse()].map(([x, y]) => [x, -y]), out = MID + END * Math.cos(rise), up = Y + END * Math.sin(rise);
+  return [extrude([-MID, Y, 0], cut, 2 * MID, 'cloth', { pitch: PI / 2, yaw: PI / 2, round: 0 }), box([0, Y + 0.002, 0], [2 * MID, 0.008, 0.2], 'stripe'), ...[-1, 1].flatMap((s) => [
+    extrude([s * MID, Y, 0], cut, END, 'cloth', { pitch: PI / 2 - rise, yaw: s * PI / 2, round: 0 }), box([s * (MID + out) / 2, (Y + up) / 2 + 0.002, 0], [END, 0.008, 0.2], 'stripe', { roll: s * rise }),
+    cyl([s * out, up + 0.018, 0], 0.018, 0.8, 'rope', { seg: 4, pitch: PI / 2 }), ...[-1, 1].map((e) => limb([s * 1.6, 1.5, 0], [s * out, up + 0.018, e * 0.38], 0.012, 'rope', { kind: 'cyl', seg: 3 }))])];
+}
 const withRole = (role, pivot, shapes) => dslWithRole(role, pivot, shapes).map((s) => (s.__cbox ? { ...s, o: { ...s.o, role: s.role, pivot: s.pivot } } : s));
 const when = (w, shapes) => !w ? shapes : shapes.map((s) => (s.__cbox ? { ...s, o: { ...s.o, when: w } } : { ...s, when: w }));
 /** A straight bar from a to b (a box yawed in plan, or a limb when it climbs). */
@@ -109,10 +118,10 @@ const railKit = [
   vocabDef({ ...RAIL, name: 'buffer-stop', synonyms: ['buffer', 'bumper', 'end of line', 'railway buffer', 'stop block', 'terminus buffer'],
     description: 'A railway buffer stop (2.6 m wide, 1.6 m tall): a steel frame with two sprung buffers and a red beam at the end of a track; nothing runs past it.',
     ranges: { sx: [0.8, 1.3], sy: [0.8, 1.3], sz: [0.8, 1.3] },
-    shapes: [cbox([0, 0.12, 0], [2.8, 0.24, 2.4], 'ballast'), ...[-GAUGE, GAUGE].map((x) => box([x, 0.36, 0], [0.07, 0.12, 2.4], 'rail')),
+    shapes: [cbox([0, 0.12, 0], [2.8, 0.24, 2.4], 'ballast'), ...[-GAUGE, GAUGE].map((x) => box([x, 0.36, 0], [0.07, 0.12, 2.4], 'rail')), ...[-0.9, -0.3, 0.3, 0.9].map((z) => box([0, 0.27, z], [2.3, 0.1, 0.24], 'sleeper', { collide: false })),
       ...[-0.9, 0.9].flatMap((x) => [limb([x, 0.3, -0.9], [x, 1.1, 0.4], 0.07, 'frame', { kind: 'cyl', seg: 6 }), box([x, 1.0, 0.45], [0.16, 0.9, 0.16], 'frame')]),
       cbox([0, 1.05, 0.6], [2.6, 0.4, 0.3], 'beam'), ...[-0.9, 0.9].flatMap((x) => [cyl([x, 1.05, 0.88], 0.12, 0.3, 'iron', { pitch: PI / 2, seg: 8 }), cyl([x, 1.05, 1.05], 0.22, 0.05, 'iron', { pitch: PI / 2, seg: 8 })]),
-      sph([0, 1.42, 0.62], 0.1, 'lamp', { seg: 6, glow: 1 })],
+      sph([0, 1.42, 0.62], 0.1, 'lamp', { seg: 6, glow: 1 }), cyl([0, 1.29, 0.62], 0.04, 0.12, 'iron', { seg: 6, collide: false })],
     palette: { ...railPalette, frame: C.iron, beam: C.red, iron: '#55575a', lamp: '#ff4a2a' } }),
   vocabDef({ ...RAIL, name: 'level-crossing', synonyms: ['railroad crossing', 'rail crossing', 'grade crossing', 'crossing gates', 'train crossing', 'barrier crossing'],
     description: 'A level crossing where a road (along x, 6 m wide) crosses an 8 m track (along z): a timber deck between the rails, tarmac approaches, a barrier arm that lifts when opened and red lamps that glow while it is down.',
@@ -435,10 +444,10 @@ const mediaKit = [
   vocabDef({ category: 'furniture.storage', tags: ['library', 'books'], name: 'bookcase', synonyms: ['bookshelf with books', 'library shelves', 'full bookshelf', 'book shelves', 'bookstack'],
     description: 'A tall oak bookcase (1.2 × 0.35 m, 2 m) with five shelves full of books in many colours, a few leaning; take a book and read it, put books back on its shelves. Variants: full, half (gaps and ornaments).',
     variants: ['full', 'half'], ranges: { sx: [0.6, 2], sy: [0.6, 1.3], sz: [0.8, 1.3] },
-    shapes: [cbox([-0.58, 1.0, 0], [0.04, 2.0, 0.35], 'wood'), cbox([0.58, 1.0, 0], [0.04, 2.0, 0.35], 'wood'), box([0, 1.0, -0.165], [1.16, 2.0, 0.02], 'back'), cbox([0, 1.98, 0.01], [1.24, 0.05, 0.38], 'wood'),
+    shapes: [cbox([-0.58, 1.0, 0], [0.04, 2.0, 0.35], 'wood'), cbox([0.58, 1.0, 0], [0.04, 2.0, 0.35], 'wood'), box([0, 1.0, -0.16], [1.16, 1.96, 0.02], 'back'), cbox([0, 1.98, 0.01], [1.24, 0.05, 0.38], 'wood'),
       ...[0.06, 0.45, 0.84, 1.23, 1.62].flatMap((y, r) => [box([0, y, 0], [1.12, 0.025, 0.33], 'wood'),
         cbox([-0.3, y + 0.15, 0.0], [0.5, 0.27, 0.24], `b${r % 6}`, { when: r === 2 ? 'variant=full' : '' }), cbox([0.27, y + 0.13, 0.0], [0.5, 0.24, 0.24], `b${(r + 3) % 6}`, { when: r % 2 ? 'variant=full' : '' }),
-        ...[-0.42, -0.06, 0.3].map((x, i) => box([x, y + 0.155, 0.122], [0.012, 0.25 - (i % 3) * 0.03, 0.004], 'gilt', { when: r % 2 && i > 1 ? 'variant=full' : '' }))]),
+        ...[-0.42, -0.06, 0.3].map((x, i) => box([x, y + 0.155, 0.122], [0.012, 0.25 - (i % 3) * 0.03, 0.004], 'gilt', { when: (r === 2 ? i < 2 : r % 2 && i > 1) ? 'variant=full' : '' }))]),
       cbox([0.32, 1.05, 0.0], [0.07, 0.25, 0.22], 'b2', { roll: 0.35, when: 'variant=half' }), sph([0.3, 0.92, 0.0], 0.07, 'vase', { seg: 6, when: 'variant=half' })].map((s) => { if (s.when === '') delete s.when; if (s.o && s.o.when === '') delete s.o.when; return s; }),
     palette: { wood: '#8a5a36', back: '#5e3d27', ...Object.fromEntries(bookColors.map((c, i) => [`b${i}`, c])), gilt: '#d8c08a', vase: C.teal },
     slots: [shelf('shelf2', [0, 0.47, 0.02]), shelf('shelf3', [0, 0.86, 0.02]), stand('browse', [0, 0, 0.75], PI)], components: { readable: { pages: 3000 }, container: { capacity: 120 } } }),
@@ -603,8 +612,8 @@ const lightKit = [
     actuators: [['power', { default: true }]], label: 'the string lights', ranges: { sx: [0.4, 2], sy: [0.7, 1.4], sz: [0.6, 1.6] },
     shapes: [...[-4, 4].map((x) => cyl([x, 1.5, 0], 0.06, 3.0, 'wood', { seg: 5 })),
       ...Array.from({ length: 8 }, (_, i) => { const x0 = -4 + i, x1 = x0 + 1, y = (x) => 2.9 - 0.45 * (1 - (x / 4) ** 2); return bar([x0, y(x0), 0], [x1, y(x1), 0], [0.012, 0.012], 'wire'); }),
-      ...Array.from({ length: 11 }, (_, i) => { const x = -3.5 + i * 0.7, y = 2.9 - 0.45 * (1 - (x / 4) ** 2) - 0.08; return sph([x, y, 0], 0.05, i % 3 ? 'bulb' : 'bulb2', { seg: 4, glow: 1, when: '@on' }); }),
-      ...Array.from({ length: 11 }, (_, i) => { const x = -3.5 + i * 0.7, y = 2.9 - 0.45 * (1 - (x / 4) ** 2) - 0.08; return sph([x, y, 0], 0.05, 'off', { seg: 4, when: '!@on' }); })],
+      ...Array.from({ length: 11 }, (_, i) => { const x = -3.5 + i * 0.7, y = 2.9 - 0.45 * (1 - (x / 4) ** 2) - 0.055; return sph([x, y, 0], 0.05, i % 3 ? 'bulb' : 'bulb2', { seg: 4, glow: 1, when: '@on' }); }),
+      ...Array.from({ length: 11 }, (_, i) => { const x = -3.5 + i * 0.7, y = 2.9 - 0.45 * (1 - (x / 4) ** 2) - 0.055; return sph([x, y, 0], 0.05, 'off', { seg: 4, when: '!@on' }); })],
     palette: { wood: '#7a5a3c', wire: '#2b2623', bulb: '#ffd27a', bulb2: '#ffb0a0', off: '#8a8478' }, components: { light: { color: '#ffd9a0', range: 8, on: true } } }),
 ];
 const ACCESS = { category: 'component.access', tags: ['access', 'component'] };
@@ -630,8 +639,7 @@ const bedKit = [
   vocabDef({ ...BED, name: 'hammock', synonyms: ['sling bed', 'garden hammock', 'rope hammock', 'swinging bed'],
     description: 'A striped canvas hammock (3.2 m between two wooden posts) slung 0.8 m above the ground; one person lies in it and sways.',
     ranges: { sx: [0.7, 1.4], sy: [0.8, 1.2], sz: [0.7, 1.4] },
-    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...[-1, 1].map((s) => limb([s * 1.6, 1.5, 0], [s * 1.0, 0.85, 0], 0.012, 'rope', { kind: 'cyl', seg: 3 })),
-      sph([0, 0.85, 0], 1.0, 'cloth', { seg: 8, scale: [1, 0.22, 0.4] }), sph([0, 0.86, 0], 0.95, 'stripe', { seg: 8, scale: [1, 0.2, 0.28] })],
+    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...withRole('hang', [0, 1.5, 0], hammockCloth())], // #11134: it hangs, as its kind's entry says
     palette: { wood: '#7a5a3c', rope: '#d8c49a', cloth: '#c8553d', stripe: C.cream }, slots: [{ id: 'hammock', kind: 'bed', p: [0, 0.8, 0], yaw: PI / 2, height: 0.8, accepts: { tags: ['body'] }, capacity: 1 }] }),
   vocabDef({ ...BED, name: 'cot', synonyms: ['camp bed', 'folding bed', 'army cot', 'campbed', 'stretcher bed'],
     description: 'A folding camp bed (0.75 × 1.95 m, 0.45 m high): a canvas sling on a crossed frame with a rolled blanket; for a tent, a shelter or a spare room.',
@@ -718,16 +726,17 @@ const vehicleKit = [
   // #10182: the bus as one that goes round by itself is ridden: its riders are seen, its door side is on the right as it
   // drives, open from the ground to the roof beside every seat, so nobody is carried through a panel getting on.
   vocabDef({ ...VEH, name: 'open-bus', synonyms: ['bus line', 'line bus', 'bus service', 'tour bus', 'town bus', 'bus that runs'],
-    description: 'A single-deck bus (10 m long along z, 3 m tall) with rows of seats, open to the pavement on −x between its posts and with a low side and window openings on +x. By itself it goes round the road it stands on, along its middle, and calls at the tram stops beside it: two or more, on its −x side. A bus that only stands is core/bus@1.',
+    description: 'A single-deck bus (10 m long along z, 3 m tall) with rows of seats, open to the pavement on −x between its posts and with a low side and window openings on +x, the driver’s seat and the wheel at the front. While somebody sits at the wheel it goes round the road it stands on, along its middle, and calls at the tram stops beside it: two or more, on its −x side; with nobody there it stands at a stop. A bus that only stands is core/bus@1.',
     ranges: { sx: [0.85, 1.15], sy: [0.85, 1.3], sz: [0.6, 1.3] },
     shapes: [cbox([0, 0.45, 0], [2.5, 0.3, 9.9], 'paint', { collide: true }), box([1.24, 1.05, 0], [0.04, 0.9, 9.9], 'paint'), box([1.27, 1.2, 0], [0.02, 0.14, 9.9], 'stripe'), ...[[4.2, 1.5], [-3.95, 2.0]].map(([z, d]) => box([-1.27, 1.2, z], [0.02, 0.14, d], 'stripe')), box([-1.24, 1.05, 4.2], [0.04, 0.9, 1.5], 'paint'), box([-1.24, 1.05, -3.95], [0.04, 0.9, 2.0], 'paint'),
       box([0, 1.0, 4.96], [2.5, 1.0, 0.08], 'paint'), box([0, 2.05, 4.97], [2.36, 1.1, 0.03], 'glass', { material: 'glass' }), box([0, 1.7, -4.97], [2.5, 2.4, 0.08], 'paint'),
       cbox([0, 2.98, 0], [2.56, 0.2, 10.02], 'roof'), ...[-4.9, -2.75, -1.25, 0.25, 1.75, 3.45, 4.88].map((z) => box([1.22, 1.75, z], [0.07, 2.3, 0.07], 'stripe')), ...[-4.9, -2.95, 3.45, 4.88].map((z) => box([-1.22, 1.75, z], [0.07, 2.3, 0.07], 'stripe')),
-      ...[-2, -0.5, 1, 2.5].flatMap((z) => [cbox([0.7, 0.94, z], [0.9, 0.12, 0.46], 'seat'), cbox([0.7, 1.28, z - 0.27], [0.9, 0.6, 0.08], 'seat'), box([0.7, 0.74, z], [0.7, 0.3, 0.3], 'stripe')]),
-      ...[-0.85, 0.85].map((x) => sph([x, 0.75, 5.0], 0.12, 'lamp', { seg: 5, glow: 0.6 })), ...[-1, 1].flatMap((x) => [3.2, -3.2].map((z) => box([x * 0.98, 0.8, z], [0.46, 0.44, 1.12], 'paint'))),
+      ...[[-2, 0.9], [-0.5, 0.9], [1, 0.9], [4.2, 0.56]].flatMap(([z, w]) => [cbox([0.7, 0.94, z], [w, 0.12, 0.46], 'seat'), cbox([0.7, 1.28, z - 0.27], [w, 0.6, 0.08], 'seat'), box([0.7, 0.74, z], [w - 0.2, 0.3, 0.3], 'stripe')]),
+      tor([0.7, 1.29, 4.62], 0.2, 0.018, 'tyre', { pitch: 0.7, seg: 14 }), box([0.7, 0.95, 4.76], [0.06, 0.66, 0.06], 'tyre', { pitch: -0.35 }),
+      ...[-0.85, 0.85].flatMap((x) => [sph([x, 0.75, 5.0], 0.12, 'lamp', { seg: 5, glow: 0.6, when: '@driven' }), sph([x, 0.75, 5.0], 0.12, 'lamp', { seg: 5, when: '!@driven' })]), ...[-1, 1].flatMap((x) => [3.2, -3.2].map((z) => box([x * 0.98, 0.8, z], [0.46, 0.44, 1.12], 'paint'))),
       ...[[-1.05, 3.2], [1.05, 3.2], [-1.05, -3.2], [1.05, -3.2]].map(([x, z]) => cyl([x, 0.48, z], 0.48, 0.3, 'tyre', { roll: PI / 2, seg: 10 })), cbox([0, 2.72, 5.02], [1.6, 0.26, 0.06], 'sign')],
     palette: { paint: '#2f6b8b', glass: '#8fa9b5', stripe: C.cream, roof: '#e8e4dc', lamp: '#fff2c4', tyre: C.soot, sign: '#ffb030', seat: '#8a5a3a' },
-    slots: [seat('driver', [0.7, 1.0, 4.2], 0), ...[-2, -0.5, 1, 2.5].map((z, i) => seat(`seat${i + 1}`, [0.7, 1.0, z], 0))], components: { carrier: { seats: 4 } } }),
+    slots: [seat('driver', [0.7, 1.0, 4.2], 0), ...[-2, -0.5, 1].map((z, i) => seat(`seat${i + 1}`, [0.7, 1.0, z], 0))], state: { driven: { type: 'bool', default: false } }, components: { carrier: { seats: 4 } } }),
   vocabDef({ ...VEH, name: 'tractor', synonyms: ['farm tractor', 'tractor unit', 'john deere', 'plough tractor'],
     description: 'A small farm tractor (3.4 m long along z) with big rear wheels, a bonnet, an exhaust stack and an open seat under a roll bar; one driver.',
     ranges: { sx: [0.8, 1.4], sy: [0.8, 1.4], sz: [0.8, 1.4] },

@@ -66,3 +66,15 @@ test('the history\'s ground is read from tiles; a large world, whose ground is f
   assert.deepEqual(groundIn([node('souls:place@1', undefined), node('eden:ground@1', [[1, -2n, bytes, bytes]])], 7), [{ at: 7, ground: { tileSize: 64_000, tiles: [[1, -2, bytes, bytes]] } }]);
   assert.deepEqual(groundIn([node('eden:ground@1', new Map<number, unknown>([[1, 1], [2, []]]))], 7), []);
 });
+
+test('a history that tells a dug ground by its tiles shows each moment as one that tells it whole does', async () => {
+  const { groundsOf } = await import('./ground-versions.ts'), land = [new Uint8Array([1, 2]), 7], other = [new Uint8Array([1, 2]), 8];
+  const node = (...mm: number[]) => new Map<number, unknown>([[1, land], [2, 'eden:ground@1'], [6, new Map<number, unknown>([[24, 64_000n], [25, field(...mm).tiles]])]]), rows = (...t: [number, number][]) => t.map(([i, v]) => field(...Array(i + 1).fill(v)).tiles![i]);
+  const moment = (at: number, nodes: unknown[], alone?: unknown[]) => new Map<number, unknown>([[1, at * S], [2, nodes], [3, []], ...(alone ? [[4, alone] as [number, unknown]] : [])]);
+  // dug at 10 s, the same tile and another at 20 s, undone at 30 s, a tile more (told whole) at 40 s, dug there at 50 s; rows of another node are not the ground's
+  const whole = new Map<number, unknown>([[1, 0n], [2, [node(0, 0, 0)]], [3, [moment(10, [node(0, 4000, 0)]), moment(20, [node(0, 5000, 6000)]), moment(30, [node(0, 0, 0)]), moment(40, [node(0, 0, 0, 0)]), moment(50, [node(0, 0, 0, 7000)])]]]);
+  const alone = new Map<number, unknown>([[1, 0n], [2, [node(0, 0, 0)]], [3, [moment(10, [], [[land, 25n, rows([1, 4000])]]), moment(20, [], [[land, 25n, rows([1, 5000], [2, 6000])], [other, 25n, rows([0, 9000])]]), moment(30, [], [[land, 25n, rows([1, 0], [2, 0])]]), moment(40, [node(0, 0, 0, 0)]), moment(50, [], [[land, 25n, rows([3, 7000])]])]]]);
+  groundTime.now = heights(0, 0, 0, 7000);
+  const shown = [whole, alone].map((b) => { const t = new GroundPast(); t.window(0, 60 * S, [{ at: 0, span: t.told(new GroundSender().news(groundsOf(b)))! }]); return [5, 15, 25, 35, 45, 55, 25, 5].map((at) => seen(t.at(at * S))); });
+  assert.deepEqual(shown[1], shown[0]); assert.deepEqual(shown[1].slice(0, 6), [[0, 0, 0], [0, 4, 0], [0, 5, 6], [0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 7]]);
+});

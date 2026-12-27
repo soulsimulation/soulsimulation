@@ -1,7 +1,8 @@
 // #9942: ripples, crust, bedrock, stones and gathered sand at walking distance.
 // The record names the meshes that are ground. Each wears a copy of its own material that this file's patch draws sand on
 // (../ground/surface.ts); a picture from above (../ground/map.ts) tells it what stands where; stones and gathered sand are
-// real shapes (../ground/stones.ts). Nothing of it is on phones. What anybody walks on is not touched.
+// real shapes (../ground/stones.ts). Of all this phones have one thing: tended ground a hair nearer than the land under it (#11399).
+// What anybody walks on is not touched.
 import * as THREE from 'three';
 import { compileUnderLook, dressing, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
@@ -115,6 +116,10 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
   };
   visit(scene); return { ground, standing };
 }
+/** Paths, squares and the like, as gen-mesh names them. People laid them: never the land's own earth, though a world with pale
+ *  ground tiles has a land in just the colour of stone flags, and they went under the ground with only their joints left. */
+const LAID = ['road *', 'plaza *', 'pitch *', 'parking *', 'railway *', 'bridge *', 'deck *', 'pier *'];
+export const laidByHand = (mesh: THREE.Mesh) => lookMatches(LAID, null, mesh);
 /** Meshes by name. */
 function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
   const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
@@ -192,6 +197,11 @@ export function undress(things = false) {
   if (!things) { endTrials(); for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); } }
   if (back) dressing.count++;
 }
+/** What a phone has of this group: its ground is as the world draws it, and only tended ground is drawn a hair nearer, or the land
+ *  under it, at the very same height, shows through in squares. */
+function nearerOnly(scene: THREE.Scene, tended: readonly string[]) {
+  if (tended.length) dress(named(scene, tended), tended, []); else if (worn.length) undress();
+}
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null; showBeyond(null);
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -207,6 +217,7 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 registerLookFrame({
   id: 'ground', order: 15,   // before the light from the ground ('bounce'): after the cover the driver takes one new thing at a time, and people see bare ground sooner than a missing light
   beforeLink({ renderer, scene, record: { ground: v }, tier, whole }) {
+    if (tier === 'phone') { nearerOnly(scene, v.tended); return () => undress(); }
     if (tier !== 'full' || !v.of.length) return;
     detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer, whole);
     if (!v.skyline) return () => forget(scene);
@@ -220,7 +231,11 @@ registerLookFrame({
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
     const v = record.ground;
-    if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
+    if (tier === 'phone') {
+      const now = performance.now(); if (changed || now - lookedAt >= LOOK_AGAIN_MS) { lookedAt = now; nearerOnly(scene, v.tended); }
+      return;
+    }
+    if (!v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180; if (trials.length && arrivalOver()) endTrials();
     detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); const grained = detail.draw(renderer, whole); u.uGroundDetail.value = detail.texture;
     map ??= new GroundMap();
@@ -235,7 +250,7 @@ registerLookFrame({
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); const lands = v.earth ? landColours(found.ground.filter((m) => !Array.isArray(m.material) && !lookMatches(v.tended, m.material, m)), u.uGroundEarth.value) : [];
-        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
+        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => !laidByHand(m) && ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }

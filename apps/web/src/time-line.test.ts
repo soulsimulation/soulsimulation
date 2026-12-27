@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { encode } from 'cborg';
-import { barsOf, marksOf, pressed, rangesFor, spanAt, stepped, zoneOffset } from './time-line.ts';
+import { comeTo, barsOf, marksOf, pressed, rangesFor, spanAt, stepped, zoneOffset } from './time-line.ts';
 import { HistoryActivity, SLOT_US, busyOf, stretches } from './v2-engine/history-activity.ts';
 import { DAY_US, dayCountsKey, dayIndexKey, yearCountsKey } from './v2-engine/history-keys.ts';
 
@@ -72,4 +72,21 @@ test('steps go from one busy stretch to the one before or after, over quiet days
   const own: string[] = [], young = new HistoryActivity('https://x.test/', async (k) => { own.push(k); return ({ [yearCountsKey(0)]: one([[0, 1, 9]]), [dayCountsKey(0)]: one([[2, 1, 9]]) } as Record<string, Uint8Array>)[k] ?? null; }, () => 0);
   assert.equal(await young.step(-1, HOUR, 0, HOUR), 2 * SLOT_US);
   assert.deepEqual(own, [yearCountsKey(0), dayCountsKey(0), dayIndexKey(0)]);
+  // #11274: nor is a day of which the year counts nothing, as the one before a world began; one it counts is read, for a stretch goes on over midnight
+  const midnight = day * DAY_US, early: Record<string, Uint8Array> = { [yearCountsKey(57)]: one([[day - 57 * 365, 1, 9]]), [dayCountsKey(day)]: one([[0, 1, 9], [1, 1, 9]]) }, read: string[] = [];
+  const of = () => new HistoryActivity('https://x.test/', async (k) => { read.push(k); return early[k] ?? null; }, () => 0);
+  assert.equal(await of().step(-1, now, midnight, now), midnight);
+  assert.ok(!read.includes(dayCountsKey(day - 1)), 'the day before the world began is not asked for');
+  early[yearCountsKey(57)] = one([[day - 1 - 57 * 365, 1, 9], [day - 57 * 365, 1, 9]]); early[dayCountsKey(day - 1)] = one([[142, 1, 3], [143, 1, 3]]);
+  assert.equal(await of().step(-1, now, first, now), midnight - 2 * SLOT_US, 'a stretch over midnight begins where it began');
+});
+
+test('a jump has come when its moment is on the screen, not when the present has gone on a little', () => {
+  const live = 35_965_821_007, past = 35_965_749_229, slack = 110;
+  assert.equal(comeTo(past, live, live, true, slack), false, 'being read');
+  assert.equal(comeTo(past, live + 100, live, false, slack), false, 'read, and the page still shows the present, five seconds on');
+  assert.equal(comeTo(past, past + 16, live, false, slack), true, 'there');
+  assert.equal(comeTo(past, past - 90_000, live, false, slack), true, 'nothing was recorded then: the nearest moment');
+  assert.equal(comeTo(live - 20, live, live - 1, false, slack), true, 'a step so small that both are near');
+  assert.equal(comeTo(past, null, live, false, slack), false);
 });

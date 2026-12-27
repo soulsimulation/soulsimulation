@@ -95,6 +95,9 @@ pub struct Role {
     pub claims: Vec<Want>,
     /// The move this role makes at the other member when the activity starts (0.134 T1: a handshake's), if any.
     pub mv: Option<Name>,
+    /// The movements after `mv`, in order (#10932, the entry's `moves`): each begins for every member when the one before
+    /// it has ended for all. Empty: `mv` is the only one.
+    pub then: Vec<Name>,
     /// Where its members stand, in the activity's own frame, in order (0.135 G3): each a point (µm) and a facing
     /// (millidegrees of yaw); its k-th member takes the k-th. None: its members stay where they are.
     pub stands: Vec<(Vec3, i64)>,
@@ -115,6 +118,18 @@ pub struct Role {
     /// Whether its members are turned to face the others (#423); false when they must not be (#6373, the entry's
     /// `turns: false`: hands on a load).
     pub turns: bool,
+}
+
+impl Role {
+    /// Every movement this role makes, in order.
+    pub fn moves(&self) -> impl Iterator<Item = &Name> {
+        self.mv.iter().chain(&self.then)
+    }
+
+    /// Whether it makes several, one after the other.
+    pub fn listed(&self) -> bool {
+        !self.then.is_empty()
+    }
 }
 
 /// A role's link on the activity's thing (B10, #4239). The activity's thing is the node its offer or proposal was
@@ -317,6 +332,7 @@ impl ActivityKind {
                 place,
                 claims,
                 mv,
+                then: Vec::new(),
                 stands,
                 shape,
                 within,
@@ -729,8 +745,9 @@ impl Node {
 /// An offer: a proposal of a two-role kind with the asker already in its role, asked of other bodies until it
 /// expires. `souls:offer {1: activity, 2: kind, 3: [body asked, ...], 4: expires µs, 5: the asker's body}`, one
 /// effect however many it asks; 6 names the thing a give hands over, and a group's offer to several says how long
-/// each accept keeps it open (7, µs) and the latest it stays open (8, µs). The bodies asked are resolved when it is
-/// written (T8): one who comes in later was not.
+/// each accept keeps it open (7, µs) and the latest it stays open (8, µs). 9 is the asker's role where that is not the
+/// kind's own for asking ([`ActivityKind::offerer`], #10932). The bodies asked are resolved when it is written (T8):
+/// one who comes in later was not.
 pub const OFFER: &str = "souls:offer";
 /// An answer of no: `souls:offer-declined {1: offer, 2: the asker's body, 3: [the body that declined]}`.
 pub const OFFER_DECLINED: &str = "souls:offer-declined";

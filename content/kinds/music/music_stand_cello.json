@@ -5,7 +5,7 @@
   "state": {
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
-  "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
+  "links": {"player":{"n":1,"from":"soul","most":1,"within_mm":1000,"audience":{"rule":"everyone"}}},
   "points": {"player":{"role":"stand","at_mm":[0,0,500]}},
   "geometry": {"bounds_mm":[500,1200,600]},
   "forms": {
@@ -74,6 +74,6 @@
     "cello": "cello",
     "howto_play": "Play it (play, play_happy or play_sad), then stop."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["cello"]},
+  "card": {"text":"card","category":"instrument","synonyms":["cello", "instrument"]},
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
 }
