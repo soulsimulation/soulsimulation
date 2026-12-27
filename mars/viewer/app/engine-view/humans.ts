@@ -2201,7 +2201,8 @@ export class HumanViews {
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
+        // (#11275: on the ground the knees are up at its sides, so its elbows stay by its ribs, not out through its legs)
+        const pole=V().copy(_right).multiplyScalar(v.groundSeat&&!at ? 0 : left ? -0.6 : 0.6).addScaledVector(UP, v.groundSeat&&!at ? -.3 : elbow).addScaledVector(_fwd, v.groundSeat&&!at ? -.8 : -0.2);
         if(!act.piano)armTo(arm, t, wgt, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*wgt,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
