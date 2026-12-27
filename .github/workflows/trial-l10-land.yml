@@ -1,0 +1,51 @@
+# Trial, never merged: a hill set down is no block (#11240).
+name: trial-l10-land
+on: { push: { branches: [trial/l10-land] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-land, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BRAIN_MODE: fake
+  ENGINE_WITH: ''
+  CLIENT_WITH: ''
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Places
+        working-directory: v2
+        run: |
+          cargo test --locked --no-fail-fast -p worldd --test shaped_places --test as_it_stood --test floors_without_solids --test building_plan --test houses_with_rooms --test god_kind_floors --test edit
+      - name: Buildsafe and the facts' kinds
+        if: always()
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --lib buildsafe::
+      - name: Clippy
+        if: always()
+        working-directory: v2
+        run: cargo clippy --locked -p worldd --all-targets -- -D warnings
+      - name: Format
+        if: always()
+        working-directory: v2
+        run: cargo fmt; git diff --exit-code
