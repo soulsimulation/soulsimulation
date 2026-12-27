@@ -27,19 +27,26 @@ jobs:
           key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Compiles
-        run: cargo check --locked -p sim -p worldd --tests
+        run: |
+          cargo check --locked -p sim -p worldd --tests
       - name: The body set
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p sim --lib -- controller:: mover:: walk::town
+        run: |
+          cargo test --locked -p sim --lib -- controller:: mover:: walk::town
       - name: Landings
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p sim --test edit_glide_landing --test edit_track_landing
+        run: |
+          cargo test --locked -p sim --test edit_glide_landing --test edit_track_landing
       - name: The world's edits
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p worldd --test as_it_stood
+        run: |
+          cargo test --locked -p worldd --test as_it_stood
       - name: Decks, bodies, buildsafe
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p worldd --lib -- decks:: bodies:: buildsafe::
+        run: |
+          cargo test --locked -p worldd --lib -- decks:: bodies:: buildsafe::
       - name: Clippy and layout
         if: ${{ !cancelled() }}
-        run: cargo fmt --all -- --check; cargo clippy --locked -p sim -p worldd -p replica --tests -- -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked -p sim -p worldd -p replica --tests -- -D warnings
