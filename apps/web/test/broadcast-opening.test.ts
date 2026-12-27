@@ -161,8 +161,8 @@ test('a recording, and a viewer who comes over from another camera later, open o
 });
 
 test('the page can ask whether it opens on its overview: from the start until that has ended, and not without one', async () => {
-  const p = await page(['a'], () => ({ views: hall })); assert.equal(p.b.opensOnOverview, false, 'a link to a Soul: none is set'); p.b.opening = heart; assert.equal(p.b.opensOnOverview, true, 'before the first picture');
-  (p.b as unknown as { cardAt: number }).cardAt = 9; const was: boolean[] = []; for (let t = 0; t < 30; t += .1) { const shown = p.at(t)?.shot === 'tour:push:' + FIRST; assert.equal(p.b.opensOnOverview, shown, `${t.toFixed(1)} s`); if (was.at(-1) !== shown) was.push(shown); }
+  arrivalMark('card-done'); const p = await page(['a'], () => ({ views: hall })); assert.equal(p.b.opensOnOverview, false, 'a link to a Soul: none is set'); p.b.opening = heart; assert.equal(p.b.opensOnOverview, true, 'before the first picture');
+  (p.b as unknown as { cardAt: number }).cardAt = 9; const was: boolean[] = []; for (let t = 0; t < 30; t += .1) { const says = p.b.opensOnOverview, shown = p.at(t)?.shot === 'tour:push:' + FIRST; assert.equal(says, shown, `asked before the picture at ${t.toFixed(1)} s`); if (was.at(-1) !== shown) was.push(shown); }
   assert.deepEqual(was, [true, false]);
   const q = await page(['a'], () => ({ views: hall, past: true })); q.b.opening = heart; assert.equal(q.b.opensOnOverview, false, 'a recording'); q.at(0); assert.equal(q.b.opensOnOverview, false);
   const r = await page(['a'], () => ({ first: { eye: [9, 9, 9] as const, target: [0, 0, 0] as const } })); assert.equal(r.at(0)?.shot, 'tour:push:' + FIRST); assert.equal(r.b.opensOnOverview, false, 'today\'s framing of a world without a heart');
