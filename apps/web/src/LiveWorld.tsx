@@ -440,7 +440,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // the next look (rendering/look): off unless ?look=next or the world says so, and then its code is not fetched and a frame costs one check
     const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled,firstView:()=>firstView(),noCard:shotMode||softwareRenderer(rendererName(renderer))});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
     // #11010: on a phone, whose look is off, no picture waits for shader programs either (?phoneOff=programs: as before)
-    let phonePrograms:PhonePrograms|null=null;if(quality.tier==='phone'&&newWorld&&!shotMode&&!phoneOff.has('programs'))void import('./rendering/look/phone-programs.ts').then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked);}).catch(()=>{});
+    let phonePrograms:PhonePrograms|null=null;if(newWorld&&!shotMode&&!phoneOff.has('programs'))void import('./rendering/look/phone-programs.ts').then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked);}).catch(()=>{});
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
     // PERF-BATCH: the entity world's frozen things (WorldEntityLayer.staticBatchRoots) merge per cell and plain material
