@@ -34,7 +34,7 @@ import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers,
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { Strikes, StrikesThen, toldBy, type Struck } from './struck.ts';
-import { playSpeed, v2History } from '../v2-engine/history.ts';
+import { playSpeed, v2History } from '../v2-engine/history-now.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';

@@ -31,6 +31,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
@@ -182,6 +183,11 @@ export const CHUNK = 10;
 export const PLAY_DELAY = 12;
 /** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
 export const LATE_PART_MS = 600;
+/** #11134: what stands within this of a place that hangs may be in its way (a wall's middle is far from its end), µm; and what is
+ *  lower than this is under it, mm. */
+const FAR_UM = 12_000_000, LOW_MM = 250;
+/** Where in its beat a place that hangs starts, 0 to 1, from its name: the same on every page, another for the place beside it. */
+const startOf = (name: string) => { let h = 2166136261; for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619); h = Math.imul(h ^ h >>> 16, 0x85ebca6b); h = Math.imul(h ^ h >>> 13, 0xc2b2ae35); h ^= h >>> 16; return +((h >>> 0) / 2 ** 32).toFixed(4); };
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
@@ -198,6 +204,14 @@ const kept = (chunk: RecordedChunk): RecordedChunk => (ownMadeChunk(chunk) as Re
 const handIn = (look: Record<string, unknown> | undefined, slot: number | null | undefined): 'left' | 'right' | undefined => {
   const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === slot)?.[0];
   return r === 'souls:hand-left' ? 'left' : r === 'souls:hand-right' ? 'right' : undefined;
+};
+/** #11237: how high a body of 1.75 m holds a hand out to another, mm: standing over its ground, sitting over its seat; and how far
+ *  each of the two hands is from the middle of the thing between them. */
+const MEET_UP = { stands: 1050, sits: 450, side: 40 };
+/** How tall a body is drawn, as a share of 1.75 m: its look's `height`; 1 for a look that names none. */
+const tallOf = (look: Record<string, unknown> | undefined): number => {
+  const h = (look?.params as { height?: unknown } | undefined)?.height;
+  return typeof h === 'number' && Number.isFinite(h) && h > 0 ? h / 1.75 : 1;
 };
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
@@ -673,16 +687,32 @@ export class V2Bridge {
       if (!c.pose || (n && isBody(n))) continue;
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
-      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: null, inHand: n!.pos });
+      const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
+      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
+      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
+      if (from) { out.at(-1)!.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
     return out;
+  }
+
+  /** #11237: where the giver's hand and the taker's are when a thing goes from the one into the other at `t`, world mm `[x, z, y]`.
+   *  The world keeps a held thing at its holder's own point, on the ground: no place for a hand to go to. So they meet halfway
+   *  between the two, at the height the two hold a hand out (MEET_UP), each on its own side of the thing. A listed stand-in:
+   *  the world says who gives, who takes and when. Null while the page has not placed them both. */
+  private handsMeet(giver: string, taker: string, t: number): [giver: [number, number, number], taker: [number, number, number]] | null {
+    const [a, b] = [giver, taker].map((id) => {
+      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat;
+      return p && { x: p[0], z: p[2], up: p[1] + (seat && !seat.ride ? seat.height + MEET_UP.sits * tallOf(track!.drawn?.drawn.look) : MEET_UP.stands * tallOf(track!.drawn?.drawn.look)) };
+    });
+    if (!a || !b) return null;
+    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, MEET_UP.side / (Math.hypot(dx, dz) || 1)), up = (a.up + b.up) / 2;
+    const on = (k: number): [number, number, number] => [a.x + dx * k, a.z + dz * k, up];
+    return [on(0.5 - side), on(0.5 + side)];
   }
 
   /** #8364: each take's and put's reach on its holder's track, and the chunks it falls in made again (a reach starts
@@ -1036,6 +1066,14 @@ export class V2Bridge {
           const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
           seat.levers = { at: [[m(a[0]), m(a[1])], [m(b[0]), m(b[1])]], seat: [row[1] / 1000, (row[2] - high) / 1000, row[3] / 1000, (row[4] ?? 0) / 180_000 * Math.PI], ...(declared.thick ? { r: declared.thick / 1000 } : {}), thing: frame, pulls: (t) => goesAt(this.places.get(frame), t) };
         }
+        // #11134: and goes to and fro with it, if the place hangs, as far as there is room
+        if (declared?.hang && row) {
+          const h = declared.hang, side = Math.abs(Math.sin((row[4] ?? 0) / 180_000 * Math.PI)) > .7, aside = (h.axis === 'x') === side; let read = -1, was = SWUNG, now = SWUNG;
+          seat.hang = { pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, under: h.under / 1000, phase: startOf(`${thing.id}/${slot}`), ...(seat.holds && h.held ? { held: true as const } : {}), ...(aside ? { aside: true as const } : {}),
+            // (what stands there is read again once a second of the world, not at each step; the room goes from what it was to that in this second, so a
+            // thing put there or driven past does not make it jump)
+            most: (t) => { const s = Math.floor(t / 1e6); if (s !== read) { const room = Math.min(SWUNG, this.roomToSwing(thing, h, aside)); was = read < 0 ? room : now; now = room; read = s; } const m = was + (now - was) * (t / 1e6 - s); return m < SWUNG ? m : Infinity; } };
+        }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
@@ -1061,6 +1099,26 @@ export class V2Bridge {
     t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(atSlot ? { atSlot: true as const } : {}), ...(on ? { on } : {}) });
     this.recordStandingSample(id, frame, slot, at);
   }
+
+  /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
+   *  before or behind it, by its kind's measures; what hangs too comes to meet it, so the way between two is shared. What is round it or
+   *  over it (its own frame, a roof, the ground it stands on) is not in its way. */
+  private roomToSwing(thing: NodeRec, h: NonNullable<BodySlot['hang']>, aside: boolean): number {
+    let most = Infinity; const back = [thing.rot[0] / Q, -thing.rot[1] / Q, -thing.rot[2] / Q, -thing.rot[3] / Q] as Mat['q'], along: 0 | 2 = h.axis === 'x' ? 2 : 0, over: 0 | 2 = h.axis === 'x' ? 0 : 2;
+    for (const n of this.nodes.childrenOf(thing.parent)) {
+      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
+      const at: number[] = rotate(back, [n.pos[0] - thing.pos[0], n.pos[1] - thing.pos[1], n.pos[2] - thing.pos[2]]).map((v) => v / 1000), base = at[1], top = base + size[1];
+      if (top < LOW_MM || base > h.pivot[1]) continue;
+      const q = mul(back, [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q]), x = rotate(q, [1, 0, 0]), z = rotate(q, [0, 0, 1]), half = (i: 0 | 2) => Math.abs(x[i]) * size[0] / 2 + Math.abs(z[i]) * size[2] / 2;
+      const far = Math.abs(at[along] - h.pivot[along]), beside = Math.abs(at[over] - h.pivot[over]) - half(over); if (beside < 0 && far < half(along)) continue;
+      const w = inTheWay(Math.max(0, beside) / 1000); if (w <= 0) continue;
+      const room = (this.hangs(n) ? Math.min(far / 2, far - half(along)) : far - half(along)) / 1000, may = roomAngle(h.under / 1000, room, aside);
+      most = Math.min(most, w >= 1 ? may : may + (SWUNG - Math.min(SWUNG, may)) * (1 - w));
+    }
+    return most;
+  }
+  /** Whether a place of `n` hangs. */
+  private hangs(n: NodeRec): boolean { return !!(this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.some((s) => s.hang); }
 
   private recordStandingSample(id: string, frame: string, slot: number | null, at: number): void {
     const n = this.nodes.get(id);
