@@ -1,0 +1,43 @@
+# Trial, never merged: the crowd scene with 60 bodies, six seeds, on four copies, to find what changed its near passes.
+name: trial l9 crowd
+on: { push: { branches: [trial/l9-crowd] } }
+permissions: { contents: read }
+concurrency: { group: trial-l9-crowd, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  crowd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { copy: [train, train-old-map, train-without-11357, main] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: the copy
+        env: { COPY: '${{ matrix.copy }}' }
+        run: |
+          OLD=40228b7f18296a6d4f6b1b880326c4dd8f922aa5 NEW=f3bf4ee679cd998a1a7f75307b6d4cf393f31135
+          cp trial-no11357.patch "$RUNNER_TEMP/p"
+          case "$COPY" in
+            train) git checkout -q --detach $NEW;;
+            train-old-map) git checkout -q --detach $OLD; git checkout -q $NEW -- v2/crates;;
+            train-without-11357) git checkout -q --detach $NEW; git apply "$RUNNER_TEMP/p";;
+            main) git checkout -q --detach $OLD;;
+          esac
+          git status --short | head -30
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: the crowd
+        run: |
+          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json CROWD_GATE_SCENES=event-60 CROWD_GATE_SEEDS=6 CROWD_GATE_OUT=$PWD/.local/crowd-gate CROWD_GATE_TRACE=rest
+          mkdir -p "$CROWD_GATE_OUT"; cd v2
+          cargo test -p worldd --release --locked --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > "$CROWD_GATE_OUT/log" 2>&1 || true
+          grep -E '^(crowd-gate|  )' "$CROWD_GATE_OUT/log" | cut -c1-1200 > "$RUNNER_TEMP/short" || true
+          head -300 "$RUNNER_TEMP/short"; [ -s "$RUNNER_TEMP/short" ] || tail -50 "$CROWD_GATE_OUT/log"
