@@ -9114,7 +9114,7 @@ impl Acts {
             let from = body_measured(tree, body, body_at);
             let boarded = bodies
                 .as_deref()
-                .filter(|_| steers_to(&entry, form).is_none());
+                .filter(|_| steers_to(entry, form).is_none());
             let boards = boarded.map(|b| match from {
                 Some(from) => {
                     let walk = b.paces().walk();
