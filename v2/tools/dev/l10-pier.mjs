@@ -1,0 +1,34 @@
+// Trial, never merged: the smallest world where a creator's things on a pier cannot be come to: one pond, one pier from land out over it,
+// and benches put on it in several words. Prints the facts, judges nothing.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+const [client, port] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const p = spawn('bash', ['v2/tools/dev/run.sh', '--copy', 'empty', '--port', port, '--client', client], { stdio: ['ignore', 'pipe', 'pipe'] });
+process.on('exit', () => { if (p.exitCode === null) p.kill('SIGTERM'); });
+let said = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { said += d; });
+while (!/^end /m.test(said)) { assert.equal(p.exitCode, null, said.slice(-3000)); await sleep(200); }
+const dir = /^soul {2}(\S+)\/soul look/m.exec(said)[1], last = (r) => { try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { raw: (r.stdout + r.stderr).slice(-600) }; } };
+const run = (w) => (...a) => last(spawnSync(join(dir, w), a, { encoding: 'utf8', timeout: 120_000, maxBuffer: 1 << 28 })), soul = run('soul'), god = run('god'), short = (a, n = 700) => JSON.stringify(a)?.slice(0, n);
+const nodes = () => god('describe').nodes, body = () => nodes().find((n) => n.kind.split('@')[0] === 'souls:body'), G = nodes().find((n) => /ground/.test(n.kind)).id;
+const say = (what, x, n) => console.log(`PIER ${what}: ${short(x, n)}`), where = () => { const b = body(); return { in: b.parent, at: b.at }; };
+const act = (what, ...a) => { const r = soul(...a, '--wait'); say(what, { ok: r.ok, code: r.code, detail: r.detail, phase: r.phase, body: where() }); return r; };
+say('pond', god('place', 'eden:pond', '--at', '0,20', '--size', '24x24')); await sleep(1000);
+const pier = god('place', 'eden:pier', '--in', G, '--path', '[[0,0],[0,24]]', '--width', '9'); await sleep(1000);
+say('pier', pier, 1500);
+const P = pier.walked?.[0]?.id ?? pier.names?.[1], F = nodes().find((n) => n.parent === P && /floor/.test(n.kind));
+say('its floor', { id: F?.id, first: F?.fields?.[14]?.slice?.(0, 2), last: F?.fields?.[14]?.slice?.(-2) });
+act('walk to land beside', 'walk', '-8,0'); act('walk onto the deck', 'walk', '0,10'); act('walk to its end', 'walk', '0,22'); act('and back to land', 'walk', '-8,0');
+const y = Number(F?.fields?.[14]?.[10]?.[0] ?? 150) / 1000;
+const put = async (what, ...words) => {
+  const r = god('place', ...words); await sleep(900); const id = Object.values(r.names ?? {})[0], d = id ? nodes().find((n) => n.id === id) : null;
+  say(`put ${what}`, { ok: r.ok, code: r.code, detail: r.detail, no_way: r.no_way, parent: d?.parent === G ? 'the ground' : d?.parent === F?.id ? 'the deck' : d?.parent, at: d?.at }); return id;
+};
+for (const [what, ...words] of [
+  ['a bench, --in the ground, at its height', 'eden:bench', '--in', G, '--at', `2,${y},10`, '--facing', 'w'],
+  ['a bench, --in the ground, no height', 'eden:bench', '--in', G, '--at', '2,14', '--facing', 'w'],
+  ['a bench, --in the deck', 'eden:bench', '--in', F?.id ?? G, '--at', '-2,0,10', '--facing', 'e'],
+  ['a stocked stall, --in the ground, at its height', 'eden:market_stall', '--in', G, '--at', `-2,${y},16`, '--facing', 'e', '--stocked'],
+  ['a bench, no --in', 'eden:bench', '--at', '2,18', '--facing', 'w'],
+]) { const id = await put(what, ...words); if (!id) continue; act('  from land', 'walk', '-8,0'); act(`  ${/stall/.test(what) ? 'take_apple' : 'sit'} there`, 'act', `${/stall/.test(what) ? 'take_apple' : 'sit'}:${id}`); act('  up', 'walk', '-8,0'); }
+p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); process.exit(0);
