@@ -34,10 +34,19 @@ export class PhonePrograms {
   get waiting(): boolean { return this.on && this.first.waiting; }
   /** The card stays: for the first whole picture, and then a moment for the figures of Souls who are still plain markers (`plain` of them). */
   holds(plain: number): boolean {
-    if (this.waiting) return true; if (!this.on || this.dressed) return false; this.whole ||= performance.now();
-    if (plain && performance.now() - this.whole < this.dressMs) return true; this.dressed = true; return false;
+    if (this.waiting) return true; if (!this.on || this.dressed) return false;
+    if (plain && this.behindCard) return true; this.dressed = true; return false;
   }
-  private whole = 0; private dressed = false;
+  /** The card is still up for the first picture or for its Souls. */
+  private get behindCard(): boolean { return this.on && (this.waiting || !this.dressed && performance.now() - this.whole < this.dressMs); }
+  /** The page took its view from the director, at `now`. */
+  viewed(now: number) { this.viewAt = this.behindCard ? now : null; }
+  /** Does the view stay as it is? Behind the card the first one does: nobody sees another, and it would have to be waited for from the
+   *  beginning. The director's clock stands still meanwhile (`stood`, ms in all), or the next cut came right after the card. */
+  stays(now: number): boolean {
+    if (this.viewAt === null) return false; this.stood += now - this.viewAt; this.viewAt = this.behindCard ? now : null; return this.viewAt !== null;
+  }
+  stood = 0; private viewAt: number | null = null; private whole = 0; private dressed = false;
   /** Before a frame is drawn. True: do not draw it, the graphics card is still at the last programs and the card covers the page. */
   before(): boolean {
     if (!this.on) return false; this.first.frame(); if (this.jumped()) this.first.cut(); if (this.first.rest()) return true;
@@ -48,7 +57,7 @@ export class PhonePrograms {
     const cut = was.distanceTo(camera.position) > CUT_M || to.dot(wasTo) < CUT_COS && !Number.isNaN(was.x); was.copy(camera.position); wasTo.copy(to); return cut;
   }
   /** After a frame that was drawn. */
-  after() { if (this.on && this.first.over(this.again)) this.rest(); }
+  after() { if (this.on && this.first.over(this.again)) { this.whole = performance.now(); this.rest(); } }
   dispose() { this.on = false; this.first.detach(); }
 
   /** Some shadows have no program yet: they are drawn again in the next frame, those of still things too when `anew`. */

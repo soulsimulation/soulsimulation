@@ -57,6 +57,14 @@ void test('the card stays a moment more for Souls who are still plain markers, s
   }
 });
 
+void test('behind the card the view chosen first stays, and the director\'s clock stands still so long; afterwards nothing does', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, { dressMs: 1000 }), frame = framesOf(p, renderer, scene, camera);
+  p.viewed(now); assert.equal(p.stays(now), false, 'before its start every view is the director\'s'); p.start(); assert.equal(p.stays(now), false, 'the first one is chosen'); p.viewed(now); const from = now;
+  for (let i = 0; i < 5; i++) { now += 100; frame(); assert.equal(p.stays(now), true); assert.equal(p.stood, now - from); }
+  seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) { now += 100; assert.equal(p.stays(now), true); frame(); } assert.equal(p.waiting, false); assert.equal(p.holds(2), true); now += 100; assert.equal(p.stays(now), true, 'the Souls are being dressed');
+  assert.equal(p.holds(0), false); now += 100; assert.equal(p.stays(now), false); assert.equal(p.stood, now - from); p.viewed(now); now += 5000; assert.equal(p.stays(now), false); assert.equal(p.stood, now - 5000 - from, 'and then it runs again'); p.dispose();
+});
+
 void test('after the card a thing that comes new appears when its program is there, and holds nothing up; what was seen stays', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera); p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false);
   seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.ok(before > 0);
