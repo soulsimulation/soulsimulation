@@ -199,7 +199,9 @@ impl AskedAside {
         match (w.at, w.finish.is_some()) {
             _ if w.stays => format!(" {who} says that it stays."),
             _ if w.keeps => {
-                format!(" {who} was asked twice to make room, and is still at something with others.")
+                format!(
+                    " {who} was asked twice to make room, and is still at something with others."
+                )
             }
             (At::Nothing, _) if w.to.is_some() => format!(
                 " {who} was asked to make room and has a minute to answer; with no answer the world leads it off."
@@ -305,7 +307,11 @@ impl Engine {
             said.filter(|((build, id), w)| *build == parent && w.stays && b.moving(*id).is_none());
         let stay: Vec<Id> = said.map(|((_, id), _)| *id).collect();
         for ((build, who), w) in &self.asked_aside.0 {
-            if let Some(asm) = self.asm.as_mut().filter(|_| *build == parent && w.remains()) {
+            if let Some(asm) = self
+                .asm
+                .as_mut()
+                .filter(|_| *build == parent && w.remains())
+            {
                 asm.passed_for_one_who_stays(plan, *who);
             }
         }
@@ -506,8 +512,9 @@ impl Engine {
         let read = || {
             let way = self.asked_aside.0.get(&(activity, who));
             way.filter(|w| w.told && w.remains())?;
-            let kind = tree.node(tree.handle(activity)?)?.kind();
-            let asm = self.asm.as_ref().filter(|_| !self.member_takes_apart(kind))?;
+            let build = tree.node(tree.handle(activity)?)?;
+            let up = !self.member_takes_apart(build.kind());
+            let asm = self.asm.as_ref().filter(|_| up)?;
             let waits = asm.structure().waits(tree, plan)?;
             let open = || waits.iter().filter(|(_, on)| on.is_empty());
             let theirs = |slot: u64| asm.passed_over_for(plan, slot) == Some(who);
@@ -1055,13 +1062,9 @@ impl Engine {
         let Some(m) = r.controller.body(body).filter(|_| !b.asleep(body)) else {
             return At::Away;
         };
-        let seated =
-            m.pose.frame.slot.is_some() || b.slots.holding_bodies().any(|id| id == body);
+        let seated = m.pose.frame.slot.is_some() || b.slots.holding_bodies().any(|id| id == body);
         let with = |ms: &[Member]| ms.iter().any(|m| m.body == body);
-        if seated
-            || r.holding(body)
-            || (self.activities.memberships()).any(|(_, _, ms)| with(ms))
-        {
+        if seated || r.holding(body) || (self.activities.memberships()).any(|(_, _, ms)| with(ms)) {
             return At::Held;
         }
         let acts = self.asked_aside.0.get(&(build, body));

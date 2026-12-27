@@ -8211,7 +8211,11 @@ impl Assembly {
         for (place, s) in of.filter(|(_, s)| !s.stays && s.stood.is_some_and(|(b, _)| b == body)) {
             s.stays = true;
             let minutes = minutes_after(rounds.get(place).copied().unwrap_or(0));
-            if let Some(at) = s.again.as_mut().filter(|_| minutes > 1 && s.filled.is_none()) {
+            if let Some(at) = s
+                .again
+                .as_mut()
+                .filter(|_| minutes > 1 && s.filled.is_none())
+            {
                 *at += (minutes - 1) * TRIED_AGAIN_AFTER;
                 s.says_minutes(minutes);
             }
