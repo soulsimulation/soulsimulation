@@ -5323,10 +5323,13 @@ impl Engine {
                             && b.moving(w.body).is_none()
                             && !self.step_clears.contains_key(&w.body)
                     });
+                    let c = &b.runner.controller;
                     let steps = (idle.zip(self.build_parent(&tree, build)))
                         .and_then(|(w, plan)| {
                             let who = members.iter().find(|m| m.body == w.body)?;
-                            Some(self.stand_back(&tree, b, (build, plan), &[who], now))
+                            // One who sits or has its hands full is not sent.
+                            (self.may_send(&tree, c, (plan, plan), who))
+                                .then(|| self.stand_back(&tree, b, (build, plan), &[who], now))
                         })
                         .unwrap_or_default();
                     kept.back = !steps.is_empty();
