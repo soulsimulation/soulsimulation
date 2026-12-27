@@ -38,6 +38,7 @@ use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Header, 
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::Value as Json;
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, place_at};
 use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
@@ -407,6 +408,102 @@ pub fn plan(
         }
     };
     Ok((next, s))
+}
+
+/// The home of a thing on a course ([`act`]): its steer's, else its course's first station. `None` on none.
+pub fn home_of(fields: &BTreeMap<u64, Value>) -> Option<Vec3> {
+    let course = fields.get(&F_COURSE).and_then(Course::read)?;
+    let steer = fields.get(&F_STEER).and_then(Steer::read);
+    let first = || course.stations.first().map(|s| s.at);
+    steer.map(|s| s.home()).or_else(first)
+}
+
+/// `r`, the refusal of an act on `thing` ([`act`]), in words of its own for a boat on no course: it lies where nothing
+/// floats it.
+pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Refusal {
+    let node = thing.and_then(|t| live.node(live.handle(t)?));
+    let boat = |n: &replica::tree::NodeRef<'_>| {
+        let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields());
+        home_of(n.fields()).is_none()
+            && entry.is_some_and(|e| crate::courses::boat_speed(&e).is_some())
+    };
+    match node.filter(|n| r.name == "not-a-carrier" && boat(n)) {
+        None => r,
+        Some(n) => refusal(
+            "not-a-carrier",
+            format!(
+                "{} lies on no open water that is {} mm deep or more, so it does not float and goes nowhere; next: whoever \
+                 placed it moves it to deeper water",
+                show(n.id()),
+                sim::courses::punts::FLOAT_DEPTH / 1_000
+            ),
+        ),
+    }
+}
+
+/// Whether `a` and `b` are one place on the ground, whatever their heights: a boat's home lies on the water, and it is put
+/// down on the bed.
+pub fn one_place(a: Vec3, b: Vec3) -> bool {
+    (a.x, a.z) == (b.x, b.z)
+}
+
+/// #11169: `thing` takes up `course`, its own where it was put down, from `now` ([`Slots::give_course`]): at its home, so
+/// a balloon stands there for its boarding minute first. With no course it goes on none any more: a boat put on dry
+/// ground. What it was on before, and who steered it, is over with either. Nothing for one that is gone, that stands
+/// elsewhere by now, or that has its home there already and goes on its course: it goes on as it goes. While somebody is
+/// aboard one that is on a course it goes on with them too, and is given this one when it is empty: its water may be
+/// taken away while they are out on it, and it jumps nowhere with them.
+pub fn begin(
+    live: &Tree,
+    slots: &mut Slots,
+    (thing, course): (Id, Option<Course>),
+    now: Micros,
+) -> Option<Effect> {
+    let n = live.handle(thing).and_then(|h| live.node(h))?;
+    let (at, fields) = (n.place()?.position, n.fields());
+    let had = home_of(fields);
+    if had.is_some() && !slots.holders(thing).is_empty() {
+        slots.give_course(thing, course);
+        return None;
+    }
+    let none = || Value::Map(BTreeMap::new());
+    let mut changes = match &course {
+        None => {
+            had?;
+            vec![set(thing, F_COURSE, none())]
+        }
+        Some(c) => {
+            let home = c.stations.first()?.at;
+            if !one_place(home, at) {
+                eprintln!(
+                    "worldd: {} moved before its course was given: none given",
+                    show(thing)
+                );
+                return None;
+            }
+            if had.is_some_and(|h| one_place(h, home)) && slots.moves(thing) {
+                return None;
+            }
+            let c = Course {
+                t0: now,
+                ..c.clone()
+            };
+            if let Err(r) = slots.moving(thing, &c, home) {
+                eprintln!("worldd: {}'s course is not given: {r}", show(thing));
+                return None;
+            }
+            vec![set(thing, F_COURSE, c.to_value())]
+        }
+    };
+    if fields.get(&F_STEER).and_then(Steer::read).is_some() {
+        changes.push(set(thing, F_STEER, none()));
+    }
+    if course.is_none() {
+        slots.stands(thing);
+    }
+    entry(live, thing, changes, now, Cause::World, Actor::World)
+        .inspect_err(|r| eprintln!("worldd: {}'s course is not written: {r}", show(thing)))
+        .ok()
 }
 
 /// The steered punts of `steered` that stand at their home at `now` with nobody aboard take up their own loop again

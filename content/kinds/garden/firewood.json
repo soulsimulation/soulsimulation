@@ -92,7 +92,7 @@
           "select": {
             "of": "things",
             "kind": "eden:firewood_log",
-            "in": "here",
+            "in": "held",
             "anchor": "me",
             "order": "nearest",
             "rank": 1
@@ -106,8 +106,8 @@
           "at_most": 11
         },
         {
-          "need": "hand",
-          "holds": "eden:firewood_log"
+          "need": "held_by_actor",
+          "thing": { "arg": "log" }
         }
       ],
       "steps": [

@@ -927,10 +927,11 @@ export class V2Bridge {
 
   /** #6812: how high a seat that moves with its cabin is over the cabin's floor: the lowest of its ride's moving seats'
    *  declared heights (where its riders board), the same at every point of its course. A seat's own declared height is
-   *  where it is at rest, not over the floor it is carried on (a big wheel's top gondola is 27 m up). */
+   *  where it is at rest, not over the floor it is carried on (a big wheel's top gondola is 27 m up). Where the entry says
+   *  how high a rider's feet rest, that is the floor (#11183). */
   private movingSeatHeight(n: NodeRec, slot: number): number | undefined {
     if (!n.seats?.[slot]) return undefined;
-    const heights = Object.keys(n.seats).map((s) => this.slotRow(n, Number(s))?.[2]).filter((h): h is number => h !== undefined);
+    const heights = Object.keys(n.seats).flatMap((s) => { const row = this.slotRow(n, Number(s)); return row ? [row[2] - (this.declaredSlot(n, Number(s))?.feet ?? 0)] : []; });
     return heights.length ? Math.max(0, Math.min(...heights)) : undefined;
   }
 
@@ -1241,10 +1242,12 @@ export class V2Bridge {
     return this.onCourseFrame(on);
   }
   private sitDown(bodies: (Body & { node: string })[]): void {
-    const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
+    const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}${b.look?.family === 'floater' ? ' floats' : ''}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
     const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => { for (let k = b.samples.length - 1; k >= 0; k--) if (b.samples[k].at <= t) return b.samples[k]; return undefined; };
     for (const k of this.rests.keys()) if (!keep.has(k)) this.rests.delete(k);
     const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading;
+    // #11440: the ground under it, mm: the world has a floating body at its hover, whose height its look names; in a seat or at a place, at that place's point
+    const foot = (b: Body, x: WorldSample) => x.p[1] - (typeof b.look?.poseLift === 'number' && !x.seat && !x.atSlot ? 1000 * b.look.poseLift : 0);
     // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
     const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
     let things: ReturnType<typeof thingsOf> | null = null;
@@ -1257,10 +1260,10 @@ export class V2Bridge {
         rest = { ...s, sits: sat };
         if (!sat && !x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
           const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
-          const around = aroundOf([p[0], x.p[1] / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
+          const around = aroundOf([p[0], foot(b, x) / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
           // (who came since has kept nobody standing: only where a body is known to have stood then)
           for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
-            if (!at || Math.abs(at.p[1] - x.p[1]) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
+            if (!at || Math.abs(foot(o, at) - foot(b, x)) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
             (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!, roomOf(o.look, o.entity).asleep) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
           const faces = facesFor(p, faced(b, s.from), around, roomOf(b.look, b.entity)); if (faces !== null) rest = { ...rest, sits: true, faces };
         }
