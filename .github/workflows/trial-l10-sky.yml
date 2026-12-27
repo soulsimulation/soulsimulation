@@ -1,0 +1,35 @@
+# Trial, never merged: #11318 joined with the page train: types, build, sizes and the web tests.
+name: trial-l10-sky
+on: { push: { branches: [trial/l10-sky] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-sky, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile
+      - name: Types
+        run: npx tsc --noEmit -p apps/web
+      - name: Tests of the sky, the world's state and the light
+        run: node --import=./tools/test-harness/web-loader.mjs --test --test-timeout=120000 apps/web/src/v2-engine/world-state.test.ts apps/web/src/v2-engine/step-cost.test.ts apps/web/src/v2-engine/creator-build.test.ts apps/web/src/atmosphere/*.test.ts apps/web/src/staged-hour.test.ts apps/web/test/desert-dust.test.ts apps/web/src/rendering/look/sky/*.test.ts
+      - name: Restore media cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Build and sizes
+        if: ${{ !cancelled() }}
+        run: |
+          timeout 840 pnpm assets:pull --quiet --set web,runtime
+          node tools/test-harness/bundle-budget/budget.mjs --build --check | tail -40
+          ls -l apps/web/dist/assets | grep -E "world-state|humans" || true
