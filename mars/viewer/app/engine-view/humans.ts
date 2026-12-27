@@ -1,7 +1,7 @@
 import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { clipsAnew } from './clips-anew.ts';
 import { firstRigs } from './rig-order.ts';
-import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldGripBounds, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldBeside, heldGripBounds, heldHandle, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -335,6 +335,7 @@ type View = {
   heldArmCache?:Map<string,DrawnOrigin>;
   /** #8653: a held thing had no picture when this frame's pose was made (`heldAgain`). */
   heldRefused?:boolean;
+  sip?: { hand: 'left' | 'right'; k: number }; // #11345: the hand that is on its way to the mouth with what it holds, and how far
   instrument?:string;
   game?:RecordedGame;
   gameTick?:number;
@@ -371,6 +372,8 @@ type View = {
   otherAt?: [number, number, number];
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
+  /** #11242: by hand, how long ago (s; less than 0: how soon) the moment is of the give, hand to hand, that it reaches for. */
+  given?: { left?: number; right?: number };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
   reaches?: SampledHuman['reaches'];
   lows?: SampledHuman['lows'];
@@ -577,6 +580,8 @@ export type SampledHuman = {
   otherAt?: [number, number, number];
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
+  /** #11242: by hand, how long ago (s; less than 0: how soon) the moment is of the give, hand to hand, that it reaches for. */
+  given?: { left?: number; right?: number };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`).
    *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. `gave`: how long ago the other
    *  hand set out after it, if it did. */
@@ -1337,7 +1342,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.loopHand=f.loopHand; v.moveHand=f.moveHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.loopHand=f.loopHand; v.moveHand=f.moveHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.given=f.given; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1954,10 +1959,12 @@ export class HumanViews {
     // Getting up or sitting down, both go with how high the drawn hips are, to none standing: `sitW` is one half all the way.
     let lapTop: number | undefined, seated = 0;
     // #10373: a bite or a sip takes the hand that holds the thing to the mouth, wherever the body is and whatever its other hand does
-    const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0;
+    const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0; v.sip = bite && biteK > 0 ? {hand:bite.hand,k:biteK} : undefined;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const t = carryPoint(i,current,entry);
-      return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
+      if (!(biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head)) return t;
+      const at = v.heldEntries!.entries.find((e) => e.id === entry.id)!.pos; // #11345: the thing goes to the mouth, the hand beside it
+      return t.lerp(mouthPalm(i).addScaledVector(_fwd,(at[0]-entry.pos[0])*1e-6).addScaledVector(_right,(at[2]-entry.pos[2])*1e-6),biteK);
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
     // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
@@ -2308,6 +2315,7 @@ export class HumanViews {
       });
       reachTo(v,targets,false);closeHands(v,targets.map(()=>0));
     } else dangle(v, pz.bend, []);
+    const beside: number[] = [], round: number[] = []; // #11345: by arm: how much it holds a thing that stands beside it, and by a handle
     // Canonical geometry replaces only the generic object. The declared holding hand keeps a real carry pose,
     // including seated holds; its opposite hand and every authoritative contact keep the attained base pose.
     if (canonicalHeld && (canonicalArmFree || overClip)) {
@@ -2324,7 +2332,7 @@ export class HumanViews {
         current.picture.object.userData.heldReach = {requested:target.toArray(),reachable:arm.upper.getWorldPosition(V()).distanceTo(target)<=armLen(arm)*.98};
         restHand(arm, weight * (1 - sitW));
         targets[i]=target; source='carry'; armTo(arm,target,weight,.98,h,V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
-        curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
+        curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true); beside[i]=weight*besideAs(v,id,current); round[i]=beside[i]*heldHandle(current.picture);
       }
     }
     // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
@@ -2498,10 +2506,17 @@ export class HumanViews {
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
     const inClip=(waveClip||interactClip)&&!v.heldArmOrigin?.hands.every(hand=>!works(hand))&&!(v.since!==undefined&&v.heldArmOrigin!==undefined&&v.heldArmOrigin.age>=v.since-.01);
-    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);faces();}
+    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){const come=this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);beside.forEach((k,i)=>beside[i]=k*(come[armSide(v,i)]??1));faces();}
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
-    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined);});
+    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);});
+    // #11345: the palm to the thing that stands beside it, also while the hand reaches; from hand to hand both so, whatever the thing is.
+    // Round a handle the fingers are closed, from the moment it is in the hand until it leaves it
+    if(!act?.lying)v.arms.forEach((arm,i)=>{
+      const side=armSide(v,i),r=reaching[side],given=r&&v.given?.[side]!==undefined,has=r&&canonicalHeld?heldIn(side):undefined,by=has?besideAs(v,has.entry.id,has.current):0;
+      rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by));
+      closeFist(arm,(round[i]??(has?by*heldHandle(has.current.picture):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
+    });
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
@@ -2588,14 +2603,14 @@ export class HumanViews {
     v.rig.holder.updateMatrixWorld(true);
     const rotation = v.rig.holder.getWorldQuaternion(new THREE.Quaternion());
     for (const [id, current] of pictures) {
-      const entry = heldAs(v,id,current), i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand);
-      if (entry && i >= 0) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
+      const i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand), entry = i >= 0 && heldAs(v,id,current,armLean(v.arms[i],rotation));
+      if (entry) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
     }
   }
 
-  /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. */
-  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean){
-    if(c.age<0||c.age>=HELD_ARM_EASE)return;
+  /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. Returns how far each of those is over. */
+  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean):{left?:number;right?:number}{
+    const come:{left?:number;right?:number}={};if(c.age<0||c.age>=HELD_ARM_EASE)return come;
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
     // #9684: by hand, how long ago it was last given up and the pose it had then: where the one hand sets out while the other
     // is still on its way, that one goes on from where it began, not anew from where it is
@@ -2652,10 +2667,10 @@ export class HumanViews {
     for(const {hand,age,raised,origin} of arms??[]){
       const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(!arm)continue;
       const selected=new Set<THREE.Object3D>([arm.hand,...arm.fingers,...arm.thumb]);arm.upper.traverse(o=>selected.add(o));
-      const weight=smooth(age/HELD_ARM_EASE);
+      const weight=come[hand]=smooth(age/HELD_ARM_EASE);
       joints.forEach((bone,i)=>{if(selected.has(bone)){bone.position.lerpVectors(origin.bones[i].p,bone.position,weight);const way=raised&&byHanging(v,arm,bone,origin.bones[i].q,bone.quaternion,weight);if(way)bone.quaternion.copy(way);else bone.quaternion.slerp(origin.bones[i].q,1-weight);}});
     }
-    h.updateMatrixWorld(true);
+    h.updateMatrixWorld(true);return come;
   }
 
   private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean, fade = CLIP_FADE, free = false, meetings: readonly (THREE.Vector3 | undefined)[] = []) {
@@ -3993,12 +4008,50 @@ const SIDES = ['left', 'right'] as const;
 const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand: 'left' | 'right') => leans.reduce((sum, l) => l.hand === hand ? sum + l.bend : sum, 0);
 /** #9658: the thing a hand holds, turned as it is held: not yet where it was taken, over the hand's way back from there (0.3 s after it
  *  the hand leaves, as in activity-poses.ts `reach`), and no more by the time it is laid down (0.4 s into that reach). */
-function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }) {
+function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }, lean = 0) {
   const entry = v.heldEntries?.entries.find((e) => e.id === id);
-  return entry && asHeld(picture, entry, hand, heldShare(v, hand));
+  return entry && asHeld(picture, entry, hand, heldShare(v, hand), lean * (1 - sipped(v, hand)));
 }
-/** How far (0 to 1) what `hand` took is in, by the same times. */
+/** #10373: how much of the way to the mouth `hand` is, 0 to 1. #11345: there the forearm points up at the face: by it a cup was drawn in the
+ *  throat, so a thing beside the hand goes over to the way the body faces. */
+const sipped = (v: View, hand: 'left' | 'right') => v.sip?.hand === hand ? v.sip.k : 0;
+/** #11345: how much of it is turned to stand beside the hand now, 0 to 1. */
+function besideAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }): number {
+  const entry = v.heldEntries?.entries.find((e) => e.id === id);
+  return entry ? heldBeside(picture, entry) * heldShare(v, hand) : 0;
+}
+/** #11345: how far (radians about the vertical) a forearm points off the way its body, turned `body`, faces; none where it points up,
+ *  down or behind, and no more than ARM_LEAN (a listed stand-in: a wrist turns no further). */
+const ARM_LEAN = Math.PI / 3;
+function armLean(arm: Arm, body: THREE.Quaternion): number {
+  const d = arm.hand.getWorldPosition(V()).sub(arm.lower.getWorldPosition(V())).applyQuaternion(body.clone().invert()), flat = Math.hypot(d.x, d.z);
+  if (flat < 1e-6) return 0;
+  return Math.max(-ARM_LEAN, Math.min(ARM_LEAN, Math.atan2(-d.z, d.x))) * smooth((flat / d.length() - .4) / .3) * smooth((d.x / flat + .8) / .3);
+}
+/** #11345: the hand rolled by `w` so that its palm looks to the thing that stands beside it, palm and elbow where they were. With its
+ *  edge to a cup held by the handle, the hand went through the cup. */
+function rollBeside(v: View, arm: Arm, w: number) {
+  if (w <= 0) return;
+  const body = v.rig.holder.getWorldQuaternion(new THREE.Quaternion()), at = palm(arm, V()), elbow = arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V()));
+  palmToward(arm, V().set(-1, 0, 0).applyAxisAngle(UP, arm.side * Math.PI / 2 + armLean(arm, body) * (1 - sipped(v, arm.side > 0 ? 'left' : 'right'))).applyQuaternion(body), w);
+  armTo(arm, at, 1, 1, v.rig.holder, elbow);
+  v.rig.holder.updateMatrixWorld(true);
+}
+/** #11345: the fingers and the thumb, by `w`, closed round a handle: further than round a thing in the palm (FIST, a listed stand-in),
+ *  and whatever the pose under it does with them. */
+const FIST = 1.9;
+function closeFist(arm: Arm, w: number) {
+  if (w <= 0) return;
+  const own = arm.rest.slice(1), was = own.map(({ o }) => o.quaternion.clone());
+  for (const { o, q } of own) o.quaternion.copy(q);
+  arm.hand.updateMatrixWorld(true); curlHand(arm, FIST);
+  own.forEach(({ o }, k) => o.quaternion.copy(was[k].slerp(o.quaternion, w)));
+  arm.hand.updateMatrixWorld(true);
+}
+/** How far (0 to 1) what `hand` took is in, by the same times. #11242: all of it through a give: there it neither comes from a surface nor
+ *  goes onto one, and turned back a thing with a handle lay against the forearm. */
 function heldShare(v: View, hand: 'left' | 'right'): number {
+  if (v.given?.[hand] !== undefined) return 1;
   const age = v.activity !== 'reach' ? undefined : v.reaches ? v.reaches[hand]?.age : hand === (v.gestureHand ?? 'right') ? v.since : undefined;
   return smooth(((v.takenAt?.[hand]?.age ?? 1) - .3) / .5) * (age !== undefined && age < .5 ? 1 - smooth(age / .4) : 1);
 }
@@ -4017,6 +4070,9 @@ function reachFrame(seconds: number, id: string, ages: { [hand in 'left' | 'righ
 
 /** #8653: seconds into a reach at which the hand is at the place and goes out no further (activity-poses.ts `reach`). */
 export const REACH_TURN = 0.5;
+/** #11242: seconds into a reach at which the world has the thing go into the hand or out of it, and how long the fingers take to close
+ *  round it after that, or to open before (a listed stand-in: the world says the moment, not how a hand grasps). */
+const REACH_AT = 0.4, GRASP = 0.12;
 /** #8653: the fingers opened by `w` toward the way the palm points, each joint about the axis its finger bends about. */
 function openFingers(arm: Arm, w: number) {
   if (!arm.curlAxis || arm.fingers.length < 16) return;
@@ -4041,7 +4097,7 @@ const REACH_UP = 0.2, REACH_RISE = 0.17, REACH_DOWN = 0.5, REACH_LIFT = 0.25;
  * Drawn last, over the attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where
  * the world says.
  */
-function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }) {
+function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }, age = 0, given = false) {
   const t = palm(arm, V());
   const hangs = held && heldGripBounds(held.current.picture, held.entry)?.min.y, rests = held && heldGripBounds(held.current.picture, { ...held.entry, rot: [1, 0, 0, 0] })?.min.y;
   const goal = V().set(at[0], at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0), at[2]), up = goal.y - t.y;
@@ -4065,6 +4121,9 @@ function reachOver(v: View, arm: Arm, at: readonly [number, number, number], rea
   openFingers(arm, 1);
   const lower = smooth((rest - low()) / 0.02);
   if (lower > 0) arm.fingers.forEach((o, k) => o.quaternion.slerp(bent[k], lower));
+  // #11242: from hand to hand there is no surface: the fingers are round the thing, close as it is taken, and open as it is given.
+  const round = held && given ? smooth(Math.abs(age - REACH_AT) / GRASP) : 0;
+  if (round > 0) arm.fingers.forEach((o, k) => o.quaternion.slerp(bent[k], round));
   bones.forEach((o, k) => o.quaternion.slerpQuaternions(saved[k], o.quaternion.clone(), w));
   v.rig.holder.updateMatrixWorld(true);
 }
