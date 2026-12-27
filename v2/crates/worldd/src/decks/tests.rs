@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 mod borders;
 mod gateways;
+mod passing;
+mod on_decks;
 
 const N: i64 = 16;
 

@@ -78,7 +78,7 @@ use replica::intents::{Intent as WireIntent, Target};
 use replica::kinds::newer;
 use replica::kinds::sizes::Build;
 use replica::moves::{Effector, Move};
-use replica::pose::Vec3;
+use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -1333,7 +1333,7 @@ const NO_BODY: &str = "the body is not where the world sees bodies now; try agai
 const MOVED_OFF: &str =
     "the body moved off where its things were planned; try again standing still";
 
-/// What a point of a thing is on, up the world's tree ([`Sight::host`]).
+/// What a point of a thing is on, up the world's tree ([`Sight::host_below`]).
 enum Host {
     /// A floor a body stands on, and the point in its frame.
     Floor(Id, Vec3),
@@ -2105,7 +2105,7 @@ impl Sight<'_> {
             let on_floor = |p: Vec3| {
                 let (parent, p) = up_one(self.tree, &n, p)?;
                 let p = p.plus(moved).ok()?;
-                match self.host(v, parent, p)? {
+                match self.host_below(v, Some(thing), parent, p)? {
                     Host::Floor(floor, p) => Some((floor, p)),
                     Host::Holder(_) => None,
                 }
@@ -2536,7 +2536,7 @@ impl Geometry for Sight<'_> {
         // host stands on (#8529). An approach's point is left as it is: with no way to it, its move is tried from
         // where the body stands.
         let (node, at) = (!self.approaches.contains(&body))
-            .then(|| self.through_host(body, node, at))
+            .then(|| self.through_host(body, step, node, at))
             .flatten()
             .unwrap_or((node, at));
         let taken = (shape.is_none() && ring.is_none() && !sat)
@@ -2562,10 +2562,11 @@ impl Geometry for Sight<'_> {
             .flatten();
         let (node, at, aim) = if self.approaches.contains(&body) {
             let (node, at) = self.floor_of(node, at).unwrap_or((node, at));
-            // #8812: up the world's tree, as any other walk's point ([`Sight::host`]): the map's may have the thing it
+            // #8812: up the world's tree, as any other walk's point ([`Sight::host_below`]): the map's may have the thing it
             // is on where it stood before it was moved. One in a hand is left as it is.
             self.with_view(body, |v| {
-                let Host::Floor(floor, p) = self.host(v, node, at)? else {
+                let below = self.walked_in(body, step, node);
+                let Host::Floor(floor, p) = self.host_below(v, below, node, at)? else {
                     return None;
                 };
                 let aim = (floor == sim::walk::node_of(me)).then(|| {
@@ -2969,13 +2970,15 @@ impl Sight<'_> {
     fn on_floor(&self, view: &View<'_>, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
         let surfaces = view.surfaces();
         let (mut on, mut p) = (node, at);
+        let mut below = None;
         for _ in 0..64 {
             if surfaces.contains_key(&on) {
-                return Some((on, p));
+                return self.on_its_deck(view, below, p).or(Some((on, p)));
             }
             let Some(n) = self.tree.handle(on).and_then(|h| self.tree.node(h)) else {
                 break;
             };
+            below = Some(on);
             (on, p) = up_one(self.tree, &n, p)?;
         }
         view.on_floor(node, at).map(|(f, p, _)| (f, p))
@@ -2991,14 +2994,17 @@ impl Sight<'_> {
     ///   it, not where the tree placed it at its birth: the walk is to where that body stands on its floor
     ///   ([`Sight::body_on_floor`]), within the walk's reach of it as of any point.
     ///
+    /// - the open ground itself, for a thing it holds that stands on a deck: that deck (#11484).
+    ///
     /// `None` when `node` is itself such a floor or is not in the world's tree (nothing to resolve), or no floor is
     /// found above it (the planner says so, as before).
-    fn through_host(&self, body: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
+    fn through_host(&self, body: Id, step: usize, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
         let found = self.with_view(body, |view| {
             if view.surfaces().contains_key(&node) {
-                return None;
+                let on = self.on_its_deck(view, self.walked_in(body, step, node), at);
+                return on.map(|(floor, p)| Host::Floor(floor, p));
             }
-            self.host(view, node, at)
+            self.host_below(view, None, node, at)
         })??;
         match found {
             Host::Floor(floor, p) => Some((floor, p)),
@@ -3009,7 +3015,15 @@ impl Sight<'_> {
     /// #8812: what point `at` of node `node`'s frame is on, up the world's own tree (each slot's point included,
     /// [`up_one`]): the first floor the view has a surface for, with the point there, or the body that holds it. The one
     /// reader of where an act's walk goes, whatever it walks to; `None` with neither above it.
-    fn host(&self, view: &View<'_>, node: Id, at: Vec3) -> Option<Host> {
+    ///
+    /// `below`: the thing that `node` holds and the point is one of, where that is known.
+    fn host_below(
+        &self,
+        view: &View<'_>,
+        mut below: Option<Id>,
+        node: Id,
+        at: Vec3,
+    ) -> Option<Host> {
         let surfaces = view.surfaces();
         let (mut on, mut p) = (node, at);
         for _ in 0..64 {
@@ -3017,12 +3031,37 @@ impl Sight<'_> {
                 return Some(Host::Holder(on));
             }
             if surfaces.contains_key(&on) {
-                return Some(Host::Floor(on, p));
+                let (floor, p) = self.on_its_deck(view, below, p).unwrap_or((on, p));
+                return Some(Host::Floor(floor, p));
             }
             let n = self.tree.node(self.tree.handle(on)?)?;
+            below = Some(on);
             (on, p) = up_one(self.tree, &n, p)?;
         }
         None
+    }
+
+    /// Of what `node` holds, the thing that the walk of `body` at step `step` goes to, or that holds it.
+    fn walked_in(&self, body: Id, step: usize, node: Id) -> Option<Id> {
+        let &(at_step, mut thing, _) = self.walks.get(&body)?;
+        if at_step != step {
+            return None;
+        }
+        for _ in 0..64 {
+            let up = self.tree.node(self.tree.handle(thing)?)?.parent()?;
+            if up == node {
+                return Some(thing);
+            }
+            thing = up;
+        }
+        None
+    }
+
+    /// Point `p` of the open ground's frame on the floor of the deck that `thing`, which the ground holds, stands on
+    /// (#11484). None where it stands on the ground, and for what the ground does not hold.
+    fn on_its_deck(&self, view: &View<'_>, thing: Option<Id>, p: Vec3) -> Option<(Id, Vec3)> {
+        let deck = view.deck_under(self.tree, thing?)?;
+        Some((deck.floor, deck.carry(p, Quat::IDENTITY)?.0))
     }
 
     /// Where a body with pose `pose` is, carried by `on` from its frame's node ([`sim::reach::body_now`]): one in a slot
@@ -3997,6 +4036,8 @@ pub struct Acts {
     /// #8354: the parts the world has turned whose drawn turn is not over, handed to the bodies each tick so a walk
     /// never ends where one is still being drawn.
     turning: crate::swing::Turning,
+    /// #11383: the doors that open for whoever walks through.
+    passing: crate::passing::Passing,
     /// The world has an off-clock map checker for form effects (#7820).
     pub defer_solids: bool,
     pub forms: Forms,
@@ -6708,7 +6749,7 @@ pub(crate) fn entry_in<'a>(
 
 /// A node's entry as its kind writes it: its points where they are with every moving part at rest ([`entry_in`] poses
 /// them).
-fn entry_as_written<'a>(
+pub(crate) fn entry_as_written<'a>(
     kinds: &'a Json,
     tree: &Tree,
     n: &replica::tree::NodeRef<'_>,
@@ -6952,6 +6993,7 @@ impl Acts {
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
             turning: Default::default(),
+            passing: Default::default(),
             left: Vec::new(),
             defer_solids: false,
             forms,
@@ -9564,6 +9606,16 @@ impl Acts {
     /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
     pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
         self.turning.committed(&self.kinds, tree, effects, now);
+        self.passing.committed(effects);
+    }
+
+    /// #11383: what the world writes of the doors its walkers go through, as a tick leaves them and `tree`
+    /// ([`crate::passing::Passing`]).
+    pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {
+        let world = (tree, &*self.kinds, self.turning.drawn.as_slice());
+        let acted = |door, field| self.forms.will_set(door, field);
+        self.passing
+            .tick(world, &mut b.town, &b.runner, &acted, now)
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
