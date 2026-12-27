@@ -27,12 +27,14 @@ use replica::kinds::ways::{Border, Deck};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{Handle, NodeRef, Tree};
+use replica::tree::{NodeRef, Tree};
 use replica::world_model::{Audience, plain};
 use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
 use sim::edit::safety::{self, Who};
-use sim::ground::scene::{F_LINE, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to};
+use sim::ground::scene::{
+    F_LINE, F_OPEN_DOOR_LINK, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to,
+};
 use skills::wear::Catalogue;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -453,7 +455,7 @@ const GIVEN_MOST: usize = 20_000;
 /// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
 /// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul
 /// would be, the nearest of these things stays as it was, walked through, until a start that finds nobody there; and so
-/// does one a gate stands in, until it has an opening. Each that does is marked ([`Given`]), which its creator is
+/// does one a gate or a door stands in, until it has an opening. Each that does is marked ([`Given`]), which its creator is
 /// told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never
 /// holds up a start. A start's maps are cut from the same answer before its clock runs, `now` 0: that says nothing.
 pub fn stand_up(
@@ -491,20 +493,30 @@ pub fn stand_up(
 /// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]).
 type Given = (Vec<(Id, Value)>, BTreeMap<Id, u64>);
 
-/// How far from a thing's line the middle of one that opens and shuts still stands in it, mm: a chest beside a fence, or
-/// a gate between the ends of two, is further off.
+/// How far from a thing's line the middle of a gate or a door still stands in it, mm: a chest beside a fence, or a gate
+/// between the ends of two, is further off.
 const IN_IT: i64 = 200;
 
-/// The things on the open ground that open and shut, and where each stands on the plan, mm.
+/// The gates and doors of the open ground, and where each stands on the plan, mm: what opens and shuts on the ground
+/// itself, and what stands in the doorway of a building.
 fn gates(tree: &Tree, ground: Id, entries: &Json) -> Vec<(Id, [i64; 2])> {
-    let kids = tree.handle(ground).and_then(|h| tree.children(h));
-    let opens = of_kinds(entries, tree, opens);
-    let one = |h: &Handle| {
-        let n = tree.node(*h)?;
-        let at = n.place()?.position;
-        opens(&n).map(|()| (n.id(), [at.x / 1000, at.z / 1000]))
+    let Some(top) = tree.handle(ground) else {
+        return Vec::new();
     };
-    kids.unwrap_or(&[]).iter().filter_map(one).collect()
+    let opens = of_kinds(entries, tree, opens);
+    let kids = |h| tree.children(h).unwrap_or(&[]).iter().copied();
+    let (mut out, mut left) = (Vec::new(), Vec::from_iter(kids(top)));
+    while let Some(h) = left.pop() {
+        left.extend(kids(h));
+        let Some(n) = tree.node(h) else { continue };
+        let gate = || n.parent() == Some(ground) && opens(&n).is_some();
+        if (n.fields().contains_key(&F_OPEN_DOOR_LINK) || gate())
+            && let Ok(x) = xform_to(tree, h, top)
+        {
+            out.push((n.id(), [x.pos.x / 1000, x.pos.z / 1000]));
+        }
+    }
+    out
 }
 
 /// What a start gives; in `open` a line for each thing that stays as it was.

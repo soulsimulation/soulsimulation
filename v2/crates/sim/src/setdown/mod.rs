@@ -762,12 +762,13 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
 
 /// The node in whose frame the boxes of `h` lie: its own, but the open ground's for a path or area thing on it, wherever
 /// its own place is (#11261), as the cut reads them (`crate::ground::scene`).
-fn boxes_of(tree: &Tree, h: Handle) -> Handle {
+pub(crate) fn boxes_of(tree: &Tree, h: Handle) -> Handle {
     let on_ground = || {
         let n = tree.node(h)?;
         let f = n.fields();
         let shaped = f.contains_key(&F_LINE) || f.contains_key(&F_OUTLINE);
-        (shaped && f.contains_key(&F_SOLIDS)).then_some(())?;
+        let has = f.get(&F_SOLIDS).is_some_and(|v| !rows(v).is_empty());
+        (shaped && has).then_some(())?;
         let up = tree.handle(n.parent()?)?;
         replica::arrival::is_ground(tree.node(up)?.kind().as_str()).then_some(up)
     };

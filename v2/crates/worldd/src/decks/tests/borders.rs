@@ -317,6 +317,33 @@ fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
     }
 }
 
+/// A house's door in one is a way in as a gate is; one laid beside the door is not in it.
+#[test]
+fn a_start_leaves_one_open_that_a_houses_door_stands_in() {
+    let mut w = W::new();
+    let tree = w.live.tree();
+    let ground = tree.handle(w.ground).unwrap();
+    let doors = tree.to_state().nodes.into_keys().filter_map(|id| {
+        let h = tree.handle(id)?;
+        let door = tree.node(h)?.fields().contains_key(&F_OPEN_DOOR_LINK);
+        door.then(|| xform_to(tree, h, ground).ok()).flatten()
+    });
+    let at = doors.map(|x| x.pos).next().expect("a house with a door");
+    let [x, z] = [at.x / 1000, at.z / 1000];
+    let laid = |w: &mut W, off: i64| {
+        let points = [[x - 3_000, z + off], [x + 3_000, z + off]];
+        let lay = w.lay(&w.hedged, &points);
+        w.edit_with(vec![lay], false).unwrap()[&1]
+    };
+    let (through, beside) = (laid(&mut w, 0), laid(&mut w, 9_000));
+    let (world, sizes) = ((w.live.tree(), w.live.header()), BTreeMap::new());
+    let (mut open, nobody): (_, &[Who]) = (Vec::new(), &[]);
+    let given = given_boxes(world, &w.entries, (nobody, &sizes), &mut open).unwrap();
+    let ids: Vec<Id> = given.0.iter().map(|g| g.0).collect();
+    assert_eq!((ids, open.len()), (vec![beside], 1), "{open:?}");
+    assert_eq!(given.1, BTreeMap::from([(through, 3)]));
+}
+
 /// A start judges each body at its own size, as an edit does: beside a row, or outside a ring, a giant is in the way of
 /// what one of the usual size stands clear of.
 #[test]
