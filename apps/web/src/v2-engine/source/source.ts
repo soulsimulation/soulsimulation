@@ -61,6 +61,9 @@ export type NodeRec = {
   tint?: [string, number][];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
+  /** #11141: the openings of a thing that stands in the way along its line (field 172, `sim::borders::F_OPENINGS`):
+   *  `[how far along the line its middle lies, how wide]` mm. */
+  openings?: number[][];
   lineWidth?: number;
   /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
   doorways?: number[][];

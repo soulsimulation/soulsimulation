@@ -4,7 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
-  "geometry": {"bounds_mm": [3000, 1800, 360]},
+  "geometry": {"bounds_mm": [3000, 1800, 360], "border": {"thick_mm": 300, "high_mm": 1800}},
   "looks": { "model": "look:garden_wall", "shape": { "round": 0, "shapes": [
     {"kind": "box", "at": [0, 860, 0], "size": [3000, 1720, 300], "tint": "stone"},
     {"kind": "box", "at": [0, 1760, 0], "size": [3000, 80, 360], "tint": "cap"}
