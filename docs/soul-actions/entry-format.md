@@ -1978,9 +1978,9 @@ not hold (`{"need": "state", "field": "locked", "is": false}`; the field may hav
 undo that: who may is read from the forms that set the field back, by their `who` (`{"link": "owner"}`) and a need
 `{"need": "linked", "link": "keeper", "end": "actor"}`. One that `anyone` may undo stops nobody, and one that takes
 something else (a key in the hand) is undone by its form first. For those it lets through it opens and shuts in passing and
-stays locked. On the way out it stops nobody: with every locked door shut, outside is the part of the map with the most
-open ground, and everybody may go through a lock toward it, so nobody is shut in, behind two locks or in a yard with a
-locked gate either. Whoever it stops goes round by another way, or their walk is refused `walk.door-locked`, which names
+stays locked. On the way out it stops nobody: with every locked door shut, outside is the part of the map that
+reaches the rim of the ground on the most sides, and among equals the one with the most open ground. Everybody may go
+through a lock toward it, so nobody is shut in, behind two locks or in a yard with a locked gate either. Whoever it stops goes round by another way, or their walk is refused `walk.door-locked`, which names
 the door and says the words the need `says`: write there what to do. A door locked while somebody is on the way to it is
-met there: they are planned again from it. One who is in the doorway goes on. An open door stops nobody, and a form that
+met there: they are planned again from it at once, round by another door, or told. One who is in the doorway goes on. An open door stops nobody, and a form that
 opens it for its owner alone, with no such field, is no lock.
