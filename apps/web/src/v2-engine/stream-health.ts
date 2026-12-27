@@ -6,7 +6,7 @@ export const STREAM_RELOADING = 'A new version of this world is out: reloading.'
 /** #4684: the reader is behind and playing the parts it missed; it says so as it goes, so the stream is alive. */
 export const STREAM_CATCHING = 'Catching up with this world.';
 /** #11186: a world that was running has sent nothing for some seconds; the picture stands, or soon will. */
-export const STREAM_WAITING = 'Waiting for this world: nothing new has come for some seconds.';
+export const STREAM_WAITING = 'Waiting for this world to go on.';
 /** #8808: the reader cannot play a part of the stream and waits for its next start (at most a few minutes). */
 export const STREAM_OUT_OF_STEP = 'This page is out of step with the world and waits to rejoin it.';
 /** How long without a part (or a catch-up's word) after the last one before the notice shows. */
