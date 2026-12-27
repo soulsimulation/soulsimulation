@@ -254,6 +254,7 @@ pub struct DriveAsk {
     to: Xz,
     /// What is searched; nothing once that is known: all it read is let go of by whoever searches, not by the clock.
     seek: Option<Search>,
+    /// What the clock says of it meanwhile.
     ends: Arc<Ends>,
     /// How often the way thread took it up, each time for a [`SLICE`]: what it cost, the same on any machine.
     #[cfg(debug_assertions)]
