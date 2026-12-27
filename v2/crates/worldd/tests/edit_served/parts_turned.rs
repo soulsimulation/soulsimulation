@@ -58,8 +58,8 @@ fn i11488_a_part_is_turned_where_there_is_room_for_it() {
     assert_eq!(came.set, 1, "{came:?}");
 }
 
-/// Stools stand close about the arch, which lies across the only gap between them: nobody can turn it there. It stays
-/// where it is, on the ground, and the build says that its crew has no way with it.
+/// Stools stand close about the arch, which lies across the only gap between them: nobody can turn it there. Its crew lays
+/// it down again each time it has lifted it, once for each place it fits, and the build says that there is no way with it.
 #[test]
 fn i11488_a_part_with_no_room_to_turn_stays_and_the_build_says_why() {
     let side = |x: i64| (0..7).map(move |k| ("eden:stool", (x, -3_300 + k * 600, 0)));
@@ -74,7 +74,8 @@ fn i11488_a_part_with_no_room_to_turn_stays_and_the_build_says_why() {
     };
     let came = one_arch("turned-shut-in", 90_000, &beside);
     assert_eq!(came.set, 0, "{came:?}");
-    assert!(came.most_said.1.contains("carry-load-blocked"), "{came:?}");
+    assert!(came.says.contains("carry-load-blocked"), "{came:?}");
+    assert!(came.lifted == 2 && came.released == 2, "{came:?}");
 }
 
 /// The first rail lies 30 degrees across the line between those who carry it. They are not sent where the rail itself has
