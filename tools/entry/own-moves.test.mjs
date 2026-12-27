@@ -19,6 +19,8 @@ test('each case is answered in the words the world gives', () => {
 test('the common movements are content/moves, and every clip is one the character has', () => {
   const names = readdirSync(new URL('content/moves/', root)).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
   assert.deepEqual([...RULES.common].sort(), names);
+  const holds = names.filter(n => JSON.parse(readFileSync(new URL(`content/moves/${n}.json`, root), 'utf8')).phases.hold_us !== undefined);
+  assert.deepEqual([...RULES.holds].sort(), holds);
   const rig = rigClips();
   for (const c of RULES.clips) assert.ok(rig.has(c), c);
 });

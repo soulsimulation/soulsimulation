@@ -23,32 +23,33 @@ const TWO_PI = 2 * Math.PI;
 /**
  * Floater pose at sampled tick `tick` (may be fractional — sampleTake's frame.tick) with step `dt` (s).
  * `ground` is the sampled entity pose (p on the walkable surface; yaw/pitch/roll as recorded);
- * `speed` the sampled ground speed (m/s) if published.
+ * `speed` the sampled ground speed (m/s) if published; `asleep` (0 to 1, #11440) how far it has come to rest: it moves less then.
  */
-export function floaterPose(id: string, ground: { p: Vec3; yaw: number; pitch?: number; roll?: number;activity?:string;state?:Record<string,unknown> }, body: FloaterBody, tick: number, dt: number, speed = 0): FloaterPose {
-  if(body.motion)return authoredPose(id,ground,body,tick,dt,speed);
+export function floaterPose(id: string, ground: { p: Vec3; yaw: number; pitch?: number; roll?: number;activity?:string;state?:Record<string,unknown> }, body: FloaterBody, tick: number, dt: number, speed = 0, asleep = 0): FloaterPose {
+  if(body.motion)return authoredPose(id,ground,body,tick,dt,speed,asleep);
   const t = tick * dt;
   const period = BOB.periodMin + (BOB.periodMax - BOB.periodMin) * idPhase(id, 1);
   const ph = TWO_PI * idPhase(id, 2);
   const w = TWO_PI / period;
-  const bob = BOB.amp * dsin(w * t + ph);
+  const calm = 1 - 0.6 * asleep, bob = calm * BOB.amp * dsin(w * t + ph);
   const lean = clamp(Math.abs(speed) * BOB.leanPerMps, 0, BOB.leanMax);
   return {
     p: [ground.p[0], ground.p[1] + body.hoverHeight + bob, ground.p[2]],
-    yaw: ground.yaw + BOB.yawDrift * dsin(w * 0.37 * t + ph * 1.7),
+    yaw: ground.yaw + calm * BOB.yawDrift * dsin(w * 0.37 * t + ph * 1.7),
     // nose dips into travel (+pitch = forward in the renderer), with a slow nod out of phase with the bob
-    pitch: (ground.pitch ?? 0) + lean + BOB.swayPitch * dsin(w * t + ph + Math.PI / 2),
-    roll: (ground.roll ?? 0) + BOB.swayRoll * dsin(w * 0.61 * t + ph * 2.3),
+    pitch: (ground.pitch ?? 0) + lean + calm * BOB.swayPitch * dsin(w * t + ph + Math.PI / 2),
+    roll: (ground.roll ?? 0) + calm * BOB.swayRoll * dsin(w * 0.61 * t + ph * 2.3),
   };
 }
 
 /** Stateless sampled-tick evaluation: reverse scrubbing, reload and interruption have identical poses. */
-function authoredPose(id:string,ground:Parameters<typeof floaterPose>[1],body:FloaterBody,tick:number,dt:number,speed:number):FloaterPose {
+function authoredPose(id:string,ground:Parameters<typeof floaterPose>[1],body:FloaterBody,tick:number,dt:number,speed:number,asleep:number):FloaterPose {
  const motion=body.motion!,t=tick*dt,phase=TWO_PI*idPhase(id,2);
  const sample=(a:MotionAdapter)=>{const w=TWO_PI*t/a.period+phase;return {bob:a.bob*dsin(w),pitch:a.pitch*dsin(w+Math.PI/2),roll:a.roll*dsin(w*.999),yaw:a.yaw*dsin(w)};};
  const mix=(a:ReturnType<typeof sample>,b:ReturnType<typeof sample>,w:number)=>({bob:a.bob+(b.bob-a.bob)*w,pitch:a.pitch+(b.pitch-a.pitch)*w,roll:a.roll+(b.roll-a.roll)*w,yaw:a.yaw+(b.yaw-a.yaw)*w});
  const smooth=(x:number)=>{const v=clamp(x,0,1);return v*v*(3-2*v);};
  let q=sample(ground.activity==='rest'?motion.rest:motion.idle);
+ if(asleep>0)q=mix(q,sample(motion.rest),asleep);
  q=mix(q,sample(motion.move),clamp(Math.abs(speed)/.4,0,1));
  const signal=ground.state?.bodyMotionV1 as BodyMotionState|undefined;
  if(motion.dance&&signal&&Number.isFinite(signal.since)&&Number.isFinite(signal.until)){

@@ -4327,6 +4327,44 @@ fn a_form_that_only_waits_at_a_thing_holds_nothing() {
     b.clean();
 }
 
+/// #10932: an act that only hands on what its actor holds reserves nothing of its thing, also where a body that sits on
+/// another thing gets up for it first: the rise is out of that seat, and nothing is done with this thing meanwhile.
+#[test]
+fn i10932_an_act_that_only_hands_on_holds_nothing_from_a_seat_elsewhere_too() {
+    use skills::form_runner::{Effect, Step};
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    b.steps(
+        body,
+        chair,
+        sit_at(slot),
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let table = b.mint.mint().expect("id");
+    let at = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
+    b.snap.things.insert(table, (at, BTreeMap::new()));
+    let walk = Step::WalkTo {
+        point: Name::new("table").expect("a name"),
+        at: Vec3::ZERO,
+        on: None,
+        approach: true,
+        face: None,
+    };
+    let offer = Effect::Offer {
+        kind: Name::new("test:vessel").expect("a name"),
+        to: Name::new("test:taker").expect("a name"),
+        by: Name::new("test:giver").expect("a name"),
+    };
+    let steps = vec![walk, Step::Wait(200_000)];
+    let does = vec![offer];
+    let asked = b.with_effects(body, table, steps, does, intent(body, 1), Limits::default());
+    assert!(matches!(asked, Ok(Asked::Started(_))), "{asked:?}");
+    assert!(b.forms.at(body).is_some(), "the act is under way");
+    assert_eq!(b.forms.holder(table), None, "the table is free meanwhile");
+}
+
 /// The name and the words an act is refused with.
 fn no(answer: Result<Asked, replica::effects::Refusal>) -> (&'static str, String) {
     let r = answer.expect_err("refused");

@@ -18,6 +18,8 @@ import {CreatorKinds,setHeldKinds,entityId} from './creator-kinds.ts';
 import '../gen-mesh/kit.mesh.ts';
 
 const Q=2**30;
+/** #11345: a bowl held by its rim stands beside the hand, the rim where the fingers close: 25 mm beside the palm and 20 mm back, m. */
+const BESIDE=.025;
 test('canonical held quantity, owner and arrival controls follow production palms without moving the rig',async()=>{
   const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
   const manifest=JSON.parse(readFileSync(new URL('../../../../tools/assets/manifest.json',import.meta.url),'utf8'));
@@ -72,7 +74,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
       for(const [name,matrix] of Object.entries(actual)) if(!selected.has(name)) assert.deepEqual(matrix,base[name],name+' root/pelvis/feet/opposite arm preserved');
       const obj=builds.at(-1)!;assert(obj?.parent);counts.push(vertices(obj));
       const palm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='left')!.palm;
-      assert(obj.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...palm))<.00009,'actual declared hand and canonical grip coincide within diagnostic rounding');
+      assert(Math.abs(obj.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...palm))-BESIDE)<.00009,'actual declared hand and canonical grip a finger\'s breadth apart within diagnostic rounding');
       assert.equal(views.group.children.filter(o=>builds.includes(o)).length,1,'one canonical object');
     }
     assert(counts[0]>counts[2]);assert.equal(counts[0],counts[3]);assert.equal(disposed.length,3,'quantity rebuild retires only old instances');
@@ -84,7 +86,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
     views.setFrame([{...sample,prop:'plate',nativeHands:swapped,heldEntries:held}],9001);views.render(1);
     assert.equal(builds.at(-1),unchanged,'same entry reuses the instance after resource mapping changes');
     const remappedPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
-    assert(unchanged.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...remappedPalm))<.00009,'cached instance follows updated declared hand');
+    assert(Math.abs(unchanged.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...remappedPalm))-BESIDE)<.00009,'cached instance follows updated declared hand');
     // (from 9037 s on the empty body looks round, a gesture whoever holds something keeps too; at 9000 s it folds its arms, #10436)
     for (const scenario of [{activity:'idle',hand:'left',yaw:.7,rot:[Q,0,0,0]}, {activity:'sit',hand:'right',yaw:-1.1,rot:[Q,0,0,0]},
       {activity:'idle',hand:'right',yaw:1.8,rot:[0,0,Q,0]}, {activity:'sit',hand:'left',yaw:.2,rot:[0,0,Q,0]}] as const) {
@@ -117,7 +119,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
         }});
       assert(bodyVertices>1000);assert(torsoFront<box.min.x,scenario.activity+' '+scenario.hand+' canonical bowl clears submitted torso/leg witnesses in this steady pose');
       const palm=views.bones(sample.id)[sample.id].arms.find(a=>a.side===scenario.hand)!.palm;
-      assert(obj.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...palm))<.00009);
+      assert(Math.abs(obj.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...palm))-(scenario.rot[2]?0:BESIDE))<.00009,'the rim a finger\'s breadth from the palm, or in it where the world gives a turn');
     }
     const letter=JSON.parse(readFileSync(new URL('../../../../content/kinds/correspondence/sealed_letter.json',import.meta.url),'utf8'));
     kinds.apply([{id:'entry:letter',kind:'souls:kind',parent:null,defines:'eden:sealed_letter@bb',entry:new TextEncoder().encode(JSON.stringify(letter))}],[]);
@@ -301,10 +303,17 @@ test('canonical held quantity, owner and arrival controls follow production palm
           for(const[name,matrix]of Object.entries(actual))if(!selected.has(name))assert.deepEqual(matrix,reference[name],model+' '+hand+' '+name+' root/feet/opposite owner');
           const picture=((warm as unknown as {humans:{heldPictures:Map<string,Map<string,{picture:{object:THREE.Object3D;grip:readonly [number,number,number]}}> >}}).humans.heldPictures.get(sample.id)!.get('same-bowl')!.picture),palm=new THREE.Vector3();
           (warm as unknown as {humans:HumanViews}).humans.palmOf(sample.id,hand,palm);const bodyQ=h.getWorldQuaternion(new THREE.Quaternion());
-          assert(picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm.add(new THREE.Vector3(...offset).multiplyScalar(1e-6).applyQuaternion(bodyQ)))<2e-5,'native grip/local translation unchanged');
-          // #9658: a bowl held by its rim, which the world gives no turn of its own, has its body to the holder's middle; a turn the world gives stays
-          const own=hand==='left'?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2):new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize();
-          const expected=bodyQ.multiply(own);assert(picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize().angleTo(expected.normalize())<1e-7,'the world\'s turn, or the hold\'s where it gives none');
+          const off=picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm.add(new THREE.Vector3(...offset).multiplyScalar(1e-6).applyQuaternion(bodyQ)));
+          // #9658: a bowl held by its rim, which the world gives no turn of its own, stands beside the arm (#11345), to the holder's middle; a turn the world gives stays
+          const turned=picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize();
+          if(hand==='left'){
+            const along=h.getObjectByName('WristL')!.getWorldPosition(new THREE.Vector3()).sub(h.getObjectByName('LowerArmL')!.getWorldPosition(new THREE.Vector3())).setY(0).normalize(),out=new THREE.Vector3(-1,0,0).applyQuaternion(turned);
+            assert(Math.abs(off-BESIDE)<2e-5&&Math.abs(out.y)<1e-6,'the rim a finger\'s breadth from the palm, the bowl upright');
+            assert(Math.abs(along.angleTo(out)*180/Math.PI-90)<5&&out.applyQuaternion(bodyQ.clone().invert()).z>0,model+' '+seated+' '+t+': square to the arm, to the other hand');
+          }else{
+            assert(off<2e-5,'native grip/local translation unchanged');
+            const expected=bodyQ.multiply(new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize());assert(turned.angleTo(expected.normalize())<1e-7,'the world\'s turn');
+          }
         }
         assert.equal(JSON.stringify(take),unchanged,'immutable historical take remains byte-identical');
       }finally{warm.dispose();plain.dispose();}
