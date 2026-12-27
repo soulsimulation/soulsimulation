@@ -630,8 +630,8 @@ const bedKit = [
   vocabDef({ ...BED, name: 'hammock', synonyms: ['sling bed', 'garden hammock', 'rope hammock', 'swinging bed'],
     description: 'A striped canvas hammock (3.2 m between two wooden posts) slung 0.8 m above the ground; one person lies in it and sways.',
     ranges: { sx: [0.7, 1.4], sy: [0.8, 1.2], sz: [0.7, 1.4] },
-    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...[-1, 1].map((s) => limb([s * 1.6, 1.5, 0], [s * 1.0, 0.85, 0], 0.012, 'rope', { kind: 'cyl', seg: 3 })),
-      sph([0, 0.85, 0], 1.0, 'cloth', { seg: 8, scale: [1, 0.22, 0.4] }), sph([0, 0.86, 0], 0.95, 'stripe', { seg: 8, scale: [1, 0.2, 0.28] })],
+    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...withRole('hang', [0, 1.5, 0], [...[-1, 1].map((s) => limb([s * 1.6, 1.5, 0], [s * 1.0, 0.85, 0], 0.012, 'rope', { kind: 'cyl', seg: 3 })), // #11134: it hangs, as its kind's entry says
+      sph([0, 0.85, 0], 1.0, 'cloth', { seg: 8, scale: [1, 0.22, 0.4] }), sph([0, 0.86, 0], 0.95, 'stripe', { seg: 8, scale: [1, 0.2, 0.28] })])],
     palette: { wood: '#7a5a3c', rope: '#d8c49a', cloth: '#c8553d', stripe: C.cream }, slots: [{ id: 'hammock', kind: 'bed', p: [0, 0.8, 0], yaw: PI / 2, height: 0.8, accepts: { tags: ['body'] }, capacity: 1 }] }),
   vocabDef({ ...BED, name: 'cot', synonyms: ['camp bed', 'folding bed', 'army cot', 'campbed', 'stretcher bed'],
     description: 'A folding camp bed (0.75 × 1.95 m, 0.45 m high): a canvas sling on a crossed frame with a rolled blanket; for a tent, a shelter or a spare room.',

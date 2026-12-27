@@ -76,6 +76,26 @@ void test('without a cut the page waits for what nobody marked, and after one fo
   }
 });
 
+void test('after a cut nothing that was seen goes: what is put in its place later is waited for', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const cut of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), draw = framesOf(p, renderer, scene, camera), frame = () => { seen.drawn = 0; draw(); now += 100; return seen.drawn; };
+    p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); if (cut) camera.position.z = 14; frame(); const whole = frame();
+    const old = scene.children.find((o) => (o as THREE.Mesh).isMesh)!, merged = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); seen.ready = false; old.visible = false; scene.add(merged); // nobody marked it
+    for (let i = 0; i < 5; i++) assert.equal(frame(), whole, `cut ${cut}, frame ${i}`); assert.equal(seen.held, 1); p.dispose();
+  }
+});
+void test('cut after cut: what waits is left out for six seconds at most, once, and a Soul never', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const [soul, most] of [[false, 6200], [true, 0]] as const) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), draw = framesOf(p, renderer, scene, camera), frame = () => { seen.drawn = 0; draw(); now += 100; return seen.drawn; };
+    p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); const whole = frame(); seen.ready = false;
+    const body = new THREE.Group(), o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); if (soul) body.userData.bodyModel = 'someone'; body.add(o); scene.add(body);
+    const from = now; let gone = 0; for (let k = 0; k < 300; k++) { if (k % 40 === 0) camera.position.z = camera.position.z === 5 ? 14 : 5; if (frame() === whole) gone = now - from; } // its program never comes, a cut every 4 s
+    assert.ok(gone <= most, `left out for ${gone} ms`); assert.ok(soul || gone > 5000); assert.equal(seen.held, 1); p.dispose();
+  }
+});
+
 void test('once the card is gone what was out of the picture is linked beside the page, until the page ends', async () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera), behind = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); behind.position.z = 50; scene.add(behind);
   p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); const { linked } = seen; arrivalMark('card-done'); await new Promise((r) => { setTimeout(r, 300); }); assert.ok(seen.linked > linked); assert.equal(seen.held, 0); p.dispose();

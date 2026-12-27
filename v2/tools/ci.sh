@@ -420,8 +420,8 @@ step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools
 # The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
-  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
-  tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
+  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
+  tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
@@ -672,6 +672,8 @@ step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
 # The operator's archive there and back on a real world that has stopped answering (#8083), and on another build (#9704).
 step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
+# One account's Souls retired by a list, and a figure nobody lives in removed by its id, on a running world (#10952).
+step retire-souls bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --bins --locked --quiet && cargo build -p assets --bin assets-check --locked --quiet && node --test tools/ops/tests/retire-souls.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
