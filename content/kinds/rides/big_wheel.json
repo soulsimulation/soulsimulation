@@ -5,7 +5,23 @@
   "state": {"under_way":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
   "points": {
     "boarding": {"role":"stand","at_mm":[-2000,0,2400],"yaw_mdeg":90000},
-    "alighting": {"role":"stand","at_mm":[2000,0,2400],"yaw_mdeg":-90000}
+    "alighting": {"role":"stand","at_mm":[2000,0,2400],"yaw_mdeg":-90000},
+    "floor_1": {"role":"contact","at_mm":[0,440,400]},
+    "floor_2": {"role":"contact","at_mm":[4975,1430,400]},
+    "floor_3": {"role":"contact","at_mm":[9192,4248,400]},
+    "floor_4": {"role":"contact","at_mm":[12010,8465,400]},
+    "floor_5": {"role":"contact","at_mm":[13000,13440,400]},
+    "floor_6": {"role":"contact","at_mm":[12010,18415,400]},
+    "floor_7": {"role":"contact","at_mm":[9192,22632,400]},
+    "floor_8": {"role":"contact","at_mm":[4975,25450,400]},
+    "floor_9": {"role":"contact","at_mm":[0,26440,400]},
+    "floor_10": {"role":"contact","at_mm":[-4975,25450,400]},
+    "floor_11": {"role":"contact","at_mm":[-9192,22632,400]},
+    "floor_12": {"role":"contact","at_mm":[-12010,18415,400]},
+    "floor_13": {"role":"contact","at_mm":[-13000,13440,400]},
+    "floor_14": {"role":"contact","at_mm":[-12010,8465,400]},
+    "floor_15": {"role":"contact","at_mm":[-9192,4248,400]},
+    "floor_16": {"role":"contact","at_mm":[-4975,1430,400]}
   },
   "slots": {
     "gondola_1": {"admits":"body","posture":"sit","most":2,"at_mm":[0,890,0],"stand":"boarding"},
