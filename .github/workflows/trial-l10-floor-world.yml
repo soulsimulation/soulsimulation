@@ -128,3 +128,10 @@ jobs:
         if: always()
         working-directory: v2
         run: cargo clippy --locked -p sim -p worldd -p replica -p gatewayd --all-targets -- -D warnings
+      - name: Red when a held tick loses the lift
+        if: always()
+        working-directory: v2
+        run: |
+          git checkout -q -- .; sed -i '/self.new_floor |= on_its_feet/d; /let on_its_feet = self.track/d' crates/sim/src/controller/mod.rs; git diff --stat
+          if cargo test --locked -p sim --lib who_stands_goes_a_step > old.txt 2>&1; then echo "GREEN without the line"; exit 1; fi
+          grep -E "^test |panicked|held in tick|left|right" old.txt
