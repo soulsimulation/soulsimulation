@@ -30,6 +30,8 @@ export function strumAt(set: HeldSet | undefined, body: NativeHands | undefined,
   if (weight > 0) return { id: entry.id, hand: held.hand, weight, seconds: (playing ? us : set.observedAt) / 1e6 };
 }
 
+// Three listed stand-ins (AGENTS.md; docs/architecture/camera-and-page.md): the world says who holds the instrument, in
+// which hand, and from when to when it is played, not how it lies against the player. These are the page's own.
 /** How far the instrument is brought in from the pose's own place, neck hand and strumming hand alike, m: its body is
  *  before the player's side, not beside it. */
 const INWARD = .12;
