@@ -83,15 +83,105 @@ fn body_clear(
     id: Id,
     places_at: &carry_room::PlacesAt,
 ) -> bool {
+    body_met(tree, ground, c, path, id, places_at).is_none()
+}
+
+/// The first body in the way of holder `id`'s step ([`body_clear`]); itself where its own step can't be read.
+fn body_met(
+    tree: &Tree,
+    ground: Id,
+    c: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    id: Id,
+    places_at: &carry_room::PlacesAt,
+) -> Option<Id> {
     let body = |b| carry_room::body_path(tree, ground, c, path, b, Some(places_at));
     let Some(p) = body(id) else {
-        return false;
+        return Some(id);
     };
-    c.ids().all(|b| {
-        b == id
-            || carry_room::place_unknown(c, places_at, b)
-            || body(b).is_some_and(|q| carry_room::apart(p, q))
+    c.ids().find(|&b| {
+        b != id
+            && !carry_room::place_unknown(c, places_at, b)
+            && body(b).is_none_or(|q| !carry_room::apart(p, q))
     })
+}
+
+/// What keeps a holder from a stand, or from the way there (#11474).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::engine) enum Kept {
+    /// Its hands don't reach the part from there.
+    Reach,
+    /// It can't walk there: no ground for it, or none that leads there.
+    Ground,
+    /// Something at rest is in its way.
+    Thing,
+    /// This body is in its way.
+    Body(Id),
+}
+
+/// One holder where it stands, and all its steps are judged against: the one judge of a holder's way, for the stance
+/// the world gives it and for the list of its stands ([`super::holder_stands`]).
+pub(super) struct Holder<'a> {
+    pub(super) tree: &'a Tree,
+    pub(super) c: &'a Controller,
+    pub(super) town: &'a Town,
+    pub(super) walls: &'a Fixed,
+    pub(super) places_at: &'a carry_room::PlacesAt,
+    pub(super) dt: Micros,
+    pub(super) now: Micros,
+    pub(super) body: Id,
+    pub(super) build: Build,
+    pub(super) ground: Id,
+    pub(super) feet: Vec3,
+    /// Its hands on the part, on `ground`.
+    pub(super) hands: [Vec3; 2],
+}
+
+impl Holder<'_> {
+    /// Its way along `line`, and each place on it, the last first; or what keeps it from it.
+    pub(super) fn way(&self, line: Vec<Vec3>) -> Result<(Track, Vec<Vec3>), Kept> {
+        let (c, body) = (self.c, self.body);
+        if !stance_reaches(self.feet, &line, self.hands) {
+            return Err(Kept::Reach);
+        }
+        let line = line
+            .into_iter()
+            .map(|p| root_at(c, body, p).map_err(|_| Kept::Ground))
+            .collect::<Result<Vec<_>, _>>()?;
+        let track = Track {
+            link: None,
+            line,
+            speed: crate::assembly::SET_IN_PACE,
+            to: self.ground,
+            arrive: None,
+            hold: false,
+        };
+        let trace = turning::check_track_support(c, body, &track, self.town, self.dt, self.now)
+            .map_err(|_| Kept::Ground)?;
+        for w in trace.windows(2) {
+            let path = |id| {
+                if id == body {
+                    Some([w[0], w[1]])
+                } else {
+                    Some([*c.body(id)?; 2])
+                }
+            };
+            let (from, to) = (w[0].pose.position, w[1].pose.position);
+            if !stance_reaches(to, &[], self.hands) {
+                return Err(Kept::Reach);
+            }
+            if !clear(self.walls, self.build, from, to) {
+                return Err(Kept::Thing);
+            }
+            if let Some(met) = body_met(self.tree, self.ground, c, &path, body, self.places_at) {
+                return Err(Kept::Body(met));
+            }
+        }
+        Ok((
+            track,
+            trace.into_iter().rev().map(|m| m.pose.position).collect(),
+        ))
+    }
 }
 
 /// The controller alone moves the holder. Keep the supported trace for comparison
@@ -111,6 +201,35 @@ pub(super) struct Stance {
 }
 
 impl Stance {
+    /// The stance of holder `h`, whose `hold` is on `part` as it stands at `pose`: along `trace` (its end first), facing
+    /// `face` once there.
+    pub(super) fn of(
+        h: &Holder<'_>,
+        (activity, part, grip): (Id, Id, grips::Hold),
+        (pose, face): (Xform, Vec3),
+        trace: Vec<Vec3>,
+    ) -> Self {
+        Stance {
+            activity,
+            part,
+            grip,
+            build: h.build,
+            ground: h.ground,
+            pose,
+            version: h.town.versions.of(h.ground),
+            face,
+            trace,
+            stopped: false,
+            generation: 0,
+        }
+    }
+
+    /// The world has taken it up: the track it drives is `generation`.
+    pub(super) fn taken(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
+    }
+
     pub(super) fn check_ground(&mut self, v: &sim::ground::Versions) {
         self.stopped |= self.version != v.of(self.ground);
     }
@@ -246,44 +365,21 @@ impl Approach<'_> {
         {
             return None;
         }
-        let preview = |line: Vec<Vec3>| {
-            if !stance_reaches(feet, &line, [a, b]) {
-                return None;
-            }
-            let line = line
-                .into_iter()
-                .map(|p| root_at(c, body, p).ok())
-                .collect::<Option<Vec<_>>>()?;
-            let track = Track {
-                link: None,
-                line,
-                speed: crate::assembly::SET_IN_PACE,
-                to: ground,
-                arrive: None,
-                hold: false,
-            };
-            let trace =
-                turning::check_track_support(c, body, &track, self.town, self.dt, self.now).ok()?;
-            for w in trace.windows(2) {
-                let path = |id| {
-                    if id == body {
-                        Some([w[0], w[1]])
-                    } else {
-                        Some([*c.body(id)?; 2])
-                    }
-                };
-                if !stance_reaches(w[1].pose.position, &[], [a, b])
-                    || !clear(walls, build, w[0].pose.position, w[1].pose.position)
-                    || !body_clear(self.tree, ground, c, &path, body, self.places_at)
-                {
-                    return None;
-                }
-            }
-            Some((
-                track,
-                trace.into_iter().rev().map(|m| m.pose.position).collect(),
-            ))
+        let holder = Holder {
+            tree: self.tree,
+            c,
+            town: self.town,
+            walls,
+            places_at: self.places_at,
+            dt: self.dt,
+            now: self.now,
+            body,
+            build,
+            ground,
+            feet,
+            hands: [a, b],
         };
+        let preview = |line: Vec<Vec3>| holder.way(line).ok();
         let (track, trace) = if self.side.out != 0 {
             let r = build.size.radius_mm() * 1000;
             let contact = grip.hands[0].x;
@@ -323,19 +419,8 @@ impl Approach<'_> {
         } else {
             preview(vec![to]).or_else(|| preview(vec![round, to]))?
         };
-        let stance = Stance {
-            activity: self.activity,
-            part: self.part,
-            grip,
-            build,
-            ground,
-            pose: x,
-            version: self.town.versions.of(ground),
-            face,
-            trace,
-            stopped: false,
-            generation: 0,
-        };
+        let hold = (self.activity, self.part, grip);
+        let stance = Stance::of(&holder, hold, (x, face), trace);
         Some((track, stance))
     }
 }
@@ -426,7 +511,7 @@ impl Engine {
     /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
     /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
     /// refused by name, never held from a second place (#9091).
-    fn hold_said(
+    pub(super) fn hold_said(
         &self,
         t: &Tree,
         part: Id,
@@ -633,7 +718,7 @@ impl Engine {
     }
 
     /// Whether crew `activity` works for a take-apart.
-    fn of_take_apart(&self, t: &Tree, activity: Id) -> bool {
+    pub(super) fn of_take_apart(&self, t: &Tree, activity: Id) -> bool {
         super::steps::member_parent(t, activity)
             .and_then(|a| t.node(t.handle(a)?))
             .is_some_and(|a| self.member_takes_apart(a.kind()))
@@ -774,6 +859,10 @@ impl Engine {
                 if c.carried(body) || !members.iter().any(|m| m.body == body) {
                     continue;
                 }
+                // #11474: one its own build was refused for is moved by [`Engine::holders_give_way`] alone from then on.
+                if self.stands_tried.contains_key(&body) {
+                    continue;
+                }
                 let Ok((ground, feet)) = stands(c, body) else {
                     continue;
                 };
@@ -790,12 +879,11 @@ impl Engine {
                 else {
                     continue;
                 };
-                if let Some((track, mut stance)) = approach.preview(c, grip, walls)
+                if let Some((track, stance)) = approach.preview(c, grip, walls)
                     && c.carry_for_activity(body, activity, track).is_ok()
                     && let Some(generation) = c.activity_track_generation(body, activity)
                 {
-                    stance.generation = generation;
-                    self.stance_face.insert(body, stance);
+                    self.stance_face.insert(body, stance.taken(generation));
                 }
             }
         }
