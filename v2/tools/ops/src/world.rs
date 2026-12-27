@@ -309,7 +309,7 @@ impl Writer {
             Wall::start(),
         )?
         .checkpoints(&self.dir.join("ckpt"), GAP_US);
-        self.ship = Some(shipper.spawn());
+        self.ship = Some(shipper.spawn()?);
         Ok(())
     }
 
