@@ -340,6 +340,71 @@ fn a_build_fills_every_other_place_while_a_bystander_stays_on_a_station() {
     station_kept("station-stays", DECK, "sheet_1_2", false, 1);
 }
 
+/// #11082: the Soul on that station joins the build. It is too short to lift the part there in the other's stead, and it
+/// has nothing else to do: it stands back with no command of its own, and the build is finished.
+#[test]
+fn i11082_a_member_too_short_for_the_part_stands_back_from_the_station_it_shuts() {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(DECK.0), DECK.1);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let tag = "station-joined";
+    let mut b = building(
+        tag,
+        (DECK.0, slots),
+        |_| (),
+        Some("shortest"),
+        |w, stock, opener, _| {
+            let (at, axis, end) = end_of(w, stock["sheet_1_2"]);
+            let [dx, dz] = Load::stand_at([0, 0], axis, [end, 0]);
+            stand_at(w, opener, tag, Vec3::new(at.x + dx, 0, at.z + dz));
+        },
+    );
+    let (w, parent) = (&b.w, b.parent);
+    let by = body_of(w, b.opener.soul);
+    let stood = body_at(w, by);
+    let named = format!("{} is in the way", replica::world_model::show(by));
+    let until = |what: &str, secs: u64, done: &dyn Fn() -> bool| {
+        let from = world_tick(w);
+        while !done() {
+            let since = world_since(w, from);
+            let said = said_on(w, parent);
+            assert!(since < Duration::from_secs(secs), "{tag}: {what}: {said:?}");
+            pass(w, Duration::from_millis(500));
+        }
+        eprintln!("{tag}: {what} after {:?}", world_since(w, from));
+    };
+    until("it is named", 240, &|| {
+        (waits_since(w, 0, parent).iter()).any(|(_, s)| s.words.contains(&named))
+    });
+    assert_eq!(body_at(w, by), stood, "{tag}: nobody moved it before");
+    let got = b.opener.act("activity:join", parent, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{tag}: {got:?}");
+    let asked = b.opener.sequence;
+    until("the build is finished", 300, &|| {
+        let live = served_copy(w).0;
+        (1..=slots.len() as u64).all(|k| in_slot(live.tree(), b.site, k).is_some())
+    });
+    for (at, s) in waits_since(w, 0, parent) {
+        eprintln!("{tag}: {at} {s:?}");
+    }
+    let end = body_at(w, by);
+    assert!(flat(end, stood) > 100_000, "{tag}: it stood back: {end:?}");
+    assert_eq!(b.opener.sequence, asked, "{tag}: by no command of its own");
+}
+
+/// Where loose part `id` lies, which way it is long, and how far from its middle those at its ends stand, µm.
+fn end_of(w: &Seeded, id: Id) -> (Vec3, [i64; 2], i64) {
+    let live = served_copy(w).0;
+    let tree = live.tree();
+    let n = tree.node(tree.handle(id).unwrap()).unwrap();
+    let kind = n.kind().as_str().split('@').next().unwrap();
+    let entries = seeded_entries(w);
+    let load = Load::of(&entries.iter().find(|(k, _)| k == kind).unwrap().1).unwrap();
+    let pose = n.place().unwrap();
+    let axis = load.lies_along(pose.orientation).unwrap().unwrap();
+    (pose.position, axis, load.places()[1])
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
