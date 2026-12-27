@@ -10,7 +10,7 @@ import type { GroundChange } from './v2-engine/ground-versions.ts';
 export const EASE_MS = 500, EASE_MOST = 60_000;
 /** Heights in an array that go along: where each is, what it was, and how far it goes. */
 type Part = { attr: { needsUpdate: boolean; addUpdateRange?(start: number, count: number): void } | null; array: Float32Array; at: Uint32Array; was: Float32Array; by: Float32Array };
-type Tile = { from: Float32Array; to: Float32Array; mid: Float32Array; box: [number, number, number, number]; x: number; z: number; t0: number; parts: Part[] };
+type Tile = { from: Float32Array; to: Float32Array; mid: Float32Array; box: [number, number, number, number]; x: number; z: number; t0: number; k: number; parts: Part[] };
 /** Points in an array: `stride` apart, x first at `offset`. */
 export type Points = { attr: Part['attr']; array: Float32Array; stride: number; offset: number; count: number };
 
@@ -36,7 +36,7 @@ export class GroundEase {
       for (let k = 0; k < to.length; k++) if (to[k] !== from[k]) { const i = k % TILE_N, j = (k - i) / TILE_N; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
       if (i1 < 0) { next.push([key, null as unknown as Tile]); continue; }
       cells += (i1 - i0 + 1) * (j1 - j0 + 1);
-      next.push([key, { from, to, mid: from.slice(), box: [i0, j0, i1, j1], x: tx * TILE_M, z: tz * TILE_M, t0: now, parts: [] }]);
+      next.push([key, { from, to, mid: from.slice(), box: [i0, j0, i1, j1], x: tx * TILE_M, z: tz * TILE_M, t0: now, k: 0, parts: [] }]);
     }
     if (cells > EASE_MOST) return false;
     for (const [key, t] of next) if (t) this.tiles.set(key, t); else this.tiles.delete(key);
@@ -51,8 +51,8 @@ export class GroundEase {
         const x = p.array[o]!, z = p.array[o + 2]!; if (x < x0 || x > x1 || z < z0 || z > z1) continue;
         const u = x - t.x, v = z - t.z; if (u < 0 || v < 0 || u > TILE_M || v > TILE_M) continue;
         // on the line between two tiles each has the point; both take it to the same height
-        const goes = inTile(t.to, u, v) - inTile(t.mid, u, v); if (!goes) continue;
-        at.push(o + 1); was.push(there ? p.array[o + 1]! - goes : p.array[o + 1]!); by.push(goes);
+        const goes = inTile(t.to, u, v) - inTile(t.from, u, v); if (!goes) continue;
+        at.push(o + 1); was.push(p.array[o + 1]! - goes * (there ? 1 : t.k)); by.push(goes);
       }
       if (at.length) t.parts.push({ attr: p.attr, array: p.array, at: Uint32Array.from(at), was: Float32Array.from(was), by: Float32Array.from(by) });
     }
@@ -60,7 +60,7 @@ export class GroundEase {
   /** Brings the ground to where it is at `now`; true once it has all come. */
   step(now: number): boolean {
     for (const [key, t] of this.tiles) {
-      const k = soft((now - t.t0) / EASE_MS), [i0, j0, i1, j1] = t.box;
+      const k = t.k = soft((now - t.t0) / EASE_MS), [i0, j0, i1, j1] = t.box;
       for (let j = j0; j <= j1; j++) for (let i = i0, n = j * TILE_N + i0; i <= i1; i++, n++) t.mid[n] = k === 1 ? t.to[n]! : t.from[n]! + (t.to[n]! - t.from[n]!) * k;
       for (const p of t.parts) {
         let lo = Infinity, hi = 0;
