@@ -63,3 +63,15 @@ test('a ring in a window read before the library\'s entries came is heard once t
     assert.equal(h.struck(T0 + 5e6), h.struck(T0 + 6e6), 'worked out once, not at every look');
   } finally { setKindEntries(new Map()); h.stop(); }
 });
+
+// #11231: a page plays the past window after window; a pendant rung in one swings on into the next, for five seconds.
+test('a ring in the window before is still told in the next one, once, and heard in the last moment before it', async () => {
+  const LONG = 10_000_000, minute = (n: number): Seeked => ({ seq: 0, at: 0, start: T0 + n * LONG, length: LONG, next: n < 2 ? T0 + (n + 1) * LONG : null, nodes, samples: [], timeline: { from: T0 + n * LONG, transitions: [], }, happened: [ring(9.95, 1), ring(13, 2), ring(24, 3)].filter((r) => Math.floor((r.at - T0) / LONG) === n) }) as never as Seeked;
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), terminate() {}, postMessage(m: { seq: number; at: number; ahead?: unknown }) { if (m.seq === undefined || m.ahead) return; const s = { ...minute(Math.min(2, Math.max(0, Math.floor((m.at - T0) / LONG)))), seq: m.seq, at: m.at }; queueMicrotask(() => w.onmessage!({ data: { t: 'seeked', s } } as MessageEvent)); } };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({}))), t0 = T0 / TICK_US;
+  for (const [from, to] of [[0, 10], [10, 20], [20, 28]]) await h.chunks(t0 + from * TICKS, t0 + to * TICKS, to - from);
+  const told = (s: number) => h.struck(T0 + s * 1e6)!.map((x) => (x.at - T0) / 1e6).filter((x) => x <= s && x > s - 5);
+  assert.deepEqual([9.98, 10.02, 12, 14.9, 15.1, 17.9, 20.5, 25].map(told), [[9.95], [9.95], [9.95], [9.95, 13], [13], [13], [], [24]]);
+  assert.deepEqual(heard(h, new StrikesThen(), 0, 27).map((x) => x[0]), [9.95, 13, 24], 'each heard once');
+  h.stop();
+});
