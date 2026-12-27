@@ -46,6 +46,8 @@ impl NoBack {
 /// The most a crew's front walks to carry its load back to where it lay, µm: one number for every load. The crews
 /// that could not rest a deck's frame where they stood were 4.11 m from it.
 const BACK_MOST: i64 = 4_500_000;
+/// The same for a crew that gets no further where it is (#11485), µm: it came from there, so there is a way.
+const BACK_FAR: i64 = 20_000_000;
 /// How many walks of one way back a crew is led on before it is given up: each pose of a way found is one, and a walk
 /// held up is led again.
 const BACK_LEADS: u32 = 16;
@@ -77,6 +79,10 @@ pub(super) struct Return {
     over: bool,
     /// To a place aside: a crew of more than two takes it as well (#11082).
     pub(super) aside: bool,
+    /// Which of its lift's ways aside it is: the tries to find room on one count for no other.
+    pub(super) nth: u64,
+    /// The most its front is led, µm.
+    most: i64,
 }
 
 /// What a crew whose load cannot rest where it stands does about it.
@@ -170,7 +176,17 @@ impl Return {
             seen: (front, now),
             over: false,
             aside: false,
+            nth: 0,
+            most: BACK_MOST,
         })
+    }
+
+    /// The same way, from as far as a crew that gets no further is led.
+    pub(super) fn led_farther(self) -> Return {
+        Return {
+            most: BACK_FAR,
+            ..self
+        }
     }
 
     /// Whether the crew is moving on its way: its front was seen a step on within [`BACK_STILL`].
@@ -192,7 +208,7 @@ impl Return {
     fn late(&self, now: Micros, way: Option<i64>) -> bool {
         self.leads >= BACK_LEADS
             || now.saturating_sub(self.since) > BACK_LONGEST
-            || way.is_some_and(|w| w > BACK_MOST)
+            || way.is_some_and(|w| w > self.most)
     }
 }
 
@@ -767,6 +783,19 @@ impl Engine {
         now: Micros,
         why: &mut Option<NoBack>,
     ) -> Option<Return> {
+        self.place_back_within(t, b, (crew, false), now, why)
+    }
+
+    /// The same, `far` for a crew that gets no further where it is (#11485): from up to [`BACK_FAR`], by any way there is
+    /// for each holder and not only a straight one.
+    pub(super) fn place_back_within(
+        &self,
+        t: &Tree,
+        b: &crate::bodies::Bodies,
+        (crew, far): (Id, bool),
+        now: Micros,
+        why: &mut Option<NoBack>,
+    ) -> Option<Return> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let ground = k.ground;
@@ -803,14 +832,19 @@ impl Engine {
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
-        if way <= skills::route::AT_SPOT || way > BACK_MOST {
+        if way <= skills::route::AT_SPOT || way > if far { BACK_FAR } else { BACK_MOST } {
             return None;
         }
-        // Every holder's standing place there, and its straight way to it.
+        // Every holder's standing place there, and its way to it.
         let d = self.bound_crew(t, k)?;
         for m in &d.crew {
             let feet = stands_on(t, c, ground, m.body).ok()?;
-            if !way_is_ground(c, &b.town, ground, m.body, feet, there(feet)?) {
+            let to = there(feet)?;
+            let leads = match far {
+                true => leads_to(b, m.body, ground, to),
+                false => way_is_ground(c, &b.town, ground, m.body, feet, to),
+            };
+            if !leads {
                 return None;
             }
         }
@@ -838,7 +872,8 @@ impl Engine {
             *why = Some(NoBack::Taken);
             return None;
         }
-        Return::to(k.board, front, (front_there, back_there), now)
+        let way = Return::to(k.board, front, (front_there, back_there), now)?;
+        Some(if far { way.led_farther() } else { way })
     }
 
     /// Whether no body outside `crew` stands where its load would come down with its ends at `ends`, each by its own
@@ -1025,7 +1060,7 @@ impl Engine {
         }
         let errand = Errand {
             part,
-            goal: (ground, 0),
+            goal: (ground, r.nth),
             lifted,
         };
         let c = &b.runner.controller;
@@ -1497,6 +1532,8 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
         seen: (Vec3::ZERO, 1_000_000),
         over,
         aside: false,
+        nth: 0,
+        most: BACK_MOST,
     };
     let mut d = Departures::default();
     d.waiting.insert(id(8), waits(id(4)));
