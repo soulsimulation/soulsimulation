@@ -34,7 +34,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, LAY_LEAST, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, LAY_FAR, LAY_LEAST, LAY_MOST, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -581,7 +581,7 @@ export class TakePeople {
     const change = tick - pc.age / this.take.dt, moves = this.seatMoves.get(id), kind = kinds === 'stand,back' ? 'lie' : 'rise';
     let r: SeatMoveRec | null = null;
     for (let i = 0; i < (moves?.t.length ?? 0) && moves!.t[i] <= change + 1 + 1e-6; i++) r = moves!.v[i];
-    if (!r?.at || !(r.up! > LAY_LEAST) || (r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined) return undefined;
+    if (!r?.at || !(r.up! > LAY_LEAST && r.up! < LAY_MOST) || (r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined) return undefined;
     const us = this.take.dt * 1e6, at = (time: number) => {
       const k = time / us - this.take.startTick, take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
       const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);
@@ -589,7 +589,9 @@ export class TakePeople {
     };
     const from = at(kind === 'lie' ? r.start - us : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: from?.yaw ?? 0 };
     if (!from || kind === 'rise' && !r.to) return undefined;
-    return { kind, key: `${id}@${r.kind}@${r.start}`, age: pc.age, up: r.up!, stand: kind === 'lie' ? from : { p: r.to!, yaw: from.yaw }, place: there };
+    const stand = kind === 'lie' ? from : { p: r.to!, yaw: from.yaw };
+    if (Math.hypot(stand.p[0] - there.p[0], stand.p[2] - there.p[2]) > LAY_FAR) return undefined;
+    return { kind, key: `${id}@${r.kind}@${r.start}`, age: pc.age, up: r.up!, stand, place: there };
   }
 
   /** #8856: body `id` at moment `t` of a window, read only and kept as long as the window: the fades ask for the same few past
