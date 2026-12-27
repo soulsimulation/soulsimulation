@@ -25,7 +25,8 @@ use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
-/// How long nothing goes in any more for a build to be at rest that goes without the place of one who stays for good.
+/// How long nothing goes in or is lifted any more for a build to be at rest that goes without the place of one who stays
+/// for good.
 const FOR_GOOD: Duration = Duration::from_secs(230);
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
@@ -491,6 +492,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
     let mut read = Reader::new(w);
     let (from, mut progress, mut filled) = (world_tick(w), world_tick(w), 0);
     let (mut asked, mut led, mut said, mut gone) = (None, None, None, None);
+    let mut lifted = world_tick(w);
     // One at something of its own has three minutes for it first, and is asked once more.
     let long = matches!(past, Some(Past::Busy | Past::HoldsHands));
     let stopped = if long { STOPPED * 2 } else { STOPPED };
@@ -509,6 +511,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             let at = world_tick(w) - from;
             if v.name.as_str() == "souls:carry-track" && past.is_some() {
                 println!("tick {at} {:?}", v.fields.get(&3));
+                lifted = world_tick(w);
             }
             let who = v.fields.get(&3).and_then(|v| read_id(v).ok());
             if other_body.is_none() || who != other_body {
@@ -613,7 +616,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             }
         }
         if let Some((_, Past::StaysForGood(most))) = &other
-            && world_since(w, progress) > FOR_GOOD
+            && world_since(w, lifted.max(progress)) > FOR_GOOD
         {
             let who = show(other_body.expect("it has a body"));
             let t = read.copy.tree();
@@ -639,8 +642,12 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             assert_eq!(other_body.map(|b| body_at(w, b)), stood, "it is not moved");
             break;
         }
+        let still = match past {
+            Some(Past::StaysForGood(_)) => lifted.max(progress),
+            _ => progress,
+        };
         assert!(
-            world_since(w, progress) <= stopped,
+            world_since(w, still) <= stopped,
             "{filled} of {set} went up: {:?}",
             super::teardown::says_in(t, build)
         );
