@@ -2932,7 +2932,7 @@ pub fn on_floor_of(
 /// Every thing in the subtree at `top` (itself included), in the frame `frame`: its boxes, and, when `footprints` is
 /// given, the floors it holds as footprints, or as cover when they are ground cover. A door standing in a doorway is the link's, never an obstacle. Floors are
 /// not walked into when footprints are taken (their things stand on those floors, not here).
-fn things_below(
+pub(super) fn things_below(
     tree: &Tree,
     top: Handle,
     frame: Handle,
@@ -3857,6 +3857,10 @@ impl Scene {
                 s.seams = seams_of(tree, h);
                 s.doorways.extend(seam_steps(id, &s.seams));
                 things_below(tree, thing, thing, false, &mut s, None)?;
+                // And round what stands on one of the thing's floors, though the ground holds it (#11503).
+                if let Some(g) = on_ground {
+                    s.solids.extend(super::stands::boxes_on(tree, g, thing)?);
+                }
                 let mut ends = vec![h];
                 ends.extend(tree.children(h).ok_or("a floor")?.iter().copied());
                 doorways_at(tree, &ends, thing, &mut s)?;

@@ -1,0 +1,27 @@
+# Trial, never merged: what stands on a deck in the public map, and what changes for it.
+name: trial-l10-eden
+on: { push: { branches: [trial/l10-all] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-eden, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  eden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: cp v2/tools/dev/l10-eden-count.py "$RUNNER_TEMP/"; git checkout -q origin/agent/11503-solid-on-a-deck; git log -1 --oneline
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - name: The public map's facts
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -3
+      - name: Count
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          python3 "$RUNNER_TEMP/l10-eden-count.py"
+          EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --lib trial_eden -- --ignored --nocapture 2>&1 | tee out.txt | grep -E "^(EDEN|error|test )|panicked|^ *-->" | head -400
