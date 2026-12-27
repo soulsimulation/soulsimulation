@@ -41,9 +41,9 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
         const views=new HumanViews();views.setTemplates([source]);
         const id=`hand-${name}-${activity}-${seated}`;
         // The palm's height above its shoulder, each arm: a wave at full weight (it eases in over 2 s), a touch at its reach.
-        const draw=(extra:Partial<SampledHuman>)=>{
+        const draw=(extra:Partial<SampledHuman>,doing:string=activity)=>{
           for(let step=0;step<=(activity==='wave'?60:10);step++){
-            views.setFrame([{id,p:[1,0,-1],yaw:.4,walk:0,walkDist:0,activity,baseActivity:seated?'sit':'idle',activityAge:step*.05,
+            views.setFrame([{id,p:[1,0,-1],yaw:.4,walk:0,walkDist:0,activity:doing,baseActivity:seated?'sit':'idle',activityAge:step*.05,
               ...(seated?{seatHeight:.45}:{}),...extra}],40+step*.05);views.render(1);
           }
           const arms=views.bones()[id].arms as Arm[];
@@ -51,11 +51,12 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
         };
         try {
           const drawn={left:draw({gestureHand:'left'}),right:draw({gestureHand:'right'}),none:draw({})};
+          const rests=draw({},seated?'sit':'idle');
           t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries(drawn).map(([k,v])=>[k,[v.left.lift.toFixed(3),v.right.lift.toFixed(3)]]))));
           for(const hand of ['left','right'] as const){
             const other=hand==='left'?'right':'left';
-            // (#11395: a touch is about as high as a lap: seated, the arm that touches is the one whose palm has left the place where it rests while the other arm touches)
-            if(activity==='touch'&&seated){const gone=(side:'left'|'right')=>Math.hypot(...drawn[hand][side].palm.map((v,k)=>v-drawn[side==='left'?'right':'left'][side].palm[k]));assert(gone(hand)>.08,`${hand}: the ${hand} palm is ${gone(hand)} m from where it rests`);}
+            // (#11395: a touch is about as high as a lap: seated, the palm of the arm that touches has left the place where it rests without the gesture; the other goes only with the lean, 3 cm)
+            if(activity==='touch'&&seated){const gone=(side:'left'|'right')=>Math.hypot(...drawn[hand][side].palm.map((v,k)=>v-rests[side].palm[k]));assert(gone(hand)>.08&&gone(other)<.05,`${hand}: the ${hand} palm is ${gone(hand)} m from where it rests, the other ${gone(other)} m`);}
             else assert(drawn[hand][hand].lift>drawn[hand][other].lift+.08,`${hand}: the ${hand} arm is the one raised (${drawn[hand][hand].lift} vs ${drawn[hand][other].lift})`);
           }
           // The same gesture either side: the raised palm about as high on the left as on the right (a standing left wave
