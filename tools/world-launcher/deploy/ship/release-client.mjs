@@ -17,7 +17,7 @@
 //     After the health checks. Posts one `release` item through the operator route (/__sim/op/feed-post, as op.mjs
 //     feed-post): the client the worlds serve (v2/client/release.json's version and minVersion, on the `soul` line;
 //     release-item.mjs, #6352) and the changelog link (<origin>/changelog#v<release>, the release's id in the feed). Idempotent: when the feed already holds a release
-//     item with that link, it posts nothing. --port talks to a launcher on this machine; --ssh runs the same program on
+//     item with that link, it posts nothing. Exit 3: not posted, today's item is there already (one a UTC day). --port talks to a launcher on this machine; --ssh runs the same program on
 //     the production host against its live launcher (the route is loopback only). For a release already tagged, run it
 //     from a checkout of v<release> (release.yml feed_only=true).
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -89,9 +89,13 @@ for (let after = '';;) {
   if (!d.items.length || d.next === after) break; after = d.next;
 }
 const r = await fetch(root + '/__sim/op/feed-post', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(item) });
-say({ status: r.status, ...(await r.json().catch(() => ({}))) }); process.exit(r.ok ? 0 : 1);`;
+const d = await r.json().catch(() => ({})); say({ status: r.status, ...d }); process.exit(r.ok ? 0 : d.code === 'one-a-day' ? 3 : 1);`;
   // On the host: the live launcher's port, as the runbook reads it; base /.
   const [bin, args] = flag('port') ? [process.execPath, ['--input-type=module', '-', flag('port'), flag('base') ?? '']]
     : ['ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', flag('ssh'), `P=$(sed -n 's/.*--port \\([0-9]*\\).*/\\1/p' /etc/sim-worlds/production.conf) && node --input-type=module - "$P" /`]];
-  try { process.stdout.write(execFileSync(bin, args, { encoding: 'utf8', input: program })); } catch (e) { process.stdout.write(e.stdout ?? ''); fail('feed: the release item was not posted'); }
+  try { process.stdout.write(execFileSync(bin, args, { encoding: 'utf8', input: program })); } catch (e) { 
+    process.stdout.write(e.stdout ?? '');
+    if (e.status !== 3) fail('feed: the release item was not posted');
+    console.error('feed: not posted: the feed has its item for today, and takes one a day (UTC). Run it again tomorrow'); process.exit(3);
+  }
 }

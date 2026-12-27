@@ -238,7 +238,7 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 		vec4 cell = textureLod( uVolume, clamp( at, 0.0, 1.0 ), 0.0 );
 		paneFallIn += max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) ) * uVolumeLight * RECIPROCAL_PI;
 	}` : ''}
-	vec3 paneSpark = reflectedLight.directSpecular;${phone ? '' : NO_FILL}
+	vec3 paneSpark = reflectedLight.directSpecular;${NO_FILL}
 	vec3 paneLight = ( paneSpark + paneMirror ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
 	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
