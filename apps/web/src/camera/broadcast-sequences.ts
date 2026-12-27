@@ -547,7 +547,7 @@ export class Lens extends Moves {
     // (after a `reset`, the stage having let go for a frame: where the picture on screen looks)
     if (!m.pose.cut) this.drawn ??= m.on ?? null;
     const was = this.drawn, e = m.pose.eye, out = this.film(m, a);
-    if (m.pose.cut || !was) return out;
+    if (m.pose.cut || !was || m.still) return out;
     if (apart(e, was, out.look) <= SCALES.snap) return out;
     return { ...this.film({ ...m, nearer: undefined, pose: { ...m.pose, cut: true } }, a), cut: true }; // (`nearer`: the forecast of the Soul before)
   }

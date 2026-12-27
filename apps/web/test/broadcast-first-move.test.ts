@@ -244,6 +244,39 @@ test('the real planner: on the way it cuts nowhere and keeps the lens; it arrive
   }
 });
 
+/** The real stage and planner, the camera on its way from 2.7 to 15 s: its pictures. `change` may move Souls, and say who is filmed. */
+async function staged(aspect: number, seed: number, at: Record<string, V3>, change: (t: number) => string[]): Promise<{ t: number; eye: V3; fov: number; cut: boolean }[]> {
+  const g = globalThis as unknown as Record<string, unknown>; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' }; g.window ??= globalThis;
+  const { BroadcastStage, sequences } = await import('../src/camera/broadcast-page.ts'), { SpaceMap } = await import('../src/camera/space-map/space-map.ts');
+  const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(); stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
+  const all = () => Object.fromEntries(Object.entries(at).map(([id, p]) => [id, { p, yaw: 0, activity: 'talk' }]));
+  const finder = (stage as unknown as { finder: { update(t: number, dt: number, input: unknown): unknown } }).finder, found = finder.update.bind(finder); finder.update = (t, dt) => found(t, dt, { bodies: Object.entries(at).map(([id, p]) => ({ id, p, facing: 0, active: 1 })), activities: [] });
+  let eye: V3 = [80, 60, 80], look: V3 = [0, 3, 0], cutAt = -Infinity; const out: { t: number; eye: V3; fov: number; cut: boolean }[] = [];
+  for (let i = 0; i < 28 * 30; i++) {
+    const t = i / 30, who = change(t); stage.arriving = t < 2.7 ? 'choosing' : t < 15 ? 'going' : false; if (i === 15 * 30) { stage.stays = t + 15; cutAt = t; }
+    const f = { id: who[0], entities: all(), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown: 45, aspect, roots: [] }, ask = () => stage.shot({ key: 'conversation:' + who[0], focus: who[0], members: who, tier: 1 }, f as never, eye as never, look as never, t, t < 15 ? t : cutAt, () => true, new Map());
+    let r = ask(); if (r && r !== 'reject' && 'round' in r) { stage.refuse(); r = ask(); } if (!r || r === 'reject' || 'round' in r) continue;
+    eye = r.pose.eye as V3; look = r.pose.look as V3; if (r.pose.cut) cutAt = t; out.push({ t, eye: [...eye], fov: r.pose.fov, cut: !!r.pose.cut });
+  }
+  return out;
+}
+
+test('another first scene is chosen while the overview stands, off to another side: the lens is still the overview\'s when the camera arrives', async () => {
+  for (const aspect of [16 / 9, 390 / 844]) for (const seed of [1, 2]) for (const [x, z] of [[60, -40], [-60, 40], [0, 60], [-50, -50], [20, 5], [-8, -20]]) {
+    const f = await staged(aspect, seed, { a: [0, 0, 1.7], b: [-1.6, 0, -.6], c: [1.6, 0, -.6], d: [x, 0, z], e: [x + 2, 0, z] }, t => t < 1 ? ['a', 'b', 'c'] : ['d', 'e']);
+    assert.ok(f.filter(q => q.t >= 15 && q.t < 25).length > 200); for (const q of f.filter(q => q.t > .5 && q.t < 25)) assert.ok(Math.abs(q.fov - 45) < .01, `${aspect.toFixed(2)}, seed ${seed}, to ${x},${z}: lens ${q.fov} at ${q.t.toFixed(1)}`);
+  }
+});
+
+test('one of the Souls it arrived at leaves: the camera, which stands nearer than the planner has it, does not hop', async () => {
+  let eased = 0;
+  for (const aspect of [16 / 9, 390 / 844]) for (const seed of [1, 2, 3]) {
+    const at: Record<string, V3> = { a: [0, 0, 1.7], b: [-1.6, 0, -.6], d: [60, 0, -40], e: [62, 0, -40], g: [65, 0, -41] }, f = await staged(aspect, seed, at, t => { if (t > 18) delete at.g; return t < 1 ? ['a', 'b'] : t > 18 ? ['d', 'e'] : ['d', 'e', 'g']; });
+    const after = f.filter(q => q.t > 17.8 && q.t < 19.8); for (let i = 1; i < after.length; i++) if (!after[i].cut) { const d = apart(after[i].eye, after[i - 1].eye); assert.ok(d < .06, `${aspect.toFixed(2)}, seed ${seed}: ${d.toFixed(2)} m in a picture at ${after[i].t.toFixed(2)}`); if (after[i].t > 18.1 && d > .002) eased++; }
+  }
+  assert.ok(eased > 20, `it goes there softly (${eased})`);
+});
+
 test('a first scene too far from the overview: no travel over the land, a cut to that scene; near enough, it travels', async () => {
   // (the overview looks at 0, 3, 0 from 80, 60, 80; the stand-in stage films a Soul from 6 m beside it)
   for (const [x, goes] of [[1800, false], [-215, false], [-185, true], [-60, true]] as const) {

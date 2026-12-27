@@ -105,7 +105,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = this.near = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
+    this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -123,6 +123,8 @@ export class BroadcastStage {
   stays = -Infinity;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
   private near: { beat: Beat | Step; k: number } | null = null;
+  /** What that moves the camera by, for whom; and what is left of a change of whom, since when: the middle it is measured from is another then. */
+  private nearBy: { of: string; by: Vec3 } | null = null; private nearOff: { by: Vec3; at: number } | null = null;
   /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
   spoilt = false;
   /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
@@ -254,11 +256,17 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) };
+    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), ...(this.arriving ? { still: true } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) };
     // #11377: the lens on screen stays, so a scene that would have had a narrower one is filmed from nearer, until the next cut
     if (this.arriving && this.near?.beat !== b && at.length && given.ask && 'nearer' in this.moves) this.near = { beat: b, k: (this.moves as Lens).nearer(given, given.ask) };
     else if (out.cut) this.near = null;
-    if (this.near && at.length) given.pose = { ...aimed, eye: (this.moves as Lens).stand(given, this.near.k) };
+    if (this.near) {
+      const e = aimed.eye, to = at.length ? (this.moves as Lens).stand(given, this.near.k) : e, by: Vec3 = [to[0] - e[0], to[1] - e[1], to[2] - e[2]], of = [...souls.map((m) => m.id), this.with?.id ?? ''].join(), was = this.nearBy;
+      const left = (): number => { const x = this.nearOff ? Math.min(1, (now - this.nearOff.at) / 1.5) : 1; return 1 - x * x * (3 - 2 * x); };
+      if (was && was.of !== of) { const w = left(), o = this.nearOff?.by ?? by; this.nearOff = { at: now, by: [0, 1, 2].map((i) => was.by[i]! + (w ? o[i]! * w : 0) - by[i]!) as unknown as Vec3 }; }
+      this.nearBy = { of, by }; const w = left(), o = this.nearOff?.by;
+      given.pose = { ...aimed, eye: o && w ? [to[0] + o[0] * w, to[1] + o[1] * w, to[2] + o[2] * w] : to };
+    } else this.nearBy = this.nearOff = null;
     const m = this.moves.apply(given);
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
