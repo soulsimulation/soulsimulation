@@ -5122,9 +5122,10 @@ impl Bodies {
 
     /// #11082: `body` walks to `to` on `node` for others' work, as on an order of its own, by the path every walk
     /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
-    /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside.
+    /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside, but for a
+    /// posture on the ground, which any walk ends.
     pub fn lead_off(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
-        if sim::unstick::holds(&self.runner, body) {
+        if !sim::unstick::walks_off(&self.runner, body) {
             return false;
         }
         let Ok(id) = self.mint.mint() else {
@@ -5177,6 +5178,11 @@ impl Bodies {
     /// When `body`'s own agent last did anything (B16), where the world keeps that.
     pub fn last_acted(&self, body: Id) -> Option<Micros> {
         self.wind.state(body).map(|s| s.last)
+    }
+
+    /// Whether the world has `body` asleep where it is, on the ground or in a bed (B16).
+    pub fn asleep(&self, body: Id) -> bool {
+        self.sleeping.contains_key(&body) || self.wind.state(body).is_some_and(|s| s.slept)
     }
 
     /// The body lies down where it stands on the ground and is held lying, with no end.

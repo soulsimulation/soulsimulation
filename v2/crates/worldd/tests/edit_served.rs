@@ -7396,7 +7396,18 @@ impl Hand {
         self.send_to(verb, Some(target), parameters);
     }
 
-    fn send_to(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+    fn send_to(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.send_for(verb, target, parameters, 120_000_000);
+    }
+
+    /// [`Hand::send_to`], the act lasting for `most` µs at most.
+    fn send_for(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        mut parameters: BTreeMap<u64, Value>,
+        most: i64,
+    ) {
         crew_mark(&mut self.crew, verb, target, &mut parameters);
         self.sequence += 1;
         let i = Intent {
@@ -7406,7 +7417,7 @@ impl Hand {
             parameters,
             sequence: self.sequence,
             basis: basis(self.lineage, 0),
-            expiry: answers::now() + 120_000_000,
+            expiry: answers::now() + most,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,

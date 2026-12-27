@@ -615,6 +615,17 @@ pub fn holds(runner: &Runner, body: Id) -> bool {
     runner.holding(body) || claims.is_none_or(|k| !k.running().is_empty())
 }
 
+/// Whether `body` holds nothing that a walk of its own would not end: on the ground in a posture it settled into, say
+/// (C25), whose claim on its legs any walk ends.
+pub fn walks_off(runner: &Runner, body: Id) -> bool {
+    let ends = |i: &replica::bodies::Instance| {
+        let ends = &i.shape.cancelled_by;
+        ends.contains(&replica::bodies::Class::Locomotion)
+    };
+    let claims = runner.controller.claims(body);
+    !runner.holding(body) && claims.is_some_and(|k| k.running().values().all(ends))
+}
+
 /// Each body's place and class (body, point, class), by node.
 type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
 

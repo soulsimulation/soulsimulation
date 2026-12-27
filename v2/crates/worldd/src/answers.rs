@@ -10802,6 +10802,10 @@ impl Clock {
                 self.forms.forms.running(body)
                     || self.forming.iter().any(|(_, act, ..)| act.body == body)
             });
+            // #11082: an act that somebody in a build's way is at, and one that goes on until they stop it.
+            let forms = &self.forms.forms;
+            let tree = self.replica.tree();
+            e.those_asked(|body| (forms.running(body), forms.is_down(tree, body)));
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -10817,6 +10821,10 @@ impl Clock {
                 },
                 &place_walks,
             );
+            for body in e.acts_to_end() {
+                let tree = self.replica.tree();
+                self.forms.leave(tree, Some(&mut *b), body, None, now);
+            }
             // #8641: a member's step with its load is a crew's walk too.
             e.tell_laden(b);
             let (mut taken, walked) =

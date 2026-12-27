@@ -429,14 +429,52 @@ enum Past {
     Stays(usize),
     /// They say that they stay, and never go: just so many parts go in, and then the build says so and is at rest.
     StaysForGood(usize),
+    /// They sit there on the ground, and say nothing.
+    Sits,
+    /// They do yoga there by themselves, for an hour if nobody stops them, and say nothing.
+    Busy,
+    /// They hold another's hand there and say nothing; once asked twice, that they let go of each other is up to them.
+    HoldsHands,
 }
+
+/// What the ground needs who sits on it: the body's entry with a form of its own that settles it where it stands.
+const RESTS: (&str, &str) = (
+    "\"forms\": {",
+    r#""forms": {"rest_here":{"who":"anyone","starts":"act","needs":[],"steps":[{"step":"settle","posture":"sit"}],"effects":[]},"#,
+);
 
 /// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled: but for the
 /// last of them with `past`, who stands in its way and does that.
 fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Past>) {
-    let (hands, seventh) = hands.split_at_mut(hands.len() - usize::from(past.is_some()));
-    let mut other = seventh.first_mut().zip(past);
+    let out = usize::from(past.is_some()) + usize::from(past == Some(Past::HoldsHands));
+    let (hands, out) = hands.split_at_mut(hands.len() - out);
+    let (seventh, friend) = out.split_last_mut().unzip();
+    let mut other = seventh.zip(past);
     let other_body = other.as_ref().map(|(h, _)| body_of(w, h.soul));
+    let mut held = None;
+    match (&mut other, other_body) {
+        (Some((h, Past::Sits)), Some(me)) => {
+            let got = h.act("eden:rest_here", me, BTreeMap::new());
+            assert_eq!(got.kind, 1, "it sits down: {got:?}");
+        }
+        (Some((h, Past::Busy)), Some(me)) => {
+            h.send_for("eden:yoga", Some(me), BTreeMap::new(), 3_600_000_000);
+        }
+        (Some((h, Past::HoldsHands)), Some(me)) => {
+            let kind = "eden:hold_hands";
+            let role = Value::Text(Name::new("eden:one").unwrap());
+            let to = Value::Array(vec![me.to_value()]);
+            let offer = BTreeMap::from([(1, pinned_activity(w, kind)), (2, role), (3, to)]);
+            let friend = friend.and_then(|f| f.first_mut()).expect("whose hand");
+            let got = friend.act("activity:offer", w.ground, offer);
+            assert_eq!(got.kind, 1, "{got:?}");
+            let both = created_by(w, &got.entries, &format!("{kind}@"));
+            let got = h.act("activity:accept", both, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            held = Some(both);
+        }
+        _ => {}
+    }
     let kind = "mars:carry_activity";
     let got = hands[0].act(
         "activity:propose",
@@ -452,6 +490,10 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
     let mut read = Reader::new(w);
     let (from, mut progress, mut filled) = (world_tick(w), world_tick(w), 0);
     let (mut asked, mut led, mut said, mut gone) = (None, None, None, None);
+    // One at something of its own has three minutes for it first, and is asked once more.
+    let long = matches!(past, Some(Past::Busy | Past::HoldsHands));
+    let stopped = if long { STOPPED * 2 } else { STOPPED };
+    let mut twice = false;
     let bodies: Vec<Id> = hands.iter().map(|h| body_of(w, h.soul)).collect();
     let mut shown = 0;
     let mut told: Option<String> = None;
@@ -474,6 +516,11 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             match v.name.as_str() {
                 "souls:make-way" if v.fields.contains_key(&8) => {
                     println!("tick {at} ASKS, to {:?}", v.fields.get(&7));
+                    if v.fields.contains_key(&9) {
+                        let first = asked.expect("asked before");
+                        assert!(long && when - first >= 3 * ANSWERS, "{} µs", when - first);
+                        twice = true;
+                    }
                     asked = Some(when);
                     let to = v
                         .fields
@@ -542,6 +589,17 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             h.walk_to(w.ground, far);
             (gone, progress) = (Some((world_tick(w), filled)), world_tick(w));
         }
+        // Nobody parts the two; they let go of each other once the build says that it waits for that.
+        if let (Some((h, _)), Some(both)) = (&mut other, held)
+            && told.as_ref().is_some_and(|s| s.contains(" is still at something with others."))
+        {
+            assert!(led.is_none() && twice, "asked twice, and not led");
+            assert_eq!(other_body.map(|b| body_at(w, b)), stood, "it is not moved");
+            println!("tick {} LETS GO", world_tick(w) - from);
+            let got = h.act("activity:leave", both, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            (held, progress) = (None, world_tick(w));
+        }
         let now = (1..=set as u64).filter(|k| in_slot(t, site, *k).is_some());
         let now = now.count();
         if now != filled {
@@ -572,7 +630,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             break;
         }
         assert!(
-            world_since(w, progress) <= STOPPED,
+            world_since(w, progress) <= stopped,
             "{filled} of {set} went up: {:?}",
             super::teardown::says_in(t, build)
         );
@@ -583,10 +641,9 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
         assert!(asked.is_some(), "it was asked");
         // Whoever sets off but finds a held part across their own way ends short, and says nothing more: led then.
         println!("UP {does:?}: led {}", led.is_some());
-        assert!(
-            led.is_some() || does != Past::Silent,
-            "led when it says nothing"
-        );
+        let silent = [Past::Silent, Past::Sits, Past::Busy, Past::HoldsHands].contains(&does);
+        assert!(led.is_some() || !silent, "led when it says nothing");
+        assert!(held.is_none() && twice == long, "asked once, or twice");
     }
     for (k, h) in hands.iter_mut().enumerate() {
         let got = h.act("activity:leave", build, BTreeMap::new());
@@ -1389,7 +1446,20 @@ fn i11082_a_shade_comes_down_past_one_who_says_nothing_where_a_rail_is_to_lie() 
 /// The same shade put up by five, with a sixth who has nothing to do with it where it `stands`.
 fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
     let bent = super::member_crew::bent_of([2, 3]);
-    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let content = |path: &str| {
+        let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        std::fs::read_to_string(kinds.join(path)).unwrap()
+    };
+    let mut more = vec![("timber_bent", bent)];
+    if past == Past::Sits {
+        let body = content("body/humanoid.json");
+        assert!(body.contains(RESTS.0));
+        more.push(("humanoid", body.replacen(RESTS.0, RESTS.1, 1)));
+    }
+    if past == Past::HoldsHands {
+        more.push(("hold_hands", content("together/hold_hands.json")));
+    }
+    let plan = ("shade_site", &more[..]);
     let lay = |label: &str| {
         Some(match label {
             "bent_a" => (-5_000, -3_000, 90_000),
@@ -1399,8 +1469,13 @@ fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
         })
     };
     let stand = [-2, -1, 0, 1, 2].map(|k| (-6_500, k * 1_000));
-    let stand = [&stand[..], &[stands]].concat();
-    goes_up_past(tag, plan, (4, 6), &lay, &stand, past);
+    let mut stand = stand.to_vec();
+    if past == Past::HoldsHands {
+        stand.push((stands.0 + 700, stands.1));
+    }
+    stand.push(stands);
+    let souls = stand.len() as u64;
+    goes_up_past(tag, plan, (4, souls), &lay, &stand, past);
 }
 
 /// The row of two bays and two storeys put up by six, with a seventh who has nothing to do with it where its first frame
@@ -1445,6 +1520,21 @@ fn i11082_a_shade_goes_up_where_one_stands_who_goes_when_asked() {
 #[test]
 fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
     shade_goes_up("11082-shade-up-stays", IN_A_BENTS_PLACE, Past::Stays(0));
+}
+
+#[test]
+fn i11082_a_shade_goes_up_where_one_sits_on_the_ground() {
+    shade_goes_up("11082-shade-up-sits", IN_A_BENTS_PLACE, Past::Sits);
+}
+
+#[test]
+fn i11082_a_shade_goes_up_where_one_does_yoga_once_asked_twice() {
+    shade_goes_up("11082-shade-up-busy", IN_A_BENTS_PLACE, Past::Busy);
+}
+
+#[test]
+fn i11082_a_shade_waits_for_two_who_hold_hands_and_says_so() {
+    shade_goes_up("11082-shade-up-hands", IN_A_BENTS_PLACE, Past::HoldsHands);
 }
 
 /// Both its bents are held until its rails brace them: without the one, none of it can stand.

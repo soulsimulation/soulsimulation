@@ -2,9 +2,11 @@
 //! first, once where they stand, by name, with a place to step to. They have a minute to answer. The first
 //! thing their agent does meanwhile shows that somebody is there, and gives them the minute once more; only the answer or
 //! going gives them longer. One who is idle after it is led there by the world, a step or two where such ground is clear and
-//! some metres where it isn't ([`LED_FAR`], [`LED_PAST`]), and told why; one who is
-//! at something of its own, once that has ended. Whoever sits, holds something by a claim or with others (a load, a rope,
-//! a hand), or says that it stays is left alone. What one only has in its hand, a mug say, goes with it.
+//! some metres where it isn't ([`LED_FAR`], [`LED_PAST`]), and told why. So is one who sits or lies there on the ground: it
+//! walks. Whoever is at something, or holds something by a claim or with others (a load, a rope, a hand), has
+//! [`FINISHES`] for that and is asked once more, to finish it or to let go. With no answer to that either, an act of its
+//! own ends as if it had stopped it, and it is led; nobody is taken from what it holds or from others. Whoever says that
+//! it stays, or is asleep, is left alone. What one only has in its hand, a mug say, goes with it.
 //! Meanwhile the build does without that ground, sooner than it would for something that may move by itself, and says
 //! what it goes without. The build's own members are walked by the build ([`Engine::clear_pass`]).
 //!
@@ -22,6 +24,8 @@ const ASKS: Micros = 5_000_000;
 /// How long one who is asked has to answer before it is led off when it is idle and still there: an agent has to be woken,
 /// to think and to act. Counted anew once, from the first thing its agent does after the asking.
 const LEADS: Micros = 60_000_000;
+/// How long one who is at something is let be, µs of world time, before it is asked to finish that.
+const FINISHES: Micros = 180_000_000;
 /// How long a question that nobody waits on any more still counts, µs of world time: whoever is in the way again later is
 /// asked anew, for what is needed then.
 const LAPSES: Micros = 180_000_000;
@@ -40,6 +44,19 @@ const LED_FAR: i64 = STEP_CLEAR_MOST;
 const LED_PAST: i64 = 12_000_000;
 /// How far from the middle of a build its parts are looked for over somebody, µm.
 const BENEATH_FAR: i64 = 10_000_000;
+
+/// What somebody in a build's way is at, as the world sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    /// Nothing: it stands, sits or lies there on the ground, and may be led.
+    Nothing,
+    /// An act of its own that nobody else has a part in.
+    ItsOwn,
+    /// It holds something, or is at something with others: it is taken from neither.
+    Held,
+    /// On its way, or asleep: it is asked nothing more.
+    Away,
+}
 
 /// Somebody in a build's way.
 #[derive(Clone, Debug)]
@@ -60,8 +77,16 @@ struct InWay {
     /// They were told, and where to go when there was a place to name.
     told: bool,
     to: Option<(Id, Vec3)>,
-    /// They have nothing to do, as the world sees it.
-    idle: bool,
+    /// What they are at.
+    at: At,
+    /// An act of theirs runs, one that goes on until they stop it as well.
+    acts: bool,
+    /// They sit, kneel or lie by an act of their own.
+    down: bool,
+    /// When they were asked to finish what they are at.
+    finish: Option<Micros>,
+    /// They answered nothing to that, and are still at something with others.
+    keeps: bool,
     /// They are in another build, which walks its own idle members clear of this one's crew ([`Engine::crossed_passage`]):
     /// they are waited for as long as a thing is, and what this one says of them stays as it was tested.
     elsewhere: bool,
@@ -80,7 +105,7 @@ impl InWay {
         let Some(m) = c.body(body) else {
             return false;
         };
-        let asked = self.asked;
+        let asked = self.finish.or(self.asked);
         self.heard = (self.heard).or_else(|| {
             b.last_acted(body)
                 .filter(|at| asked.is_some_and(|asked| *at > asked))
@@ -116,13 +141,23 @@ impl InWay {
         let sent = (self.to).is_some_and(|(on, to)| on == node && apart(to, at) < GOES);
         seen && !sent && !self.stays
     }
+
+    /// Whether they are waited for no more: they said that they stay, or are at something that they aren't taken from.
+    fn remains(&self) -> bool {
+        self.stays || self.keeps
+    }
 }
 
 /// Who stands in the way of which build, by build and body; and who of those the runner lets nobody move because they said
-/// that they stay; and whom a build with no crew at work finds in its way as it chooses its next part. In memory only:
-/// after a restart they are asked again.
+/// that they stay; and whom a build with no crew at work finds in its way as it chooses its next part; and whose act ends
+/// now. In memory only: after a restart they are asked again.
 #[derive(Default)]
-pub(in crate::engine) struct AskedAside(BTreeMap<(Id, Id), InWay>, BTreeSet<Id>, BTreeMap<Id, Id>);
+pub(in crate::engine) struct AskedAside(
+    BTreeMap<(Id, Id), InWay>,
+    BTreeSet<Id>,
+    BTreeMap<Id, Id>,
+    BTreeSet<Id>,
+);
 
 impl AskedAside {
     /// `build` has no crew at work and finds no part to begin with for `who`, or it is not so any more.
@@ -161,10 +196,20 @@ impl AskedAside {
         let Some(w) = way.filter(|w| w.told && (w.stays || !w.elsewhere)) else {
             return String::new();
         };
-        match (w.stays, w.to.is_some() && w.idle) {
-            (true, _) => format!(" {who} says that it stays."),
-            (_, true) => format!(
+        match (w.at, w.finish.is_some()) {
+            _ if w.stays => format!(" {who} says that it stays."),
+            _ if w.keeps => {
+                format!(" {who} was asked twice to make room, and is still at something with others.")
+            }
+            (At::Nothing, _) if w.to.is_some() => format!(
                 " {who} was asked to make room and has a minute to answer; with no answer the world leads it off."
+            ),
+            (At::ItsOwn, true) => format!(
+                " {who} was asked twice to make room; with no answer for a minute the world ends what it is at and \
+                 leads it off."
+            ),
+            (At::ItsOwn | At::Held, false) => format!(
+                " {who} was asked to make room, and has three minutes to finish what it is at."
             ),
             _ => format!(" {who} was asked to make room."),
         }
@@ -259,10 +304,12 @@ impl Engine {
         let said =
             said.filter(|((build, id), w)| *build == parent && w.stays && b.moving(*id).is_none());
         let stay: Vec<Id> = said.map(|((_, id), _)| *id).collect();
-        for who in stay {
-            if let Some(asm) = self.asm.as_mut() {
-                asm.passed_for_one_who_stays(plan, who);
+        for ((build, who), w) in &self.asked_aside.0 {
+            if let Some(asm) = self.asm.as_mut().filter(|_| *build == parent && w.remains()) {
+                asm.passed_for_one_who_stays(plan, *who);
             }
+        }
+        for who in stay {
             if b.runner.staying.insert(who) {
                 self.asked_aside.1.insert(who);
                 // The place its last walk was granted is free: where it stands it keeps the room that anybody does.
@@ -310,7 +357,11 @@ impl Engine {
                 heard: None,
                 told: false,
                 to: None,
-                idle: false,
+                at: At::Away,
+                acts: false,
+                down: false,
+                finish: None,
+                keeps: false,
                 elsewhere,
                 led: None,
                 stays: false,
@@ -321,14 +372,24 @@ impl Engine {
                 by: vec![by],
                 ..needs.clone()
             });
-            let (asked, stays) = (way.asked, way.stays);
+            let (asked, stays, down) = (way.asked, way.stays, way.down);
             if asked.is_none() && now - way.since >= ASKS {
                 way.asked = Some(now);
             }
             if way.asked.is_none() || stays || !seen {
                 continue;
             }
-            let idle = self.idles(b, (parent, by, needs.ground), busy);
+            let at = self.is_at(b, (parent, by, needs.ground), busy);
+            let asks = |step_to: Option<(Id, Vec3)>, again: bool| crate::unstick::AsksAside {
+                at: now,
+                waiter: (needs.waiter.body, needs.waiter.intent),
+                by,
+                until: now + LEADS,
+                place: (needs.ground, needs.to),
+                step_to,
+                build: parent,
+                again,
+            };
             let Some(asked) = asked else {
                 let down = self.comes_down_to(tree, b, (parent, plan), by);
                 let aside = || {
@@ -339,28 +400,33 @@ impl Engine {
                 };
                 let step_to = down.or_else(aside);
                 if let Some(way) = self.asked_aside.0.get_mut(&(parent, by)) {
-                    (way.told, way.to, way.idle) = (true, step_to, idle);
+                    (way.told, way.to, way.at) = (true, step_to, at);
                 }
-                let ask = crate::unstick::AsksAside {
-                    at: now,
-                    waiter: (needs.waiter.body, needs.waiter.intent),
-                    by,
-                    until: now + LEADS,
-                    place: (needs.ground, needs.to),
-                    step_to,
-                    build: parent,
-                };
-                self.push(vec![ask.entry()], None);
+                self.push(vec![asks(step_to, false).entry()], None);
                 continue;
             };
             let Some(way) = self.asked_aside.0.get_mut(&(parent, by)) else {
                 continue;
             };
-            way.idle = idle;
+            way.at = at;
+            let had = now - way.heard.or(way.finish).unwrap_or(asked) >= LEADS;
+            // At something still: it is asked to finish that. An act of its own ends then, as its own stop would end it.
+            // Nobody is taken from others, nor from what it holds.
+            let works = matches!(at, At::ItsOwn | At::Held) && !way.elsewhere;
+            if works && way.finish.is_none() && now - asked >= FINISHES {
+                (way.finish, way.heard) = (Some(now), None);
+                let to = way.to;
+                self.push(vec![asks(to, true).entry()], None);
+                continue;
+            }
+            let over = works && way.finish.is_some() && had;
+            way.keeps = over && at == At::Held;
+            if over && at == At::ItsOwn {
+                self.asked_aside.3.insert(by);
+            }
             // Its agent ended the walk with no answer: it is led on. Where no way was found it is tried less often.
             let again = if up && !b.broke_lead(by) { LEADS } else { ASKS };
-            let had = now - way.heard.unwrap_or(asked) >= LEADS;
-            if !idle || !had || way.led.is_some_and(|at| now - at < again) {
+            if at != At::Nothing || !had || way.led.is_some_and(|at| now - at < again) {
                 continue;
             }
             way.led = Some(now);
@@ -387,7 +453,8 @@ impl Engine {
                 continue;
             };
             let from = b.runner.controller.body(by).map(|m| m.pose.position);
-            let near = from.is_some_and(|from| apart(from, to) <= LED_MOST);
+            // One who sits or lies there gets up and walks.
+            let near = !down && from.is_some_and(|from| apart(from, to) <= LED_MOST);
             let crate::bodies::Bodies {
                 unstuck,
                 runner,
@@ -420,12 +487,25 @@ impl Engine {
         }
     }
 
-    /// What build `activity` of `plan` says besides when it finds nothing to begin with for `who`, who said that it stays:
+    /// What each of those in a build's way is at: `is` says whether an act of its own runs, one that goes on until it stops
+    /// it as well, and whether it sits, kneels or lies by one.
+    pub fn those_asked(&mut self, is: impl Fn(Id) -> (bool, bool)) {
+        for ((_, who), way) in &mut self.asked_aside.0 {
+            (way.acts, way.down) = is(*who);
+        }
+    }
+
+    /// Whose act ends now, as its own stop would end it: asked twice to make room for a build, they answered nothing.
+    pub fn acts_to_end(&mut self) -> BTreeSet<Id> {
+        std::mem::take(&mut self.asked_aside.3)
+    }
+
+    /// What build `activity` of `plan` says besides when it finds nothing to begin with for `who`, who stays there:
     /// how much stands, and that the rest waits for them. Nothing where any other place waits for something else.
     pub(super) fn rest_waits(&self, tree: &Tree, (activity, plan): (Id, Id), who: Id) -> String {
         let read = || {
             let way = self.asked_aside.0.get(&(activity, who));
-            way.filter(|w| w.told && w.stays)?;
+            way.filter(|w| w.told && w.remains())?;
             let kind = tree.node(tree.handle(activity)?)?.kind();
             let asm = self.asm.as_ref().filter(|_| !self.member_takes_apart(kind))?;
             let waits = asm.structure().waits(tree, plan)?;
@@ -963,26 +1043,36 @@ impl Engine {
             .or_else(|| to(LED_FAR, &walks, &needs.ways))
     }
 
-    /// Whether `body` stands on `ground` with nothing to do and holds nothing ([`sim::unstick::holds`]), for the world to
-    /// lead it. What the ladder asks of one it steps aside comes on top ([`sim::unstick::Ladder::lead_aside`]).
-    fn idles(
+    /// What `body` is at, whom build `build` asks off `ground`. For one with nothing to do, what the ladder asks of one it
+    /// steps aside comes on top ([`sim::unstick::Ladder::lead_aside`]).
+    fn is_at(
         &self,
         b: &crate::bodies::Bodies,
         (build, body, ground): (Id, Id, Id),
         busy: &impl Fn(Id, Id) -> bool,
-    ) -> bool {
+    ) -> At {
         let r = &b.runner;
-        let upright = r.controller.body(body).is_some_and(|m| {
-            m.pose.frame.node == ground && m.pose.frame.slot.is_none() && m.linear == Vec3::ZERO
-        }) && (r.controller.input(body))
-            .is_some_and(|i| i.stance == sim::controller::Stance::Stand);
-        let mut at_work = self.activities.memberships();
-        upright
-            && b.moving(body).is_none()
-            && !b.asking(body)
-            && !b.slots.holding_bodies().any(|id| id == body)
-            && !sim::unstick::holds(r, body)
-            && !busy(build, body)
-            && !at_work.any(|(_, _, ms)| ms.iter().any(|m| m.body == body))
+        let Some(m) = r.controller.body(body).filter(|_| !b.asleep(body)) else {
+            return At::Away;
+        };
+        let seated =
+            m.pose.frame.slot.is_some() || b.slots.holding_bodies().any(|id| id == body);
+        let with = |ms: &[Member]| ms.iter().any(|m| m.body == body);
+        if seated
+            || r.holding(body)
+            || (self.activities.memberships()).any(|(_, _, ms)| with(ms))
+        {
+            return At::Held;
+        }
+        let acts = self.asked_aside.0.get(&(build, body));
+        if acts.is_some_and(|w| w.acts) || busy(build, body) {
+            return At::ItsOwn;
+        }
+        let still = m.pose.frame.node == ground && m.linear == Vec3::ZERO;
+        match still && b.moving(body).is_none() && !b.asking(body) {
+            false => At::Away,
+            true if sim::unstick::walks_off(r, body) => At::Nothing,
+            true => At::Held,
+        }
     }
 }

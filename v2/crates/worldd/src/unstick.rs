@@ -230,7 +230,8 @@ pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
 /// #11082: somebody asked aside from where a joined build needs the ground: the event a stalled walk writes for a still
 /// body (`souls:make-way`), on the member who waits: 1 the member, 2 its join, 3 the body asked, 5 until when it is left to
 /// go by itself, world time µs, 6 the place that is needed, 7 where it may step to, when there is such a place a step or two
-/// away (6 and 7 as [`in_way`] writes a place), and 8 the build, which it tells that it stays (`activity:decline`).
+/// away (6 and 7 as [`in_way`] writes a place), and 8 the build, which it tells that it stays (`activity:decline`). 9 is 1
+/// where it is asked the second time, being at something still: to finish that, or to let go of what it holds.
 pub struct AsksAside {
     pub at: Micros,
     pub waiter: (Id, Id),
@@ -239,6 +240,7 @@ pub struct AsksAside {
     pub place: (Id, Vec3),
     pub step_to: Option<(Id, Vec3)>,
     pub build: Id,
+    pub again: bool,
 }
 
 impl AsksAside {
@@ -268,6 +270,7 @@ impl AsksAside {
                 (8, self.build.to_value()),
             ]);
             ev.fields.extend(self.step_to.map(|p| (7, stand(p))));
+            ev.fields.extend(self.again.then_some((9, Value::Uint(1))));
         }
         e
     }
