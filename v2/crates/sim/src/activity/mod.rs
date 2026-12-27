@@ -1002,7 +1002,8 @@ impl Activities {
     }
 
     /// Why `activity`, not started, is not: the refusal its accepted pair's last start met (a member held by another
-    /// activity, say), that no one has accepted its offer yet, or that a role it needs is still free. None once it has started, or when it is not live.
+    /// activity, say), that no one has accepted its offer yet, or that a role it needs is still free. None once it has
+    /// started, or when it is not live.
     pub fn unstarted_why(&self, activity: Id) -> Option<String> {
         let l = self.live.get(&activity)?;
         if self.started(activity) {

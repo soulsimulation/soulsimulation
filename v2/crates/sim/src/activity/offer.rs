@@ -27,8 +27,9 @@
 //! - **Declining is an intent** ([`Activities::decline`]) and **a lapse is a timer** ([`Activities::lapse`]). Each
 //!   reaches the asker as a named outcome, `souls:offer-declined` or `souls:offer-lapsed`. An offer that every body
 //!   asked declined, or that nobody accepted in time, ends: its node goes, unless it has begun or somebody besides the
-//!   asker is in it (joined without an accept, #11433): then only the invitation ends. A pair that waited past its own expiry lapses
-//!   the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is left in it.
+//!   asker is in it (joined without an accept, #11433): then only the invitation ends. A pair that waited past its own
+//!   expiry lapses the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is
+//!   left in it.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
 //!   its own client (R9, soul's `src/reflex/consent.mjs`), which sends the same accept. With that client stopped
 //!   nothing answers, and the offer lapses. The engine holds no setting that fires when an offer arrives (TRUNK T10).
@@ -674,6 +675,7 @@ impl Activities {
                 under: o.place,
                 under_kind,
             });
+        self.crew_again(pair);
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
             open.taken = true;
@@ -835,6 +837,7 @@ impl Activities {
         if let Some(l) = self.live.get_mut(&offer) {
             l.node = node;
         }
+        self.crew_again(offer);
         // 0.135 G3: one who joins a started activity takes its place too; #423: its members face their new middle.
         self.seat_joiner(offer, body, driver);
         if let Some(open) = self.offers.open.get_mut(&offer) {

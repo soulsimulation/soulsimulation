@@ -948,12 +948,16 @@ fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
 impl World {
     /// Soul `who` joins `activity` in a free place, with no offer to it.
     fn comes_in(&mut self, who: usize, activity: Id, at: Micros) {
+        self.comes_in_as(who, activity, replica::activity::ANY, at);
+    }
+
+    /// The same, in `role`.
+    fn comes_in_as(&mut self, who: usize, activity: Id, role: &str, at: Micros) {
         let ask = self.ask(who, at);
         let (tree, mint) = (&mut self.tree, &mut self.mint);
-        let any = n(replica::activity::ANY);
         let body = self.bodies[who];
         self.acts
-            .join(tree, mint, &mut self.c, ask, body, activity, &any, 1)
+            .join(tree, mint, &mut self.c, ask, body, activity, &n(role), 1)
             .expect("joined");
     }
 
@@ -1007,4 +1011,28 @@ fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
     assert!(w.acts.started(offer) && !w.acts.started(own));
     w.leave(0, offer, 4_000);
     assert!(w.tree.handle(own).is_some(), "it waits for the asker");
+}
+
+/// #11433: whoever accepts is one of the crew at once, also when somebody joined in a role apart from it before.
+#[test]
+fn i11433_who_accepts_is_of_the_crew() {
+    let mut k = super::crew(6);
+    let mut stay = k.roles[2].clone();
+    stay.name = n("test:stay");
+    if let Some(link) = &mut stay.link {
+        (link.ty, link.most) = (n("test:stay"), Some(1));
+    }
+    k.roles.push(stay);
+    let mut w = with_kind(k, 4, 0xef);
+    w.acts.set_apart(BTreeSet::from([n("test:stay")]));
+    let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+    let offer = w.offer(0, BTreeSet::from([b1, b3]), 1_000);
+    w.comes_in_as(2, offer, "test:stay", 2_000);
+    assert_eq!(w.members(offer), [b0]);
+    for (who, crew) in [(1, vec![b0, b1]), (3, vec![b0, b1, b3])] {
+        assert_eq!(w.accept(who, offer, 3_000).expect("accepted"), offer);
+        assert_eq!(w.members(offer), crew);
+    }
+    let all = w.acts.everyone(offer).expect("live");
+    assert_eq!(all.iter().map(|m| m.body).collect::<Vec<_>>(), [b0, b2, b1, b3]);
 }
