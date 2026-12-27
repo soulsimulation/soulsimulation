@@ -14,8 +14,8 @@ const things = [thing('e_small', 'kiosk', 40, 10, 2), thing('e_big', 'region-cam
 const layer = {
   model: {
     entities: new Map(things.map((t) => [t.id, t])),
-    resolvedDef: () => ({ make: { kind: 'gen' }, tags: ['building'], components: {} }), worldPose: (e: unknown) => ({ ...e as { x: number; z: number }, y: 0, s: 1 }),
-    footprint: (e: unknown) => { const t = e as (typeof things)[number]; return [{ c: [t.x, t.z] as [number, number], half: [t.half, t.half] as [number, number], y0: 0, y1: 6 }]; },
+    resolvedDef: () => ({ make: { kind: 'gen' }, tags: ['building'], components: {} }), worldPose: (e: unknown) => ({ ...e as { x: number; z: number }, y: 0, yaw: 0, s: 1 }),
+    footprint: (e: unknown) => { const t = e as (typeof things)[number]; return [{ c: [t.x, t.z] as [number, number], half: [t.half, t.half] as [number, number], yaw: 0, y0: 0, y1: 6 }]; },
     editSeq: 7,
   },
   viewBounds: (): [number, number, number, number] => [-40, 0, 45, 30],
@@ -38,6 +38,11 @@ test('P7f, #11376: the arrival is one view of the heart of what is built, whoeve
 test('#11376: a world where nothing stands keeps the framing of what there is, and opens on it', () => {
   const bare = { ...layer, model: { ...layer.model, entities: new Map(), editSeq: 9 } }, framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 390 / 844, 1, null), a = worldArrivalPose(bare, 390 / 844);
   assert.deepEqual([a.eye, a.target], [framed.eye, framed.target]); assert.deepEqual([a.opening?.p, a.opening?.target], [framed.eye, framed.target]);
+});
+
+test('#11376: a link to a Soul, a moment or a place opens as it did, and hands Broadcast no view', () => {
+  const g = globalThis as { location?: unknown }, was = g.location, framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 390 / 844, 1, null);
+  try { for (const link of ['#soul/s_ash', '?follow=1#soul/s_ash', '#t=1200000', '?at=3,4', '?place=square']) { g.location = new URL(link, 'http://offline.invalid/w/fixture'); const a = worldArrivalPose(layer, 390 / 844); assert.deepEqual([a.eye, a.target, a.opening], [framed.eye, framed.target, null], link); } } finally { g.location = was; }
 });
 
 test('P7f: Broadcast\'s first shot is exactly the arrival\'s view, lifted no second time', () => {
