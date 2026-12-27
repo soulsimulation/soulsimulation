@@ -39,26 +39,26 @@ function cloth() {
   return (p: THREE.Vector3) => cells.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`);
 }
 /** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed.
- *  `far`: as a running world had it (27 Dec, Eden's bed): from 1.34 m beside the place, twice as far as its entry's stand, and set down as far away. */
+ *  `far`: as a running world had it (27 Dec, Eden's bed, whose stand is 0.68 m from the place): lying down begins 0.99 m from it, and one is set down 1.34 m from it. */
 function windows(thing: typeof hammock, up = UP, walks = 0, far = false) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
   const slot = (Object.values(thing.slots) as any[])[0], side = thing.points[slot.stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
-  const [px, , pz] = slot.at_mm.map((v: number) => v * 1000), k = far ? 1.34e6 / Math.hypot(bx - px, bz - pz) : 1, sx = Math.round(px + (bx - px) * k), sz = Math.round(pz + (bz - pz) * k), stand = [sx, 0, sz], lies = far ? 1.1 : .9, lands = far ? 1.43 : .6;
+  const [px, , pz] = slot.at_mm.map((v: number) => v * 1000), from = (m: number) => { const k = far ? m * 1e6 / Math.hypot(bx - px, bz - pz) : 1; return [Math.round(px + (bx - px) * k), 0, Math.round(pz + (bz - pz) * k)] as const; }, stand = from(.99), land = from(1.34), [sx, , sz] = stand, lies = far ? 1.1 : .9, lands = far ? 1.43 : .6;
   const facing = turn(Math.atan2(px - sx, pz - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg);
   const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: 1, rot: lying } : { parent: 'w.0', pos: at === null ? stand : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null)], removed: [] } } as never);
   // as the world records them (v2/crates/replica/fixtures/moves): when each begins, how long to its contact and to its end; a rise again at its contact, with where it lands
   const moves = [['souls:lie', IN, lies, lies + .6], ['souls:rise', up, .5, .8]] as const;
   // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
-  const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number) => [Math.round(px + (sx - px) * k), 0, Math.round(pz + (sz - pz) * k)] as const;
-  for (let u = .05; u < lies - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / lies))]);
+  const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number, to: readonly number[] = land) => [Math.round(px + (to[0] - px) * k), 0, Math.round(pz + (to[2] - pz) * k)] as const;
+  for (let u = .05; u < lies - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / lies), stand)]);
   for (let u = .05; u <= lands + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / lands))]);
-  if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(sx - px, sz - pz); samples.push(['b.7', 'w.0', null, us(up + .5 + lands + u), ...way(k)]); }
+  if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(land[0] - px, land[2] - pz); samples.push(['b.7', 'w.0', null, us(up + .5 + lands + u), ...way(k)]); }
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
-      moves: moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: stand } } : { run: 'r.1' }) }))),
+      moves: moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: land } } : { run: 'r.1' }) }))),
       nodes: moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === 'souls:lie', us(s + contact))) } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
