@@ -14,7 +14,7 @@
 //!   doorway's row has (`sim::links::opens_by`).
 //! - **On the open ground alone.** One in a house, or in another thing, stays a thing with its box, open or shut.
 
-use super::{Bodies, IN_IT, called, of_kinds, part_of, set_by_world, stands, stood};
+use super::{Bodies, IN_IT, Looks, called, of_kinds, part_of, set_by_world, stands, stood};
 use replica::edit::{Edit, Op, Ref};
 use replica::effects::{Actor, Cause, Change, Effect, Header, Refusal};
 use replica::encode::{Name, Value};
@@ -28,7 +28,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::{End, plain};
 use sim::borders::F_OPENINGS;
-use sim::edit::safety::{self, Who};
+use sim::edit::safety::Who;
 use sim::ground::scene::{DOORWAY, F_DOORWAYS, F_LINE, F_OPEN_DOOR_LINK, F_SOLIDS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -435,16 +435,23 @@ pub(super) fn given(
         let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
         by_size.entry(size).or_default().push(w.clone());
     }
+    let mut looks = None;
     for _ in 0..LOOKS {
         let effects = gates.iter().map(one).collect::<Result<Vec<_>, _>>()?;
         if effects.is_empty() || by_size.is_empty() {
             return Ok(effects);
         }
-        let part = part_of(tree, header, effects.clone())?;
+        let look = match &mut looks {
+            Some(l) => l,
+            none => none.insert(Looks::new(
+                (tree, header),
+                ground,
+                by_size.keys().copied().collect(),
+            )?),
+        };
         let mut stay = Vec::new();
-        for (size, bodies) in &by_size {
-            let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
-            for s in guard.judge(bodies) {
+        for (size, guard) in look.at(effects.clone())? {
+            for s in guard.judge(by_size.get(&size).map_or(&[][..], |b| b)) {
                 let at = stood(tree, ground, &s);
                 let far = |id: Id| {
                     let n = tree.handle(id).and_then(|h| tree.node(h));
