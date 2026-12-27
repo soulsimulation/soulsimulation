@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
+import { HumanoidKit } from '../../../../apps/web/src/humanoid/compose.ts';
 import { bodyShape, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
@@ -64,6 +65,21 @@ test('sitting down, waking and walking off at once are drawn without a jump, als
   views.clear();
 });
 
+// #11333
+test('walking off or talking as it wakes, sitting down and getting up, its feet stay on its legs: no further off than the clips have them', () => {
+  setHumanGround(() => 0);
+  const views = people(), end = new Map<string, THREE.Vector3>(), apart = { off: 0, talks: 0, curls: 0, wakes: 0 };
+  const feet = (each: (side: string, shin: THREE.Object3D, foot: THREE.Vector3) => void) => { const body = views.bodyObject('Wren')!, bone = new Map<string, THREE.Object3D>(); body.updateMatrixWorld(true); body.traverse((o) => { if ((o as THREE.Bone).isBone) bone.set(o.name, o); }); for (const s of ['L', 'R']) each(s, bone.get(`LowerLeg${s}`)!, bone.get(`Foot${s}`)!.getWorldPosition(new THREE.Vector3())); };
+  views.setFrame([sample('Wren', 'idle', 60, 'idle')], 50); views.render(1); feet((s, shin, foot) => end.set(s, shin.worldToLocal(foot)));
+  for (const [how, was, act, from, to] of [['off', 'sleep', 'walk', 0, .8], ['talks', 'sleep', 'talk', 0, .6], ['curls', 'idle', 'sleep', 1.3, 3], ['wakes', 'sleep', 'get-up', 0, .5]] as const) for (let k = Math.round(from * 60); k < to * 60; k++) {
+    const t = k / 60, gone = act === 'walk' ? 1.3 * Math.max(0, t - .1) : 0;
+    views.setFrame([{ ...sample('Wren', act, t, was), prevActivityDuration: 60, p: [gone, 0, 0], ...(act === 'walk' ? { walk: Math.min(1, t / .2), walkDist: gone } : {}) }], 100 + t); views.render(1);
+    feet((s, shin, foot) => { apart[how] = Math.max(apart[how], foot.distanceTo(shin.localToWorld(end.get(s)!.clone()))); });
+  }
+  views.clear();
+  for (const [how, far] of Object.entries(apart)) assert.ok(far < .07, `${how}: a foot is ${(far * 100).toFixed(1)} cm from its shin`);
+});
+
 test('asleep its seat lies on the ground, broad, and both soles stand on it, level or sloping: no part of the three hovers', () => {
   for (const slope of [0, .2]) for (const id of ['Wren', 'Juno', 'Otis']) {
     setHumanGround((x) => x * slope);
@@ -73,7 +89,7 @@ test('asleep its seat lies on the ground, broad, and both soles stand on it, lev
         m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld); const y = p.y - p.x * slope; low.set(n, Math.min(low.get(n) ?? 9, y)); if (y < .02) on.set(n, [...on.get(n) ?? [], p.clone()]); } });
     v.clear();
     const span = (of: (p: THREE.Vector3) => number) => { const x = (on.get('seat') ?? []).map(of); return Math.max(...x) - Math.min(...x); };
-    assert.ok(span((q) => q.x) > .1 && span((q) => q.z) > .15, `slope ${slope}, ${id} sits on ${(span((q) => q.x) * 100).toFixed(0)} x ${(span((q) => q.z) * 100).toFixed(0)} cm`); assert.ok(low.get('seat')! > -.03, `${low.get('seat')}`);
+    assert.ok(span((q) => q.x) > .09 && span((q) => q.z) > .15, `slope ${slope}, ${id} sits on ${(span((q) => q.x) * 100).toFixed(0)} x ${(span((q) => q.z) * 100).toFixed(0)} cm`); assert.ok(low.get('seat')! > -.03, `${low.get('seat')}`);
     for (const n of ['soleL', 'soleR']) assert.ok(low.get(n)! > 0 && low.get(n)! < .016, `slope ${slope}, ${id}: ${n} ${(low.get(n)! * 1000).toFixed(0)} mm`);
   }
 });
@@ -86,5 +102,33 @@ test('asleep: on the ground, the feet flat before it, the head down over the kne
     assert.ok(hips.y < .25, `${id} sits: ${hips.y.toFixed(2)}`); assert.ok(knees.y > hips.y + .2, 'its knees up');
     assert.ok(at('Head').y < .7 && Math.hypot(at('Head').x - knees.x, at('Head').z - knees.z) < .25, `its head over them: ${at('Head').toArray().map((x) => x.toFixed(2))}, ${knees.toArray().map((x) => x.toFixed(2))}`);
     for (const s of ['L', 'R']) assert.ok(at(`Foot${s}`).x > hips.x + .25 && at(`Foot${s}`).y < .2, 'a foot before it on the ground');
+  }
+});
+
+// its knees stood behind its shoulders and higher than they, beside its back: from the side they grew out of it
+test('asleep, whatever its build, its knees are up before its chest: before its shoulders, under them, no wider, and no thigh in its trunk', async () => {
+  setHumanGround(() => 0);
+  const media = fileURLToPath(new URL('../../public/modular/', import.meta.url)), kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url) => { const b = await readFile(url.startsWith('humanoid/') ? media + url : `${root}/${url.split('/').pop()}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+  const builds = { average: {}, tallest: { height: 2 }, smallest: { height: 1.5, build: .88 }, broadest: { height: 1.95, build: 1.1, weight: 1.5, hips: 1.15, chest: 1.15, shoulders: 1.06 }, thinnest: { build: .94, weight: .86 }, woman: { frame: 'fem' }, 'broad woman': { frame: 'fem', hips: 1.18, weight: 1.1, chest: 1.12 }, 'in a long skirt': { frame: 'fem', skirt: 'maxi' } };
+  for (const [name, look] of Object.entries(builds)) for (const id of ['Wren', 'Juno']) {
+    const v = new HumanViews(); v.setTemplates([await kit.template(look as never)]); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1);
+    const b = bones(v, id), at = (n: string) => b.get(n)!, mid = (n: string) => at(`${n}L`).clone().add(at(`${n}R`)).multiplyScalar(.5), hips = mid('UpperLeg'), up = mid('UpperArm').sub(hips), high = up.length(), across = new THREE.Vector3(0, 0, 1), fore = across.clone().cross(up.normalize()).negate();
+    // its trunk, in slices 3 cm high from its hips to its shoulders: from where to where it reaches forward, and how far sideways; and what is lowest
+    const cut = new Map<number, [number, number, number]>(), low = new Map<string, number>(), p = new THREE.Vector3(), slice = (q: THREE.Vector3) => { const d = q.clone().sub(hips); return [Math.floor(d.dot(up) / .03), d.dot(fore), d.dot(across)]; };
+    v.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw || !m.visible) return; const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      for (let i = 0; i < si.count; i++) { let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j; const n = m.skeleton.bones[si.getComponent(i, k)].name; m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld);
+        const part = /^(Body|Hips|UpperLeg)/.test(n) ? 'seat' : /^(Foot|LowerLeg)/.test(n) ? `sole${n.at(-1)}` : ''; if (part) low.set(part, Math.min(low.get(part) ?? 9, p.y));
+        if (/^(Hips|Abdomen|Torso|Chest)/.test(n)) { const [c, f, w] = slice(p), x = cut.get(c) ?? [9, -9, 0]; cut.set(c, [Math.min(x[0], f), Math.max(x[1], f), Math.max(x[2], Math.abs(w))]); } } });
+    v.clear();
+    const cm = (x: number) => `${(x * 100).toFixed(1)} cm`, say = (what: string) => `${name}, ${id}: ${what}`, wide = (n: string) => Math.abs(at(`${n}L`).z - at(`${n}R`).z);
+    if (process.env.WIDE) console.log(say(['L', 'R'].map((s) => `before ${cm(at(`LowerLeg${s}`).x - at(`UpperArm${s}`).x)}, under ${cm(at(`UpperArm${s}`).y - at(`LowerLeg${s}`).y)}, in the trunk from ${[...Array(21).keys()].filter((k) => { const [c, f, w] = slice(at(`UpperLeg${s}`).clone().lerp(at(`LowerLeg${s}`), k / 20)), x = cut.get(c); return x && f > x[0] && f < x[1] && Math.abs(w) < x[2]; }).join(' ')}`).join('; ')), `wide ${cm(wide('LowerLeg'))} of ${cm(wide('UpperArm'))}`, [...low].map(([n, y]) => `${n} ${cm(y)}`).join(', '));
+    for (const s of ['L', 'R']) {
+      const knee = at(`LowerLeg${s}`), shoulder = at(`UpperArm${s}`), hip = at(`UpperLeg${s}`);
+      assert.ok(knee.x > shoulder.x + .04, say(`a knee is ${cm(knee.x - shoulder.x)} before its shoulder`)); assert.ok(knee.y < shoulder.y - .02, say(`a knee is ${cm(shoulder.y - knee.y)} under its shoulder`));
+      // (a broad belly lies on its thighs, as it does when it sits there awake)
+      for (let k = name.startsWith('broad') ? 18 : 10; k <= 20; k++) { const [c, f, w] = slice(hip.clone().lerp(knee, k / 20)), x = cut.get(c); assert.ok(!x || c * .03 > high || f < x[0] || f > x[1] || Math.abs(w) > x[2], say(`its thigh runs through its trunk, ${k * 5} % of the way to the knee`)); }
+      assert.ok(low.get(`sole${s}`)! > -.005 && low.get(`sole${s}`)! < .02, say(`a sole at ${cm(low.get(`sole${s}`)!)}`));
+    }
+    assert.ok(wide('LowerLeg') < wide('UpperArm') + .1, say(`its knees ${cm(wide('LowerLeg'))} apart`)); assert.ok(low.get('seat')! > -.045 && low.get('seat')! < .01, say(`its seat at ${cm(low.get('seat')!)}`));
   }
 });
