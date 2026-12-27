@@ -360,11 +360,19 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 ],
                 &p,
             )?;
-            // #10932: what an act's step may offer whoever holds it, and whose.
-            if let Some(h) = v.get("handed")
-                && let Err((under, why)) = super::handed::role_checked(entry, h)
-            {
-                return at(format!("{p}.handed{under}"), &why);
+            // #10932: what an act's step may offer whoever holds it, and whose. A word of it this version doesn't know
+            // is one of the role's (#11180).
+            if let Some(h) = v.get("handed") {
+                let mut h = h.clone();
+                if newer.is_some()
+                    && let Json::Obj(words) = &mut h
+                {
+                    only(words, &super::handed::WORDS, &format!("{p}.handed"))?;
+                    words.retain(|(k, _)| super::handed::WORDS.contains(&k.as_str()));
+                }
+                if let Err((under, why)) = super::handed::role_checked(entry, &h) {
+                    return at(format!("{p}.handed{under}"), &why);
+                }
             }
             // #5434: a role whose members are apart from the activity's crew says `crew: false`.
             if v.get("crew").is_some_and(|c| *c != Json::Bool(false)) {

@@ -10,6 +10,9 @@
 use crate::rules::json::Value as Json;
 use crate::world_model::plain;
 
+/// The words of a role's `handed`.
+pub const WORDS: [&str; 2] = ["kinds", "by"];
+
 /// Where it is wrong, from the object asked about, and why.
 pub type Wrong = (String, String);
 
@@ -33,7 +36,7 @@ fn only<'a>(v: Option<&'a Json>, key: &str) -> Option<&'a str> {
 /// A role's `handed` is `{"kinds": [<kind>, ...], "by": <a link of this kind from a body>}`.
 pub fn role_checked(entry: &Json, handed: &Json) -> Result<(), Wrong> {
     let words = handed.obj().unwrap_or(&[]);
-    if words.len() != 2 || !words.iter().all(|(k, _)| k == "kinds" || k == "by") {
+    if words.len() != 2 || !words.iter().all(|(k, _)| WORDS.contains(&k.as_str())) {
         return wrong("", "an object: {\"kinds\", \"by\"}");
     }
     let kinds = handed.get("kinds").and_then(Json::arr).unwrap_or(&[]);
