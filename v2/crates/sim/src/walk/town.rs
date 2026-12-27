@@ -6255,8 +6255,8 @@ impl<'a> View<'a> {
     /// The deck `thing`, a child of the open ground in `tree`, stands on ([`crate::ground::stands::deck_under`]), when
     /// this view has it as ground to walk.
     pub fn deck_under(&self, tree: &Tree, thing: Id) -> Option<crate::ground::stands::Deck> {
-        crate::ground::stands::deck_under(tree, self.ground, thing)
-            .filter(|d| self.surfaces.contains_key(&d.floor))
+        let floors = self.surfaces.keys().copied();
+        crate::ground::stands::deck_among(tree, self.ground, thing, floors)
     }
 
     /// The planning call (#3167): the line from where `body` stands toward `to` on its node, `[here, to]` when a

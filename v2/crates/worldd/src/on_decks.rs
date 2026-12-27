@@ -19,7 +19,7 @@ use replica::schedule::{F_COURSE, F_STEER, calls::F_CALLS};
 use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::ground::scene::{F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR};
-use sim::ground::stands::deck_at;
+use sim::ground::stands::{deck_at, floors_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Fields of what is no thing standing at its node, or does not stay there.
@@ -78,7 +78,8 @@ pub fn with_things_on_decks(batch: &mut Edit, entries: &Json, tree: &Tree, groun
         if !stands {
             continue;
         }
-        let Some(deck) = deck_at(tree, g, at.position, &left) else {
+        let floors = floors_of(tree, g).filter(|(c, _)| left(*c));
+        let Some(deck) = deck_at(tree, g, at.position, floors) else {
             continue;
         };
         let Some((position, orientation)) = deck.carry(at.position, at.orientation) else {
