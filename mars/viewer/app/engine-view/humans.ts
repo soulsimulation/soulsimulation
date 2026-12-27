@@ -2560,6 +2560,8 @@ export class HumanViews {
       rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by));
       gripHandle(arm,(round[i]??(has?by*heldHandle(has.current.picture):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
     });
+    // #11275: the arm that holds a thing is bent at the side: on the ground its elbow went into it, and the other hand on their way over from the pose before
+    if(canonicalHeld&&freeBody&&!sourcePose&&(v.groundSeat||ONCE_DOWN.has(v.activity)||(ONCE_DOWN.has(v.prevAct??'')||v.prevAct===LIES)&&(v.since??9)<1))for(const arm of v.arms)armOnGround(v,h,arm);
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     const pack = packOf(v.rig.model); // #11303: off while they lie on their back
@@ -3871,6 +3873,21 @@ function frontLegs(v: View, h: THREE.Object3D, floor: number, weight: number) {
       goal.y += delta > 0 ? delta : delta * weight;
     }
   });
+}
+
+/** #11275: how thick an arm is round its elbow, m, at 1.75 m. */
+const ELBOW = .05;
+/** #11275: a hand in the ground comes up onto it; then an elbow in it turns up about the line from shoulder to palm, on its own side, until it lies on it. */
+function armOnGround(v: View, h: THREE.Object3D, arm: Arm) {
+  h.updateMatrixWorld(true);
+  const at = palm(arm, V()), dip = groundUnder(at.x, at.z, v.cur.p[1]) + .002 - lowestY(v.surf.hand.get(arm.side));
+  if (dip > 0) { const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()), bends = arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V())); armTo(arm, at.setY(at.y + dip), 1, BODY_MODEL.maxExtension, h, bends); setWorldQuat(arm.hand, q); h.updateMatrixWorld(true); }
+  const from = arm.upper.getWorldPosition(V()), to = palm(arm, V()), n = to.clone().sub(from).normalize(), out = arm.lower.getWorldPosition(V()).sub(from), along = out.dot(n), round = out.addScaledVector(n, -along).length();
+  const up = UP.clone().addScaledVector(n, -n.y).normalize(), side = V().crossVectors(n, up), foot = from.addScaledVector(n, along), steep = round * up.y, ground = groundUnder(foot.x + out.x, foot.z + out.z, v.cur.p[1]);
+  const need = ground + ELBOW * (v.rig.template.bodyScale ?? 1) - foot.y; if (steep < .01 || out.y >= need) return;
+  const c = Math.min(1, need / steep), q = arm.hand.getWorldQuaternion(new THREE.Quaternion());
+  armTo(arm, to, 1, BODY_MODEL.maxExtension, h, up.multiplyScalar(c).addScaledVector(side, Math.sign(out.dot(side)) * Math.sqrt(1 - c * c)));
+  setWorldQuat(arm.hand, q); h.updateMatrixWorld(true);
 }
 
 /** Pose interpolation can dip an otherwise clear free limb. Correct only actual penetration after blending;
