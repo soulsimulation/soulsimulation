@@ -106,9 +106,6 @@ struct Down {
     apart: Id,
     /// Each part in its place, by the place's number, with the place's name.
     parts: BTreeMap<u64, (Id, String)>,
-    /// How much farther than a hand reaches a part is held here, µm: no farther, but where the world lets it down beside
-    /// somebody who stays under it, for a moment as it goes down.
-    beside: i64,
     read: Reader,
     /// The last so many of them have nothing to do with it.
     others: usize,
@@ -390,7 +387,6 @@ fn comes_up_first(
         site,
         apart,
         parts,
-        beside: 0,
         read,
         others,
         stays: false,
@@ -1051,7 +1047,7 @@ impl Down {
                     let (at, f) = (pose.point(h.middle()).unwrap(), feet[&h.body]);
                     let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
                     *far = off.max(*far);
-                    if off > FAR + self.beside {
+                    if off > FAR {
                         bad.push(format!("{label}: held from {off} µm away"));
                     }
                 }
@@ -1344,7 +1340,7 @@ fn i11082_a_long_chest_is_handed_down_past_one_of_nobodys_under_it() {
 #[test]
 fn i9142_nobody_is_kept_holding_a_long_chest_over_one_who_stays() {
     let mut down = under_the_chest("9142-over-one", 1);
-    (down.stays, down.beside) = (true, 100_000);
+    down.stays = true;
     down.all_down(&|label| label == "chest", false);
 }
 
