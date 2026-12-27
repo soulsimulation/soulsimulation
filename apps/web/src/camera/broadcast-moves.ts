@@ -15,9 +15,9 @@
 // type of the shot before, and after two shots at the medium scale a cut to a Soul opens closer (CLOSE).
 // #6509: a beat of the programme asks a scale and a movement (`ask`). The lens is set so the shot's first Soul fills
 // the share of the frame's height the scale asks (broadcast-sequences.ts `SCALES`, `Lens`, the rundown's measure), never cropping a Soul of the shot
-// (a close keeps its Soul's head and chest), and the asked move is made on the cut that opens the beat: a pan across a
-// scene, a pull-out (to the wide lens for W), a push-in (into the close for C). A beat that opens with no cut (the same
-// framing, another scale) reaches its lens by a gentle zoom from the lens on screen, so nothing jumps.
+// (a close keeps its Soul's head and chest), and a pan is made on the cut that opens the beat. #11216: there the lens
+// belongs to the shot: a push-in or pull-out asked opens at the lens it would end at, and a beat that opens with no cut
+// (the same framing, another scale) keeps the lens on screen.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
 
@@ -33,8 +33,6 @@ export const MOVES = {
   panMin: 8, panMax: 40, panFor: 7, panSpeed: 5,
   /** A pan or pull-out starts only on a cut within this many seconds of its beat's start. */
   late: 1.5,
-  /** #11216: the most the drawn lens changes with no cut, degrees (tall) a second, whatever asks it (`SlowLens`). */
-  lens: 8,
   /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
   settle: 2, cue: 3,
 };
@@ -42,9 +40,11 @@ export const MOVES = {
 export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
+/** The top of a tall Soul's hair, metres: nobody tells the camera how tall a body is drawn, and some are 1.95 m. */
+export const CROWN = 2.05;
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
-export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.75, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
+export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], top = 1.75): boolean {
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + top, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
 }
 /** #6507 bound 3: what the shot that opens now should be, from the two shots before it: `move` it moves from its first
  *  frame; `not` the move it must not repeat; `close` it opens closer than medium. */
@@ -74,37 +74,41 @@ export type MoveIn = {
   most?: number;
   /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
   tall?: number;
+  /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */
+  shown?: number;
+  /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
+  nearer?: number;
 };
-export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
+/** `cut` (#11216): the drawn look turned so far in this picture that it is a cut, which the planner did not make. */
+export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null; cut?: true };
 
 export type Running =
   | { kind: 'pan'; from: number; turn: number; for: number }
   | { kind: 'pull-out'; from: number; start: number }
   | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
 
+/** #6509: the share of the frame's height a shot's first Soul fills on the cut, by the scale asked. */
+export const SHARES = { W: 0.2, M: 0.42, C: 0.8 };
+
 export const D = Math.PI / 180;
 export const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 /** Whether the point `q` is in the picture from `eye` looking at `look`, with a lens of `fov` degrees (vertical). */
 export function onScreen(eye: readonly number[], look: readonly number[], fov: number, aspect: number, q: readonly number[], margin = 0.95): boolean {
-  return offCentre(eye, look, fov, aspect, q) <= margin;
-}
-/** How far from the picture's middle the point `q` stands (1: at an edge; Infinity: behind the lens). */
-function offCentre(eye: readonly number[], look: readonly number[], fov: number, aspect: number, q: readonly number[]): number {
   let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
   const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
   let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
   const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
   const hx = q[0] - eye[0], hy = q[1] - eye[1], hz = q[2] - eye[2];
   const z = hx * fx + hy * fy + hz * fz;
-  if (z <= 0.3) return Infinity;
+  if (z <= 0.3) return false;
   const half = Math.tan((fov * D) / 2);
-  return Math.max(Math.abs((hx * rx + hz * rz) / (z * half * aspect)), Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)));
+  return Math.abs((hx * rx + hz * rz) / (z * half * aspect)) <= margin && Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)) <= margin;
 }
 
 /** A Soul standing at `p` is in the picture: its head and its feet. */
 export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.7, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + CROWN, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
 }
 
 /** `look` turned round the vertical through `eye` by `a` radians. */
@@ -129,12 +133,9 @@ export class Moves {
   /** Broadcast left the planner: nothing carries over. */
   /** #6509: a beat that asks a scale (broadcast-sequences.ts's `Lens`); here none is asked. */
   protected asked(m: MoveIn, _a: Ask): MoveOut { return this.shape(m); }
-  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
-  /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.toward = 0; }
+  /** #6509: the lens shown last frame (degrees; null: none yet). */
   protected lens: number | null = null;
-  /** `share` (#7010): the zoom starts from the lens at which the shot's first Soul fills this share of the frame, read
-   *  each frame, not from a lens fixed when it began. */
-  protected zoom: { from: number; at: number; for: number; move: MoveKind; share?: number } | null = null;
   /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
   protected toward = 0; protected lastT = 0;
 
@@ -222,58 +223,5 @@ export class Moves {
     if (seen(next)) r.scale = next;
     else if (!seen(r.scale)) r.scale = Math.min(1, r.scale + 4 * rate * dt);
     return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov * r.scale, move: 'push-in' };
-  }
-}
-
-/** The highest a body drawn reaches, its hair too (metres). */
-const TALLEST = 2.05;
-/** #11216: the lens as it is drawn (the last thing done to a planner's frame, WorldBroadcast.ts `sample`). Between two
- *  cuts it goes to the lens asked by at most `MOVES.lens` degrees a second, starting and stopping softly; on a cut, and
- *  after a second not drawn, it is the lens asked, at once (not on a cut to the same picture, from the same place the
- *  same way: only the lens would jump). Broadcast itself goes on from the pose it asked: no shot, place or cut depends
- *  on this. */
-export class SlowLens {
-  private fov = 0; private speed = 0; private at = -Infinity; private from: Vec3 = [0, 0, 0]; private to: Vec3 = [0, 0, 0]; private turn = [0, 0];
-  /** Something else is on screen: the next lens is drawn as asked. */
-  reset(): void { this.at = -Infinity; }
-  /** The pose asked at `t`, as it is drawn. `cut`: this frame is one. `lead`: where the shot's first Soul stands: where
-   *  the narrower lens would crop its head, the look turns to it by as little as keeps it in. */
-  draw(t: number, eye: Vec3, look: Vec3, asked: number, cut: boolean, aspect: number, lead?: readonly number[]): { look: Vec3; fov: number } {
-    const dt = Math.max(0, Math.min(0.1, t - this.at)), gap = asked - this.fov, most = MOVES.lens;
-    if (cut && Math.hypot(eye[0] - this.from[0], eye[1] - this.from[1], eye[2] - this.from[2]) < 0.5 && onScreen(eye, look, 16, 1, this.to, 1)) cut = false;
-    if (!(Math.abs(t - this.at) <= 1)) cut = true;
-    this.at = t; this.from = eye; this.to = look;
-    if (cut) this.speed = 0; else this.speed += Math.max(-4 * most * dt, Math.min(4 * most * dt, Math.max(-most, Math.min(most, gap * 3)) - this.speed));
-    const step = this.speed * dt, there = cut || Math.abs(gap) < 0.01 || step * gap >= 0 && Math.abs(step) >= Math.abs(gap);
-    this.fov = there ? asked : this.fov + step;
-    // (the turn to the head is itself spread over about 0.3 s, but on a cut)
-    const bearing = (l: Vec3) => { const x = l[0] - eye[0], y = l[1] - eye[1], z = l[2] - eye[2]; return [Math.atan2(z, x), Math.atan2(y, Math.hypot(x, z)), Math.hypot(x, y, z)]; };
-    const a = bearing(look), b = bearing(this.kept(eye, this.lifted(eye, look, asked, aspect, lead), asked, aspect, lead)), soft = cut ? 1 : 1 - Math.exp(-dt / 0.1), yaw = b[0] - a[0];
-    this.turn = [Math.atan2(Math.sin(yaw), Math.cos(yaw)), b[1] - a[1]].map((v, i) => this.turn[i] + (v - this.turn[i]) * soft);
-    if (Math.hypot(this.turn[0], this.turn[1]) < 1e-4) return { look, fov: this.fov };
-    const to = a[0] + this.turn[0], up = a[1] + this.turn[1], flat = Math.cos(up) * a[2];
-    return { look: [eye[0] + Math.cos(to) * flat, eye[1] + Math.sin(up) * a[2], eye[2] + Math.sin(to) * flat], fov: this.fov };
-  }
-  /** `look` lifted by the least that shows the Soul at `lead` as far up as the picture asked does, to `TALLEST` (a head may
-   *  stand higher than 1.75 m; where head and feet don't both fit, the head wins). */
-  private lifted(eye: Vec3, look: Vec3, asked: number, aspect: number, lead?: readonly number[]): Vec3 {
-    if (!lead || this.fov >= asked) return look;
-    const x = look[0] - eye[0], y = look[1] - eye[1], z = look[2] - eye[2], flat = Math.hypot(x, z) || 1e-6, tilt = Math.atan2(y, flat);
-    const far = ((lead[0] - eye[0]) * x + (lead[2] - eye[2]) * z) / flat, aside = Math.abs((lead[0] - eye[0]) * z - (lead[2] - eye[2]) * x) / flat;
-    if (far < 0.3) return look;
-    const top = far * Math.tan(Math.min(1.5, tilt + asked * D / 2)), out = aside / (far * Math.tan(asked * D / 2) * aspect);
-    const up = Math.atan2(Math.min(lead[1] + TALLEST - eye[1], top) - 5 * Math.max(0, out - 0.9), far) - this.fov * D / 2;
-    return up > tilt ? [look[0], eye[1] + Math.tan(up) * flat, look[2]] : look;
-  }
-  /** `look` turned by the least that keeps the head and chest of the Soul at `lead` in the picture drawn (near an edge in
-   *  the picture asked, no further out than there; well out of it there, no turn). */
-  private kept(eye: Vec3, look: Vec3, asked: number, aspect: number, lead?: readonly number[]): Vec3 {
-    if (!lead || this.fov >= asked) return look;
-    const at = (w: number): Vec3 => [look[0] + (lead[0] - look[0]) * w, look[1] + (lead[1] + 1.475 - look[1]) * w, look[2] + (lead[2] - look[2]) * w];
-    const off = (l: Vec3, fov: number) => Math.max(...[1.75, 1.2].map((h) => offCentre(eye, l, fov, aspect, [lead[0], lead[1] + h, lead[2]]))), out = off(look, asked), edge = Math.max(0.9, out * Math.max(1, 3 * out - 2));
-    if (off(look, this.fov) <= edge) return look;
-    let lo = 0, hi = 1;
-    for (let i = 0; i < 16; i++) { const w = (lo + hi) / 2; if (off(at(w), this.fov) <= edge) hi = w; else lo = w; }
-    return at(hi);
   }
 }
