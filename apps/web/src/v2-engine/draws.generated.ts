@@ -31,6 +31,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "pour": {"activity":"clip:pour","clip":{"clip":"Farm_Watering","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},
   "press": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "pump": {"activity":"lift-weights","pose":"lift-weights","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
+  "push_along": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "push_ups": {"activity":"pushups","pose":"pushups","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "raise_glass": {"activity":"keys:raise_glass","keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":400,"hands":[null,[200,120,320]],"look_mrad":-120},{"at_permille":650,"hands":[null,[210,130,340]],"look_mrad":-120},{"at_permille":1000,"hands":[null,[60,20,-600]]}],"us":2000000,"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "serve": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
