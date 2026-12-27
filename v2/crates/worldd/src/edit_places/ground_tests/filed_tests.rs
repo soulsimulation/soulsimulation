@@ -47,7 +47,7 @@ fn plain_name(kind: &str) -> &str {
     kind.rsplit(':').next().unwrap()
 }
 
-fn kind_row(kind: &str) -> String {
+pub(super) fn kind_row(kind: &str) -> String {
     let hash = replica::encode::to_hex(&replica::ids::sha256(kind.as_bytes()));
     let name = plain_name(kind);
     format!(r#"{{"ref":"core-{name}@1","hash":"{hash}","name":"{kind}","form":"point"}}"#)
@@ -75,7 +75,7 @@ fn with_places() -> Vec<(String, Json)> {
 }
 
 /// How wide and long an entry's thing is, mm.
-fn size(entry: &Json) -> [i64; 3] {
+pub(super) fn size(entry: &Json) -> [i64; 3] {
     let of = entry.get("geometry").and_then(|g| g.get("bounds_mm"));
     let at = |i: usize| match of.and_then(Json::arr).and_then(|b| b.get(i)) {
         Some(Json::Int(n)) => i64::try_from(*n).unwrap(),
@@ -85,15 +85,15 @@ fn size(entry: &Json) -> [i64; 3] {
 }
 
 /// A world, the replica its edits are written on, and a thing of each kind to place: its kind and its fields.
-struct Field {
-    w: World,
+pub(super) struct Field {
+    pub(super) w: World,
     copy: Replica,
     things: BTreeMap<String, (Name, BTreeMap<u64, Value>)>,
 }
 
 impl Field {
     /// The world of `text`, whose kinds are among `kinds`.
-    fn of(text: &str, kinds: Vec<(String, Json)>) -> Field {
+    pub(super) fn of(text: &str, kinds: Vec<(String, Json)>) -> Field {
         // Each kind's thing as the facts give it: one box, for those up to 6 m.
         let rows: Vec<String> = kinds
             .iter()
@@ -126,7 +126,7 @@ impl Field {
         }
     }
 
-    fn create(&self, node: Id, kind: &str, on: Id, [x, z]: [i64; 2]) -> (Id, Change) {
+    pub(super) fn create(&self, node: Id, kind: &str, on: Id, [x, z]: [i64; 2]) -> (Id, Change) {
         let (kind, fields) = self.things[kind].clone();
         let change = Change::Create {
             node,
@@ -139,7 +139,7 @@ impl Field {
     }
 
     /// The part an undo that writes `changes` is, and the ground it leaves.
-    fn part(&self, changes: Vec<(Id, Change)>) -> (Part, sim::walk::town::Rebuilt) {
+    pub(super) fn part(&self, changes: Vec<(Id, Change)>) -> (Part, sim::walk::town::Rebuilt) {
         let id = |n: u64| Id::new(Scope([0x7b; 16]), n).unwrap();
         let effect = |(node, change)| Effect {
             envelope: Envelope {
@@ -167,7 +167,7 @@ impl Field {
     }
 
     /// The part is written.
-    fn commits(&mut self, cut: sim::walk::town::Rebuilt, part: &Part) {
+    pub(super) fn commits(&mut self, cut: sim::walk::town::Rebuilt, part: &Part) {
         self.copy.apply(part).unwrap();
         self.w.town.install(cut, part).unwrap();
     }
@@ -287,7 +287,7 @@ fn show<'a>(runs: impl Iterator<Item = &'a SeatRun>) -> String {
 }
 
 /// At (`x`, `z`) mm on `node`.
-fn pose(node: Id, [x, z]: [i64; 2]) -> Pose {
+pub(super) fn pose(node: Id, [x, z]: [i64; 2]) -> Pose {
     Pose {
         frame: Frame { node, slot: None },
         position: Vec3::new(x * 1000, 0, z * 1000),

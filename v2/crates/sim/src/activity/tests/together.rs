@@ -38,6 +38,42 @@ fn hold_hand() -> Move {
     mv
 }
 
+/// A wave as content's: turned to the other, touching nobody.
+fn wave() -> Move {
+    let mut mv = handshake();
+    mv.name = n("souls:wave");
+    mv.effector = replica::moves::Effector::Aim;
+    mv.contact = n("souls:surface");
+    mv
+}
+
+/// A clap as content's, half a second longer than the others: with one's own hands, so its entry names no point of another.
+fn clap() -> Move {
+    let mut mv = hand_handshake();
+    mv.name = n("souls:clap");
+    mv.contact = n("souls:surface");
+    mv.phases.last_mut().expect("a phase").length += 500_000;
+    mv
+}
+
+/// `k` bodies whose pair's first role makes the movements `one`, in order, and its second `other` (#10932).
+fn in_order(k: usize, seed: u8, one: &[&str], other: &[&str]) -> World {
+    let mut w = world(k, seed);
+    let mut kind = pair();
+    for (r, list) in kind.roles.iter_mut().zip([one, other]) {
+        let mut list = list.iter().map(|m| n(m));
+        r.mv = list.next();
+        r.then = list.collect();
+    }
+    w.acts = Activities::new(
+        header(w.root),
+        rules(&w.souls),
+        w.tree.to_state().next,
+        vec![kind],
+    );
+    w
+}
+
 /// `k` bodies whose pair's roles each name the handshake.
 fn touching(k: usize, seed: u8) -> World {
     with_move(k, seed, "souls:handshake")
@@ -88,7 +124,7 @@ impl World {
             &mut self.moves,
             &mut self.due,
             &mut self.mint,
-            &[handshake(), hold_hand()],
+            &[handshake(), hold_hand(), wave(), clap()],
             &Near,
             &Timeline::start(
                 Mapping::new(0, 0, 1, 1).expect("rate one"),
@@ -570,4 +606,222 @@ fn i5608_an_activity_handshake_takes_the_declared_hand_when_it_is_empty() {
         "left",
         "both of 0's hands full: as before #5608"
     );
+}
+
+impl World {
+    /// Body 1 accepts the pair body 0 offers it, at 2 ms: the activity.
+    fn paired_up(&mut self) -> Id {
+        let offer = self.offer_to(0, 1, 1_000);
+        let (ask, b1) = (self.ask(1, 2_000), self.bodies[1]);
+        self.acts
+            .accept(
+                &mut self.tree,
+                &mut self.mint,
+                &mut self.c,
+                &mut self.due,
+                ask,
+                b1,
+                offer,
+            )
+            .expect("accepted")
+    }
+
+    /// Each move begun, in order: whose, which, at whom and when.
+    fn begun_moves(&self) -> Vec<(Id, String, Id, u64)> {
+        let events = self.acts.stream.iter().flat_map(|e| e.events.iter());
+        events
+            .flatten()
+            .filter(|ev| ev.name.as_str() == "souls:form-move")
+            .filter_map(|ev| {
+                let Value::Map(r) = &ev.fields[&3] else {
+                    panic!("a move record")
+                };
+                let (Value::Bytes(name), Value::Uint(start)) = (&r[&2], &r[&7]) else {
+                    panic!("its name and start: {r:?}")
+                };
+                let name = String::from_utf8(name.clone()).expect("a name");
+                let ended = r.contains_key(&9);
+                let of = |v| read_id(v).expect("an id");
+                (!ended).then(|| (of(&ev.fields[&2]), name, of(&r[&5]), *start))
+            })
+            .collect()
+    }
+
+    /// What the world does each tick, from `from` until `until`, a tick every 50 ms: what is due is fired, an activity
+    /// whose moves have ended ends or goes on, and what is begun is aimed. The refusals of both.
+    fn ticks(&mut self, from: Micros, until: Micros) -> Vec<(Id, Refusal)> {
+        let mut refused = Vec::new();
+        for at in (from..until).step_by(50_000) {
+            let _ = self.run(at);
+            refused.extend(self.acts.finish(
+                &mut self.tree,
+                &mut self.c,
+                &mut self.moves,
+                &mut self.due,
+                &mut self.mint,
+                at,
+            ));
+            if self.acts.goes_on() {
+                refused.extend(self.begin(at));
+            }
+        }
+        refused
+    }
+}
+
+/// #10932: two who meet on open ground make several movements in order. Each begins for both at one moment, when the one
+/// before it has ended for both, however unlike their lengths; a wave and a handshake are made at the other, a clap at
+/// oneself; who has made its shorter list waits; and after the last the activity is over and both are free.
+#[test]
+fn i10932_movements_in_order_begin_together_and_the_activity_ends_after_the_last() {
+    let one = ["souls:wave", "souls:clap", "souls:handshake"];
+    let mut w = in_order(2, 0x75, &one, &["souls:wave", "souls:handshake"]);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let pair = w.paired_up();
+    let refused = w.begin(2_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let refused = w.ticks(50_000, LASTS);
+    assert!(refused.is_empty(), "{refused:?}");
+    let made = w.begun_moves();
+    let named: Vec<_> = made.iter().map(|m| (m.0, m.1.as_str(), m.2)).collect();
+    assert_eq!(
+        named,
+        [
+            (b0, "souls:wave", b1),
+            (b1, "souls:wave", b0),
+            (b0, "souls:clap", b0),
+            (b1, "souls:handshake", b0),
+            (b0, "souls:handshake", b1),
+        ]
+    );
+    let at: Vec<u64> = made.iter().map(|m| m.3).collect();
+    assert!(at[0] == at[1] && at[2] == at[3], "together: {at:?}");
+    let long = |mv: &Move| mv.phases.iter().map(|p| p.length).sum::<Micros>() as u64;
+    let (first, second) = (at[2] - at[0], at[4] - at[2]);
+    assert!((long(&wave())..long(&wave()) + 100_000).contains(&first));
+    assert!((long(&clap())..long(&clap()) + 100_000).contains(&second));
+    assert!(w.acts.members(pair).is_none(), "over after the last");
+    assert!(w.free(b0) && w.free(b1), "both are free");
+    println!("i10932: {named:?} at {at:?} µs");
+}
+
+/// #10932: a leave ends the list at once, also between two of its movements: nothing begins after it, and the one left
+/// alone is out of it too.
+#[test]
+fn i10932_nobody_makes_another_movement_after_a_leave() {
+    for between in [false, true] {
+        let list = ["souls:wave", "souls:clap", "souls:wave"];
+        let mut w = in_order(2, 0x76, &list, &list);
+        let (b0, b1) = (w.bodies[0], w.bodies[1]);
+        let pair = w.paired_up();
+        assert!(w.begin(2_000).is_empty());
+        let long: Micros = wave().phases.iter().map(|p| p.length).sum();
+        let at = if between { 2_000 + long + 1 } else { 100_000 };
+        let _ = w.run(at);
+        if between {
+            // The wave has ended for both; the leave comes before the next begins.
+            assert!(w.moves.is_empty());
+            let refused = w.acts.finish(
+                &mut w.tree,
+                &mut w.c,
+                &mut w.moves,
+                &mut w.due,
+                &mut w.mint,
+                at,
+            );
+            assert!(refused.is_empty() && w.acts.goes_on());
+        }
+        let ask = w.ask(1, at);
+        w.acts
+            .leave(
+                &mut w.tree,
+                &mut w.c,
+                &mut w.moves,
+                &mut w.due,
+                &mut w.mint,
+                ask,
+                b1,
+                pair,
+            )
+            .expect("a leave is always accepted");
+        assert!(w.memberships(b0).is_empty() && w.memberships(b1).is_empty());
+        let _ = w.ticks(at + 50_000, LASTS);
+        let named: Vec<_> = w.begun_moves().into_iter().map(|m| (m.0, m.1)).collect();
+        assert_eq!(
+            named,
+            [(b0, "souls:wave".to_owned()), (b1, "souls:wave".to_owned())],
+            "between two: {between}"
+        );
+        assert!(w.free(b0) && w.free(b1), "both are free");
+    }
+}
+
+/// #10932: two have joined a greeting that nobody has started yet, and one leaves: the other stays in it and waits, as
+/// with a single movement.
+#[test]
+fn i10932_a_leave_before_the_start_leaves_the_other_waiting() {
+    let list = ["souls:wave", "souls:clap"];
+    let mut w = in_order(2, 0x78, &list, &list);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let ask = w.ask(0, 1_000);
+    let act = w
+        .acts
+        .propose(&mut w.tree, &mut w.mint, ask, &n(PAIR), w.root)
+        .expect("proposed");
+    for (who, role) in [(0, "test:first"), (1, "test:second")] {
+        let (ask, body) = (w.ask(who, 1_000), w.bodies[who]);
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                act,
+                &n(role),
+                1,
+            )
+            .expect("joined");
+    }
+    assert!(!w.acts.started(act), "nobody has started it");
+    w.leave(1, act, 2_000);
+    assert!(w.memberships(b1).is_empty(), "who left is out");
+    assert_eq!(w.memberships(b0).len(), 1, "the other waits");
+    let left = w.acts.members(act).expect("it is there still");
+    assert_eq!(left.iter().map(|m| m.body).collect::<Vec<_>>(), [b0]);
+}
+
+/// #10932: a list that ends in held hands lasts until somebody leaves; one interrupted by a restart is over, as a
+/// single move is, and none of it is made again.
+#[test]
+fn i10932_a_list_may_end_in_held_hands_and_a_restart_ends_it() {
+    let list = ["souls:wave", "souls:hold_hand"];
+    let mut w = in_order(2, 0x77, &list, &list);
+    let pair = w.paired_up();
+    assert!(w.begin(2_000).is_empty());
+    assert!(w.ticks(50_000, LASTS).is_empty());
+    assert_eq!(w.begun_moves().len(), 4);
+    assert!(w.acts.started(pair) && !w.moves.is_empty(), "held on");
+
+    let header = w.acts.header.clone();
+    let mut log = w.setup.clone();
+    log.extend(w.acts.stream.iter().cloned());
+    let mut tree = super::Tree::start(w.root, n(super::GROUND));
+    tree.apply(&header, &super::part(&header, &log))
+        .expect("the log replays");
+    let mut c = super::controller(w.root, &w.bodies);
+    let (rules, mut kind) = (w.acts.rules.clone(), super::pair());
+    for r in &mut kind.roles {
+        r.mv = Some(n("souls:wave"));
+        r.then = vec![n("souls:clap"), n("souls:hold_hand")];
+    }
+    w.acts = Activities::restore(header, rules, vec![kind], &tree, &mut c).expect("restored");
+    w.tree = tree;
+    w.c = c;
+    w.moves = super::Moves::new();
+    w.due = super::DueList::new();
+    let refused = w.ticks(LASTS, LASTS + 200_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert!(w.begun_moves().is_empty(), "nothing is made again");
+    assert!(w.acts.members(pair).is_none(), "it is over");
 }
