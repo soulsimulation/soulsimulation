@@ -14,7 +14,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: held, sha: 9e3a45a03bb2f65ccce75bb78099f427e4c5af46, run: 'cd v2 && cargo fmt --all --check && cargo test -p worldd --lib --locked && cargo test -p replica --test rules --locked' }
+          - what: sit-here
+            sha: 577115a0a23d48383a520d7f6547bd1dca14dbe8
+            run: |
+              cd v2 && cargo fmt --all --check
+              cargo test -p skills --test form_args --locked
+              cargo test -p replica --test rules --locked
+              cargo test -p worldd --test join --locked walked_off -- --nocapture
+              cargo test -p worldd --lib --locked
+              echo BEFORE: the body as main has it, the new test must fail
+              sed -i '/"default": "me",/d' ../content/kinds/body/humanoid.json
+              if cargo test -p worldd --test join --locked i11272 -- --nocapture; then echo NO-DIFFERENCE; exit 1; else echo as expected; fi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
