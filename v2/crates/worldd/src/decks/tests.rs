@@ -614,9 +614,9 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let mut w = W::new();
     w.stream();
     let bridge = w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap()[&1];
-    let up = w.earth([-55, 50, -48, 66], 400);
+    let up = w.earth([-55, 50, -48, 66], 800);
     let (source, there) = w.somebody_on(bridge);
-    let prepared = |w: &mut W, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
+    let prepared = |w: &mut W, up: &Op, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
         let planned = w.planned(vec![up.clone()], (by, claim), true);
         let planned = planned.expect("nothing else is against it");
         let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
@@ -632,17 +632,21 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     };
     let creator = w.world.creator;
     is(
-        prepared(&mut w, creator, None, &there).err().unwrap(),
+        prepared(&mut w, &up, creator, None, &there).err().unwrap(),
         &named,
     );
+    // Within a step they go up with it (#11410).
+    let little = w.earth([-55, 50, -48, 66], 200);
+    let taken = prepared(&mut w, &little, creator, None, &there);
+    assert!(taken.is_ok(), "{:?}", taken.err());
     // One who came meanwhile.
-    let mut maps = prepared(&mut w, creator, None, &[]).unwrap_or_else(|r| panic!("{r:?}"));
+    let mut maps = prepared(&mut w, &up, creator, None, &[]).unwrap_or_else(|r| panic!("{r:?}"));
     is(maps.reprepare(&there).unwrap_err(), &named);
     // An operator of the site.
     let operator = replica::operator::of_principal(creator).unwrap();
     w.world.creator = operator;
     is(
-        prepared(&mut w, operator, None, &there).err().unwrap(),
+        prepared(&mut w, &up, operator, None, &there).err().unwrap(),
         nobody,
     );
     w.world.creator = creator;
@@ -670,7 +674,7 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let claims = Value::Array(vec![Value::Array(row.to_vec())]);
     w.set(w.root, edit::claims::F_CLAIMS, claims).unwrap();
     is(
-        prepared(&mut w, helper, Some(claim), &there).err().unwrap(),
+        prepared(&mut w, &up, helper, Some(claim), &there).err().unwrap(),
         nobody,
     );
 }

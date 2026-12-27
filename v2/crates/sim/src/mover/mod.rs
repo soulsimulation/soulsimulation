@@ -212,22 +212,12 @@ impl RebindTriangle {
     pub(crate) fn numbers(&self) -> (u32, u32) {
         (self.piece, self.tri)
     }
-    /// Returns the unchanged current body with only the certified target indices substituted. One whose floor came out at
-    /// another height stays where it is too, but no longer at rest, so the mover steps it and brings it to its floor
-    /// ([`WITH_FLOOR`], #11410).
+    /// Returns the unchanged current body with only the certified target indices substituted: one whose floor came out at
+    /// another height stays where it is too, and its next steps bring it to its floor ([`WITH_FLOOR`], #11410).
     pub fn rebind(&self, body: &Body) -> Option<Body> {
-        let Support::Surface { height, .. } = body.pose.support else {
-            return None;
-        };
-        let off = self.permits(body).then(|| self.off(body, height))??;
-        let mut linear = body.linear;
-        if off != 0 && linear == Vec3::ZERO {
-            linear.y = off.signum();
-        }
-        Some(Body {
+        self.permits(body).then_some(Body {
             piece: self.piece,
             tri: self.tri,
-            linear,
             ..*body
         })
     }
