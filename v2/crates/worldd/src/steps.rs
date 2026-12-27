@@ -1935,9 +1935,13 @@ fn i9142_a_place_passed_over_keeps_its_reason_whatever_lies_there() {
 }
 
 /// The [`Choice`] of each build whose crew is on its way, by build: two builds of one plan each have their own. Then the
-/// parts each build has had in its crews' hands (#11082): one that is loose again was set down short of its place.
+/// parts each build has had in its crews' hands (#11082), and where each was when they first had it.
 #[derive(Default)]
-pub(super) struct Choices(BTreeMap<Id, Choice>, BTreeMap<Id, BTreeSet<Id>>);
+pub(super) struct Choices(BTreeMap<Id, Choice>, BTreeMap<Id, BTreeMap<Id, Vec3>>);
+
+/// #11082: how much nearer to its place a part has to lie than where the build first took it, µm, to have been set down
+/// on its way there. One laid back where it came from is a part like any other.
+const NEARER_BY: i64 = 1_000_000;
 
 impl Choices {
     /// [`Choice::seen`] for `build`, which those of `joins` have joined.
@@ -1956,10 +1960,34 @@ impl Choices {
         choice.seen(job, at, left, now);
     }
 
+    /// Whether `build` has brought `part`, which lies at `at`, nearer to `place` ([`NEARER_BY`]) and set it down there.
+    fn on_its_way(&self, build: Id, part: Id, at: Vec3, place: Vec3) -> bool {
+        let from = self.1.get(&build).and_then(|had| had.get(&part));
+        let far = |p: Vec3| level_len(p.minus(place).unwrap_or(Vec3::ZERO));
+        from.is_some_and(|from| far(at) + NEARER_BY <= far(*from))
+    }
+
     /// [`Choice::keeps`] for `build`.
     fn keeps(&self, build: Id, job: (u64, Id), at: Vec3, now: Micros) -> bool {
         self.0.get(&build).is_some_and(|c| c.keeps(job, at, now))
     }
+}
+
+/// #11082: only a part that was brought nearer to its place goes before others like it, not one laid back.
+#[test]
+fn i11082_a_part_laid_back_is_not_on_its_way() {
+    let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+    let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
+    let (build, part, place) = (id(9), id(1), at(0, 0));
+    let mut c = Choices::default();
+    assert!(!c.on_its_way(build, part, at(1_000, 0), place), "never had");
+    c.1.entry(build).or_default().insert(part, at(4_900, 0));
+    for (lies, is) in [(4_900, false), (4_000, false), (3_900, true), (-3_000, true)] {
+        assert_eq!(c.on_its_way(build, part, at(lies, 0), place), is, "{lies}");
+    }
+    let far = at(0, -6_000);
+    assert!(!c.on_its_way(build, part, at(4_900, 0), far), "another place");
+    assert!(!c.on_its_way(id(8), part, at(0, 0), place), "another build");
 }
 
 /// #9142: a part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the
@@ -3065,8 +3093,13 @@ impl Engine {
                 asm.lifted(plan, part);
             }
             if let Some(k) = child.and_then(|a| self.carries.get(&a)) {
-                let had = self.choices.1.entry(activity).or_default();
-                had.insert(k.board);
+                let at = |id| tree.handle(id);
+                let lies = at(k.board).zip(at(k.ground));
+                let lies = lies.and_then(|(p, g)| sim::ground::scene::xform_to(&tree, p, g).ok());
+                if let Some(lies) = lies {
+                    let had = self.choices.1.entry(activity).or_default();
+                    had.entry(k.board).or_insert(lies.pos);
+                }
             }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
@@ -6207,10 +6240,10 @@ impl Engine {
                     // them is, and on its way to one end of a long part another may come to lie nearer.
                     let kept = self.choices.keeps(build, (slot, n.id()), lies, now)
                         || (self.hand_ups.get(&build)).is_some_and(|p| p.is((n.id(), slot)));
-                    // #11082: one that the build set down short of its place lies where the next would be carried,
-                    // so of those that are alike it goes first.
+                    // #11082: one that the build set down on its way lies where the next would be carried, so of those
+                    // that are alike it goes first.
                     let short =
-                        (self.choices.1.get(&build)).is_some_and(|had| had.contains(&n.id()));
+                        spot.is_some_and(|to| self.choices.on_its_way(build, n.id(), pos, to));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     // What lies on a floor of the build is fetched down when nothing else will do.
@@ -13447,11 +13480,17 @@ mod stand_back_tests {
         let (room, other) = (560_000, at(0, 0));
         let bars = |from, to| bars(from, to, other, room);
         assert!(!bars(at(512, 0), at(762, 0)), "straight away");
-        assert!(!bars(at(512, 0), at(512, 250)), "beside, to where there is room");
+        assert!(
+            !bars(at(512, 0), at(512, 250)),
+            "beside, to where there is room"
+        );
         assert!(bars(at(512, 0), at(530, 0)), "still too near");
         assert!(bars(at(512, 0), at(262, 0)), "nearer");
         assert!(bars(at(512, 0), at(-762, 0)), "through");
-        assert!(bars(at(800, 0), at(-800, 0)), "with room it doesn't go through");
+        assert!(
+            bars(at(800, 0), at(-800, 0)),
+            "with room it doesn't go through"
+        );
         assert!(!bars(at(800, 0), at(1050, 0)) && !bars(at(800, 0), at(800, 250)));
     }
 
