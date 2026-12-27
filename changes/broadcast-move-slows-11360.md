@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-In Broadcast, a camera move that began while a Soul walked slows down when the Soul stands.
+In Broadcast, the camera moves slowly beside a Soul who stands, also when the move began while the Soul walked.

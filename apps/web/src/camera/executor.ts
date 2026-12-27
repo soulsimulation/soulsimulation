@@ -180,7 +180,7 @@ export class Rig {
   /** #11360: the most a move may go at, m/s, set by the planner each frame; null: as fast as it was begun. The move keeps its way
    *  and its goal: only its clock runs slower, eased. */
   pace: number | null = null;
-  private rate = 1; private vrate = 0;
+  private rate = 1; private vrate = 0; private went = Infinity;
 
   reset(): void { this.rate = 1; this.vrate = 0; this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
 
@@ -284,11 +284,14 @@ export class Rig {
 
   /** How fast the clock of the running move goes: 1, or slower to keep it under `pace`. */
   private paced(dt: number): number {
-    if (this.pace === null && this.rate === 1) return 1;
-    const p = this.p, v = this.mode === 'hold' ? Math.hypot(p[0].v, p[1].v, p[2].v) : Math.hypot(this.b.v * this.d.x, this.d.v, this.h.v);
-    const r = springStep(this.rate, this.vrate, this.pace !== null && v > this.pace ? this.pace / v : 1, MOTION.ease, dt);
-    this.rate = r.x; this.vrate = r.v; if (this.pace === null && 1 - r.x < 1e-3) { this.rate = 1; this.vrate = 0; }
-    return this.rate;
+    if (this.pace === null && this.rate === 1) { this.went = Infinity; return 1; }
+    const p = this.p, v = this.mode === 'hold' ? Math.hypot(p[0].v, p[1].v, p[2].v) : Math.hypot(this.b.v * this.d.x, this.d.v, this.h.v), most = this.pace !== null && v > this.pace ? this.pace / v : 1;
+    let { x, v: by } = springStep(this.rate, this.vrate, most, MOTION.ease, dt);
+    // (a move that has not been faster yet is held at the pace; one that has is slowed to it)
+    if (this.went <= this.pace! + 1e-6 && x > most) { by = dt > 0 ? (most - this.rate) / dt : 0; x = most; }
+    if (this.pace === null && 1 - x < 1e-3) { x = 1; by = 0; }
+    this.rate = x; this.vrate = by; this.went = this.pace === null ? Infinity : x * v;
+    return x;
   }
 
   /** One frame. `head` and `feet` are the followed body's. `change` says how a new shot was taken up, when one was. */

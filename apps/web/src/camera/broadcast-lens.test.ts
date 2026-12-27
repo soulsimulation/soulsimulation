@@ -288,6 +288,20 @@ test('a move begun round a Soul that walks slows to half a metre a second when i
   }
 });
 
+test('round a Soul that stands the camera\'s own moves are slow, wherever they begin and also to a close shot', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'); const fast: string[] = [];
+  for (const far of [2, 4]) for (let k = 0; k < 6; k++) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, a = (k * Math.PI) / 3, p: Vec3 = [0, 0, 0]; let view = { eye: [Math.cos(a) * far, 1.6, Math.sin(a) * far] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, most = 0;
+    for (let i = 0; i < 25 * 30; i++) {
+      const on = i >= 12 * 30; if (i === 10 * 30) planner.noteCut(i * dt);
+      const pose = planner.update(i * dt, dt, { kind: 'soul', members: [{ id: 'a', p, future: [], facing: 0 }], direct: true, same: true, ...(on ? { close: true } : {}), ...(i === 12 * 30 ? { fresh: true as const } : {}), lens: 45, first: { p, share: on ? 0.62 : 0.42 } }, view);
+      if (!pose.cut) most = Math.max(most, Math.hypot(...pose.eye.map((x, j) => x - view.eye[j])) / dt); view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+    if (most > 0.5) fast.push(`from ${far} m, ${k * 60} degrees: ${most.toFixed(2)} m/s`);
+  }
+  assert.deepEqual(fast, []);
+});
+
 test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; ten seconds later where something goes on', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   const first = (busy: boolean) => {
@@ -306,7 +320,7 @@ test('a still scene: twenty seconds after the last cut a beat that asks another 
 
 test('a beat that goes on to a Soul right at the camera is cut to from another place; two cuts that leave the camera where it is are a second apart', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
-  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, a: Vec3 = [0, 0, 0], b: Vec3 = [3.4, 0, 0.6]; let view = { eye: [3, 1.5, 0] as Vec3, look: [0, 1.3, 0] as Vec3, fov: 45, aspect: 16 / 9 }, near = 0;
+  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, a: Vec3 = [0, 0, 0], b: Vec3 = [3.4, 0, 0.6]; let view = { eye: [-3.6, 1.5, 3.6] as Vec3, look: [0, 1.3, 0] as Vec3, fov: 45, aspect: 16 / 9 }, near = 0;
   for (let i = 0; i < 20 * 30; i++) {
     const t = i * dt, to = t >= 10, p = to ? b : a;
     if (i === 300) view = { ...view, eye: [3, 1.5, 0], look: [0, 1.3, 0] };
