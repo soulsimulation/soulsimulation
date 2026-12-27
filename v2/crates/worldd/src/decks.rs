@@ -14,6 +14,11 @@
 //! The boxes of things that stand up along their line ([`sim::borders`], #11141: a hedge, a fence, a garden wall) are made
 //! and kept in the same way, by the same edits. They are the thing's own field, marked on the thing itself, so it is moved
 //! and taken away as any other; its boxes are not set by hand (`border.own-boxes`).
+//!
+//! And a thing that is a doorway by itself, a garden gate, has that doorway from the world, by the same edits
+//! ([`gateways`]).
+
+mod gateways;
 
 use crate::engine::Engine;
 use replica::apply::Replica;
@@ -33,7 +38,7 @@ use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
 use sim::edit::safety::{self, Guard, Who};
 use sim::ground::scene::{
-    F_LINE, F_OPEN_DOOR_LINK, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to,
+    F_DOORWAYS, F_LINE, F_OPEN_DOOR_LINK, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to,
 };
 use sim::walk::water::WALKER;
 use skills::wear::Catalogue;
@@ -202,6 +207,9 @@ pub fn with_decks(
     (entries, ground): (&Json, Option<Id>),
 ) -> Result<(), Refused> {
     let tree = copy.tree();
+    if let Some(ground) = ground {
+        gateways::with_gateways(batch, entries, tree, ground);
+    }
     let Some(ground) = ground.filter(|g| touches(batch, entries, tree, *g)) else {
         return Ok(());
     };
@@ -428,8 +436,9 @@ pub fn left_off(before: &Tree, after: &Tree, ground: Id, entries: &Json) -> Vec<
 }
 
 /// What a world records at its start, before its clock runs: the geometry its things lack ([`Engine::starting_geometry`]),
-/// and what [`stand_up`] gives. The maps and the log both ask this, so they agree. Each body is as wide as what its record
-/// says it wears, by the world's `catalogue` of bodies; one that says nothing known counts as the widest.
+/// what [`gateways::stand_in`] gives, and what [`stand_up`] does. The maps and the log both ask this, so they agree. Each
+/// body is as wide as what its record says it wears, by the world's `catalogue` of bodies; one that says nothing known
+/// counts as the widest.
 pub fn at_start(
     engine: &Engine,
     (tree, header, now): (&Tree, &Header, Micros),
@@ -445,8 +454,12 @@ pub fn at_start(
         .iter()
         .map(|w| (w.body, size(w.body).unwrap_or(Size::Giant)))
         .collect();
-    let entries = engine.place_entries();
-    effects.extend(stand_up((tree, header, now), &entries, (&bodies, &sizes)));
+    let (entries, bodies) = (engine.place_entries(), (&bodies[..], &sizes));
+    // The gates first: what stands in an opening is a way through it by the time the rest is judged.
+    let (gates, after) = gateways::stand_in((tree, header, now), &entries, bodies);
+    effects.extend(gates);
+    let tree = after.as_ref().unwrap_or(tree);
+    effects.extend(stand_up((tree, header, now), &entries, bodies));
     Ok(effects)
 }
 
@@ -530,7 +543,9 @@ fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
     while let Some(h) = left.pop() {
         left.extend(tree.children(h).unwrap_or(&[]));
         let Some(n) = tree.node(h) else { continue };
-        let doorway = n.fields().get(&F_OPEN_DOOR_LINK);
+        // A gate that is a doorway by itself is nobody's front door.
+        let own = n.fields().contains_key(&F_DOORWAYS);
+        let doorway = n.fields().get(&F_OPEN_DOOR_LINK).filter(|_| !own);
         let crossing = doorway.and_then(|v| replica::effects::read_id(v).ok());
         if crossing.is_none() && admits_body(&n).is_none() {
             continue;
@@ -617,12 +632,8 @@ fn given_boxes(
         if given.is_empty() {
             return Ok((given, left));
         }
-        let mut effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
-        for (k, e) in effects.iter_mut().enumerate() {
-            e.envelope.sequence = tree.next() + k as u64;
-        }
-        let part = Part::of_effects(header.hash().to_bytes(), effects);
-        let part = part.map_err(|e| e.to_string())?;
+        let effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
+        let part = part_of(tree, header, effects)?;
         // Each that stays open, with why: one with somebody's home in it and a Soul does for the home.
         let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
         for (size, bodies) in by_size.iter().filter(|b| !b.1.is_empty()) {
@@ -689,9 +700,7 @@ fn leave_open(
     let parts: BTreeSet<Id> = given.iter().filter(parts).map(|g| g.0).collect();
     let mut stay = Vec::new();
     for s in shut {
-        let of = tree.handle(ground).zip(tree.handle(s.node));
-        let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
-        let at = at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000]);
+        let at = stood(tree, ground, s);
         let cut = s.name == edit::CUTS_OFF;
         let mut near: Vec<Id> = given.iter().map(|g| g.0).collect();
         near.sort_by_cached_key(|id| {
@@ -702,6 +711,21 @@ fn leave_open(
         stay.extend(near.into_iter().take(most).map(|id| (id, s.soul)));
     }
     stay
+}
+
+/// Where on the plan of `ground` the one that `s` is about stands, mm.
+fn stood(tree: &Tree, ground: Id, s: &Unsafe) -> [i64; 2] {
+    let of = tree.handle(ground).zip(tree.handle(s.node));
+    let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
+    at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000])
+}
+
+/// `effects` as the next part of the log of `tree`.
+fn part_of(tree: &Tree, header: &Header, mut effects: Vec<Effect>) -> Result<Part, String> {
+    for (k, e) in effects.iter_mut().enumerate() {
+        e.envelope.sequence = tree.next() + k as u64;
+    }
+    Part::of_effects(header.hash().to_bytes(), effects).map_err(|e| e.to_string())
 }
 
 /// The world's own entries that give the things of `tree` their boxes, at `now`.

@@ -21,6 +21,7 @@ use sim::walk::town::Town;
 use std::sync::Arc;
 
 mod borders;
+mod gateways;
 
 const N: i64 = 16;
 

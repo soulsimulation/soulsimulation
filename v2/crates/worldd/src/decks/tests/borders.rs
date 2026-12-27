@@ -5,19 +5,19 @@ use super::*;
 use sim::edit::safety::Who;
 
 /// A closed ring, 8 by 8 m, on level ground, mm.
-const RING: [[i64; 2]; 5] = [
+pub(super) const RING: [[i64; 2]; 5] = [
     [-64_000, 56_000],
     [-56_000, 56_000],
     [-56_000, 64_000],
     [-64_000, 64_000],
     [-64_000, 56_000],
 ];
-const MIDDLE: [i64; 2] = [-60_000, 60_000];
-const OUTSIDE: [i64; 2] = [-70_000, 60_000];
+pub(super) const MIDDLE: [i64; 2] = [-60_000, 60_000];
+pub(super) const OUTSIDE: [i64; 2] = [-70_000, 60_000];
 
 impl W {
     /// The thing's boxes, `[cx, cz, hx, hz, yaw, y0, y1]` each.
-    fn boxes(&self, thing: Id) -> Option<Vec<Vec<i64>>> {
+    pub(super) fn boxes(&self, thing: Id) -> Option<Vec<Vec<i64>>> {
         let tree = self.live.tree();
         let n = tree.node(tree.handle(thing).unwrap()).unwrap();
         let rows = n.fields().get(&F_SOLIDS)?;
@@ -131,12 +131,12 @@ fn laid_boxes_stand_in_no_things_way_and_a_box_of_its_own_does() {
 }
 
 /// The Soul these tests stand somewhere.
-fn soul() -> Id {
+pub(super) fn soul() -> Id {
     Id::new(Scope([0x5e; 16]), 3).unwrap()
 }
 
 /// It standing on the open ground at `at`, mm.
-fn stands_at(w: &W, at: [i64; 2]) -> Who {
+pub(super) fn stands_at(w: &W, at: [i64; 2]) -> Who {
     let frame = replica::pose::Frame {
         node: w.ground,
         slot: None,

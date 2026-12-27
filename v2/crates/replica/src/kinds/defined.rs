@@ -819,6 +819,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     }
     // One that stands up along its line has its boxes from the world (#11141): a word that can't be read is refused.
     super::ways::Border::read(&entry).or_else(invalid)?;
+    // And one that is a doorway by itself, a gate.
+    super::ways::Gateway::read(&entry).or_else(invalid)?;
     let cover = cover_in(&entry, name)?;
     // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
     let moves = super::own_moves::moves(&entry, &full);

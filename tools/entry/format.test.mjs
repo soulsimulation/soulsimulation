@@ -526,6 +526,13 @@ test('#11141: a thing laid along a line says how thick and how high it stands in
   assert.deepEqual(hedge({thick_mm: 800, high_mm: 1200}, {deck: {width_mm: 3000}}), ['geometry.border']);
 });
 
+test('#11141: a gate is a doorway by itself, and names the state that says whether it is open', () => {
+  const gate = (more, state) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); Object.assign(e.geometry, more); Object.assign(e.state.open, state); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(gate(), []);
+  for (const more of [{doorway: 'shut'}, {doorway: true}, {bounds_mm: [799, 1320, 160]}, {deck: {width_mm: 3000}}]) assert.ok(gate(more).includes('geometry.doorway'), JSON.stringify(more));
+  assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
+});
+
 test('#10434: every number of a kind lies within the range the world takes', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');

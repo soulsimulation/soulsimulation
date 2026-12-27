@@ -63,7 +63,7 @@ use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Asked, Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
+    Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut, ground_doors,
     steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
@@ -6819,16 +6819,10 @@ impl Town {
             ));
         }
         if let Some(door) = door {
-            let shut = self
-                .tree
-                .node(
-                    self.tree
-                        .handle(door)
-                        .ok_or_else(|| refusal("node-missing", show(door)))?,
-                )
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
+            if self.tree.handle(door).is_none() {
+                return Err(refusal("node-missing", show(door)));
+            }
+            if door_shut(&self.tree, door) {
                 self.doors.ask(door, link, cause, Actor::Soul(body.id));
                 self.doors.flush(&mut self.tree, at)?;
                 return Ok((near as u8, None));

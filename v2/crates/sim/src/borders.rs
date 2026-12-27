@@ -283,15 +283,50 @@ pub fn beside(tree: &Tree, id: Id, off: i64) -> Vec<[Xz; 2]> {
 
 /// How far the line of node `id` lies from `p`, a point of the ground's in mm; none for one without.
 pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
-    let line = line_of(tree, id)?;
-    let from = |s: &[Xz]| {
+    nearest(&line_of(tree, id)?, p).map(|(far, _)| far)
+}
+
+/// How far `line` lies from `p`, and how far along it from its first point the place nearest to `p` is, all mm.
+fn nearest(line: &[Xz], p: Xz) -> Option<(i64, i64)> {
+    let (mut before, mut out) = (0, None);
+    for s in line.windows(2) {
         let (a, b) = (s[0], s[1]);
         let of = long(a, b);
         let along = |k: usize| i128::from(p[k] - a[k]) * i128::from(b[k] - a[k]);
-        let t = near(along(0) + along(1), i128::from(of.max(1)));
-        long(p, between(a, b, t.clamp(0, of), of))
+        let t = near(along(0) + along(1), i128::from(of.max(1))).clamp(0, of);
+        let here = (long(p, between(a, b, t, of)), before + t);
+        out = out.filter(|o: &(i64, i64)| o.0 <= here.0).or(Some(here));
+        before += of;
+    }
+    out
+}
+
+/// The openings of a thing laid along `line` ([`F_LINE`]) that has `said` ([`F_OPENINGS`]), with one more for a gate
+/// `width` mm wide with its middle at `p`, mm. None where the line is further than `reach` from it, where an opening is
+/// there already, and where the line cannot have one more.
+pub fn opened_for(
+    (line, said): (&Value, Option<&Value>),
+    (p, width): (Xz, i64),
+    reach: i64,
+) -> Option<Value> {
+    let line = ring_mm(line).ok()?;
+    let line: Vec<Xz> = line.iter().map(|p| p.map(|v| v / 1000)).collect();
+    let (far, along) = nearest(&line, p)?;
+    let all = line.windows(2).map(|s| long(s[0], s[1])).sum();
+    let mut rows = match said {
+        Some(Value::Array(rows)) => rows.clone(),
+        _ => Vec::new(),
     };
-    line.windows(2).map(from).min()
+    let there = openings(&Value::Array(rows.clone()), all).ok()?;
+    if far > reach
+        || rows.len() >= OPENINGS_MOST
+        || !OPENING.contains(&width)
+        || there.iter().any(|[a, b]| (a..=b).contains(&&along))
+    {
+        return None;
+    }
+    rows.push(Value::Array(vec![int(along), int(width)]));
+    Some(Value::Array(rows))
 }
 
 /// [`F_LAID`] of one that a world's start left without boxes, since somebody was in it: the mark its creator is told by.

@@ -80,10 +80,9 @@ use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
 use replica::effects::Refusal;
-use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
@@ -2867,15 +2866,9 @@ impl Map {
         }
         if let Some(d) = link.door
             && has & HANDS == 0
+            && door_shut(tree, d)
         {
-            let shut = tree
-                .handle(d)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
-                return Some("door-needs-hands");
-            }
+            return Some("door-needs-hands");
         }
         None
     }
