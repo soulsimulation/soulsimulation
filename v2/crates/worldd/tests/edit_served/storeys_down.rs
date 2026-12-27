@@ -632,6 +632,7 @@ impl Down {
                 } else if lain.insert(*k, at).is_none() {
                     progress = now;
                     println!("tick {at} LIES {} of {n}: {label}", lain.len());
+                    println!("LIESAT {label} {:?}", t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.place()).map(|p| p.position));
                 }
             }
             let up = |b: &Id| {
@@ -789,7 +790,7 @@ impl Down {
                     let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
                     *far = off.max(*far);
                     if off > FAR + self.beside {
-                        bad.push(format!("{label}: held from {off} µm away"));
+                        { println!("FAR {label}: {off} µm, at {} high, by {:?} at {f:?}, hold {at:?}, phase {}", pose.pos.y, self.bodies.iter().position(|b| *b == h.body), on.phase); bad.push(format!("{label}: held from {off} µm away")); }
                     }
                 }
             }
@@ -855,7 +856,11 @@ impl Down {
     ) {
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                feet.insert(body, (pose.frame.node, pose.position));
+                let was = feet.insert(body, (pose.frame.node, pose.position));
+                if self.bodies.last() == Some(&body) && self.bodies.len() == 7 && was.is_some_and(|w| w != (pose.frame.node, pose.position)) {
+                    println!("tick {at} ONES PLACE {:?} to {:?}", was.map(|w| (show(w.0), w.1)), (show(pose.frame.node), pose.position));
+                    println!("tick {at} WITH {:?}", part.effects.iter().flat_map(|e| e.events.iter().flatten()).filter(|v| !v.name.as_str().contains("carry")).map(|v| v.name.as_str().to_owned()).collect::<Vec<_>>());
+                }
             }
         }
         for v in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
@@ -892,6 +897,9 @@ impl Down {
                     let to = v.fields.get(&7);
                     let to = to.and_then(replica::intents::Stand::from_value);
                     self.told.borrow_mut().extend(to.map(|to| (who, to)));
+                }
+                "souls:step-aside" if !v.fields.contains_key(&6) => {
+                    println!("tick {at} ASIDE {:?}", v.fields.iter().map(|(k, v)| (*k, read_id(v).map(show).unwrap_or_else(|_| format!("{v:?}")))).collect::<Vec<_>>());
                 }
                 "souls:step-aside" if v.fields.contains_key(&6) => {
                     let who = v.fields.get(&3).and_then(|v| read_id(v).ok()).unwrap();
