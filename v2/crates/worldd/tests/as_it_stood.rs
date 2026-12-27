@@ -35,6 +35,8 @@ impl Village {
         let entries = [
             ("eden:beach_sign", "scenery/beach_sign"),
             ("eden:mountain", "places/mountain"),
+            ("eden:footpath", "places/footpath"),
+            ("eden:ground_paint", "land/ground_paint"),
         ]
         .map(|(kind, file)| {
             let entry = json::parse(&read(&format!("content/kinds/{file}.json")));
@@ -381,4 +383,68 @@ fn a_radius_that_is_not_true_buries_nobody() {
     assert_eq!(bounds(&v, ops.clone(), "place", &who), BURIES);
     let r = v.edit(ops, None, std::slice::from_ref(&who));
     assert_ne!(name_of(r), "taken", "the ground itself refuses it");
+}
+
+/// #11240: a painted patch, a path or a lawn is walked on, so one laid where a Soul stands buries nobody: a garden comes in
+/// where its creator's Soul waits on its paved middle. What is higher than a step still does, laid the same way.
+#[test]
+fn ground_cover_laid_where_a_soul_stands_buries_nobody() {
+    let v = Village::new();
+    let who = v.standing([10, 0]);
+    let points = |ps: &[[u64; 2]]| {
+        let one = |p: &[u64; 2]| Value::Array(p.map(Value::Uint).to_vec());
+        Value::Array(ps.iter().map(one).collect())
+    };
+    let laid = |kind: &str, fields: Vec<(u64, Value)>| {
+        let mut op = v.block(1, [0, 0], 500);
+        let Op::Place {
+            kind: k, fields: f, ..
+        } = &mut op
+        else {
+            unreachable!("a place")
+        };
+        let its = (v.world.kinds.keys()).find(|k| plain(k) == kind);
+        *k = Name::new(its.expect("its kind")).expect("a name");
+        *f = fields.into_iter().collect();
+        op
+    };
+    let area = points(&[[8_000, 0], [12_000, 0], [12_000, 3_000], [8_000, 3_000]]);
+    let line = points(&[[0, 0], [20_000, 0]]);
+    let path = || {
+        let fields = vec![(16, line.clone()), (17, Value::Uint(2_000))];
+        laid("eden:footpath", fields)
+    };
+    let patch = || laid("eden:ground_paint", vec![(11, area.clone())]);
+    // What the kinds' own bounds say when they are `high` mm.
+    let judged = |op: Op, high: i64| {
+        let one = format!(r#"{{"owner":"place","geometry":{{"bounds_mm":[4000,{high},4000]}}}}"#);
+        let entries = format!(r#"{{"eden:footpath":{one},"eden:ground_paint":{one}}}"#);
+        let entries = json::parse(&entries).expect("the entries");
+        let plan = sim::edit::plan(v.checked(vec![op]), &v.live, Some(v.ground)).expect("planned");
+        let names = Minter::at(Scope([0x5b; 16]), 1);
+        let who = std::slice::from_ref(&who);
+        name_of(worldd::buildsafe::bounds_clear(
+            &v.live, &plan, &entries, who, names,
+        ))
+    };
+    for (what, high, said) in [
+        ("as both kinds are", 100, "taken"),
+        ("a step", sim::ground::STEP, "taken"),
+        ("more than a step", sim::ground::STEP + 1, BURIES),
+        ("a hedge", 1_200, BURIES),
+    ] {
+        assert_eq!(judged(path(), high), said, "a path, {what}");
+        assert_eq!(judged(patch(), high), said, "a patch, {what}");
+    }
+    // The world itself takes them too, with the Soul standing there.
+    let ops = vec![path(), {
+        let mut second = patch();
+        if let Op::Place { name, .. } = &mut second {
+            *name = 2;
+        }
+        second
+    }];
+    let mut v = Village::new();
+    let r = v.edit(ops, None, std::slice::from_ref(&who));
+    assert_eq!(name_of(r), "taken");
 }

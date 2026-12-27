@@ -149,8 +149,8 @@ fn triangle_height(
     div_round(w[0] * y[0] + w[1] * y[1] + w[2] * y[2], a) as i64
 }
 
-/// How fast a body that stands is raised or let down with its floor (#11410), µm/s: the highest step in a fifth of a second.
-pub const WITH_FLOOR: i64 = crate::ground::STEP * 1000 * 5;
+/// How fast a body that stands is raised or let down with its floor (#11410), µm/s: the highest step in half a second.
+pub const WITH_FLOOR: i64 = crate::ground::STEP * 1000 * 2;
 
 /// Whether a floor `off` µm above or below the feet is within what a body steps by itself as it walks (#11410).
 pub fn within_a_step(off: i64) -> bool {
