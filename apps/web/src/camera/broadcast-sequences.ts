@@ -433,7 +433,8 @@ export class Sequences {
     const first = !on && this.lastShown(group, t) === -Infinity, n = on ? cur.n + 1 : 0, near = on && (none ? cur !== this.blank : cur.kind === 'scene') ? this.near(choice, group, drawn, t) : null;
     if (near) return { ...this.held(t, choice, close, 2, n, 'member', near, group.id, group.cast, 'scene'), until: t, stays: true };
     const step = (on ? this.wideOn !== choice.key : first) ? establish : medium; this.wideOn = step === establish ? choice.key : null;
-    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), wide: first, until: t + (step !== establish && unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), stays: true, ...(on ? { fresh: true as const } : {}) };
+    // (none on the high wide: with the lens for the people it is a steep look down on them, with no sky)
+    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), until: t + (step !== establish && unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), stays: true, ...(on ? { fresh: true as const } : {}) };
   }
   /** The picture from near just made shows no face. */
   faceless(): void { this.blank = this.cur; }

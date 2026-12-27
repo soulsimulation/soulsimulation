@@ -15,7 +15,7 @@ import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { besides, HOLD, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
 import { newDirector, sequencesOn, storiesFirst } from './camera/stream-tap.ts';
-import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
+import type { BroadcastStage, StageRound, StageShot } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
 import type { Director } from './camera/directors/newsroom.ts';
@@ -847,6 +847,12 @@ export class WorldBroadcast {
         this.stage.refuse(); this.round = null; this.tracker.reset();
         out = film();
       }
+      // (#10945: the first picture of a scene its director stays with is looked at before it is cut to: where it hides one of them they are
+      // filmed from elsewhere; nowhere, and nothing going on there, somebody else is shown)
+      if (choice.stays && !on() && this.onScreen && !this.stage.arriving && this.framing?.key !== choice.key && renderRoots.length) for (let n = 0; out && out !== 'reject' && !('round' in out) && this.hides(out, frame, aspect, wallSeconds, renderRoots); n++) {
+        if (n === 2) { if (choice.phase === 'idle') out = 'reject'; break; }
+        this.stage.screen?.(focus, out.pose.eye, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
+      }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
       else if (out && !('round' in out)) {
@@ -881,6 +887,13 @@ export class WorldBroadcast {
     if (this.onScreen) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:hold`, held: true as const }; }
     const hints = this.hints?.(), v = this.viewsOf(hints);
     return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening?.id) ?? null, renderRoots, v.tour) : null;
+  }
+  /** #10945: whether something drawn hides one of those a picture is of: for the first the same as leaves a shot, for the others too (`EMPTY.about`). */
+  private hides(out: StageShot, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]): boolean {
+    if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; }
+    const { eye, look, fov } = out.pose, pose = { position: [...eye], target: [...look], fov } as CameraPose, them = (out.souls.length ? out.souls : [out.lead]).filter(x => frame[x]);
+    return this.rendered.drawn(() => them.some((x, i) => { const e = frame[x], tall = e.activity === 'sit' ? 1.35 : 1.75;
+      return inFrame(pose, aspect, [e.p[0], e.p[1] + tall * .92, e.p[2]]) && this.rendered.seen(pose, [x], { [x]: { p: [e.p[0], e.p[1], e.p[2]], yaw: 0, points: bodyPoints(e.p, tall, pose.position, i ? EMPTY.about : 0) } }) < EMPTY.clear; }));
   }
   /** #6577: the establish beat as a move round the story, by the group tracker over the drawn scenery (gathered at 10 Hz,
    *  one evaluate a frame). While its first move is planned the view on screen holds, for at most ROUND_WAIT s; null: no
