@@ -574,6 +574,8 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
+    resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
     ending: BTreeSet<Id>,
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
@@ -785,6 +787,7 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            resumed: false,
             ending: BTreeSet::new(),
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
@@ -2660,6 +2663,12 @@ impl Activities {
         !self.unplaced.is_empty()
     }
 
+    /// Whether the restart brought back an activity whose moves go on the beat, read once (#11349): no move is stored
+    /// ([`Activities::restore`]), so its members begin again with the next [`Activities::begin_moves`].
+    pub fn resumed(&mut self) -> bool {
+        std::mem::take(&mut self.resumed)
+    }
+
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
     /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
@@ -3880,6 +3889,7 @@ impl Activities {
                 },
             );
         }
+        a.resumed = !a.dancing().is_empty();
         Ok(a)
     }
 

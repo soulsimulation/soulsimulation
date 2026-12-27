@@ -3894,3 +3894,33 @@ fn i11347_two_left_where_they_stand_wave_at_once() {
     assert_eq!([run.last(1).0, run.last(2).0], stood, "nobody walks");
     run.stop();
 }
+
+/// A dance goes on over a restart by itself: Souls 1 and 2 dance on the beat, the world starts again and nobody gives an
+/// order; both dance again within 2 s.
+#[test]
+fn two_dance_on_after_a_restart_without_an_order() {
+    let run = serve("dance-restart");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let dance = run.created(&a.offer(DANCE, 2).expect("offered"));
+    b.act("activity:accept", Some(dance), &[]).expect("accepted");
+    std::thread::sleep(Duration::from_millis(3_000));
+    let before = run.starts(dance);
+    assert!(before.len() >= 2, "both dance: {before:?}");
+    let Run { world, store, path } = run;
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    let run = serve_on("dance-restart-2", store);
+    let mut after = Vec::new();
+    for tenth in 1..=100 {
+        std::thread::sleep(Duration::from_millis(100));
+        after = run.starts(dance).split_off(before.len());
+        if after.len() >= 2 {
+            println!("dance: both dance again {tenth}00 ms after the restart");
+            break;
+        }
+    }
+    let who: BTreeSet<Id> = after.iter().map(|s| s.0).collect();
+    println!("dance: {} starts before, {} after; {} left", before.len(), after.len(), run.lefts());
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
+    run.stop();
+}

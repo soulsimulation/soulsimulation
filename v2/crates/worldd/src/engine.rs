@@ -10181,6 +10181,11 @@ impl Engine {
                 let _ = self.activities.lapse(tr, c, &mut self.due, &t);
             }
         }
+        // #11349: a dance goes on by itself after a restart, from the next beat.
+        if self.activities.resumed() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.activities.next = tr.next();
+        }
         if let Some(tr) = tree.as_mut() {
             self.begin_moves(tr, c, now);
         }
