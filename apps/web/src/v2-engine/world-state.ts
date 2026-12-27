@@ -75,8 +75,8 @@ export function tintState(rows: [string, number][] | undefined): string | undefi
   return [...whole, ...parts].join(' ');
 }
 
-/** What a creator painted on a thing of any kind: its tint, and how worn and overgrown it is (#11553) as `state.weathered`, `60 20` per cent;
- *  '' for either once undone; null for a thing with neither, so its state is left as the layer has it. */
+/** What a creator painted on a thing of any kind: its tint, and how worn and overgrown it is (#11553), in per cent, as
+ *  `state.weathered`, `60 20`; '' for either once undone; null for a thing with neither, so its state is left as the layer has it. */
 export function paintState(n: { tint?: [string, number][]; weathered?: number[] }): Record<string, string> | null {
   const tint = tintState(n.tint), weathered = n.weathered?.join(' ');
   return tint === undefined && weathered === undefined ? null : { ...(tint !== undefined ? { tint } : {}), ...(weathered !== undefined ? { weathered } : {}) };

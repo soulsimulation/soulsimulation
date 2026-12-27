@@ -378,8 +378,8 @@ pub fn read_zones(v: &Value) -> Result<(), String> {
 /// none.
 pub const F_KIND_WORDS: u64 = 110;
 
-/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint and nothing of how
-/// weathered a thing is, #11553; no
+/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a
+/// tint; nothing of how weathered a thing is, #11553; no
 /// place for the world's arrival, #5006; no palette for the open ground, #8148, and no rows for the definitions of its
 /// own that it keeps, 102, #10541, and no openings for a hedge, 172, #11141; and 0 for a title, other names, a
 /// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear` does,
