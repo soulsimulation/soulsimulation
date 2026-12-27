@@ -96,13 +96,15 @@ const LEAST = 0.12;
 
 const VERT = `varying vec2 vUv; varying float vUp;
 void main() { vUv = uv; vUp = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-// its edges are as wide on the screen near and far, and its sides fade upwards, so what stands behind stays readable
+// its edges are as wide on the screen near and far, each with a thin dark one inside it that keeps it seen on sand, snow
+// and white floors, and its sides fade upwards, so what stands behind stays readable
 const FRAG = `uniform vec3 uColour; uniform float uAlpha; uniform float uLine; uniform float uFill;
 varying vec2 vUv; varying float vUp;
 void main() {
   vec2 e = min(vUv, 1.0 - vUv) / max(fwidth(vUv), vec2(1e-6));
-  float line = 1.0 - smoothstep(uLine - 0.5, uLine + 0.5, min(e.x, e.y));
-  gl_FragColor = vec4(uColour, uAlpha * max(line, uFill * mix(1.0, 0.3, vUp)));
+  float near = min(e.x, e.y), line = 1.0 - smoothstep(uLine - 0.5, uLine + 0.5, near);
+  float dark = (1.0 - line) * (1.0 - smoothstep(uLine + 1.0, uLine + 2.0, near));
+  gl_FragColor = vec4(mix(uColour, vec3(0.01, 0.03, 0.05), dark), uAlpha * max(max(line, 0.6 * dark), uFill * mix(1.0, 0.3, vUp)));
   #include <colorspace_fragment>
 }`;
 
