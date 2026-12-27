@@ -49,6 +49,39 @@ A lift that has begun and that a body then holds says whose body it is after 5 s
 it can return it safely to the pickup point (#9419). While someone stands where it would come down, the build
 names them when visible. A request to leave waits for the same return. After a safe return the build can work
 elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
+Nobody moves, wakes or carries a sleeper, so the site gives way (#11441). A joined build, up or down, is refused at its
+proposal (`site.somebody-sleeps`) while somebody sleeps where a running build would find them in its way: at its places and
+round what goes into them, by the loose parts it needs, where a part is laid down to be raised, on or under what is taken down. The refusal says who, or
+"somebody" to one who may not see them, and the nearest place at which the whole plan has free ground, if there is one
+near. So a take-down waits for as long as somebody sleeps there. While a build is open, from its proposal on, nobody falls
+asleep on that ground: the wind-down leads out of it by an ordinary walk before anybody lies down, and a place of a thing
+there refuses lying down (`place-worked-on`). A build that has begun goes on round one who lay there before.
+Asleep is who was put to sleep by the wind-down, and who lies in a place of a thing.
+Somebody outside the build who stands where it needs the ground is asked aside, once where they stand, after 5 s, by the
+walkers' `souls:make-way` with where to step (#11082). They answer that they stay by declining the build. They have a minute
+to answer: an agent has to be woken, to think and to act. The first thing their agent does meanwhile gives them the minute
+once more; after that only the answer or going does. One who is idle and still there then is led off by the world, and
+`souls:step-aside` says why: 1.5 m at most where such ground is clear, up to 8 m where it is not, and up to 12 m to get past
+the whole site of a build that goes up. One who sits or lies on the ground there gets up and walks. Whoever is at something, or
+holds something by a claim or with others (a load, a rope, a hand), has three minutes for that and is asked once more, with
+field 9: to finish it, or to let go. A minute after that with no answer, an act of its own that nobody else has a part in ends
+as its own stop would end it, and it is led off. Nobody is taken from what it holds or from others: the build says that it
+was asked twice, and does what it does for one who stays. Nobody who is asleep or on its way is asked twice or led. What one
+only has in its hand goes with it. A question that nobody has needed an answer to for three minutes lapses, and they are
+asked anew. 10 s after the asking, or as soon as they say
+that they stay, the build does without that ground: it takes another part first, sets the part in hand down where its crew
+stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build
+that goes up as well. It tries a place that one who stays keeps less and less often, after 1, 2, 4 minutes and so on, 30 at
+most, and once all that is left waits for them it says how much stands and that the rest can go in only once they go. A part held over somebody who keeps that place is carried aside by all who hold it and set down
+there, never onto anybody, and they take another. A part that is handed down only
+from where they stay stays with what bears it (`member.part-blocked`); the floors that it does not lie over still come out.
+Whoever is up on what is taken down is asked to come down, and where to. One who does not answer walks down there after
+the same minute, as on an order of its own. Whatever its agent does but speak ends that walk, on a ladder at the nearer
+end; with no answer it walks on once it is idle again. While they
+are up there, what they stand on stays, and so do what they come down by, which is what the world refuses to take from them
+(`edit.would-cut-off`), and whatever bears one of these; `part.stood-on` names them. Nobody who said that they stay steps
+aside for the builders' walks: a step from one floor onto the next is crossed beside them. Once nobody is in the way, the
+build goes on by itself.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
@@ -67,6 +100,12 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+No build stands without a word (#11082). One that has got nothing done for 60 s, and has no other words for it, says
+`member.nothing-done` on the same field: which part is held, by whom, and what it is seen to wait for. A part in or out,
+taken in hand, lifted, turned or lowered is something done, and so is a carrier somewhere it has not stood yet. Holds and
+places count anew once the number of parts in it changes or it had other words. Its words change every 10 s at most. That
+only says it: nobody is moved and nothing is given up for it. The words go once something gets done.
+
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
@@ -76,7 +115,8 @@ somebody who is not of the build and has come no nearer for some seconds. The bu
 because of whom. The place is passed over until that body has moved or a minute has gone, and then the build takes the
 part up again by itself. One lift is carried aside at most four times, a way that is given up counted too. After that,
 and where no such ground is found, the crew holds the part and the build names who stands beneath it, as before, until
-its way or the ground beneath it is clear. A crew of three or four always does so: it is not carried aside yet. Nor is
+its way or the ground beneath it is clear. A crew of three or four does so as two do (#11082), and all of them at once over
+somebody who was asked aside and keeps the place. Not carried aside is
 one that takes an assembly apart (#7793): it holds, and the activity names who stands there. Nobody outside the build
 is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that was broken off; when
 an assembly is taken apart, not under one that was broken off.

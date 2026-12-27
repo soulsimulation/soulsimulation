@@ -519,6 +519,8 @@ pub struct Bodies {
     pub unstuck: crate::unstick::Unstuck,
     /// The rule's own move going on each body, by its intent id.
     wind_moves: BTreeMap<Id, Id>,
+    /// #11082: the walk off others' work the world has each such body take ([`Bodies::lead_off`]), by its id.
+    led_off: BTreeMap<Id, Id>,
     /// #5774: each away body the world is lifting out of a standing slot ([`Bodies::stand_away`]), with what it then
     /// steps back from, so it does not stand where the next Soul takes the slot.
     step_back: BTreeMap<Id, StepBack>,
@@ -869,6 +871,7 @@ impl Bodies {
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
+            led_off: BTreeMap::new(),
             step_back: BTreeMap::new(),
             place_moves: BTreeMap::new(),
             places_off: BTreeMap::new(),
@@ -3164,6 +3167,12 @@ impl Bodies {
                 out.push((id, Err(r)));
                 continue;
             }
+            if let Ask::Lie { thing } = &ask
+                && let Err(r) = self.slots.may_lie(a.body, *thing, None)
+            {
+                out.push((id, Err(r)));
+                continue;
+            }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
                 // (#8794), not told the place is taken; nor where the one left is a place taken by name only (#10926).
@@ -3782,6 +3791,8 @@ impl Bodies {
                 taken: self.taken,
                 next: self.sent,
             });
+            self.town
+                .answers_past(&self.runner.controller, &mut planned);
             self.unstuck.planned(&self.runner, &planned);
             // Observe immediately before each controller step, not at publication: a single call may catch up
             // many ticks, and the first moving sample already contains a whole step of displacement.
@@ -4372,6 +4383,7 @@ impl Bodies {
         self.motion_starts.remove(&r.body);
         self.wind.remove(r.body);
         self.wind_moves.remove(&r.body);
+        self.led_off.remove(&r.body);
         self.sleeping.remove(&r.body);
         self.place_moves.retain(|(_, b), _| *b != r.body);
         self.places_off.retain(|(_, b), _| *b != r.body);
@@ -4415,6 +4427,8 @@ struct WindGround<'a> {
 /// How near another body a spot may be, µm: room to stand, and room to lie down.
 const ROOM: i64 = 800_000;
 const ROOM_LYING: i64 = 1_500_000;
+/// How far a spot is from ground others work on, µm (#11441): the largest class of body fits, and a walk may end short.
+const KEPT_OFF: i64 = 1_600_000;
 /// How far from where the log had it a restart looks for a clear point, µm.
 const RESTART_SEARCH: i64 = 5_000_000;
 
@@ -4426,6 +4440,13 @@ impl Ground for WindGround<'_> {
         }
         if p.frame.node == self.b.town.ground {
             return Some([p.position.x, p.position.z]);
+        }
+        // Up on what others work on: beside that, for its way off it.
+        let up = |w: &&sim::slots::worked::Worked| {
+            w.floor == self.b.town.ground && w.up.contains(&p.frame.node)
+        };
+        if let Some(w) = self.b.slots.worked().iter().find(up) {
+            return Some(w.middle);
         }
         // On a building's floor: where that is on the open ground.
         let place = self
@@ -4473,12 +4494,38 @@ impl Ground for WindGround<'_> {
     fn clear(&self, p: [i64; 2], lying: bool) -> bool {
         let room = if lying { ROOM_LYING } else { ROOM };
         self.outdoors(p)
+            && !(lying && self.b.slots.worked_at((self.b.town.ground, p), KEPT_OFF))
             && self.b.runner.controller.bodies().all(|m| {
                 let q = m.pose.position;
                 m.pose.frame.node != self.b.town.ground
                     || (i128::from(q.x - p[0])).pow(2) + (i128::from(q.z - p[1])).pow(2)
                         >= i128::from(room).pow(2)
             })
+    }
+
+    fn kept(&self, body: Id) -> bool {
+        !self.b.slots.worked().is_empty()
+            && crate::engine::join_place(&self.b.runner.controller, &self.b.slots, body)
+                .is_some_and(|at| self.b.slots.worked_at(at, self.b.radius(body)))
+    }
+
+    fn leads(&self, body: Id, [x, z]: [i64; 2]) -> bool {
+        let ground = self.b.town.ground;
+        let to = |m: &sim::mover::Body| {
+            let s = self.b.town.surfaces_for(self.b.size(body))?.get(&ground)?;
+            let at = Vec3::new(x, 0, z);
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let to = s
+                .place(body, frame, at, replica::pose::Quat::IDENTITY)
+                .ok()?;
+            // From another floor its walk finds the way down, or ends short.
+            Some(m.pose.frame.node != ground || self.b.town.may_walk_to(m, to.pose.position))
+        };
+        let m = self.b.runner.controller.body(body);
+        m.and_then(to).unwrap_or(false)
     }
 
     fn outdoors(&self, p: [i64; 2]) -> bool {
@@ -4526,6 +4573,31 @@ fn asleep_shape() -> SkillShape {
 }
 
 impl Bodies {
+    /// Who sleeps, as a site reads it (#11441): whoever the wind-down put to sleep, and whoever lies in a place of a thing.
+    pub fn sleepers(&self) -> impl Iterator<Item = Id> + '_ {
+        self.runner
+            .controller
+            .ids()
+            .filter(|b| self.asleep(*b) || self.slots.stance(*b) == Some(Stance::Lie))
+    }
+
+    /// The grounds that are worked on are `grounds` from `now` (#11441): nobody lies down on them, and whoever found no
+    /// way off one looks again.
+    pub fn work_on(&mut self, grounds: Vec<sim::slots::worked::Worked>, now: Micros) {
+        self.slots.work_on(grounds);
+        self.wind.look_again(now);
+    }
+
+    fn size(&self, body: Id) -> replica::kinds::sizes::Size {
+        let build = self.runner.controller.build(body);
+        build.map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+    }
+
+    /// `body`'s radius, µm.
+    fn radius(&self, body: Id) -> i64 {
+        self.size(body).radius_mm() * 1000
+    }
+
     /// The wind-down's moves due at body time `at` (B16): each through the moves every intent takes (a rise, N7's
     /// walk to a point on the open ground), or a lie where the body stands; each written as the world's record.
     /// Nothing is read when nothing is due: a sleeping body costs no tick time.
@@ -5117,6 +5189,71 @@ impl Bodies {
         if started.iter().all(|(_, r)| r.is_ok()) {
             self.wind_moves.insert(body, id);
         }
+    }
+
+    /// #11082: `body` walks to `to` on `node` for others' work, as on an order of its own, by the path every walk
+    /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
+    /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside, but for a
+    /// posture on the ground, which any walk ends.
+    pub fn lead_off(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
+        if !sim::unstick::walks_off(&self.runner, body) {
+            return false;
+        }
+        let Ok(id) = self.mint.mint() else {
+            return false;
+        };
+        // On a floor of a thing the place is as high as that floor lies in it; the open ground's is its map's.
+        let high = if node == self.town.ground { 0 } else { to.y };
+        let ask = Ask::Walk {
+            node,
+            point: Some(Vec3::new(to.x, high, to.z)),
+            gait: None,
+        };
+        let started = self.start_own(vec![(
+            id,
+            Asked {
+                body,
+                actor: Actor::World,
+                ask,
+                fallbacks: Vec::new(),
+            },
+        )]);
+        let starts = started.iter().all(|(_, r)| r.is_ok());
+        if starts {
+            self.led_off.insert(body, id);
+        }
+        starts
+    }
+
+    /// Whether `body` walks as [`Bodies::lead_off`] has it.
+    pub fn leads_off(&self, body: Id) -> bool {
+        let led = self.led_off.get(&body);
+        led.is_some_and(|id| self.moving(body) == Some(*id))
+    }
+
+    /// Whether the last walk that [`Bodies::lead_off`] had `body` take was ended by its own agent.
+    pub fn broke_lead(&self, body: Id) -> bool {
+        !self.led_off.contains_key(&body)
+    }
+
+    /// `body`'s own agent does something else with it: its walk off others' work ends where it is, on a ladder at the
+    /// nearer end.
+    pub fn ends_lead(&mut self, body: Id) {
+        let walks = self.leads_off(body);
+        if let Some(id) = self.led_off.remove(&body).filter(|_| walks) {
+            self.cancel(id);
+            self.runner.controller.back_if_nearer(body);
+        }
+    }
+
+    /// When `body`'s own agent last did anything (B16), where the world keeps that.
+    pub fn last_acted(&self, body: Id) -> Option<Micros> {
+        self.wind.state(body).map(|s| s.last)
+    }
+
+    /// Whether the world has `body` asleep where it is, on the ground or in a bed (B16).
+    pub fn asleep(&self, body: Id) -> bool {
+        self.sleeping.contains_key(&body) || self.wind.state(body).is_some_and(|s| s.slept)
     }
 
     /// The body lies down where it stands on the ground and is held lying, with no end.

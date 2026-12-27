@@ -1262,46 +1262,18 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let by = y.bodies[4];
     let blocker = body_at(&y.w, by);
 
-    // The four start west of the bay. Time the obstruction from the
-    // first approach within a step of the occupied standing place.
-    let named = format!("{} is in the way", show(by));
-    let approach = loop {
-        let elapsed = world_since(&y.w, start);
-        assert!(
-            elapsed < Duration::from_secs(30),
-            "nobody approached: {}",
-            y.seen()
-        );
-        assert_eq!(where_is(&y.w, part), here);
-        assert_eq!(joints_at(&y.w, part), joined);
-        if y.bodies[..4].iter().any(|&id| {
-            let d = body_at(&y.w, id).minus(blocker).unwrap();
-            i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 1_000_000_i128.pow(2)
-        }) {
-            break world_tick(&y.w);
-        }
-        pass(&y.w, Duration::from_millis(250));
+    // #11082: who stands where the crew has to work is asked aside. Until they go nobody takes this beam up, nor another
+    // from where they don't reach it; and the build goes on by itself once they have gone.
+    let out = |y: &Yard| {
+        let there = |b: &&(String, Id, Vec3)| where_is(&y.w, b.1).0 != here.0;
+        y.beams.iter().filter(there).count()
     };
-    loop {
-        let elapsed = world_since(&y.w, approach);
-        assert!(
-            elapsed <= Duration::from_secs(30),
-            "no named wait: {}",
-            y.seen()
-        );
+    while world_since(&y.w, start) < Duration::from_secs(30) {
         assert_eq!(body_at(&y.w, by), blocker);
         assert_eq!(where_is(&y.w, part), here);
         assert_eq!(joints_at(&y.w, part), joined);
-        if let Some(wait) = super::teardown::build_says(&y.w, y.apart)
-            && wait.contains("member.place-unreachable")
-            && wait.contains(&named)
-        {
-            println!(
-                "blocked after {elapsed:?} from approach, {:?} from join: {wait}",
-                world_since(&y.w, start)
-            );
-            break;
-        }
+        let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+        assert!(!says.contains("grip-out-of-reach"), "{says}: {}", y.seen());
         pass(&y.w, Duration::from_millis(250));
     }
     walk_all(
@@ -1310,9 +1282,13 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
         &[(4, at(3_000, 5_000))],
         "the bystander clears the approach",
     );
-    let (beam, _, _) = y.in_hands(0);
-    assert_eq!(beam, part);
+    let gone = world_tick(&y.w);
+    while where_is(&y.w, part).0 == here.0 {
+        let waits = world_since(&y.w, gone);
+        assert!(waits <= Duration::from_secs(90), "{}", y.seen());
+        pass(&y.w, Duration::from_millis(500));
+    }
+    println!("out {:?} after they left", world_since(&y.w, gone));
     pass(&y.w, Duration::from_secs(2));
-    assert!(world_since(&y.w, start) <= Duration::from_secs(240));
-    y.check_pickups(1);
+    y.check_pickups(out(&y));
 }
