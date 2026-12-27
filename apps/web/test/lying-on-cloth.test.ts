@@ -17,6 +17,7 @@ import { MaterialLib } from '../src/gen-mesh/materials.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
+import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, TOUCH = .01, IN = 2, UP = 8, LAST = 11;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
@@ -37,8 +38,8 @@ function cloth() {
   }
   return (p: THREE.Vector3) => cells.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`);
 }
-/** The page's windows of somebody who lies down at IN and gets up at UP. */
-function windows(thing: typeof hammock, up = UP) {
+/** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed. */
+function windows(thing: typeof hammock, up = UP, walks = 0) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
   const slot = (Object.values(thing.slots) as any[])[0], side = thing.points[slot.stand], [sx, , sz] = side.at_mm.map((v: number) => v * 1000), stand = [sx, 0, sz], turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
@@ -50,6 +51,7 @@ function windows(thing: typeof hammock, up = UP) {
   const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number) => [Math.round(px + (sx - px) * k), 0, Math.round(pz + (sz - pz) * k)] as const;
   for (let u = .05; u < .5; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / .5))]);
   for (let u = .05; u <= .6 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / .6))]);
+  if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(sx - px, sz - pz); samples.push(['b.7', 'w.0', null, us(up + 1.1 + u), ...way(k)]); }
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
@@ -62,11 +64,11 @@ function windows(thing: typeof hammock, up = UP) {
 const at = cloth(), inHammock = windows(hammock);
 /** The points of the body at each time, every `stride`th. */
 async function* frames(got: ReturnType<typeof windows>, look: object, stride: number, from: number, to: number, by: number) {
-  const people = new TakePeople([...got.values()][0].take as unknown as Take), humans = (people as unknown as { humans: HumanViews }).humans, template = await kit.template(look), set = humans.setFrame.bind(humans);
+  const people = new TakePeople([...got.values()][0].take as unknown as Take), humans = (people as unknown as { humans: HumanViews }).humans, template = await kit.template(look), set = humans.setFrame.bind(humans), all = [...got.values()], gait = new RecordedGaitContinuity();
   people.setTemplates([template]); humans.setFrame = (s, ...rest) => set(s.map(({ bodyModel: _, ...p }) => p as SampledHuman), ...rest);
   try {
     for (let s = from; s < to; s += by) {
-      const tick = (T0 + s * 1e6) / TICK_US, w = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory([...got.values()].filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + s);
+      const tick = (T0 + s * 1e6) / TICK_US, w = all.find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take, gait.offsets(all as never, w as never)); people.setWaterHistory(all.filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + s);
       const id = [...(humans as unknown as { views: Map<string, unknown> }).views.keys()][0]; const drawn = humans.meshPoints(id, stride); yield { s, points: drawn.map((q) => new THREE.Vector3(...q.p)), parts: drawn.map((q) => q.part) };
     }
   } finally { people.dispose(); }
@@ -93,4 +95,15 @@ test('on the way in and out of a bed and a hammock nothing jumps and no foot goe
     for await (const { s, points } of frames(windows(entry(kind), up), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     console.log('WAY', kind, look, 'from', from.toFixed(1), 'most', most.toFixed(3), 'at', when.toFixed(2), 'low', low.toFixed(3));
     assert.ok(most < .28, `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`); assert.ok(low > -.015, `${kind}: ${(-low * 1000).toFixed(0)} mm in the ground`); }
+});
+test('sent off out of bed: over its edge and away, through none of it, and nothing jumps', async () => {
+  const bed = entry('bed'), args = parseKitArgs({ shapes: shapeInMetres(bed.looks.shape).shapes, round: 0 }); assert.ok(args.success);
+  const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }), ray = new THREE.Raycaster(), tops = new Map<string, number>(); obj.updateMatrixWorld(true);
+  const top = (p: THREE.Vector3) => { const [x, z] = [p.x, p.z].map((c) => Math.round(c / CELL)), k = `${x},${z}`; if (!tops.has(k)) { ray.set(new THREE.Vector3(x * CELL + 1e-4, 3, z * CELL + 1e-4), new THREE.Vector3(0, -1, 0)); tops.set(k, ray.intersectObject(obj, true)[0]?.point.y ?? -1); } return tops.get(k)!; };
+  for (const look of ['plain', 'small', 'tall'] as const) { let was: THREE.Vector3[] = [], most = 0, when = 0, inside = 0, at = 0, far = 0;
+    for await (const { s, points } of frames(windows(bed, UP, 1.3), LOOKS[look], 5, UP + .4, LAST - .6, 1 / 30)) {
+      const n = points.filter((p) => p.y < top(p) - .05).length / points.length; if (n > inside) [inside, at] = [n, s]; far = Math.max(far, -points[0].x);
+      points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    const say = `${look}: ${(inside * 100).toFixed(1)} % of the body in the bed at ${at.toFixed(2)} s, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${far.toFixed(1)} m away`; console.log('OFF', say);
+    assert.ok(inside < .02, say); assert.ok(most < .28, say); assert.ok(far > 2, say); }
 });
