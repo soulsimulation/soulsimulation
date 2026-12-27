@@ -75,12 +75,12 @@ export class HistoryActivity {
   }
   /** Where the stretch before the moment `at` begins (its own, when `at` is well into one), or the one after it; null: none. */
   async step(way: -1 | 1, at: number, first: number, now: number): Promise<number | null> {
-    const today = Math.floor(at / DAY_US), days = (await this.days(first, now)).map((d) => Math.floor(d.at / DAY_US)).filter((d) => (way < 0 ? d <= today : d >= today));
+    const today = Math.floor(at / DAY_US), all = (await this.days(first, now)).map((d) => Math.floor(d.at / DAY_US)), days = all.filter((d) => (way < 0 ? d <= today : d >= today));
     if (way < 0) days.reverse();
     // a stretch may have begun the day before: that day is read with it, so midnight does not begin a new one
-    // (a world on its own clock begins in day 0, which has none before it)
+    // (#11274: if anything happened on it: a world's first day has none before it)
     for (const d of days) {
-      const starts = stretches([...d > 0 ? await this.day(d - 1, now) : [], ...await this.day(d, now)]).filter((s) => s >= d * DAY_US);
+      const starts = stretches([...all.includes(d - 1) ? await this.day(d - 1, now) : [], ...await this.day(d, now)]).filter((s) => s >= d * DAY_US);
       for (const s of way < 0 ? starts.reverse() : starts) {
         if (way < 0 ? s > at : s + SLOT_US < at) continue;
         const m = await this.firstMinute(s, now);
