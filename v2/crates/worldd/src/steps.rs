@@ -6713,7 +6713,8 @@ impl Engine {
         let blocks = std::cell::RefCell::new(BTreeMap::new());
         let waits_too = std::cell::RefCell::new(BTreeSet::new());
         // Whether nothing else is left than to go where one has no place, and whether somebody from outside is waited for.
-        let (last_resort, waits_for_one) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        let (last_resort, waits_for_one) =
+            (std::cell::Cell::new(false), std::cell::Cell::new(false));
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
             visible(part)?;
@@ -6951,7 +6952,9 @@ impl Engine {
                     (ground, part, level),
                     load,
                     (
-                        |across| both(across, all).filter(|(f, k)| arrives(0, *f) && arrives(1, *k)),
+                        |across| {
+                            both(across, all).filter(|(f, k)| arrives(0, *f) && arrives(1, *k))
+                        },
                         |f, k| spot(0, f) && spot(1, k),
                     ),
                     read,
@@ -6991,7 +6994,9 @@ impl Engine {
                         let (who, part) = (show(m.body), show(part));
                         refusal(
                             NO_PLACE_BESIDE,
-                            format!("{who} has no place on the ground within reach of its end of {part}"),
+                            format!(
+                                "{who} has no place on the ground within reach of its end of {part}"
+                            ),
                         )
                     })?;
                     check_delta(feet, point)?;
@@ -12549,7 +12554,8 @@ impl Engine {
                             .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going)
                         && (self.led_near.get(&crew).and_then(|s| s.named)).is_some_and(
                             |(id, was)| {
-                                (c.body(id)).is_some_and(|p| apart(was, p.pose.position) < LED_NEARER)
+                                (c.body(id))
+                                    .is_some_and(|p| apart(was, p.pose.position) < LED_NEARER)
                                     && self.visible_beside(tree, parent, id)
                             },
                         ) => {}
