@@ -537,8 +537,8 @@ function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
     if (sea.still) setWaterUv(geo, new Array<number>(geo.attributes.position.count * 2).fill(999));   // out here no shore is near enough to see its bed
     // the world's own lake at the same level goes on past the world's edge as far as its outline does, and its shore with it: this sea begins behind it,
-    // half a metre in, or a row of dots shows between the two
-    const without: typeof rect = lakeBox ? (seaEnds(lakeBox, rect).map((v, k) => (v === rect[k] ? v : v + (k < 2 ? 0.5 : -0.5))) as typeof rect) : rect;
+    // half a metre in, or a row of dots shows between the two (6 m where the lake ends over the world's own, pale ground: from high up a pixel is that long)
+    const without: typeof rect = lakeBox ? (seaEnds(lakeBox, rect).map((v, k) => (v === rect[k] ? v : v + (k < 2 ? 1 : -1) * ((k < 2 ? v > rect[k] : v < rect[k]) ? 6 : 0.5))) as typeof rect) : rect;
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, still: sea.still && { ...sea.still, without }, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {
