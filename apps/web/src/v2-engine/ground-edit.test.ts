@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { patch } from '../../../../v2/tools/terrain/patch.ts';
-import { amountOf, bytesOf, cellsRow, circle, groundOps, inTheWay, landformOf, shapeSaid, tilesOf, type Shape } from './ground-edit.ts';
+import { amountOf, bytesOf, cellsRow, circle, groundOps, inTheWay, landformOf, shapeSaid, tilesOf, toBe, type Shape } from './ground-edit.ts';
 import type { BuildNode } from './creator-build.ts';
 
 const W = 65, S = '1a'.repeat(16), Q = 1 << 30, KIND = 'eden:place@1220' + 'ab'.repeat(32);
@@ -45,6 +45,17 @@ test('#11471: raised, lowered, flat and with water, over four tiles of rough gro
     assert.equal(place.fields!.get(20), shape === 'water' ? 'eden:water' : 'eden:landform');
     assert.equal(place.fields!.get(18), shape === 'water' ? 1030 : undefined);
   }
+});
+
+test('#11471: what is shown while one drags is the ground that is made, to the millimetre', async () => {
+  for (const shape of ['raise', 'lower', 'flat', 'water'] as const) {
+    const was = shape === 'water' ? flat(1234) : rough(0, 0), nodes = world([[0, 0, was]]), a = await make(nodes, shape, [30, 31], 12); assert.ok('ops' in a, shape);
+    const rows = a.ops[1]!; assert.ok(rows.op === 'rows'); const now = applied(was, rows.rows[0] as Map<number, unknown>);
+    const show = toBe(shape, [30, 31], 12, (x, z) => was[Math.floor(z) * W + Math.floor(x)]! / 1000)!; let differs = 0;
+    for (let z = 10; z < 52; z++) for (let x = 10; x < 52; x++) { assert.ok(Math.abs(show(x, z) - now[z * W + x]! / 1000) < 0.0011, `${shape} ${x} ${z}`); if (now[z * W + x] !== was[z * W + x]) differs++; }
+    assert.ok(differs > 300, `${shape}: ${differs}`);
+  }
+  assert.equal(toBe('water', [30, 31], 12, (x) => x), null, 'too steep: nothing is shown but the ring');
 });
 
 test('#11471: a hill 24 m across is small enough for the socket', async () => {

@@ -50,6 +50,14 @@ export function landformOf(shape: Shape, c: Point, r: number, height: (x: number
   return { landform: { id, kind: 'carve', area: outline, bed: r2(level - POND_DEEP_M), edge: POND_EDGE_M }, outline, level };
 }
 
+/** The ground's height as `shape` round `c` would leave it, m, from its height now: what is shown before anything is asked, by
+ *  the arithmetic that makes it. Null: it can't be made there. */
+export function toBe(shape: Shape, c: Point, r: number, height: (x: number, z: number) => number): ((x: number, z: number) => number) | null {
+  const made = landformOf(shape, [r2(c[0]), r2(c[1])], r, height, 'shown'); if ('why' in made) return null;
+  const g: Ground = { schema: GROUND_SCHEMA, base: 0, extent: [-1e9, -1e9, 1e9, 1e9], landforms: [made.landform], waters: [] };
+  return (x, z) => { g.base = height(x, z); return heightAt(g, x, z); };
+}
+
 /** The landform folded onto one tile: its new heights, or null when it changes none (`v2/tools/terrain/patch.ts`). */
 export function shaped(was: Int32Array, tx: number, tz: number, l: Landform): Int32Array | null {
   const [x0, z0, x1, z1] = influenceBounds(l), ox = tx * TILE_M, oz = tz * TILE_M, out = new Int32Array(was), g: Ground = { schema: GROUND_SCHEMA, base: 0, extent: [-1e9, -1e9, 1e9, 1e9], landforms: [l], waters: [] };

@@ -239,7 +239,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     boxRef.current = (on) => { if (!on) box.visible = false; };
     let press: { x: number; y: number; drag: boolean; from?: THREE.Vector3; shapes?: { by: number; shape: Shape; r: number } } | null = null, dragTo: THREE.Vector3 | null = null;
     // Ground: its code and its ring, from the first press on it
-    let tool: Ground | null = null, round: InstanceType<Ground['GroundRing']> | null = null, last = 0;
+    let tool: Ground | null = null, round: InstanceType<Ground['GroundRing']> | null = null, last = 0, marks = false; // marks: the ring lies round the thing in the way
     const lies = (x: number, z: number) => w.layer?.model?.terrain.sample(x, z) ?? heightAt(x, z) ?? 0;
     const stopShape = () => { if (press?.shapes) press = null; round?.hide(); setSize(''); if (w.controls) w.controls.enabled = true; };
     toolRef.current = () => { if (!tool) void loadAlone(() => import('./ground-tool.ts')).then((m) => { if (left) return; tool = m; round ??= new m.GroundRing(w.scene); }, () => setNote({ text: 'This tool did not load. Check your connection, then press Ground again.', bad: true })); };
@@ -264,7 +264,11 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const mid = n && nodes && isPlace(nodes, n) ? placeMiddle(n) : null;
       const p = mid ? [mid[0], 0, mid[1]] as const : id && nodes ? placedAt(nodes, id) : null;
       const h = p && heightAt(p[0], p[2]); // a thing that stands higher than the ground is ringed where it stands: a boat on its water, a chair upstairs
-      ring.visible = !!p; if (p) ring.position.set(p[0], (mid ? h ?? p[1] : Math.max(p[1], h ?? p[1])) + 0.05, p[2]);
+      // Ground: what stands in the way is ringed as wide as it is; the small ring is lost on a house
+      const wide = p && nodes && tool && round && live.current.mode === 'ground' ? tool.roundThing(nodes, id!, live.current.entries) : null;
+      if (wide) round!.show(wide.c, wide.r, lies, camera.position.distanceTo(ring.position)); else if (marks) round?.hide();
+      marks = !!wide;
+      ring.visible = !!p && !wide; if (p) ring.position.set(p[0], (mid ? h ?? p[1] : Math.max(p[1], h ?? p[1])) + 0.05, p[2]);
     }, 100);
     /** Whether the selected node is a thing (a place is not dragged, moved or removed here). */
     const thingSelected = () => { const s = live.current.selected, n = s ? buildNodes()?.get(s) : undefined; return !!n && isThing(n); };
@@ -296,7 +300,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         if (b || !tool) { press = null; e.stopPropagation(); e.preventDefault(); return; } // the last one is still on its way
         const g = groundAt(e.clientX, e.clientY); if (!g) return; // past the horizon: the camera
         press.drag = true; press.shapes = { by: e.pointerId, shape: live.current.shape!, r: 0 }; press.from = g; e.stopPropagation(); e.preventDefault(); if (w.controls) w.controls.enabled = false;
-        setNote(null); setSelected(null); setSpot(null); return;
+        if (marks) round!.hide(); marks = false; setNote(null); setSelected(null); setSpot(null); return;
       }
       const from = m === 'name' && !b ? groundAt(e.clientX, e.clientY) : null;
       if (from) {
@@ -316,7 +320,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       if (press.shapes) {
         const p = press.shapes, c = press.from!; if (e.pointerId !== p.by) return;
         e.stopPropagation(); const to = groundAt(e.clientX, e.clientY); if (!to || Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 6) return;
-        p.r = tool!.radiusOf([c.x, c.z], [to.x, to.z]); round!.show([c.x, c.z], p.r, lies, camera.position.distanceTo(c)); setSize(tool!.shapeSaid(p.shape, p.r));
+        p.r = tool!.radiusOf([c.x, c.z], [to.x, to.z]); round!.show([c.x, c.z], p.r, lies, camera.position.distanceTo(c), p.shape); setSize(tool!.shapeSaid(p.shape, p.r));
         return;
       }
       e.stopPropagation();
