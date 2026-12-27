@@ -3664,6 +3664,55 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
 }
 
+/// #11553: how worn and overgrown a thing looks is the creator's to set, streamed as it is written, refused by name
+/// where it does not read, with nothing written, and kept over a restart.
+#[test]
+fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept() {
+    use replica::weathered::F_WEATHERED;
+    let mut w = W::new();
+    let (room, cr, _) = w.furnish();
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |live: &Replica| {
+        let Some(Value::Map(n)) = live.node(cr) else {
+            panic!("the node")
+        };
+        match n.get(&6) {
+            Some(Value::Map(fields)) => fields.get(&F_WEATHERED).cloned(),
+            _ => None,
+        }
+    };
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field: F_WEATHERED,
+        to,
+    };
+    let v = w.live.version();
+    w.edit(w.creator(), v, vec![set(says(&[60, 20]))])
+        .expect("worn and a little overgrown");
+    assert_eq!(held(&w.live), Some(says(&[60, 20])));
+    assert_eq!(held(&w.client), Some(says(&[60, 20])), "the client's copy");
+    let (log, v) = (w.log_hash(), w.live.version());
+    let link = Op::Link {
+        name: 1,
+        ty: Name::new("test:link").expect("a name"),
+        ends: [Ref::Node(cr), Ref::Node(room)],
+        owner: replica::world_model::End::First,
+        field: F_WEATHERED,
+        row: vec![Value::Uint(7)],
+        door: None,
+        bare: false,
+    };
+    for op in [set(says(&[101, 0])), set(says(&[60])), set(Value::Uint(60)), link] {
+        let r = w
+            .edit(w.creator(), v, vec![op.clone()])
+            .expect_err("malformed");
+        assert_eq!((r.op, r.name), (Some(0), "edit.weathered-malformed"), "{op:?}");
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    let reread = w.close();
+    assert_eq!(held(&reread), Some(says(&[60, 20])), "kept across a restart");
+}
+
 /// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set
 /// whole, in rows or on a new thing, with nothing written.
 #[test]

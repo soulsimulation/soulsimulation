@@ -464,6 +464,16 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         &all,
     );
     assert_eq!(v, vec![], "a tint");
+    // How weathered a thing is (#11553): how it looks, too.
+    let old = Value::Array(vec![Value::Uint(60), Value::Uint(20)]);
+    let (_, v) = w.check(
+        creator(),
+        [chair, counter, held]
+            .map(|x| set(x, replica::weathered::F_WEATHERED, &old))
+            .to_vec(),
+        &all,
+    );
+    assert_eq!(v, vec![], "worn and overgrown");
     let shape = Value::Array(vec![Value::Array(
         solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
     )]);

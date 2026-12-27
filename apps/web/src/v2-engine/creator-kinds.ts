@@ -21,7 +21,7 @@ import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-com
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
-import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
+import { alike, drawnState, inHand, kindFieldsNow, paintState, placedOf, thingState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { turningParts } from './seat-turns.ts';
 import { planPlaces } from './plan-entry.ts';
@@ -49,7 +49,7 @@ export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
-  def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
+  def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][]; weathered?: number[];
   line?: number[][]; lineWidth?: number; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
@@ -327,13 +327,12 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
-/** A thing in a hand, its tint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
+/** A thing in a hand, its paint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
  *  (held-entry.ts); a value the shape cannot show (one that changes with time, #10528) is left out, as where the thing stands. */
-const heldTint = (entry: HeldEntry) => tintState(entry.tint?.map(([name, colour]) => [name, colour]));
+const heldPaint = (entry: HeldEntry) => ({ ...paintState({ tint: entry.tint?.map(([name, colour]) => [name, colour]) }), ...(entry.state?.weathered !== undefined ? { weathered: entry.state.weathered } : {}) });
 function heldState(entry: HeldEntry, d: Drawn): Record<string, boolean | number | string> {
   const fields = Object.fromEntries(Object.entries(entry.fields ?? {}).map(([n, v]) => { const big = obj(v)?.big; return [n, typeof big === 'string' && /^-?\d+$/.test(big) ? BigInt(big) : v]; }));
-  const tint = heldTint(entry);
-  return { ...(d.fields ? shownState(fields as Fields, d) : entry.state ?? {}), ...(tint !== undefined ? { tint } : {}) };
+  return { ...(d.fields ? shownState(fields as Fields, d) : entry.state ?? {}), ...heldPaint(entry) };
 }
 /** Whether a picture by a kind's own shape can show this field: its shapes or its table name it, or it says whether the thing
  *  runs; a kind with tags is drawn by code that may read any of them. */
@@ -490,8 +489,7 @@ export class CreatorKinds {
     const d = self ?? (def ? null : this.shapes.get(entry.kind) ?? (node ? this.solidsBox(node) : null));
     if (d) return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
     if (!def) return null;
-    const tint = heldTint(entry);
-    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
+    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...heldPaint(entry) } };
   }
   /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). */
   private pointsOf(kind: string): NonNullable<Drawn['points']> {
@@ -647,7 +645,7 @@ export class CreatorKinds {
     const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
-    return { ...state, tint: tintState(n.tint) ?? '' };
+    return { ...state, tint: '', ...paintState(n) };
   }
 
   /** #11070: the planks the world laid along a thing's line, where they lie, if it did. */
@@ -783,7 +781,7 @@ export class CreatorKinds {
       // point in a world that has some is drawn by its entry's shape, as in a world that has none
       const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
       const old = (form === 'path' && !((n.line?.length ?? 0) >= 2)) || (form === 'area' && !((n.outline?.length ?? 0) >= 3)) ? undefined : scenes;
-      const tint = tintState(n.tint); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
+      const paint = paintState(n); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
@@ -792,14 +790,14 @@ export class CreatorKinds {
       const planks = isBody(n) ? undefined : this.planksOf(id), bare = isBody(n) || (own && !planks && !own.border), way = own || bare ? n : wayOver(n);
       const shaped = bare ? undefined : placedDef(!own ? n.kind : planks ? 'way:bridge' : 'way:garden_wall', way), shape = shaped ? shapeOf(shaped, way) : null;
       if (shaped && shape) {
-        const ref = old ?? shaped.ref, params = planks ? { planks } : way === n ? borderParams(n, own?.border) : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, tint ?? null, params ?? null]), send = !old && need(shaped);
+        const ref = old ?? shaped.ref, params = planks ? { planks } : way === n ? borderParams(n, own?.border) : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, paint, params ?? null]), send = !old && need(shaped);
         live.add(eid);
         const e = m.entities.get(eid);
-        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds((e as Json).params, params) && holds(e.state?.tint, tint) && !send) return;
+        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds((e as Json).params, params) && holds(e.state?.tint, paint?.tint) && holds(e.state?.weathered, paint?.weathered) && !send) return;
         if (send) give(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(params ? { params } : {}), ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(params ? { params } : {}), ...(paint ? { state: { ...paint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         return;
       }
@@ -814,8 +812,8 @@ export class CreatorKinds {
       const libDef = lib ?? (!d && old ? m.resolvedDef?.(old) : undefined), kept = libDef ? thingState(n) : null, drawn = kept ? drawnState(kept, libDef) : null;
       // #5766: a thing's text fields its faces show (a slide is not its state: no def or rebuild follows it)
       if (d?.texts) faces(eid, n, d);
-      const state = d?.fields ? { ...shownState(n.fields as Fields | undefined, d as Drawn), ...(tint !== undefined ? { tint } : {}) }
-        : { ...this.signed(n, libDef, m.entities.get(eid)?.state), ...drawn, ...(tint !== undefined ? { tint } : {}) }; // #9330
+      const state = d?.fields ? { ...shownState(n.fields as Fields | undefined, d as Drawn), ...paint }
+        : { ...this.signed(n, libDef, m.entities.get(eid)?.state), ...drawn, ...paint }; // #9330
       const shown = state && Object.keys(state).length ? state : undefined;
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
       const outline = outlineParam(n);
