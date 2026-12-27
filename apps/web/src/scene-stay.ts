@@ -65,7 +65,7 @@ const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
     return Math.max(Math.atan((Math.tan(round) + .4 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
 };
 /** The camera's place in a room: since when, who was there and whom it is of, how many it showed and what it was worth then; when it was last judged, since when it is worse. `turn`: where it looked and where its people's middle was when it was chosen, and how fast it turns now (m/s; null: it stands); `was`, `goes`: where that middle was a picture ago and how fast it goes, evened out. */
-type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** When another side of them was last looked for, and where the camera stood before. */ sideAt: number; before: V3 | null; /** When a better one was last looked for because it shows only some of them. */ all: number };
+type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** When another side of them was last looked for, and where the camera stood before. */ sideAt: number; before: V3 | null; /** The slow way it goes where they have no other side: `out`: it is the nearer end, and the next goes back. */ goes?: { from: V3; to: V3; at: number; out: V3 | null }; /** When a better one was last looked for because it shows only some of them. */ all: number };
 type Judged = { seen: number; worth: number };
 type Found = { pose: CameraPose; of: string[]; seen: number; worth: number } | null;
 /** A search under way: in which room, for whom, and what the place on screen was worth when it began. */
@@ -334,6 +334,11 @@ export class SceneStay {
     if (Math.hypot(...d) < .03 && Math.hypot(...v) < .03) { T.v = null; return; }
     const next = softTurn(is, is.map((x, i) => x - d[i]) as unknown as V3, v, SPRING, dt); T.v = next.v; at.pose = { ...at.pose, target: next.at };
   }
+  /** #11512: they have no other side: slowly nearer, as far as every head stays whole with the lens as it is, and the next time back. */
+  private nearer(at: Place, ids: readonly string[], aspect: number, now: number): void {
+    const p = at.pose.position as V3, to = at.pose.target as V3, heads = ids.map(id => headOf(this.frame[id])), fits = (q: V3) => holds(q, to, heads, aspect) <= at.pose.fov && heads.every(h => off(q, h) > 1.3) && this.b.rendered.clear(q, .25);
+    const back = at.goes?.out, on = back ?? this.b.rendered.drawn(() => [.2, .14, .08].map(k => at3(p, to, k)).find(fits)); if (on) at.goes = { from: p, to: on, at: now, out: back ? null : p };
+  }
   /** #10946: a scene in a room: the best place for all of its people there at once, kept, the camera turning after them, until they are gone or hidden; then,
    *  after some seconds, the best one by then, with a cut. The planner is not asked. Null: they are in no room. */
   roomShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: true } | null {
@@ -377,14 +382,16 @@ export class SceneStay {
         const better = !!top && (!was || side || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen);
         if (better) { on.room = { room, pose: top.pose, turn: { look: top.pose.target as V3, middle: this.middle(top.of), v: null, was: this.middle(top.of), goes: [0, 0, 0] }, since: now, who: who(ids), of: top.of, seen: top.seen, worth: top.worth, judged: now, listed: was?.listed ?? now, badAt: null, all: now, sideAt: now, before: was ? was.pose.position as V3 : null }; cut = true; this.b.stage?.leave(); }
         // (nothing better: it stands; while it is worth less than it was, that is asked again when its time is up)
-        else if (!partly && !side) {
+        else if (side) this.nearer(was!, ids, aspect, now);
+        else if (!partly) {
           if (ids.some(id => !was!.of.includes(id))) { const middle = this.middle(ids); was!.of = ids; was!.worth = is.worth; was!.turn = { look: was!.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }; }
           Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
         }
       } else if (!was) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${choice.label}:hold`, held: true }; }
     }
-    const at = on.room!; if (!cut) this.turnAfter(at, at.of.filter(id => within(at.room).includes(id)), dt); this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
-    this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
+    const at = on.room!, way = at.goes, k = way ? Math.min(1, (now - way.at) / HOLD.quiet) : 1; if (way && k < 1) at.pose = { ...at.pose, position: at3(way.from, way.to, k * k * (3 - 2 * k)) };
+    if (!cut) this.turnAfter(at, at.of.filter(id => within(at.room).includes(id)), dt); this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
+    this.b.framing = { path: 'view', id: `${choice.key}|room|${(way ? way.out ?? way.to : at.pose.position as V3).map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
   /** #11109: automatic, the planner cuts to several who stand or sit together outdoors: the place the search finds for them, if it

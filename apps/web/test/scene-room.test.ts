@@ -379,7 +379,9 @@ test('the pace: two who talk keep their sides of the picture', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'); let n = 0, next = 0; const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
   const rows = w.play(200, () => { if (clock >= next) { w.says(n++ % 2 ? 'ada' : 'bo'); next = clock + 9; } }); assert.ok(cuts(rows).length >= 4); assert.equal(new Set(rows.map((r) => left(r.pose.position))).size, 1); w.close();
 });
-test('the pace: no other side shows them all, or as well: the picture stands', async () => {
+test('the pace: no other side shows them all, or as well: no cut; slowly nearer, both heads whole and the lens as it is, and back again', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'), p = w.at() as V, wall: Box = p[2]! > 2.4 ? [0, 0, 1.9, 6, 2.6, 1.95] : [0, 0, 2.85, 6, 2.6, 2.9]; w.boxes.push(wall, [3, 0, 0, 3.05, 2.6, 5], [5.2, 0, 0, 5.25, 2.6, 5]); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'));
-  const rows = w.play(60); assert.deepEqual(cuts(rows), []); assert.deepEqual(w.at(), p); w.close();
+  const rows = w.play(60), far = rows.map((r) => Math.hypot(...r.pose.position.map((x, i) => x - p[i]!))), step = far.slice(1).map((d, i) => Math.abs(d - far[i]!)); assert.deepEqual(cuts(rows), []); assert.ok(!sidesOf(w, ['ada', 'bo'], rows).lens);
+  assert.ok(Math.max(...far) > .1, `${Math.max(...far)}`); assert.ok(Math.max(...step) < .01, 'slowly'); assert.ok(far.slice(20 * 20).some((d) => d < .02), 'and back'); assert.equal(new Set(rows.map(() => w.inner.framing!.cut)).size, 1);
+  for (const r of rows.filter((_, i) => i % 20 === 0)) for (const id of ['ada', 'bo']) { const h = headOf(w.frame[id]!.p); assert.ok(w.sees(r.pose.position, id) && [.2, -.2].every((y) => inFrame(r.pose as unknown as CameraPose, 16 / 9, [h[0]!, h[1]! + y, h[2]!])), `${id} ${r.t}`); } w.close();
 });
