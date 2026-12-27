@@ -147,8 +147,7 @@ impl Leaf {
             let place = if held {
                 // Only where its thing is near is it looked up where on it the body is: that reads the thing's entry.
                 let thing = m.pose.frame.node;
-                let on_floor =
-                    |at| crate::edit_places::on_floor(tree, Some(ground), thing, at);
+                let on_floor = |at| crate::edit_places::on_floor(tree, Some(ground), thing, at);
                 let near = |(f, p, _)| off((f, p)).is_some_and(|d| d <= 2 * FAR);
                 on_floor(Vec3::ZERO)
                     .filter(|at| near(*at))

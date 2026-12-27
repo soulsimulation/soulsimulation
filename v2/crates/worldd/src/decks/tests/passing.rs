@@ -536,6 +536,8 @@ fn nobody_slips_through_as_it_shuts() {
         w.step();
     }
     assert!(!w.says(OPENS));
+    let ready = w.t.doors.ready.as_ref().expect("a served world's");
+    assert!(!ready.contains_key(&w.gate), "nobody may go through it now");
     w.send(2, [-60_000, 63_100], OUTSIDE);
     let mut went = false;
     w.go(4_000_000, |w| {
