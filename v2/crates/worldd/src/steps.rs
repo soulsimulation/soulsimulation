@@ -18,8 +18,12 @@ pub(super) use lies_there::Lies;
 #[path = "engine/quiet.rs"]
 mod quiet;
 pub(super) use quiet::Quiet;
+#[path = "engine/backs_out.rs"]
+mod backs_out;
 #[path = "engine/stands_back.rs"]
 mod stands_back;
+#[cfg(debug_assertions)]
+pub(super) use backs_out::Stops;
 #[path = "engine/who_carries.rs"]
 mod who_carries;
 pub(super) use who_carries::Failed;
@@ -5976,6 +5980,7 @@ impl Engine {
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
+        let next = next.map(|wait| self.no_way_out(activity, wait));
         // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
         let kept = || {
             let node = tree.handle(activity).and_then(|h| tree.node(h));
@@ -12344,6 +12349,11 @@ impl Engine {
         }) {
             return Err(stale());
         }
+        // #11485: with a part it gets no further with, it is on its way to set it down elsewhere.
+        if let Some(step) = self.walks_aside(tree, b, (parent, crew), now, busy) {
+            return step;
+        }
+        let c = &b.runner.controller;
         // #9201's count, for a walk with the part in hand: its leader no nearer for [`LED_SAID`] is said, and for
         // [`LED_GIVEN_UP`] the walk is given up, as it is once the place walker gives it up or it is held up.
         let mut over = None;
@@ -12787,18 +12797,10 @@ impl Engine {
         }
         // #9242: held because of somebody who stands beneath its part or whom it keeps from walking on, it carries the
         // part aside, sets it down there and takes it up again once they have gone.
-        match self.goes_aside(tree, b, crew, now, busy) {
-            Some(carried_aside::Step::Walks((_, front, _, ground, point, face))) => {
-                let hands = self.activities.members(crew).ok_or_else(stale)?;
-                let m = hands.iter().find(|m| m.body == front).ok_or_else(stale)?;
-                return Ok(Some(ApproachWalk::Leg(m.clone(), ground, point, face)));
-            }
-            Some(carried_aside::Step::Waits(said)) => return Err(said),
-            Some(carried_aside::Step::Rests(why, stood)) => {
-                return Err(self.rests_aside(tree, b, (parent, crew), (why, stood), now));
-            }
-            None => self.lets_by(tree, b, (parent, crew), now),
+        if let Some(step) = self.walks_aside(tree, b, (parent, crew), now, busy) {
+            return step;
         }
+        self.lets_by(tree, b, (parent, crew), now);
         let c = &b.runner.controller;
         let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
         let hands = self.activities.members(crew).ok_or_else(stale)?;
