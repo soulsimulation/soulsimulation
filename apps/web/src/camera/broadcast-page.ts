@@ -213,7 +213,7 @@ export class BroadcastStage {
     // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
     // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
     const near = this.follow.interior.beside; this.follow.interior.beside = null;
-    if (out.cut || this.with?.lead !== b.lead) {
+    if (out.cut || b.kind === 'scene' || this.with?.lead !== b.lead) {
       const id = near && b.kind !== 'scene' ? Object.keys(f.entities).find((x) => x !== b.lead && Math.hypot(f.entities[x]!.p[0] - near[0], f.entities[x]!.p[1] - near[1], f.entities[x]!.p[2] - near[2]) < 0.3) : undefined;
       this.with = id ? { id, lead: b.lead } : null;
     }

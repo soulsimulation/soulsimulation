@@ -429,6 +429,19 @@ test('somebody who sits down so near that the hands are out of the picture (#111
   assert.ok(seen >= 6, `${seen} cases`);
 });
 
+test('somebody right by the lens (#11164): in a small room too the camera gets away, as far as the room gives; one who only walks by between 1.4 and 1.6 m is let pass', () => {
+  const away: Vec3 = [50, 0, 50]; let left = 0, cases = 0;
+  for (const [w, d] of [[3, 3], [4, 3]]) for (const facing of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    let at: Vec3 | null = null; const a: Vec3 = [w - 0.9, 0, d - 0.9], f = besides(w, d, a, (t, e, look) => { if (t < 20 || !e) return away; const n = Math.hypot(look[0] - e[0], look[2] - e[2]); return at ??= [e[0] + 0.7 * (look[0] - e[0]) / n, 0, e[2] + 0.7 * (look[2] - e[2]) / n]; }, 40, facing);
+    cases++; if (f.at(-1)!.other >= 1.35) left++;
+  }
+  assert.equal(left, cases, `left ${left} of ${cases}`);
+  for (const facing of [0, 1.5, 3, 4.5]) {
+    let e0: Vec3 | null = null, u = [0, 0]; const f = besides(10, 8, [5, 0, 4], (t, e, look) => { if (t < 20 || !e) return away; if (!e0) { e0 = [...e]; const n = Math.hypot(look[0] - e[0], look[2] - e[2]); u = [(look[0] - e[0]) / n, (look[2] - e[2]) / n]; } const x = t - 23; return Math.abs(x) > 3 ? away : [e0[0] + u[0] * 1.25 - u[1] * x, 0, e0[2] + u[1] * 1.25 + u[0] * x]; }, 34, facing);
+    assert.deepEqual(f.filter((q) => q.cut && q.t > 20).map((q) => q.t), [], `facing ${facing}: no cut for one who walks by`);
+  }
+});
+
 test('a place left because somebody came too near (#11164): not for one where another Soul stands right behind the lead', () => {
   const plans = new RoomPlans(room(10, 8)), a: Vec3 = [5, 0, 4], i = plans.map.roomAt(5, 1, 4);
   plans.look = drawn([]);
