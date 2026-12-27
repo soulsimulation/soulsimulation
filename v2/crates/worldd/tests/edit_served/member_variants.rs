@@ -2375,7 +2375,7 @@ fn no_rest(
             (4, 0, 0),
             "{name}: every leave ends and nothing shares volume"
         );
-        let carried = matches!(meets, Meets::Same | Meets::Soul);
+        let carried = matches!(meets, Meets::Same | Meets::Soul | Meets::Beside);
         for k in &holders {
             let got = &answers[k];
             if carried {
@@ -2419,15 +2419,12 @@ fn no_rest(
         } else {
             assert!(held && hands_on.len() == 2, "{name}");
             assert!(
-                !told.contains("member.leave-carried-back") || meets == Meets::Beside,
+                !told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
-            let last = match meets {
-                Meets::Beside => "(member.leave-way-held)",
-                _ => "(carry.unbalanced)",
-            };
             for k in &holders {
-                assert!(answers[k].detail.contains(last), "{name}: {:?}", answers[k]);
+                let said = &answers[k].detail;
+                assert!(said.contains("(carry.unbalanced)"), "{name}: {said}");
             }
         }
         match meets {
@@ -2877,8 +2874,9 @@ fn i9428_a_soul_on_the_old_place_is_said_and_the_frame_goes_back_once_it_has_gon
     way_back("a way back to a Soul", "i9428o", Meets::Soul);
 }
 
-/// A Soul stands beside the held frame, between its carriers: the walk back is sent and does not get going. The
-/// wait then says the crew stands still on its way (`member.leave-way-held`), and the refusal at expiry quotes that.
+/// A Soul stands beside the held frame, between its carriers, and says that it stays: the walk back does not get going
+/// at first, and the wait says that the crew stands still on its way (`member.leave-way-held`). The crew goes on past
+/// that Soul (#11082), lays the frame where it lay, and every leave is accepted.
 #[test]
 fn i9428_a_way_back_that_is_held_up_is_not_said_to_carry_the_part_back() {
     way_back("a way back held up", "i9428b", Meets::Beside);

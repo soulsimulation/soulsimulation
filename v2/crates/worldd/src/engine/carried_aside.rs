@@ -74,6 +74,13 @@ pub(in crate::engine) struct Aside {
     ends: Option<Micros>,
 }
 
+impl Aside {
+    /// What the build says while its crew has a way aside.
+    pub(super) fn goes(&self) -> Option<Refusal> {
+        self.way.as_ref().map(|_| self.said.clone())
+    }
+}
+
 /// Why a crew looks for a place aside.
 #[derive(Clone, Copy)]
 pub(super) enum Because {

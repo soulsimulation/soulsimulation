@@ -3711,11 +3711,7 @@ impl Engine {
                     }
                     let wait = match r.tested {
                         Some(tested) => {
-                            let mut said = self.with_asked(activity, r.refusal, Some(tested));
-                            if let (None, sim::activity::Tested::Body(who)) = (child, tested) {
-                                let rest = self.rest_waits(&tree, (activity, plan), who);
-                                said.detail.push_str(&rest);
-                            }
+                            let said = self.with_asked(activity, r.refusal, Some(tested));
                             BuildWait::Refused(said, Some(tested))
                         }
                         None => {
@@ -3726,6 +3722,17 @@ impl Engine {
                                 wait => wait,
                             }
                         }
+                    };
+                    // #11082: nothing to begin with, and somebody who stays is why: whether all that is left waits for them.
+                    let wait = match wait {
+                        BuildWait::Refused(mut said, Some(sim::activity::Tested::Body(who)))
+                            if child.is_none() =>
+                        {
+                            said.detail
+                                .push_str(&self.rest_waits(&tree, (activity, plan), who));
+                            BuildWait::Refused(said, Some(sim::activity::Tested::Body(who)))
+                        }
+                        wait => wait,
                     };
                     self.build_wait(&mut tree, activity, Some(wait), now);
                     continue;
@@ -3909,6 +3916,10 @@ impl Engine {
             // #8717: a crew with a carrier still on its way to its place by the part says so while it goes on.
             // #9201: a crew whose leader has come no nearer its place for [`LED_SAID`] says so too, no fact stated.
             let led = child.and_then(|a| {
+                // #11082: on its way aside with its part it says that, and not in turns why it goes aside.
+                if let Some(said) = self.asides.get(&a).and_then(Aside::goes) {
+                    return Some(said);
+                }
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
                 if out {
@@ -12471,6 +12482,20 @@ impl Engine {
                         _ => {}
                     }
                 }
+                // #11082: nobody is in the leader's own way, but by the way of what it leads stands one whom the build has
+                // named: the count goes on to its end, and the place is passed over for them.
+                Some(BuildWait::Off { join, kept, .. })
+                    if *join == m.intent
+                        && kept.by.is_none()
+                        && matches!(kept.until, Until::At(_))
+                        && (self.led_stalls.get(&crew))
+                            .is_some_and(|l| led_stalled(l.2, now) == Stalled::Said)
+                        && (self.led_near.get(&crew).and_then(|s| s.named)).is_some_and(
+                            |(id, was)| {
+                                (c.body(id)).is_some_and(|p| apart(was, p.pose.position) < LED_NEARER)
+                                    && self.visible_beside(tree, parent, id)
+                            },
+                        ) => {}
                 Some(BuildWait::Off { join, at, kept, .. }) if *join == m.intent => {
                     let (why, named) = off_given_up(kept, |id| {
                         self.open_obstacle(tree, id) && self.visible_beside(tree, parent, id)
