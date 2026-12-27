@@ -68,6 +68,16 @@ const tableOf = (ctx: MeshCtx): LookRow[] => (Array.isArray(ctx.args?.looks_tabl
  *  out here from its three stored numbers each frame, with nothing sent by the world; the page that knows world time sets it. */
 let looksClock: () => number | bigint | null = () => null;
 export function setLooksClock(clock: () => number | bigint | null) { looksClock = clock; }
+/** That moment, for what else is drawn by world time; null while the page has none. */
+export const looksNow = (): number | bigint | null => looksClock();
+/** Things with a part that goes by itself (a clock's hand). They are placed before each picture, for the moment it is made
+ *  from: placed while they are drawn, the first picture of a still or of a jump back would show where the hand was before. */
+type Goes = { root: THREE.Object3D; step(): void; away: number };
+const going = new Set<Goes>();
+/** Places every such thing for the moment `setLooksClock` tells; the page calls it once that moment is set. One that is in
+ *  no scene for AWAY pictures is let go of, and taken up again when it is drawn. */
+const AWAY = 300;
+export function placeGoing(): void { for (const g of going) { if (g.root.parent) g.away = 0; else if (++g.away > AWAY) { going.delete(g); continue; } g.step(); } }
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
@@ -79,9 +89,17 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
     const moved = new Set(table.flatMap((r) => [r.part, ...Object.values(r.at ?? {})]).filter((x): x is string => typeof x === 'string'));
     const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
     let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });
+    // all of it moves (a mill's sails alone): on one that none hides
+    if (!mesh && !table.some((r) => r.do === 'show' || r.do === 'pick' || r.do === 'scale')) root.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh ??= o; });
+    // a part that goes by itself keeps its matrix live, as a turning wheel's does; one that only changes colour need not
+    const goes = new Set(table.filter((r) => { const v = state[r.field]; return (r.do === 'rotate' || r.do === 'slide') && isTimed(v) && Number(v.per_s) !== 0; }).map((r) => r.part));
+    if (goes.size) root.traverse((o) => { if (goes.has(o.userData.role as string)) o.userData.animates = true; });
+    let last = ''; const step = () => { const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
+    const self: Goes | null = goes.size ? { root, step, away: 0 } : null;
+    if (self) going.add(self);
     if (mesh) {
-      root.userData.looksTimed = true; let last = ''; const before = mesh.onBeforeRender;
-      mesh.onBeforeRender = function (...a) { before.apply(this, a); const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
+      root.userData.looksTimed = true; const before = mesh.onBeforeRender;
+      mesh.onBeforeRender = function (...a) { before.apply(this, a); if (self) going.add(self); step(); };
     }
   }
   if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it

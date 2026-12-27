@@ -201,7 +201,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const ring = turningParts(entry as Parameters<typeof turningParts>[0]), rides = (r: unknown) => { const a = obj(r as Json); return a?.do === 'rotate' && !!ring?.parts.has(String(a.part)); };
   if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r) && !rides(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
-    : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
+    : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)), ...(f.type === 'timed' ? Object.fromEntries((['min', 'max'] as const).flatMap((k) => (typeof (f as Json)[k] === 'number' ? [[k, (f as Json)[k]]] : []))) : {}) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
   const tags = tagsOf(entry);
   // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
@@ -310,13 +310,16 @@ function wayWidth(def: StoredDef, w = 0): { width: number } {
 }
 const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
-/** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
- *  where it is drawn, so it is left out here), a permille as a fraction. */
-export function lookState(fields: Fields | undefined, defs: Record<string, EntryField>): Record<string, boolean | number | string> {
-  const out: Record<string, boolean | number | string> = {};
+/** A value of a thing's state as its picture reads it. A timed one goes as its three stored numbers: what it is at the
+ *  moment shown is worked out where it is drawn (gen-mesh/vocab-look.ts), with nothing sent. */
+type Shown = boolean | number | string | { value: number; per_s: number; set_us: number };
+/** A thing's state as its def's picture reads it, from its node's fields: a permille as a fraction. */
+export function lookState(fields: Fields | undefined, defs: Record<string, EntryField>): Record<string, Shown> {
+  const out: Record<string, Shown> = {};
   for (const [k, v] of Object.entries(kindState(fields, defs))) {
     if (typeof v === 'boolean' || typeof v === 'string') out[k] = v;
     else if (typeof v === 'number' || typeof v === 'bigint') out[k] = drawnValue(defs[k], Number(v)) as number;
+    else out[k] = { value: Number(v.value), per_s: Number(v.per_s), set_us: Number(v.set_us) };
   }
   return out;
 }
@@ -329,7 +332,7 @@ function lit(d: Drawn | null, was: { light?: unknown; lights?: unknown } | undef
   return { ...d, def: { ...d.def, components, ref: d.def.ref.replace(/@1$/, '-lit@1'), name: `${d.def.name}-lit`, hash: hashOf([d.def.hash, components]) } };
 }
 /** `lookState`, and for a kind that lights the room, whether it runs: `on`, from its field that can be `off`. */
-function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolean | number | string> {
+function shownState(fields: Fields | undefined, d: Drawn): Record<string, Shown> {
   const out = lookState(fields, d.fields!), c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
   if (d.shine) {
     const args = (d.def.make as { args?: Json }).args ?? {}, held = { ...Object.fromEntries(Object.entries(d.def.state ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default])), ...out };
@@ -340,9 +343,9 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
 }
 
 /** A thing in a hand, its tint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
- *  (held-entry.ts); a value the shape cannot show (one that changes with time, #10528) is left out, as where the thing stands. */
+ *  (held-entry.ts). */
 const heldTint = (entry: HeldEntry) => tintState(entry.tint?.map(([name, colour]) => [name, colour]));
-function heldState(entry: HeldEntry, d: Drawn): Record<string, boolean | number | string> {
+function heldState(entry: HeldEntry, d: Drawn): Record<string, Shown> {
   const fields = Object.fromEntries(Object.entries(entry.fields ?? {}).map(([n, v]) => { const big = obj(v)?.big; return [n, typeof big === 'string' && /^-?\d+$/.test(big) ? BigInt(big) : v]; }));
   const tint = heldTint(entry);
   return { ...(d.fields ? shownState(fields as Fields, d) : entry.state ?? {}), ...(tint !== undefined ? { tint } : {}) };
@@ -655,7 +658,7 @@ export class CreatorKinds {
 
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
-  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
+  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, Shown> {
     const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
@@ -782,7 +785,7 @@ export class CreatorKinds {
         else prior.shown = self.def.ref;
         faces(eid, n, self);
         const state = self.fields ? shownState(n.fields as Fields | undefined, self) : {};
-        if (e.def !== self.def.ref || need(self.def) || Object.keys(state).some(k => e.state?.[k] !== state[k])) {
+        if (e.def !== self.def.ref || need(self.def) || Object.keys(state).some(k => !holds(e.state?.[k], state[k]))) {
           if (need(self.def)) defs.push(self.def);
           upserts.push({ ...e, id: eid, def: self.def.ref, state: { ...e.state, ...state } });
         }

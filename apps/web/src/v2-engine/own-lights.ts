@@ -7,7 +7,7 @@ import { declaredState, looks } from '../../../../packages/form-rules/src/looks.
 
 type Shape = Record<string, unknown> & { at?: unknown };
 type Light = { color: string; range: number; at: [number, number, number] };
-export type OwnLights = { /** How much stronger its glow is drawn than its paint alone would (kit.mesh.ts `glow_gain`): 1, 2 or 4. */ gain: number; lights: Light[]; /** The parts that shine: each its role, or null for a fixed one that always does. */ parts: (string | null)[] };
+export type OwnLights = { /** How much stronger its glow is drawn than its paint alone would (kit.mesh.ts `glow_gain`): 1, 2, 4 or 8. */ gain: number; lights: Light[]; /** The parts that shine: each its role, or null for a fixed one that always does. */ parts: (string | null)[] };
 
 /** As many lights as a def may name. */
 const MOST = 8;
@@ -17,8 +17,9 @@ const TOGETHER = 1.2;
 const BULB = 0.12;
 /** A light that would reach less than this (metres) lights nothing worth a pool; none reaches further than a tall lamp's. */
 const LEAST = 2.5, FURTHEST = 14;
-/** A flame's light, whatever the logs under it are painted. */
-const FIRE = '#ff9448';
+/** A flame's light, whatever the logs under it are painted; and how much of the shape it plays in shines, so that a fire
+ *  reaches as far as the library's do. */
+const FIRE = '#ff9448', FLAMES = 0.25;
 const HEX = /^#[0-9a-f]{6}$/i;
 const nums = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number' && Number.isFinite(x)) : typeof v === 'number' && Number.isFinite(v) ? [v] : []);
 
@@ -52,14 +53,14 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
     if (glow <= 0 || at.length !== 3 || s.when !== undefined) continue;
     const named = typeof s.tint === 'string' ? palette[s.tint] : undefined, own = typeof s.color === 'string' ? s.color : undefined;
     const c = fire ? FIRE : [named, own].find((x) => x && HEX.test(x)) ?? '#ffe9c4';
-    const rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), side = area(s), weight = side * glow * bright(rgb);
+    const rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), side = area(s) * (fire ? FLAMES : 1), weight = side * glow * bright(rgb);
     if (weight > 0) found.push({ at: shiningAt(s, at), rgb, side, weight, fire, part: typeof s.role === 'string' ? s.role : null });
   }
   if (!found.length) return null;
-  // what lights the grass is the brightest thing there: a glow of a dark paint shines stronger, in three steps (each is a
+  // what lights the grass is the brightest thing there: a glow of a dark paint shines stronger, in steps (each is a
   // material of its own)
   const lit = found.filter((f) => !f.fire), much = lit.reduce((n, f) => n + f.side, 0), pale = much ? lit.reduce((n, f) => n + f.side * bright(f.rgb), 0) / much : 1;
-  const gain = pale < 0.2 ? 4 : pale < 0.45 ? 2 : 1;
+  const gain = pale < 0.1 ? 8 : pale < 0.2 ? 4 : pale < 0.45 ? 2 : 1;
   found.sort((a, b) => b.weight - a.weight);
   const reach = (weight: number) => Math.min(FURTHEST, 13 * Math.sqrt(Math.sqrt(weight)));
   // the strongest first; what shines in about the same colour within a good part of a light's own reach adds to it and makes

@@ -44,10 +44,7 @@ test('each is a definition the world model builds, of its own size, and the page
 
 test('what the kit refuses is boxed, and only that', () => {
   const boxed = Object.entries(BAD).filter(([, e]) => quiet(() => kindDef('mine:bad@12200000000000aa', bytes(e))!).got.def.name.endsWith('-box')).map(([what]) => what);
-  // a loft and a hole are drawn (#11565); one that asks for the old look has neither
-  const drawn = ['a loft', 'a hole'], old = (e: any) => ({ ...e, looks: { shape: { ...e.looks.shape, v: 1 } } });
-  assert.deepEqual(boxed.slice(0, 3), Object.keys(BAD).slice(0, 5).filter((what) => !drawn.includes(what)));
-  for (const what of drawn) { assert.ok(!boxed.includes(what), what); assert.ok(quiet(() => kindDef('mine:bad@12200000000000aa', bytes(old(BAD[what])))!).got.def.name.endsWith('-box'), what); }
+  assert.deepEqual(boxed.slice(0, 5), Object.keys(BAD).slice(0, 5));
   assert.ok(!kindDef('mine:good@12200000000000ab', bytes(GOOD))!.def.name.endsWith('-box'));
 });
 
