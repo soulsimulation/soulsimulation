@@ -37,7 +37,8 @@ directoryd site-operator approve <request id> --account <account id> --computer 
 
 The request id is the `aq_...` at the end of the link that `login <world url> --operator` prints. **Take it only from a
 login you have just started yourself, on a computer you know, never from a message, an issue or a page:** whoever started
-it can edit every world of the site afterwards. `--computer` is the name that computer goes by; if the request comes from
+it can edit every world of the site afterwards. `--computer` is the name that computer goes by: give it one of its own
+with `--device "<name>"` at its first `login`, else it is called `this computer`, as most are. If the request comes from
 another one, nothing is approved, and the refusal says which computer and agent it is from, its code and its age.
 `--pairing` is the file the directory's own `--pairing` names; the directory goes on running.
 

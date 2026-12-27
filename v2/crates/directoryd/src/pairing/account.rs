@@ -152,7 +152,7 @@ const BY_HAND_WITHIN: u64 = 60 * 60;
 
 /// The pairing store, opened beside the running directory by the program an administrator runs on its machine
 /// (`directoryd site-operator approve | end`): whoever may write the file may do this, and nobody else. Only operators'
-/// requests are answered here, one by its id at a time, and no token or secret is read.
+/// requests are answered here, one by its id at a time; no token is made here, and no secret is said.
 pub(crate) struct ByHand(Connection);
 
 impl ByHand {
