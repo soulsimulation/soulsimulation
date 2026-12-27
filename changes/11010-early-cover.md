@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-On a phone with a slow connection the loading cover no longer goes while things are still missing from the first picture.
+On a phone the loading cover no longer goes early while things are still missing from the first picture.
