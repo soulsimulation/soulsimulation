@@ -136,6 +136,7 @@ export class BroadcastStage {
     prior: readonly { move: string; scale: string | null }[] = [], mine?: ReadonlySet<string>, story?: string): StageShot | StageRound | 'reject' | null {
     // #5765: the planner is handed its own last view, not the one a pan or zoom made of it (#6577: nor the one a move
     // round a story made)
+    const looks: Vec3 | null = f.shown ? [look[0], look[1], look[2]] : null;
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
     this.screens = this.screens.filter((x) => x.until > now);
@@ -237,7 +238,7 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const m = this.moves.apply({ t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
+    const m = this.moves.apply({ t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
