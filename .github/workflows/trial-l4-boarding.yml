@@ -1,0 +1,66 @@
+name: trial-l4-boarding
+on: { push: { branches: [trial/l4-boarding] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  places:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: v200, refs: "fd82eb49c3" }
+          - { name: main, refs: "d6df46946f61c9d79db608435ba8e423c3904c20" }
+          - { name: oars, refs: "f7faf87ee1025c4aa80900771e053dfac4c6c3ec" }
+          - { name: mended, refs: "f7faf87ee1025c4aa80900771e053dfac4c6c3ec dae0a6b6f7421b34325f16513c6e2c9c1ca84a3e a47fc302c65a14d7c378d25f9685114745ac4bfc" }
+    name: places-${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: The heads, joined here
+        run: |
+          cp .trial/stand.py /tmp/stand.py
+          git config user.name trial; git config user.email trial@example.invalid
+          set -- ${{ matrix.refs }}
+          git checkout -q --detach "$1"; shift
+          for r in "$@"; do git merge -q --no-edit "$r"; done
+          git log --graph --oneline -12 | cat; echo "TREE $(git rev-parse HEAD^{tree})"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: The mend's own checks
+        if: matrix.name == 'mended'
+        working-directory: v2
+        run: |
+          cargo fmt --all --check || echo "FORMAT differs"
+          cargo clippy --locked -q -p worldd -p sim --lib -- -D warnings || echo "CLIPPY finds"
+          cargo test --release --locked -p worldd --lib -- places place_classes edit_places no_reach 2>&1 | grep -E "^test result|FAILED|panicked|^error|^  *-->" || true
+      - run: python3 /tmp/stand.py
+      - working-directory: v2
+        run: cargo build -q --release -p walk-gate
+      - name: Where every place is taken from
+        run: |
+          mkdir -p /tmp/stand; export STAND='*'
+          one() { node v2/tools/import-eden/export/export.ts --template "worlds/templates/$1.json" ${3:+--map $3} --out /tmp/$1.json || { echo "$1: no facts"; return 0; }
+            v2/target/release/walk-gate /tmp/$1.json --name $1 --entry $2 --kinds content/kinds 2> /tmp/stand/$1.txt > /dev/null || true; echo "$1 $(grep -c '^STAND' /tmp/stand/$1.txt)"; }
+          one eden-2026 132.5,42.0 content/worlds/eden/map.json; grep 'canoe\|rowing\|e_21e423f2' /tmp/stand/eden-2026.txt | cut -c1-260 | head -30
+          cp /tmp/stand/eden-2026.txt /tmp/stand/eden-canal.txt; one eden-2026 0,0 content/worlds/eden/map.json
+          for t in mars-two mars-bombay-beach mars-camp littlemartians-garden hello-hamlet conference-rehearsal; do one $t 0,0; done
+      - if: matrix.name == 'mended'
+        name: The boats of Eden, in a running world
+        working-directory: v2
+        run: |
+          cargo build -q --release -p worldd -p import-eden
+          export EDEN_FACTS=/tmp/eden-2026.json EDEN_2026_FACTS=/tmp/eden-2026.json
+          cargo test --release --locked -p worldd --test eden -- --ignored --nocapture --test-threads=2 a_soul_boards a_soul_rows a_soul_sails 2>&1 | grep -E "^test |test result|refused|panicked|seat at|answer at" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: 'places-${{ matrix.name }}', path: /tmp/stand, retention-days: 3 }
