@@ -6163,7 +6163,7 @@ pub fn part_of(
         .unwrap_or(n.kind().as_str());
     let ty = audience::link_type(kind, link);
     // #11537: whoever god mode's `own` gave it to. A mark is told to everyone, as a private thing's refusal tells it.
-    if let Some(owner) = who_may::owner_by_mark(tree, node, &ty) {
+    if let Some(owner) = who_may::owner_by_mark(tree, node, entry, &ty) {
         return (owner, true);
     }
     let links: Vec<_> = tree
