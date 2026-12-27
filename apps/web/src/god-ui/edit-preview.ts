@@ -158,7 +158,8 @@ export class EditPreview {
     // a flat arrow head that points to +z, the front of every kind
     const mark = new THREE.BufferGeometry();
     mark.setAttribute('position', new THREE.Float32BufferAttribute([-0.6, 0, 0, 0, 0, 0.25, 0, 0, 0.8, 0.6, 0, 0], 3));
-    mark.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(8).fill(0.5), 2)); mark.setIndex([0, 1, 2, 1, 3, 2]);
+    // (its uv is 0 along its outline and nowhere else, so it gets the dark edge too)
+    mark.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0, 0, 0], 2)); mark.setIndex([0, 1, 2, 1, 3, 2]);
     this.shapes = [box, mark];
     this.aimed = new BoxPicture(box, mark); this.out = new BoxPicture(box, mark);
     this.group.name = 'edit-preview'; this.group.add(this.aimed.group, this.out.group);
