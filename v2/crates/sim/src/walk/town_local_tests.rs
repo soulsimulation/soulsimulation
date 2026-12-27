@@ -5888,7 +5888,7 @@ fn i11437_a_rail_in_a_hollow_and_what_is_laid_under_it_are_cut_alone_and_equal_t
         ("a deck at the rail's height, a floor of its own", -850, true),
         ("a deck at level 0 over the rail", 100, false),
     ] {
-        let p = platform(&t, &floor, at(0), (2, 2), y, 910);
+        let p = platform(&t, &floor, at(0), (2_000, 2_000), y, 910);
         step(&mut t, what, &p, shut);
         let deck = new_id(&t, 910);
         let p = part_on(&t, deck, vec![Change::Remove { node: deck }]);
