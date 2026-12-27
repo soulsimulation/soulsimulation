@@ -13,11 +13,12 @@ export const CARD_WAITS_MS = 3000;
 const CUT_M = 8, CUT_COS = 0.5;
 
 export class PhonePrograms {
-  private readonly first = new FirstPicture(CARD_WAITS_MS);
+  private readonly first: FirstPicture; private readonly dressMs: number;
   private readonly renderer: THREE.WebGLRenderer; private readonly scene: THREE.Scene; private readonly camera: THREE.Camera; private readonly sun: () => THREE.Object3D | null | undefined;
   private on = false; private readonly was = new THREE.Vector3(NaN); private readonly wasTo = new THREE.Vector3(); private readonly to = new THREE.Vector3();
-  /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). */
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun; }
+  /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). `longest`, `through`: see FirstPicture; `dressMs`: so long
+   *  at most the card stays after the first whole picture for Souls who are still plain markers. */
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, { longest = CARD_WAITS_MS, through = false, dressMs = 0 } = {}) { this.first = new FirstPicture(longest, through); this.dressMs = dressMs; this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun; }
 
   /** Behind the card, once the near world stands. True: the frames ask for their programs themselves and nobody need link the scene; the
    *  card waits while `waiting`. False: this browser cannot tell whether a program is ready, link the scene as ever. */
@@ -27,10 +28,10 @@ export class PhonePrograms {
   }
   /** The first picture is not whole yet. */
   get waiting(): boolean { return this.on && this.first.waiting; }
-  /** TRIAL (`?dress=1`): and so long at most after it for the figures of Souls who are still plain markers. */
+  /** The card stays: for the first whole picture, and then a moment for the figures of Souls who are still plain markers (`plain` of them). */
   holds(plain: number): boolean {
     if (this.waiting) return true; if (!this.on || this.dressed) return false; this.whole ||= performance.now();
-    if (plain && new URLSearchParams(location.search).get('dress') === '1' && performance.now() - this.whole < 1000) return true; this.dressed = true; return false;
+    if (plain && performance.now() - this.whole < this.dressMs) return true; this.dressed = true; return false;
   }
   private whole = 0; private dressed = false;
   /** Before a frame is drawn. True: do not draw it, the graphics card is still at the last programs and the card covers the page. */
