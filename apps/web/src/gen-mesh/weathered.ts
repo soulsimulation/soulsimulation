@@ -4,6 +4,7 @@
 // What a shape is made of rides in its corners' word (`weatheredAttribute`), so that a whole kit stays one draw. Where stains, rust
 // and dust lie follows the place in the world, so no two alike things wear alike and a joined batch draws as its pieces do; ribs,
 // boards and the height over the foot follow the kit.
+import { MEAN_NOISE } from './mean-noise.ts';
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { SOFT_CUT } from './soft-cut.ts';
@@ -43,14 +44,6 @@ export function plainShapes(shapes: readonly KitShape[], colorOf: (material: Mat
   return out;
 }
 
-const NOISE = /* glsl */`
-// The noise of what the weather did (#10723): by place, which may be kilometres from the middle, so its cells repeat after
-// 512 to stay exact; cell is its size in metres and px a pixel's: what is finer than a pixel is its own mean.
-float oldHash(vec2 p){p=fract(mod(p,512.)*vec2(.1031,.1130));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y);}
-float oldNoise(vec2 at,vec2 cell,float px){vec2 p=at/cell,i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- float v=mix(mix(oldHash(i),oldHash(i+vec2(1.,0.)),f.x),mix(oldHash(i+vec2(0.,1.)),oldHash(i+vec2(1.,1.)),f.x),f.y);
- return mix(v,.5,smoothstep(.35,1.,px/min(cell.x,cell.y)));}
-`;
 /** What the weather did to a painted, ribbed or plastered face; `rust` of painted steel is held by a test. */
 export const WEATHER = /* glsl */`
    float axis=floor(ring/16.),kind=ring-axis*16.;bool pane=kind>9.5;vec2 half2=vec2(0.);
@@ -174,7 +167,7 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   if (from < 0 || to < 0 || main < 0 || main > from) throw new Error('weathered: the surface program has no patterns to stand in for');
   // the evening's strength and how many rooms are lit at this hour, where the page has its night (WorldNightLights.ts), as building-windows.ts reads them
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
-  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\nfloat oldRoof=1.;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  shader.fragmentShader = `${f.slice(0, main)}${MEAN_NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\nfloat oldRoof=1.;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
   if (leaves && shader.uniforms) shader.uniforms.uLeafCut = SOFT_CUT;
   // its own stains are all it wears: the page's fine mottle and bump for plain surfaces (WorldLook.ts) lay on a white wall as rows of pale squares
   if (!leaves) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#undef EDEN_DETAIL_PARS\n#include <normal_fragment_maps>');
