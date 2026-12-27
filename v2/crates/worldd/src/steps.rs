@@ -6431,8 +6431,10 @@ impl Engine {
                     return Ok((Some((part, slot)), places));
                 }
             }
-            // Where nobody takes it over, all who carry it reach it in its place.
-            if goes.is_none() && matches!(raise, Ok(None)) {
+            // Where nobody takes it over, all who carry it reach it in its place. One that lies on a floor of the build is
+            // fetched down first.
+            let fetched = lies_above(tree, part, (plan, ground));
+            if goes.is_none() && !fetched && matches!(raise, Ok(None)) {
                 self.reached(tree, b, (plan, slot, part), carry, (members, free))?;
             }
             let up = match &goes {
@@ -6529,7 +6531,7 @@ impl Engine {
             }
             let (hands, _) = hands.split_at(carry);
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
-            if lies_above(tree, part, (plan, ground)) {
+            if fetched {
                 let places =
                     self.fetch_places(tree, (b, now), (build, plan, ground), part, hands)?;
                 return Ok((Some((part, slot)), places.ok_or_else(missing)?));
