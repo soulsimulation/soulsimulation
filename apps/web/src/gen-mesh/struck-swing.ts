@@ -12,7 +12,7 @@ export function ropeSwing(s: number): number {
 /** The strokes the page is told: the past's own and the live ones, since a kept window of the past may reach past a ring it was read
  *  before (struck.ts). Taken when first asked for: the entity layer is in the page's first loading phase, their code is not. */
 let told: ((now: number) => Struck[]) | null = null, asked: Promise<void> | null = null;
-export const strokesTold = (): Promise<void> => asked ??= Promise.all([import('../v2-engine/history.ts'), import('./link-ends.ts')]).then(([past, live]) => {
+export const strokesTold = (): Promise<void> => asked ??= Promise.all([import('../v2-engine/history-now.ts'), import('./link-ends.ts')]).then(([past, live]) => {
   told = (now) => [...past.v2History()?.struck?.(now) ?? [], ...live.linkEnds()?.struck?.() ?? []];
 }, () => { asked = null; });
 
