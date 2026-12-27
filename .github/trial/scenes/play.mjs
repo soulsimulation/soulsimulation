@@ -1,7 +1,7 @@
 // TRIAL, never merged: two scenes of a fresh Eden world with scripted Souls, seen on its page as they happen, then again
 // from the world's history: a picture saved on an easel, and a rowing boat rowed over the lake.
 //   node .github/trial/scenes/play.mjs easel|works|boat
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startOldPage } from '../../../tools/playtest/arena/new-engine/old-page.mjs';

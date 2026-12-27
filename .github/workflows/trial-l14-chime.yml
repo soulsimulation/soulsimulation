@@ -35,8 +35,8 @@ jobs:
       - name: deck
         if: always()
         run: |
-          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp
-          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=trial/l14-chime
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp; mkdir -p films/deck
+          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films/deck SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=trial/l14-chime
           node .github/trial/scenes/play.mjs deck
       - if: always()
         run: rm -f films/*.webm; ls -l films
