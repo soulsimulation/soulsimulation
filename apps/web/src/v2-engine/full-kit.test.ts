@@ -1,0 +1,70 @@
+// A creator's own shapes in the kit's contract 2 (full-kit.ts) and the light of their glow (own-lights.ts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { kindDef } from './creator-kinds.ts';
+import { drawnFull, fullKit } from './full-kit.ts';
+import { ownLights, shines } from './own-lights.ts';
+import { buildKit } from '../gen-mesh/kit.mesh.ts';
+import { MaterialLib } from '../gen-mesh/materials.ts';
+
+const rev = 'a'.repeat(16);
+const bytes = (r: object) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', owner: 'thing', text: { card: 'a thing' }, ...r }));
+const looked = (shape: object, more: object = {}, kind = 'mine:thing') => kindDef(`${kind}@${rev}`, bytes({ kind, geometry: { bounds_mm: [2000, 2000, 2000] }, looks: { shape, ...(more as { looks?: object }).looks }, ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== 'looks')) }))!;
+const args = (d: ReturnType<typeof looked>) => (d.def.make as unknown as { args: { v?: number; surfaces?: boolean; shapes: Record<string, unknown>[] } }).args;
+const lib = new MaterialLib();
+const meshes = (a: object) => { const out: THREE.Mesh[] = []; buildKit(a as never, { materials: lib, tint: (_t: unknown, c: string) => c } as never).traverse((o) => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh); }); return out; };
+const ball = { kind: 'sphere', at: [0, 1000, 0], r: 300, color: '#ff3c00', glow: 600 };
+
+test('an unmarked record is drawn as before; one that says v: 2 gets the whole kit', () => {
+  assert.equal(drawnFull(false), false); assert.equal(drawnFull(true), true);
+  const plain = looked({ shapes: [ball] }), full = looked({ v: 2, shapes: [ball] });
+  assert.equal(args(plain).v, undefined); assert.equal(plain.def.components.lights, undefined); assert.equal(plain.shine, undefined);
+  assert.equal(args(full).v, 2); assert.equal(args(full).surfaces, true);
+  assert.notEqual(plain.def.hash, full.def.hash);
+});
+test('geometry parts are marked in the geometry, and their holes are in metres', () => {
+  const ring = [[-200, -200], [200, -200], [200, 200], [-200, 200]], outer = ring.map((p) => p.map((x) => x * 4));
+  const d = kindDef(`mine:wall@${rev}`, bytes({ kind: 'mine:wall', geometry: { v: 2, bounds_mm: [1600, 200, 1600], parts: [{ kind: 'extrude', at: [0, 0, 0], h: 200, polygon: outer, holes: [ring], material: 'stone' }] } }))!;
+  assert.deepEqual(args(d).shapes[0].holes, [[[-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2]]]);
+  assert.ok(!d.def.name.endsWith('-box'));
+});
+test('the world\'s own kinds and the page\'s keep their look', () => {
+  assert.equal(args(looked({ v: 2, shapes: [ball] }, {}, 'eden:thing')).v, undefined);
+});
+test('a coloured glow keeps its colour, metal shines, a wall has its hole, a board its words', () => {
+  const glow = meshes(fullKit({ shapes: [{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 0.6 }] }))[0];
+  assert.ok(glow.name.startsWith('kit:paint:') && (glow.material as THREE.MeshStandardMaterial).userData.kitGlowIntensity > 0);
+  const metal = meshes(fullKit({ shapes: [{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1], material: 'metal' }] }))[0];
+  assert.ok((metal.material as THREE.MeshStandardMaterial).metalness > 0);
+  const board = meshes(fullKit({ shapes: [{ kind: 'box', at: [0, 1, 0], size: [1, 1, 0.1], material: 'wood', faces: [{ side: 'front', text: 'THE SEA' }] }] }));
+  assert.equal(board.length, 2);
+  const loft = fullKit({ shapes: [{ kind: 'loft', at: [0, 0, 0], h: 2, polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], top: [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]] }] }) as { v?: number };
+  assert.equal(loft.v, 2);
+});
+test('what contract 2 refuses is drawn as before, an idle field is only left out', () => {
+  const odd = { shapes: [{ kind: 'nothing-we-know', at: [0, 0, 0] }] };
+  assert.equal(fullKit(odd), odd);
+  const own = { v: 1, shapes: [{ kind: 'box', at: [0, 0, 0], size: [1, 1, 1] }] };
+  assert.equal(fullKit(own), own);
+  const idle = fullKit({ shapes: [{ kind: 'box', at: [0, 0, 0], size: [1, 1, 1], arc: 1 }] }) as { v?: number; shapes: Record<string, unknown>[] };
+  assert.equal(idle.v, 2); assert.equal('arc' in idle.shapes[0], false);
+});
+test('a glow lights the ground in its colour, a pinprick does not, near ones are one light', () => {
+  const one = ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#800000', glow: 0.6 }])!;
+  assert.equal(one.lights.length, 1); assert.equal(one.lights[0].color, '#ff0000'); assert.deepEqual(one.lights[0].at, [0, 1, 0]);
+  assert.ok(one.lights[0].range > 5 && one.lights[0].range <= 14);
+  assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }]), null);
+  assert.equal(ownLights([{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1] }]), null);
+  const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
+  assert.ok(ownLights(row)!.lights.length <= 8);
+  assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
+});
+test('a lamp that is out lights nothing: its glow, its flame or the lamp itself put away by the looks table', () => {
+  const table = [{ part: 'bulb', field: 'lit', do: 'glow', at: { true: 1000, false: 0 } }], fire = [{ part: 'fire', field: 'burning', do: 'flame', at: { true: 1000, false: 0 } }];
+  assert.equal(shines(['bulb'], table, { lit: true }), true); assert.equal(shines(['bulb'], table, { lit: false }), false);
+  assert.equal(shines([null], table, { lit: false }), true); assert.equal(shines(['bulb', 'other'], table, { lit: false }), true);
+  assert.equal(shines(['fire'], fire, { burning: false }), false);
+  const logs = ownLights([{ kind: 'cyl', at: [0, 0.2, 0], r: 0.4, h: 0.3, role: 'fire', color: '#4a3220' }], {}, fire)!;
+  assert.equal(logs.lights[0].color, '#ff9448'); assert.deepEqual(logs.parts, ['fire']);
+});
