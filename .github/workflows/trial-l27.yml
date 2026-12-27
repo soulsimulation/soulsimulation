@@ -1,0 +1,50 @@
+# Trial, never merged: tables of joined builds.
+name: trial l27 s
+on: { push: { branches: [trial/l27-s] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-s, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --no-self-update
+      - run: |
+          cd v2; cargo check -p worldd --tests --locked > /tmp/log 2>&1 || { grep -aE '^(error|warning)' -A14 /tmp/log | head -200; exit 1; }
+          grep -aE '^warning' -A8 /tmp/log | head -60 || true; cargo fmt -p worldd; echo "== FMT"; git diff --no-color
+  i11485-net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          none
+          ROWS
+          true
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          "$B" --nocapture --test-threads=1 --include-ignored i11485 i11488 > /tmp/one 2>&1 || true
+          grep -aE '^test |^test result|panicked' -A3 /tmp/one | cut -c1-500; echo "== ALL"; grep -avE '^start-up|^walk points' /tmp/one | cut -c1-600 | tail -1500
+  i11485-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          none
+          ROWS
+          perl -0pi -e 's/self\.backs_out\(.*?now,?\s*\);//sg' v2/crates/worldd/src/engine/quiet.rs; git diff --stat -- v2/crates/worldd/src/engine/quiet.rs
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+          "$B" --nocapture --test-threads=1 --include-ignored i11485 i11488 > /tmp/one 2>&1 || true
+          grep -aE '^test |^test result|panicked' -A3 /tmp/one | cut -c1-500; echo "== ALL"; grep -avE '^start-up|^walk points' /tmp/one | cut -c1-600 | tail -1500
