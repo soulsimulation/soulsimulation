@@ -439,20 +439,25 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
                 continue;
             };
             let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
-            sizes.insert(field(&entry, "kind").to_owned(), [mm(&b[0]), mm(&b[2])]);
+            sizes.insert(field(&entry, "kind").to_owned(), [0, 1, 2].map(|i| mm(&b[i])));
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let mut numbers = Numbers(row);
+    let [wide, _, deep] = sizes[field(&entry, "kind")];
     'all: loop {
         let mut full = vec![
-            taken(sizes[field(&entry, "kind")], (0, 0, 0), 300),
+            taken([wide, deep], (0, 0, 0), 300),
             taken([3_000, 2_700], (-4_000, -7_000, 0), 300),
         ];
         let mut lay = Vec::new();
         for (label, slot) in slots {
-            let size = sizes[slot_kind(slot)];
+            // A part taller than it is wide lies on its side, its height along its x.
+            let size = match sizes[slot_kind(slot)] {
+                [x, y, z] if y > x.max(z) => [y, x],
+                [x, _, z] => [x, z],
+            };
             let found = (0..200).find_map(|_| {
                 let at = (
                     numbers.one(-7_000, 7_000),
