@@ -16960,8 +16960,9 @@ impl Engine {
     }
 
     /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
-    pub fn gives_written(&mut self) {
-        self.activities.gives_written();
+    /// Whoever is `acting` is not turned to the other (#11243).
+    pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
+        self.activities.gives_written(acting);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
