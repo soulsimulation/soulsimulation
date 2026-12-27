@@ -119,12 +119,12 @@ impl<'a> Batch<'a> {
         stay as u64 + self.put.get(&(of, k)).map_or(0, |(n, _)| *n)
     }
 
-    fn kind_of(&self, of: Ref) -> Option<(&'a str, &'a BTreeMap<u64, Value>)> {
+    fn kind_of(&self, of: Ref) -> Option<(String, &'a BTreeMap<u64, Value>)> {
         match of {
-            Ref::New(n) => self.placed.get(&n).copied(),
+            Ref::New(n) => self.placed.get(&n).map(|(k, f)| ((*k).to_owned(), *f)),
             Ref::Node(id) => {
                 let n = self.tree.node(self.tree.handle(id)?)?;
-                Some((n.kind().as_str(), n.fields()))
+                Some((n.kind().as_str().to_owned(), n.fields()))
             }
         }
     }
@@ -132,7 +132,7 @@ impl<'a> Batch<'a> {
     /// The slots of `of` as the entry it goes by states them: each one's name and what it says, slot 1 first.
     fn stated(&self, of: Ref) -> Option<Vec<(String, Json)>> {
         let (kind, fields) = self.kind_of(of)?;
-        let entry = entry_of(self.tree, self.entries, kind, fields)?;
+        let entry = entry_of(self.tree, self.entries, &kind, fields)?;
         Some(entry.get("slots")?.obj()?.to_vec())
     }
 
