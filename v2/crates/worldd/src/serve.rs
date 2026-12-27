@@ -6016,12 +6016,13 @@ fn serve(args: &[String]) -> R<()> {
     // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
     // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
-    // #11180: a kind made in a newer version of the world stays; what of it is refused here is said once. Every
-    // revision's: a thing keeps the acts of the one it was made of.
+    // #11180: a kind made in a newer version of the world stays; what of it is refused here is said once, where a
+    // rehearsal keeps what its build says (`supervisor::deploy::newer_words_said`). Every revision's: a thing keeps the
+    // acts of the one it was made of.
     let revisions = worldd::activity_kinds::revisions(&town.tree);
     let newer = worldd::activity_kinds::with_newer_words(&revisions);
     if !newer.is_empty() {
-        println!(
+        eprintln!(
             "kinds with words this version doesn't know: {}",
             newer.join(", ")
         );

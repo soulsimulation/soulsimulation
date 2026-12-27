@@ -532,4 +532,21 @@ async fn a_kind_made_in_a_newer_version_is_kept_and_only_what_has_the_new_word_i
     process.line("listening ", 120);
     assert_eq!((tables(&w), records(&w)), (2, held));
     drop(process);
+
+    // A release's rehearsal of this build on a copy of the world says the same.
+    let canary = supervisor::deploy::Canary {
+        window: Duration::from_millis(100),
+        start_within: Duration::from_secs(120),
+        answer_within: Duration::from_secs(5),
+        every: Duration::from_millis(50),
+    };
+    let copy = w.dir.with_extension("copy");
+    let mut probe = supervisor::deploy::Probe::Ask(0);
+    let build = Path::new(env!("CARGO_BIN_EXE_worldd"));
+    let r = supervisor::deploy::rehearse(build, &w.dir, &copy, 0, &canary, &mut probe);
+    let _ = std::fs::remove_dir_all(&copy);
+    let named = r.expect("rehearsed").newer_words.expect("kinds named");
+    for kind in ["yard:table (", "yard:stool (", "yard:loaf ("] {
+        assert!(named.contains(kind), "{kind}: {named}");
+    }
 }
