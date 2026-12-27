@@ -876,7 +876,7 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   // a move stays live to a tick past its contact: the world's hand-over sample (into the seat, or onto the floor) may
   // come a tick after the record's contact, and the drawing must not flicker back for that tick
   // (#11367: its place may be told a part later still: whoever has lain down lies there until the world says anything else of them)
-  const late = m?.kind === 'lie' && m.goes && m.cut === undefined && t > m.contact && !b.samples.some((x) => x.at > m!.contact && x.at <= t);
+  const late = m?.kind === 'lie' && m.goes && t > m.contact && !b.samples.some((x) => x.at > m!.contact && x.at <= t);
   const live = m && (late || t <= m.contact + TICK_US) && (m.cut === undefined || t < m.cut);
   const seat = seatAt(b.samples, t);
   // a rise out of a bed (a lying slot) keeps today's timing: the early change is for the seat clips (D1b)

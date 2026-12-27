@@ -235,4 +235,8 @@ test('#11367: whoever has lain down lies there until the world says anything els
   assert.equal(activityAt(b([{ ...goes, at: 3 * s }]), 3.4 * s), 'lie', 'and in the place once it is told');
   assert.equal(activityAt(b([{ ...edge, at: 3 * s }]), 3.4 * s), 'idle', 'elsewhere, when the world has them there');
   assert.equal(activityAt(b([], 1.5 * s), 2.5 * s), 'idle', 'not when it was given up');
+  // up again soon after (the record has the end already when one looks back): lying from the contact until then, the place told late or not
+  for (const more of [[], [{ ...goes, at: 2.35 * s }]]) assert.equal(activityAt(b(more, 2.4 * s), 2.2 * s), 'lie', 'a later end takes nothing back');
+  assert.equal(activityAt(b([], 2.4 * s), 2.5 * s), 'idle', 'and not after it');
+  assert.equal(activityAt(b([], 2 * s), 2.1 * s), 'idle', 'refused at the contact');
 });
