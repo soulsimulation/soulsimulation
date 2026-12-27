@@ -155,10 +155,10 @@ fn i11433_an_offered_rack_goes_up_once_the_one_asked_accepts() {
     assert_eq!(o.state(), Some((true, 4)));
 }
 
-/// Nobody answers the offer, but others join the build: the offer lapses and the build goes on.
+/// Nobody answers the offer, but others join the build: the offer lapses in the middle of it, and the build goes on.
 #[test]
 fn i11433_a_lapsed_offer_leaves_the_build_to_those_in_it() {
-    let mut o = offered("11433-lapsed", 1, 5, &[1]);
+    let mut o = offered("11433-lapsed", 0, 5, &[1]);
     for k in [2, 3, 4] {
         o.ok(k, "activity:join");
     }
