@@ -1,0 +1,72 @@
+# Trial, never merged: a table of joined builds.
+name: trial l26 joined
+on: { push: { branches: [trial/l26-joined] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-joined, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          shade_site 5 bent_a:3600,-1500,0
+          shade_site 5 bent_a:3600,-1500,15000
+          shade_site 5 bent_a:3600,-1500,30000
+          shade_site 5 bent_a:3600,-1500,45000
+          shade_site 5 bent_a:3600,-1500,60000
+          shade_site 5 bent_a:3600,-1500,75000
+          shade_site 5 bent_a:3600,-1500,90000
+          shade_site 5 bent_a:3600,-1500,105000
+          shade_site 5 bent_a:3600,-1500,120000
+          shade_site 5 bent_a:3600,-1500,135000
+          shade_site 5 bent_a:3600,-1500,150000
+          shade_site 5 bent_a:3600,-1500,165000
+          shade_site 5 bent_a:3600,-1500,180000
+          shade_site 5 bent_a:3600,-1500,195000
+          shade_site 5 bent_a:3600,-1500,210000
+          shade_site 5 bent_a:3600,-1500,225000
+          shade_site 5 bent_a:3600,-1500,240000
+          shade_site 5 bent_a:3600,-1500,255000
+          shade_site 5 bent_a:3600,-1500,270000
+          shade_site 5 bent_a:3600,-1500,285000
+          shade_site 5 bent_a:3600,-1500,300000
+          shade_site 5 bent_a:3600,-1500,315000
+          shade_site 5 bent_a:3600,-1500,330000
+          shade_site 5 bent_a:3600,-1500,345000
+          shade_site 5 1
+          shade_site 5 2
+          shade_site 5 3
+          shade_site 5 4
+          shade_site 5 5
+          shade_site 5 6
+          shade_site 5 7
+          shade_site 5 8
+          shade_site 5 9
+          shade_site 5 10
+          shade_site 5 11
+          shade_site 5 12
+          shade_site 5 13
+          shade_site 5 14
+          shade_site 5 15
+          shade_site 5 16
+          shade_site 5 17
+          shade_site 5 18
+          shade_site 5 19
+          shade_site 5 20
+          shade_site 5 21
+          shade_site 5 22
+          shade_site 5 23
+          shade_site 5 24
+          ROWS
+
+          cd v2; export PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=3 
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=1 "none_of_them" > one.log 2>&1 || true
+          cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > table.log 2>&1 || true
+          grep -a "^ROW" table.log | sort -t' ' -k2n; echo "== ONE"; grep -avE "^start-up|^walk points" one.log | cut -c1-600 | tail -250; echo "== TABLE"; grep -avE "^start-up|^walk points" table.log | cut -c1-600 | tail -6000
