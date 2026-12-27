@@ -529,7 +529,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
@@ -555,6 +555,21 @@ export function validateEntry(entry) {
         for (const [k, [least, most]] of Object.entries(within)) if ((deck[k] !== undefined || k === 'width_mm') && !(isInt(deck[k]) && deck[k] >= least && deck[k] <= most)) err(`geometry.deck.${k}`, `a whole number of mm, ${least} to ${most}`);
         if (deck.rise_mm !== undefined && deck.over_water_mm !== undefined) err('geometry.deck', 'rise_mm (a hump from bank to bank) or over_water_mm (level, one bank), not both');
         if (deck.platform_mm !== undefined && deck.over_water_mm === undefined) err('geometry.deck.platform_mm', 'only with over_water_mm: the end that has no bank');
+      }
+      // #11141: how a thing laid along a line stands up and stops who comes to it, as `Border` in ways.rs reads it.
+      const border = entry.geometry.border, sizes = {thick_mm: [50, 5000], high_mm: [50, 12000]};
+      if (border !== undefined && !isObj(border)) err('geometry.border', 'an object');
+      else if (border) {
+        only(border, Object.keys(sizes), 'geometry.border', err);
+        for (const [k, [least, most]] of Object.entries(sizes)) if (!(isInt(border[k]) && border[k] >= least && border[k] <= most)) err(`geometry.border.${k}`, `a whole number of mm, ${least} to ${most}`);
+        if (deck !== undefined) err('geometry.border', 'deck (walked along its line) or border (stands in the way along it), not both');
+      }
+      // And one that is a doorway by itself, a gate, as `Gateway` in ways.rs reads it.
+      const {doorway, bounds_mm: size} = entry.geometry, opens = entry.state?.[doorway];
+      if (doorway !== undefined) {
+        if (typeof doorway !== 'string' || opens?.type !== 'bool' || opens.default !== false) err('geometry.doorway', 'the name of a state of the thing, a yes or no that begins as no: whether it stands open');
+        if (!(size?.[0] >= 800 && size[0] <= 20000)) err('geometry.doorway', 'on a thing 800 to 20000 mm wide');
+        if (deck !== undefined || border !== undefined) err('geometry.doorway', 'doorway, or deck or border, not both');
       }
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
