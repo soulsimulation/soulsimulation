@@ -521,7 +521,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
     // into another, it turns on from there
     const to = m.faces ?? seat?.seat?.heading; if (to === undefined || seat?.seat?.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: to });
-    if (neverIn(m, seat)) { if (m.cut! > after) events.push({ at: m.cut!, back: true }); continue; }
+    if (neverIn(m, seat)) { if (m.cut! > after) events.push({ at: m.cut!, back: true, stays: !!m.climbed }); continue; } // (back onto a line of holds: that says how it faces)
     if (seat) sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
@@ -546,7 +546,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       const from: number = standingFacingAt(standing, e.at, attained) ?? attained;
       turn = { at: e.at, from, to: e.native.to }; ordinary = turn.to;
     } else if (e.back) {
-      ordinary = stood; turn = { at: e.at, from: attained, to: stood };
+      ordinary = e.stays ? attained : stood; turn = { at: e.at, from: attained, to: ordinary };
     } else if (e.sit !== undefined) {
       stood = ordinary;
       if (!turn || differ(turn.to, e.sit)) turn = { at: e.at, from: standingFacingAt(standing, e.at, attained) ?? attained, to: e.sit };
