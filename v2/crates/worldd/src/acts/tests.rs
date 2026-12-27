@@ -4581,8 +4581,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "put_back",
             "book",
             false,
-            format!("no eden:book in hand or within 20 m; {take}"),
-            near,
+            "no eden:book in hand; next: take one first".into(),
+            hold,
         ),
         (
             "kitchen/kettle",
@@ -4645,8 +4645,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "add_fuel",
             "log",
             true,
-            format!("no eden:firewood_log {other}"),
-            None,
+            "no eden:firewood_log in hand; next: take one first".into(),
+            hold,
         ),
         (
             "signage/postbox",
@@ -4661,8 +4661,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "fill",
             "waste",
             true,
-            format!("no eden:weed_bundle {other}"),
-            None,
+            "no eden:weed_bundle in hand; next: take one first".into(),
+            hold,
         ),
         (
             "garden/planter",
@@ -4677,8 +4677,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "draw",
             "into",
             true,
-            format!("no eden:pitcher {other}"),
-            None,
+            "no eden:pitcher in hand; next: take one first".into(),
+            hold,
         ),
         (
             "storage/chest",
