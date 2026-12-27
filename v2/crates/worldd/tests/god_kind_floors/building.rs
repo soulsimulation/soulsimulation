@@ -331,8 +331,8 @@ fn i11540_a_mistake_is_refused_by_the_row_it_stands_in() {
         (
             "stairs",
             0,
-            r#"{"path":[[532,973],[-2000,-2000],[600,1000]]}"#,
-            "its last point [600, 1000] lies on",
+            r#"{"path":[[532,973],[-2000,-2000],[1835,-356]]}"#,
+            "its last point [1835, -356] lies on",
         ),
         (
             "stairs",
