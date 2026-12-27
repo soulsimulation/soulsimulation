@@ -351,7 +351,7 @@ export class V2Bridge {
   private onGround: ((m: GroundMsg) => void) | null = null;
   private readonly groundCame: GroundMsg[] = [];
   /** The squares whose full ground is wanted now: the whole list, nearest first, each time it changes. */
-  wantGround(squares: readonly (readonly [number, number])[]): void { this.worker?.postMessage({ want: squares }); }
+  wantGround(squares: readonly (readonly [number, number])[]): void { this.worker?.postMessage({ want: squares, atOnce: Number(new URLSearchParams(location.search).get('squares')) || undefined }); }
 
   /** #4535: reload the page for a stream format its bundle cannot read (stream-format.ts); a test replaces it. */
   reloadFor: (format: number) => boolean = (format) => reloadForFormat(format);

@@ -75,7 +75,7 @@ export class FarGround {
   }
 
   /** The squares the page wants, the whole list, nearest first: one off it is not begun, and is given again when it is back. */
-  want(squares: readonly (readonly [number, number])[]): void {
+  want(squares: readonly (readonly [number, number])[], atOnce = AT_ONCE): void { this.atOnce = atOnce; // TRIAL ?squares=<n>
     this.wanted = squares.map(([x, z]) => at(x, z));
     const kept = new Set(this.wanted);
     for (const k of [...this.given.keys()]) if (!kept.has(k)) this.given.delete(k);
@@ -87,13 +87,13 @@ export class FarGround {
     if (this.files.idle?.()) return;
     for (const [k, n] of this.names) void this.readSheet(k, n);
     for (const k of this.wanted) {
-      if (this.squaresBeingRead >= AT_ONCE) return;
+      if (this.squaresBeingRead >= this.atOnce) return;
       const square = this.squareNamed(k);
       if (square && this.given.get(k) !== square.hash && this.free(square.hash)) void this.readSquare(k, square);
     }
   }
 
-  private squaresBeingRead = 0;
+  private squaresBeingRead = 0; private atOnce = AT_ONCE; private took: number[] = [];
   private free(hash: string): boolean { return !this.reading.has(hash) && !this.failed.get(hash)?.waits; }
   private squareNamed(k: string): SquareName | undefined {
     const [x, z] = k.split(',').map(Number) as [number, number];
@@ -123,7 +123,7 @@ export class FarGround {
       if (ground !== this.ground || !this.wanted.includes(k) || this.squareNamed(k)?.hash !== name.hash) return;
       const tiles = this.files.square(ground, name, b);
       this.given.set(k, name.hash);
-      this.files.post({ t: 'square', ground, x: name.x, z: name.z, hash: name.hash, tiles }, tiles.flatMap((t) => [t[2].buffer as ArrayBuffer, t[3].buffer as ArrayBuffer]));
+      this.files.post({ t: 'square', ground, x: name.x, z: name.z, hash: name.hash, tiles, took: [...this.took, performance.timeOrigin + performance.now()] } as GroundMsg, tiles.flatMap((t) => [t[2].buffer as ArrayBuffer, t[3].buffer as ArrayBuffer]));
     });
     this.squaresBeingRead--;
     this.go();
@@ -134,7 +134,7 @@ export class FarGround {
   private async fetched(hash: string, what: 'sheet' | 'square', { x, z }: { x: number; z: number }, take: (b: Uint8Array) => void): Promise<void> {
     this.reading.add(hash);
     try {
-      const b = await this.files.file(hash);
+      const from = performance.timeOrigin + performance.now(), b = await this.files.file(hash); this.took = [from, performance.timeOrigin + performance.now(), b?.length ?? 0]; // TRIAL
       if (!b) throw new Error('not there');
       take(b);
       this.failed.delete(hash);

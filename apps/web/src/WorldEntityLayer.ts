@@ -851,7 +851,7 @@ export class WorldEntityLayer {
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // #11010: the full ground near its camera is asked for now, and waited for once the plan is made: its files are on their way meanwhile
     const askGround = () => this.land!.first([[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], farGround?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS);
-    const TRIAL = q.get('land') ?? 'now', T = (n: string) => { try { performance.mark(`sim:land-${n}`); } catch { /* no User Timing */ } }; // TRIAL: ?land=late | now
+    const TRIAL = q.get('land') ?? 'late', T = (n: string) => { try { performance.mark(`sim:land-${n}`); } catch { /* no User Timing */ } }; // TRIAL: ?land=late | now
     const groundComes = this.land && TRIAL === 'now' ? (() => { const p = askGround(); T(`asked-${(this.land as unknown as { asked: string }).asked.split(' ').length}`); return p; })() : null;
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;

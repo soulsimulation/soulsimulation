@@ -1018,9 +1018,9 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][]; atOnce?: number } | { edited: number }>) => {
   if ('edited' in e.data) { edited?.(e.data.edited); return; }
-  if ('want' in e.data) { land?.want(e.data.want); return; }
+  if ('want' in e.data) { land?.want(e.data.want, e.data.atOnce); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };

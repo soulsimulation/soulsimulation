@@ -33,6 +33,7 @@ export class SheetGround {
   receive(m: GroundMsg): void {
     if (m.t === 'late') { this.late.set(`${m.what} ${at(m.x, m.z)}`, m.tries); return; }
     if (m.t === 'square') {
+      const took = (m as { took?: number[] }).took; if (took) try { const o = performance.timeOrigin; performance.mark(`sim:sq-${Math.round(took[0] - o)}-${Math.round(took[1] - o)}-${Math.round(took[3] - o)}-${took[2]}`); } catch { /* TRIAL */ }
       const key = at(m.x, m.z), tiles = new Map<string, Float32Array>(); this.late.delete(`square ${key}`);
       for (const [tx, tz, bytes] of m.tiles) {
         if (bytes.byteLength !== TILE_N * TILE_N * 4) continue;

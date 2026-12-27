@@ -440,6 +440,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // the next look (rendering/look): off unless ?look=next or the world says so, and then its code is not fetched and a frame costs one check
     const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled,firstView:()=>firstView(),noCard:shotMode||softwareRenderer(rendererName(renderer))});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
     // #11010: on a phone, whose look is off, no picture waits for shader programs either (?phoneOff=programs: as before)
+    const phoneHoldsBare=quality.tier==='phone'&&!phoneOff.has('programs')&&new URLSearchParams(location.search).get('bare')==='hold';  // TRIAL ?bare=hold
     let phonePrograms:PhonePrograms|null=null;if(quality.tier==='phone'&&newWorld&&!shotMode&&!phoneOff.has('programs'))void import('./rendering/look/phone-programs.ts').then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked);}).catch(()=>{});
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
@@ -1374,7 +1375,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(bodyModels.held&&arrivalOver()){bodyModels.held=false;startTemplates();}  // P1 phones: the people stream in now
       if(newWorld&&!templatesStarted&&!bodyModels.held&&(arrivedOnce||layerStarted&&!entityLayer.active)){startTemplates();}
       // (never for ?shot pictures or a Soul's eyes: those tools time their own frames)
-      const bare=newWorld&&!arrivedOnce&&!entityLayer.active&&lookNext.coming&&!arrivalOver();  // #10212: the look has nothing to show before the world stands, and its programs for bare ground hold the page
+      const bare=newWorld&&!arrivedOnce&&!entityLayer.active&&(lookNext.coming||phoneHoldsBare)&&!arrivalOver();  // #10212: the look has nothing to show before the world stands, and its programs for bare ground hold the page
       const holdDraw=!shotMode&&!eyes&&(programsPending||bare||(arrivalStage!==undefined&&!arrivedOnce)),warmFrame=warmLayer===1;
       {const still=quality.freezeStill&&!eyes&&mayFreeze;entityLayer.interiorFrom=still&&quality.tier==='phone'?camera.position:null;entityLayer.freezeSettled=still;}  // P1 phones: far buildings' furniture is not drawn; PERF-EDEN: still things freeze and cull on every tier
       const loadAtUs=Math.round(shown.current.tick*dt*1e6),loadPast=past.current?v2History()?.carry(loadAtUs):null;
