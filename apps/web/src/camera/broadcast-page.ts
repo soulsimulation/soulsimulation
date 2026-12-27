@@ -174,7 +174,7 @@ export class BroadcastStage {
       else input = null;
     } else {
       const own = this.follow.subject({ ...f, id: b.lead });
-      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: scene.scene } : {}) } : null;
+      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: scene.members.flatMap((m) => { const o = m.id === b.lead ? null : f.entities[m.id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; }) } } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear

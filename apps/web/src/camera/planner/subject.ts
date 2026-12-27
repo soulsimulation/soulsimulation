@@ -88,7 +88,7 @@ export type SubjectIn = {
   prefer?: Prefer;
 };
 export type Prefer = { kind?: ShotKind; side?: 'left' | 'right'; move?: 'arc' | 'push' };
-export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean; /** One member filmed closer: the others, `[x, z, facing, 1]` each. */ faces?: number[] };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;

@@ -149,6 +149,9 @@ const RECENT = 180;
  *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
  *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
+/** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
+ *  shows its back, and half its width (metres); and what is another picture: so far round, or so much nearer or farther. */
+export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, other: 20 * DEG, size: 1.4 };
 /** #11216: within a shot Broadcast's lens stands, so a move of its camera keeps the distance to the shot's first Soul: between
  *  `least` and `most` times what it was at the cut, never under `near` metres, and no faster round it than 45 degrees a
  *  second (`turn`, by the forecast, which lags a little). A way that would not is a wish: it is cut to if the limiter has a
@@ -531,6 +534,13 @@ export class FollowPlanner {
         else this.shot = shot = this.goingKey === this.subjectKey ? { ...this.going } : this.resting(s);
       }
     }
+    // (#11346: a talk, a group: a picture that is cut to is from where the most of their faces are seen; the camera never
+    // travels there for them)
+    if (this.offers && this.pendingCut && shot === this.shot && this.reason === 'start' && shot.kind !== 'close' && !shot.high && !this.moveNext) {
+      const to = this.faced(t, s, shot, this.offers, view), last = this.stood[this.stood.length - 1];
+      if (to) { this.shot = shot = to.shot; if (last?.t === t) last.eye = eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]); }
+    }
+    this.offers = null;
     this.going = shot; this.goingKey = this.subjectKey; this.shut = false;
     const set = this.pendingCut; this.pendingCut = false;
     if (set) this.rig.cut(t, shot, s);
@@ -673,6 +683,8 @@ export class FollowPlanner {
     }
     // (#11216: a shot of the same wish whose way keeps to the rule comes before one that has to be cut to)
     // (and where nothing was cut to for a minute, a beat that asks a fresh shot gets one, clearly unlike what is on screen)
+    // (#11346: whether this is cut to is decided in `update`, which then takes, of these, the one with the most faces)
+    this.offers = best && this.direct && !near && !establish ? rest : null;
     const stale = !!best && glide && !!this.whom && this.fresh && this.spare(t, KEEP.stale) && this.clearly(s, best.shot, view.eye);
     if (best && glide && this.whom && !this.recut && !stale) { const calm = (c: { shot: Shot }) => !this.strays(input, s, c.shot, view); if (!calm(best)) best = pick((near ? closes : this.fresh && fresh.length ? fresh : rest).filter(calm)) ?? best; }
     // (#11298: a beat that goes on to a Soul right at the camera has no picture of it from there)
@@ -691,6 +703,41 @@ export class FollowPlanner {
     if (best && (glide ? !(far > 0.5) || (this.shut && !this.whom) || stale || beside : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && (best.shot.high || (!this.direct && !this.sceneIn))))) this.pendingCut = true;
     this.standIn = best ? null : fallback; if (!best) this.abroad = this.direct;
     this.count(this.reason);
+  }
+
+  private offers: { shot: Shot; v: Verdict }[] | null = null;
+  /** Of `list`, the best place that shows more of their faces than `shot` does, and is not nearly the picture on screen. */
+  private faced(t: number, s: Subject, shot: Shot, list: { shot: Shot; v: Verdict }[], view: View): { shot: Shot; v: Verdict } | null {
+    if (s.moving || s.kind === 'ride' || this.facesOf(s).length <= 4) return null;
+    const c = s.centre, seen = (x: Shot) => this.facesFrom(s, eyeOf(x, c[0], c[1], c[2], [0, 0, 0]), view.aspect), mine = seen(shot);
+    const l = list.map((x) => ({ ...x, n: seen(x.shot) })).filter((x) => x.n > mine && this.unlike(s, x.shot, view.eye)).sort((a, b) => b.n - a.n);
+    return l.length ? this.confirmed(t, s, l) : null;
+  }
+  /** The faces of the scene: the subject's, or, one member being filmed closer, its own and the others'. */
+  private facesOf(s: Subject): number[] { return s.faces.length === 4 && this.sceneIn?.faces?.length ? [...s.faces, ...this.sceneIn.faces] : s.faces; }
+  /** How many of the subject's faces are seen from `eye` (at most `FACES.most`): turned to it within `FACES.turn`, in sight,
+   *  nobody in front; half a face less where the nearest of them has its back to it. */
+  private facesFrom(s: Subject, eye: Vec3, aspect: number): number {
+    // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
+    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
+    for (let i = 0; i < f.length; i += 4) {
+      const d = Math.hypot(eye[0] - f[i], eye[2] - f[i + 1]), off = Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
+      if (d < near) { near = d; back = off > FACES.back; }
+      if (off > FACES.turn || this.space.sight(eye[0], eye[1], eye[2], f[i], y, f[i + 1]) === 1) continue;
+      let free = true;
+      for (let k = 0; k < f.length && free; k += 4) if (k !== i) {
+        const dx = f[i] - eye[0], dz = f[i + 1] - eye[2], u = ((f[k] - eye[0]) * dx + (f[k + 1] - eye[2]) * dz) / (dx * dx + dz * dz || 1);
+        if (u > 0 && u < 0.97 && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) free = false;
+      }
+      if (free && one && i) { const ax = f[0] - eye[0], az = f[1] - eye[2], a = Math.hypot(ax, az); free = Math.abs(wrap(Math.atan2(f[i + 1] - eye[2], f[i] - eye[0]) - Math.atan2(az, ax))) < Math.atan((0.8 * aspect) / Math.max(this.asks, 0.2) / a); }
+      if (free) n += one && !i ? 1.5 : 1;
+    }
+    return Math.min(FACES.most, n) - (back ? 0.5 : 0);
+  }
+  /** Whether `shot` is not nearly the picture from `eye`: from another side by `FACES.other`, or another size. */
+  private unlike(s: Subject, shot: Shot, eye: readonly number[]): boolean {
+    const c = s.centre, e = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), a = Math.hypot(e[0] - c[0], e[2] - c[2]), b = Math.hypot(eye[0] - c[0], eye[2] - c[2]);
+    return Math.abs(wrap(Math.atan2(e[2] - c[2], e[0] - c[0]) - Math.atan2(eye[2] - c[2], eye[0] - c[0]))) >= FACES.other || Math.max(a / Math.max(b, 0.1), b / Math.max(a, 0.1)) >= FACES.size;
   }
 
   /** C21 fix round: whether `shot` frames the subject clearly differently from a camera at `eye`, by the executor's
