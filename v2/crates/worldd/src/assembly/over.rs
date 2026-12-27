@@ -74,7 +74,9 @@ fn level(from: Pose, to: Pose, d: i64) -> Pose {
 }
 
 /// `p` squared up to the place `to`: turned as it is seated, and on the line through its place along that one of its two
-/// sides it goes in along. None where it is farther off that line than a walk ends off its spot: it goes in cornerwise.
+/// sides it goes in along. None where it is farther off that line than the spots it is set off from lie apart
+/// ([`ABOUT_STEP`]): it goes in cornerwise. A walk's end off its spot is far less, so the last few millimetres of one never
+/// decide whether a part goes in.
 fn squared(p: Pose, to: Pose) -> Option<Pose> {
     let (x, z) = (i128::from(p.0.x - to.0.x), i128::from(p.0.z - to.0.z));
     let on_line = |side: Vec3| {
@@ -87,7 +89,7 @@ fn squared(p: Pose, to: Pose) -> Option<Pose> {
     let sides = [Vec3::new(1 << 20, 0, 0), Vec3::new(0, 0, 1 << 20)];
     let on = sides.into_iter().filter_map(on_line);
     let on = on.min_by_key(|on| on_plan(p.0, *on))?;
-    (on_plan(p.0, on) <= i128::from(skills::route::AT_SPOT)).then_some((on, to.1))
+    (on_plan(p.0, on) <= i128::from(ABOUT_STEP)).then_some((on, to.1))
 }
 
 /// How high its carriers take a part they hold at `from` over their heads, and how far in from there every one of them
@@ -495,7 +497,11 @@ mod tests {
             assert_ne!(free[free.len() - 1].0.0.x, 0, "{turn}: {free:?}");
         }
         // One that takes up some of its place stops it all the same, and one far off its line is not moved over.
-        for (x, beside) in [(8 * MM, edge - 5 * MM), (100 * MM, edge)] {
+        for x in [60 * MM, 200 * MM] {
+            let legs = ways(x, 0, edge).expect("it is moved over");
+            assert_eq!(legs[legs.len() - 1].0.0.x, 0, "{x}: {legs:?}");
+        }
+        for (x, beside) in [(8 * MM, edge - 5 * MM), (300 * MM, edge)] {
             let (why, _) = ways(x, 0, beside).expect_err("blocked").expect("by what");
             assert_eq!(why.name, WAY_BLOCKED);
         }
