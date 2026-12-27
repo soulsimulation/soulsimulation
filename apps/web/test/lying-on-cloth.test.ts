@@ -38,25 +38,27 @@ function cloth() {
   }
   return (p: THREE.Vector3) => cells.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`);
 }
-/** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed. */
-function windows(thing: typeof hammock, up = UP, walks = 0) {
+/** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed.
+ *  `far`: as a running world had it (27 Dec, Eden's bed): from 1.34 m beside the place, twice as far as its entry's stand, and set down as far away. */
+function windows(thing: typeof hammock, up = UP, walks = 0, far = false) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
-  const slot = (Object.values(thing.slots) as any[])[0], side = thing.points[slot.stand], [sx, , sz] = side.at_mm.map((v: number) => v * 1000), stand = [sx, 0, sz], turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
-  const facing = turn(Math.atan2(slot.at_mm[0] * 1000 - sx, slot.at_mm[2] * 1000 - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg), [px, , pz] = slot.at_mm.map((v: number) => v * 1000);
+  const slot = (Object.values(thing.slots) as any[])[0], side = thing.points[slot.stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
+  const [px, , pz] = slot.at_mm.map((v: number) => v * 1000), k = far ? 1.34e6 / Math.hypot(bx - px, bz - pz) : 1, sx = Math.round(px + (bx - px) * k), sz = Math.round(pz + (bz - pz) * k), stand = [sx, 0, sz], lies = far ? 1.1 : .9, lands = far ? 1.43 : .6;
+  const facing = turn(Math.atan2(px - sx, pz - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg);
   const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: 1, rot: lying } : { parent: 'w.0', pos: at === null ? stand : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null)], removed: [] } } as never);
   // as the world records them (v2/crates/replica/fixtures/moves): when each begins, how long to its contact and to its end; a rise again at its contact, with where it lands
-  const moves = [['souls:lie', IN, .9, 1.5], ['souls:rise', up, .5, .8]] as const;
+  const moves = [['souls:lie', IN, lies, lies + .6], ['souls:rise', up, .5, .8]] as const;
   // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
   const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number) => [Math.round(px + (sx - px) * k), 0, Math.round(pz + (sz - pz) * k)] as const;
-  for (let u = .05; u < .9 - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / .9))]);
-  for (let u = .05; u <= .6 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / .6))]);
-  if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(sx - px, sz - pz); samples.push(['b.7', 'w.0', null, us(up + 1.1 + u), ...way(k)]); }
+  for (let u = .05; u < lies - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / lies))]);
+  for (let u = .05; u <= lands + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / lands))]);
+  if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(sx - px, sz - pz); samples.push(['b.7', 'w.0', null, us(up + .5 + lands + u), ...way(k)]); }
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
-      moves: moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + 1.1), on: 'w.0', position: stand } } : { run: 'r.1' }) }))),
+      moves: moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: stand } } : { run: 'r.1' }) }))),
       nodes: moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === 'souls:lie', us(s + contact))) } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
@@ -92,19 +94,19 @@ test('whoever has lain down stays as they lie: in a bed as in a hammock', async 
     assert.ok(most < .03, `${kind}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`); }
 });
 test('on the way in and out of a bed and a hammock nothing jumps and no foot goes into the ground', async () => {
-  for (const [kind, look] of [['bed', 'plain'], ['hammock', 'tall']] as const) for (const [up, from] of [[UP, IN - .2], [UP, UP + .3], [UP - .6, UP - .3]]) { let was: THREE.Vector3[] = [], most = 0, when = 0, low = 0;
-    for await (const { s, points } of frames(windows(entry(kind), up), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
-    console.log('WAY', kind, look, 'from', from.toFixed(1), 'most', most.toFixed(3), 'at', when.toFixed(2), 'low', low.toFixed(3));
+  for (const [kind, look] of [['bed', 'plain'], ['hammock', 'tall']] as const) for (const far of [false, true]) for (const [up, from] of [[UP, IN - .2], [UP, UP + .3], [UP - .6, UP - .3]]) { let was: THREE.Vector3[] = [], most = 0, when = 0, low = 0;
+    for await (const { s, points } of frames(windows(entry(kind), up, 0, far), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    console.log('WAY', kind, look, far ? 'far' : 'near', 'from', from.toFixed(1), 'most', most.toFixed(3), 'at', when.toFixed(2), 'low', low.toFixed(3));
     assert.ok(most < .28, `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`); assert.ok(low > -.015, `${kind}: ${(-low * 1000).toFixed(0)} mm in the ground`); }
 });
 test('into bed, and sent off out of it: over its edge, through none of it, and nothing jumps', async () => {
   const bed = entry('bed'), args = parseKitArgs({ shapes: shapeInMetres(bed.looks.shape).shapes, round: 0 }); assert.ok(args.success);
   const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }), ray = new THREE.Raycaster(), tops = new Map<string, number>(); obj.updateMatrixWorld(true);
   const top = (p: THREE.Vector3) => { const [x, z] = [p.x, p.z].map((c) => Math.round(c / CELL)), k = `${x},${z}`; if (!tops.has(k)) { ray.set(new THREE.Vector3(x * CELL + 1e-4, 3, z * CELL + 1e-4), new THREE.Vector3(0, -1, 0)); tops.set(k, ray.intersectObject(obj, true)[0]?.point.y ?? -1); } return tops.get(k)!; };
-  for (const look of ['plain', 'small', 'tall'] as const) for (const [way, from, to] of [['in', IN - .2, IN + 2.4], ['out', UP - .1, LAST - .6]] as const) { let was: THREE.Vector3[] = [], most = 0, when = 0, inside = 0, at = 0, far = 0;
-    for await (const { s, points } of frames(windows(bed, UP, 1.3), LOOKS[look], 5, from, to, 1 / 30)) {
+  for (const look of ['plain', 'small', 'tall'] as const) for (const out of [false, true]) for (const [way, from, to] of [['in', IN - .2, IN + 2.4], ['out', UP - .1, LAST - .6]] as const) { let was: THREE.Vector3[] = [], most = 0, when = 0, inside = 0, at = 0, far = 0;
+    for await (const { s, points } of frames(windows(bed, UP, 1.3, out), LOOKS[look], 5, from, to, 1 / 30)) {
       const n = points.filter((p) => p.y < top(p) - .05).length / points.length; if (n > inside) [inside, at] = [n, s]; far = Math.max(far, -points[0].x);
       points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
-    const say = `${look}, ${way}: ${(inside * 100).toFixed(1)} % of the body in the bed at ${at.toFixed(2)} s, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${far.toFixed(1)} m away`; console.log('OFF', say);
+    const say = `${look}, ${way}, ${out ? 'far' : 'near'}: ${(inside * 100).toFixed(1)} % of the body in the bed at ${at.toFixed(2)} s, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${far.toFixed(1)} m away`; console.log('OFF', say);
     assert.ok(inside < (way === 'in' ? .05 : .02), say); assert.ok(most < .28, say); assert.ok(way === 'in' || far > 2, say); }
 });

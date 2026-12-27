@@ -149,8 +149,9 @@ function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:
 }
 export type SeatGlide = { kind: 'sit' | 'rise'; key: string; u: number; after: number; ages: [number, number]; from: { p: [number, number, number]; yaw: number }; to: { p: [number, number, number]; yaw: number }; seatHeight?: number; startSample?: SampledHuman };
 type Spot = { p: [number, number, number]; yaw: number };
-/** #11264: a body on its way between standing beside a raised place and lying in it (take-replay.ts `layGlide`), `age` s after the change. */
-export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; stand: Spot; place: Spot };
+/** #11264: a body on its way between standing beside a raised place and lying in it (take-replay.ts `layGlide`), `age` s after the change: over the edge
+ *  towards the point `by`; `stand`: where it was as it began. */
+export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; by: [number, number, number]; stand: Spot; place: Spot };
 /** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is quicker, as a walk may follow it; how far in front of
  *  the hips the feet stand, m; how much the hips lift as the legs swing, m; when in the swing the hips begin to straighten; how much faster than it sits the body turns; LAY_END, how long a change of posture without a height is drawn, s.
  *  The world has no record of the edge or of the way over it: a listed stand-in. */
@@ -2696,7 +2697,7 @@ export class HumanViews {
     const taken = (view: View): Laid => { view.rig.holder.updateMatrixWorld(true); return { bones: poseBones(view.rig.model).map((o) => ({ p: o.position.clone(), q: o.quaternion.clone() })), p: view.rig.holder.position.clone(), q: view.rig.holder.quaternion.clone(), hip: hipOf(view) }; };
     let ends = v.layEnds?.key === g.key ? v.layEnds.ends : null;
     if (!ends) {
-      const dx = g.stand.p[0] - g.place.p[0], dz = g.stand.p[2] - g.place.p[2], off = Math.hypot(dx, dz), k = off > 1e-3 ? Math.max(0, off - LAY_FEET) / off : 0;
+      const dx = g.by[0] - g.place.p[0], dz = g.by[2] - g.place.p[2], off = Math.hypot(dx, dz), k = off > 1e-3 ? Math.max(0, off - LAY_FEET) / off : 0;
       const drawn = (f: Omit<SampledHuman, 'id'>, age: number) => {
         const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
         try { evaluator.setFrame([{ id: h.name, ...f } as SampledHuman], time - g.age - age); const old = evaluator.views.get(h.name)!; evaluator.pose(old, 1, undefined, true); return taken(old); } finally { evaluator.clear(); }

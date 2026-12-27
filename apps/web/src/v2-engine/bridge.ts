@@ -10,7 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -217,7 +217,7 @@ const tallOf = (look: Record<string, unknown> | undefined): number => {
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new NodeTree();
-  private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
+  private readonly kindSlots = new Map<string, BodyPlace[]>(Object.entries(KIND_SLOTS));
   private readonly kindBounds = new Map<string, number[]>(Object.entries(KIND_BOUNDS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
@@ -430,9 +430,7 @@ export class V2Bridge {
       if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
-      const lands = seat?.kind === 'rise' && m.land && this.world(m.land.on, 0, m.land.at); // #11264: where it lands, as the record has it
-      if (lands) { const v = rotate(lands.q, m.land!.position); seat.to = [(lands.p[0] + v[0]) / 1e6, (lands.p[1] + v[1]) / 1e6, (lands.p[2] + v[2]) / 1e6]; }
-      if (seat?.kind === 'lie' && m.target) this.lain(m.body, m.target, seat);
+      if (seat && seat.kind !== 'sit' && m.target) this.overEdge(m.body, m.target, seat, m.land);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
@@ -1105,19 +1103,25 @@ export class V2Bridge {
     this.recordStandingSample(id, frame, slot, at);
   }
 
-  /** #11264: the place body `id` lies down in as `m` begins, if one goes into it over its edge: the nearest one of the thing to lie in (a bed
-   *  has two, and each is lain down in from its own side). The world says which only as it hands the body in, at the contact; until then
-   *  the body would be drawn walking on into the mattress. */
-  private lain(id: string, thing: string, m: SeatMove): void {
-    const n = this.nodes.get(thing), t = this.tracks.get(id), from = t?.samples[newestAt(t.samples, m.start)]?.p; if (!n || !from) return;
-    let best = Infinity, found: SeatMove['goes'];
+  /** #11264: where body `id` goes over the edge of its lying place in `thing`: `by`, the point its entry has one stand at beside that place. The body
+   *  itself may come from, and the world may set it down at `land`, further out than that. It is that point itself, if the body comes or goes another
+   *  way or the entry has none. For who lies down also `goes`, the place: the nearest of the thing (a bed has two, each lain down in from its own
+   *  side). The world says which only as it hands the body in, at the contact; until then it would be drawn walking on into the mattress. */
+  private overEdge(id: string, thing: string, m: SeatMove, land: MoveRec['land']): void {
+    const n = this.nodes.get(thing), f = this.world(thing, 0, m.start), t = this.tracks.get(id), at = t?.samples[newestAt(t.samples, m.start)]?.p; if (!n || !f || !at) return;
+    const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
+    const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
+    let best = Infinity, goes: SeatMove['goes'];
     for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
       if (s.posture !== 'lie') continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); if (!m.goes) continue;
-      const { p, seat } = m.goes as WorldSample, off = Math.hypot(p[0] - from[0], p[2] - from[2]);
-      if (off < best && overAnEdge(seat!.height / 1000, off / 1000)) { best = off; found = m.goes; }
+      const { p, seat } = m.goes as WorldSample, off = Math.hypot(p[0] - at[0], p[2] - at[2]); if (off >= best) continue;
+      const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
+      const stand = s.by && point(f, s.by.map((v) => v * 1000)), [a, b] = [stand && out(stand), other && out(other)];
+      const by = a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
+      best = off; m.by = by; goes = overAnEdge(seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
-    if (found) m.goes = found; else delete m.goes;
+    if (goes && m.kind === 'lie') m.goes = goes; else delete m.goes;
   }
 
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,

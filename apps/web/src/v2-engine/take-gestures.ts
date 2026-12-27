@@ -78,9 +78,9 @@ export function gestureOf(move: string): string | null {
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
  *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
  *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
- *  the seat over [S, C]; a rise glides it off over [C, L], to the point `to` (world m, #11264).
- *  `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264). */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; to?: [number, number, number]; goes?: WorldSample };
+ *  the seat over [S, C]; a rise glides it off over [C, L]. #11264: `by`: the
+ *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264). */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; by?: [number, number, number]; goes?: WorldSample };
 /** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
  *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;
@@ -102,7 +102,7 @@ export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
   if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
   if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
   if (m.land !== undefined) same.land = m.land;
-  if (m.to) same.to = m.to;
+  if (m.by) same.by = m.by;
 }
 /** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
 export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
