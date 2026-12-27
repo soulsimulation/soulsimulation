@@ -884,10 +884,11 @@ pub fn runs(
 }
 
 /// The things on `town`'s ground whose kind has a course of its own ([`crate::courses::own_at`]; their entry in `kinds`,
-/// the one the thing names) and that go on none from where they stand: a world seeded before its rides flew (soul.game's
-/// Eden, whose launch balloon then had neither seats nor a course), a boat that was put down or moved before an edit gave
-/// one (#11169). Each with the course `worldd seed` would give it from there, its lap starting at world time 0; the world
-/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for a boat that had one and lies on dry ground
+/// the one the thing names, or the record of a kind a creator defined in the world) and that go on none from where they
+/// stand: a world seeded before its rides flew (soul.game's Eden, whose launch balloon then had neither seats nor a
+/// course), a boat that was put down or moved before an edit gave one (#11169). Each with the course `worldd seed` would
+/// give it from there, its lap starting at world time 0; the world starts it at its first tick
+/// ([`sim::slots::Slots::give_course`]). `None` for a boat that had one and lies on dry ground
 /// since: moved there, or out with somebody when its water was taken away.
 pub fn rides_given(
     town: &Town,
@@ -897,7 +898,7 @@ pub fn rides_given(
     let Some(ground) = tree.handle(town.ground) else {
         return Vec::new();
     };
-    let mut waters = None;
+    let (mut waters, mut made) = (None, std::collections::BTreeMap::new());
     tree.children(ground)
         .unwrap_or(&[])
         .iter()
@@ -912,7 +913,13 @@ pub fn rides_given(
                 return None;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
-            let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
+            let entry = match kinds.iter().find(|(k, _)| k == name) {
+                Some((_, entry)) => entry,
+                // A kind defined in the world: its record is read once, however many of it there are.
+                None => (made.entry(n.kind().as_str().to_owned()))
+                    .or_insert_with_key(|kind| replica::kinds::defined::entry_named(tree, kind))
+                    .as_ref()?,
+            };
             crate::courses::has_own(entry).then_some(())?;
             let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
             let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));

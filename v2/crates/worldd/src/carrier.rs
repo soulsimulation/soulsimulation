@@ -8,8 +8,8 @@
 //!   world or a restart, and a rider refused on the way is told when it is back there (`sim::slots`).
 //! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: one straight
 //!   leg from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
-//!   (`sim::courses::punts::reach`); it holds there [`HOLD`] (today's 120 s), then goes back along its wake and round
-//!   the rest of the lap it left, to its home.
+//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about ([`crate::hulls`]); it holds
+//!   there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest of the lap it left, to its home.
 //! - **`carrier:stop`**: holds it where it is for [`HOLD`], then on home as the course it was on goes (back along its
 //!   wake and round the rest of its lap when that one did not end at home). Refused `not-aloft` while it still stands
 //!   at its own loop's boarding stop.
@@ -192,10 +192,12 @@ pub(crate) fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
 }
 
 /// `body` steers or lands `punt` at `now` on `live`, the seats in `slots`: the punt's entry, its new course handed to
-/// the slots. `None` for `punt` is refused `steer-needs-a-boat`.
+/// the slots. `None` for `punt` is refused `steer-needs-a-boat`. A steer of a boat keeps all of it clear of what is
+/// `about` ([`crate::hulls`]).
 #[allow(clippy::too_many_arguments)]
 pub fn act(
     live: &Tree,
+    about: crate::hulls::About<'_>,
     slots: &mut Slots,
     ask: Ask,
     body: Id,
@@ -283,8 +285,10 @@ pub fn act(
                 )
             };
             let ground = node.parent().ok_or_else(no_route)?;
-            let (waters, terrain) = punts::waters_of(live, ground).map_err(|_| no_route())?;
-            Some(punts::reach(&waters, terrain.as_ref(), here, to).ok_or_else(no_route)?)
+            let waters = punts::waters_of(live, ground).map_err(|_| no_route())?;
+            let way =
+                crate::hulls::way(live, about, body, (punt, ground), &waters, (here, to), now);
+            Some(way.map_err(|why| why.unwrap_or_else(no_route))?)
         }
         Ask::Land => {
             if params.contains_key(&1) {
@@ -418,18 +422,20 @@ pub fn home_of(fields: &BTreeMap<u64, Value>) -> Option<Vec3> {
     steer.map(|s| s.home()).or_else(first)
 }
 
-/// `r`, the refusal of an act on `thing` ([`act`]), in words of its own for a boat on no course: it lies where nothing
-/// floats it.
+/// `r`, the refusal of an act on `thing` ([`act`]), in words of its own for what is on no course: a boat, which lies where
+/// nothing floats it, and a thing whose kind says of no way to be driven (a chair, whatever it rolls on).
 pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Refusal {
     let node = thing.and_then(|t| live.node(live.handle(t)?));
-    let boat = |n: &replica::tree::NodeRef<'_>| {
-        let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields());
-        home_of(n.fields()).is_none()
-            && entry.is_some_and(|e| crate::courses::boat_speed(&e).is_some())
+    let still = |n: &replica::tree::NodeRef<'_>| home_of(n.fields()).is_none();
+    let Some(n) = node.filter(|n| r.name == "not-a-carrier" && still(n)) else {
+        return r;
     };
-    match node.filter(|n| r.name == "not-a-carrier" && boat(n)) {
-        None => r,
-        Some(n) => refusal(
+    let kind = n.kind().as_str();
+    let Some(entry) = crate::edit_places::entry_of(live, entries, kind, n.fields()) else {
+        return r;
+    };
+    if crate::courses::boat_speed(&entry).is_some() {
+        return refusal(
             "not-a-carrier",
             format!(
                 "{} lies on no open water that is {} mm deep or more, so it does not float and goes nowhere; next: whoever \
@@ -437,8 +443,24 @@ pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Re
                 show(n.id()),
                 sim::courses::punts::FLOAT_DEPTH / 1_000
             ),
-        ),
+        );
     }
+    if entry.get("vehicle").is_some() {
+        return r;
+    }
+    let own = match replica::kinds::defined::entry_named(live, kind) {
+        Some(_) => {
+            "; whoever made its kind can give it a vehicle section, which says how it is driven"
+        }
+        None => "",
+    };
+    refusal(
+        "not-a-carrier",
+        format!(
+            "{} is not a thing one drives: it stays where it is put; next: rise, then walk or take one that is driven{own}",
+            show(n.id())
+        ),
+    )
 }
 
 /// Whether `a` and `b` are one place on the ground, whatever their heights: a boat's home lies on the water, and it is put

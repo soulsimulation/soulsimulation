@@ -8,6 +8,9 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "own_driven.rs"]
+mod own;
+
 /// The edges of two waters, least and most x and z, mm.
 const POND: [i64; 4] = [8_000, 48_000, -125_000, -80_000];
 const OTHER: [i64; 4] = [-60_000, -30_000, -125_000, -80_000];
@@ -67,7 +70,7 @@ fn seeded(tag: &str) -> Shore {
         }
     }
     assert!(rows.is_empty(), "the facts have no {:?}", rows.keys());
-    let w = seed_entries(&d, &f.to_json(), 1, (0, -100), Some(&entries));
+    let w = seed_entries(&d, &f.to_json(), 2, (0, -100), Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     Shore {
