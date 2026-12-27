@@ -4,8 +4,9 @@
 //! asks only whether anything gets done, whatever the build says meanwhile ([`Engine::holds_still`]). It is counted anew
 //! for each lift of a part, and as anything gets done.
 //!
-//! - **After [`BACK`]** the crew carries its part, still held, back to where it lay, or else to the nearest bare level
-//!   ground within [`FAR`] that the build does not need, and sets it down there ([`Engine::looks_aside`]). Some steps' own
+//! - **After [`BACK`]** the crew sets its part down where it stands, as some steps do by themselves after a minute, if it
+//!   came [`CAME`] with it and may. Otherwise it carries it, still held, back to where it lay, or else to the nearest
+//!   bare level ground within [`FAR`] that the build does not need, and sets it down there ([`Engine::looks_aside`]). Some steps' own
 //!   way on begins after a minute only ([`crate::assembly::STALLED_CLEARABLE`]), for what may go by itself; whoever looks
 //!   on sees people who stand and hold a part, so this one doesn't wait for it.
 //!   The place is then passed over until something about it changes, longer each time.
@@ -23,6 +24,9 @@ use crate::assembly::{Stated, minutes_after};
 
 /// How long nothing gets done before the crew carries its part away, µs of world time.
 const BACK: Micros = 30_000_000;
+/// How far a crew came with its part, µm, for the part to go down where it is: nearer than that it would only be taken up
+/// again from the same place.
+const CAME: i64 = 1_000_000;
 /// How far off ground to set it down on is looked for, µm, and how far apart the rings of places are.
 const FAR: i64 = 10_000_000;
 const RING: i64 = 500_000;
@@ -290,6 +294,56 @@ impl Engine {
         over.unwrap_or_else(|r| r)
     }
 
+    /// Where `crew` stands, if it came [`CAME`] with its part and it would come down there on bare level ground, on nobody
+    /// and not on the spot of a part to come.
+    pub(super) fn place_here(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+    ) -> Option<Return> {
+        let c = &b.runner.controller;
+        let k = self.carries.get(&crew)?;
+        if apart(k.track.first()?.1, k.track.last()?.1) < CAME {
+            return None;
+        }
+        let ((f, front), (_, back)) = self.ends_now(tree, c, crew)?;
+        let lands = k.landing(front, back).ok()?;
+        let plan = self.build_parent(tree, member_parent(tree, crew)?)?;
+        let to_come = (self.open_points(tree, plan, k.ground)?.iter())
+            .any(|(_, p)| stands_in(&lands, [p.x, p.z], 0));
+        let rests = !to_come
+            && self.beneath(tree, c, crew, now).is_empty()
+            && self.rests_bare(tree, k, &f, (front, back), now);
+        let way = rests.then(|| Return::to(k.board, front, (front, back), now))?;
+        way.map(Return::from_far)
+    }
+
+    /// Where on `ground` parts of `plan` are still to come.
+    fn open_points(&self, tree: &Tree, plan: Id, ground: Id) -> Option<Vec<(u64, Vec3)>> {
+        let (p, g) = tree.handle(plan).zip(tree.handle(ground))?;
+        sim::ground::scene::slot_points(tree, p, g).ok()
+    }
+
+    /// Whether the load of `k`, set down by `f` with its ends at `to`, would rest level on the ground its crew stands on.
+    fn rests_bare(
+        &self,
+        tree: &Tree,
+        k: &Carry,
+        f: &Member,
+        (to, back_to): (Vec3, Vec3),
+        now: Micros,
+    ) -> bool {
+        let mut trial = k.planning_copy();
+        let asked = Some((f.intent, f.soul));
+        let down = trial.set_down(tree, now, k.ground, to, back_to, asked, f.intent);
+        let rest = down.ok().and(trial.hoist).map(|h| h.rest);
+        rest.is_some_and(|(node, rest, _)| {
+            node == k.ground && rest.y - k.load.rest - (to.y + back_to.y) / 2 <= BARE
+        })
+    }
+
     /// Bare level ground for `crew`'s part within [`FAR`], none of it near one of `went`, and how far off it is, µm: the
     /// whole crew moved over as it stands, to where each of them may walk. First clear of all that lies there and of all
     /// that is built, then near some of it, never on the spot of a part to come; the nearest first. `from`: where the look
@@ -314,8 +368,7 @@ impl Engine {
         let here = k.landing(front, back).ok()?;
         let (_, work, middle) = self.site_ways(tree, plan).filter(|s| s.0 == k.ground)?;
         let lays = self.lays(tree, k.ground, (plan, None));
-        let open = tree.handle(plan).zip(tree.handle(k.ground));
-        let open = open.and_then(|(p, g)| sim::ground::scene::slot_points(tree, p, g).ok())?;
+        let open = self.open_points(tree, plan, k.ground)?;
         let points = self.slot_points();
         let places = carry_room::PlacesNow {
             points: &*points,
@@ -365,13 +418,7 @@ impl Engine {
                 continue;
             }
             planned += 1;
-            let mut trial = k.planning_copy();
-            let asked = Some((f.intent, f.soul));
-            let rests = trial.set_down(tree, now, k.ground, to, back_to, asked, f.intent);
-            let Some((node, rest, _)) = rests.ok().and(trial.hoist).map(|h| h.rest) else {
-                continue;
-            };
-            if node == k.ground && rest.y - k.load.rest - (to.y + back_to.y) / 2 <= BARE {
+            if self.rests_bare(tree, k, &f, (to, back_to), now) {
                 let way = Return::to(k.board, front, (to, back_to), now)?;
                 return Some((way.from_far(), apart(front, to)));
             }

@@ -293,11 +293,16 @@ impl Engine {
             // #6503: a part that would tip goes back to where it lay, while it can.
             let tips = a.why.0.refusal.name == sim::activity::carry::UNBALANCED;
             let first = a.far == Some(Some(0));
-            let back = (tips && matches!(cause, Because::Refused(_)) || first)
-                .then(|| self.place_back_within(tree, b, (crew, first), now, &mut None))
-                .flatten()
-                .filter(|w| !a.went.iter().any(|p| apart(*p, w.front) < RING));
-            let way = match back {
+            let new = |w: &Return| !a.went.iter().any(|p| apart(*p, w.front) < RING);
+            let here = (first.then(|| self.place_here(tree, b, crew, now)).flatten()).filter(new);
+            let stays = here.is_some();
+            let back = || {
+                (tips && matches!(cause, Because::Refused(_)) || first)
+                    .then(|| self.place_back_within(tree, b, (crew, first), now, &mut None))
+                    .flatten()
+                    .filter(new)
+            };
+            let way = match here.or_else(back) {
                 Some(way) => Some((way, None)),
                 None => match &mut a.far {
                     Some(from) => self.place_far(tree, b, crew, now, (&a.went, from)),
@@ -332,11 +337,13 @@ impl Engine {
                 let to = far.map_or("back to where it lay".to_owned(), |far| {
                     format!("{} mm aside", far / 1000)
                 });
+                let does = match stays {
+                    true => "sets it down where it is".to_owned(),
+                    false => format!("carries it {to} and sets it down there"),
+                };
                 a.said = refusal(
                     a.why.0.refusal.name,
-                    format!(
-                        "{part}: {cause}. Its crew carries it {to} and sets it down there{lies}"
-                    ),
+                    format!("{part}: {cause}. Its crew {does}{lies}"),
                 );
                 a.went.push(way.front);
                 (a.way, a.ends) = (Some(way), None);
