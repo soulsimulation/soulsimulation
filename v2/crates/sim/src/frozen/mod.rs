@@ -24,7 +24,6 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -81,10 +80,8 @@ impl Publisher {
         });
         let (ticks, rx) = channel();
         let s = Arc::clone(&shared);
-        thread::Builder::new()
-            .name("frozen-publish".into())
-            .spawn(move || run(&s, &rx))
-            .unwrap_or_else(|e| panic!("the publishing thread starts: {e}"));
+        crate::threads::at_start("frozen-publish", move || run(&s, &rx))
+            .unwrap_or_else(|e| panic!("{e}"));
         Publisher { shared, ticks }
     }
 

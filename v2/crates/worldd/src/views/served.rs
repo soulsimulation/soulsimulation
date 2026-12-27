@@ -204,7 +204,7 @@ pub fn listen(feed: Feed, path: &Path) -> R<()> {
         .spawn(move || {
             for (conn, stream) in (1u64..).zip(listener.incoming().flatten()) {
                 let feed = feed.clone();
-                std::thread::spawn(move || serve(&feed, conn, stream));
+                sim::threads::for_one("views", move || serve(&feed, conn, stream));
             }
         })
         .map_err(|e| Refusal {
@@ -220,7 +220,7 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
         return;
     };
     let (out, items) = channel::<Vec<u8>>();
-    std::thread::spawn(move || {
+    let answering = sim::threads::for_one("views-answers", move || {
         for f in items {
             let len = u32::try_from(f.len()).unwrap_or(u32::MAX).to_be_bytes();
             if write.write_all(&len).is_err() || write.write_all(&f).is_err() {
@@ -228,6 +228,9 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
             }
         }
     });
+    if !answering {
+        return;
+    }
     loop {
         let mut len = [0u8; 4];
         if stream.read_exact(&mut len).is_err() {
@@ -247,6 +250,7 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
         let Some(Value::Uint(n)) = m.remove(&1) else {
             continue;
         };
+        sim::threads::served();
         let cmd = match m.remove(&2) {
             Some(request) => Cmd::Subscribe {
                 conn,

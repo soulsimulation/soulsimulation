@@ -131,19 +131,24 @@ export const INTERIOR = {
    *  `over` that: doors and windows lean in such a view. A preference: the Soul's face counts for as much (a cost of 3 left
    *  more Souls half covered by a thing beside them).
    *  `large`: a Soul, the filmed one or another, fills the picture when it is nearer the lens than `near` m or takes more
-   *  than `share` of the frame (a standing body, `radius` and `height` m). No place is taken where one does while another
+   *  than `share` of the frame from under `near` + `gain` (a standing body, `radius` and `height` m). No place is taken where one does while another
    *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (`long` with the
    *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
+   *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
+   *  everybody than that, so that no cut is made for a step to the side; in a room too small for it, `pass` m from
+   *  everybody. Between `pass` and `near` only another than the lead who stays within `rest` m counts, not one who walks by. `behind`: what it costs there that somebody
+   *  stands right before or behind the lead, the two within `apart` of each other as the camera sees them,
+   *  or that no lens allowed indoors holds both.
    *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
    *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number };
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -184,6 +189,12 @@ export function spanLens(e: Vec3, bodies: readonly Vec3[], aspect: number): numb
   return wide > 1.4 ? 170 : (2 * Math.atan(Math.tan(wide) / (aspect * 0.95))) / DEG;
 }
 
+/** Metres across the floor from `e` to the nearest of `bodies` (flat x, y, z) on the storey at `y`. */
+const apartFrom = (e: Vec3, bodies: readonly number[], y: number): number => {
+  let d = Infinity;
+  for (let k = 0; k < bodies.length; k += 3) if (Math.abs(bodies[k + 1] - y) < 1) d = Math.min(d, Math.hypot(e[0] - bodies[k], e[2] - bodies[k + 2]));
+  return d;
+};
 const hold = (p: Vec3, at: Vec3, fill: number, kind: Vantage['kind'], wide?: number): Vantage => {
   const dist = Math.max(wide ? 0.6 : 1, Math.hypot(p[0] - at[0], p[2] - at[2]));
   return { shot: { kind: 'hold', az: 0, frame: 0, dist, height: p[1] - at[1], fov: lensFor(Math.hypot(p[0] - at[0], p[1] - at[1] - 1, p[2] - at[2]), fill, wide), anchor: p }, fill, kind, ...(wide ? { wide } : {}) };
@@ -282,10 +293,10 @@ export class RoomPlans {
   private line(e: Vec3, x: number, y: number, z: number): boolean { this.spent++; return this.look ? this.look(e[0], e[1], e[2], x, y, z) : sees(this.map, e, x, y, z); }
 
   /** Broadcast: how large the Souls at `bodies` (flat x, y, z) stand before a camera at `e` that looks at `to` (feet): the
-   *  most of the picture one of them takes, and whether one is too large (`large`). */
-  large(e: Vec3, to: Vec3, bodies: readonly number[], lens = INTERIOR.direct.fov, aspect = 1.78): { share: number; too: boolean } {
+   *  most of the picture one of them takes, whether one is too large (`large`), and the nearest that is nearer than `near`. */
+  large(e: Vec3, to: Vec3, bodies: readonly number[], lens = INTERIOR.direct.fov, aspect = 1.78, near = INTERIOR.direct.large.near): { share: number; too: boolean; by: Vec3 | null } {
     const L = INTERIOR.direct.large, half = Math.tan((lens * DEG) / 2), turn = Math.atan2(to[2] - e[2], to[0] - e[0]), tilt = Math.atan2(to[1] + 1.2 - e[1], Math.hypot(to[0] - e[0], to[2] - e[2]) || 1e-6);
-    let share = 0, too = false;
+    let share = 0, too = false, by: Vec3 | null = null, least = near;
     for (let k = 0; k < bodies.length; k += 3) {
       if (Math.abs(bodies[k + 1] - to[1]) > 1.5) continue;
       const d = Math.hypot(bodies[k] - e[0], bodies[k + 2] - e[2]), a = Math.atan2(bodies[k + 2] - e[2], bodies[k] - e[0]) - turn, along = d * Math.cos(a), side = d * Math.sin(a);
@@ -293,9 +304,11 @@ export class RoomPlans {
       const clip = (lo: number, hi: number) => Math.max(0, Math.min(1, hi) - Math.max(-1, lo)) / 2, up = (y: number) => Math.tan(Math.atan2(y - e[1], along) - tilt) / half;
       const n = clip((side - L.radius) / (along * half * aspect), (side + L.radius) / (along * half * aspect)) * clip(up(bodies[k + 1]), up(bodies[k + 1] + L.height));
       share = Math.max(share, n);
-      if (n > L.share || n > 0 && d < L.near) too = true;
+      // (a close from farther off is large by its lens, as asked: no other place is needed for that)
+      if (n > L.share && d < L.near + L.gain || n > 0 && d < near) too = true;
+      if (n > 0 && d < least) { least = d; by = [bodies[k], bodies[k + 1], bodies[k + 2]]; }
     }
-    return { share, too };
+    return { share, too, by };
   }
 
   /** Broadcast: whether a camera at `e` in room plan `p` shows the body at `b` (feet): `least` of its points in clear
@@ -358,15 +371,22 @@ export class RoomPlans {
         let near = false;
         for (let k = 0; k < others.length; k += 3) near ||= Math.hypot(x - others[k], z - others[k + 2]) < 0.9 && Math.abs(others[k + 1] - p.y0) < 1;
         if (near) continue;
-        const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near) ? 0.01 + big.share : 0;
-        if (clear && (share || this.large(e, lead, clear).too)) continue;
+        const e: Vec3 = [x, y, z], apart = apartFrom(e, all, p.y0);
+        // (with `clear`: a place `gain` farther than `near` from everybody first, then, in a small room, one at `pass`)
+        const close = clear ? D.large.pass : D.large.near, big = this.large(e, lead, all, D.fov, 1.78, close), share = big.too || apart < D.large.near + (clear ? D.large.gain : 0) ? 0.01 + big.share : 0;
+        if (clear && (big.too || apart < close || this.large(e, lead, clear, D.fov, 1.78, share ? close : D.large.near).too)) continue;
         let score = bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
         // (how large the farthest of them stands, through the lens that holds them all; what stands before their legs)
-        const lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
+        const span = spanLens(e, bodies, aspect), lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), span)), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
         score -= S.cost * Math.max(0, 1 - 1.75 / (2 * far * Math.tan((lens * DEG) / 2)) / tall);
         for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
         // (from three-quarter front on, no face is better than another; profile and back lose to it)
         if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
+        if (clear && span > D.fov) score -= D.large.behind;
+        if (clear) for (let k = 3; k < all.length; k += 3) {
+          const turn = Math.atan2(all[k + 2] - z, all[k] - x) - Math.atan2(lead[2] - z, lead[0] - x);
+          if (Math.abs(all[k + 1] - p.y0) < 1 && Math.cos(turn) > Math.cos(D.large.apart)) { score -= D.large.behind; break; }
+        }
         if (entry) {
           const wx = lead[0] - entry[0], wz = lead[2] - entry[2], u = Math.max(0, Math.min(1, ((x - entry[0]) * wx + (z - entry[2]) * wz) / (wx * wx + wz * wz || 1)));
           if (Math.hypot(entry[0] + wx * u - x, entry[2] + wz * u - z) < 0.8) continue;
@@ -739,7 +759,9 @@ export class Interior {
   }
   private noneFor = '';
   /** Broadcast: since when a Soul has filled the picture (`large`), and when the camera last left a place for that. */
-  private largeSince: number | null = null; private largeAt = -Infinity;
+  private largeSince: number | null = null; private largeAt = -Infinity; private nearBy: Vec3 | null = null; private nearSince = 0;
+  /** Broadcast: who came so near that the camera left its place this frame (feet), until the stage has read it. */
+  beside: Vec3 | null = null;
   /** Whether the place held has shown the Soul at all (one that never did was not blocked by a thing that came). */
   private shown = false;
 
@@ -795,11 +817,20 @@ export class Interior {
       // Broadcast: a Soul that has come so near the lens that it fills the picture, and stays: another place, at once
       if (D) {
         const L = I.direct.large;
-        this.largeSince = P.large(e, feet, [...D.bodies.flat(), ...s.others], D.lens, D.aspect).too ? this.largeSince ?? t : null;
-        if (this.largeSince !== null && t - this.largeSince > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap && !flight) {
-          const other = view('large', D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
+        const all = [...D.bodies.flat(), ...s.others], beside = P.large(e, feet, all.slice(3), D.lens, D.aspect).by;
+        // (between `pass` and `near` only one who stays counts, not one who walks by; nor the lead, whom the picture is centred on)
+        if (!beside || !this.nearBy || Math.hypot(beside[0] - this.nearBy[0], beside[2] - this.nearBy[2]) > L.rest) { this.nearBy = beside; this.nearSince = t; }
+        this.largeSince = P.large(e, feet, all, D.lens, D.aspect, L.pass).too ? this.largeSince ?? t : null;
+        const since = Math.min(this.largeSince ?? Infinity, beside ? this.nearSince : Infinity);
+        if ((D.stray || t - since > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap) && !flight) {
+          // (the one who came so near, if not the lead, is in the scene: a place that shows both, #11164)
+          let by: Vec3 | null = null;
+          for (let k = 0; k < s.others.length; k += 3) if (Math.abs(s.others[k + 1] - c[1]) < 1 && Math.hypot(s.others[k] - e[0], s.others[k + 2] - e[2]) < Math.min(L.near, by ? Math.hypot(by[0] - e[0], by[2] - e[2]) : Infinity)) by = [s.others[k], s.others[k + 1], s.others[k + 2]];
+          const other = view('large', by ? [...D.bodies, by] : D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
           if (other === 'pending') return this.held;
-          if (other) { this.set(other, true); this.at = this.largeAt = t; this.largeSince = this.lostSince = null; return this.held; }
+          // (#11216: the same place once more is no other place, nor is one as near to somebody: the camera stays, and there is no cut)
+          if (other && (Math.hypot(other.shot.anchor![0] - e[0], other.shot.anchor![2] - e[2]) <= I.direct.aside || !D.stray && apartFrom(other.shot.anchor! as Vec3, all, c[1]) < Math.min(L.near, apartFrom(e, all, c[1]) + L.rest))) { this.largeAt = t; this.largeSince = this.nearBy = null; return this.held; }
+          if (other) { this.set(other, true); this.beside = by; this.at = this.largeAt = t; this.largeSince = this.lostSince = this.nearBy = null; return this.held; }
         }
       }
       // settled: once, a close steady view from the face side (when the limiter's spacing has a cut, or the Soul is hidden)

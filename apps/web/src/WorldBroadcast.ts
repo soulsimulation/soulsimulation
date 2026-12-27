@@ -21,7 +21,7 @@ import { loadAlone } from './quietly.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
-import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 type MapTile = Parameters<ViewsModule['builtFromMap']>[0] extends Iterable<infer T> ? T : never;
@@ -454,7 +454,7 @@ export class WorldBroadcast {
     broadcastLog('reset', this.choice?.key ?? '');
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
-    this.stage?.leave(); this.stage?.slow?.reset(); this.staged = null;
+    this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
   }
@@ -510,13 +510,7 @@ export class WorldBroadcast {
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
     }
-    // #11216: last of all, the lens as drawn: slow between two cuts, whatever Broadcast asked and goes on from (the
-    // planner's shots; a town view and a move round a story have gentle lenses of their own)
-    const slow = this.stage?.slow, planned = out && 'planned' in out ? out.planned : null;
-    if (!out?.pose || !slow) return out;
-    if (!planned && !held) { slow.reset(); return out; }
-    const { position: p, target: q, fov } = out.pose, drawn = slow.draw(wallSeconds, [p[0], p[1], p[2]], [q[0], q[1], q[2]], fov, !held && !!this.framing?.cut, aspect, e?.p);
-    return { ...out, pose: { ...out.pose, target: drawn.look, fov: drawn.fov } };
+    return out;
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
    *  s is left at once: the director rejects its choice and draws the next, with no MIN_CUT hold on a blank frame. */
@@ -531,8 +525,8 @@ export class WorldBroadcast {
     const rays = roots.length > 0;
     if (rays && (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
     const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
-    const body = (x: string, b: SampledEntity) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position) } });
-    const sighted = (x: string, b: SampledEntity) => this.rendered.seen(pose, [x], body(x, b)) >= EMPTY.clear;
+    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
+    const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
     // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
     const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
     const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined;
@@ -543,16 +537,22 @@ export class WorldBroadcast {
     const far = framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
     // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
     // solid in a shot of Souls: most frames meet none and cast no more rays)
-    const [depths, lead, souls, cover] = !rays ? [[], null, framed.length > 0, 0] as const : this.rendered.drawn(() => {
-      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far);
+    // (#11329: nor is what lies on the ground they stand on in the way)
+    const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
+    const planes: number[] = [];
+    const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
+      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground, planes) : [];
       return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
-        framing.souls.length && coverShare(d, subject) > 0 ? coverShare(this.rendered.depths(pose, aspect, COVER_GRID, far), subject, COVER_AREA) : 0] as const;
+        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x], EMPTY.about))] as const;
     });
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover);
+    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover, across);
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
+    // #11329: covered, or another Soul of the shot than its first hidden: the planner cuts away from it as from any bad
+    // picture, where it finds a better one
+    if (this.stage) this.stage.spoilt = framing.path === 'planner' && emptyMode() !== 'keep' && (why === 'cover' || !all);
     const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string; cover: number }[] }).__soulsBroadcastEmpty ??= []);
     log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '', cover: Math.round(cover * 100) / 100 }); if (log.length > 4000) log.shift();
     if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;
@@ -656,7 +656,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
-      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, shown: view?.fov, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (out && out !== 'reject' && 'round' in out) {
         // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
