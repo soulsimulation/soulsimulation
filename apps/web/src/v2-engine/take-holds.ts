@@ -4,12 +4,12 @@
 
 import type { HoldLineRec } from './source/source.ts';
 import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
-import { RAMP } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { holdFacing, RAMP } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 import { commonMove } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** One climb of a body: its record's start (world µs), its line in world mm (foot to top, then the place or the point at
  *  the foot), and its contacts. `ladder`: up or down a ladder link (#5563), not into or out of a place. */
-export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true };
+export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true; /** #11367: which way it goes, where the record of its feet stops short of the place */ up?: boolean };
 
 /** Whether a move is the climb of a ladder link (`sim::links` `Kind::move_name`). */
 export const isLadderClimb = (move: string): boolean => commonMove(move) === 'climb';
@@ -36,6 +36,32 @@ export function holdClimbFrom(start: number, h: HoldLineRec, world: (id: string)
 export function recordHoldClimb(climbs: HoldClimb[], c: HoldClimb): void {
   const i = climbs.findIndex((x) => x.start === c.start);
   if (i >= 0) climbs[i] = c; else { climbs.push(c); climbs.sort((a, b) => a.start - b.start); }
+}
+
+const TICK = 50_000;
+/** #11367: the climb into (`out` null) or out of (`out`: when the body begins to leave it, world µs) the place its line ends at, only as far as its feet are on holds: the highest hold they take, world
+ *  mm, when they leave it for the place or come to it from there, world µs, and the climb without what lies beyond. A body gets into and out of a
+ *  lying place from there as it does from the ground beside a bed. Null when its feet take no hold. */
+export function toTopHold(c: HoldClimb, out: number | null): { at: number; top: [number, number, number]; climb: HoldClimb } | null {
+  const place = c.line.length - 1, feet = c.contacts.filter((x) => /(^|[:-])(leg|foot)/.test(x.limb) && x.hold !== undefined && x.hold !== place).sort((a, b) => a.at - b.at);
+  if (!feet.length) return null;
+  const highest = Math.max(...feet.map((x) => x.hold!)), top = c.line[highest];
+  let at = feet.at(-1)!.at;
+  if (out !== null) { // the record has the feet on the top hold from the climb's start: they come by it on the way to the next
+    const next = feet.find((x) => x.hold !== feet[0].hold), far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), over = far(c.line[place], top);
+    at = Math.round(out + ((next?.at ?? lastAt(c)) - out) * over / (over + (next ? far(top, c.line[next.hold!]) : 0)));
+  }
+  at = Math.ceil(at / TICK) * TICK; // (a take's own time: what is drawn changes hands there)
+  const last = new Map<string, HoldClimb['contacts'][number]>();
+  for (const x of [...c.contacts].sort((a, b) => a.at - b.at)) if (x.at <= at) last.set(x.limb, x);
+  const contacts = out === null ? [...c.contacts.filter((x) => x.at <= at).map((x) => ({ ...x, at: Math.min(x.at, at - 1) })), ...[...last.values()].filter((x) => /(^|[:-])hand/.test(x.limb) && x.hold !== undefined).map((x) => ({ at: at - 1, limb: x.limb }))]
+    : [...[...last.values()].map((x) => ({ ...x, at, ...(x.hold === place ? { hold: highest } : {}) })), ...c.contacts.filter((x) => x.at > at)];
+  return { at, top, climb: { ...c, contacts, up: out === null } };
+}
+
+/** Who has come down a line of holds stands as they climbed, facing it, until they walk off: when, world µs, and which way. */
+export function standsAfter(climbs: readonly HoldClimb[] | undefined): { at: number; held: number; stays: true }[] {
+  return (climbs ?? []).flatMap((c) => { const line = holdLineAt([c], lastAt(c)), way = line && !onLineAt([c], c.start)?.up ? holdFacing(line) : null; return way === null ? [] : [{ at: Math.ceil(lastAt(c) / TICK) * TICK, held: way, stays: true as const }]; });
 }
 
 /** When its first and its last contact are, world µs: the body is on the line between them. */
@@ -87,7 +113,7 @@ export function climbingAt(climbs: readonly HoldClimb[] | undefined, t: number):
   for (const x of climbs) if (x.start <= t) c = x;
   if (!c || t < firstAt(c) || t > lastAt(c)) return null;
   const legs = c.contacts.filter((x) => /(^|[:-])(leg|foot)/.test(x.limb));
-  return { up: legs.at(-1)?.hold === c.line.length - 1 };
+  return { up: c.up ?? legs.at(-1)?.hold === c.line.length - 1 };
 }
 
 /** Whether the body is on a line it climbed at world µs t (#8013): on its holds ([`climbingAt`]), or up it after its

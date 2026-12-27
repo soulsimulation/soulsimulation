@@ -229,12 +229,12 @@ const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: 
  * construction contributor over the frame's components (installed flights with all treads).
  */
 /** P5d: a sit or rise as v2's takes record it (takes.ts `seatMoveRec`), world µs. */
-type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; heading?: number; by?: [number, number, number] };
+type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; heading?: number; by?: [number, number, number]; climbed?: boolean; line?: HoldLineTake };
 function seatMoveRecOf(v: unknown): SeatMoveRec | null {
   const r = v as Partial<SeatMoveRec> | null;
   if (!r || typeof r !== 'object' || !['sit', 'lie', 'rise'].includes(r.kind as string) || ![r.start, r.contact, r.land].every(Number.isFinite)) return null;
   return { kind: r.kind!, start: r.start!, contact: r.contact!, land: r.land!, ...(Number.isFinite(r.cut) ? { cut: r.cut } : {}),
-    ...(Array.isArray(r.at) && r.at.length === 3 && r.at.every(Number.isFinite) && Number.isFinite(r.up) ? { at: r.at, up: r.up } : {}), ...(Number.isFinite(r.heading) ? { heading: r.heading } : {}), ...(Array.isArray(r.by) && r.by.length === 3 && r.by.every(Number.isFinite) ? { by: r.by } : {}) };
+    ...(Array.isArray(r.at) && r.at.length === 3 && r.at.every(Number.isFinite) && Number.isFinite(r.up) ? { at: r.at, up: r.up } : {}), ...(Number.isFinite(r.heading) ? { heading: r.heading } : {}), ...(Array.isArray(r.by) && r.by.length === 3 && r.by.every(Number.isFinite) ? { by: r.by } : {}), ...(r.climbed ? { climbed: true } : {}), ...(r.line && Array.isArray(r.line.line) && Array.isArray(r.line.contacts) ? { line: r.line } : {}) };
 }
 /**
  * P5d D1b: the record a posture change at `tick` (a take tick, fractional allowed) is drawn over, as ages in seconds
@@ -589,9 +589,10 @@ export class TakePeople {
       const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);
       return e ? { p: [...e.p] as [number, number, number], yaw: e.yaw } : undefined;
     };
-    const from = at(kind === 'lie' || back ? r.start - us : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: (back ? at(r.cut! - us) : from)?.yaw ?? 0 };
-    if (!from || !r.by || !overAnEdge(r.up!, Math.hypot(r.by[0] - there.p[0], r.by[2] - there.p[2]))) return undefined;
-    return { kind: back ? 'lie' : kind, ...(back ? { back: Math.min(1, pc.age / Math.max(gone, .4)) } : {}), key: `${id}@${r.kind}@${r.start}${back ? '@back' : ''}`, age: back ? Math.max(0, gone - pc.age) : pc.age, up: r.up!, by: r.by, lies: r.heading ?? there.yaw, stand: from, place: there };
+    // beside it is the ground, or (#11367) the top hold of what it is climbed into by
+    const was = at(kind === 'lie' || back ? r.start - us : r.contact - us), from = was && r.climbed && r.by ? { ...was, p: r.by } : was, up = r.climbed && r.by ? r.at[1] - r.by[1] : r.up!, there = { p: [r.at[0], r.at[1] - up, r.at[2]] as [number, number, number], yaw: (back ? at(r.cut! - us) : from)?.yaw ?? 0 };
+    if (!from || !r.by || !overAnEdge(up, Math.hypot(r.by[0] - there.p[0], r.by[2] - there.p[2]))) return undefined;
+    return { kind: back ? 'lie' : kind, ...(back ? { back: Math.min(1, pc.age / Math.max(gone, .4)) } : {}), key: `${id}@${r.kind}@${r.start}${back ? '@back' : ''}`, age: back ? Math.max(0, gone - pc.age) : pc.age, up, by: r.by, lies: r.heading ?? there.yaw, stand: from, place: there, ...(r.climbed ? { high: true as const } : {}), ...(r.line ? { hold: { line: r.line, at: r.start - 1000 } } : {}) };
   }
 
   /** #8856: body `id` at moment `t` of a window, read only and kept as long as the window: the fades ask for the same few past
