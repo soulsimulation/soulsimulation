@@ -4535,6 +4535,26 @@ impl Forms {
                                     name: name("souls:form-deadline"),
                                 });
                             }
+                        } else if let Some((&id, _)) =
+                            self.by_timer.iter().find(|(_, r)| **r == run)
+                            && let Ok(mut timer) = w.due.clear(body, id)
+                        {
+                            // #11089: the step's time counts from here, where its move begins, however late that is
+                            // (somebody crossed its way, a tick came late), and a start-up made longer for the way
+                            // onto the seat ([`crate::slots::Slots::commit`]) has as much more: a sit that has begun
+                            // is never cut because its way is long.
+                            let own: Micros = found.phases.iter().map(|p| p.length).sum();
+                            let ends = w.moves.record(n).and_then(|r| r.ends.last().copied());
+                            let more = ends.map_or(0, |e| (e - now).saturating_sub(own).max(0));
+                            timer.due = timer.due.max(
+                                now.saturating_add(fr.runner.limits().step_move)
+                                    .saturating_add(more),
+                            );
+                            if timer.due > fr.due {
+                                fr.due = timer.due.min(fr.intent.expiry);
+                                self.late.push(run);
+                            }
+                            let _ = w.due.set(timer);
                         }
                         self.crowded.remove(&run);
                         self.ended_short.remove(&run);

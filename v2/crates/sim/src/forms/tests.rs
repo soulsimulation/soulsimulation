@@ -6513,6 +6513,40 @@ fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
     );
 }
 
+/// #11089: a sit has its step's whole time from where its move begins. Held 9.5 s of its 10 by somebody who crosses its
+/// way, it is made all the same once they are gone; before, it was cut half a second in, on its way onto the seat.
+#[test]
+fn i11089_a_sit_that_begins_late_is_not_cut_on_its_way() {
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let by = b.mint.mint().expect("id");
+    stand_at(&mut b, by, Vec3::new(stand.x / 2, 0, stand.z / 2));
+    let d =
+        b.c.claim(by, &skills::route::Route::sent(0, 0).shape())
+            .expect("its legs");
+    let slow = Part::Velocity(Vec3::new(1_000, 0, 0), replica::pose::Mode::Surface);
+    b.c.set(by, d, slow).expect("walks");
+    let sit = skills::form_runner::Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(9_500_000);
+    assert!(b.forms.ended.is_empty(), "held: {:?}", b.forms.ended);
+    assert!(b.c.remove(by), "gone");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!((10_400_000..=10_700_000).contains(&e.at), "{}", e.at);
+    let support = b.c.body(body).expect("a body").pose.support;
+    assert_eq!(support, replica::pose::Support::Slot, "in its seat");
+}
+
 /// #10423: a Soul the crowd keeps from its place stands within reach of it and waits for somebody still in its way, and
 /// is pushed off. It walks on, and its act is due after that walk (before: at the end of the wait it was pushed out of).
 #[test]
