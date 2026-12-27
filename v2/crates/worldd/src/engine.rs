@@ -5887,8 +5887,10 @@ impl Engine {
                             }
                         }
                     }
-                    for mv in kind.roles.iter().filter_map(|r| r.mv.as_ref()) {
-                        let Some(m) = self.library.iter().find(|m| m.name == *mv) else {
+                    let all = kind.roles.iter();
+                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.listed()))) {
+                        let of = |m: &&Move| m.name == *mv && sim::moves::at_other(m, listed);
+                        let Some(m) = self.library.iter().find(of) else {
                             continue;
                         };
                         if let Some((b, step)) = steps.iter().find(|(_, s)| *s > m.reach) {
@@ -10213,6 +10215,10 @@ impl Engine {
                     .finish(tr, c, &mut self.moves, &mut self.due, &mut self.mint, now)
             {
                 eprintln!("worldd: {} did not leave its touch: {r}", show(body));
+            }
+            // #10932: the next movement of a list begins as the one before it has ended for all.
+            if self.activities.goes_on() {
+                self.begin_moves(tr, c, now);
             }
         }
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
