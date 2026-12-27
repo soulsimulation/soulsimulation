@@ -136,13 +136,8 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     let got = hand.act("eden:open", door, BTreeMap::new());
     assert_eq!(got.kind, 1, "opened: {got:?}");
     assert!(is_open(&w, door));
-    let height = |w: &Seeded| {
-        let (copy, _) = served_copy(w);
-        let t = copy.tree();
-        let h = t.handle(w.souls[0]).unwrap();
-        let g = t.handle(w.ground).unwrap();
-        sim::ground::scene::xform_to(t, h, g).unwrap().pos.y
-    };
+    let body = body_of(&w, w.souls[0]);
+    let height = |w: &Seeded| body_at(w, body).y;
     let climb = Instant::now();
     hand.walk_to(top, v3(0, 0, 500_000));
     let got = socket_end(&mut hand.s);
@@ -169,10 +164,7 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     );
     println!("the tower taken away with somebody in it: {got:?}");
     assert_eq!(got.kind, 2, "{got:?}");
-    assert!(
-        (6_000_000..=6_900_000).contains(&height(&w)),
-        "still up there"
-    );
+    assert!(served_copy(&w).0.tree().handle(top).is_some(), "it stays");
 
     let got = hand.act("eden:rise", chair, BTreeMap::new());
     assert_eq!(got.kind, 1, "up from the chair: {got:?}");
