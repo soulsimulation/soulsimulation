@@ -218,7 +218,7 @@ fixtures.push(
     description: 'A two-person tent (2.2 × 2.6 m, 1.3 m tall) with a door flap that opens and a sleeping mat inside; pitch a few round a campfire. Variants: ridge, dome.',
     variants: ['ridge', 'dome'], actuators: ['door'], label: 'the tent flap', ranges: { sx: [0.8, 1.6], sy: [0.8, 1.4], sz: [0.8, 1.6] },
     shapes: [box([0, 0.02, 0], [1.9, 0.04, 2.3], 'floor'), cbox([0, 0.06, -0.2], [1.2, 0.05, 1.8], 'mat'),
-      ...when('variant=ridge', [cbox([-0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: -0.72 }), cbox([0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: 0.72 }), ...gable(0.04, 1.13, 0.95, -1.2, 0.04, 'canvas2', { collide: true }), cyl([0, 1.2, 0], 0.03, 2.5, 'pole', { seg: 5, pitch: PI / 2 }), ...[-1.18, 1.18].map((z) => cyl([0, 1.25, z], 0.02, 0.16, 'pole', { seg: 5, collide: false }))]),
+      ...when('variant=ridge', [cbox([-0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: -0.72 }), cbox([0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: 0.72 }), ...gable(0.04, 1.13, 0.98, -1.2, 0.04, 'canvas2', { collide: true }), cyl([0, 1.2, 0], 0.03, 2.5, 'pole', { seg: 5, pitch: PI / 2 }), ...[-1.18, 1.18].map((z) => cyl([0, 1.25, z], 0.02, 0.16, 'pole', { seg: 5, collide: false }))]),
       ...when('variant=dome', [lathe([0, 0, -0.1], [[1.05, 0], [1.0, 0.5], [0.75, 0.95], [0.35, 1.22], [0, 1.3]], 'canvas', { seg: 9 }), ...[0, 1].map((i) => tor([0, 0, -0.1], 1.05, 0.02, 'pole', { seg: 10, yaw: i * PI / 2 + PI / 4, pitch: PI / 2 }))]),
       ...withRole('door', [-0.5, 0, 1.15], [box([0, 0.315, 1.12], [1.0, 0.58, 0.03], 'flap'), ...gable(0.595, 0.5, 0.5, 1.12, 0.03, 'flap')])],
     palette: { canvas: '#d06a3a', canvas2: '#b85a30', flap: '#e08a50', floor: '#4a4f42', mat: '#3f6b8a', pole: '#5a5f62' },
