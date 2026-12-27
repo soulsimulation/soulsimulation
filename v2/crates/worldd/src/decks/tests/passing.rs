@@ -148,7 +148,8 @@ impl Walk {
             self.w.live.apply(&part).unwrap();
             let entries = Arc::clone(&self.w.entries);
             let tree = self.w.live.tree();
-            self.turning.committed(&entries, tree, &part.effects, self.r.now);
+            self.turning
+                .committed(&entries, tree, &part.effects, self.r.now);
         }
     }
 
@@ -157,7 +158,11 @@ impl Walk {
         let (now, was) = (self.r.now, self.says(OPENS));
         self.turning.expire(now);
         if let Some(p) = &mut self.passing {
-            let world = (self.w.live.tree(), &*self.w.entries, &self.turning.drawn[..]);
+            let world = (
+                self.w.live.tree(),
+                &*self.w.entries,
+                &self.turning.drawn[..],
+            );
             let out = p.tick(world, &mut self.t, &self.r.controller, now);
             self.write(out);
         }
@@ -249,7 +254,7 @@ fn it_stays_open_between_two_who_are_close() {
 #[test]
 fn it_never_shuts_on_somebody_in_it() {
     let mut w = Walk::new();
-    w.send(1, MIDDLE, [-60_000, 64_700]);
+    w.send(1, MIDDLE, [-60_000, 64_950]);
     w.go(8_000_000, never_through_a_leaf);
     assert!(w.in_the_way(), "it stands in it: {:?}", w.at(1));
     assert!(w.says(OPENS) && w.turns.len() == 1, "{:?}", w.turns);
@@ -263,7 +268,7 @@ fn it_never_shuts_on_somebody_in_it() {
 fn whoever_sets_out_beside_it_waits_for_the_leaf() {
     let mut w = Walk::new();
     // Inside, where the leaf never sweeps.
-    w.send(1, [-60_000, 63_300], OUTSIDE);
+    w.send(1, [-60_000, 63_100], OUTSIDE);
     let mut went = None;
     w.go(4_000_000, |w| {
         if went.is_none() && w.at(1)[1] > 63_750 {

@@ -99,11 +99,15 @@ impl Leaf {
     /// The leaf of `door`; none where its entry has no field that opens it.
     fn of(tree: &Tree, kinds: &Json, door: Id) -> Option<Leaf> {
         let n = node(tree, door)?;
-        let (entry, field) = (entry_as_written(kinds, tree, &n)?.into_owned(), opens_by(&n));
+        let (entry, field) = (
+            entry_as_written(kinds, tree, &n)?.into_owned(),
+            opens_by(&n),
+        );
         let Json::Obj(state) = entry.get("state")? else {
             return None;
         };
-        let numbered = |v: &Json| matches!(v.get("n"), Some(Json::Int(k)) if u64::try_from(*k) == Ok(field));
+        let numbered =
+            |v: &Json| matches!(v.get("n"), Some(Json::Int(k)) if u64::try_from(*k) == Ok(field));
         let name = state.iter().find(|(_, v)| numbered(v))?.0.clone();
         let turned = |to: u64| move |k: u64| (k == field).then_some(Value::Uint(to));
         Some(Leaf {
@@ -167,7 +171,10 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
         return false;
     };
     let list = |f: &Json, of: &str| -> Vec<Json> {
-        f.get(of).and_then(Json::arr).map(<[_]>::to_vec).unwrap_or_default()
+        f.get(of)
+            .and_then(Json::arr)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default()
     };
     let word = |v: &Json, of: &str| v.get(of).and_then(Json::str).map(str::to_owned);
     let sets = |f: &Json| {
@@ -188,23 +195,29 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
     // From the other way round: a knock leaves a shut door shut.
     let turns = |f: &Json| {
         let other = (name.to_owned(), (!to).to_string());
-        list(f, "needs").iter().any(|need| is(need).as_ref() == Some(&other))
+        list(f, "needs")
+            .iter()
+            .any(|need| is(need).as_ref() == Some(&other))
     };
     let may = |f: &Json| {
         word(f, "who").as_deref() == Some("anyone")
-            && list(f, "needs").iter().all(|need| match word(need, "need").as_deref() {
-                Some("within_reach") => true,
-                Some("state") => is(need).is_some_and(|(field, is)| {
-                    // This field is about to be turned from there.
-                    let now = held(&field).or_else(|| parts::default_words(entry, &field));
-                    field == name || now == Some(is)
-                }),
-                Some("unlinked") => word(need, "link").is_some_and(|l| {
-                    let ty = replica::audience::link_type(n.kind().as_str(), &l);
-                    tree.links_at(door).iter().all(|e| tree.ty(e).as_str() != ty)
-                }),
-                _ => false,
-            })
+            && list(f, "needs")
+                .iter()
+                .all(|need| match word(need, "need").as_deref() {
+                    Some("within_reach") => true,
+                    Some("state") => is(need).is_some_and(|(field, is)| {
+                        // This field is about to be turned from there.
+                        let now = held(&field).or_else(|| parts::default_words(entry, &field));
+                        field == name || now == Some(is)
+                    }),
+                    Some("unlinked") => word(need, "link").is_some_and(|l| {
+                        let ty = replica::audience::link_type(n.kind().as_str(), &l);
+                        tree.links_at(door)
+                            .iter()
+                            .all(|e| tree.ty(e).as_str() != ty)
+                    }),
+                    _ => false,
+                })
     };
     ways.is_empty()
         || ways.iter().any(|(f, set)| {
@@ -222,6 +235,9 @@ pub struct Passing {
     waits: BTreeMap<Id, Micros>,
     /// Those that stand open in passing.
     open: BTreeMap<Id, Open>,
+    /// From when each door on somebody's way at the last tick may be gone through: whoever came to its doorway's end
+    /// there asks for it in the next.
+    came: BTreeMap<Id, Micros>,
 }
 
 /// A door that stands open in passing.
@@ -250,13 +266,18 @@ impl Passing {
             if first {
                 let marked = |d: &Id| says(tree, *d, F_IN_PASSING);
                 let doors = self.doorways.ends.keys().copied().filter(marked);
-                self.open = doors.map(|d| (d, Open { last: now, from: now })).collect();
+                let opened = Open {
+                    last: now,
+                    from: now,
+                };
+                self.open = doors.map(|d| (d, opened)).collect();
             }
         }
         // The walkers' own map keeps its openings to itself: nothing reads them here.
         town.doors.stream.clear();
         let asked = std::mem::take(&mut town.doors.waiting);
-        self.waits.retain(|d, _| asked.iter().any(|(door, _)| door == d));
+        self.waits
+            .retain(|d, _| asked.iter().any(|(door, _)| door == d));
         let mut wanted: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
         for (door, body) in asked {
             self.waits.entry(door).or_insert(now);
@@ -300,13 +321,20 @@ impl Passing {
         for (door, through) in &wanted {
             let from = self.open_for((tree, kinds, drawn), c, (*door, through), now, &mut out);
             // Whoever has stood at it so long goes through it as it is.
-            let over = self.leaves.get(door).and_then(Option::as_ref).map_or(0, |l| l.over);
+            let over = self
+                .leaves
+                .get(door)
+                .and_then(Option::as_ref)
+                .map_or(0, |l| l.over);
             let since = self.waits.get(door);
             let long = since.is_some_and(|s| now - s >= over + PATIENCE);
             if let Some(from) = from.filter(|_| !long).or(long.then_some(now)) {
                 ready.insert(*door, from);
             }
         }
+        let mut came = std::mem::replace(&mut self.came, ready.clone());
+        came.retain(|d, _| !ready.contains_key(d));
+        ready.append(&mut came);
         town.doors.ready = Some(ready);
         self.leaves
             .retain(|d, _| wanted.contains_key(d) || self.open.contains_key(d));
@@ -334,9 +362,8 @@ impl Passing {
                 continue;
             }
             let ends = self.doorways.ends.get(&door).map_or(&[][..], Vec::as_slice);
-            let stays = used(&door)
-                || leaf.holds(tree, c, ends, &nobody)
-                || !lets(tree, door, leaf, false);
+            let stays =
+                used(&door) || leaf.holds(tree, c, ends, &nobody) || !lets(tree, door, leaf, false);
             if stays {
                 open.last = now;
             }
@@ -363,7 +390,11 @@ impl Passing {
         if says(tree, door, leaf.field) {
             let turning = drawn.iter().filter(|(s, _)| s.thing == door);
             let own = self.open.get(&door).map(|o| o.from);
-            return turning.map(|(_, until)| *until).chain(own).max().or(Some(now));
+            return turning
+                .map(|(_, until)| *until)
+                .chain(own)
+                .max()
+                .or(Some(now));
         }
         if !lets(tree, door, leaf, true) {
             return Some(now);
