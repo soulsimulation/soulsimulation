@@ -1292,11 +1292,17 @@ fn line_long(from: Vec3, line: &[Vec3]) -> i64 {
     holds::along(&pts).pop().unwrap_or(0)
 }
 
-/// How long an eased glide from `from` along `line` takes at least, in whole ticks: at its fastest, 1.5 times its mean,
-/// it keeps to [`line_speed`].
+/// How long an eased glide from `from` along `line` takes at least, in whole ticks, each piece at its own pace
+/// ([`crate::controller::Controller::glide_over`]): at its fastest, 1.5 times its mean, a level one goes at a walk, and
+/// only a steep one slower, down to [`CLIMB_RATE`].
 fn line_glide(from: Vec3, line: &[Vec3]) -> Micros {
-    let per = 2 * i128::from(line_speed(from, line));
-    let us = (3 * i128::from(line_long(from, line)) * 1_000_000 + per - 1) / per;
+    let (mut walked, mut at) = (0i128, from);
+    for &p in line {
+        walked += i128::from(crate::controller::carried_as(at, p));
+        at = p;
+    }
+    let per = 2 * i128::from(crate::gaits::WALK.speed.max(1));
+    let us = (3 * walked * 1_000_000 + per - 1) / per;
     whole_ticks(Micros::try_from(us).unwrap_or(Micros::MAX))
 }
 
@@ -4625,7 +4631,7 @@ impl Slots {
             by,
             land: None,
         };
-        c.glide_along(body, g, via).ok()?;
+        c.glide_over(body, g, via).ok()?;
         Some(p.position)
     }
 
@@ -4721,7 +4727,10 @@ impl Slots {
             by: now.saturating_add(now.saturating_sub(start).max(least)),
             land: Some(at.floor),
         };
-        let _ = c.glide_along(body, g, via);
+        let _ = match line {
+            [] => c.glide_over(body, g, via),
+            _ => c.glide_along(body, g, via),
+        };
     }
 
     /// The points of `at`'s place's line of holds on its floor's frame (#7373); empty when it has none.
@@ -5826,7 +5835,7 @@ impl Slots {
                 };
                 let takes = step_off_time(i64::try_from(len).unwrap_or(i64::MAX));
                 let h = stand(c, from)?;
-                c.glide_along(
+                c.glide_over(
                     body,
                     crate::controller::Glide {
                         to,

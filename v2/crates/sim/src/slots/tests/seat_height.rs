@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::slots::{LEGS_HANG, climb_glide};
+use replica::kinds::defined::BOARD_MOST_MM;
+use replica::rules::json::{Value as Json, parse};
 
 /// A seat `height` µm over what it stands on, that `base` µm over the floor: a rowing boat's bench 2.15 m below the deck
 /// of its jetty, and a seat 1.8 m up, where a sitter's feet hang 0.6 m over the floor.
@@ -154,6 +156,63 @@ fn i11089_a_body_goes_over_the_decks_rim_and_never_sinks_into_it() {
         (straight..straight + 2_000_000).contains(&contact),
         "{contact} µs"
     );
+}
+
+/// The longest way there is into any boat of the library: boarded from as far off as a place may be, from a quay 1.2 m
+/// above its bottom, the floor reaching so near the seat that all the way down is steep. Every seat is taken well inside
+/// the time a form gives its sit ([`skills::form_runner::Limits::step_move`]), at a walk over the floor and a walk's climb
+/// down. The whole way went at the pace of its steep end before, and a rowing boat by a quay was never got into (10 s).
+#[test]
+fn i11089_the_longest_way_into_every_boat_is_over_well_inside_its_time() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/vehicles");
+    let (mut tried, mut longest) = (0, 0);
+    for f in std::fs::read_dir(dir).expect("the library's vehicles") {
+        let f = f.expect("a file").path();
+        let e = parse(&std::fs::read_to_string(&f).expect("read")).expect("an entry");
+        let ground = e.get("vehicle").and_then(|v| v.get("ground"));
+        if ground.and_then(Json::str) != Some("deep_water") {
+            continue;
+        }
+        for (name, slot) in e.get("slots").and_then(Json::obj).expect("its places") {
+            let Some([_, Json::Int(up), _]) = slot.get("at_mm").and_then(Json::arr) else {
+                continue;
+            };
+            if slot.get("admits").and_then(Json::str) != Some("body") {
+                continue;
+            }
+            let what = format!("{} {name}", f.display());
+            let (base, height) = (-1_200_000, i64::try_from(*up).expect("small") * 1000);
+            let far = BOARD_MOST_MM * 1000;
+            let place = Place {
+                height,
+                stand: [0, far],
+                ..chair()
+            };
+            let mut w = world_with(place, Vec3::new(0, base + height, 0), 200, far);
+            let hull = [
+                [-250_000, -250_000],
+                [250_000, -250_000],
+                [250_000, 250_000],
+                [-250_000, 250_000],
+            ];
+            w.slots.footprint(w.chair, vec![hull]);
+            let n = get_in(&mut w, Stance::Sit);
+            let ends = w.moves.record(n).expect("in progress").ends.clone();
+            let (contact, end) = (ends[0], *ends.last().expect("its end"));
+            let sits = feet((base, height));
+            let mut path = vec![w.c.body(w.bodies[0]).expect("a body").pose.position];
+            path.extend(feet_until(&mut w, &mut 0, contact, sits));
+            within_a_walk(&what, &path);
+            let long = |p: &[Vec3]| i128::from(p[1].z - p[0].z).abs();
+            assert!(path.windows(2).any(|p| long(p) > 60_000), "{what}: at a walk");
+            assert_eq!(path.last().expect("a tick").y, sits, "{what}: in it");
+            (tried, longest) = (tried + 1, longest.max(end));
+        }
+    }
+    println!("{tried} places in boats, the longest way {longest} µs");
+    assert!(tried >= 10, "{tried} places in boats");
+    let most = skills::form_runner::Limits::default().step_move * 3 / 4;
+    assert!(longest <= most, "{longest} µs of {most}");
 }
 
 #[test]
