@@ -750,7 +750,9 @@ fn i11470_a_walk_through_the_hollow_keeps_to_the_land() {
             (low, jump, last) = (low.min(p.y - over), jump.max((p.y - last).abs()), p.y);
         }
         assert!(arrived(&c, id(1)).is_some(), "the walk arrives");
-        println!("hovering {over} µm: lowest {low} µm, most in a tick {jump} µm, off the land {off} µm");
+        println!(
+            "hovering {over} µm: lowest {low} µm, most in a tick {jump} µm, off the land {off} µm"
+        );
         assert_eq!(low, -i64::from(HOLLOW) * 1000, "over the hollow's floor");
         assert!(off <= 50_000, "on the land all the way: {off} µm off it");
         assert!(jump <= 50_000, "no jump: {jump} µm in a tick");
