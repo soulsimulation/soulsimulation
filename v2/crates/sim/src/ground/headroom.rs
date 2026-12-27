@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 type Square = (i32, i32);
 const BAND: i64 = BODY_HIGH * 1000;
+const LOW: i64 = BODY_LOW * 1000;
 
 /// How far over a top (µm) a solid's underside is no limit worked out with the ground (#10130): 4 m, over the head of
 /// every body released (the tallest, with what it floats at, about 3 m). What hangs there takes nothing from the
@@ -29,9 +30,16 @@ struct Limit {
     // A flat support gives a constant gap. On the terrain this is the absolute underside.
     gap: i64,
     terrain: bool,
+    /// Ground as high as this is over the solid, or no more than a stride under its top: it takes nothing there.
+    until: i64,
 }
 
 impl Limit {
+    /// The parts of `bb` (µm) where the terrain leaves less than `height` under this solid.
+    fn tight(&self, t: &Terrain, bb: [i64; 4], height: i64, each: impl FnMut([i64; 4])) {
+        t.between(bb, (self.gap.saturating_sub(height), self.until), each);
+    }
+
     /// Whether the terrain lies within the standing band of this solid's underside all over `bb` (µm), its
     /// outline's bounds within one square's window: no body stands under it anywhere on that square.
     fn whole(&self, t: &Terrain, bb: [i64; 4]) -> bool {
@@ -180,21 +188,72 @@ fn laid(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
         .collect()
 }
 
+/// What a solid over ground below 0 takes from the square `sq` though its top lies no higher than a step over 0
+/// (#11437): the cut measures it from 0, and there it is a thing at the feet of who stands at 0, a rail 1 m over a dry
+/// hollow 2 m deep too. The ground under it says what it is: its outline `ring` (grown, with its bounds) is a limit
+/// where that ground is dry, neither water (`waters`) nor a top (`tops`), and over each top it stands higher than a
+/// stride over. Read from this square alone, for the ground elsewhere under a long one says nothing here.
+fn sunk(
+    (ring, bb): (&[P], [i32; 4]),
+    solid: &Solid,
+    tops: Vec<&Top>,
+    waters: &[(Vec<P>, [i32; 4])],
+    sq: Square,
+) -> Here {
+    let here = window(sq).map(|x| x.div_euclid(1000) as i32);
+    let mut out = Here::new();
+    let mut add = |ring: Vec<P>, gap: i64, terrain: bool| {
+        let limit = Limit {
+            bounds: bounds(&ring),
+            ring,
+            gap,
+            terrain,
+            until: solid.y1 - scene::STRIDE,
+        };
+        out.push((Arc::new(limit), false));
+    };
+    let tops = tops.into_iter().filter(|top| meets_box(&bb, &top.bounds));
+    let wet = waters.iter().filter(|(_, w)| meets_box(&bb, w));
+    let mut off: Vec<Vec<P>> = wet.map(|(w, _)| w.clone()).collect();
+    for top in tops {
+        if solid.y1 - top.y > scene::STRIDE && solid.y0 - top.y < HIGH {
+            for ring in over(ring, &top.ring) {
+                if meets_box(&bounds(&ring), &here) {
+                    add(ring, solid.y0 - top.y, false);
+                }
+            }
+        }
+        off.push(top.ring.clone());
+    }
+    let mine = op(
+        &[ring.to_vec()],
+        &[square_ring(here)],
+        OverlayRule::Intersect,
+    );
+    // A hole, a top or a pool within the outline, less than a body's width and the solid's across, is left out.
+    for shape in shapes_op(&mine, &off, OverlayRule::Difference) {
+        add(ccw(shape[0].clone()), solid.y0, true);
+    }
+    out
+}
+
 impl Headroom {
     /// The limits of each square the scene's solids meet; with `only`, of those squares alone (#8366): the same
     /// limits in the same order as without it, for a cut that reads no other square.
     pub(super) fn prepare(
         s: &Scene,
         boxes: &[GrownBox],
+        waters: &[(Vec<P>, [i32; 4])],
         only: Option<&BTreeSet<Square>>,
     ) -> Result<Self, String> {
-        Self::prepare_to(s, boxes, only, HIGH)
+        Self::prepare_to(s, boxes, waters, only, HIGH)
     }
 
     /// [`Headroom::prepare`], with what hangs `high` (µm) or more over a top left to who asks.
     fn prepare_to(
         s: &Scene,
         boxes: &[GrownBox],
+        waters: &[(Vec<P>, [i32; 4])],
         only: Option<&BTreeSet<Square>>,
         high: i64,
     ) -> Result<Self, String> {
@@ -249,8 +308,20 @@ impl Headroom {
         // same, in the same order.
         let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
         let mut outlines: HashMap<&[P], usize> = HashMap::new();
-        for ((ring, _, _, bb, _, contour, _), solid) in boxes.iter().zip(&s.solids) {
+        for ((ring, _, _, bb, round, contour, _), solid) in boxes.iter().zip(&s.solids) {
             if !*contour {
+                if let Some(t) = s.terrain.as_ref().filter(|_| *round && solid.y1 <= LOW) {
+                    for sq in squares(*bb) {
+                        let near = nearby.get(&sq).into_iter().flatten().map(|&k| &faces[k]);
+                        let lowest = *floors.entry(sq).or_insert_with(|| t.lowest(window(sq)));
+                        if lowest < solid.y1 - LOW {
+                            let sunk = sunk((ring, *bb), solid, near.collect(), waters, sq);
+                            if !sunk.is_empty() {
+                                Arc::make_mut(out.0.entry(sq).or_default()).extend(sunk);
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let limit = Arc::new(Limit {
@@ -258,6 +329,7 @@ impl Headroom {
                 bounds: *bb,
                 gap: solid.y0,
                 terrain: true,
+                until: i64::MAX,
             });
             // The squares where some ground under its outline may clear its underside: only there can a top
             // under it matter. On the others the square is cut round its whole outline.
@@ -305,6 +377,7 @@ impl Headroom {
                         bounds: around,
                         gap: solid.y0 - top.y,
                         terrain: false,
+                        until: i64::MAX,
                     });
                     for sq in squares(around).filter(|sq| clear.contains(sq)) {
                         Arc::make_mut(out.0.entry(sq).or_default())
@@ -370,6 +443,7 @@ impl Headroom {
                             bounds,
                             gap,
                             terrain: false,
+                            until: i64::MAX,
                         });
                     }
                 }
@@ -462,7 +536,7 @@ impl Headroom {
             let Some(bb) = overlap(window, limit.bounds.map(|x| i64::from(x) * 1000)) else {
                 continue;
             };
-            t.above(bb, limit.gap - BAND, |b| {
+            limit.tight(t, bb, BAND, |b| {
                 let [x, z, u, v] = b.map(|a| a.div_euclid(1000) as i32);
                 high.push(square_ring([x - 2, z - 2, u + 2, v + 2]));
             });
@@ -505,7 +579,7 @@ impl Headroom {
                 let low = match t.filter(|_| limit.terrain) {
                     Some(t) => {
                         let mut low = false;
-                        t.above(over, limit.gap.saturating_sub(height), |_| low = true);
+                        limit.tight(t, over, height, |_| low = true);
                         low
                     }
                     None => (BAND..height).contains(&limit.gap),
@@ -565,7 +639,7 @@ impl Headroom {
                     continue;
                 };
                 let mut blocked = false;
-                t.above(bb, limit.gap.saturating_sub(height), |r| {
+                limit.tight(t, bb, height, |r| {
                     // Ignore high ground beside a diagonal crossing.
                     let [x, z, u, v] = r.map(|n| n.div_euclid(1000) as i32);
                     blocked |= crosses(&square_ring([x - 1, z - 1, u + 1, v + 1]), a, b);
@@ -706,7 +780,7 @@ mod tests {
 
     fn same(s: &Scene, radius: i64, what: &str) -> (Headroom, Headroom, Option<Terrain>) {
         let g = super::super::prepare(s, radius, Turn::NONE).expect("the ground is prepared");
-        let full = Headroom::prepare_to(s, &g.boxes, None, i64::MAX).expect("in full");
+        let full = Headroom::prepare_to(s, &g.boxes, &g.waters, None, i64::MAX).expect("in full");
         // As an asker holds it: the terrain with the tops over it.
         let tops: Vec<_> = s.covers.iter().chain(&s.tops).cloned().collect();
         let t = s.terrain.as_ref().map(|t| t.with_tops(&tops));

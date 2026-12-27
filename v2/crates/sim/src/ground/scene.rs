@@ -1234,34 +1234,39 @@ impl Terrain {
         low
     }
 
-    /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
-    /// bilinear patch is bounded by its four corners. Split only the cells
-    /// straddling the contour, conservatively enclosing it to 32 mm.
-    pub(super) fn above(&self, b: [i64; 4], limit: i64, mut high: impl FnMut([i64; 4])) {
-        fn visit(t: &Terrain, b: [i64; 4], limit: i64, high: &mut impl FnMut([i64; 4])) {
+    /// Portions of a rectangle (µm) whose terrain can lie above `limit` and
+    /// below `until`. A bilinear patch is bounded by its four corners. Split
+    /// only the cells straddling a contour, conservatively enclosing it to 32 mm.
+    pub(super) fn between(
+        &self,
+        b: [i64; 4],
+        (limit, until): (i64, i64),
+        mut found: impl FnMut([i64; 4]),
+    ) {
+        let mut rest = vec![b];
+        while let Some(b) = rest.pop() {
             // Split at each tile or sample boundary before using the corner bound.
-            if let Some((left, right)) = t.split(b) {
-                visit(t, left, limit, high);
-                visit(t, right, limit, high);
-                return;
+            if let Some((left, right)) = self.split(b) {
+                rest.extend([right, left]);
+                continue;
             }
             let [x, z, u, v] = b;
-            let heights = t.at_corners(b);
-            if heights.iter().all(|h| *h <= limit) {
-                return;
+            let heights = self.at_corners(b);
+            if heights.iter().all(|h| *h <= limit) || heights.iter().all(|h| *h >= until) {
+                continue;
             }
-            if heights.iter().all(|h| *h > limit) || (u - x).max(v - z) <= 32_000 {
-                high(b);
-                return;
+            if heights.iter().all(|h| (limit + 1..until).contains(h))
+                || (u - x).max(v - z) <= 32_000
+            {
+                found(b);
+                continue;
             }
             let k = usize::from(v - z > u - x);
             let (mut left, mut right) = (b, b);
             left[k + 2] = b[k] + (b[k + 2] - b[k]) / 2;
             right[k] = left[k + 2] + 1;
-            visit(t, left, limit, high);
-            visit(t, right, limit, high);
+            rest.extend([right, left]);
         }
-        visit(self, b, limit, &mut high);
     }
 
     /// The slope of the cell holding (x, z): its mean rise across x and across z, combined, in parts per million
