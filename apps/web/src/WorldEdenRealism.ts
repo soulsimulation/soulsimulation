@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { DRIP } from './gen-mesh/drip.ts';
-import { HOUSE_TALL, WORN } from './gen-mesh/worn.ts';
+import { DRIP, PLINTH } from './gen-mesh/drip.ts';
+import { HOUSE_TALL, NO_EDGE, WORN } from './gen-mesh/worn.ts';
 import {surfaceKit} from './WorldEdenSurfaceKit.ts';
 /** Presentation-only surface realism. Patches the fragment colour/roughness of
  * existing MeshStandardMaterials with cheap world-space procedural variation
@@ -163,7 +163,7 @@ const GOD_PATTERNS=/* glsl */`
 const FRAGMENT_BODY=/* glsl */`
 float edenRough=1.,edenBump=0.,edenBumpAmt=0.;
 {
- float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN);vec3 tint=vec3(1.);
+ float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN);vec3 livedX=dFdx(w),livedY=dFdy(w);float livedPx=sqrt(max(dot(livedX,livedX),dot(livedY,livedY)));vec3 tint=vec3(1.);
  // Distance LOD: full detail (texture taps, fine noise, bump) within 26 m, faded out by 40 m; beyond that only
  // the broad fields and the textures' mean tone remain. Branches are coherent per screen region.
  float far=smoothstep(26.,40.,length(cameraPosition-w)),near=1.-far;bool detail=far<.999;
@@ -322,9 +322,9 @@ ${GOD_PATTERNS}
        else c=paint*(.66+.42*A.a);}
       else c=paint*(.82+.3*texture2D(edenPatB,q/tile).b);
       col=mix(c,mean,far);}
-     if(edenLived.x>0.){vec3 dx=dFdx(w),dy=dFdy(w);col=worn(col,n,q,w.y-vEdenO.y,${HOUSE_TALL}.,(2.-face)*edenLived.y,sqrt(max(dot(dx,dx),dot(dy,dy))),vec2(edenLived.x,0.));}
+     if(edenLived.x>0.)col=worn(col,n,q,w.y-vEdenO.y,${HOUSE_TALL}.,(2.-face)*edenLived.y,livedPx,vec2(edenLived.x,0.));
      diffuseColor.rgb=col;
-    }
+    }else if(edenLived.x>0.&&abs(face-${PLINTH})<.05)diffuseColor.rgb=worn(paint,n,vec2(dot(w.xz,normalize(vec2(-n.z,n.x)+vec2(1e-5))),w.y),w.y-vEdenO.y,.42,${NO_EDGE}.,livedPx,vec2(edenLived.x,.35*edenLived.x)); // the plinth: damp and a little green at the ground, gone before its upper edge
    }
   }else if(role>5.5){ // vertex-painted districts (Regions): the vertex colour is the paint; pattern picked per building tone
    vec3 paint=diffuseColor.rgb;float pick=edenHash(floor(paint.rg*24.)+floor(paint.b*24.)*.37),lum=dot(paint,vec3(.3,.59,.11));

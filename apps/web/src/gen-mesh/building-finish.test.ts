@@ -84,6 +84,15 @@ test('a wall under a sill or the eaves says how far below that edge a place lies
   assert.equal(under, 18);
 });
 
+test('the plinth of a house is marked for damp and is no outer face, also over the worker (#11531)', async () => {
+  const { Builder } = await import('./building-kit.ts'), { PLINTH } = await import('./drip.ts');
+  const b = new Builder(); b.wallSlab(0, 2, 0, 3, -0.1, 0.1, '#aa5544', '#eeeeee', { outer: 1 });
+  b.plinth(() => b.box(1, 0, 0.13, 2, 0.42, 0.07, '#a99d88', 'wall')); b.wallSlab(2, 4, 0, 3, -0.1, 0.1, '#aa5544', '#eeeeee', { outer: 1 });
+  const again = Builder.fromRaw(b.raw()); again.finish = { wall: 0, roof: 0 };
+  const f = ([...again.emit(new MaterialLib()).groups.values()][0].children[0] as THREE.Mesh).geometry.attributes.edenFace, marked = [...f.array].filter((v) => Math.abs(v - PLINTH) < 1e-6).length;
+  assert.equal(marked, 36); assert.ok(PLINTH < 0.5 && [...f.array].filter((v) => v > 0.5).length === 12);
+});
+
 test('a building whose stair keeps a body clear keeps its shutters, flower boxes and finish (#8772)', () => {
   const library = coreLibrary(), seed = (ref: string) => {
     const def = library.get(ref)!, args = def.make.kind === 'gen' ? def.make.args ?? {} : {};

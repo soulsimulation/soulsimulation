@@ -16,10 +16,9 @@ const uneven: THREE.IUniform<number> = { value: 0 }, none = () => { edenLived.va
 registerLookFrame({ id: 'weather', order: 15, start: () => none, frame({ record: { weather: v }, tier }) { edenLived.value.x = tier === 'full' ? v.walls : 0; uneven.value = tier === 'full' ? v.things : 0; } });
 
 /** How far cloud, mottle and grain of each stuff go from its own colour, both ways, so that its mean stays the library's colour; and how much dust its
- *  upward faces hold. Paint is what sills, ledges, plinths and frames of houses are drawn in (with the colour in the vertices). */
-const STUFF: Readonly<Record<string, readonly [number, number, number, number]>> = { stone: [0.34, 0.24, 0.16, 0.2], rock: [0.34, 0.24, 0.16, 0.2], cobble: [0.3, 0.24, 0.16, 0], brick: [0.2, 0.2, 0.12, 0.2], plaster: [0.17, 0.1, 0.06, 0], wood: [0.16, 0.16, 0.12, 0], paint: [0.07, 0.06, 0.05, 0.4] };
-/** Trunks and crowns (kit.mesh.ts names them) are of the same painted stuff, and stay as they are: no dust lies on leaves. */
-const stuffOf = (m: THREE.Material) => (m.userData.madeOf === 'paint' && !m.vertexColors) || m.name.startsWith('kit plant') ? undefined : STUFF[m.userData.madeOf as string];
+ *  upward faces hold. Trim is a house's sills, ledges and frames; other painted things stay as they are. */
+const STUFF: Readonly<Record<string, readonly [number, number, number, number]>> = { stone: [0.34, 0.24, 0.16, 0.2], rock: [0.34, 0.24, 0.16, 0.2], cobble: [0.3, 0.24, 0.16, 0], brick: [0.2, 0.2, 0.12, 0.2], plaster: [0.17, 0.1, 0.06, 0], wood: [0.16, 0.16, 0.12, 0], trim: [0.07, 0.06, 0.05, 0.4] };
+const stuffOf = (m: THREE.Material) => STUFF[m.userData.madeOf as string];
 registerLookPatch({
   id: 'uneven', order: 35, uniforms: { uUneven: uneven },
   applies: (material, _object, { weather: { things } }, tier) => tier === 'full' && things > 0 && !material.transparent && !!stuffOf(material),

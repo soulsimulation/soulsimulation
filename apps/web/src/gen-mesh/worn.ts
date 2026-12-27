@@ -30,14 +30,14 @@ vec3 worn(vec3 colour,vec3 normal,vec2 along,float up,float tall,float under,flo
  if(amount.x>0.){
   // damp drawn up from the ground, its upper edge ragged; dust splashed on the lowest hand's breadth and lying on what looks up
   float high=min(.12+.95*m,tall*(.2+.6*m)),damp=1.-smoothstep(high*.45,high+min(.1,.2*tall)+px,up),dust=1.-smoothstep(.04,.3+.25*mid,up*max(1.,.8/max(tall,.05)));
-  vec3 c=mix(vec3(1.),vec3(.70,.71,.66),damp*.62*(1.-flat_));c=mix(c,vec3(1.02,.92,.78),dust*.3*(1.-flat_));
+  vec3 c=mix(vec3(1.),vec3(.70,.71,.66),damp*.9*(1.-flat_));c=mix(c,vec3(1.02,.92,.78),dust*.45*(1.-flat_));
   // thin runs of rain, each of its own length, strongest at the edge they come from
   float thin=oldNoise(vec2(along.x,3.),vec2(.055,9.),px),lane=oldNoise(vec2(along.x,11.),vec2(.37,9.),px),far=smoothstep(.35,1.,px/.055);
   float run=mix(smoothstep(.52,.86,thin)*smoothstep(.25,.7,lane),.13,far),reach=.25+1.3*lane*lane;
-  c*=1.-.34*run*(1.-smoothstep(reach*.15,reach,under))*smoothstep(-.01,.03,under);
+  c*=1.-.5*run*(1.-smoothstep(reach*.15,reach,under))*smoothstep(-.01,.03,under);
   // what is handled and stands in the sun also fades in patches; a wall's paint does not
   float faded=.5*(1.-smoothstep(2.,3.,tall))*smoothstep(.3,.7,mix(big,mid,.5));colour=mix(colour,vec3(dot(colour,vec3(.3,.59,.11)))*vec3(1.12,1.08,1.),amount.x*faded);
-  colour*=mix(vec3(1.),c,amount.x);colour=mix(colour,vec3(.33,.28,.21),amount.x*.4*flat_*(.5+big));
+  colour*=mix(vec3(1.),c,amount.x);colour=mix(colour,vec3(.33,.28,.21),amount.x*.55*flat_*(.5+big));
  }
  if(amount.y>0.){
   // moss and green: from the foot upwards, higher the more there is, and on what looks up; in patches whose edges widen into their mean far off
