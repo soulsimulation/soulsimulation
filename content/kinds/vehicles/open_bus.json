@@ -9,7 +9,10 @@
     "step_3": {"role": "stand", "at_mm": [-1900, 0, 1000], "yaw_mdeg": 90000},
     "step_4": {"role": "stand", "at_mm": [-1900, 0, 2500], "yaw_mdeg": 90000},
     "wheel": {"role": "grip", "at_mm": [700, 1290, 4620]},
-    "floor_driver": {"role": "contact", "at_mm": [700, 600, 4600]}
+    "floor_driver": {"role": "contact", "at_mm": [700, 600, 4600]},
+    "floor_1": {"role": "contact", "at_mm": [700, 620, -1600]},
+    "floor_2": {"role": "contact", "at_mm": [700, 620, -100]},
+    "floor_3": {"role": "contact", "at_mm": [700, 620, 1400]}
   },
   "slots": {
     "seat_1": {

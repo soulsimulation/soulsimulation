@@ -37,13 +37,13 @@ test('#11183: every rider of a shipped ride or vehicle has room over the head an
       const over = Math.min(...[-0.15, 0, 0.15].flatMap((x) => [-0.1, 0, 0.05].map((z) => free(point(x, 0.12, z), new THREE.Vector3(0, 1, 0)) + 0.12)));
       const before = Math.min(...[-0.15, 0, 0.15].map((x) => free(point(x, CHEST[how], 0), ahead)));
       const feet = bodySlotsOf(e).find((b) => b.row[0] === Object.keys(e.slots).indexOf(slot) + 1)?.feet;
-      if (feet !== undefined && how === 'sit' && f !== 'bicycle.json') { const lower = s.at_mm[1] - feet, floor = Math.round((free(point(0, -0.1, 0.4), new THREE.Vector3(0, -1, 0)) + 0.1) * 1000);
+      if (feet !== undefined && how === 'sit') { const lower = s.at_mm[1] - feet, floor = Math.round((free(point(0, -0.1, 0.4), new THREE.Vector3(0, -1, 0)) + 0.1) * 1000);
         rested.add(f); if (Math.abs(floor - lower) > 25) wrong.push(`${name}: feet ${lower} mm under the seat, the floor ${floor}`); }
       seats += 1; const tight = over < OVER[how] || before < BEFORE;
       if (tight && CLOSED[name]) closed.add(name); else if (tight) wrong.push(`${name}: ${Math.round(over * 1000)} mm over the point, ${Math.round(before * 1000)} mm before the chest`);
     }
   }
   assert.deepEqual(wrong, []); assert.ok(seats >= 50, `${seats} seats`);
-  for (const f of ['big_wheel.json', 'tram_stop.json']) assert.ok(rested.has(f), `${f} says where its riders' feet rest`);
+  for (const f of ['big_wheel.json', 'open_bus.json', 'tram_stop.json']) assert.ok(rested.has(f), `${f} says where its riders' feet rest`);
   assert.deepEqual([...closed].sort(), Object.keys(CLOSED).sort(), 'only seats that are closed in are on the list');
 });
