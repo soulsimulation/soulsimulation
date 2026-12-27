@@ -667,6 +667,11 @@ test('what was taken away before goes unseen: under the arrival, or once the cam
   assert.ok(drawn('e_count1'));
   const view = (l as LayerLike).viewer; (l as LayerLike).viewer = null; assert.equal(ws.diff(l, 0), null, 'nobody knows where the camera looks: it stays'); (l as LayerLike).viewer = view;
   seen = (x) => x > 5; apply(ws.diff(l, 0)); assert.equal(drawn('e_count1'), undefined, 'the camera has turned');
+  // in a small kitchen the camera stands 2.2 m from it and looks the other way: the thing's own box says it is out of view
+  const k = oldScene(), nearest = (edge: number) => ({ frustum: { intersectsSphere: (o: { center: { x: number; z: number }; radius: number }) => o.center.z + o.radius > edge } });
+  k.ws.covered = () => false; Object.assign(k.l.model, { resolvedDef: () => ({ size: { box: [1.77, 1.5, 0.795] } }) }); (k.l as LayerLike).viewer = nearest(2.5) as never;
+  k.shows([k.house, k.path(OLD_LINE), k.pond(OLD_RING)]); assert.equal(k.ws.diff(k.l, 0), null, 'a part of it is still in view');
+  (k.l as LayerLike).viewer = nearest(3.2) as never; k.apply(k.ws.diff(k.l, 0)); assert.equal(k.drawn('e_count1'), undefined);
   const b = oldScene(); (b.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; b.ws.covered = () => covered; covered = true;
   b.shows([b.house, b.path(OLD_LINE)]); b.apply(b.ws.diff(b.l, 0));
   assert.deepEqual([b.drawn('e_count1'), b.drawn('e_pond1')], [undefined, undefined], 'under the arrival at once, a pond too');

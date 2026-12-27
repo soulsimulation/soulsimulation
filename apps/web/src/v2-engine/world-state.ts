@@ -186,7 +186,7 @@ const stays = (a: NodeLike, b: NodeLike) => a.parent === b.parent && (a.slot ?? 
 /** Whether two records of a node make another picture: what it was made from, its params, its outline or its line. */
 const MAKE = ['def', 'params', 'outline', 'line', 'lineWidth'] as const;
 const remade = (a: NodeLike, b: NodeLike) => MAKE.some((k) => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-const VIEW_M = 6; // round a thing: its own size, as nothing here knows that
+const VIEW_M = 6; // round a thing whose definition names no box, and round a line
 const FINE_M = 0.0015; // the records are in whole mm
 /** A thing of a captured scene as the world's record has it now. What the record says wins: its def, its params, its line or
  *  outline and their width. What it leaves out stays the scene's: a world that came over from the old engine keeps the looks
@@ -671,8 +671,9 @@ export class WorldState {
     if (!e) return false;
     if (!view) return true; // the page has not said where it looks (a phone, until its people are loaded)
     const at = layer.model!.worldPose!(e), line = Object.values((e.shape ?? {}) as Record<string, unknown>).find(Array.isArray) as number[][] | undefined;
+    const box = (layer.model!.resolvedDef?.(e.def!) as { size?: { box?: number[] } } | undefined)?.size?.box, by = Math.abs(at.s) || 1;
     return line ? line.some((p, i) => { const q = line[i + 1] ?? p; return view.intersectsSphere({ center: { x: (p[0] + q[0]) / 2, y: at.y, z: (p[1] + q[1]) / 2 }, radius: Math.hypot(p[0] - q[0], p[1] - q[1]) / 2 + VIEW_M }); })
-      : view.intersectsSphere({ center: at, radius: VIEW_M });
+      : view.intersectsSphere(box ? { center: { x: at.x, y: at.y + box[1] * by / 2, z: at.z }, radius: Math.hypot(...box) * by / 2 + 0.5 } : { center: at, radius: VIEW_M });
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */
