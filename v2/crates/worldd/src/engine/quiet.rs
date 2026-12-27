@@ -7,7 +7,7 @@
 //! ground is not that. Holds and places count anew once the number of parts in it changes or it had other words. After [`LONG`] with none of it and no other words, its members and its node say which part is
 //! held and by whom, and what it is seen to wait for.
 //!
-//! It only speaks: nobody is moved and nothing is given up, asked again or let go for it.
+//! It only speaks. What a build does about it, one that has words of its own too, is [`super::backs_out`]'s (#11485).
 use super::*;
 
 /// How long a build gets nothing done before it says so, µs of world time.
@@ -21,7 +21,7 @@ pub(super) const NOTHING_DONE: &str = "member.nothing-done";
 
 /// What a build is seen at.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum At {
+pub(super) enum At {
     /// A part at work: how it is held, and by how many.
     Part(Id, How, usize),
     /// One of those at work, on this node, in this square.
@@ -29,7 +29,7 @@ enum At {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum How {
+pub(super) enum How {
     Named,
     Held,
     Lifted,
@@ -37,37 +37,71 @@ enum How {
     Turned,
 }
 
+/// Where `id` stands.
+pub(super) fn stood_at(c: &Controller, id: Id) -> Option<At> {
+    let at = c.body(id)?.pose;
+    let p = at.position;
+    let square = [p.x, p.y, p.z].map(|v| v.div_euclid(STRIDE));
+    Some(At::Stood(id, at.frame.node, square))
+}
+
 /// When a build last got something done, and what it was at since.
-pub(in crate::engine) struct Quiet {
+pub(super) struct Still {
     since: Micros,
     /// How many parts are in the assembly.
     parts: usize,
     been: BTreeSet<At>,
-    /// What it says of it, while it lasts, and since when.
-    said: Option<(Micros, Refusal)>,
 }
 
-impl Quiet {
-    fn new(parts: usize, now: Micros) -> Quiet {
-        Quiet {
+impl Still {
+    pub(super) fn new(parts: usize, now: Micros) -> Still {
+        Still {
             since: now,
             parts,
             been: BTreeSet::new(),
-            said: None,
         }
     }
 
-    /// Whether the build, seen `at` that with `parts` in the assembly, has got nothing done for [`LONG`].
-    fn long(&mut self, parts: usize, at: impl IntoIterator<Item = At>, now: Micros) -> bool {
+    /// For how long the build, seen `at` that with `parts` in the assembly, has got nothing done, µs of world time.
+    pub(super) fn for_how_long(
+        &mut self,
+        parts: usize,
+        at: impl IntoIterator<Item = At>,
+        now: Micros,
+    ) -> Micros {
         if parts != self.parts {
-            *self = Quiet::new(parts, now);
+            *self = Still::new(parts, now);
         }
         for a in at {
             if self.been.insert(a) {
                 self.since = now;
             }
         }
-        now - self.since >= LONG
+        now - self.since
+    }
+}
+
+/// One build's quiet.
+pub(in crate::engine) struct Quiet {
+    still: Still,
+    /// What it says of it, while it lasts, and since when.
+    said: Option<(Micros, Refusal)>,
+    /// What it does about a part that it gets no further with, whatever it says of it.
+    pub(super) stuck: Option<super::backs_out::Stuck>,
+}
+
+impl Quiet {
+    pub(super) fn new(parts: usize, now: Micros) -> Quiet {
+        Quiet {
+            still: Still::new(parts, now),
+            said: None,
+            stuck: None,
+        }
+    }
+
+    /// Whether the build, seen `at` that with `parts` in the assembly, has got nothing done for [`LONG`].
+    fn long(&mut self, parts: usize, at: impl IntoIterator<Item = At>, now: Micros) -> bool {
+        self.still.for_how_long(parts, at, now) >= LONG
     }
 
     /// What it says now that it has got nothing done for `long`, or that it has: `words`, worked out anew every [`RENEWS`]
@@ -106,13 +140,19 @@ impl Engine {
             };
             let parts = (tree.handle(plan).and_then(|h| tree.children(h))).map_or(0, <[_]>::len);
             let crew = self.crew_at_work(tree, build);
+            let at = self.seen_at(tree, &b.runner.controller, (build, crew), &members, walking);
+            self.backs_out(tree, b, (build, plan, crew), &members, (parts, &at[..]), now);
             // With words of its own it is not quiet, and with nothing begun it has nothing to get done.
             let other = (self.build_waits.get(&build)).is_some_and(|w| !w.quiet());
             if other || crew.is_none() && !self.unfinished.contains(&build) {
-                self.quiets.insert(build, Quiet::new(parts, now));
+                let stuck = self.quiets.remove(&build).and_then(|q| q.stuck);
+                let quiet = Quiet {
+                    stuck,
+                    ..Quiet::new(parts, now)
+                };
+                self.quiets.insert(build, quiet);
                 continue;
             }
-            let at = self.seen_at(tree, &b.runner.controller, (build, crew), &members, walking);
             let quiet = self.quiets.remove(&build);
             let mut quiet = quiet.unwrap_or_else(|| Quiet::new(parts, now));
             let long = quiet.long(parts, at, now);
@@ -158,12 +198,8 @@ impl Engine {
         let of_crew = crew.map(hands).unwrap_or_default();
         let on_way = (members.iter()).filter(|m| walking.contains(&(build, m.body)));
         let at_work = of_crew.iter().map(|m| m.body);
-        let stood = at_work.chain(on_way.map(|m| m.body)).filter_map(|id| {
-            let at = c.body(id)?.pose;
-            let p = at.position;
-            let square = [p.x, p.y, p.z].map(|v| v.div_euclid(STRIDE));
-            Some(At::Stood(id, at.frame.node, square))
-        });
+        let stood = at_work.chain(on_way.map(|m| m.body));
+        let stood = stood.filter_map(|id| stood_at(c, id));
         part.into_iter().chain(stood).collect()
     }
 
