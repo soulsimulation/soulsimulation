@@ -2651,7 +2651,20 @@ fn boards_from_the_bank_and_rises_onto_it(
     let today = facts_id_or(&facts, today);
     let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
-    let seated = track(&dir).last().map(|b| (b.2, b.3));
+    let way = track(&dir);
+    let seated = way.last().map(|b| (b.2, b.3));
+    // The last place it was seen at on the floor, and how far that is from the nearest of the boat's seats.
+    let (_, places, _) = registered();
+    let boat = im.nodes[today.as_str()];
+    let last = |p: &sim::slots::PlaceAt| way.iter().rfind(|b| b.1 == p.floor).copied();
+    let left = (places.iter().filter(|p| p.thing == boat))
+        .filter_map(|p| {
+            let (_, _, x, z) = last(p)?;
+            let (px, pz) = (p.point.x as f64 / 1e6, p.point.z as f64 / 1e6);
+            Some(((x - px).hypot(z - pz), (x, z)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    println!("from its seat, and where it was last seen on the floor, m: {left:?}");
     let rose = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise: {rose:?}");
     let answered = track(&dir).last().map(|b| (b.2, b.3));
@@ -2670,6 +2683,12 @@ fn boards_from_the_bank_and_rises_onto_it(
     let _ = std::fs::remove_dir_all(&dir);
     rode.expect("boarded from the bank, done");
     rose.expect("rose");
+    // It steps in and goes to its seat: it never stands where it was until it sits in the boat (#11181).
+    let (far, at) = left.expect("the boat has a place on the floor it was boarded from");
+    assert!(
+        far < 0.3,
+        "handed into the boat from {at:?} m, {far:.2} m from its seat"
+    );
     let (x, _) = off.expect("the body's track");
     assert!(
         bank.contains(&x),
@@ -2717,24 +2736,25 @@ fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
     );
 }
 
-/// #11181: the lake's rowing boat (at (-125.5, 33.0) m) lies along the lake's gentle bank between the jetty and the punt's
-/// steps: the jetty's platform is 2.15 m above the lake, too far to step down from, and the punt lands at the steps.
+/// #11181: the lake's rowing boat (at (-130.4, 36.6) m) lies along the bank at the corner of the punt's steps (#10448),
+/// clear of the punt's loop: the jetty's platform is 2.15 m above the lake, too far to step down from.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn a_soul_boards_the_lakes_rowing_boat_from_the_bank_and_gets_off_onto_it() {
+fn a_soul_boards_the_lakes_rowing_boat_from_the_steps_and_gets_off_onto_them() {
     boards_from_the_bank_and_rises_onto_it(
-        "-121.5,37.0",
+        "-131.1,42.7",
         "land-west-lake-rowboat",
         "seatlake",
-        -125.4..=-121.0,
+        -134.1..=-130.3,
     );
 }
 
-/// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
-/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the bank.
-#[test]
-#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
-fn i11181_edens_moored_boats_lie_within_a_step() {
+/// Eden's town, its places as a start files them ([`worldd::places::register`]), and its things' names by their ids.
+fn registered() -> (
+    sim::walk::town::Town,
+    Vec<sim::slots::PlaceAt>,
+    BTreeMap<Id, String>,
+) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
     let im = import_eden::load(&text).expect("Eden loads");
@@ -2752,6 +2772,15 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
     .expect("the town");
     town.set_entry(replica::pose::Vec3::ZERO);
     let (places, ..) = worldd::places::register(&mut town, &found);
+    (town, places, names)
+}
+
+/// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the steps.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i11181_edens_moored_boats_lie_within_a_step() {
+    let (mut town, places, names) = registered();
     let own: Vec<_> = places
         .iter()
         .map(|p| worldd::places::footprint(&town.tree, p.thing, p.floor))
@@ -2788,8 +2817,9 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
         "harbour-rowing-boat-1",
         "harbour-rowing-boat-2",
     ] {
-        let thing = im.nodes[facts_id_or(&facts_path(), boat).as_str()];
-        assert_eq!(gaps.get(&thing), Some(&None), "{boat} lies within a step");
+        let today = facts_id_or(&facts_path(), boat);
+        let (thing, _) = names.iter().find(|(_, n)| **n == today).expect(boat);
+        assert_eq!(gaps.get(thing), Some(&None), "{boat} lies within a step");
     }
 }
 
