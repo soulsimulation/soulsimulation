@@ -1032,6 +1032,32 @@ fn i11433_a_running_activity_goes_on_without_its_asker_past_the_offers_end() {
     assert!(w.free(b0) && !w.free(b2) && !w.free(b3));
 }
 
+/// #11433: offered to one alone, joined by two others by themselves: the one asked says no and it goes on for the three,
+/// whether it has begun or not.
+#[test]
+fn i11433_the_no_of_the_only_one_asked_ends_nothing_others_joined() {
+    for begun in [false, true] {
+        let mut w = crew_world(4, 4, 0xef);
+        let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+        let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+        w.comes_in(2, offer, 2_000);
+        w.comes_in(3, offer, 2_000);
+        if begun {
+            let ask = w.ask(2, 2_000);
+            w.acts
+                .start(&mut w.tree, &mut w.c, ask, offer)
+                .expect("begun by those in it");
+        }
+        let ask = w.ask(1, 3_000);
+        w.acts
+            .decline(&mut w.tree, &mut w.due, ask, b1, offer)
+            .expect("declined");
+        assert!(w.tree.handle(offer).is_some());
+        assert_eq!(w.acts.started(offer), begun);
+        assert_eq!(w.members(offer), [b0, b2, b3]);
+    }
+}
+
 /// #11433: whoever accepts is one of the crew at once, also when somebody joined in a role apart from it before.
 #[test]
 fn i11433_who_accepts_is_of_the_crew() {
