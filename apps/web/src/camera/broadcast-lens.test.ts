@@ -217,12 +217,18 @@ test('a beat that goes on to another Soul near the first with no cut: the pictur
   }
 });
 
-test('a scene on a phone, in a room: the lens opens past the indoor limit of a wide screen where the Souls do not fit else, and only there', () => {
-  const film = (aspect: number, most: number, souls: Vec3[]) => new Lens().apply({ t: 0, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut: true }, aspect, beat: {}, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most, tall: 0.2 });
-  const far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], phone = film(0.46, INTERIOR.direct.upright, far);
+test('a scene on a phone, in a room: the lens opens past the indoor limit of a wide screen where its Souls do not fit else; one Soul alone keeps that limit, and no beat without a cut changes the lens', () => {
+  const at = (lens: Lens, t: number, souls: Vec3[], cut: boolean, beat: object, shown?: number, eye: Vec3 = [0, 1.5, 5]) => lens.apply({ t, pose: { eye, look: [0, 1, 0], fov: 50, cut }, aspect: 0.46, beat: beat as never, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most: INTERIOR.direct.fov, mostOf: INTERIOR.direct.upright, tall: 0.2, ...(shown ? { shown } : {}) });
+  const far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], lens = new Lens(), phone = at(lens, 0, far, true, {});
   assert.ok(phone.fov > INTERIOR.direct.fov && phone.fov <= INTERIOR.direct.upright, `${phone.fov}`);
   for (const p of far) assert.ok(onScreen(phone.eye, phone.look, phone.fov, 0.46, [p[0], 1.55, p[2]], 1));
-  assert.ok(film(0.46, INTERIOR.direct.upright, [far[0]]).fov < INTERIOR.direct.fov);
+  // (the next beat is of one of them, with no cut: the lens stands; with a cut it is that one's own)
+  const next = {}; for (let t = 0.05; t < 3; t += 0.05) assert.equal(at(lens, t, [far[0]], false, next).fov, phone.fov, `${t} s`);
+  assert.ok(at(lens, 3, [far[0]], true, {}).fov < INTERIOR.direct.fov);
+  // (the stage let go for a frame: the lens on screen goes on)
+  const again = new Lens(), beat = {}; for (let t = 0; t < 2; t += 0.05) assert.equal(at(again, t, far, false, beat, phone.fov).fov, phone.fov);
+  // (one Soul so near that more of it would show through a taller lens)
+  for (const z of [1, 1.5, 2, 3]) assert.ok(at(new Lens(), 0, [[0, 0, 0]], true, {}, undefined, [0, 1.5, z]).fov <= INTERIOR.direct.fov, `${z} m`);
 });
 
 test('somebody joins or leaves a scene in the middle of a beat, or the new first Soul has its head out: the picture turns there, it does not hop', () => {

@@ -530,6 +530,8 @@ export class Lens extends Moves {
   override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
   /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
   private count = 0;
+  /** #11310: the shot is of several Souls: its lens may open to `mostOf`. Known at its cut, and so till the next: the lens stands. */
+  private several = false;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -543,8 +545,8 @@ export class Lens extends Moves {
   /** #6509: a beat that asks a scale and a movement. */
   private film(m: MoveIn, a: Ask): MoveOut {
     const { t, pose } = m;
-    if (!pose.cut && m.shown! > 0) this.lens ??= m.shown!;
-    const sets = pose.cut || this.lens === null;
+    if (!pose.cut && m.shown! > 0 && this.lens === null) { this.lens = m.shown!; this.several = this.lens > (m.most ?? Infinity); }
+    const sets = pose.cut || this.lens === null; if (sets) this.several = m.souls.length > 1;
     if (pose.cut) this.lastCut = t;
     const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
@@ -591,7 +593,7 @@ export class Lens extends Moves {
     return k * m.pose.fov;
   }
   /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
-  private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
+  private cap(m: MoveIn): number { return m.most ? (this.several && m.mostOf || m.most) / m.pose.fov : Infinity; }
   /** `look` turned toward the head and chest of the shot's first Soul by as little as keeps them in the picture at lens
    *  `k` (what a capped lens crops is its feet, and the others at the sides). */
   private keep(m: MoveIn, look: Vec3, k: number): Vec3 {
