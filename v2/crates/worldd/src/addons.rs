@@ -628,8 +628,9 @@ impl Tried {
                 .collect(),
             Question::Act => act::tried()
                 .map(|asked| {
+                    // The reason first: what an act tells is long, and a line is cut at SAID_MOST.
                     (act::answer(&self.module, &asked).map(|(_, steps)| steps))
-                        .map_err(|e| format!("tried for {asked:?}: {e}"))
+                        .map_err(|e| format!("{e}; tried for {asked:?}"))
                 })
                 .collect(),
         }?;
