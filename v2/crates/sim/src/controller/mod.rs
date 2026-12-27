@@ -392,6 +392,18 @@ impl Glide {
     /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
     /// straight line of that length; [`Glide::at`] itself when `via` is empty.
     pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        self.through(from, via, |a, b| line_len(a, &[b]), t)
+    }
+
+    /// [`Glide::along`], each piece of the line taking its share of the time by `cost` and not by its length: with
+    /// [`carried_as`] a level piece goes at a walk and only a steep one slower (#11089).
+    fn through(
+        &self,
+        from: Vec3,
+        via: &[Vec3],
+        cost: impl Fn(Vec3, Vec3) -> i64,
+        t: Micros,
+    ) -> Vec3 {
         if via.is_empty() {
             return self.at(from, t);
         }
@@ -399,10 +411,7 @@ impl Glide {
         pts.push(from);
         pts.extend_from_slice(via);
         pts.push(self.to);
-        let lens: Vec<i64> = pts
-            .windows(2)
-            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
-            .collect();
+        let lens: Vec<i64> = pts.windows(2).map(|w| cost(w[0], w[1])).collect();
         let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
         // How far along: a straight glide of the line's length from 0, read on its x.
         let straight = Glide {
@@ -452,6 +461,15 @@ impl Glide {
             part(from.z, self.to.z),
         )
     }
+}
+
+/// How far a body walks on the level in the time the world carries it straight from `a` to `b`, µm (#11089): the way's
+/// length, or where it is steep as much as it takes at [`crate::slots::CLIMB_RATE`].
+pub(crate) fn carried_as(a: Vec3, b: Vec3) -> i64 {
+    let rise = i128::from(a.y) - i128::from(b.y);
+    let climb = rise.abs() * i128::from(crate::gaits::WALK.speed)
+        / i128::from(crate::slots::CLIMB_RATE.max(1));
+    line_len(a, &[b]).max(i64::try_from(climb).unwrap_or(i64::MAX))
 }
 
 /// How long a line is from `from` through each of `line`'s points, µm.
@@ -591,6 +609,8 @@ struct Slot {
     /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
     /// [`Controller::glide_along`]); empty for a straight glide.
     glide_via: Vec<Vec3>,
+    /// Whether each piece of that way has its own pace ([`Controller::glide_over`]).
+    glide_paced: bool,
     /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
     /// the point. It counts only while its track still lands there.
     out_to: Option<(Id, Vec3)>,
@@ -1009,6 +1029,7 @@ impl Controller {
                 lands: None,
                 glide: None,
                 glide_via: Vec::new(),
+                glide_paced: false,
                 out_to: None,
                 new_floor: false,
                 gone: None,
@@ -1892,6 +1913,7 @@ impl Controller {
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
         s.glide_via = Vec::new();
+        s.glide_paced = false;
         Ok(())
     }
 
@@ -1900,6 +1922,14 @@ impl Controller {
     pub fn glide_along(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
         self.glide(body, g)?;
         self.slot(body)?.glide_via = via;
+        Ok(())
+    }
+
+    /// [`Controller::glide_along`], each piece of the way at its own pace ([`carried_as`]): over a deck at a walk, then
+    /// down to a boat no faster than a walk's climb (#11089).
+    pub fn glide_over(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide_along(body, g, via)?;
+        self.slot(body)?.glide_paced = true;
         Ok(())
     }
 
@@ -2901,7 +2931,10 @@ impl Slot {
             }
         };
         let end = at;
-        let p = g.along(from, &self.glide_via, end);
+        let p = match self.glide_paced {
+            true => g.through(from, &self.glide_via, carried_as, end),
+            false => g.along(from, &self.glide_via, end),
+        };
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));

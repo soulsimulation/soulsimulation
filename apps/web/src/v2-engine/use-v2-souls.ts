@@ -16,6 +16,7 @@ import { framesAt, handOver } from './hand-over.ts';
 import { setHandStep } from './hand-step.ts';
 import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
+import { pictureLag } from '../live-target.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
 import { loadCanonicalAppearance } from './canonical-appearance.ts';
@@ -194,7 +195,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         st.edge = step((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, framesAt(v.takes, performance.now()), Date.now(), said, buildTakesClicks()) as typeof st.edge;
       }
       // one visible state for every way the stream can fail or stall: the page's own status line (LiveWorld, ViewerFrame)
-      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching, outOfStep: bridge?.view.outOfStep });
+      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching, outOfStep: bridge?.view.outOfStep, wait: life.wait(performance.now(), pictureLag) });
       // #6578: the shell renders again only when something a render reads has changed (each by identity; the notice is a
       // string). The anchor, the replica's tick and the moving frames are read through the ref each frame and need none.
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];

@@ -288,7 +288,12 @@ fn bounds(v: &Village, ops: Vec<Op>, owner: &str, who: &Who) -> &'static str {
     let who = std::slice::from_ref(who);
     let names = Minter::at(Scope([0x5b; 16]), 1);
     name_of(worldd::buildsafe::bounds_clear(
-        &v.live, &plan, &entries, who, names,
+        &v.live,
+        &plan,
+        &entries,
+        who,
+        &|_| true,
+        names,
     ))
 }
 
@@ -424,7 +429,12 @@ fn ground_cover_laid_where_a_soul_stands_buries_nobody() {
         let names = Minter::at(Scope([0x5b; 16]), 1);
         let who = std::slice::from_ref(&who);
         name_of(worldd::buildsafe::bounds_clear(
-            &v.live, &plan, &entries, who, names,
+            &v.live,
+            &plan,
+            &entries,
+            who,
+            &|_| true,
+            names,
         ))
     };
     for (what, high, said) in [
@@ -447,4 +457,33 @@ fn ground_cover_laid_where_a_soul_stands_buries_nobody() {
     let mut v = Village::new();
     let r = v.edit(ops, None, std::slice::from_ref(&who));
     assert_eq!(name_of(r), "taken");
+}
+
+/// #11410: a low thing set down at the feet of one who stands (a mat) buries nobody: the ground raises them onto it. One
+/// who sits or lies there, and anything higher than a step, is refused as before.
+#[test]
+fn a_low_thing_set_where_a_soul_stands_buries_who_is_not_free_on_their_feet() {
+    let v = Village::new();
+    let who = v.standing([10, 0]);
+    let step = sim::ground::STEP;
+    for (high, free, said) in [
+        (150, true, "taken"),
+        (step, true, "taken"),
+        (step + 1, true, BURIES),
+        (150, false, BURIES),
+    ] {
+        let entries = format!(r#"{{"eden:beach_sign":{{"geometry":{{"bounds_mm":[820,{high},2000]}}}}}}"#);
+        let entries = json::parse(&entries).expect("the entries");
+        let ops = vec![v.block(1, [10, 0], 400)];
+        let plan = sim::edit::plan(v.checked(ops), &v.live, Some(v.ground)).expect("planned");
+        let r = worldd::buildsafe::bounds_clear(
+            &v.live,
+            &plan,
+            &entries,
+            std::slice::from_ref(&who),
+            &|body| free && body == who.body,
+            Minter::at(Scope([0x5b; 16]), 1),
+        );
+        assert_eq!(name_of(r), said, "{high} mm, free on their feet: {free}");
+    }
 }
