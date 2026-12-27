@@ -1,0 +1,32 @@
+# Trial, never merged: some rows on some commits.
+name: trial l7 b
+on: { push: { branches: ['trial/l7-*'] } }
+permissions: { contents: read }
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', L7_STORY: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        head: [ { name: without, ref: 9cd39ef22492b21cca409e900f080bd808eea3e8 } ]
+        rows: [ 'i9142_six_of_different_heights_take_two' ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.head.ref }}' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; rc=0; cargo fmt; git diff > /tmp/fmt.patch; echo "== FMT"; cat /tmp/fmt.patch; echo "== FMT END"
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          for x in ${{ matrix.rows }}; do
+            r=${x%%@*}; export L7_HELD=; [ "$r" = "$x" ] || export L7_HELD=${x#*@}
+            case "$r" in
+              lib:*) cargo test -p worldd --lib --locked -- "${r#lib:}" > row.log 2>&1 || rc=1;;
+              *) cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored --test-threads=1 "$r" > row.log 2>&1 || rc=1;;
+            esac
+            grep -aqE "^running [1-9]" row.log || { echo "NO TEST RAN for $r"; rc=1; }
+            echo "== $x $(date +%T)"; grep -avE "^STORY|^start-up|^worldd: |^places|^walk points" row.log | cut -c1-900 | uniq | tail -260 || true; grep -a "^STORY" row.log | grep -av "act-deadline" | cut -c1-700 | awk '{ k=$0; sub(/^STORY [0-9.]+ /, "", k); if (!(k in t) || $2 - t[k] > 10) print; t[k]=$2 }' | tail -700 || true
+          done; exit $rc
