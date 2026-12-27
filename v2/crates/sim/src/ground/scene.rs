@@ -132,6 +132,9 @@ pub struct Doorway {
     pub across: Xz,
     pub width: i64,
     pub y: i64,
+    /// The height its building stands at here (#11408): `y`, but for a doorway of an upper floor `y` less how far its
+    /// room lies over the building's lowest one ([`Terrain::ground_on`]).
+    pub foot: i64,
     pub step: bool,
 }
 
@@ -1315,6 +1318,16 @@ impl Terrain {
         }
     }
 
+    /// [`Terrain::ground`] under a part at `y` of a building that stands at `foot` there (#11408): the terrain also where
+    /// the foot is the nearer it. The upper floor of a house in a hollow may lie nearer 0 than the ground the house
+    /// stands on, and is as far over that ground as on level land.
+    pub fn ground_on(t: Option<&Terrain>, x: i64, z: i64, y: i64, foot: i64) -> i64 {
+        match Terrain::ground(t, x, z, y) {
+            0 => Terrain::ground(t, x, z, foot),
+            h => h,
+        }
+    }
+
     /// The tiles held.
     pub fn tiles(&self) -> usize {
         self.tiles.len()
@@ -2058,6 +2071,17 @@ pub(crate) fn surfaces_held(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec
 fn middle(ring: &[Xz]) -> Xz {
     let n = ring.len().max(1) as i64;
     (ring.iter()).fold([0, 0], |[x, z], p| [x + p[0] / n, z + p[1] / n])
+}
+
+/// The height of the lowest room of the building `thing`, in its frame; none for a thing with no rooms.
+fn lowest_room(tree: &Tree, thing: Handle) -> Option<i64> {
+    let kids = |h: Handle| tree.children(h).unwrap_or_default().iter().copied();
+    kids(thing)
+        .filter(|&f| kind_of(tree, f) == FLOOR)
+        .flat_map(kids)
+        .filter(|&r| kind_of(tree, r) == ROOM)
+        .map(|r| (tree.node(r).and_then(|n| n.place())).map_or(0, |p| p.position.y))
+        .min()
 }
 
 /// How far the surface `s` (in the open ground's frame) lies above the open ground under the middle of its ring
@@ -3033,6 +3057,17 @@ fn things_below_on(
                         // The way under it is the ground's where a body has room.
                         let low = |s: &Surface| over_terrain(t, middle(&s.ring), s.y);
                         own.retain(|s| low(s) < BODY_HIGH * 1000);
+                    } else if t.is_some()
+                        && let Some(y) = lowest_room(tree, thing)
+                    {
+                        // An upper floor is as far over the ground as the building's foot has it (#11408): a balcony in
+                        // a hollow leaves the way under it open, as on level land.
+                        let foot = x.point(Vec3::new(0, y, 0))?.y;
+                        own.retain(|s| {
+                            let [mx, mz] = middle(&s.ring);
+                            let over = s.y - Terrain::ground_on(t, mx, mz, s.y, foot.min(s.y));
+                            s.y - foot < BODY_HIGH * 1000 || over < BODY_HIGH * 1000
+                        });
                     }
                     f.extend(own);
                     let treads = treads_of(tree, h, frame, &x, t, None)?;
@@ -3445,16 +3480,19 @@ fn doorways_at(tree: &Tree, ends: &[Handle], frame: Handle, s: &mut Scene) -> Re
             let oh = tree.handle(owner).ok_or("a doorway's owner")?;
             let on = tree.node(oh).ok_or("a doorway's owner")?;
             // A doorway's row is in its thing's frame; its height is the room's floor.
-            let (thing, room_y) = if plain(on.kind().as_str()) == ROOM {
+            let (thing, room_y, over_foot) = if plain(on.kind().as_str()) == ROOM {
                 let floor = on.parent().and_then(|p| tree.handle(p)).ok_or("a room")?;
                 let thing = tree
                     .node(floor)
                     .and_then(|f| f.parent())
                     .and_then(|p| tree.handle(p))
                     .ok_or("a floor")?;
-                (thing, on.place().map_or(0, |p| p.position.y))
+                let y = on.place().map_or(0, |p| p.position.y);
+                // Asked of an upper floor's doorways alone: a lower one is as near the ground as its building's foot.
+                let upper = (y >= BODY_HIGH * 1000).then(|| lowest_room(tree, thing));
+                (thing, y, y - upper.flatten().unwrap_or(y))
             } else {
-                (oh, 0)
+                (oh, 0, 0)
             };
             let x = xform_to(tree, thing, frame)?;
             let rows = on.fields().get(&F_DOORWAYS).map(row).unwrap_or(&[]);
@@ -3495,6 +3533,7 @@ fn doorways_at(tree: &Tree, ends: &[Handle], frame: Handle, s: &mut Scene) -> Re
                 across: [ac.x, ac.z],
                 width,
                 y: at.y,
+                foot: at.y - over_foot,
                 step: false,
             });
         }
@@ -3658,6 +3697,7 @@ fn steps_of(
                 across: turn([ez * 1_000_000 / len, -ex * 1_000_000 / len])?,
                 width: len * 1000,
                 y: at.y,
+                foot: at.y,
                 step: true,
             });
         }
@@ -3687,6 +3727,7 @@ fn seam_steps(floor: Id, seams: &[(i64, [Xz; 2])]) -> Vec<Doorway> {
             across: [unit(ez), -unit(ex)],
             width: len as i64,
             y: *y,
+            foot: *y,
             step: true,
         });
     }
@@ -3741,6 +3782,7 @@ fn inner_steps_of(floor: Id, own: &[Surface]) -> Vec<Doorway> {
                         across: [unit(ez), -unit(ex)],
                         width: (hi - lo) as i64,
                         y: (s.y + t.y) / 2,
+                        foot: (s.y + t.y) / 2,
                         step: true,
                     });
                     k += 1;

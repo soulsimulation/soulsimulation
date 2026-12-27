@@ -5901,3 +5901,140 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         }
     }
 }
+
+/// The facts `text` with a house of two floors, its middle at (x, z) m on level ground: a front door onto z with a wall
+/// over it from 2.2 m up, and over the way to it a balcony with rails, 2.9 m up.
+fn with_lodge(text: &str, (x, z): (i64, i64)) -> String {
+    use replica::rules::json::{Value as Json, parse};
+    let kind = format!(
+        r#"{{"ref": "core-lodge@1", "hash": "{}", "name": "core:lodge", "form": "point"}}"#,
+        replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-lodge@1"))
+    );
+    let rect =
+        |x: i64, z0: i64, z1: i64| format!("[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]");
+    let inside = rect(4280, -2780, 2780);
+    let at = format!("[{}, 0, {}, 0]", x * 1000, z * 1000);
+    let thing = format!(
+        r#"{{"id": "lodge", "def": "core-lodge@1", "ref": "core-lodge@1", "parent": null, "pose": {at}, "world": {at},
+        "scale_ppm": 1000000, "name": "a lodge",
+        "solids": [[-2550,2890,1950,110,0,0,2800], [2550,2890,1950,110,0,0,2800], [0,-2890,4500,110,0,0,5600],
+            [-4390,0,110,2780,0,0,2800], [4390,0,110,2780,0,0,2800], [0,2890,600,110,0,2200,2800],
+            [1415,2890,3085,110,0,2800,5600], [-3585,2890,915,110,0,2800,5600], [-2170,2890,500,110,0,5000,5600],
+            [0,4600,4400,30,0,2900,3900], [-4400,3800,30,800,0,2900,3900], [4400,3800,30,800,0,2900,3900]],
+        "floors": [{{"level": 0, "y": 100, "polygon": {inside}}}, {{"level": 1, "y": 2900, "polygon": {inside}}},
+            {{"level": 1, "y": 2900, "polygon": {}}}],
+        "rooms": [
+            {{"id": "lodge-0", "name": "hall", "floor": 0, "pose": [0,100,0,0], "height": 2600, "polygon": {inside}}},
+            {{"id": "lodge-1", "name": "loft", "floor": 1, "pose": [0,2900,0,0], "height": 2600, "polygon": {inside}}}],
+        "openings": [
+            {{"id": "lodge-front", "kind": "arch", "at": [0,2890], "yaw": 0, "width": 1200, "height": 2100, "level": 0,
+              "from": "lodge-0", "to": "outside"}},
+            {{"id": "lodge-up", "kind": "arch", "at": [-2170,2890], "yaw": 0, "width": 1000, "height": 2100, "level": 1,
+              "from": "lodge-1", "to": "outside"}}]}}"#,
+        rect(4400, 3000, 4600)
+    );
+    let mut facts = parse(text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.push(parse(&thing).unwrap()),
+            _ => {}
+        }
+    }
+    facts.to_json()
+}
+
+/// #11408: what a creator does about a house in a hollow 1.1 m deep, on a seam between squares: it is put down there, a
+/// beam is set in its front door, lowered and taken away, and the ground is dug out under it, filled and put back. Each
+/// cuts only its own squares, and the town equals the whole after each; the door is open wherever a body fits.
+#[test]
+fn i11408_a_house_in_a_hollow_put_down_and_dug_under_is_cut_alone_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = (16, -88);
+    let hollow = |px: i64, pz: i64| {
+        let out = 400 * ((px - x).abs() - 7).max((pz - z).abs() - 7).max(0);
+        -(1_100 - out).max(0)
+    };
+    let text = with_terrain(&with_lodge(&w.text, (48, z)), &hollow);
+    let house = import_eden::load(&text).expect("the world loads").nodes["lodge"];
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+
+    let entered = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == house).unwrap();
+        let door = |l: &&crate::links::Link| {
+            l.kind == crate::links::Kind::Doorway
+                && l.ends.iter().flatten().any(|e| e.floor == t.ground)
+        };
+        let doors: Vec<_> = b.links.iter().filter(door).collect();
+        assert_eq!(doors.len(), 1, "one front door");
+        doors[0].blocked.is_none()
+    };
+    // `open`: whether the front door is; none where the ground lies too far from it to say.
+    let step = |t: &mut Town, what: &str, p: &Part, open: Option<bool>| {
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what}: cut alone, not whole ({why:?})");
+        let mut w = whole_of(t);
+        let d = differences(t, &mut w, 40);
+        assert!(d.is_empty(), "{what}: the town equals the whole: {d:?}");
+        if let Some(open) = open {
+            assert_eq!(entered(t), open, "{what}: the front door is open");
+            let under = [(x + 3) * M, z * M + 3_900_000];
+            assert!(
+                t.surfaces[&t.ground].holds(under),
+                "{what}: a body stands under the balcony"
+            );
+        }
+    };
+
+    assert!(entered(&t), "on level ground");
+    let mut again = placed_again(&t, house);
+    let gone = part_on(&t, house, vec![Change::Remove { node: house }]);
+    step(&mut t, "taken away", &gone, None);
+    let Change::Create { pose, .. } = &mut again[0] else {
+        panic!("the house's own create first")
+    };
+    pose.position = Vec3::new(x * M, -1_100_000, z * M);
+    let p = part(&t, again);
+    step(&mut t, "put down in the hollow", &p, Some(true));
+
+    let beam = new_id(&t, 900);
+    let over = |up: i64| Vec3::new(x * M, (up - 1_100) * 1000, z * M + 2_890_000);
+    let set = Change::Create {
+        node: beam,
+        kind: box_kind(&t),
+        pose: on_ground(&t, over(2_100)),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, 600, 110, 0, 0, 200, 1, 0])]),
+        )]),
+    };
+    let p = part(&t, vec![set]);
+    step(&mut t, "a beam 2.1 m up in the door", &p, Some(true));
+    let p = put_at(&t, beam, on_ground(&t, over(1_600)));
+    step(&mut t, "the beam 1.6 m up", &p, Some(false));
+    let p = part_on(&t, beam, vec![Change::Remove { node: beam }]);
+    step(&mut t, "the beam taken away", &p, Some(true));
+
+    let (side, rows) = tile_rows(&t);
+    for (what, by, open) in [
+        ("dug out by 50 mm", -50, Some(true)),
+        ("dug out by a metre", -1_000, None),
+        ("filled by 0.6 m", 600, None),
+        ("put back", 0, Some(true)),
+    ] {
+        let under = |px: i64, pz: i64| {
+            let near = (px - x * 1000).abs().max((pz - z * 1000).abs()) <= 6_000;
+            if near { by } else { 0 }
+        };
+        let (Value::Array(land), _) = bumped(side, &rows, &under) else {
+            unreachable!()
+        };
+        let p = land_as(&t, land);
+        step(&mut t, what, &p, open);
+    }
+}
