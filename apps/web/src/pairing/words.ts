@@ -69,6 +69,8 @@ export function refusedLine(refused: unknown): string {
   if (refused === 'not-the-creator') return 'Not approved: only this world\'s creator, signed in, can approve its agent.';
   if (refused === 'unknown-code') return 'Not approved: this code is no longer waiting. Ask the agent for a new code.';
   if (refused === 'too-many') return TOO_MANY;
+  if (refused === 'not-an-operator') return 'Not approved yet: this account is not an operator of this site. Whoever administers the site can give it the role; then approve this again.';
+  if (refused === 'operator-confirm') return 'Not approved: this page did not say what an operator may do. Reload it, read the request again and then approve it.';
   if (refused === 'soul-retired') return 'Not approved: this Soul was retired for good and cannot come back. The agent can ask again with a new Soul.';
   if (refused === 'not-yours') return 'Not approved: this Soul belongs to another account. Sign in with that account, then ask the agent for a new code.';
   if (refused === 'unknown-soul') return 'Not approved: the Soul it asks for is not known here. The agent can ask again with a new Soul.';
@@ -81,7 +83,7 @@ export const SOULS_MOST = 20;
 const TOO_MANY = `Not approved yet: you have ${SOULS_MOST} Souls, the most one account can have. Retire one to make room, then approve this again. `
   + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.";
 /** Whether a refused approval left the request waiting, so the same click may be made again. */
-export const stillWaiting = (refused: unknown) => refused === 'too-many' || isFault(refused);
+export const stillWaiting = (refused: unknown) => refused === 'too-many' || refused === 'not-an-operator' || isFault(refused);
 
 /** Whether a refusal is a fault on the directory's side (`accounts/session.rs` `fault`), the request as good as before
  *  (#9850): the same click may be made again, and no new code is needed. */
@@ -123,6 +125,22 @@ export function pairWords(scope: unknown, world?: string | null, label?: unknown
     what: null,
     approved: 'Approved. The device now holds your Soul.',
   };
+}
+
+/** What an account's approval of a computer's login lets it do (`/pair?request=`). An operator's login (`login --operator`)
+ *  is another kind: the directory takes its approval only from a page that said what it grants, so the card shows these
+ *  words before it sends that it did. The world page's card says the same (`god-ui/ApprovalDialog.tsx`). */
+export function loginWords(operator: boolean): PairWords {
+  if (operator) return {
+    heading: 'A computer is asking to act as an operator of this site for you',
+    warn: `${CHECK} Anyone who sent you this link can be asking for your operator's rights.`,
+    term: 'Allows',
+    what: "For 30 days it will be able to edit every world of this site as its operator: build, undo, and upload and remove files. Each world's creator sees what it changed.",
+    approved: 'Approved. This computer can now act as an operator of this site for 30 days.',
+  };
+  return { ...pairWords('soul'), heading: 'Connect this computer to your account',
+    what: 'Your account: this agent may list and adopt your Souls without another code.',
+    approved: 'Approved. This computer can now connect to your account.' };
 }
 
 // --- #7891: the one screen. A chat app's sign-in sends the browser that asked here with the way back (`return`) and

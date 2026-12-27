@@ -2,14 +2,20 @@
 // first frames and Broadcast's opening, so nothing jumps between them. It is a view from above of the world's heart, where
 // the most is built (camera/heart.ts); a world where nothing stands keeps the framing of what there is (entity-arrival.ts).
 // It is a pose as it is seen: no other lift toward the horizon is added (`asShown` in WorldBroadcast).
+// A phone opens as before (quality-tier.ts `opensOnHeart`): a world with Souls on its tour's first view, any other on the framing of what
+// was built. Its near ring stays round that framing either way: round the view's own target it left a far shore bare.
 import { entityArrivalPose } from './entity-arrival.ts';
+import type { FirstTour } from './camera/broadcast-opening.ts';
+import { liftHorizon } from './broadcast-horizon.ts';
+import { opensOnHeart } from './quality-tier.ts';
+import { entryWorldSouls, godTourViews } from './world-env.ts';
 import { HEART, heartView, rangesOf, standsOf, woodsOf, type HeartView, type Vec3 } from './camera/heart.ts';
 
 type Model = Parameters<typeof standsOf>[0] & { editSeq?: number; terrain?: { peek(x: number, z: number): number } };
 type ArrivalLayer = { viewBounds(): readonly [number, number, number, number]; arrivalBox?(): readonly [number, number, number, number]; entityCount: number; groundAt: (x: number, z: number) => number | null; groundPeek?: (x: number, z: number) => number | null; arrivalAt(): [number, number] | null };
 export type WorldArrival = { target: Vec3; eye: Vec3; fov: number;
-  /** The view Broadcast opens on (WorldBroadcast.opening): this one. */
-  opening: HeartView | null };
+  /** What Broadcast opens on (WorldBroadcast.opening): this view, or on a phone the tour's. */
+  opening: HeartView | FirstTour | null };
 
 /** (LiveWorld asks a few times for the same world as it is built) */
 let last: { model: object; key: string; view: HeartView | null } | null = null;
@@ -31,6 +37,13 @@ export const leadsElsewhere = (search: string, hash: string): boolean => { const
 
 /** The camera a new world's arrival starts at, for an aspect (width / height) at a 45° vertical field of view. */
 export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArrival {
+  if (!opensOnHeart()) {
+    // (groundPeek: groundAt's height without baking a tile of terrain for each landmark; lifted as WorldBroadcast.sample lifts its poses)
+    const view = (entryWorldSouls() ?? 0) > 0 ? godTourViews(layer, layer.groundPeek ?? layer.groundAt)[0] : undefined;
+    if (view) return { target: liftHorizon(view.p, view.target), eye: [...view.p], fov: 45, opening: { id: view.id, tour: true } };
+    const a = entityArrivalPose(layer.arrivalBox?.() ?? layer.viewBounds(), layer.entityCount, layer.groundAt, 45, aspect, 1, layer.arrivalAt());
+    return { target: a.target, eye: a.eye, fov: 45, opening: null };
+  }
   // (an owner's own choice of this view would come first here)
   const linked = typeof location !== 'undefined' && leadsElsewhere(location.search ?? '', location.hash ?? ''), view = linked ? null : heart(layer, aspect);
   if (view) return { target: [...view.target], eye: [...view.p], fov: 45, opening: view };

@@ -47,6 +47,7 @@ import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
+import {ropeSwing,swinging} from './gen-mesh/struck-swing.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
 import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
@@ -62,7 +63,7 @@ import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
-import { progressiveNearM } from './quality-tier.ts';
+import { opensOnHeart, progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
@@ -584,6 +585,7 @@ export class WorldEntityLayer {
       for(const o of leaf.parts)o.rotation.y=angle;d.obj.updateMatrixWorld(true);
       this.stats.leafWrites++;
     }
+    this.swingRopes(tick*dt*1e6);
     // entry 42: this runs after update(), which saw last frame's moving containers: a drawer whose hand just let go shows
     // what is in it where it is now (shut: hidden; open: at its place), never one frame back at the open place
     for(const [id,box] of this.keptIn){
@@ -597,6 +599,21 @@ export class WorldEntityLayer {
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
+  /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
+   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). Looking back, a
+   *  thing whose state was another then is drawn by a picture of then (`past`), today's own hidden: the one that is shown swings. */
+  private swingRopes(now:number){
+    const swung=new Set<THREE.Object3D>(),rope=(o:THREE.Object3D)=>o.getObjectByName('role:rope'); // rung again while it swings, it swings by both
+    for(const s of swinging(now)){
+      let near:Drawn|null=null,best=1,hangs:THREE.Object3D|undefined;const far=(p:THREE.Vector3)=>Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);
+      for(const{made}of this.past.values()){const o=made?.object,m=o?.visible?far(o.position):1,r=m<best&&rope(o!);if(r){best=m;hangs=r;}}
+      if(hangs)best-=.01; // today's own hangs hidden at the same place
+      for(const d of this.drawn.values()){const m=far(d.to.p);if(m>=best||d.removing)continue;const r=rope(d.obj);if(r){best=m;near=d;hangs=r;}}
+      if(!hangs)continue;
+      if(near){if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);}
+      hangs.rotation.x=(swung.has(hangs)?hangs.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(hangs);this.tugged.add(hangs);
+    }
+  }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
@@ -799,7 +816,7 @@ export class WorldEntityLayer {
     this.clearSupplementalStairs();
     this.signal = signal;
     // #11376: asked for beside the world's records, so that it is here when they are; the page's first part does not carry it (#10759)
-    const framing = this.opensOn ?? import('./arrival-shot.ts').then((m) => m.worldArrivalPose, () => null);
+    const framing = !opensOnHeart() ? null : this.opensOn ?? import('./arrival-shot.ts').then((m) => m.worldArrivalPose, () => null);
     let snap: EntitySnapshot;
     // lane L3h: the first start takes the snapshot GET index.html sent at page entry (snapshot-prefetch.ts), one request
     // lane W1/O2: the page's edge-cacheable snapshot URL when the server named one (its `now` is then as old as the copy)
@@ -832,7 +849,7 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    // #11376: the picture it opens on, so what is built and asked for first is what stands in it (the framing of all of it: that file did not come)
+    // #11376: the picture it opens on, so what is built and asked for first is what stands in it (on a phone, or if that file did not come: the framing of all of it)
     const opens = await framing; if (signal.aborted) return;
     const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : opens?.(this, innerWidth / Math.max(1, innerHeight)) ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
@@ -2571,8 +2588,11 @@ export function nearKeyOf(byId: ReadonlyMap<string, Entity>): (e: Entity) => Nea
     return Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[2]) ? [p[0] as number, p[2] as number] : null;
   };
 }
-/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts): the poster frames this pose, with Souls or without (#11376). */
+/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts), when the poster frames this pose: on a phone a world with
+ *  Souls opens on its tour's first view instead (arrival-shot.ts worldArrivalPose), so there every near thing still counts. */
 function arrivalViewWedge(pose: { target: readonly number[]; eye: readonly number[] }): ViewWedge | null {
+  const souls = (window as unknown as { __simWorldSouls?: unknown }).__simWorldSouls;
+  if (!opensOnHeart() && typeof souls === 'number' && souls > 0) return null;
   return viewWedge(pose.eye, pose.target, 45, innerWidth / Math.max(1, innerHeight));
 }
 /** t4-phone-new: does the arrival camera see a thing (by its root: a building's furniture goes with it)? Its body: its

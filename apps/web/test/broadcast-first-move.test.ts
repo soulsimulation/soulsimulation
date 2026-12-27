@@ -4,7 +4,7 @@ import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
 import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
-import { onScreen, type MoveIn } from '../src/camera/broadcast-moves.ts';
+import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
@@ -230,9 +230,11 @@ test('a group that is known only when the camera has set off waits: the shot it 
 /** How tall a Soul is that sits (m), as at a fire. */
 const SITS = 1.25;
 test('it arrives at the whole group: every head well inside the picture, with the overview\'s lens, on a computer and on a phone', () => {
+  // (#11412: a wide of something going on asks for a narrower lens: the camera comes nearer for that too)
+  const going = (scale: string, k: number) => scale === 'W' && k % 2 ? { least: SHARES.going } : {};
   const fire: V3[] = [[-1.6, 0, 0], [1.6, 0, .4], [.2, 0, 1.7]]; let nearer = 0, back = 0, all = 0, most = 0;
   for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M', 'C'] as const) for (let k = 0; k < 24; k++) for (const [far, up, aim] of [[7, 2.2, 0], [9, 3, .5], [5, 1.8, -.6], [12, 4, 0]]) {
-    const wide = aspect < 1 ? 2 : 1, a = k * Math.PI / 12, eye: V3 = [Math.cos(a) * far * wide, up, Math.sin(a) * far * wide], look: V3 = [aim, 1, aim], m: MoveIn = { t: 0, pose: { eye, look, fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still' } } as MoveIn;
+    const wide = aspect < 1 ? 2 : 1, a = k * Math.PI / 12, eye: V3 = [Math.cos(a) * far * wide, up, Math.sin(a) * far * wide], look: V3 = [aim, 1, aim], m: MoveIn = { t: 0, pose: { eye, look, fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still', ...going(scale, k) } } as MoveIn;
     const l = new Lens(), n = l.nearer(m, m.ask!); if (n < 1) nearer++; if (n > 1) back++;
     let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: l.stand(m, n) } });
     const off = Math.max(...[.3, .4, .5, .6, .7, .75, .8, .85, .9, .95, 1].filter(x => !fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], x))), 0);
@@ -240,7 +242,7 @@ test('it arrives at the whole group: every head well inside the picture, with th
   }
   // (a wide from 22 m off, as a real page had it: nobody is a few pixels tall)
   for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M'] as const) for (let k = 0; k < 24; k++) {
-    const b = k * Math.PI / 12, m = { t: 0, pose: { eye: [Math.cos(b) * 21, 7.7, Math.sin(b) * 21], look: [0, 1, 0], fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still' } } as unknown as MoveIn;
+    const b = k * Math.PI / 12, m = { t: 0, pose: { eye: [Math.cos(b) * 21, 7.7, Math.sin(b) * 21], look: [0, 1, 0], fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still', ...going(scale, k) } } as unknown as MoveIn;
     const l = new Lens(), n = l.nearer(m, m.ask!), e = l.stand(m, n); let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: e } });
     const tall = SITS / (2 * apart(e, [fire[0][0], .7, fire[0][2]]) * Math.tan(22.5 * Math.PI / 180));
     if (aspect > 1) assert.ok(tall >= .2, `${scale} ${k}: a sitting Soul fills ${tall.toFixed(2)} of the height`);
@@ -284,21 +286,29 @@ test('the real planner: on the way it cuts nowhere and keeps the lens; it arrive
 });
 
 /** The real stage and planner, the camera on its way from 2.7 to 15 s: its pictures. `change` may move Souls, and say who is filmed. */
-async function staged(aspect: number, seed: number, at: Record<string, V3>, change: (t: number) => string[]): Promise<{ t: number; eye: V3; fov: number; cut: boolean }[]> {
+async function staged(aspect: number, seed: number, at: Record<string, V3>, change: (t: number) => string[]): Promise<{ t: number; eye: V3; look: V3; fov: number; cut: boolean }[]> {
   const g = globalThis as unknown as Record<string, unknown>; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' }; g.window ??= globalThis;
   const { BroadcastStage, sequences } = await import('../src/camera/broadcast-page.ts'), { SpaceMap } = await import('../src/camera/space-map/space-map.ts');
   const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(); stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
   const all = () => Object.fromEntries(Object.entries(at).map(([id, p]) => [id, { p, yaw: 0, activity: 'talk' }]));
   const finder = (stage as unknown as { finder: { update(t: number, dt: number, input: unknown): unknown } }).finder, found = finder.update.bind(finder); finder.update = (t, dt) => found(t, dt, { bodies: Object.entries(at).map(([id, p]) => ({ id, p, facing: 0, active: 1 })), activities: [] });
-  let eye: V3 = [80, 60, 80], look: V3 = [0, 3, 0], cutAt = -Infinity; const out: { t: number; eye: V3; fov: number; cut: boolean }[] = [];
+  let eye: V3 = [80, 60, 80], look: V3 = [0, 3, 0], cutAt = -Infinity; const out: { t: number; eye: V3; look: V3; fov: number; cut: boolean }[] = [];
   for (let i = 0; i < 28 * 30; i++) {
     const t = i / 30, who = change(t); stage.arriving = t < 2.7 ? 'choosing' : t < 15 ? 'going' : false; if (i === 15 * 30) { stage.stays = t + 15; cutAt = t; }
     const f = { id: who[0], entities: all(), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown: 45, aspect, roots: [] }, ask = () => stage.shot({ key: 'conversation:' + who[0], focus: who[0], members: who, tier: 1 }, f as never, eye as never, look as never, t, t < 15 ? t : cutAt, () => true, new Map());
     let r = ask(); if (r && r !== 'reject' && 'round' in r) { stage.refuse(); r = ask(); } if (!r || r === 'reject' || 'round' in r) continue;
-    eye = r.pose.eye as V3; look = r.pose.look as V3; if (r.pose.cut) cutAt = t; out.push({ t, eye: [...eye], fov: r.pose.fov, cut: !!r.pose.cut });
+    eye = r.pose.eye as V3; look = r.pose.look as V3; if (r.pose.cut) cutAt = t; out.push({ t, eye: [...eye], look: [...look], fov: r.pose.fov, cut: !!r.pose.cut });
   }
   return out;
 }
+
+test('several at work far off, near together or not: the overview\'s lens until the next cut, and on a computer every head in as the camera arrives', async () => {
+  for (const aspect of [16 / 9, 390 / 844]) for (const seed of [1, 2]) for (const wide of [1, 2.5, 3.5]) {
+    const at: Record<string, V3> = { a: [100, 0, wide], b: [100 - wide, 0, -wide * .4], c: [100 + wide, 0, -wide * .4] }, f = await staged(aspect, seed, at, () => ['a', 'b', 'c']), what = `${aspect.toFixed(2)}, seed ${seed}, ${wide} m`, next = f.find(q => q.t > 15.1 && q.cut)?.t ?? Infinity;
+    for (const q of f.filter(q => q.t > .5 && q.t < next)) assert.ok(Math.abs(q.fov - 45) < .01, `${what}: lens ${q.fov.toFixed(1)} at ${q.t.toFixed(1)}`);
+    const there = f.find(q => q.t >= 15)!; if (aspect > 1) for (const p of Object.values(at)) assert.ok(onScreen(there.eye, there.look, there.fov, aspect, [p[0], p[1] + 1.7, p[2]], .95), `${what}: a head is out`);
+  }
+});
 
 test('another first scene is chosen while the overview stands, off to another side: the lens is still the overview\'s when the camera arrives', async () => {
   for (const aspect of [16 / 9, 390 / 844]) for (const seed of [1, 2]) for (const [x, z] of [[60, -40], [-60, 40], [0, 60], [-50, -50], [20, 5], [-8, -20]]) {

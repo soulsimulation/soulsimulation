@@ -633,6 +633,8 @@ pub(crate) struct Built {
     carried: BTreeMap<String, bool>,
     /// What its facts say of the points their things list, for the start's geometry (#10458).
     laid: Arc<import_eden::FactPlaces>,
+    /// The bodies the world admits, by which the start's geometry knows how wide each Soul is: set by `serve` (#11141).
+    catalogue: skills::wear::Catalogue,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -1007,6 +1009,7 @@ fn build_from(
         anew: Vec::new(),
         carried,
         laid: Arc::new(im.laid),
+        catalogue: Default::default(),
     })
 }
 
@@ -1450,7 +1453,9 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
     )
     .with_laid(&built.laid);
-    let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
+    let at = (live.tree(), &built.header, 0);
+    let mut geometry =
+        worldd::decks::at_start(&engine, at, Some(&built.catalogue)).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -5704,6 +5709,7 @@ fn serve(args: &[String]) -> R<()> {
         stock.as_ref(),
         false,
     )?;
+    built.catalogue = catalogue.clone();
     if stock.is_some() {
         println!(
             "stock: {} containers stocked, {} library words",
@@ -6502,12 +6508,12 @@ fn serve(args: &[String]) -> R<()> {
         None
     });
     // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
-    // that does not read leaves the rule the root names.
+    // that does not read asks for none.
     cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
         dir: dir.clone(),
         asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
-            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
-            None
+            eprintln!("worldd: add-on: {e}; the core's own weather");
+            Some(None)
         }),
     });
     let ground = built.ground;
@@ -6938,6 +6944,7 @@ fn serve(args: &[String]) -> R<()> {
                 // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
                 // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
                 writer.write_beside()?;
+                worldd::stream_pause::watch(); // #11186: says when nothing is written though something waits
                 // ... and a stop (SIGTERM, SIGINT) gives it up to 8 s to hold the spool's head first, inside the
                 // unit's 10 s stop timeout; best effort.
                 // A stopping world cuts nothing new: the stream thread is asked to stop cutting first, the part writer

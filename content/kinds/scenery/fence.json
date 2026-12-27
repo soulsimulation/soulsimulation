@@ -4,7 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
-  "geometry": {"bounds_mm": [3000, 1100, 100]},
+  "geometry": {"bounds_mm": [3000, 1100, 100], "border": {"thick_mm": 100, "high_mm": 1100}},
   "looks": { "model": "look:fence", "shape": { "round": 0, "shapes": [
     {"kind": "box", "at": [-1450, 550, 0], "size": [100, 1100, 100], "tint": "white"},
     {"kind": "box", "at": [0, 550, 0], "size": [100, 1100, 100], "tint": "white"},

@@ -46,6 +46,9 @@ export const staysOnArrival = (p: { filling: boolean; picture: boolean; live: bo
 /** #11376: the view a world opens on (arrival-shot.ts), Broadcast's first shot on every page: `since` when a viewer first saw it
  *  (its card gone; null: it is still behind it), `from` since when it is filmed. Once a page; its end is camera/first-move.ts's, and with that not loaded a cut after OVERVIEW_STANDS s. */
 export type Overview = { view: { id: string; p: readonly number[]; target: readonly number[]; indoors?: true }; since: number | null; from: number };
+/** Where the overview isn't made (a phone, quality-tier.ts `opensOnHeart`): the view of the world's own tour that is on screen as the page
+ *  opens. Broadcast's first view shot, if it begins with one, is that view's push, from where it stands. */
+export type FirstTour = { id: string; tour: true };
 export const OVERVIEW_STANDS = 5;
 /** A page is filmed at latest this long (s) after its card has gone; later the viewer was with another camera, and their
  *  first picture is behind them. */

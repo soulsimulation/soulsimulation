@@ -132,7 +132,15 @@ test('a look back starts without the live list of Souls; a Soul gone from the li
   filmed(q, 1, 3.7); assert.equal(here(), 'a,c'); filmed(q, 3.7, 4.3); assert.equal(here(), 'a'); filmed(q, 4.3, 10); assert.ok(!filmed(q, 10, 40).includes('c'), 'its shot has run out');
 });
 
-// #11376: a world opens on its heart, by day and by night, on every device, whoever is about
+test('a phone\'s first picture goes nowhere: no travel is asked for, and it ends on the picture a Soul has their figure (#11376)', async () => {
+  let first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] }, undrawn = new Set(['a', 'b']), asked = 0; const p = await page(['a', 'b'], () => ({ first, undrawn: () => undrawn, views: hall }), 'dance');
+  (p.b as unknown as { firstModule: unknown }).firstModule = async () => { asked++; throw new Error('not on a phone'); }; p.b.opening = { id: 'god:hall', tour: true };
+  const shots: string[] = [], play = (from: number, to: number) => { for (let t = from; t < to - .01; t += .1) { const s = p.at(t)!.shot; if (shots.at(-1) !== s) shots.push(s); } };
+  play(0, 8); first = null; play(8, 14); assert.deepEqual(shots, ['tour:push:' + FIRST], 'it stands till then, all built or not'); assert.equal((p.b as unknown as { stage: { arriving?: unknown } }).stage.arriving || false, false);
+  undrawn = new Set(); p.at(14); assert.ok(p.inner.choice?.focus, 'at once'); play(14.1, 40); assert.ok(!shots.slice(1).some(x => x === 'first-move' || x === 'tour:push:' + FIRST), shots.join()); assert.equal(asked, 0);
+});
+
+// #11376: a world opens on its heart, by day and by night, whoever is about (quality-tier.ts says on which devices)
 const heart = { id: 'world:heart', p: [60, 25, 0] as const, target: [0, 8, 0] as const };
 const shots = (p: Awaited<ReturnType<typeof page>>, from: number, to: number) => { const out: string[] = []; for (let t = from; t < to; t += .1) { const w = p.at(t)?.shot === 'tour:push:' + FIRST ? 'heart' : p.inner.choice?.focus ?? ''; if (out.at(-1) !== w) out.push(w); } return out; };
 test('the opening view comes first by night, by day with nobody near it, and on a phone; behind the card it waits; then a Soul', async () => {
