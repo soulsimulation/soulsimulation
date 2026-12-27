@@ -266,6 +266,57 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
     assert_eq!(w.boxes(ring).unwrap().len(), 3);
 }
 
+/// A gate in one that was laid before its kind had the word is somebody's way in, and no opening could be said then: a
+/// start leaves it open, marked for its creator. One beside it is no way through it. An opening made in it, and the next
+/// start closes the rest.
+#[test]
+fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
+    let gate = |w: &mut W, z: i64| {
+        let text = br#"{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{"open":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},"geometry":{"bounds_mm":[1460,1320,160]}}"#;
+        let kind = w.define_as(text.to_vec());
+        let mut op = w.place((1, w.ground), &kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut op {
+            at.position = Vec3::new(-60_000_000, 0, z * 1000);
+        }
+        w.edit(vec![op]).expect("a gate");
+    };
+    let started = |w: &mut W| {
+        let at = (w.live.tree(), w.live.header(), 9);
+        let (nobody, sizes): (&[Who], _) = (&[], BTreeMap::new());
+        let mut effects = stand_up(at, &w.entries, (nobody, &sizes));
+        for (k, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = w.live.version() + k as u64;
+        }
+        let n = effects.len();
+        if n > 0 {
+            let part = Part::of_effects(w.live.header().hash().to_bytes(), effects).unwrap();
+            w.live.apply(&part).unwrap();
+        }
+        n
+    };
+    let mark = |w: &W, ring: Id| {
+        let n = w.live.tree().handle(ring);
+        let n = n.and_then(|h| w.live.tree().node(h)).unwrap();
+        n.fields().get(&F_LAID).cloned()
+    };
+    for (z, gated) in [(64_000, true), (64_150, true), (64_700, false)] {
+        let mut w = W::new();
+        let lay = w.lay(&w.hedged, &RING);
+        let ring = w.edit_with(vec![lay], false).unwrap()[&1];
+        gate(&mut w, z);
+        assert_eq!(started(&mut w), 1, "a gate at {z}");
+        assert_eq!(mark(&w, ring), Some(int(if gated { 3 } else { 1 })));
+        assert_eq!(w.boxes(ring).is_none(), gated, "a gate at {z}");
+        if gated {
+            assert_eq!(started(&mut w), 0, "nothing new to write");
+            w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
+            assert_eq!((started(&mut w), mark(&w, ring)), (1, Some(int(1))));
+            assert_eq!(w.boxes(ring).unwrap().len(), 5);
+            assert!(w.way(OUTSIDE, MIDDLE).is_ok(), "in by the opening");
+        }
+    }
+}
+
 /// A start judges each body at its own size, as an edit does: beside a row, or outside a ring, a giant is in the way of
 /// what one of the usual size stands clear of.
 #[test]

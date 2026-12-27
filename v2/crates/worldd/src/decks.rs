@@ -27,7 +27,7 @@ use replica::kinds::ways::{Border, Deck};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{NodeRef, Tree};
+use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::{Audience, plain};
 use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
@@ -52,6 +52,11 @@ fn refused(op: Option<usize>, name: &'static str, detail: String) -> Refused {
 /// What an entry says of how its things stand up along their line, none for what is stepped over.
 fn stands(entry: &Json) -> Result<Option<Border>, String> {
     Ok(Border::read(entry)?.filter(sim::borders::stops))
+}
+
+/// Whether an entry's things open and shut, as a gate does: its state has an `open`.
+fn opens(entry: &Json) -> Result<Option<()>, String> {
+    Ok(entry.get("state").and_then(|s| s.get("open")).map(|_| ()))
 }
 
 /// What the entry of a node's kind says, as `read` reads it ([`Deck::read`], [`stands`]): one of the world's own
@@ -446,10 +451,11 @@ const GIVEN_MOST: usize = 20_000;
 
 /// What a start gives the things laid along a line before their kind stood up along it (#11141), written at `now`: their
 /// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
-/// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul would be, the nearest of these
-/// things stays as it was, walked through, until a start that finds nobody there. Each that does is marked
-/// ([`sim::borders::OPEN`]), which its creator is told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never holds up a start. A start's maps are cut from the same answer
-/// before its clock runs, `now` 0: that says nothing.
+/// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul
+/// would be, the nearest of these things stays as it was, walked through, until a start that finds nobody there; and so
+/// does one a gate stands in, until it has an opening. Each that does is marked ([`Given`]), which its creator is
+/// told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never
+/// holds up a start. A start's maps are cut from the same answer before its clock runs, `now` 0: that says nothing.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
@@ -459,9 +465,9 @@ pub fn stand_up(
     let given = given_boxes((tree, header), entries, bodies, &mut open);
     let written = |(boxes, left): Given| {
         let mut out = standing(tree, &boxes, now)?;
-        for id in left {
+        for (id, mark) in left {
             let was = tree.handle(id).and_then(|h| tree.node(h));
-            let mark = Value::Uint(sim::borders::OPEN);
+            let mark = Value::Uint(mark);
             if was.is_some_and(|n| n.fields().get(&F_LAID) != Some(&mark)) {
                 out.push(set_by_world(tree, id, vec![(F_LAID, mark)], now)?);
             }
@@ -481,8 +487,25 @@ pub fn stand_up(
     effects
 }
 
-/// The things a start gives boxes, with those, and the ones left open since somebody is in them.
-type Given = (Vec<(Id, Value)>, BTreeSet<Id>);
+/// The things a start gives boxes, with those, and the ones left open, each with its mark: somebody is in it
+/// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]).
+type Given = (Vec<(Id, Value)>, BTreeMap<Id, u64>);
+
+/// How far from a thing's line the middle of one that opens and shuts still stands in it, mm: a chest beside a fence, or
+/// a gate between the ends of two, is further off.
+const IN_IT: i64 = 200;
+
+/// The things on the open ground that open and shut, and where each stands on the plan, mm.
+fn gates(tree: &Tree, ground: Id, entries: &Json) -> Vec<(Id, [i64; 2])> {
+    let kids = tree.handle(ground).and_then(|h| tree.children(h));
+    let opens = of_kinds(entries, tree, opens);
+    let one = |h: &Handle| {
+        let n = tree.node(*h)?;
+        let at = n.place()?.position;
+        opens(&n).map(|()| (n.id(), [at.x / 1000, at.z / 1000]))
+    };
+    kids.unwrap_or(&[]).iter().filter_map(one).collect()
+}
 
 /// What a start gives; in `open` a line for each thing that stays as it was.
 fn given_boxes(
@@ -491,11 +514,30 @@ fn given_boxes(
     (bodies, sizes): Bodies<'_>,
     open: &mut Vec<String>,
 ) -> Result<Given, String> {
-    let mut left = BTreeSet::new();
+    let mut left = BTreeMap::new();
     let Some(ground) = crate::buildsafe::ground_in(tree) else {
         return Ok((Vec::new(), left));
     };
     let mut given = sim::borders::bare(tree, ground, &of_kinds(entries, tree, stands));
+    let gates = match given.is_empty() {
+        true => Vec::new(),
+        false => gates(tree, ground, entries),
+    };
+    given.retain(|(id, _)| {
+        let far = |p| sim::borders::how_far(tree, *id, p).unwrap_or(i64::MAX);
+        let within = |g: &&(Id, [i64; 2])| far(g.1) <= IN_IT && !sim::borders::opened(tree, *id);
+        let Some((gate, _)) = gates.iter().find(within) else {
+            return true;
+        };
+        open.push(format!(
+            "{} was laid before its kind stood in the way, and {} stands in it: it stays open until a start that finds \
+             an opening made in it, or that one gone",
+            called(tree, *id),
+            called(tree, *gate)
+        ));
+        left.insert(*id, sim::borders::GATED);
+        false
+    });
     let more = |n: usize| format!("{n} more stay open until the next start");
     let mut boxes = 0;
     let fits = given.iter().take_while(|(_, rows)| {
@@ -548,7 +590,7 @@ fn given_boxes(
                 called(tree, id)
             )
         }));
-        left.extend(out);
+        left.extend(out.into_iter().map(|id| (id, sim::borders::OPEN)));
     }
     open.push(more(given.len()));
     Ok((Vec::new(), left))

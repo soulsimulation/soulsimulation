@@ -262,6 +262,20 @@ pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
 /// [`F_LAID`] of one that a world's start left without boxes, since somebody was in it: the mark its creator is told by.
 pub const OPEN: u64 = 2;
 
+/// [`F_LAID`] of one that a world's start left without boxes, since a thing that opens and shuts, a gate, stands in it
+/// and it says no opening: that is somebody's way in, and nobody could say an opening before [`F_OPENINGS`].
+pub const GATED: u64 = 3;
+
+/// Whether node `id` says an opening.
+pub fn opened(tree: &Tree, id: Id) -> bool {
+    let n = tree.handle(id).and_then(|h| tree.node(h));
+    let says = |n: NodeRef<'_>| match n.fields().get(&F_OPENINGS) {
+        Some(Value::Array(rows)) => !rows.is_empty(),
+        _ => false,
+    };
+    n.is_some_and(says)
+}
+
 /// Whether the world laid the boxes of node `n` along its line.
 pub fn laid(n: &NodeRef<'_>) -> bool {
     laid_in(n.fields())

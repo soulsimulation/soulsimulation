@@ -142,7 +142,10 @@ impl W {
     }
 
     fn define(&mut self, name: &str, deck: Option<&str>) -> String {
-        let bytes = record(name, deck);
+        self.define_as(record(name, deck))
+    }
+
+    fn define_as(&mut self, bytes: Vec<u8>) -> String {
         let full = defined::read(&bytes, &|_| false).unwrap().full;
         let fields = BTreeMap::from([
             (defined::NAME, Value::Text(Name::new(&full).unwrap())),

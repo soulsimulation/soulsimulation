@@ -135,8 +135,8 @@ every later change of the line, the openings, the thing's place or the ground, i
 house's wall or cross another: these boxes stand in a body's way alone, never in another thing's (`edit.overlaps-thing`),
 so nothing refuses a fence laid straight through a house. Laid over a Soul, or round one, it is refused as anything else is,
 with the Soul's name. A thing laid before its kind had the word gets its boxes at the world's next start; one that would
-bury a Soul or shut one in then stays open until a start that finds nobody there, and the client's `status` names it to
-its creator until then. Without the word a thing is drawn along its line and walked through.
+bury a Soul or shut one in then stays open until a start that finds nobody there, and one that a gate stands in (a thing
+whose state has an `open`) until it has an opening; the client's `status` names it to its creator until then. Without the word a thing is drawn along its line and walked through.
 
 **What a thing is walked on and up** (section 7's `floors`, `stairs` and `ladders`, racks T9 and T6,
 `v2/crates/replica/src/kinds/ways.rs`). A part can be a floor (a plywood sheet's top), hold a stair (a flight) or be
