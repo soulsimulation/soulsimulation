@@ -1,5 +1,5 @@
 //! A weather rule's module by hand (#10895), as a compiler would write one: a page of memory, `input` at 0, `output` at
-//! 1024 where a day's twelve kinds stand from the start, and `run`.
+//! 4096 (behind the longest input, an act's) where a day's twelve kinds stand from the start, and `run`.
 
 /// Answers the kinds that stand there: `i64.const 1`.
 pub const ANSWERS: &[u8] = &[0x42, 1];
@@ -45,7 +45,7 @@ pub fn module(kinds: [i64; 12], body: &[u8]) -> Vec<u8> {
         .collect();
     let (code_length, words_length) = (leb(code.len()), leb(words.len()));
     let codes: [&[u8]; 3] = [&[1], &code_length, &code];
-    let data: [&[u8]; 3] = [&[1, 0, 0x41, 0x80, 0x08, 0x0b], &words_length, &words];
+    let data: [&[u8]; 3] = [&[1, 0, 0x41, 0x80, 0x20, 0x0b], &words_length, &words];
     [
         b"\0asm\x01\0\0\0".to_vec(),
         section(1, &[1, 0x60, 1, 0x7f, 1, 0x7e]),
@@ -53,7 +53,7 @@ pub fn module(kinds: [i64; 12], body: &[u8]) -> Vec<u8> {
         section(5, &[1, 0, 1]),
         section(
             6,
-            &[2, 0x7f, 0, 0x41, 0, 0x0b, 0x7f, 0, 0x41, 0x80, 0x08, 0x0b],
+            &[2, 0x7f, 0, 0x41, 0, 0x0b, 0x7f, 0, 0x41, 0x80, 0x20, 0x0b],
         ),
         section(7, &exports.concat()),
         section(10, &codes.concat()),
