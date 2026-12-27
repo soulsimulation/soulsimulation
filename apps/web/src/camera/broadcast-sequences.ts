@@ -528,6 +528,8 @@ export class Lens extends Moves {
   /** The look drawn last, the one wanted then, and how far from the new one (metres) a turn to a new subject began. */
   private drawn: Vec3 | null = null; private wanted: Vec3 | null = null; private from: { off: Vec3; at: number } | null = null;
   override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
+  /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
+  private count = 0;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -542,7 +544,7 @@ export class Lens extends Moves {
     if (!pose.cut && m.shown! > 0) this.lens ??= m.shown!;
     const sets = pose.cut || this.lens === null;
     if (pose.cut) this.lastCut = t;
-    const opens = m.beat !== this.beat, turns = opens && !sets;
+    const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
     if (sets && (opens || t - this.beatAt <= MOVES.late && !this.run)) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
