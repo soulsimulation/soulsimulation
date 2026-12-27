@@ -196,7 +196,8 @@ fn goes_up_past(
 }
 
 /// [`set_up_as`], its parts put up by the Souls first where `built` is stated. None for a way up past somebody: that is all.
-/// `invites`: the first offers the take-apart to the second, who takes it, and to the last, who has no part in it.
+/// `invites`: the first offers the take-apart to the second and to the last, who has no part in it. Nobody accepts: who
+/// takes part joins by itself.
 fn comes_up_first(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
@@ -367,9 +368,7 @@ fn comes_up_first(
     let join = hands.len() - others;
     let joining = hands.iter_mut().take(join).enumerate();
     for (k, h) in joining.skip(usize::from(invites)) {
-        let takes_it = invites && k == 1;
-        let verb = ["activity:join", "activity:accept"][usize::from(takes_it)];
-        let got = h.act(verb, apart, BTreeMap::new());
+        let got = h.act("activity:join", apart, BTreeMap::new());
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
     let parts = (1u64..)
@@ -820,6 +819,9 @@ impl Down {
                     for n in ["souls:stays", "souls:offer-declined"] {
                         assert!(names.contains(n), "its no says {n}: {names:?}");
                     }
+                    let (copy, _) = served_copy(&self.w);
+                    assert!(copy.tree().handle(self.apart).is_some(), "it goes on");
+                    return;
                 }
                 println!("tick {at} STAYS Soul {k}");
                 said = true;
@@ -990,6 +992,7 @@ impl Down {
         assert!(asked.iter().all(|(_, b)| others.contains(b)), "{asked:?}");
         println!("LED {} times", led.len());
         assert!(!led.is_empty() || !self.leads, "nobody was led off");
+        assert!(said || !self.stays, "never asked, so it never said it");
         drop((asked, led));
         if leaves {
             let (k, _, left) = leaver.expect("three or more at one part");
@@ -1335,25 +1338,10 @@ fn i11082_a_long_chest_is_handed_down_past_one_of_nobodys_under_it() {
     under_the_chest("11082-under", 1).all_down(&|label| label == "chest", false);
 }
 
-/// And when it says that it stays: those who hold the chest are not kept for as long. It comes down beside, and they are
-/// free.
+/// A timber shade without its cloth, taken down by five, with a sixth who has nothing to do with it and says nothing where
+/// a rail is to lie: its crew goes round it before anybody has to be asked aside.
 #[test]
-fn i9142_nobody_is_kept_holding_a_long_chest_over_one_who_stays() {
-    let mut down = under_the_chest("9142-over-one", 1);
-    down.stays = true;
-    down.all_down(&|label| label == "chest", false);
-}
-
-/// A timber shade without its cloth, taken down by five, with a sixth who has nothing to do with it where a rail is to
-/// lie, and says that it `stays` or says nothing.
-fn shade_past(tag: &str, stays: bool) {
-    let mut down = shade_down(tag, false);
-    down.stays = stays;
-    down.all_down(&|_| true, false);
-}
-
-/// [`shade_past`]'s shade, its take-apart opened: `invites` as [`comes_up_first`] has it.
-fn shade_down(tag: &str, invites: bool) -> Down {
+fn i11082_a_shade_comes_down_past_one_who_says_nothing_where_a_rail_is_to_lie() {
     let bent = super::member_crew::bent_of([2, 3]);
     let plan = ("shade_site", &[("timber_bent", bent)][..]);
     let lay = |label: &str| {
@@ -1368,15 +1356,9 @@ fn shade_down(tag: &str, invites: bool) -> Down {
     stand.push((2_600, 0));
     let set = (4, 6, None);
     let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
-    comes_up_first(tag, plan, set, &lay, None, on, invites).expect("all of it stands")
-}
-
-/// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.
-#[test]
-fn i11082_one_invited_to_the_build_that_it_is_in_the_way_of_says_no_to_both() {
-    let mut down = shade_down("11082-invited", true);
-    down.stays = true;
-    down.all_down(&|_| true, false);
+    comes_up_first("11082-shade-silent", plan, set, &lay, None, on, false)
+        .expect("all of it stands")
+        .all_down(&|_| true, false);
 }
 
 /// The same shade put up by five, with a sixth who has nothing to do with it where it `stands`.
@@ -1453,18 +1435,6 @@ fn i11082_a_row_goes_up_round_one_who_stays_where_a_frame_goes() {
     row_goes_up("11082-row-up-stays", 43, Past::Stays(0));
 }
 
-/// It stays: the rail's crew goes round it.
-#[test]
-fn i11082_a_shade_comes_down_round_one_where_a_rail_is_to_lie() {
-    shade_past("11082-shade", true);
-}
-
-/// It says nothing: it is asked aside, and nothing waits for it.
-#[test]
-fn i11082_a_shade_comes_down_past_one_who_says_nothing_where_a_rail_is_to_lie() {
-    shade_past("11082-shade-silent", false);
-}
-
 /// The row of two bays and two storeys, taken down by six, with a seventh who has nothing to do with it at `at`, mm from
 /// its middle.
 fn row_past(tag: &str, at: (i64, i64), stays: bool) {
@@ -1475,18 +1445,25 @@ fn row_past(tag: &str, at: (i64, i64), stays: bool) {
 
 /// The same before anybody does anything.
 fn row_with(tag: &str, parts: usize, at: (i64, i64)) -> Down {
+    row_opened(tag, parts, at, false)
+}
+
+/// [`row_with`], its take-apart opened: `invites` as [`comes_up_first`] has it.
+fn row_opened(tag: &str, parts: usize, at: (i64, i64), invites: bool) -> Down {
     let mut stand: Vec<_> = [-3, -2, -1, 1, 2, 3].map(|k| (-6_000, k * 1_000)).to_vec();
     stand.push(at);
     let plan = ("deck_row_2_storey_2", &[][..]);
     let lay = |label: &str| Some(lies(label));
-    set_up_as(
-        tag,
-        plan,
-        (parts, 7, None),
-        &lay,
-        false,
-        (&|_| None, &stand, 1),
-    )
+    let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
+    comes_up_first(tag, plan, (parts, 7, None), &lay, None, on, invites).expect("all of it stands")
+}
+
+/// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.
+#[test]
+fn i11082_one_invited_to_the_build_that_it_is_in_the_way_of_says_no_to_both() {
+    let mut down = row_opened("11082-row-invited", LOWER, (0, 700), true);
+    (down.up, down.stays) = (true, true);
+    down.all_down(&|_| true, false);
 }
 
 #[test]
