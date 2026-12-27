@@ -27,6 +27,12 @@ export class PhonePrograms {
   }
   /** The first picture is not whole yet. */
   get waiting(): boolean { return this.on && this.first.waiting; }
+  /** TRIAL (`?dress=1`): and so long at most after it for the figures of Souls who are still plain markers. */
+  holds(plain: number): boolean {
+    if (this.waiting) return true; if (!this.on || this.dressed) return false; this.whole ||= performance.now();
+    if (plain && new URLSearchParams(location.search).get('dress') === '1' && performance.now() - this.whole < 1000) return true; this.dressed = true; return false;
+  }
+  private whole = 0; private dressed = false;
   /** Before a frame is drawn. True: do not draw it, the graphics card is still at the last programs and the card covers the page. */
   before(): boolean {
     if (!this.on) return false; this.first.frame(); if (this.jumped()) this.first.cut(); if (this.first.rest()) return true;
