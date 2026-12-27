@@ -715,7 +715,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const move = holdLine ? null : seatOf(b, seatMoveRec(b.seatMoves, t)), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
-      const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
+      const span = gestureSpanRec(b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
       if (k < ticks && nextSpan !== spanKey && (span !== null || spanKey !== undefined)) { changes.push([k, b.entity, 'gestureSpan', span]); spanKey = nextSpan; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
@@ -892,10 +892,10 @@ export const GESTURE_SPAN_TAIL = 500_000;
 const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
-export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number; meets?: Gesture['meets'] } | null {
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number, who?: (node: string) => string | undefined): { activity: string; start: number; end: number; meets?: Gesture['meets'] & { with?: string } } | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
-  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: g.meets } : {}) } : null;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: { ...g.meets, ...(g.target && who?.(g.target) ? { with: who(g.target) } : {}) } } : {}) } : null;
 }
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);

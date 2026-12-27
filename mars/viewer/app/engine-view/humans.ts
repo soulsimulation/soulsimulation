@@ -85,6 +85,7 @@ import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
+import { hugOf, outlineOf, type Hug, type Hugger, type Trunk } from './hug-pose.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
 import type { RpsState } from '../../engine/social/rps.ts';
@@ -113,7 +114,7 @@ export function gestureWaves(samples: readonly WaveSample[] | undefined, span: G
 /** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres ([x, z] or [x, z, the height aimed
  *  at]; an older chunk's two numbers aim level); times are world µs. */
 /** #5624: a one-off gesture as v2's take records it (takes.ts `gestureSpanRec`): its activity, start and end, world µs. */
-export type GestureSpan = { activity: string; start: number; end: number; /** #11263: when two who greet each other touch, begin to let go and are done, world µs, and where they meet (world m). */ meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] } };
+export type GestureSpan = { activity: string; start: number; end: number; /** #11263: when two who greet each other touch, begin to let go and are done, world µs, and where they meet (world m). */ meets?: { contact: number; leaves: number; end: number; at?: [number, number, number]; /** whom with */ with?: string } };
 export type PointAim = { target: string; at: [number, number] | [number, number, number]; hand: 'left' | 'right'; start: number; ends: number[]; cut?: number; contact?: string; run?: string };
 export function pointAimOf(value: unknown): PointAim | undefined {
   const p = value as PointAim | null;
@@ -188,6 +189,8 @@ type View = {
   clipOrigins?: Map<string, DrawnOrigin>;
   clipContext?: object;
   clipOrigin?: ClipOrigin;
+  /** #11292: how it holds the one it hugs, for the two as they stand. */
+  hug?: { key: string; how: Hug };
   seatSample?: SampledHuman;
   seatPlan?: ReturnType<typeof seatTransition>;
   /** #6871: the recorded sit or rise glide being drawn (SampledHuman.seatGlide), and each one's planted feet. */
@@ -1523,7 +1526,8 @@ export class HumanViews {
     const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at}:{})}}, meets=span&&meetsOf(span);
-    const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...meetsOf(v.prevSpan)}:undefined;
+    const holds=this.hugOf(v),hug=holds&&{hug:holds};
+    const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
     const handed = (f: ActivityFrame | null, gesture: string, hand = v.gestureHand) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, hand) : LOOPED.has(gesture) ? onRecordedHand(f, v.loopHand) : f;
@@ -1544,9 +1548,9 @@ export class HumanViews {
     const act1: ActivityFrame | null = !(recordedPress && v.activity === 'operate') && freeBody && !engineHands && armsFree && !waveClip && !interactClip && (!clipBody || styled) && !lib.sleep && lib.rise === undefined
       ? letGo ? activityFrame('sing', 'idle', tSec, pairPhase, { since: 9, released: v.since, accompanist: null })
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : pointFrame ?? (gestureBack ? handed(activityFrame(span!.activity,v.base,tSec,phaseOf(span!.activity),{released:back,priorAge:(span!.end-span!.start)/1e6,...meets}),span!.activity)
+      : pointFrame ?? (gestureBack ? handed(activityFrame(span!.activity,v.base,tSec,phaseOf(span!.activity),{released:back,priorAge:(span!.end-span!.start)/1e6,...hug,...meets}),span!.activity)
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),...(span?.activity===v.activity?meets:{}),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
+      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),...hug,...(span?.activity===v.activity?meets:{}),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // #9685: hands that reach at once go each to its own place by its own clock. The arm that begins later comes in from what it
     // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
     // almost back by then, it was there in one frame); one that holds a thing holds on.
@@ -2166,7 +2170,7 @@ export class HumanViews {
         }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         // (#11263: a hand laid on its place takes its whole arm along: that arm is eased in and out as one)
-        const weight=(act.handWeights?.[left?0:1]??1)*(act.meet?wgt:1), pull=act.meet?1:wgt;
+        const m=act.meet?.[left?0:1], weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
         arm.upper.getWorldPosition(_s);
         // entry 36: a goal on a fixed thing (the mic's grip) is placed from the body root at its own height above the floor
@@ -2210,14 +2214,15 @@ export class HumanViews {
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
         const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
         // #11263: the hand of one who greets another goes to where the two meet, held as the act has it
-        if(act.meet){const m=act.meet,way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(_fwd,g[0]).addScaledVector(_right,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
-          const goal=way(m.off,V().set(m.at[0],m.at[1],m.at[2]));meetings[i]=goal;t.lerp(goal,m.k);way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
+        if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(_fwd,g[0]).addScaledVector(_right,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
+          const goal=way(m.off,m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position));meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
         const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
+        if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k);
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*pull,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
@@ -2482,6 +2487,14 @@ export class HumanViews {
     if (!d) return {};
     const shoulder = (x: Dims) => x.pivotH + x.sh.up;
     return { shHalf: d.shHalf, ...(p ? { meetUp: (shoulder(p) - shoulder(d)) / 2 } : {}) };
+  }
+  /** #11292: how this body holds the one it hugs, or did last, both on their feet; the same as long as they stand as they do. */
+  private hugOf(v: View): Hug | undefined {
+    const last = v.gestureSpan?.activity === 'hug' ? v.gestureSpan : v.prevSpan?.activity === 'hug' ? v.prevSpan : undefined, p = this.views.get((v.activity === 'hug' ? v.partner : undefined) ?? last?.meets?.with ?? '');
+    if (!p || !v.dims?.trunk || !p.dims?.trunk || v.cur.sitW > 0 || p.cur.sitW > 0) return undefined;
+    const gap = Math.round(Math.max(0.3, Math.min(1, Math.hypot(p.cur.p[0] - v.cur.p[0], p.cur.p[2] - v.cur.p[2]))) * 100) / 100, key = [v, p].map((x) => `${x.rig.template.name} ${x.dims!.pivotH}`).join() + gap;
+    if (v.hug?.key !== key) v.hug = { key, how: hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
+    return v.hug.how;
   }
 
   /** #8876: puts every thing in a hand at the hand again, where the hand is drawn now. The page moves the bodies after
@@ -3224,7 +3237,7 @@ function measure(v: View) {
   const limbSides = new Map<THREE.Object3D, number>();
   for (const limb of legs) for (const bone of [limb.upper, limb.lower, limb.foot]) limbSides.set(bone, limb.side);
   for (const limb of arms) for (const bone of [limb.upper, limb.lower, limb.hand, ...limb.fingers, ...limb.thumb]) limbSides.set(bone, limb.side);
-  const shape = standingShape(rig,limbSides,()=>frontDepths(rig, hipMid.x, shMid.x, shMid.y, feet[legs[0].side > 0 ? 0 : 1], legs.flatMap((_, i) => [[hips[i], knees[i]], [knees[i], feet[i]]] as [THREE.Vector3, THREE.Vector3][])));
+  const shape = standingShape(rig,limbSides,()=>frontDepths(rig, hipMid.x, shMid.x, shMid.y, pivot, feet[legs[0].side > 0 ? 0 : 1], legs.flatMap((_, i) => [[hips[i], knees[i]], [knees[i], feet[i]]] as [THREE.Vector3, THREE.Vector3][])));
   const front=shape.front;
   v.dims = {
     hipH,
@@ -3241,6 +3254,7 @@ function measure(v: View) {
     pivotUp: pivot.y - hipH,
     lieHip: front.body,
     chestDepth: front.chest,
+    trunk: front.trunk,
     foot: front.foot,
   };
   v.ankle = legs.map((l) => ankleLocal(l));
@@ -3458,18 +3472,25 @@ export function computeBodySphere(this:THREE.SkinnedMesh){
  * `chest` = how far the front of the chest (torso vertices within 0.25 m below the shoulders) is ahead of the shoulder
  * joints (lying flat, the shoulder joints this high); `foot` = a sample of the foot's surface about its ankle.
  */
-function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, ankle: THREE.Vector3, legBones: [THREE.Vector3, THREE.Vector3][]) {
+/** How thick a cut across the trunk is, m. */
+const BAND = 0.05;
+function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: THREE.Vector3, ankle: THREE.Vector3, legBones: [THREE.Vector3, THREE.Vector3][]) {
   const seg = new THREE.Line3(), q = V();
   let body = 0, chest = 0;
-  const foot: [number, number][] = [];
+  const foot: [number, number][] = [], bands = new Map<number, [number, number][]>(), head = { low: Infinity, xs: [] as number[] };
   skinnedPoints(rig, 1, (p, part) => {
+    // (what is worn on the back goes with the trunk)
+    if (part === 'torso' && p.y >= pivot.y) { const n = Math.floor(p.y / BAND); let band = bands.get(n); if (!band) bands.set(n, band = []); band.push([p.x, p.z]); }
+    if (part === 'head' && p.y > shY + 0.08) { head.low = Math.min(head.low, p.y); head.xs.push(p.x); }
     if (part === 'foot' && p.z * ankle.z > 0) foot.push([+(p.x - ankle.x).toFixed(4), +(p.y - ankle.y).toFixed(4)]);
     if (part === 'torso') body = Math.max(body, p.x - hipX);
     // a leg lies straight: its front is its radius about the bone (the Idle clip stands with a knee forward)
     if (part === 'leg' && p.y > 0.2) body = Math.max(body, Math.min(...legBones.map(([a, b]) => seg.set(a, b).closestPointToPoint(p, true, q).distanceTo(p))));
     if (part === 'torso' && p.y < shY + 0.02 && p.y > shY - 0.25) chest = Math.max(chest, p.x - shX);
   });
-  return { body: body + 0.005, chest, foot: foot.filter((_, i) => i % 3 === 0) };
+  const xs = head.xs.sort((a, b) => a - b), r = 0.11 * (shY / BODY_MODEL.shoulderHeight), trunk: Trunk = { f: pivot.x, head: { f: xs.length ? xs[xs.length >> 1] : shX, up: (xs.length ? head.low : shY + 0.1) + r, r },
+    cuts: [...bands].sort((a, b) => a[0] - b[0]).filter(([, q]) => q.length > 2).map(([n, q]) => ({ up: (n + 0.5) * BAND, outline: outlineOf(q) })) };
+  return { body: body + 0.005, chest, trunk, foot: foot.filter((_, i) => i % 3 === 0) };
 }
 
 /** Bend the upper body forward by `bend` rad at the hips (60 %), abdomen (20 %) and torso (20 %). */
