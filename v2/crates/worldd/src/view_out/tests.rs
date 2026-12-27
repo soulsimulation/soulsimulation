@@ -7995,6 +7995,48 @@ fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// #11186: a part writer held up for 6 s in a world where a Soul walks is said in one line, and its end in one more; in
+/// a still world, whose pointers alone wait for the same disk, neither. By the test's clock: nothing here waits.
+#[test]
+fn a_part_writer_held_up_is_said_where_a_part_waits_and_not_in_a_still_world() {
+    use crate::stream_pause::{Seen, Watch};
+    use std::sync::atomic::Ordering::Release;
+    let real = 1_000_000_000_000;
+    let h = header();
+    for walks in [true, false] {
+        let d = scratch(if walks { "held-walks" } else { "held-still" });
+        let store = directoryd::directory::store::Memory::default();
+        let (mut out, wall) = named_writer(&d, &store, &h, real);
+        let held = held_disk();
+        held.store(false, Release);
+        out.write_beside().unwrap();
+        named_part(&mut out, &wall, &h, real, 0, 40_000);
+        out.wait_written().unwrap();
+        held.store(true, Release);
+        let seen = |out: &PublicWriter<_>| Seen::of(true, &out.named, 0);
+        let mut w = Watch::new(0, seen(&out));
+        let mut said = Vec::new();
+        for ms in (250..=6_250).step_by(250) {
+            if walks && ms % 500 == 0 {
+                named_part(&mut out, &wall, &h, real, ms / 500, 40_000);
+            } else if !walks {
+                out.idle(real + 1_000_000 + ms as i64 * 1_000).unwrap();
+            }
+            said.extend(w.look(ms, seen(&out)));
+        }
+        assert!(undone(&out) > 0, "the disk holds a step");
+        assert_eq!(said.len(), usize::from(walks), "{said:?}");
+        assert_eq!(w.now, if walks { 5_750 } else { 0 });
+        held.store(false, Release);
+        out.wait_written().unwrap();
+        said.extend(w.look(6_500, seen(&out)));
+        assert_eq!(said.len(), 2 * usize::from(walks), "{said:?}");
+        assert_eq!((w.now, w.longest), (0, if walks { 6_000 } else { 0 }));
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 /// A large step, a new generation's seed say, is not written together with a part that waits before it: the part would be
 /// named only once all of it is on the disk. With other steps of its generation, or before a part, it is.
 #[test]
@@ -8028,6 +8070,77 @@ fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
     assert_eq!(groups[1].name_last().unwrap_err().name, "stream-write");
     drop(groups);
     assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "a file is left");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// The same whichever file of many is refused: this thread's own, one a thread beside it syncs, a pointer.
+#[test]
+fn whichever_file_of_many_fails_to_sync_none_is_named() {
+    const FILES: usize = 100;
+    for bad in [0, 1, 64, FILES - 1, FILES] {
+        let d = scratch("group-sync-any-fails");
+        let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+        let mut taking = Taking::new();
+        let mut groups = [Group::default()];
+        for p in &paths {
+            groups[0].whole(p, b"a", &mut taking).unwrap();
+        }
+        groups[0].last(&d.join("p"), b"p", &mut taking).unwrap();
+        let g = &mut groups[0];
+        let file = match bad {
+            FILES => g.last.as_mut(),
+            k => g.files.get_mut(k),
+        };
+        file.unwrap().file = Some(fs::File::open("/dev/null").unwrap());
+        assert!(Group::sync(&mut groups).is_err(), "file {bad}");
+        assert_eq!(groups[0].name().unwrap_err().name, "stream-write");
+        assert_eq!(groups[0].name_last().unwrap_err().name, "stream-write");
+        drop(groups);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "file {bad}: one left");
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+/// #10970: a disk that has answered nothing yet has been asked for half the files that sixteen steps write, so a full
+/// group waits for it twice, and for no more: a world takes no more threads than that. With 31 it was four times.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_full_group_waits_for_a_slow_disk_twice_on_no_more_threads_than_a_world_may_take() {
+    use std::time::{Duration, Instant};
+    const FILES: usize = TOGETHER * 8;
+    const ASKED: usize = SYNC_THREADS + 1;
+    let d = scratch("group-sync-at-once");
+    let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+    let mut taking = Taking::new();
+    let mut groups = [Group::default()];
+    for p in &paths {
+        groups[0].whole(p, b"a", &mut taking).unwrap();
+    }
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // A thread whose sync waits holds the disk's switch twice, the thread's own and the wait's; this one holds it once.
+    let asked = |held: &Arc<_>| (Arc::strong_count(held) - 1) / 2;
+    let most = std::thread::scope(|s| {
+        let on = Arc::clone(&held);
+        let done = s.spawn(|| {
+            super::io::HELD.set(Some(on));
+            Group::sync(&mut groups)
+        });
+        let until = Instant::now() + Duration::from_secs(30);
+        while asked(&held) < ASKED && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let most = asked(&held);
+        held.store(false, std::sync::atomic::Ordering::Release);
+        done.join().unwrap().unwrap();
+        most
+    });
+    assert_eq!(
+        most, ASKED,
+        "files the disk was asked for before it answered"
+    );
+    assert_eq!(FILES.div_ceil(most), 2, "waits for a full group");
+    groups[0].name().unwrap();
+    assert_eq!(fs::read_dir(&d).unwrap().count(), FILES);
     fs::remove_dir_all(&d).unwrap();
 }
 

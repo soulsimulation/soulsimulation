@@ -82,6 +82,9 @@ export function generationFor(gens, fromUs, toUs) {
   throw Error(`no generation of the recorded stream holds the ${s(toUs)} s asked for (with the lead): ${gens.map((x) => `one from ${s(x.parts[0].from)} to ${s(x.parts.at(-1).to)} s`).join(', ')}, counted from its start. Record with SOULS_STREAM_GENERATION_PARTS=0`);
 }
 
+/** The stretches in which the world wrote no part, for nothing happened, `[from, to]` in world µs. */
+export const stillIn = (g) => g.parts.slice(1).flatMap((p, i) => (p.from > g.parts[i].to ? [[g.parts[i].to, p.from]] : []));
+
 /** When a part is given out, ms. */
 export const givenOut = (p) => Math.max((Math.floor(p.from / PERIOD_US) + 1) * PERIOD_US / 1000 + PART_LAG_MS, p.to / 1000 + WRITTEN_MS);
 /** One generation as the viewers' origin has it at a wall time (ms; the world's time is the wall's). */

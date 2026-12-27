@@ -2949,8 +2949,10 @@ impl Bodies {
     /// place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of that
     /// place's shape, or its middle when it stands right at it. One ending
     /// within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
-    /// one rule a form's walk keeps too). The turn is its legs' facing input, set by a driver of them, as a place's
-    /// facing is ([`Self::take_places`]).
+    /// one rule a form's walk keeps too). One who leads another by the hand to a point on the ground or in a
+    /// room keeps the way it went (#11335): the other stands at its side, and a turn to what is there would leave them
+    /// back to front; it still ends a walk to a thing facing the thing. The turn is its legs' facing input, set by a
+    /// driver of them, as a place's facing is ([`Self::take_places`]).
     fn face(&mut self, world: Option<&World<'_>>, body: Id, target: Id) {
         use sim::ground::scene::{GROUND, PLACE, ROOM};
         let Some((frame, at)) = self.pose(body) else {
@@ -2983,7 +2985,10 @@ impl Bodies {
             let c = &self.runner.controller;
             // #8812: what stands there now, from the world; the map does not hear of every thing put down.
             let now = world.map_or(tree, |w| w.tree);
-            notable_near(now, frame, at, &|id| c.body(id).is_some())
+            // #11335: who leads another by the hand keeps the way it went.
+            (!self.runner.holds_another(body))
+                .then(|| notable_near(now, frame, at, &|id| c.body(id).is_some()))
+                .flatten()
         } else {
             // #8513: toward where the world has the thing now; its holder, in a hand; nowhere, out of sight.
             match world {

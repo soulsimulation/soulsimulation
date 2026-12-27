@@ -11655,6 +11655,12 @@ impl Clock {
         if let Some(e) = self.engine.as_mut() {
             e.gives_written();
         }
+        // #11331: what acts begun before the start still reserve, each in a part of its own as below.
+        for e in self.forms.freed(self.replica.tree(), now) {
+            if let Err(r) = self.commit_forms(vec![e]) {
+                eprintln!("worldd: a reservation from before the start was not freed: {r}");
+            }
+        }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self
             .engine
