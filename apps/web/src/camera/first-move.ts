@@ -18,6 +18,8 @@ export type Drawn = { clear(p: readonly number[], radius: number): boolean; open
 export const FIRST_MOVE = {
   /** Its length by the distance, seconds; and the distances (m) of the two. */
   seconds: [8, 14] as const, metres: [30, 170] as const,
+  /** Farther than this (m) from the overview to the scene's picture there is no travelling: it would be a flight over the land. */
+  farthest: 250,
   /** The most it may turn (degrees a second), and move for each metre to what it looks at (a second): a longer move is taken
    *  for them, and past `most` times them there is no move. */
   turn: 14, pace: .5, most: 1.5,
@@ -246,6 +248,7 @@ export type OpenerIn = {
 };
 /** `over`: the overview; `move`; `scene`: the scene's own picture from here on; `cut`: the picture stands, and the next one is a cut to
  *  the same scene (`kept`) or to whatever is chosen. */
+const tooFar = (from: Look, to: Look) => len(sub(to.position, from.position)) > FIRST_MOVE.farthest;
 export type Opened = { on: 'over' | 'move' | 'scene' | 'cut'; pose: Look; kept?: boolean; refuse?: string };
 export class Opener {
   move: FirstMove | null = null; why = '';
@@ -265,6 +268,8 @@ export class Opener {
     if (!s) { this.key = null; return wait; }
     if (s.key !== this.key) { this.key = s.key; this.at = i.now; this.search = null; }
     if (i.now - this.at < OPENS.settle) return wait;
+    if (tooFar(i.over, s.pose)) { this.why = 'too far'; this.search = null; if (s.place) { this.key = null; return ++this.tried >= OPENS.tries && seen >= OPENS.stands ? this.cut(i, this.why) : { ...wait, refuse: s.key }; }
+      return seen < OPENS.stands ? wait : this.cut(i, this.why, true); }
     const anew = !this.search; this.search ??= new Search(i.over, s.pose, i.bodies);
     if (!this.search.done) { i.rays(anew, d => this.search!.go(d, over)); if (!this.search.done) return wait; }
     if (!this.search.found) { this.why = 'no clear way'; this.search = null; this.key = null; return ++this.tried >= OPENS.tries && seen >= OPENS.stands ? this.cut(i, this.why) : { ...wait, refuse: s.key }; }
@@ -278,6 +283,7 @@ export class Opener {
     const m = this.move!, s = i.scene && i.scene.key === this.key ? i.scene : null;
     // (a Soul between two parts of the stream is not gone)
     this.goneFor = s ? 0 : this.goneFor + this.dt; if (s) this.last = s; else if (this.goneFor > .5) return this.cut(i, 'the scene is gone');
+    if (s && tooFar(i.over, s.pose)) return this.cut(i, 'too far', true);
     const to = this.last!, pose = this.seen = m.picture(this.dt, i.over, to.pose);
     if (m.arrived) {
       this.came ??= i.now; const shown = i.now - this.came;

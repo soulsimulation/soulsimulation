@@ -193,3 +193,16 @@ test('the real planner: on the way it cuts nowhere and keeps the lens; it arrive
     }
   }
 });
+
+test('a first scene too far from the overview: no travel over the land, a cut to that scene; near enough, it travels', async () => {
+  // (the overview's eye is at 80, 60, 80; the stand-in stage films a Soul from 6 m beside it)
+  for (const [x, goes] of [[1800, false], [-260, false], [-60, true]] as const) {
+    const f = await film(await page({ a: { p: [x, 0, 0], activity: 'dance' } }), 0, 24), c = cuts(f), far = apart(f.at(-1)!.pose.position, [80, 60, 80]);
+    assert.ok(far > FIRST_MOVE.farthest !== goes, `${x}: ${far} m`); assert.ok(apart(f.at(-1)!.pose.target, [x, 1, 0]) < 3, `${x}: it is filmed`);
+    assert.equal(f.some(q => q.shot === 'first-move'), goes, `${x} m`);
+    if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.stands && c[0] < OPENS.stands + 1, `${x}: cut at ${c[0]}`); }
+  }
+  // (carried off while the camera is on its way)
+  const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' } }, f = await film(await page(souls), 0, 16, t => { if (t > 6) souls.a.p = [900, 0, 0]; });
+  assert.ok(f.some(q => q.shot === 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(apart(f.at(-1)!.pose.target, [900, 1, 0]) < 3);
+});
