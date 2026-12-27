@@ -72,11 +72,11 @@ fn posts(off: i64) -> Value {
     ])
 }
 
-/// The shipped sleeping mat, whose pillow is higher than what one lies on.
+/// The shipped sleeping mat, whose pillow is higher than what one lies on, under a name of the test's.
 fn sleeping_mat() -> Json {
     let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
     let text = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
-    json::parse(&text).unwrap()
+    json::parse(&text.replace("eden:sleeping_mat", "test:sleeping_mat")).unwrap()
 }
 
 /// Its box as it was, as high as its pillow, and as it is now.
@@ -442,7 +442,11 @@ fn who_is_on_a_mats_old_top_holds_it_back_until_they_are_gone() {
     ] {
         let mut w = World::new(gate(1900));
         let mat = old_mat(&mut w, 0);
-        let boxes = if kind == "test:crate" { &crate_box[..] } else { &[] };
+        let boxes = if kind == "test:crate" {
+            &crate_box[..]
+        } else {
+            &[]
+        };
         let other = w.stand(kind, at, boxes);
         let stood = w.at(other);
         for start in ["the first start", "the next"] {
