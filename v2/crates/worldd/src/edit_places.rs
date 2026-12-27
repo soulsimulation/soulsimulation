@@ -13,7 +13,7 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::edit::Planned;
 use sim::ground::scene::{F_SURFACES, FLOOR};
-use sim::ground::stands::{deck_among, deck_under};
+use sim::ground::stands::{Deck, Floors, deck_among, deck_under};
 use sim::slots::{PlaceAt, Slots};
 
 /// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
@@ -158,7 +158,7 @@ pub(crate) fn on_floor_with(
     tree: &Tree,
     ground: Option<Id>,
     (mut node, mut at): (Id, Vec3),
-    deck: impl Fn(Id) -> Option<sim::ground::stands::Deck>,
+    deck: impl Fn(Id) -> Option<Deck>,
 ) -> Option<(Id, Vec3, Quat)> {
     let mut turn = Quat::IDENTITY;
     let mut below = None;
@@ -177,6 +177,42 @@ pub(crate) fn on_floor_with(
         node = n.parent()?;
     }
     None
+}
+
+/// A tree, and which deck a thing that its ground holds stands on: for whoever asks [`on_floor`] of many things of it.
+pub(crate) struct Decks<'a> {
+    tree: &'a Tree,
+    ground: Option<Id>,
+    deck: Box<dyn Fn(Id) -> Option<Deck> + 'a>,
+}
+
+impl<'a> Decks<'a> {
+    /// By the tree alone: its floors are read once, by the first that needs them.
+    pub(crate) fn of(tree: &'a Tree, ground: Option<Id>) -> Decks<'a> {
+        let floors = std::cell::OnceCell::new();
+        let deck = move |thing| {
+            let read = || Floors::of(tree, ground?);
+            floors.get_or_init(read).as_ref()?.under(thing)
+        };
+        Decks {
+            tree,
+            ground,
+            deck: Box::new(deck),
+        }
+    }
+
+    /// By the town `view` is of, which has the land and the floors read already: for a tick, where one thing moved.
+    fn in_town(tree: &'a Tree, ground: Id, view: sim::walk::town::View<'a>) -> Decks<'a> {
+        Decks {
+            tree,
+            ground: Some(ground),
+            deck: Box::new(move |thing| view.deck_under(tree, thing)),
+        }
+    }
+
+    pub(crate) fn on_floor(&self, node: Id, at: Vec3) -> Option<(Id, Vec3, Quat)> {
+        on_floor_with(self.tree, self.ground, (node, at), &self.deck)
+    }
 }
 
 /// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
@@ -406,8 +442,7 @@ type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 /// places: a creator's edit ([`Projection::prepare`]), their undo ([`Projection::of_undo`]) and an ordinary move
 /// ([`follow`]) all ask it.
 fn declared(
-    tree: &Tree,
-    ground: Option<Id>,
+    on: &Decks<'_>,
     thing: Id,
     kind: &str,
     fields: &BTreeMap<u64, replica::encode::Value>,
@@ -422,11 +457,11 @@ fn declared(
     );
     let (mut places, mut own, mut holds) = (Vec::new(), Vec::new(), Vec::new());
     for slot in slots {
-        let Some((floor, point, facing)) = on_floor(tree, ground, thing, slot.at) else {
+        let Some((floor, point, facing)) = on.on_floor(thing, slot.at) else {
             continue;
         };
         if own.is_empty() {
-            own = crate::places::footprint(tree, thing, floor);
+            own = crate::places::footprint(on.tree, thing, floor);
         }
         holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
         let place = PlaceAt {
@@ -450,19 +485,15 @@ fn declared(
 
 /// The places of `thing` as it stands in `tree` ([`declared`]), each with its slot's boarding reach; none for one not
 /// there or with none.
-pub(crate) fn places_of(
-    tree: &Tree,
-    ground: Option<Id>,
-    thing: Id,
-    entries: &Json,
-) -> Vec<(PlaceAt, i64)> {
+pub(crate) fn places_of(on: &Decks<'_>, thing: Id, entries: &Json) -> Vec<(PlaceAt, i64)> {
+    let tree = on.tree;
     let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
         return Vec::new();
     };
     let (kind, fields) = (n.kind().as_str(), n.fields());
     let entry = entry_of(tree, entries, kind, fields);
     entry.map_or_else(Vec::new, |entry| {
-        declared(tree, ground, thing, kind, fields, entry.as_ref()).0
+        declared(on, thing, kind, fields, entry.as_ref()).0
     })
 }
 
@@ -561,7 +592,6 @@ fn read_where_they_rest(
     (things, edited): (BTreeSet<Id>, &BTreeSet<Id>),
     boxes: &mut crate::places::Boxes,
 ) -> BTreeSet<Id> {
-    let ground = Some(town.ground);
     let mut done = BTreeSet::new();
     for thing in things {
         // One that is put down is read where it stands then, once that is written.
@@ -581,10 +611,14 @@ fn read_where_they_rest(
             continue;
         };
         let (kind, fields) = (n.kind().as_str(), n.fields());
-        let (mut places, mut own, holds) = entry_of(tree, entries, kind, fields)
-            .map(|e| declared(tree, ground, thing, kind, fields, e.as_ref()))
-            .unwrap_or_default();
-        let past = given_no_more(slots, tree, ground, (thing, fields), &places);
+        let (mut places, mut own, holds, past) = {
+            let on = Decks::in_town(tree, town.ground, town.view());
+            let (places, own, holds) = entry_of(tree, entries, kind, fields)
+                .map(|e| declared(&on, thing, kind, fields, e.as_ref()))
+                .unwrap_or_default();
+            let past = given_no_more(slots, &on, (thing, fields), &places);
+            (places, own, holds, past)
+        };
         places.retain(|(p, _)| past.iter().all(|q| q.place.slot != p.place.slot));
         places.extend(past.iter().map(|p| (p.clone(), 0)));
         let Some(floor) = places.first().map(|(p, _)| p.floor) else {
@@ -649,8 +683,7 @@ fn read_where_they_rest(
 /// a place somebody is in ([`Projection::check`]).
 fn given_no_more(
     slots: &Slots,
-    tree: &Tree,
-    ground: Option<Id>,
+    on: &Decks<'_>,
     (thing, fields): (Id, &BTreeMap<u64, replica::encode::Value>),
     given: &[(PlaceAt, i64)],
 ) -> Vec<PlaceAt> {
@@ -667,7 +700,7 @@ fn given_no_more(
         let was = slots.place_in(thing, slot)?;
         let own = import_eden::slot_point(fields, slot);
         let at = own.unwrap_or(Vec3::new(0, was.place.height, 0));
-        let (floor, point, facing) = on_floor(tree, ground, thing, at)?;
+        let (floor, point, facing) = on.on_floor(thing, at)?;
         Some(PlaceAt {
             point,
             facing,
@@ -1239,15 +1272,17 @@ impl Projection {
             subtree(preview.tree(), id, &mut affected);
         }
         let ground = crate::buildsafe::open_ground(preview);
-        let gives = |tree: &Tree, thing: Id| {
+        let [was, is] = [copy, preview].map(|r| Decks::of(r.tree(), ground));
+        let gives = |on: &Decks<'_>, thing: Id| {
+            let tree = on.tree;
             let n = tree.node(tree.handle(thing)?)?;
             let (kind, fields) = (n.kind().as_str(), n.fields());
             let entry = entry_of(tree, entries, kind, fields)?;
-            let found = declared(tree, ground, thing, kind, fields, entry.as_ref());
+            let found = declared(on, thing, kind, fields, entry.as_ref());
             let by = import_eden::entry_name(kind, fields).to_owned();
             (!found.0.is_empty()).then_some((by, found))
         };
-        let others = |id: &Id| gives(copy.tree(), *id) != gives(preview.tree(), *id);
+        let others = |id: &Id| gives(&was, *id) != gives(&is, *id);
         let changed = edited.iter().chain(&set).copied().collect();
         let on_them = on_decks_of([copy.tree(), preview.tree()], ground, &changed);
         affected.extend(on_them.into_iter().filter(others));
@@ -1287,7 +1322,7 @@ impl Projection {
             .into_iter()
             .filter(|a| !affected.contains(a))
             .filter_map(|a| {
-                let (floor, ..) = on_floor(preview.tree(), ground, a, Vec3::ZERO)?;
+                let (floor, ..) = is.on_floor(a, Vec3::ZERO)?;
                 (floor != a).then(|| (a, crate::places::footprint(preview.tree(), a, floor)))
             })
             .collect();
@@ -1320,7 +1355,7 @@ impl Projection {
                 let (kind, fields) = (n.kind().as_str(), n.fields());
                 if let Some(entry) = entry_of(preview.tree(), entries, kind, fields) {
                     let entry = entry.as_ref();
-                    let found = declared(preview.tree(), ground, thing, kind, fields, entry);
+                    let found = declared(&is, thing, kind, fields, entry);
                     own = found.1;
                     holds = found.2;
                     places = found
@@ -1355,7 +1390,7 @@ impl Projection {
                             .map(|(p, ..)| (p.place.slot, p.clone()))
                             .collect();
                         let to_floor = |p: Vec3| {
-                            on_floor(tree, ground, thing, p)
+                            is.on_floor(thing, p)
                                 .filter(|(f, ..)| *f == floor)
                                 .map(|(_, p, _)| p)
                         };

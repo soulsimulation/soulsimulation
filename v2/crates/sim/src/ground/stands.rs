@@ -19,7 +19,7 @@ use super::scene::{
 };
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
-use replica::schedule::{F_COURSE, F_STEER, calls::F_CALLS};
+use replica::schedule::{F_COURSE, F_STEER, calls::F_CALLS, course::Course};
 use replica::tree::{Handle, Tree};
 
 /// How far a foot may be over the top it stands on, µm.
@@ -51,6 +51,52 @@ pub fn deck_under(tree: &Tree, ground: Id, thing: Id) -> Option<Deck> {
     let (g, h) = (tree.handle(ground)?, tree.handle(thing)?);
     let foot = foot_of(tree, g, h)?;
     deck_at(tree, g, foot, floors_of(tree, g).filter(|(c, _)| *c != h))
+}
+
+/// The floors of what the open ground holds, read once: for whoever asks [`deck_under`] of many things of one tree.
+pub struct Floors<'a> {
+    tree: &'a Tree,
+    ground: Handle,
+    /// Each with its thing, and its extent in the ground's frame, µm: the least corner and the greatest.
+    all: Vec<(Vec3, Vec3, Handle, Handle)>,
+}
+
+impl<'a> Floors<'a> {
+    pub fn of(tree: &'a Tree, ground: Id) -> Option<Floors<'a>> {
+        let g = tree.handle(ground)?;
+        let all = floors_of(tree, g).filter_map(|(c, f)| {
+            let tops = surfaces_of(tree, f, &xform_to(tree, f, g).ok()?).ok()?;
+            let ends = tops
+                .iter()
+                .flat_map(|s| s.ring.iter().map(|[x, z]| Vec3::new(*x, s.y, *z)));
+            let (low, high) = ends.fold(None, |of: Option<(Vec3, Vec3)>, p| {
+                let (a, b) = of.unwrap_or((p, p));
+                Some((
+                    Vec3::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z)),
+                    Vec3::new(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z)),
+                ))
+            })?;
+            Some((low, high, c, f))
+        });
+        Some(Floors {
+            tree,
+            ground: g,
+            all: all.collect(),
+        })
+    }
+
+    /// As [`deck_under`].
+    pub fn under(&self, thing: Id) -> Option<Deck> {
+        let h = self.tree.handle(thing)?;
+        let foot = foot_of(self.tree, self.ground, h)?;
+        let near = self.all.iter().filter(|(low, high, c, _)| {
+            *c != h
+                && (low.x..=high.x).contains(&foot.x)
+                && (low.z..=high.z).contains(&foot.z)
+                && (low.y - STEP * 1000..=high.y + ON_TOP).contains(&foot.y)
+        });
+        deck_at(self.tree, self.ground, foot, near.map(|&(.., c, f)| (c, f)))
+    }
 }
 
 /// Whether `thing`, which the open ground `ground` holds itself, has its foot on the land, `land` giving its height at a
@@ -85,14 +131,13 @@ pub fn deck_among(
 
 /// Where `h` stands in the frame of the open ground `g`, which holds it. None for what is held or carried by something
 /// else, for what is laid along a line or over an area: that is the ground's, and its node is not where it lies; and for
-/// what goes on a course, whose node is where it began.
+/// what goes on a course, whose node is where it began. One whose course has ended stands where it was left.
 fn foot_of(tree: &Tree, g: Handle, h: Handle) -> Option<Vec3> {
     let n = tree.node(h)?;
     let laid = |f| n.fields().contains_key(&f);
     let apart = n.parent() != Some(tree.node(g)?.id())
-        || [F_LINE, F_OUTLINE, F_PLACE_OF, F_COURSE]
-            .into_iter()
-            .any(laid)
+        || [F_LINE, F_OUTLINE, F_PLACE_OF].into_iter().any(laid)
+        || n.fields().get(&F_COURSE).is_some_and(|c| Course::read(c).is_some())
         || carried(tree, h);
     (!apart).then(|| xform_to(tree, h, g).ok())?.map(|x| x.pos)
 }
