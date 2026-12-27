@@ -791,7 +791,7 @@ export class FollowPlanner {
         let all = false; const look = () => this.free(s, eye) && ((all = this.heads.every((m) => this.probe!(eye[0], eye[1], eye[2], m.p[0], m.p[1] + 1.5, m.p[2]))), true);
         if (this.probe.together ? this.probe.together(look) : look()) { if (all) return c; some ??= c; }
       }
-      if (some !== c) this.doubt(t, eye);
+      this.doubt(t, eye);
       if (++tried >= (this.direct ? OPEN.tries : 3)) return some;
     }
     return some;
