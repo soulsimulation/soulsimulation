@@ -72,6 +72,7 @@
 // iterated, so their order reaches no route.
 #![allow(clippy::disallowed_types)]
 
+pub mod shut;
 pub mod way;
 
 use crate::gaits::Ground;

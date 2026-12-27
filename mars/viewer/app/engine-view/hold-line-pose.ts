@@ -44,13 +44,14 @@ export function holdWeight(r: HoldLineTake, at: number): number {
   return r.keep || s <= to ? inW : Math.min(inW, 1 - smooth((s - to) / RAMP));
 }
 
-/** Where one limb is at world µs `at`: on its hold (planted), swinging to its next one, or null (no hold). */
-export function limbAt(r: HoldLineTake, limb: string, at: number, part: 'hand' | 'foot'): { p: V3; planted: boolean } | null {
+/** Where one limb is at world µs `at`: on its hold (planted), swinging to its next one, or null (no hold). `free`: where it goes
+ *  when it lets go of its last one (stepping off onto the ground). */
+export function limbAt(r: HoldLineTake, limb: string, at: number, part: 'hand' | 'foot', free?: V3): { p: V3; planted: boolean } | null {
   const mine = r.contacts.filter((c) => c[1] === limb);
   let k = -1;
   while (k + 1 < mine.length && mine[k + 1][0] <= at) k++;
   const point = (c: [number, string, number | null] | undefined) => (c && c[2] !== null ? r.line[c[2]] ?? null : null);
-  const here = point(mine[k]), next = mine[k + 1], there = point(next);
+  const here = point(mine[k]), next = mine[k + 1], there = point(next) ?? (next ? free ?? null : null);
   if (here && next && there) {
     const gap = (next[0] - (mine[k]?.[0] ?? -Infinity)) / 1e6, sw = Math.min(SWING[part], gap * 0.8);
     const f = sw > 0 ? 1 - (next[0] - at) / 1e6 / sw : 0;
@@ -80,10 +81,13 @@ export function holdLinePose(r: HoldLineTake, at: number, p: V3, yaw: number): F
   const across = (q: V3, lat: number): V3 => [q[0] + right[0] * lat, q[1], q[2] + right[1] * lat];
   const feet: [Limb, Limb] = [{ p: across(p, -FOOT_LAT), planted: true }, { p: across(p, FOOT_LAT), planted: true }];
   const hands: [V3 | null, V3 | null] = [null, null];
+  // who steps off at the foot of the line takes the hands off with the last step: the holds are over their reach by then
+  const off = r.contacts.some((c) => c[0] === r.to && c[2] === null && limbOf(c[1])?.part === 'foot');
   for (const name of new Set(r.contacts.map((c) => c[1]))) {
     const l = limbOf(name);
     if (!l) continue;
-    const q = limbAt(r, name, at, l.part);
+    // while the layer blends in and out a hand is on the hold it takes first, or let go of last: it reaches for it and comes off it, not at once
+    const q = limbAt(r, name, l.part === 'hand' ? Math.max(r.from, Math.min(at, r.keep ? at : r.to - 1)) : at, l.part, l.part === 'foot' ? p : off ? [p[0] + Math.cos(f) * 0.2, p[1] + REACH_LOW + 0.1, p[2] + Math.sin(f) * 0.2] : undefined);
     const lat = (l.side === 0 ? -1 : 1) * (l.part === 'foot' ? FOOT_LAT : HAND_LAT);
     if (l.part === 'foot') { if (q) feet[l.side] = { p: across(q.p, lat), planted: q.planted }; }
     else if (q) hands[l.side] = across(q.p, lat);

@@ -5,17 +5,17 @@ use super::*;
 use replica::selector::{Rule, Selector};
 
 /// A served world with a chair of its own, and the library's entries.
-struct Seats {
-    w: Seeded,
-    im: import_eden::Import,
+pub(super) struct Seats {
+    pub(super) w: Seeded,
+    pub(super) im: import_eden::Import,
     /// The chair's kind and fields, and the entry a sit by kind names.
     kind: Name,
     fields: BTreeMap<u64, Value>,
     by: Name,
     /// Where the Souls start, m.
     at: (i64, i64),
-    socket: PathBuf,
-    author: (Id, Actor),
+    pub(super) socket: PathBuf,
+    pub(super) author: (Id, Actor),
     /// The creator's next intent.
     next: std::cell::Cell<u64>,
 }
@@ -28,7 +28,7 @@ impl Seats {
     }
 
     /// The world of `text`, whose thing `named` is the one to place more of, its Souls starting at `at`, m.
-    fn of(tag: &str, text: &str, named: &str, at: (i64, i64)) -> Seats {
+    pub(super) fn of(tag: &str, text: &str, named: &str, at: (i64, i64)) -> Seats {
         let im = import_eden::load(text).unwrap();
         let source = im.tree.handle(im.nodes[named]).unwrap();
         let source = im.tree.node(source).unwrap();
@@ -53,17 +53,17 @@ impl Seats {
         }
     }
 
-    fn serve(&self) -> Served {
+    pub(super) fn serve(&self) -> Served {
         let served = serve_with(&self.w, &self.socket, None);
         served.line("listening ", 120);
         served
     }
 
-    fn seq(&self) -> u64 {
+    pub(super) fn seq(&self) -> u64 {
         self.next.replace(self.next.get() + 30)
     }
 
-    fn edit(&self, ops: &[Op]) -> BTreeMap<u64, Id> {
+    pub(super) fn edit(&self, ops: &[Op]) -> BTreeMap<u64, Id> {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), ops, true)
     }
 
@@ -86,7 +86,7 @@ impl Seats {
     }
 
     /// A chair `x` m and `z` m from where the Souls start.
-    fn chair(&self, [x, z]: [i64; 2]) -> Op {
+    pub(super) fn chair(&self, [x, z]: [i64; 2]) -> Op {
         let Spot {
             position, support, ..
         } = self.spot([x, z]);
@@ -114,7 +114,7 @@ impl Seats {
     }
 
     /// The Soul `n`, and its body.
-    fn soul(&self, n: usize) -> (Hand, Id) {
+    pub(super) fn soul(&self, n: usize) -> (Hand, Id) {
         let mut soul = Hand::new(&self.socket, &self.w, self.w.souls[n]);
         // The first thing asked gives a Soul its body.
         self.goes(&mut soul, [2 * n as i64, 1]);
@@ -122,7 +122,7 @@ impl Seats {
         (soul, body)
     }
 
-    fn goes(&self, soul: &mut Hand, [x, z]: [i64; 2]) {
+    pub(super) fn goes(&self, soul: &mut Hand, [x, z]: [i64; 2]) {
         let to = self.spot([x, z]).position;
         soul.walk_to(self.w.ground, to);
         let got = socket_end(&mut soul.s);
@@ -174,7 +174,7 @@ impl Seats {
     }
 
     /// `soul` boards `boat` from the shore, west of 8 m, and gets off onto it again.
-    fn boards(&self, what: &str, (soul, body): (&mut Hand, Id), boat: Id) {
+    pub(super) fn boards(&self, what: &str, (soul, body): (&mut Hand, Id), boat: Id) {
         soul.send("eden:ride", boat, BTreeMap::new());
         let got = socket_end(&mut soul.s);
         println!("#10384 a boat {what}: {} {}", got.reason, got.detail);
@@ -441,7 +441,7 @@ fn i10384_until_an_edit_is_through_nothing_of_it_is_there() {
 
 /// Flat ground with a pond 1.5 m deep from 8 to 28 m east, and a canoe on it, its seats 3 m
 /// from the shore and its own stand point 1.8 m, too far for a walk to that point to end on the shore.
-fn pond() -> String {
+pub(super) fn pond() -> String {
     // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
     let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
     let tiles: Vec<String> = (-2..2)

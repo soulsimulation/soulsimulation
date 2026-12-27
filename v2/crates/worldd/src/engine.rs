@@ -5524,7 +5524,8 @@ impl Engine {
                 return self.drive_act(live, c, slots, town, (a, t, ask), now);
             }
             let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
-            let e = crate::carrier::act(live, slots, ask, a.body, a.target, &a.params, now, by)?;
+            let e = crate::carrier::act(live, slots, ask, a.body, a.target, &a.params, now, by)
+                .map_err(|r| crate::carrier::aground(live, &self.entries, a.target, r))?;
             if let Some(t) = a.target {
                 self.steered.insert(t);
             }
@@ -10120,45 +10121,11 @@ impl Engine {
                 self.waits.extend(asm.facts(live, now));
             }
         }
-        // A ride that flies a loop from its stop and was seeded with no course (Eden's launch balloon on a world seeded
-        // before its rides flew) is given its course at the start's first tick: from now, at its home, so it stands
-        // there for its boarding minute first and never jumps onto its loop.
-        for (thing, mut c) in slots.courses_given() {
-            let Some(n) = live.handle(thing).and_then(|h| live.node(h)) else {
-                continue;
-            };
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
-                continue;
-            }
-            // Its course was laid from where it stood at the start. A god edit that moved it since (and gave it no
-            // seats, `import_eden::body_slots_of`) leaves it standing: the next start lays one from where it is.
-            let home = c.stations.first().map_or(Vec3::ZERO, |s| s.at);
-            if n.place().map(|p| p.position) != Some(home) {
-                eprintln!(
-                    "worldd: {} moved before its course was given: none given",
-                    show(thing)
-                );
-                continue;
-            }
-            c.t0 = now;
-            let e = slots.moving(thing, &c, home).and_then(|()| {
-                crate::carrier::entry(
-                    live,
-                    thing,
-                    vec![crate::carrier::set(
-                        thing,
-                        replica::schedule::F_COURSE,
-                        c.to_value(),
-                    )],
-                    now,
-                    Cause::World,
-                    Actor::World,
-                )
-            });
-            match e {
-                Ok(e) => self.out.push(e),
-                Err(r) => eprintln!("worldd: {}'s course is not written: {r}", show(thing)),
-            }
+        // #11169: the courses of what an edit put down, and of what the start found with none (Eden's launch balloon on a
+        // world seeded before its rides flew).
+        for given in slots.courses_given() {
+            self.out
+                .extend(crate::carrier::begin(live, slots, given, now));
         }
         // N14: the courses of the rides whose runs were registered (a start) or registered again (a god edit).
         let changed = slots.runs_changed();
