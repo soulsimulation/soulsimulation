@@ -47,9 +47,9 @@ pub(super) fn gate_with(sections: &str, locks: &str) -> Vec<u8> {
             r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}{more}],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
         )
     };
-    let unlocked = r#",{"need":"state","field":"locked","is":false,"says":"is_locked"}"#;
+    let unlocked = r#",{"need":"state","field":"bolted","is":false,"says":"is_locked"}"#;
     let text = format!(
-        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"locked":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},{sections}"text":{{"is_locked":"Knock, or ask its owner."}},"forms":{{"open":{},"close":{}{locks}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
+        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"bolted":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},{sections}"text":{{"is_locked":"Knock, or ask its owner."}},"forms":{{"open":{},"close":{}{locks}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
         state(OPENS),
         state(LOCKED),
         form(false, unlocked),

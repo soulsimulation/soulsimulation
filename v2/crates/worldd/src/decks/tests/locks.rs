@@ -22,7 +22,7 @@ const LINKS: &str = r#""links":{"owner":{"n":1,"from":"soul","most":1,"audience"
 /// A gate whose lock `who` undoes, if they meet `needs` too.
 fn gate(who: &str, needs: &str) -> Vec<u8> {
     let undo = format!(
-        r#","unlock":{{"who":{who},"starts":"act","needs":[{{"need":"state","field":"locked","is":true}}{needs}],"effects":[{{"change":"set","field":"locked","to":false,"event":"unlocked"}}]}}"#
+        r#","unlock":{{"who":{who},"starts":"act","needs":[{{"need":"state","field":"bolted","is":true}}{needs}],"effects":[{{"change":"set","field":"bolted","to":false,"event":"unlocked"}}]}}"#
     );
     gate_with(LINKS, &undo)
 }
@@ -218,6 +218,10 @@ fn it_is_locked_while_somebody_is_on_the_way() {
         said.contains("Knock") && took < 12_000_000,
         "{took}: {said}"
     );
+    // It stands where the leaf would sweep: that waits until it has gone.
+    assert!(w.says(OPENS) && w.says(LOCKED));
+    w.send(2, BEFORE, OUTSIDE);
+    w.go(4_000_000, |_| ());
     assert!(!w.says(OPENS) && w.says(LOCKED), "shut again");
 
     let mut w = owned();
