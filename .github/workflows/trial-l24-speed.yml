@@ -1,0 +1,54 @@
+# Trial, never merged: a creator's usual edits timed, main of 25 December and today's, by turns on one hosted Mac.
+name: trial l24 speed
+on: { push: { branches: ['trial/l24-speed-*'] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  speed:
+    runs-on: macos-15
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: after }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: before, ref: a1d6ba88a041995ad726474fb6934ac06db08457 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 5ac22b9627723e68b16673cf4d758cacd4c49a38, path: client-after }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 2d733b0eddf0e7aeffc95740083869c305555f7b, path: client-before }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: after/package.json }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustup target add wasm32-unknown-unknown; brew install caddy > /dev/null
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: '${{ runner.temp }}/engine', key: 'trial-l24-engine-${{ hashFiles(''after/v2/Cargo.lock'', ''before/v2/Cargo.lock'') }}' }
+      - name: Engines
+        run: |
+          unset CI; export SOULS_ENGINE_BUILDS=$RUNNER_TEMP/engine
+          for a in before after; do (cd $a; date; node v2/tools/dev/engine-build.mjs --env > $RUNNER_TEMP/$a.env 2> $RUNNER_TEMP/engine.log || { tail -40 $RUNNER_TEMP/engine.log; exit 1; }); done; cat $RUNNER_TEMP/*.env
+      - name: Pages and clients
+        run: |
+          unset CI; export SIM_ASSETS_CACHE=$RUNNER_TEMP/assets
+          for a in before after; do (cd $a; export $(cat $RUNNER_TEMP/$a.env)
+            pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet | tail -2
+            env -u V2_REPLICA_PKG pnpm build > $RUNNER_TEMP/page.log 2>&1 || { tail -40 $RUNNER_TEMP/page.log; exit 1; }
+            W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+            cd $W; V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn; node ../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG)
+            (cd client-$a; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -1); done
+          for a in before after; do (cd $a; pnpm --filter @souls/web exec playwright install chromium | tail -1); done
+      - name: By turns
+        run: |
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SIM_ASSETS_CACHE=$RUNNER_TEMP/assets T=$PWD/after/.github/trial/l24 G=$PWD; export CADDY=$(which caddy) M1_LINE=$T/line.mjs
+          for a in before after; do PV=$(node -p "JSON.parse(require('fs').readFileSync('$a/v2/client/release.json','utf8')).version"); curl -fsSL --retry 2 -o /tmp/client-$a.tar "https://github.com/soulsimulation/soul/releases/download/v$PV/soul-client-$PV.tar"; done
+          two='{"does":"twelve","query":"","rounds":2'; hand='{"does":"hand","as":"creator","rounds":3'
+          off="$two,\"way\":\"visitor\",\"as\":\"visitor\"},$two,\"way\":\"creator\",\"as\":\"creator\"},$hand,\"way\":\"boxes-off\",\"query\":\"boxes=0\"}"; on="$off,$hand,\"way\":\"boxes-on\",\"query\":\"boxes=1\"}"
+          run() { local a=$1 w=$2 n=$3 ways="$off"; [ $a = after ] && ways="$on"; (cd $a; export $(cat $RUNNER_TEMP/$a.env) SOUL_CLIENT_SRC=$G/client-$a/src SOUL_RELEASE_FROM=/tmp/client-$a.tar; mkdir -p tools/look-proof $G/out/$a-$w-$n /tmp/w-$a-$w-$n; cp $T/speed.mjs tools/look-proof/
+            printf '{"commit":"%s","template":"worlds/templates/%s.json","ways":[%s]}' "$(git rev-parse HEAD)" $w "$ways" > /tmp/job.json; echo "== $a $w $n $(date +%T)"
+            node --max-old-space-size=3500 tools/look-proof/speed.mjs /tmp/job.json $G/out/$a-$w-$n /tmp/w-$a-$w-$n); }
+          { run before hello-hamlet 1; run after hello-hamlet 1; run after eden-2026 1; run before eden-2026 1; run after hello-hamlet 2; run before hello-hamlet 2; run before eden-2026 2; run after eden-2026 2; } 2>&1 | tee out.log || true
+          python3 after/.github/trial/l24/table.py out | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: speed, path: out, retention-days: 14, if-no-files-found: warn }
