@@ -128,3 +128,17 @@ void test('a plant that is only scattered brings its shapes: no kind of its name
   const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm);
   v.undo(); assert.equal(copies(many), 30); assert.equal(all().length, 0);
 });
+
+void test('of a kind that stands in woods the far ones leave the big draw and are drawn as copies, each in its place and shade; near ones come back', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, farShade: true }];
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), at = new THREE.Matrix4();
+  const big = () => { const m = v.drawn()!, xs = new Set<number>(); for (let i = 0; i < 60; i++) if (m.getVisibleAt(i)) { m.getMatrixAt(i, at); xs.add(Math.round(at.elements[12] / 10)); } return xs; };
+  const copied = () => afar().flatMap((m) => Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); }));
+  v.run(5000); assert.equal(big().size, 0, 'all are far'); assert.deepEqual(copied().sort((a, b) => a - b), [...Array(30).keys()]); assert.equal(afar().length, 2, 'one draw a form');
+  v.run(0); const near = big(), far = copied(); assert.ok(near.has(0) && !far.includes(0), 'the one before the eye has its leaves'); assert.ok(far.length > 0); assert.equal(near.size + far.length, 30); for (const x of far) assert.ok(!near.has(x), 'never drawn twice');
+  // the same place and shade in both draws
+  const m = v.drawn()!, big0 = new THREE.Matrix4(), one = new THREE.Color(), other = new THREE.Vector4(); m.getMatrixAt(0, big0); m.getColorAt(0, other as never); v.run(5000);
+  const hit = afar().some((f) => Array.from({ length: f.count }, (_, i) => i).some((i) => { f.getMatrixAt(i, at); f.getColorAt(i, one); return at.elements.every((e, k) => Math.abs(e - big0.elements[k]) < 1e-4) && Math.abs(one.r - other.x) + Math.abs(one.g - other.y) + Math.abs(one.b - other.z) < 1e-5; })); assert.ok(hit);
+  for (let i = 30; i < 90; i++) v.stand(i); v.run(5000); assert.equal(copied().length, 90, 'more than there was room for');
+  v.instancer.remove('k', 'e_3'); v.run(5000); assert.equal(copied().length, 89); v.undo(); assert.equal(afar().length, 0);
+});

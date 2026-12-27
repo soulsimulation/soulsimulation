@@ -17,8 +17,11 @@
  *  A kind is grown as `variants` different plants, by a worker as soon as the world is read, so that it is ready when the
  *  arrival card goes; without a worker a few forms a frame. The published plants are drawn until all are ready. A placed plant is one of them by its id, with a lean, a turn of size and a shade of
  *  its own, the same for every viewer. All of a kind is one draw (BatchedMesh); crown and stems pick their level by how far
- *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. */
+ *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. Of a kind with
+ *  `farShade`, which stands in woods, every plant whose parts have all come to the coarsest level leaves that draw: such
+ *  plants are drawn as copies, one draw a form, with a surface that has no veins and no pores (nobody could see them there). */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { EntityInstancer } from '../../EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
@@ -28,7 +31,7 @@ import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import { balls, grow, measure, painted, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
-import { GROWN, surfaceUniforms } from './plant-surface.ts';
+import { GROWN, GROWN_FAR, surfaceUniforms } from './plant-surface.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
@@ -37,7 +40,7 @@ type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: 
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
 type Grown = { error: number; levels: number[] };
-type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number };
+type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number; /** Drawn as a copy; where, and its shade. */ far: boolean; at: THREE.Matrix4; shade: THREE.Color };
 
 /** A scattered thing a plant stands in for: where, and its own tint. */
 type Stand = { at: THREE.Matrix4; tint: THREE.Color | null };
@@ -83,6 +86,12 @@ class Kind {
   private steps: Generator<void, THREE.BatchedMesh | null> | null = null;
   private grown: Grown[][] = [];
   mesh: THREE.BatchedMesh | null = null;
+  /** The far ones, a mesh a form; what each form's coarsest level is made of, until then. */
+  readonly afar: THREE.InstancedMesh[] = [];
+  private coarse: THREE.BufferGeometry[][] = [];
+  private readonly plain: THREE.Material | null;
+  /** The eye the levels were last taken for. */
+  private readonly eye = new THREE.Vector3(Infinity, 0, 0); private ppu = 0; private stray = 0;
   /** All levels of all its plants are there, and it is drawn. */
   ready = false;
   /** For the probe: ms it took to grow, and the longest it kept a frame. */
@@ -98,8 +107,8 @@ class Kind {
   private readonly args: unknown;
   private stands = new Map<string, Stand>();
   private over: readonly THREE.InstancedMesh[] = [];
-  constructor(pool: Pool, rule: GrownKind, material: THREE.Material, afar: GrowAway | null) {
-    this.pool = pool; this.rule = rule; const def = pool.def as Def, args = this.args = painted(def.make?.args, coloursOf(def, pool.key));
+  constructor(pool: Pool, rule: GrownKind, material: THREE.Material, plain: THREE.Material, afar: GrowAway | null) {
+    this.pool = pool; this.rule = rule; this.plain = rule.farShade ? plain : null; const def = pool.def as Def, args = this.args = painted(def.make?.args, coloursOf(def, pool.key));
     if (!afar || !shapesOf(args)) { this.steps = this.growAll(material); return; }
     this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (!this.gone) this.steps = plants ? this.gather(plants, material) : this.growAll(material); });
   }
@@ -111,8 +120,8 @@ class Kind {
     const mesh = this.start(points, corners, material);
     for (const groups of plants) {
       const row: Grown[] = [];
-      for (const { error, levels } of groups) { const ids: number[] = []; for (const l of levels) { const g = unpacked(l); ids.push(mesh.addGeometry(g)); g.dispose(); yield; } row.push({ error, levels: ids }); }
-      this.grown.push(row);
+      for (const { error, levels } of groups) { const ids: number[] = []; for (const l of levels) { const g = unpacked(l); ids.push(mesh.addGeometry(g)); this.last(g, ids.length); yield; } row.push({ error, levels: ids }); }
+      this.grown.push(row); this.gathered();
     }
     return mesh;
   }
@@ -137,13 +146,39 @@ class Kind {
         for (const [n, fine] of LEVELS.entries()) {
           const g = unpacked(yield* grow(group, fine, this.unit, rooms[n])); yield;
           mesh ??= this.start(points, corners, material);
-          levels.push(mesh.addGeometry(g)); g.dispose(); yield;
+          levels.push(mesh.addGeometry(g)); this.last(g, levels.length); yield;
         }
         row.push({ error: group.error, levels });
       }
-      this.grown.push(row);
+      this.grown.push(row); this.gathered();
     }
     return mesh;
+  }
+  private parts: THREE.BufferGeometry[] = [];
+  /** A level is in the draw; the coarsest is wanted once more, for the far ones. */
+  private last(g: THREE.BufferGeometry, n: number) { if (this.plain && n === LEVELS.length) this.parts.push(g); else g.dispose(); }
+  private gathered() { if (this.plain) this.coarse.push(this.parts); this.parts = []; }
+  /** The far ones' meshes, with room for all. Their places are filled in by `drawFar`. */
+  private roomAfar(many: number) {
+    const { plain } = this; if (!plain || (this.afar.length && this.afar[0].instanceMatrix.count >= many)) return;
+    const room = Math.max(16, Math.ceil(many * 1.25)), had = this.afar.splice(0), parent = this.mesh!.parent;
+    this.grown.forEach((_, v) => {
+      let g = had[v]?.geometry as THREE.BufferGeometry | undefined;
+      if (!g) { const parts = this.coarse[v]; g = parts.length > 1 ? mergeGeometries(parts) : parts[0]; if (parts.length > 1) for (const p of parts) p.dispose(); }
+      const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
+      Object.assign(m.userData, { keepDetail: true, cameraTransparent: true }); m.raycast = () => {}; had[v]?.removeFromParent(); had[v]?.dispose(); this.afar.push(m); parent?.add(m);
+    });
+    this.coarse = [];
+  }
+  /** Which plants are drawn as copies, after places or levels have changed. */
+  private drawFar() {
+    const { mesh, afar } = this; if (!mesh || !afar.length) return;
+    for (const m of afar) m.count = 0;
+    for (const p of this.placed.values()) {
+      const far = p.level.every((l) => l === COARSEST); if (far !== p.far) { p.far = far; for (const i of p.ids) mesh.setVisibleAt(i, !far && p.scale > 1e-4); }
+      if (far && p.scale > 1e-4) { const m = afar[p.variant]; m.setMatrixAt(m.count, p.at); m.setColorAt(m.count, p.shade); m.count++; }
+    }
+    for (const m of afar) { m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; m.frustumCulled = m.count > 0; if (m.count) m.computeBoundingSphere(); }
   }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
@@ -197,7 +232,7 @@ class Kind {
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
 
   /** Every placed plant where the pool has it. */
-  place(instancer: EntityInstancer) {
+  place(instancer: EntityInstancer, atOnce: boolean) {
     const { mesh, pool, rule, unit, stands } = this; if (!mesh || !this.ready) return;
     for (const [id, p] of this.placed) if (!pool.slots.has(id) && !stands.has(id)) { for (const i of p.ids) mesh.deleteInstance(i); this.placed.delete(id); }
     const need = (pool.slots.size + stands.size) * Math.max(...this.grown.map((g) => g.length)); if (need > mesh.maxInstanceCount) mesh.setInstanceCount(Math.ceil(need * 1.5));
@@ -207,26 +242,33 @@ class Kind {
       const d = dice(id); let p = this.placed.get(id);
       if (!p) {
         const variant = Math.min(rule.variants - 1, Math.floor(d.fork('variant')() * rule.variants)), row = this.grown[variant];
-        p = { variant, ids: row.map((g) => mesh.addInstance(g.levels[COARSEST])), spheres: row.map(() => new THREE.Sphere()), level: row.map(() => COARSEST), scale: 1 };
+        p = { variant, ids: row.map((g) => mesh.addInstance(g.levels[COARSEST])), spheres: row.map(() => new THREE.Sphere()), level: row.map(() => COARSEST), scale: 1, far: false, at: new THREE.Matrix4(), shade: new THREE.Color() };
         this.placed.set(id, p);
         const tones = rule.tones ?? 1, light = 1 + tones * d.between(-0.14, 0.1), warm = tones * d.between(-0.07, 0.07); shade.set(Math.sqrt(light * (1 + warm)), Math.sqrt(light * (1 - Math.abs(warm) * 0.3)), Math.sqrt(light * (1 - warm)), 1); if (stand?.tint) { shade.x *= Math.sqrt(stand.tint.r); shade.y *= Math.sqrt(stand.tint.g); shade.z *= Math.sqrt(stand.tint.b); }   // as the plants' own colours are kept
-        for (const i of p.ids) mesh.setColorAt(i, shade as unknown as THREE.Color);
+        p.shade.setRGB(shade.x, shade.y, shade.z); for (const i of p.ids) mesh.setColorAt(i, shade as unknown as THREE.Color);
       }
       const e = d.fork('stand'), to = e() * Math.PI * 2, scale = e.between(1 - rule.size * 0.5, 1);
       at.multiply(own.compose(new THREE.Vector3(), turn.setFromAxisAngle(axis.set(Math.cos(to), 0, Math.sin(to)), THREE.MathUtils.degToRad(rule.lean) * Math.sqrt(e())), size.setScalar(scale)));
-      p.scale = at.getMaxScaleOnAxis(); at.multiply(own.makeScale(unit, unit, unit));
-      p.ids.forEach((i, k) => { mesh.setMatrixAt(i, at); mesh.setVisibleAt(i, p.scale > 1e-4); mesh.getBoundingSphereAt(this.grown[p.variant][k].levels[0], p.spheres[k])!.applyMatrix4(at); });
+      p.scale = at.getMaxScaleOnAxis(); at.multiply(own.makeScale(unit, unit, unit)); p.at.copy(at);
+      p.ids.forEach((i, k) => { mesh.setMatrixAt(i, at); mesh.setVisibleAt(i, !p.far && p.scale > 1e-4); mesh.getBoundingSphereAt(this.grown[p.variant][k].levels[0], p.spheres[k])!.applyMatrix4(at); });
     }
     // where the plants stand, for whoever asks the geometry (what the glass mirrors)
     const all = (mesh.geometry.boundingSphere = new THREE.Sphere()); for (const p of this.placed.values()) for (const s of p.spheres) all.union(s);
+    const first = !this.afar.length; this.roomAfar(this.placed.size);
+    // their own program is linked before anything of the kind is shown, so that no picture waits for it
+    if (first && this.afar.length && !atOnce) { const all = [mesh, ...this.afar]; for (const m of all) m.visible = false; void compileObject(this.afar[0]).finally(() => { for (const m of [mesh, ...this.afar]) m.visible = true; }); }
+    this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
   /** Each group's level for this eye; `ppu`: pixels a metre fills one metre away. */
   levels(eye: THREE.Vector3, ppu: number, strayPx: number) {
     const { mesh } = this; if (!mesh || !this.ready) return;
+    if (this.eye.distanceToSquared(eye) < 0.04 && ppu === this.ppu && strayPx === this.stray) return;   // 20 cm change no level anybody could see
+    let changed = this.eye.x === Infinity; this.eye.copy(eye); this.ppu = ppu; this.stray = strayPx;
     for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, levels }, k) => {
       const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = pickLevel(STRAYS.map((s) => (error * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
-      if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); }
+      if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); changed = true; }
     });
+    if (changed) this.drawFar();
   }
   /** For the probe: triangles by level, of the plants in view, and what is stored. */
   tally(view: THREE.Frustum) {
@@ -237,7 +279,7 @@ class Kind {
   }
   dispose() {
     for (const undo of this.hidden.values()) undo(); this.hidden.clear(); for (const m of [...this.rounded.keys()]) this.square(m);
-    this.gone = true; this.steps = null; this.mesh?.removeFromParent(); this.mesh?.dispose(); this.mesh = null; this.ready = false;
+    this.gone = true; this.steps = null; for (const m of this.afar.splice(0)) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); } for (const g of [...this.coarse.flat(), ...this.parts]) g.dispose(); this.mesh?.removeFromParent(); this.mesh?.dispose(); this.mesh = null; this.ready = false;
   }
 }
 
@@ -245,10 +287,10 @@ class Kind {
 const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
-  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
+  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, plain: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
   /** What is scattered is asked for again now and then: the world's things come and go one by one. */
   let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = undefined; };
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; plain?.dispose(); plain = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -262,12 +304,12 @@ export function grownPlants(): LookFrame {
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
-    material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
+    material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } }); plain ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown, far', userData: { [GROWN]: true, [GROWN_FAR]: true } });
     if (seen !== instancer.revision) for (const pool of instancer.placed()) {
       if (kinds.has(pool.key) || !pool.slots.size) continue;
-      const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
+      const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, plain, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     }
-    if (seen !== instancer.revision) for (const rule of wanted!) if (rule.shapes && !kinds.has(ownKey(rule))) kinds.set(ownKey(rule), new Kind(ownPool(rule), rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
+    if (seen !== instancer.revision) for (const rule of wanted!) if (rule.shapes && !kinds.has(ownKey(rule))) kinds.set(ownKey(rule), new Kind(ownPool(rule), rule, material, plain, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     let fresh = false;
     // the largest first: it is the one a visitor would see change
     for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
@@ -295,7 +337,7 @@ export function grownPlants(): LookFrame {
       }
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
-      for (const k of kinds.values()) { k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
+      for (const k of kinds.values()) { k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); if (moved || fresh) k.place(instancer, shot); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;

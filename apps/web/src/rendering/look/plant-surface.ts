@@ -6,6 +6,8 @@ import type { LookPatch } from './registry.ts';
 
 /** Marks the materials this is for (`userData`). */
 export const GROWN = 'grownSurface';
+/** And those of them whose plants are all far away: no pattern, no relief, only colour, light through and the dark inside. */
+export const GROWN_FAR = 'grownFar';
 export const surfaceUniforms = {
   /** World direction to the sun. */
   uPlantSun: { value: new THREE.Vector3(0, 1, 0) },
@@ -132,6 +134,19 @@ diffuseColor.a = opacity;
 	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;
 }`;
+/* All that is asked of a plant so far away. */
+const FRAGMENT_FAR = /* glsl */`varying vec4 vLeaf;
+uniform vec4 uPlant;
+float plantThin = 0.0;
+vec3 plantGlow = vec3( 0.0 );`;
+/* What SURFACE comes to where a pixel is wider than any of its marks. */
+const SURFACE_FAR = /* glsl */`float plantOpen = vColor.a, plantRough;
+diffuseColor.a = opacity;
+{
+	float leafy = step( 0.5, vLeaf.z * 3.0 );
+	diffuseColor.rgb *= mix( 0.98, 0.97, leafy ); plantRough = mix( 0.84, mix( 0.66, 0.34, vLeaf.y ), leafy ); plantThin = vLeaf.x;
+	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.84, 0.95, 0.78 );
+}`;
 const RELIEF = /* glsl */`{
 	vec3 plantX = dFdx( - vViewPosition ), plantY = dFdy( - vViewPosition ), plantA = cross( plantY, normal ), plantB = cross( normal, plantX );
 	float plantDet = dot( plantX, plantA ) * faceDirection;
@@ -175,18 +190,19 @@ const CLOSED = /* glsl */`reflectedLight.indirectDiffuse *= plantOpen; reflected
 reflectedLight.directDiffuse *= mix( 0.35, 1.0, plantOpen ); reflectedLight.directSpecular *= plantOpen;`;
 
 /** After the light volume (150), whose light it lets through too. */
-export const plantSurface: LookPatch = {
-  id: 'plant-surface', order: 160, uniforms: surfaceUniforms,
-  applies: (material) => material.userData[GROWN] === true,
+const surface = (far: boolean): LookPatch => ({
+  id: far ? 'plant-surface-far' : 'plant-surface', order: 160, uniforms: surfaceUniforms,
+  applies: (material) => material.userData[GROWN] === true && (material.userData[GROWN_FAR] === true) === far,
   patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', VERTEX)
     && insertShaderText(shader, 'vertexShader', '#include <color_vertex>', 'vColor.rgb *= vColor.rgb;')   // kept as square roots (sheet.ts)
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SHADOW, 'before')
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', 'transformedNormal = plantNormal;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', FRAGMENT)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', far ? FRAGMENT_FAR : FRAGMENT)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', THROUGH)
-    && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', SURFACE)
+    && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', far ? SURFACE_FAR : SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <roughnessmap_fragment>', 'roughnessFactor = clamp( plantRough, 0.08, 1.0 );')
-    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF)
+    && (far || insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF))
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', AROUND.replace('VOLUME', shader.fragmentShader.includes('uniform sampler3D uVolume;') ? VOLUME : ''))
     && insertShaderText(shader, 'fragmentShader', '#include <aomap_fragment>', CLOSED),
-};
+});
+export const plantSurface = surface(false), plantSurfaceFar = surface(true);

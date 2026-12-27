@@ -2,7 +2,7 @@
 import type * as THREE from 'three';
 import type { GrownKind } from '../growth/plan.ts';
 import { grownPlants } from '../grown-plants.ts';
-import { plantSurface } from '../plant-surface.ts';
+import { plantSurface, plantSurfaceFar } from '../plant-surface.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 
 export const plants = {
@@ -33,5 +33,5 @@ registerLookPatch({
   // a number the card is told, no shader text: no program more, and none longer
   enter: (material, _object, { record: { plants: k } }) => { const m = material as THREE.MeshStandardMaterial, was = m.roughness; m.roughness = Math.max(was, k.crownRough); return () => { m.roughness = was; }; },
 });
-registerLookPatch(plantSurface);
+registerLookPatch(plantSurface); registerLookPatch(plantSurfaceFar);
 registerLookFrame(grownPlants());
