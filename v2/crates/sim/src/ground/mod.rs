@@ -79,8 +79,10 @@
 //!   doorway or a step meets the open ground's plan from its height above it, and an outline step steps down to it.
 //!   So Eden's 94 floors of buildings on its hills (a cottage 10.3 m up) are joined to the open ground like the
 //!   town's. A box on the open ground is measured from the ground under its middle (#3241), so a fence or a tree on
-//!   a hill blocks at its foot as on flat ground; a doorway's wall and passage are read against the boxes at the
-//!   doorway's height above the ground.
+//!   a hill blocks at its foot as on flat ground. What hangs over a doorway is measured from the ground under that
+//!   doorway, and an upper floor from the ground its building's lowest room stands on (#11408,
+//!   `scene::Terrain::ground_on`): a house in a hollow is entered, and walked under, as on level land, though its
+//!   upper parts lie nearer 0 than its foot.
 //! - **Steep cells.** A 1 m cell whose slope is above [`STEEP`] (a rise over run of 0.5774, today's) is taken from
 //!   the open ground before its cover is added back: no centre stands on it, so the mover slides along its edge and
 //!   a route goes round it. Cells are taken as they are, not grown by the radius: a body's edge may hang over one.
