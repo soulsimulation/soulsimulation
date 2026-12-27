@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-What a creator puts down in a running world works as if it had stood there from the start: a Soul gets on a big wheel, a balloon and a tram stop's bench, takes its place on a tennis court, at a quiz board and on amphitheatre steps, a boat on open water is rowed out and back, and a balloon flies its round. On dry ground a boat says why it goes nowhere. On the big wheel, the carousel, the balloon and the sailing boat nothing goes through a rider any more: no roof, pole, basket or boom (#11183, #11169).
+What a creator puts down in a running world works as if it had stood there from the start: a Soul gets on a big wheel, a balloon and a tram stop's bench, takes its place on a tennis court, at a quiz board and on amphitheatre steps, a boat on open water is rowed out and back, and a balloon flies its round. On dry ground a boat says why it goes nowhere. On the big wheel, the carousel and the balloon nothing goes through a rider any more: no roof, pole or basket (#11183, #11169).
