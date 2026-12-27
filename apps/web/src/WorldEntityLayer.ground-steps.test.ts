@@ -17,11 +17,11 @@ type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: M
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
 /** 3 km of flat sheets, seen from 200 m beside the field (`at`); two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
-async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = [], at = -200, miss = 900) {
+async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = [], at = -200, miss = 900, road?: number[][]) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts'); await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: 3000 }, seed: 'steps' }); model.library = coreLibrary();
-  const r = applyBatch(model, { ops: [{ op: 'place', def: kind, name: 'field', shape: { area } }, ...more.map((a, i) => ({ op: 'place', def: kind, name: `more${i}`, shape: { area: a } }))] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  const r = applyBatch(model, { ops: [{ op: 'place', def: kind, name: 'field', shape: { area } }, ...more.map((a, i) => ({ op: 'place', def: kind, name: `more${i}`, shape: { area: a } })), ...(road ? [{ op: 'place', def: 'core/road@1', name: 'road', shape: { path: road } }] : [])] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1; layer.streamFrom(new THREE.Vector3(512, 10, at));
   const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
     const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
@@ -182,4 +182,19 @@ test('small lawns do not wait behind wide fields, though both are built in steps
   frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let fields = -1, n = 0;
   await slowly(0.5, () => { for (; n < 4000 && of(6, 30).some((e) => on().get(e.id)!.obj === first.get(e.id)); n++) { frame(); } fields = of(0, 6).filter((e) => on().get(e.id)!.obj !== first.get(e.id)).length; });
   assert.ok(n < 4000, 'some lawn was never laid'); assert.ok(fields < 6, `all ${fields} wide fields came before the last lawn`); layer.dispose();
+});
+for (const what of ['field', 'road']) for (const late of [false, true]) test(`what the fill draws never lies off the ground that is seen, near the camera and far: a ${what} drawn ${late ? 'when the first square is made' : 'while both squares have their tiles and are not shown'} (#11198)`, async () => {
+  for (const at of [-200, 120]) {
+    const wide = Array.from({ length: 5 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, wide, at, 900, [[300, 60], [740, 60]]), e = self.model.get(what)!; frame();
+    self.drawn.get(e.id)!.obj.removeFromParent(); self.drawn.delete(e.id); self.filling = true; const fill = self as unknown as { partsReady(e: Entity, until: number): boolean; dropParts(): void }, seen = new Set<unknown>();
+    // how high it lies on each of the two squares, over whatever ground
+    const lies = () => { const y = [-Infinity, -Infinity]; self.drawn.get(e.id)!.obj.traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) for (const k of [0, 1]) if (k ? p.getX(i) > 520 : p.getX(i) > 262 && p.getX(i) < 505) y[k] = Math.max(y[k], p.getY(i)); }); return y; };
+    for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0);
+    await slowly(0.5, () => { for (let n = 0, after = 0; n < 9000 && after < 100; n++) {
+      if (self.filling && (!late || self.groundMade!.size || ROUGH.some((k) => self.sectors.has(k))) && fill.partsReady(e, performance.now() + 8)) { self.draw(e, false); fill.dropParts(); self.filling = false; }
+      frame(); if (both(self)) after++; if (!self.drawn.has(e.id)) continue; seen.add(self.drawn.get(e.id)!.obj);
+      const y = lies(); ROUGH.forEach((k, i) => assert.ok(Math.abs(y[i] - (self.sectors.has(k) ? 2 : 0)) < 0.5, `camera ${at}, frame ${n}: at ${y[i]} m on square ${k}, ${self.sectors.has(k) ? 'shown' : 'not shown yet'}`));
+    } });
+    assert.ok(both(self) && !self.filling); assert.ok(seen.size <= 2, `built ${seen.size} times`); assert.equal(self.ahead.size, 0); layer.dispose();
+  }
 });

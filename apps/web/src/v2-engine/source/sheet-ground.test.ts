@@ -58,6 +58,9 @@ test('what stands on far ground stands on what is drawn; with a square\'s tiles 
   const c = [mmAt(224, 32), mmAt(256, 32), mmAt(224, 64)]; assert.ok(Math.abs(t.sample(232, 40) * 1000 - (c[0] + (c[1] - c[0]) / 4 + (c[2] - c[0]) / 4)) < 1e-2, 'on the triangle'); assert.equal(t.peek(232, 40), t.sample(232, 40)); assert.equal(t.tile(3, 0)[8 * 65 + 40], Math.fround(t.sample(232, 8)));
   land.want(['0,0', '1,0', '99,0']); land.want(['1,0', '0,0']); assert.deepEqual(asked, [[[0, 0], [1, 0]]], 'the same squares are not asked for twice, nor what is no ground');
   land.receive(square(0, 0)); assert.deepEqual(heard, [[16, 'square']]); assert.equal(Math.round(t.sample(232, 40) * 1000), mmAt(232, 40)); assert.ok(land.held('0,0') && land.rough('0,0'));
+  assert.equal(land.as((k) => k === '0,0', () => t.sample(232, 40)), t.sample(232, 40)); // as if a square weren't here (#11198): the simple form, only while it is asked so
+  const real = t.sample(232, 40), slope = t.slope(232, 40), simple = land.as(() => false, () => [t.sample(232, 40), t.peek(232, 40), t.tile(3, 0)[40 * 65 + 40], t.slope(232, 40)]); assert.ok(Math.abs(simple[0] - land.height(232, 40)!) < 1e-6); assert.equal(simple[1], simple[0]); assert.equal(simple[2], Math.fround(simple[0])); assert.notEqual(simple[3], slope);
+  assert.throws(() => land.as(() => false, () => { throw Error('a builder failed'); })); assert.equal(t.sample(232, 40), real);
   land.want(['5,5']); assert.ok(!land.held('0,0')); assert.equal(land.size, 0); assert.ok(Math.abs(t.sample(232, 40) * 1000 - mmAt(232, 40)) > 100, 'simple again');
   assert.equal(t.sample(5000, 0), 0, 'no ground there'); assert.equal(t.slope(5000, 0), 0);
 });

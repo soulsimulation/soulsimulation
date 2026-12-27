@@ -348,7 +348,10 @@ export class WorldEntityLayer {
     const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => now.has(k))); for (const [id] of later) this.ahead.delete(id);
     for (const [id, p] of [...this.ahead]) if (this.drawn.get(id)?.world && this.model!.entities.get(id) === p.e) this.draw(p.e, false, true);
     this.dropAhead(); for (const [id, p] of later) this.ahead.set(id, p);
+    if (this.freshOn) { this.freshOn = false; for (const k of now) this.following = this.layNext(k, this.following); }   // drawn while these squares waited
   }
+  /** Whether something was drawn for the first time while made squares waited to be shown. */
+  private freshOn = false;
   private underEye(key: string): boolean { const { blocks: b } = this.far!, [x, z] = key.split(',').map(Number), e = this.streamEye; return this.far!.distance((z - b.z) * b.nx + x - b.x, e.x, e.y, e.z) <= NEAR_M; }
   /** What lies on near squares that were shown, but not on their real ground yet: laid on it one after another (`NEAR_M`). */
   private following: Generator<void> | null = null;
@@ -404,14 +407,18 @@ export class WorldEntityLayer {
   /** Which ground object it is: after a new connection another one counts from nothing. */
   private lands = 0;
   /** The ground a picture is laid on, where it comes in sheets: which squares under it are real, and which of their tiles. As
-   *  long as this is the same, the picture would be the same: one that spans many squares is not built again for each. */
-  private laidOn(e: Entity, builder: MeshBuilder): string | undefined {
+   *  long as this is the same, the picture would be the same: one that spans many squares is not built again for each. `seen`: only
+   *  the squares that are shown count as real (`onSeen`). */
+  private laidOn(e: Entity, builder: MeshBuilder, seen = false): string | undefined {
     const land = this.land, m = this.model!; if (!land || !builder.world) return undefined;
     const squares = this.squaresUnder(e, builder); if (!squares) return landOf(m.ground());
     let on = `${this.lands} ${landOf(m.ground())}`;
-    for (const k of squares) { const what = land.held(k) ? 'square' : 'sheet'; on += ` ${what[1]}${this.landCame.get(`${what} ${k}`) ?? 0}`; }
+    for (const k of squares) { const what = land.held(k) && !(seen && !this.sectors.has(k)) ? 'square' : 'sheet'; on += ` ${what[1]}${this.landCame.get(`${what} ${k}`) ?? 0}`; }
     return on;
   }
+  /** #11198: what is drawn for the first time is laid on the ground that is seen: on the simple one where a square's tiles are here but
+   *  the square is not shown yet. It is laid again when the square comes, as all that is drawn there. */
+  private onSeen<T>(lay: () => T): T { return this.land ? this.land.as((k) => this.sectors.has(k), lay) : lay(); }
   /** Whether a picture laid on `was` lies right wherever real ground is seen or about to be: on the squares shown, made and `making`. */
   private rightHere(was: string | undefined, e: Entity, builder: MeshBuilder, making?: string): boolean {
     const on = this.laidOn(e, builder); if (was === undefined || on === undefined) return false; if (was === on) return true;
@@ -2418,9 +2425,10 @@ export class WorldEntityLayer {
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
     const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && (ahead.laidOn === this.laidOn(e, builder) || this.rightHere(ahead.laidOn, e, builder)) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
     let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
-    this.builtLaidOn = this.laidOn(e, builder);
+    const first = !!builder.world && !this.drawn.has(e.id); this.builtLaidOn = this.laidOn(e, builder, first);
+    if (first && this.far) { const on = this.squaresUnder(e, builder), w = this.groundWork; this.freshOn ||= !!on?.some((k) => this.groundMade.has(k)); if (w && on?.includes(w.key)) delete w.wide; }   // the square under way looks again whether it waits for a field
     if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
-    try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
+    try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : first ? this.onSeen(() => builder.build(ctx)) : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
   }
   /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
   private builderFor(e: Entity, def: StoredDef): MeshBuilder | null {
@@ -2444,9 +2452,9 @@ export class WorldEntityLayer {
   private streamParts: Part | null = null;
   /** What the picture built last lies on (`laidOn`), as it was when its building began. */
   private builtLaidOn: string | undefined;
-  private partOf(e: Entity, def: StoredDef, builder: MeshBuilder): Part | null {
+  private partOf(e: Entity, def: StoredDef, builder: MeshBuilder, seen = false): Part | null {
     let ctx: MeshCtx; try { ctx = this.ctxFor(e, def); } catch { return null; }   // build() meets the same error
-    return { m: this.model!, e, builder, ctx, laidOn: this.laidOn(e, builder), steps: builder.buildSteps?.(ctx) ?? null, done: false, obj: null };
+    return { m: this.model!, e, builder, ctx, laidOn: this.laidOn(e, builder, seen), steps: builder.buildSteps?.(ctx) ?? null, done: false, obj: null };
   }
   /** #7047: builds `e` in parts until `until` when its builder gives steps (a wide draped area was one task of seconds on a
    *  slowed phone); true once it is built (draw() then takes it) or when it has no steps (draw() builds it at once). */
@@ -2454,9 +2462,9 @@ export class WorldEntityLayer {
     const m = this.model!, def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def);
     if (!def || !builder?.buildSteps) return true;
     let p = this[at];
-    if (!p || p.m !== m || p.e !== e || p.laidOn !== this.laidOn(e, builder) && !this.rightHere(p.laidOn, e, builder)) { this.dropParts(at); p = this[at] = this.partOf(e, def, builder); if (!p) return true; }
+    if (!p || p.m !== m || p.e !== e || p.laidOn !== this.laidOn(e, builder, true)) { this.dropParts(at); p = this[at] = this.partOf(e, def, builder, true); if (!p) return true; }
     if (p.done) return true;
-    try { for (;;) { const step = p.steps!.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
+    const steps = p.steps!; try { for (;;) { const step = this.onSeen(() => steps.next()); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
     catch (error) { p.done = true; p.error = error ?? Error('build failed'); return true; }
   }
   /** #7047: a part-built picture nobody took (the thing was not drawn after all, or the build moved on): its geometry goes. */

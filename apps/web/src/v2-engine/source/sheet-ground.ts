@@ -25,9 +25,12 @@ export class SheetGround {
   // the tile asked for last: a square's mesh asks for the same one thousands of times in a row
   private lastX = NaN; private lastZ = NaN; private last: Float32Array | undefined;
   private tileAt(tx: number, tz: number): Float32Array | undefined {
-    if (tx !== this.lastX || tz !== this.lastZ) { this.lastX = tx; this.lastZ = tz; this.last = this.full.get(at(Math.floor(tx / PER), Math.floor(tz / PER)))?.get(tileKey(tx, tz)); }
+    if (tx !== this.lastX || tz !== this.lastZ) { this.lastX = tx; this.lastZ = tz; const square = at(Math.floor(tx / PER), Math.floor(tz / PER)); this.last = this.only && !this.only(square) ? undefined : this.full.get(square)?.get(tileKey(tx, tz)); }
     return this.last;
   }
+  private only: ((square: string) => boolean) | null = null;
+  /** Runs `lay` as if only the full tiles of these squares were here: on the ground that is seen while others wait for their turn. */
+  as<T>(only: (square: string) => boolean, lay: () => T): T { this.only = only; this.lastX = NaN; try { return lay(); } finally { this.only = null; this.lastX = NaN; } }
   private waiting: { squares: string[]; go: () => void }[] = [];
 
   receive(m: GroundMsg): void {
