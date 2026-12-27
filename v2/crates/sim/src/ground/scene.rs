@@ -1237,12 +1237,6 @@ impl Terrain {
         low
     }
 
-    /// Portions of a rectangle (µm) whose terrain can rise above a limit
-    /// ([`Terrain::between`], with nothing too high).
-    pub(super) fn above(&self, b: [i64; 4], limit: i64, high: impl FnMut([i64; 4])) {
-        self.between(b, (limit, i64::MAX), high);
-    }
-
     /// Portions of a rectangle (µm) whose terrain can lie above `limit` and
     /// below `until`. A bilinear patch is bounded by its four corners. Split
     /// only the cells straddling a contour, conservatively enclosing it to 32 mm.
