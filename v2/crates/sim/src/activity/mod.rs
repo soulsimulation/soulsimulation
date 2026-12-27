@@ -2654,6 +2654,12 @@ impl Activities {
             .collect()
     }
 
+    /// Whether a member's taking of its place has ended with it left where it stands, since [`Activities::turns`] was
+    /// last read (#11347): its activity's moves may begin now.
+    pub fn any_left(&self) -> bool {
+        !self.unplaced.is_empty()
+    }
+
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
     /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced

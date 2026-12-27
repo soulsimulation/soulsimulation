@@ -16213,9 +16213,12 @@ impl Engine {
         for &(a, b) in &taken.off {
             self.activities.left_off(a, b);
         }
+        // #11347: one with no place to go to (its partner sits, or it stands too far off) is left by
+        // `pending_places` itself and is not in `taken`. Its activity's moves begin now all the same.
+        let left = self.activities.any_left();
         // #423: one left where it stands turns to its activity's middle now.
         self.face_middles(live, c, now);
-        if taken.placed.is_empty() && taken.off.is_empty() {
+        if taken.placed.is_empty() && !left {
             return;
         }
         for &(a, b) in &taken.placed {
