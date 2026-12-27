@@ -172,3 +172,24 @@ test('where something goes on the picture it came to stands 15 s or more, whatev
   s.hold = 'going'; for (let t = 0; t < 12; t += .1) at(t); s.hold = false; s.stays = 27; const b = at(12);
   for (let t = 12; t < 26.95; t += .1) { const n = at(t); assert.equal(n.lead, b.lead, `${t}`); assert.equal(n.why, b.why, `${t}`); } let after = b; for (let t = 27; t < 40; t += .1) after = at(t); assert.notEqual(after.why, b.why);
 });
+
+test('the real planner: on the way it cuts nowhere and keeps the lens; it arrives at all three at the fire and stays there', async () => {
+  const g = globalThis as unknown as Record<string, unknown>; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' }; g.window ??= globalThis;
+  const { BroadcastStage, sequences } = await import('../src/camera/broadcast-page.ts'), { SpaceMap } = await import('../src/camera/space-map/space-map.ts');
+  for (const aspect of [16 / 9, 390 / 844]) for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(), what = `${aspect.toFixed(2)}, seed ${seed}`; stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
+    const at: Record<string, V3> = { a: [0, 0, 1.7], b: [-1.6, 0, -.6], c: [1.6, 0, -.6] }, entities = Object.fromEntries(Object.entries(at).map(([id, p]) => [id, { p, yaw: Math.atan2(-p[0], -p[2]), activity: 'talk' }]));
+    // (no world is published here: the group finder is given the drawn bodies)
+    const finder = (stage as unknown as { finder: { update(t: number, dt: number, input: unknown): unknown } }).finder, found = finder.update.bind(finder); finder.update = (t, dt) => found(t, dt, { bodies: Object.entries(entities).map(([id, e]) => ({ id, p: e.p, facing: e.yaw, active: 1 })), activities: [] });
+    let eye: V3 = [80, 60, 80], look: V3 = [0, 3, 0], cutAt = -Infinity, last: { eye: V3; look: V3 } | null = null, beat = '';
+    for (let i = 0; i < 30 * 30; i++) {
+      const t = i / 30, going = t >= 2.7 && t < 15; stage.arriving = t < 2.7 ? 'choosing' : going ? 'going' : false; if (i === 15 * 30) { stage.stays = t + 15; cutAt = t; }
+      const f = { id: 'a', entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown: 45, aspect, roots: [] }, ask = () => stage.shot({ key: 'conversation:x', focus: 'a', members: ['a', 'b', 'c'], tier: 1 }, f as never, eye as never, look as never, t, going ? t : cutAt, () => true, new Map());
+      let out = ask(); if (out && out !== 'reject' && 'round' in out) { stage.refuse(); out = ask(); } assert.ok(out && out !== 'reject' && !('round' in out), `${what}: nothing at ${t}`);
+      const p = out.pose; if (t > 3 && t < 29.9) { assert.ok(!p.cut, `${what}: a cut at ${t.toFixed(1)}`); assert.ok(Math.abs(p.fov - 45) < .01, `${what}: lens ${p.fov} at ${t.toFixed(1)}`); assert.equal(out.beat.kind, 'scene', what); beat ||= String((out.beat as unknown as Beat).why); assert.equal((out.beat as unknown as Beat).why, beat, `${what} at ${t.toFixed(1)}`);
+        assert.ok(apart(p.eye, last!.eye) < .2, `${what}: a jump at ${t.toFixed(1)}`); }
+      if (t > 14.9 && t < 29.9 && aspect > 1) for (const [id, q] of Object.entries(at)) assert.ok(onScreen(p.eye, p.look, p.fov, aspect, [q[0], q[1] + 1.7, q[2]], .85), `${what}: ${id} at the edge at ${t.toFixed(1)}`);
+      last = { eye: [...p.eye] as unknown as V3, look: [...p.look] as unknown as V3 }; if (p.cut) cutAt = t; eye = p.eye as V3; look = p.look as V3;
+    }
+  }
+});

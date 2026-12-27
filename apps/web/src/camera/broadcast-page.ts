@@ -118,6 +118,7 @@ export class BroadcastStage {
   /** #11377: the scene is filmed while the camera is still on its way to it (camera/first-move.ts): its beat waits, and the
    *  planner's cuts are nobody's, so the lens on screen (`f.shown`) stays. */
   arriving: false | 'choosing' | 'going' = false;
+  private met = false;
   /** Until when (`now` of `shot`) the picture it came to stands. */
   stays = -Infinity;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
@@ -155,7 +156,10 @@ export class BroadcastStage {
     if (!again) {
       this.follow.advance(f);
       this.t += f.step;
-      this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
+      const seen = groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past);
+      // (#11377: whoever stands together as a page opens has for a while: the finder, which waits seconds to be sure, is told so at once)
+      if (this.arriving === 'choosing' && !this.met) { this.met = true; for (let i = 0; i < 40; i++) this.finder.update(this.t += 0.15, 0.15, seen); }
+      this.groups = this.finder.update(this.t, f.step, seen);
     }
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
     // (#11377: those the camera is on its way to are together from the start: it arrives at all of them)
@@ -197,7 +201,8 @@ export class BroadcastStage {
     const souls = input.members.filter((m) => !!f.entities[m.id]);
     const asked = 'scale' in b ? b as Step : null;
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
-    if (this.moved) input.lens = this.moved.fov;
+    // (#11377: stood nearer than the planner's place, its lens is the one that shows as much from there)
+    if (this.moved) input.lens = this.near ? 2 * Math.atan(Math.tan(this.moved.fov * Math.PI / 360) * this.near.k) * 180 / Math.PI : this.moved.fov;
     const first = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.p;
     // (a beat that began with no cut: a member of the scene the lens on screen was not chosen for, or the feet of one who
     // moves with the whole body)
