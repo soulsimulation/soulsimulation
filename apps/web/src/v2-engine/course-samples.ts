@@ -14,6 +14,10 @@ export type CourseAt = (field: Uint8Array, t: bigint) => ArrayLike<bigint>;
  *  [`seatKey`]. */
 export type CoursePlaces = Record<string, number[]>;
 
+/** #11025: how many steps on a seat that stands is asked for next: a ride's seats stand for minutes at each stop, and go on to another
+ *  place for longer than this (2 s), so one that stands at the same place at both ends stood between them. */
+const STILL_STEPS = 20;
+
 /** At most this many places a node, the newest (an hour at COURSE_STEP_US). A generation's first part runs from world
  *  time 0 to now (live bench-eden, 24 Nov: from 0 to 1.8e15 µs): stepping all of it pushed past the largest array and
  *  the part was never shown, so the page said "Catching up" for good. */
@@ -26,7 +30,8 @@ export const COURSE_MAX_PLACES = 36_000;
 export const seatKey = (id: string, slot: number) => `${id}#${slot}`;
 
 /** #4932: the key of the ways node `id` faces on its course, each as `[t µs, sin, cos, 0]` of its yaw in millionths, so
- *  that a way between two is read as a place between two is ([`facingAt`]). */
+ *  that a way between two is read as a place between two is ([`facingAt`]). #11118: of a seat (`id` its [`seatKey`]) that says its
+ *  headings too: how far it has turned since its declared place, in its thing's frame. */
 export const facingKey = (id: string) => `${id}#facing`;
 
 /** #4932: a record's course field (80) as a node keeps it: `turns` when it says its headings; nothing for an empty one, of
@@ -43,7 +48,7 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   const times: number[] = [];
   for (let t = Math.max(Math.floor(from / step), Math.ceil(to / step) - COURSE_MAX_PLACES) * step; t < to; t += step) times.push(t);
   times.push(to);
-  const one = (key: string, course: Uint8Array, facing?: string) => {
+  const one = (key: string, course: Uint8Array, facing?: string, stands = false) => {
     const read = (i: number) => { try { return courseAt(course, BigInt(Math.floor(times[i]))); } catch { return null; } };
     // a course the replica refuses is not moved; one that began within the span has its places from there on
     let first = times.length - 1;
@@ -51,18 +56,21 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
     if (read(0)) first = 0;
     for (let lo = 0; first - lo > 1;) { const mid = (lo + first) >> 1; if (read(mid)) first = mid; else lo = mid; }
     const flat: number[] = [], faces: number[] = [];
+    const still = (v: ArrayLike<bigint>, w: ArrayLike<bigint> | null) => !!w && [3, 4, 5].every((k) => !v[k] && !w[k]) && [0, 1, 2].every((k) => v[k] === w[k]);
     for (let i = first; i < times.length; i++) {
       const v = read(i);
       if (!v) return;
-      flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2]));
+      // the places between two of a seat that stands are the same: only its last is posted (`placeAt` goes straight between two)
       if (facing && v.length > 6) { const yaw = Number(v[6]) / 180_000 * Math.PI; faces.push(times[i], Math.sin(yaw) * 1e6, Math.cos(yaw) * 1e6, 0); }
+      if (stands && i + STILL_STEPS < times.length && still(v, read(i + STILL_STEPS))) { flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2])); i += STILL_STEPS - 1; continue; }
+      flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2]));
     }
     out[key] = flat;
     if (facing && faces.length) out[facing] = faces;
   };
   for (const n of nodes) {
     if (n.course) one(n.id, n.course, facingKey(n.id));
-    for (const [slot, c] of Object.entries(n.seats ?? {})) one(seatKey(n.id, Number(slot)), c);
+    for (const [slot, c] of Object.entries(n.seats ?? {})) { const seat = seatKey(n.id, Number(slot)); one(seat, c, facingKey(seat), true); }
   }
   return out;
 }
@@ -79,6 +87,18 @@ export function coursesOver(courseAt: CourseAt, nodes: Iterable<OnCourse>, chang
   for (const n of nodes) goes(n, from);
   for (const c of changes) { for (const id of c.removed) ends(id, c.at); for (const n of c.nodes) goes(n, c.at); }
   for (const id of [...on.keys()]) ends(id, to);
+  return Object.fromEntries(out);
+}
+
+/** #11025: `over` (a bundle's own places) and on from there: what `changes` left on its way has its places from `from` to `to` too. A
+ *  world in which nothing begins or ends writes no bundle, and its rides go on: a wheel takes its next step in such a minute. */
+export function coursesOn(courseAt: CourseAt, over: CoursePlaces, nodes: Iterable<OnCourse>, changes: Iterable<{ nodes: Iterable<OnCourse>; removed: Iterable<string> }>, from: number, to: number): CoursePlaces {
+  if (!(to > from)) return over;
+  const left = new Map<string, OnCourse>(), goes = (n: OnCourse) => { if (n.course || n.seats) left.set(n.id, n); else left.delete(n.id); };
+  for (const n of nodes) goes(n);
+  for (const c of changes) { for (const id of c.removed) left.delete(id); for (const n of c.nodes) goes(n); }
+  const out = new Map(Object.entries(over));
+  keepPlaces(out, coursePlaces(courseAt, left.values(), from, to));
   return Object.fromEntries(out);
 }
 
@@ -149,3 +169,19 @@ export function facingAt(flat: readonly number[] | undefined, t: number): number
 /** #4932: where a thing whose course has ended was until its last posted place, played out before it is drawn where it
  *  was put down (the page draws a little behind the records); null after that. */
 export const lastWay = (flat: readonly number[] | undefined, t: number) => (flat && t < flat[flat.length - 4] ? placeAt(flat, t) : null);
+
+/** Two posted places this close, µm, are one: the thing stands. */
+const STANDS_UM = 5_000;
+/** #11068: when the thing whose places are `flat` set out on the way it goes at world time `t` and, if it stands at `t`, when it
+ *  stopped (world µs, to a place's tenth of a second); null where it has not gone in them. `from` 0: it went before the first. */
+export function goesAt(flat: readonly number[] | undefined, t: number): { from: number; to?: number } | null {
+  if (!flat) return null;
+  const goes = (i: number) => i > 0 && Math.hypot(flat[i * 4 + 1] - flat[i * 4 - 3], flat[i * 4 + 2] - flat[i * 4 - 2], flat[i * 4 + 3] - flat[i * 4 - 1]) > STANDS_UM;
+  let i = flat.length / 4 - 1;
+  while (i > 0 && flat[(i - 1) * 4] > t) i--;   // the step that holds t, or the last before it
+  const past = flat[i * 4] < t; let end = i;
+  if (past || !goes(i)) { while (end > 0 && !goes(end)) end--; if (!end) return null; }
+  let first = end; while (goes(first - 1)) first--;
+  const from = first === 1 ? 0 : flat[(first - 1) * 4];
+  return past || end < i ? { from, to: flat[end * 4] } : { from };
+}

@@ -61,7 +61,7 @@
       { "part": "light", "field": "level", "do": "glow", "range": [0, 3], "to": [0, 1000] },
       { "part": "light", "field": "level", "do": "tint", "at": { "0": "#b9b2a2", "1": "#f3e3bd", "2": "#f8e7bf", "3": "#ece3cf" } }
     ],
-    "shape": {"round":15,"shapes":[{"kind":"cyl","at":[0,20,0],"r":160,"h":40,"segments":10,"tint":"metal"},{"kind":"cyl","at":[0,750,0],"r":15,"h":1450,"segments":5,"tint":"metal"},{"kind":"lathe","at":[0,1420,0],"profile":[[220,0],[130,280],[120,280]],"segments":10,"tint":"shade","glow":600,"role":"light"},{"kind":"box","at":[30,1200,0],"size":[30,40,30],"tint":"knob","role":"knob"}],"palette":{"metal":"#b8913f","shade":"#ece3cf","knob":"#3b3d40"},"tags":["furniture","light","lamp","object"]}
+    "shape": {"round":15,"shapes":[{"kind":"cyl","at":[0,20,0],"r":160,"h":40,"segments":10,"tint":"metal"},{"kind":"cyl","at":[0,750,0],"r":15,"h":1450,"segments":5,"tint":"metal"},{"kind":"lathe","at":[0,1420,0],"profile":[[220,0],[130,280],[120,280]],"segments":10,"tint":"shade","glow":600,"role":"light"},{"kind":"box","at":[30,1200,0],"size":[30,40,30],"tint":"knob","role":"knob"},{"kind":"box","at":[0,1470,0],"size":[400,8,8],"round":0,"tint":"metal"},{"kind":"box","at":[0,1470,0],"size":[8,8,400],"round":0,"tint":"metal"}],"palette":{"metal":"#b8913f","shade":"#ece3cf","knob":"#3b3d40"},"tags":["furniture","light","lamp","object"]}
   },
   "text": {
     "card": "A standing floor lamp: switch it on or off, or dim it a step at a time.",

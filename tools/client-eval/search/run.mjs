@@ -7,7 +7,7 @@
 //
 // `--add`: the world's creator first adds those kinds and things (../library-growth/addition.mjs, #8645; with --world eden).
 // Each world is built from its template the way the README says (the exporter, `worldd seed`), checked to be the
-// world the set was written for (the facts file's hash, and every accepted id naming the row the set says), served
+// world the set was written for (the hash of its facts, and every accepted id naming the row the set says), served
 // with a gateway and a directory as the client's served-world test starts them (`v2/client/served/e2e/world.test.mjs`),
 // and one test Soul is paired through the directory's test sign-in. Its daemon is started by the thin command
 // (`souls.mjs status`), and each query is the thin command's own request (`{op: 'find', words}`, as `souls.mjs find
@@ -187,9 +187,16 @@ export async function exportFacts(world, out) {
   if (exported.code !== 0) throw new Error(`the export of ${world.template} failed: ${exported.out.slice(-1000)}`);
 }
 
+/** The hash of what an answer can depend on in `facts` (the exported file's bytes): all of it but each kind's own hash,
+ *  which changes with every change to its drawing and which no search reads (#11172). */
+export function factsSha(facts) {
+  const f = JSON.parse(facts);
+  return createHash('sha256').update(JSON.stringify({ ...f, kinds: f.kinds.map(({ hash, ...kind }) => kind) })).digest('hex');
+}
+
 /** What to do when `facts` (the exported file's bytes) are not those `world`'s answers were read from; null when they are. */
 export function outdated(name, world, facts) {
-  const sha = createHash('sha256').update(facts).digest('hex');
+  const sha = factsSha(facts);
   return sha === world.factsSha256 ? null : `${name}: its exported facts changed (now ${sha}, the set's answers were read from ${world.factsSha256}), so an answer may be missing or wrong. `
     + `Read ${name}'s answers again before moving the hash: tools/client-eval/search/README.md, "When a world changed".`;
 }

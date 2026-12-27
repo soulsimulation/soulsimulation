@@ -1,5 +1,6 @@
 import type {SampledEntity} from '../../engine/take/replay.ts';
 import {crankTurn,drawnWays,goneAt} from './way-gone.ts';
+import {STEERING_HANDS,type Round} from './round-thing.ts';
 import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
 export type RecordedGame={kind:'frisbee'|'petanque'|'volleyball';group:string;players:string[];flightPolicy?:'clear-v1';since?:number;joinedAt?:number;releaseTick?:number;releaseFrameTick?:number;releaseFrom?:number;waiting?:boolean;from?:string;to?:string|null;throwTick?:number;landTick?:number;turn?:number;end?:number;jack?:[number,number];at?:[number,number];boules?:{by:string;at:[number,number]}[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -34,19 +35,21 @@ export function juggledHands(state:Readonly<Record<string,unknown>>,absoluteTick
  const s=state.juggleV1 as JuggleV1|null|undefined;if(!s||typeof s!=='object'||typeof s.item!=='string'||(s.hand!=='left'&&s.hand!=='right')||!Number.isFinite(s.startTick))return null;
  return {left:juggleHand(s,'left',absoluteTick,p,yaw) as [number,number,number],right:juggleHand(s,'right',absoluteTick,p,yaw) as [number,number,number]};
 }
-/** #4932: how far a driver's hands are apart on what it steers by, m. A listed stand-in: an entry names one point for both. */
-const STEERING_HANDS=.4;
 /** How long the hands take to it once the body sits, s. */
 const HANDS_ON=.4;
 /** #4932: the two hand targets (world m) of a body that steers a thing, on the grip the world's entry declares (`steersBy`: how
- *  far ahead of the body's ground point, how high, how far to its right), and how far they have come to it. */
-export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left:[number,number,number];right:[number,number,number]};carryWeight:number}|null{
- const s=state.steersBy as {at?:unknown;since?:unknown}|null|undefined;
+ *  far ahead of the body's ground point, how high, how far to its right), and how far they have come to it. #11076: where its entry draws a round thing there (`rounds`, left and
+ *  right, in the same axes: a wheel's rim, a handlebar), each hand is on that, and which way it runs and how thick it is goes along. */
+export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left:[number,number,number];right:[number,number,number]};carryWeight:number;rounds?:{left:Round|null;right:Round|null}}|null{
+ const s=state.steersBy as {at?:unknown;since?:unknown;rounds?:unknown}|null|undefined;
  if(!s||!Array.isArray(s.at)||s.at.length!==3||!s.at.every(finite)||!finite(s.since))return null;
  const [ahead,up,right]=s.at as [number,number,number],[c,n]=[Math.cos(yaw),Math.sin(yaw)];
  const at=(side:number):[number,number,number]=>{const r=right+side*STEERING_HANDS/2;return [p[0]+c*ahead-n*r,p[1]+up,p[2]+n*ahead+c*r];};
  const k=Math.min(1,Math.max(0,(timeUs/1e6-s.since/1e6)/HANDS_ON));
- return {hands:{left:at(-1),right:at(1)},carryWeight:k*k*(3-2*k)};
+ const three=(v:unknown):v is [number,number,number]=>Array.isArray(v)&&v.length===3&&v.every(finite);
+ const round=(v:unknown):Round|null=>{const q=v as Round|null;return q&&three(q.at)&&three(q.along)&&finite(q.r)?{at:[p[0]+c*q.at[0]-n*q.at[2],p[1]+q.at[1],p[2]+n*q.at[0]+c*q.at[2]],along:[c*q.along[0]-n*q.along[2],q.along[1],n*q.along[0]+c*q.along[2]],r:q.r}:null;};
+ const [left,far]=Array.isArray(s.rounds)?[round(s.rounds[0]),round(s.rounds[1])]:[null,null];
+ return {hands:{left:left?.at??at(-1),right:far?.at??at(1)},carryWeight:k*k*(3-2*k),...(left||far?{rounds:{left,right:far}}:{})};
 }
 /** How long a foot takes to its pedal, and off it, s. */
 const FEET_ON=.4;
