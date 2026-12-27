@@ -77,6 +77,7 @@ mod hand_down;
 mod hand_on;
 mod hand_up;
 mod handed;
+mod holder_stands;
 mod holder_there;
 mod holding_stance;
 mod let_down;
@@ -1209,6 +1210,8 @@ pub struct Engine {
     finishing_holds: BTreeMap<Id, raise::Finishing>,
     /// Each holder on the way to its stance, watched until arrival or interruption.
     stance_face: BTreeMap<Id, holding_stance::Stance>,
+    /// What the stands of holders were found to be in the way of (#11474, [`Engine::holders_give_way`]).
+    stands_tried: BTreeMap<Id, holder_stands::Tried>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
     /// Each runs again when the track ends ([`Engine::reruns`]), answered then.
@@ -4864,6 +4867,7 @@ impl Engine {
             approaching: BTreeMap::new(),
             finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
+            stands_tried: BTreeMap::new(),
             held: BTreeMap::new(),
             departures: steps::Departures::default(),
             asides: BTreeMap::new(),
@@ -11665,6 +11669,7 @@ impl Engine {
         {
             self.stance_walks(live, c, town, now);
         }
+        self.holders_give_way(live, c, town, now);
         // #5067: each part on its way up or down turns as far as its lifter has walked.
         if !self.raising.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
