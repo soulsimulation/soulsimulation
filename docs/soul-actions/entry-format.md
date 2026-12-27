@@ -645,7 +645,8 @@ where nothing stands and nobody is; until then, and with somebody in it, it stan
 whose places the world gives to nobody unasked (`by_name`, row 6): it goes only while somebody sits there whose client
 is connected. With nobody there it stands at its stop, nothing is written, it is boarded as at any stop, and it says so
 with the place's number and no time (`replica::schedule::calls`, key 8); between two stops it goes on to the next and
-stands there. Whoever drives it steers it nowhere else.
+stands there. A driver whose client has been away for two minutes keeps the place until it stands at a stop; there the
+world stands them up beside it, and the next one may drive. Whoever drives it steers it nowhere else.
  Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
 (SA-X33, [#2923](https://github.com/soulsimulation/soulsimulation/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
@@ -1104,6 +1105,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 
 - **Its name**, and each argument's in `takes`, is one word an act is sent with: a small letter first, then small letters,
   digits and `_`. A definition with any other is refused (`kind.invalid`).
+- **Its words** are `who`, `starts`, `takes`, `needs`, `steps`, `effects`, `stage`, `stages`, `hatch` and `ends`. A new
+  definition whose form has another word is refused `kind.invalid`, naming the word and the nearest right one, and so is
+  a form that would do nothing: it has no step, effect, stage, hatch or `ends` (#11112). A form with `stages` (each its own
+  `steps` and `effects`, its effects only a `set` with a `to`) has no steps, effects, hatch or `ends` beside them, and its
+  `stage` names the `int` field that counts the stages done; a form a timer starts has none. A kind a world already
+  holds is read as it was.
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
 - **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are

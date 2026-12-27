@@ -4,6 +4,14 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [8000, 100, 7000]},
+  "looks": { "model": "look:street", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 20, 0], "size": [8000, 40, 7000], "tint": "asphalt"},
+    {"kind": "box", "at": [0, 45, -3400], "size": [8000, 90, 200], "tint": "kerb"},
+    {"kind": "box", "at": [0, 45, 3400], "size": [8000, 90, 200], "tint": "kerb"},
+    {"kind": "box", "at": [-2000, 44, 0], "size": [2000, 8, 120], "tint": "line"},
+    {"kind": "box", "at": [2000, 44, 0], "size": [2000, 8, 120], "tint": "line"}
+  ], "palette": {"asphalt": "#4b4c4f", "kerb": "#b9b4aa", "line": "#e8e6df"} } },
   "text": {
     "card": "A street or a highway through the place.",
     "road": "road",

@@ -273,6 +273,15 @@ pub struct PieceCut {
     on: Vec<bool>,
 }
 
+impl PieceCut {
+    /// `piece` with whether each of its triangles lies on the terrain, ready for [`Surface::replace`]: what of it takes
+    /// time is done off the clock (#10130).
+    pub fn of(piece: Piece, on: Vec<bool>) -> PieceCut {
+        let tris = tris_of(&piece);
+        PieceCut { piece, tris, on }
+    }
+}
+
 impl Cut {
     /// Whether triangle `t` of piece `q` lies on the terrain, with the terrain.
     fn terrain_at(&self, q: u32, t: u32) -> Option<&Arc<Terrain>> {
@@ -365,8 +374,8 @@ fn cell(v: i128) -> i64 {
     (v as i64).div_euclid(SQUARE * 1000)
 }
 
-/// Piece `q`'s triangles, counter-clockwise, with the triangle across each edge, the piece put in `cells`.
-fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>) -> Vec<Tri> {
+/// A piece's triangles, counter-clockwise, with the triangle across each edge.
+fn tris_of(pc: &Piece) -> Vec<Tri> {
     let um = |k: u32| {
         let v = pc.vertices[k as usize];
         [i128::from(v[0]) * 1000, i128::from(v[2]) * 1000]
@@ -397,10 +406,14 @@ fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>) 
             }
         }
     }
-    for at in cells_of(&list) {
+    list
+}
+
+/// Lists piece `q`, of the triangles `tris`, in each cell of `cells` it is in.
+fn list_in(cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>, q: u32, tris: &[Tri]) {
+    for at in cells_of(tris) {
         Arc::make_mut(cells.entry(at).or_default()).push(q);
     }
-    list
 }
 
 /// The cells a piece of these triangles is listed in: all that their box meets.
@@ -426,12 +439,9 @@ impl Surface {
         let mut cells = BTreeMap::new();
         let pieces = (pieces.into_iter().enumerate())
             .map(|(q, piece)| {
-                let tris = tris_of(&piece, q as u32, &mut cells);
-                Arc::new(PieceCut {
-                    piece,
-                    tris,
-                    on: Vec::new(),
-                })
+                let cut = PieceCut::of(piece, Vec::new());
+                list_in(&mut cells, q as u32, &cut.tris);
+                Arc::new(cut)
             })
             .collect();
         Surface {
@@ -553,9 +563,8 @@ impl Surface {
 
     /// Replaces the pieces `drop` with `add` (G3b, #3449: the open ground's squares cut again after a change): the
     /// dropped pieces are left empty, so no body stands on them and every other piece keeps its number; the new ones
-    /// follow the last, each with whether each of its triangles lies on the terrain (`on`, when the surface has one).
-    /// Returns the first new piece's number.
-    pub fn replace(&mut self, drop: &[u32], add: Vec<Piece>, on: Vec<Vec<bool>>) -> u32 {
+    /// follow the last, in their order. Returns the first new piece's number.
+    pub fn replace(&mut self, drop: &[u32], add: Vec<Arc<PieceCut>>) -> u32 {
         let c = Arc::make_mut(&mut self.cut);
         for &q in drop {
             let Some(pc) = c.pieces.get_mut(q as usize) else {
@@ -580,16 +589,9 @@ impl Surface {
             });
         }
         let first = c.pieces.len() as u32;
-        let mut on = on.into_iter();
         for (k, piece) in add.into_iter().enumerate() {
-            let tris = tris_of(&piece, first + k as u32, &mut c.cells);
-            let on = match c.terrain {
-                Some(_) => on
-                    .next()
-                    .unwrap_or_else(|| vec![false; piece.triangles.len()]),
-                None => Vec::new(),
-            };
-            c.pieces.push(Arc::new(PieceCut { piece, tris, on }));
+            list_in(&mut c.cells, first + k as u32, &piece.tris);
+            c.pieces.push(piece);
         }
         first
     }
