@@ -45,6 +45,7 @@ export class MaterialLib {
       const glow = opts.glow ?? (look.emissive ? 1 : 0);
       const Mat = opts.surface ? KitSurfaceMaterial : opts.vertexGlow && opts.vertexColors && glow > 0 ? VertexGlowMaterial : THREE.MeshStandardMaterial;
       const mat = new Mat({ color: opts.vertexColors ? '#ffffff' : c, roughness: opts.finish === 'kit-metal' ? 0.32 : look.roughness, metalness: opts.finish === 'kit-metal' ? 0.25 : look.metalness, vertexColors: !!opts.vertexColors, transparent: !!look.transparent, opacity: look.opacity ?? 1, depthWrite: !look.transparent, side: opts.side ?? THREE.FrontSide });
+      if (kind && !opts.surface && !opts.buildingFinish && !glow) mat.userData.madeOf = kind;   // #11531: the look gives one flat colour of these a grain (rendering/look/groups/weather.ts)
       if (opts.surface) { mat.userData.kitSurface = { ...opts.surface }; // Y1: kept by clones (userData is copied)
         // PERF-BATCH: the god surface shades in the shape's own metres (the per-vertex edenSurf attribute), so meshes
         // sharing this material merge without change; only its foliage class seeds a hue from the object origin.
