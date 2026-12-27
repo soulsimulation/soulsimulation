@@ -8,6 +8,7 @@ import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
+import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
  *  ground point: how far ahead of it, (how high,) how far to its right. */
@@ -79,7 +80,8 @@ function leversOf(entry: unknown): BodySlot['levers'] | null {
 }
 
 /** #4932: how high over the thing's base (mm) the feet of whoever sits at `at` rest: at the contact point its entry has before
- *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest). What is pedalled has its cranks (`pedalsOf`). */
+ *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest), else on the floor drawn there (#11278,
+ *  `floorUnder`). What is pedalled has its cranks (`pedalsOf`). */
 function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
   const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
   if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
@@ -88,7 +90,7 @@ function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number 
     const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
     return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
   });
-  return on.length ? Math.max(...on) : undefined;
+  return on.length ? Math.max(...on) : floorUnder(e.looks?.shape?.shapes, at, yawMdeg);
 }
 
 /** A body's place; `line` (#10926): its thing goes along its line while somebody sits there. */
