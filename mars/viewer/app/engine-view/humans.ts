@@ -2158,7 +2158,7 @@ export class HumanViews {
         }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         // (#11263: a hand laid on its place takes its whole arm along: that arm is eased in and out as one)
-        const weight=(act.handWeights?.[left?0:1]??1)*(act.meet?wgt:1), pull=act.meet?1:wgt;
+        const m=act.meet?.[left?0:1], weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
         arm.upper.getWorldPosition(_s);
         // entry 36: a goal on a fixed thing (the mic's grip) is placed from the body root at its own height above the floor
@@ -2202,7 +2202,7 @@ export class HumanViews {
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
         const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
         // #11263: the hand of one who greets another goes to where the two meet, held as the act has it
-        if(act.meet){const m=act.meet,way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(_fwd,g[0]).addScaledVector(_right,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
+        if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(_fwd,g[0]).addScaledVector(_right,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
           t.lerp(way(m.off,V().set(m.at[0],m.at[1],m.at[2])),m.k);way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
