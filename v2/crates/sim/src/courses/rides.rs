@@ -844,7 +844,7 @@ mod tests {
         let tables: Vec<Table> = horses.iter().map(|r| r.course.load().unwrap()).collect();
         assert_eq!(tables.len(), 6);
         let period = tables[0].period;
-        let (mut stood, mut longest, mut turned, mut most) = (0, 0, 0, 0);
+        let (mut stood, mut longest, mut turned, mut most) = (0, 0, 0_i64, 0);
         let mut was = tables[0].yaw(0).unwrap().unwrap();
         for at in (0..2 * period).step_by(50_000) {
             let still = tables.iter().map(|t| t.stopped(at).unwrap().is_some());
