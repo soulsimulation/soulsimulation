@@ -103,7 +103,7 @@ test('behind the card only the overview is filmed, however long it is up; the st
 });
 
 test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
-  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }), f = await film(p, 0, 70);
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }); assert.equal(p.b.opensOnOverview, true, 'said before its first picture'); const f = await film(p, 0, 70); assert.equal(p.b.opensOnOverview, false);
   assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== OVER && q.shot !== 'first-move')!;
   assert.ok(off >= OPENS.stands && off < OPENS.stands + .5, `it stands ${off} s`); assert.ok(first.t - off >= 8 && first.t - off <= 14.2);
   assert.ok(apart(first.pose.position, [6, 2, 6]) < 1e-6, 'the scene\'s own picture'); assert.ok(f.filter(q => q.t <= first.t).every(q => q.pose.fov === 45));
