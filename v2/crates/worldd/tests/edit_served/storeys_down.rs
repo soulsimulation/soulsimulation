@@ -114,6 +114,8 @@ struct Down {
     others: usize,
     /// Who of those says that it stays, once it was asked aside.
     stays: bool,
+    /// It was invited to the take-apart too, and has not answered.
+    invited: bool,
     /// They stand up on it.
     up: bool,
     /// Without them led off, up there by a walk down, it does not come down.
@@ -176,6 +178,7 @@ fn set_up_as(
         lay,
         built,
         (rest, stand, others),
+        false,
     )
     .expect("all of it stands")
 }
@@ -191,10 +194,12 @@ fn goes_up_past(
     past: Past,
 ) {
     let on = (&(|_: &str| None) as Lay<'_>, stand, 1);
-    comes_up_first(tag, plan, (set, souls, None), lay, Some(Some(past)), on);
+    let built = Some(Some(past));
+    comes_up_first(tag, plan, (set, souls, None), lay, built, on, false);
 }
 
 /// [`set_up_as`], its parts put up by the Souls first where `built` is stated. None for a way up past somebody: that is all.
+/// `invites`: the first offers the take-apart to the second, who takes it, and to the last, who has no part in it.
 fn comes_up_first(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
@@ -202,6 +207,7 @@ fn comes_up_first(
     lay: Lay<'_>,
     built: Option<Option<Past>>,
     (rest, stand, others): (Lay<'_>, &[(i64, i64)], usize),
+    invites: bool,
 ) -> Option<Down> {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -351,12 +357,22 @@ fn comes_up_first(
     }
     let kind = "mars:take_apart_activity";
     let pin = pinned_activity(&w, kind);
-    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    let got = if invites {
+        let to = [1, hands.len() - 1].map(|k| body_of(&w, w.souls[k]).to_value());
+        let role = Value::Text(Name::new("mars:front").unwrap());
+        let offer = [(1, pin), (2, role), (3, Value::Array(to.into()))];
+        hands[0].act("activity:offer", site, offer.into())
+    } else {
+        hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]))
+    };
     assert_eq!(got.kind, 1, "{got:?}");
     let apart = created_by(&w, &got.entries, &format!("{kind}@"));
     let join = hands.len() - others;
-    for (k, h) in hands.iter_mut().take(join).enumerate() {
-        let got = h.act("activity:join", apart, BTreeMap::new());
+    let joining = hands.iter_mut().take(join).enumerate();
+    for (k, h) in joining.skip(usize::from(invites)) {
+        let takes_it = invites && k == 1;
+        let verb = ["activity:join", "activity:accept"][usize::from(takes_it)];
+        let got = h.act(verb, apart, BTreeMap::new());
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
     let parts = (1u64..)
@@ -378,6 +394,7 @@ fn comes_up_first(
         read,
         others,
         stays: false,
+        invited: invites,
         up: false,
         leads: false,
         answers: false,
@@ -796,6 +813,18 @@ impl Down {
                 let k = self.bodies.iter().position(|b| *b == who).unwrap();
                 let got = self.hands[k].act("activity:decline", self.apart, BTreeMap::new());
                 assert_eq!(got.kind, 1, "Soul {k} says that it stays: {got:?}");
+                if self.invited {
+                    let log = logged(&self.w);
+                    let of = (log.iter().flat_map(|p| &p.effects))
+                        .filter(|e| got.entries.contains(&e.envelope.sequence));
+                    let names: BTreeSet<&str> = of
+                        .flat_map(|e| e.events.iter().flatten())
+                        .map(|v| v.name.as_str())
+                        .collect();
+                    for n in ["souls:stays", "souls:offer-declined"] {
+                        assert!(names.contains(n), "its no says {n}: {names:?}");
+                    }
+                }
                 println!("tick {at} STAYS Soul {k}");
                 said = true;
             }
@@ -1322,6 +1351,13 @@ fn i9142_nobody_is_kept_holding_a_long_chest_over_one_who_stays() {
 /// A timber shade without its cloth, taken down by five, with a sixth who has nothing to do with it where a rail is to
 /// lie, and says that it `stays` or says nothing.
 fn shade_past(tag: &str, stays: bool) {
+    let mut down = shade_down(tag, false);
+    down.stays = stays;
+    down.all_down(&|_| true, false);
+}
+
+/// [`shade_past`]'s shade, its take-apart opened: `invites` as [`comes_up_first`] has it.
+fn shade_down(tag: &str, invites: bool) -> Down {
     let bent = super::member_crew::bent_of([2, 3]);
     let plan = ("shade_site", &[("timber_bent", bent)][..]);
     let lay = |label: &str| {
@@ -1335,8 +1371,15 @@ fn shade_past(tag: &str, stays: bool) {
     let mut stand: Vec<_> = (-2..=2).map(|k| (-6_500, k * 1_000)).collect();
     stand.push((2_600, 0));
     let set = (4, 6, None);
-    let mut down = set_up_as(tag, plan, set, &lay, false, (&|_| None, &stand, 1));
-    down.stays = stays;
+    let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
+    comes_up_first(tag, plan, set, &lay, None, on, invites).expect("all of it stands")
+}
+
+/// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.
+#[test]
+fn i11082_one_invited_to_the_build_that_it_is_in_the_way_of_says_no_to_both() {
+    let mut down = shade_down("11082-invited", true);
+    down.stays = true;
     down.all_down(&|_| true, false);
 }
 

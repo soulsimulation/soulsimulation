@@ -6063,13 +6063,16 @@ impl Engine {
             }
             Verb::Decline => {
                 let offer = target("decline-needs-an-offer")?;
-                // #11082: whom a build asked aside says so that it stays.
-                if self.asked_aside.stays(offer, a.body) {
+                // #11082: whom a build asked aside says so that it stays. Invited to that build as well, it says no to
+                // both: its asker hears it, and the offer waits for it no longer.
+                let stays = self.asked_aside.stays(offer, a.body);
+                let declined = e.decline(&mut tree, &mut self.due, ask, a.body, offer);
+                if stays {
                     let by = (a.id, a.soul);
                     self.out
                         .push(crate::unstick::stays(now, by, (a.body, offer)));
                 } else {
-                    e.decline(&mut tree, &mut self.due, ask, a.body, offer)?;
+                    declined?;
                 }
             }
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
