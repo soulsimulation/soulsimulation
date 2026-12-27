@@ -122,10 +122,8 @@ mod tests {
     /// Every case is answered here as the author's tool answers it (`tools/entry/handed.test.mjs` runs the same file).
     #[test]
     fn i10932_each_case_is_answered_in_the_words_the_authors_tool_gives() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../packages/form-rules/cases/words/handed.json"
-        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let path = root.join("packages/form-rules/cases/words/handed.json");
         let doc = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         let text = |c: &Json, k: &str| c.get(k).and_then(Json::str).unwrap().to_owned();
         let whole = text(&doc, "whole");
