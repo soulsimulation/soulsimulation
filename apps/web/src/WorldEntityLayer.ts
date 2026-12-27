@@ -2140,6 +2140,9 @@ export class WorldEntityLayer {
   private groundNext: Terrain | null = null;
   private groundMaker: GroundMaker | null = null;
   private groundAsked = false;
+  /** #11471: things that only go up or down while other ground is on its way, and how high they come to stand: the ground takes them along (ground-maker.ts). */
+  readonly rising = new Map<string, number>();
+  private get groundComes(): boolean { return !this.back && !!this.groundShown && (!!groundTime.named || this.groundShown !== groundTime.now || !!this.groundMaker?.busy); }
   /** `count` goes up when the ground shown has other heights than before, by an edit or by looking back in time. */
   readonly groundChanges = { count: 0 };
   /** The rectangle `[x0, z0, x1, z1]` (m) in which the ground shown has changed since `count` was `since`; all of the ground
@@ -2289,6 +2292,8 @@ export class WorldEntityLayer {
       // The parent or slot can change without changing the world pose. Resolve its host again even when no easing is needed.
       if (existing.interior) existing.interior.stale = true;
       this.live.add(e.id); this.touchDependents(e.id);
+      const was = existing.to.p;
+      if (!ease && existing.to.s === wp.s && was.x === target.x && was.z === target.z && (was.y !== target.y || this.rising.has(e.id)) && this.groundComes) { this.rising.set(e.id, target.y); target.y = was.y; } else this.rising.delete(e.id);
       // lane PERF-SNAPSHOT: a settled thing asked to stay where it is (a resync, a parent's children re-posed) is left
       // alone: its pose is not re-eased, so it stays settled (frozen on the phone tier) and nothing flashes
       if (!ease && existing.settled && existing.to.p.equals(target) && existing.to.s === wp.s && existing.obj.rotation.y === wp.yaw && (!Array.isArray(e.r) || (existing.obj.rotation.x === e.r[1] && existing.obj.rotation.z === e.r[2]))) return;
