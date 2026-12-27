@@ -4456,6 +4456,8 @@ mod mended_fork;
 mod panel_stage;
 #[path = "edit_served/parts_anywhere.rs"]
 mod parts_anywhere;
+#[path = "edit_served/parts_turned.rs"]
+mod parts_turned;
 #[path = "edit_served/past_uploads.rs"]
 mod past_uploads;
 #[path = "edit_served/put_off_surface.rs"]
