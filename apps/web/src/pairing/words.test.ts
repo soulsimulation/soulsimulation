@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, pairWords, refusedLine, SOULS_MOST, stillWaiting } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, loginWords, pairWords, refusedLine, SOULS_MOST, stillWaiting } from './words.ts';
 
 test('#9850: a fault of the directory\'s says to try again, never to ask for a new code', () => {
   for (const fault of ['keys-unavailable', 'store', 'store-unreachable', 'tokens-file']) {
@@ -114,4 +114,16 @@ test('#7891: the one screen follows only its own sign-in\'s way back, and only f
   assert.equal(suggestSoulName(() => 0.999999), suggestSoulName(() => 0.999999));
   assert.equal(oneRefused('name-taken', 'Eden', 'Ash'), 'Another Soul in Eden is called Ash. Choose another name.');
   assert.match(oneRefused('unknown-code', 'Eden', 'Ash'), /^Not approved: /);
+});
+
+test('an operator\'s login says what the world page\'s card says it grants, and a refusal says what is missing', () => {
+  const operators = loginWords(true), own = loginWords(false);
+  const card = readFileSync(new URL('../god-ui/ApprovalDialog.tsx', import.meta.url), 'utf8').replaceAll("\\'", "'");
+  assert.ok(card.includes(operators.what!), 'the two cards grant the same in the same words');
+  const days = /pub\(crate\) const OPERATOR_DAYS: u64 = (\d+);/.exec(readFileSync(new URL('../../../../v2/crates/directoryd/src/pairing/account.rs', import.meta.url), 'utf8'))![1];
+  assert.ok(operators.what!.startsWith(`For ${days} days `) && operators.approved.endsWith(`for ${days} days.`));
+  assert.doesNotMatch(Object.values(own).join(' '), /operator/);
+  assert.match(refusedLine('not-an-operator'), /not an operator of this site.*approve this again/);
+  assert.equal(stillWaiting('not-an-operator'), true, 'the request waits on: the role can be given and Approve pressed again');
+  assert.doesNotMatch(refusedLine('operator-confirm'), /operator-confirm|new code/);
 });
