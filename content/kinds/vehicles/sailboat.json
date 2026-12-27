@@ -13,7 +13,7 @@
     "port": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-300],"stand":"west_landing","board_mm":4000},
     "starboard": {"admits":"body","posture":"sit","most":1,"at_mm":[500,750,-300],"stand":"east_landing","board_mm":4000},
     "port_aft": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-1500],"stand":"west_landing","board_mm":4000},
-    "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[0,750,-1900],"stand":"east_landing","board_mm":4000}
+    "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[350,750,-1900],"stand":"east_landing","board_mm":4000}
   },
   "geometry": {"bounds_mm":[3000,6500,5000]},
   "forms": {
