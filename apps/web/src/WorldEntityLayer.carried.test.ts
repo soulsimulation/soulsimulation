@@ -105,16 +105,20 @@ test('#8444: whoever rides a part goes with it in the same frame in which the wh
 
 test('#11206: looking back, whoever is on a see-saw goes with the plank as it lay then, not as it lies now', () => {
   const e = JSON.parse(readFileSync(new URL('play/see_saw.json', kinds), 'utf8')), def = defOf(e), pose = { p: [15, 1.2, 106] as const, q: [Math.cos(.3), 0, Math.sin(.3), 0] as const };
-  // each picture as the layer places it: today's by its own place, the one of then on its stand (pictureThen)
-  const [now, then] = framesOf(e).slice(0, 2).map(({ label, state }: { label: string; state: unknown }) => {
+  // each picture as the layer places it: today's by its own place, the one of then on its stand (pictureThen), which the frame has not worked out yet
+  const [now, then] = framesOf(e).slice(0, 2).map(({ label, state }: { label: string; state: unknown }, i: number) => {
     const obj = buildKit(def.make.args, { materials, state, tint: (_k: unknown, c: string) => c } as never), stand = new THREE.Group(); stand.add(obj);
     applyLook(obj, { entity: { id: `x ${label}`, def: def.name, state }, def: { ...def, components: def.components ?? {} }, args: def.make.args, baked: def.size, state, materials, preview: true } as never);
-    stand.position.set(...pose.p); stand.quaternion.set(pose.q[1], pose.q[2], pose.q[3], pose.q[0]); stand.updateMatrixWorld(true); return stand;
+    stand.position.set(...pose.p); stand.quaternion.set(pose.q[1], pose.q[2], pose.q[3], pose.q[0]); if (i === 0) stand.updateMatrixWorld(true); return stand;
   });
-  const layer = layerOf(now, new Map([['x', null]])), past = (layer as unknown as { past: Map<string, unknown> }).past, up = (end: string) => { const at = V().fromArray(e.slots[end].at_mm.map((x: number) => x / 1000)).applyMatrix4(now.matrixWorld); return Math.round((at.clone().applyMatrix4(layer.drawnMoveAt('x', at.toArray()) ?? M()).y - at.y) * 1000); };
-  assert.deepEqual(['end_1', 'end_2'].map(up), [-251, 250], 'today');
+  const layer = layerOf(now, new Map([['x', null]])), past = (layer as unknown as { past: Map<string, unknown> }).past, up = (end: string, on = now.matrixWorld) => { const at = V().fromArray(e.slots[end].at_mm.map((x: number) => x / 1000)).applyMatrix4(on); return Math.round((at.clone().applyMatrix4(layer.drawnMoveAt('x', at.toArray()) ?? M()).y - at.y) * 1000); };
+  const ends = (on?: THREE.Matrix4) => ['end_1', 'end_2'].map((end) => up(end, on));
+  assert.deepEqual(ends(), [-251, 250], 'today');
   past.set('x', { pose: null }); past.set('x@then', { pose, made: { object: then } });
-  assert.deepEqual(['end_1', 'end_2'].map(up), [250, -251], 'then');
+  assert.deepEqual(ends(), [250, -251], 'then');
+  // gone on by one frame, and turned: its riders are asked for before anything has worked out where it stands now
+  then.position.set(17, 1.2, 104); then.rotation.y = 2; const on = M().compose(then.position, then.quaternion, then.scale);
+  assert.deepEqual(ends(on), [250, -251], 'a frame later');
   past.set('x@then', { pose: null, made: { object: then } });
-  assert.deepEqual(['end_1', 'end_2'].map(up), [-251, 250], 'one that is not shown carries nobody');
+  assert.deepEqual(ends(), [-251, 250], 'one that is not shown carries nobody');
 });
