@@ -9,6 +9,15 @@ const C = { stone: '#b9b3a6', concrete: '#a9a49a', oak: '#9a6b43', walnut: '#5e3
   red: '#c23a2b', glass: '#bcd9e0', flame: '#ffb347', white: '#f4f2ec', sage: '#3f6b5c', terracotta: '#c46a43', mustard: '#d9a63a', teal: '#2f6b6b', soot: '#2b2623', orange: '#f07c2a',
   brick: '#9b5a43', slate: '#4f5559', felt: '#2f6b4a', dirt: '#7a5a3c', rust: '#8a4f32', navy: '#2f4a6b', smoke: '#9a9894' };
 const PI = Math.PI;
+/** #11264: one lies on the hammock's cloth, so it is open and hollow, its upper side at the place's height: three lengths of one cut (flat
+ *  in the middle, the ends rising to a bar), a stripe along it, and two ropes from each bar to its post. */
+function hammockCloth() {
+  const Y = 0.774, MID = 0.75, END = 0.5, rise = 5 * PI / 180, upper = [[-0.38, 0.018], [-0.26, 0.004], [-0.15, 0], [0.15, 0], [0.26, 0.004], [0.38, 0.018]];
+  const cut = [...upper, ...upper.map(([x, y]) => [x, y - 0.012]).reverse()].map(([x, y]) => [x, -y]), out = MID + END * Math.cos(rise), up = Y + END * Math.sin(rise);
+  return [extrude([-MID, Y, 0], cut, 2 * MID, 'cloth', { pitch: PI / 2, yaw: PI / 2, round: 0 }), box([0, Y + 0.002, 0], [2 * MID, 0.008, 0.2], 'stripe'), ...[-1, 1].flatMap((s) => [
+    extrude([s * MID, Y, 0], cut, END, 'cloth', { pitch: PI / 2 - rise, yaw: s * PI / 2, round: 0 }), box([s * (MID + out) / 2, (Y + up) / 2 + 0.002, 0], [END, 0.008, 0.2], 'stripe', { roll: s * rise }),
+    cyl([s * out, up + 0.018, 0], 0.018, 0.8, 'rope', { seg: 4, pitch: PI / 2 }), ...[-1, 1].map((e) => limb([s * 1.6, 1.5, 0], [s * out, up + 0.018, e * 0.38], 0.012, 'rope', { kind: 'cyl', seg: 3 }))])];
+}
 const withRole = (role, pivot, shapes) => dslWithRole(role, pivot, shapes).map((s) => (s.__cbox ? { ...s, o: { ...s.o, role: s.role, pivot: s.pivot } } : s));
 const when = (w, shapes) => !w ? shapes : shapes.map((s) => (s.__cbox ? { ...s, o: { ...s.o, when: w } } : { ...s, when: w }));
 /** A straight bar from a to b (a box yawed in plan, or a limb when it climbs). */
@@ -630,8 +639,7 @@ const bedKit = [
   vocabDef({ ...BED, name: 'hammock', synonyms: ['sling bed', 'garden hammock', 'rope hammock', 'swinging bed'],
     description: 'A striped canvas hammock (3.2 m between two wooden posts) slung 0.8 m above the ground; one person lies in it and sways.',
     ranges: { sx: [0.7, 1.4], sy: [0.8, 1.2], sz: [0.7, 1.4] },
-    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...withRole('hang', [0, 1.5, 0], [...[-1, 1].map((s) => limb([s * 1.6, 1.5, 0], [s * 1.0, 0.85, 0], 0.012, 'rope', { kind: 'cyl', seg: 3 })), // #11134: it hangs, as its kind's entry says
-      sph([0, 0.85, 0], 1.0, 'cloth', { seg: 8, scale: [1, 0.22, 0.4] }), sph([0, 0.86, 0], 0.95, 'stripe', { seg: 8, scale: [1, 0.2, 0.28] })])],
+    shapes: [...[-1.6, 1.6].map((x) => cyl([x, 0.9, 0], 0.07, 1.8, 'wood', { seg: 6 })), ...withRole('hang', [0, 1.5, 0], hammockCloth())], // #11134: it hangs, as its kind's entry says
     palette: { wood: '#7a5a3c', rope: '#d8c49a', cloth: '#c8553d', stripe: C.cream }, slots: [{ id: 'hammock', kind: 'bed', p: [0, 0.8, 0], yaw: PI / 2, height: 0.8, accepts: { tags: ['body'] }, capacity: 1 }] }),
   vocabDef({ ...BED, name: 'cot', synonyms: ['camp bed', 'folding bed', 'army cot', 'campbed', 'stretcher bed'],
     description: 'A folding camp bed (0.75 × 1.95 m, 0.45 m high): a canvas sling on a crossed frame with a rolled blanket; for a tent, a shelter or a spare room.',

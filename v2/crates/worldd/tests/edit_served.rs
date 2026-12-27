@@ -4345,6 +4345,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/one_place.rs"]
+mod one_place;
 #[path = "edit_served/operator.rs"]
 mod operator;
 #[path = "edit_served/room_in_a_place.rs"]
@@ -4372,6 +4374,8 @@ mod creator_bay;
 #[path = "edit_served/sit_by_kind.rs"]
 mod sit_by_kind;
 
+#[path = "edit_served/shuts_off.rs"]
+mod shuts_off;
 #[path = "edit_served/six_beam.rs"]
 mod six_beam;
 #[path = "edit_served/slow_edit.rs"]
