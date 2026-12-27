@@ -15,6 +15,20 @@ export function mine(state, { id = null, name = null } = {}) {
   return souls.find((s) => id && s.id === id) ?? souls.find((s) => name && s.name && s.name.toLowerCase() === name.toLowerCase()) ?? null;
 }
 
+/** #11402: whether what `soul` said since `before` could be read in one of `states` while a mark over its head said that it speaks.
+ *  Its words stand over its head, on its own open card, or in a subtitle with its name; the page shows them in one place at a time. */
+function wordsShown(soul, before, states) {
+  const old = new Set((before?.speech ?? []).map((w) => `${w.soul}|${w.tick}`));
+  const said = [...new Set(states.flatMap((s) => s?.speech ?? []).filter((w) => w.soul === soul?.id && w.text && !old.has(`${w.soul}|${w.tick}`)).map((w) => bare(w.text)))];
+  if (!said.length) return [false, 'no words from my Soul'];
+  // a bubble cuts a long line, and a subtitle shows it part by part
+  const its = (w) => (w.where === 'above' ? w.soul === soul.id : w.who === soul.name && (w.where !== 'card' || w.of === soul.name)) && !!bare(w.text) && said.some((t) => t.includes(bare(w.text)));
+  const at = states.map((s) => ({ words: s?.shown?.words?.find(its), mark: !!s?.shown?.marks?.includes(soul.id) })), both = at.find((x) => x.words && x.mark), seen = both ?? at.find((x) => x.words);
+  const place = { above: 'over its head', card: 'on its open card', subtitle: 'in a subtitle with its name' }[seen?.words.where];
+  return both ? [true, `"${both.words.text.slice(0, 60)}" ${place}, and a mark over its head`] : [false, seen ? `its words stood ${place}, but no mark over its head` : 'its words could not be read anywhere on the screen'];
+}
+const bare = (text) => String(text ?? '').replace(/🔒|…/g, '').replace(/\s+/g, ' ').trim();
+
 /** The checks every step gets, then the step's own (`step.checks`). → [{check, ok, detail, severity}] */
 export function checkStep(step, { before, after, trail = [], soul, consoleErrors = [] }) {
   const out = [], add = (check, ok, detail, severity = 'major') => out.push({ check, ok: !!ok, detail, severity });
@@ -37,6 +51,7 @@ export function checkStep(step, { before, after, trail = [], soul, consoleErrors
     if (c === 'near' && step.near) { const d = a?.p ? Math.hypot(a.p[0] - step.near[0], a.p[2] - step.near[1]) : null; add('near-target', d != null && d < NEAR_M, d == null ? 'no position' : `${d.toFixed(1)} m from it`); }
     if (c === 'seated') { const any = [a, ...trail.map((t) => mine(t, soul))].some((s) => s?.doing === 'seated' || s?.seatHeight != null); add('seated', any, `doing ${a?.doing ?? '?'}, seat ${a?.seatHeight ?? 'none'}`); }
     if (c === 'spoke') { const said = [after, ...trail].flatMap((t) => t?.speech ?? []).filter((w) => w.soul === a?.id || w.who === a?.name); const doing = [a, ...trail.map((t) => mine(t, soul))].some((s) => s?.doing === 'speaking'); add('spoke', said.length || doing, said.length ? `said "${String(said.at(-1).text ?? '').slice(0, 80)}"` : (doing ? 'speaking' : 'no words from my Soul')); }
+    if (c === 'shown') add('words-shown', ...wordsShown(a, before, [...trail, after]));
     if (c === 'held') { const held = [a, ...trail.map((t) => mine(t, soul))].find((s) => s?.prop); add('held-item', !!held, held ? `holding ${held.prop}` : 'nothing in hand'); }
     if (c === 'rose') { const top = Math.max(...[a, ...trail.map((t) => mine(t, soul))].filter((s) => s?.p).map((s) => s.p[1])); add('rose', b?.p && top - b.p[1] > 2, b?.p ? `highest ${(top - b.p[1]).toFixed(1)} m above the start` : 'no position'); }
     if (c === 'activity') { const acts = [...new Set([a, ...trail.map((t) => mine(t, soul))].map((s) => s?.activity).filter((x) => x && !['idle', 'walk', 'posture'].includes(x)))]; add('activity', acts.length, acts.length ? acts.join(', ') : `only ${[...new Set(trail.map((t) => mine(t, soul)?.activity))].join(', ') || 'nothing'}`); }

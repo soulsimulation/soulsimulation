@@ -54,8 +54,9 @@ export async function sheets({ film, out, cuts = false }) {
   return { seconds, minutes: minutes.length, files };
 }
 
-if (isMain(import.meta.url)) {
+async function main() {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : null; };
   if (!opt('film') || !opt('out')) { console.error('sheets.mjs --film <file.mp4> --out <folder> [--cuts]'); process.exit(2); }
   console.log(JSON.stringify(await sheets({ film: opt('film'), out: opt('out'), cuts: a.includes('--cuts') })));
 }
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 1; });

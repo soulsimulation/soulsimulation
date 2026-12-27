@@ -27,7 +27,6 @@ const LIBRARY_LATER: Record<string, string> = {
   'locks/street_cabinet.json': 'the inside stands clear of the walls',
   'plants/flower_bed.json': 'four blossoms stand beside their stems',
   'rest/hammock.json': 'the ropes end short of the cloth; mending them moves what the hammock blocks',
-  'scenery/buffer_stop.json': 'the rails and the lamp stand clear of the block',
   'scenery/debris_pile.json': 'two bricks and a plank lie above the heap',
   'scenery/dome_roof.json': 'four windows stand off the dome',
   'scenery/drinks_fridge.json': 'the door handle stands 4 cm off the door',
