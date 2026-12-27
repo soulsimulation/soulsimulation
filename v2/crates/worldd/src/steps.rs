@@ -3697,9 +3697,13 @@ impl Engine {
                         joins.insert((activity, m.body), m.intent);
                     }
                     let wait = match r.tested {
-                        Some(body) => {
-                            let said = self.with_asked(activity, r.refusal, Some(body));
-                            BuildWait::Refused(said, Some(body))
+                        Some(tested) => {
+                            let mut said = self.with_asked(activity, r.refusal, Some(tested));
+                            if let (None, sim::activity::Tested::Body(who)) = (child, tested) {
+                                let rest = self.rest_waits(&tree, (activity, plan), who);
+                                said.detail.push_str(&rest);
+                            }
+                            BuildWait::Refused(said, Some(tested))
                         }
                         None => {
                             let by = self.under_crew(&tree, b, activity, &r.refusal, now);

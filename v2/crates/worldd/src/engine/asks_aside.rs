@@ -260,6 +260,9 @@ impl Engine {
             said.filter(|((build, id), w)| *build == parent && w.stays && b.moving(*id).is_none());
         let stay: Vec<Id> = said.map(|((_, id), _)| *id).collect();
         for who in stay {
+            if let Some(asm) = self.asm.as_mut() {
+                asm.passed_for_one_who_stays(plan, who);
+            }
             if b.runner.staying.insert(who) {
                 self.asked_aside.1.insert(who);
                 // The place its last walk was granted is free: where it stands it keeps the room that anybody does.
@@ -413,6 +416,34 @@ impl Engine {
                 self.push(vec![led], None);
                 // Where it stands now it is asked anew.
                 self.asked_aside.0.remove(&(parent, by));
+            }
+        }
+    }
+
+    /// What build `activity` of `plan` says besides when it finds nothing to begin with for `who`, who said that it stays:
+    /// how much stands, and that the rest waits for them. Nothing where any other place waits for something else.
+    pub(super) fn rest_waits(&self, tree: &Tree, (activity, plan): (Id, Id), who: Id) -> String {
+        let read = || {
+            let way = self.asked_aside.0.get(&(activity, who));
+            way.filter(|w| w.told && w.stays)?;
+            let kind = tree.node(tree.handle(activity)?)?.kind();
+            let asm = self.asm.as_ref().filter(|_| !self.member_takes_apart(kind))?;
+            let waits = asm.structure().waits(tree, plan)?;
+            let open = || waits.iter().filter(|(_, on)| on.is_empty());
+            let theirs = |slot: u64| asm.passed_over_for(plan, slot) == Some(who);
+            // An outer place of a row waits for the inner one.
+            let hangs = |slot: u64| self.inner_first(tree, plan, &waits, slot).is_some();
+            let only = open().all(|(slot, _)| theirs(*slot) || hangs(*slot));
+            let any = open().any(|(slot, _)| theirs(*slot));
+            (only && any).then(|| (crate::assembly::filled(tree, plan), waits.len()))
+        };
+        let who = show(who);
+        match read() {
+            None => String::new(),
+            Some((0, all)) => format!(" None of the {all} parts can go in before {who} goes."),
+            Some((stand, rest)) => {
+                let all = stand + rest;
+                format!(" {stand} of {all} parts stand; the rest can go in only once {who} goes.")
             }
         }
     }

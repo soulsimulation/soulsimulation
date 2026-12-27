@@ -25,6 +25,8 @@ use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
+/// How long nothing goes in any more for a build to be at rest that goes without the place of one who stays for good.
+const FOR_GOOD: Duration = Duration::from_secs(230);
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
 /// How long one who was asked to make room has to answer, µs of world time: from then, or from its first act since.
@@ -425,6 +427,8 @@ enum Past {
     Goes,
     /// They say that they stay, and go once nothing more has gone in for two and a half minutes, so many parts at least in.
     Stays(usize),
+    /// They say that they stay, and never go: just so many parts go in, and then the build says so and is at rest.
+    StaysForGood(usize),
 }
 
 /// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled: but for the
@@ -450,7 +454,8 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
     let (mut asked, mut led, mut said, mut gone) = (None, None, None, None);
     let bodies: Vec<Id> = hands.iter().map(|h| body_of(w, h.soul)).collect();
     let mut shown = 0;
-    let mut told = None;
+    let mut told: Option<String> = None;
+    let stood = other_body.map(|b| body_at(w, b));
     while filled < set {
         let news = read.read_on();
         let events = news.iter().flat_map(|p| &p.effects).flat_map(|e| {
@@ -479,7 +484,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
                         (Past::Goes, Some(to)) => {
                             h.walk_to(to.on, Vec3::new(to.at[0], to.at[1], to.at[2]));
                         }
-                        (Past::Stays(_), _) if said.is_none() => {
+                        (Past::Stays(_) | Past::StaysForGood(_), _) if said.is_none() => {
                             let got = h.act("activity:decline", build, BTreeMap::new());
                             assert_eq!(got.kind, 1, "it says that it stays: {got:?}");
                             said = Some(world_tick(w));
@@ -546,6 +551,26 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
                 assert!(world_since(w, went) <= GOES_ON, "it goes on by itself");
             }
         }
+        if let Some((_, Past::StaysForGood(most))) = &other
+            && world_since(w, progress) > FOR_GOOD
+        {
+            let who = show(other_body.expect("it has a body"));
+            let t = read.copy.tree();
+            println!("STAYED {filled} of {set} in, says {told:?}");
+            assert_eq!(filled, *most, "all that does not need its place");
+            let rest = match filled {
+                0 => format!("None of the {set} parts can go in before {who} goes."),
+                n => format!("{n} of {set} parts stand; the rest can go in only once {who} goes."),
+            };
+            let says = |words: &str| told.as_ref().is_some_and(|s| s.contains(words));
+            assert!(says(&rest) && says(&format!("{who} says that it stays.")), "{told:?}");
+            // The same part is not lifted over and over for a place that is as it was.
+            assert!(says(" minutes have passed"), "{told:?}");
+            let holds = |b: &&Id| sim::slots::hands::on_load(t, **b).is_some();
+            assert_eq!(bodies.iter().find(holds), None, "nobody is left with a part");
+            assert_eq!(other_body.map(|b| body_at(w, b)), stood, "it is not moved");
+            break;
+        }
         assert!(
             world_since(w, progress) <= STOPPED,
             "{filled} of {set} went up: {:?}",
@@ -554,7 +579,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
         pass(w, Duration::from_millis(250));
     }
     if let Some(does) = past {
-        println!("UP {does:?}: {set} parts in {} ticks", world_tick(w) - from);
+        println!("UP {does:?}: {filled} parts in {} ticks", world_tick(w) - from);
         assert!(asked.is_some(), "it was asked");
         // Whoever sets off but finds a held part across their own way ends short, and says nothing more: led then.
         println!("UP {does:?}: led {}", led.is_some());
@@ -1381,8 +1406,13 @@ fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
 /// The row of two bays and two storeys put up by six, with a seventh who has nothing to do with it where its first frame
 /// goes.
 fn row_goes_up(tag: &str, set: usize, past: Past) {
+    row_goes_up_past(tag, set, (0, 0), past);
+}
+
+/// The same with the seventh where it `stands`, mm from its middle.
+fn row_goes_up_past(tag: &str, set: usize, stands: (i64, i64), past: Past) {
     let mut stand: Vec<_> = [-3, -2, -1, 1, 2, 3].map(|k| (-6_000, k * 1_000)).to_vec();
-    stand.push((0, 0));
+    stand.push(stands);
     let plan = ("deck_row_2_storey_2", &[][..]);
     goes_up_past(
         tag,
@@ -1415,6 +1445,21 @@ fn i11082_a_shade_goes_up_where_one_stands_who_goes_when_asked() {
 #[test]
 fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
     shade_goes_up("11082-shade-up-stays", IN_A_BENTS_PLACE, Past::Stays(0));
+}
+
+/// Both its bents are held until its rails brace them: without the one, none of it can stand.
+#[test]
+fn i11082_a_shade_says_that_nothing_can_go_in_before_one_who_stays_for_good_goes() {
+    let past = Past::StaysForGood(0);
+    shade_goes_up("11082-shade-up-for-good", IN_A_BENTS_PLACE, past);
+}
+
+/// Where the row's last frame goes: the bay without it goes up, both its storeys.
+#[test]
+#[ignore = "nightly: a bay of two storeys put up, 22 parts one after another"]
+fn i11082_a_row_goes_up_but_for_the_bay_of_one_who_stays_for_good() {
+    let past = Past::StaysForGood(22);
+    row_goes_up_past("11082-row-up-for-good", 43, (0, 2_896), past);
 }
 
 #[test]

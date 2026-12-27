@@ -1516,6 +1516,17 @@ struct Skipped {
     /// #9142: the parts its crews had no way there with. Another like them may lie where there is one: empty where it is
     /// passed over for any part.
     no_way: std::collections::BTreeSet<Id>,
+    /// #11082: whether the body named said that it stays there: with nothing changed, it is tried again more and more seldom.
+    stays: bool,
+}
+
+impl Skipped {
+    /// It says that it is for `minutes` of them, where it says a minute.
+    fn says_minutes(&mut self, minutes: i64) {
+        let said = &mut self.said.refusal.detail;
+        let waits = format!("{minutes} minutes have passed");
+        *said = said.replacen("a minute has passed", &waits, 1);
+    }
 }
 
 /// What may have shut a crew's way round (#6034), as it was when its place was passed over: the search names only what is
@@ -8062,6 +8073,7 @@ impl Assembly {
                 lifted: false,
                 stepped: false,
                 no_way: std::collections::BTreeSet::new(),
+                stays: false,
             },
         );
         refusal
@@ -8135,6 +8147,7 @@ impl Assembly {
             about: Some(about),
             lifted: false,
             stepped: false,
+            stays: false,
         };
         self.skipped.insert((plan, slot), skipped);
         refusal
@@ -8185,10 +8198,29 @@ impl Assembly {
     ) -> Option<Refusal> {
         let s = (self.skipped.get_mut(&place)).filter(|s| minutes > 1 && s.filled.is_none())?;
         *s.again.as_mut()? = now + minutes * TRIED_AGAIN_AFTER;
-        let said = &mut s.said.refusal.detail;
-        let waits = format!("{minutes} minutes have passed");
-        *said = said.replacen("a minute has passed", &waits, 1);
+        s.says_minutes(minutes);
         Some(s.said.refusal.clone())
+    }
+
+    /// #11082: `body` said that it stays where it stands. Each place of `plan` that is passed over for it is still tried
+    /// again on the clock, for there may be another way in, but with nothing changed since each such wait is longer than the
+    /// last ([`minutes_after`]): nobody lifts the same part every minute for as long as somebody stands there.
+    pub(crate) fn passed_for_one_who_stays(&mut self, plan: Id, body: Id) {
+        let rounds = &self.rounds;
+        let of = self.skipped.range_mut((plan, 0)..=(plan, u64::MAX));
+        for (place, s) in of.filter(|(_, s)| !s.stays && s.stood.is_some_and(|(b, _)| b == body)) {
+            s.stays = true;
+            let minutes = minutes_after(rounds.get(place).copied().unwrap_or(0));
+            if let Some(at) = s.again.as_mut().filter(|_| minutes > 1 && s.filled.is_none()) {
+                *at += (minutes - 1) * TRIED_AGAIN_AFTER;
+                s.says_minutes(minutes);
+            }
+        }
+    }
+
+    /// For which body place `slot` of `plan` is passed over, where it is for one.
+    pub(crate) fn passed_over_for(&self, plan: Id, slot: u64) -> Option<Id> {
+        self.skipped.get(&(plan, slot))?.stood.map(|(body, _)| body)
     }
 
     /// Place `slot` of `plan` is passed over no more: others than those who had no way there go now (#9142). Whether it
@@ -8388,7 +8420,7 @@ impl Assembly {
             let due = s.again.is_some_and(|at| now >= at);
             if moved || refilled || joined {
                 rounds.remove(&(*p, *slot));
-            } else if due && s.filled.is_some() {
+            } else if due && (s.filled.is_some() || s.stays) {
                 let n = rounds.entry((*p, *slot)).or_default();
                 *n = n.saturating_add(1);
             }
