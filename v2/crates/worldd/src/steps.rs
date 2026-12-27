@@ -2007,11 +2007,19 @@ fn i11082_a_part_laid_back_is_not_on_its_way() {
     let mut c = Choices::default();
     assert!(!c.on_its_way(build, part, at(1_000, 0), place), "never had");
     c.1.entry(build).or_default().insert(part, at(4_900, 0));
-    for (lies, is) in [(4_900, false), (4_000, false), (3_900, true), (-3_000, true)] {
+    for (lies, is) in [
+        (4_900, false),
+        (4_000, false),
+        (3_900, true),
+        (-3_000, true),
+    ] {
         assert_eq!(c.on_its_way(build, part, at(lies, 0), place), is, "{lies}");
     }
     let far = at(0, -6_000);
-    assert!(!c.on_its_way(build, part, at(4_900, 0), far), "another place");
+    assert!(
+        !c.on_its_way(build, part, at(4_900, 0), far),
+        "another place"
+    );
     assert!(!c.on_its_way(id(8), part, at(0, 0), place), "another build");
 }
 
