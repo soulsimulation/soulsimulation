@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pond, ref: 8bd5d9fcfa75b8f8f7c3fce3babcebf8150289a9, worlds: 'hello-hamlet:pond:off hello-hamlet:pond:on' }
+          - { name: pond, ref: 5ccb070b997da48a3f4aea34f75abaf3bb8cf77c, worlds: 'hello-hamlet:pond:off hello-hamlet:pond:on' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
