@@ -27,7 +27,9 @@ use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, NodeRef, Place, Tree};
 use replica::world_model::plain;
 
-/// The mark of a floor that the world laid along its thing's line, and lays anew as the line or the ground changes.
+/// The mark of a floor that the world laid along its thing's line, and lays anew as the line or the ground changes; and,
+/// on a thing itself, of the boxes the world gave it along its line (`crate::borders`). There the mark is only ever
+/// written or taken away together with the boxes, in one entry: the ground is read anew for the boxes, not for the mark.
 pub const F_LAID: u64 = 173;
 
 /// The most a plank lies over the one before, mm: a low step, well within what a body steps ([`crate::ground::STEP`]).
@@ -47,7 +49,7 @@ const SIDE_LEAST: i64 = 200;
 /// Half of the stretch that says which way the line goes at a point, mm.
 const LOOK: i64 = 500;
 
-type Xz = [i64; 2];
+pub(crate) type Xz = [i64; 2];
 
 /// A plank: its height and its ring, mm in the ground's frame. The ring begins with the edge it is come to by.
 pub type Plank = (i64, Vec<Xz>);
@@ -63,6 +65,10 @@ pub enum Unlaid {
     Bend(Xz, i64),
     /// An end lies so far over its bank, mm.
     End(Xz, i64),
+    /// One that stands up along its line (`crate::borders`) has no line, or one too long, mm, or with too many stretches.
+    Border(i64, usize),
+    /// The openings of such a one, whose line is so many mm long, are not as they are to be.
+    Opening(i64),
     /// Its line, its place or the ground cannot be read.
     Unread(String),
 }
@@ -120,23 +126,41 @@ impl Unlaid {
                     m(STEP_MOST, 2)
                 ),
             ),
+            Unlaid::Opening(long) => (
+                "border.opening",
+                format!(
+                    "an opening in {what} is [how far along its line the middle lies, how wide], in whole mm: its middle \
+                     within the {} m of the line, 0.8 to 20 m wide, at most 64 of them",
+                    m(*long, 1)
+                ),
+            ),
+            Unlaid::Border(long, stretches) => (
+                "border.length",
+                format!(
+                    "{what} would be {} m long in {stretches} straight stretches, and one that people walk round has a \
+                     line of at least one stretch, at most {} of them and {} m; next: another --path, or two things",
+                    m(*long, 1),
+                    crate::borders::BOXES_MOST,
+                    crate::borders::LONGEST / 1000
+                ),
+            ),
             Unlaid::Unread(why) => ("deck.unread", format!("{what}: {why}")),
         }
     }
 }
 
 /// `a / b` to the nearest whole, `b` above 0.
-fn near(a: i128, b: i128) -> i64 {
+pub(crate) fn near(a: i128, b: i128) -> i64 {
     (2 * a + b).div_euclid(2 * b) as i64
 }
 
-fn long(a: Xz, b: Xz) -> i64 {
+pub(crate) fn long(a: Xz, b: Xz) -> i64 {
     let (x, z) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
     (x * x + z * z).isqrt() as i64
 }
 
 /// The point `t` of `of` along the way from `a` to `b`.
-fn between(a: Xz, b: Xz, t: i64, of: i64) -> Xz {
+pub(crate) fn between(a: Xz, b: Xz, t: i64, of: i64) -> Xz {
     let at = |k: usize| {
         a[k] + near(
             i128::from(b[k] - a[k]) * i128::from(t),
@@ -213,7 +237,7 @@ fn stretched(way: Xz, of: i64) -> Xz {
 }
 
 /// The two points `half` to the left and to the right of `p`, looking along `way`.
-fn sides(p: Xz, way: Xz, half: i64) -> [Xz; 2] {
+pub(crate) fn sides(p: Xz, way: Xz, half: i64) -> [Xz; 2] {
     let [x, z] = stretched(way, half);
     [[p[0] - z, p[1] + x], [p[0] + z, p[1] - x]]
 }
@@ -338,7 +362,7 @@ fn hump(ends: [i64; 2], rise: i64, n: i64) -> Vec<i64> {
 const REACH: i64 = 31_000;
 
 /// The box round `points`, µm, `by` more on every side: least x, least z, most x, most z.
-fn round(points: &[Xz], by: i64) -> [i64; 4] {
+pub(crate) fn round(points: &[Xz], by: i64) -> [i64; 4] {
     let none = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     let bb = points.iter().fold(none, |b, p| {
         let ([x, z], [bx, bz, cx, cz]) = (*p, b);
@@ -389,7 +413,7 @@ impl Under for Lie<'_> {
     }
 }
 
-fn int(v: i64) -> Value {
+pub(crate) fn int(v: i64) -> Value {
     match u64::try_from(v) {
         Ok(v) => Value::Uint(v),
         Err(_) => Value::Nint(v.unsigned_abs() - 1),
@@ -450,8 +474,8 @@ fn laid_on(
     Ok(Value::Array(rows?))
 }
 
-/// Whether two floors' surfaces are the same but for the rounding of a turned thing's: no number more than 2 mm apart.
-fn alike(a: &Value, b: &Value) -> bool {
+/// Whether two floors' surfaces, or two things' boxes, are the same but for the rounding of a turned thing's: no number more than 2 mm apart.
+pub(crate) fn alike(a: &Value, b: &Value) -> bool {
     let whole = |v: &Value| match v {
         Value::Uint(u) => Some(i128::from(*u)),
         Value::Nint(n) => Some(-1 - i128::from(*n)),

@@ -166,6 +166,8 @@ const RESERVED: &[Reserved] = &[
     r(crate::tree::F_IN_BLOCKS, "tree::F_IN_BLOCKS", On::Thing),
     // #11070: the mark of a floor that the world laid along its thing's line, and lays anew as either changes.
     r(173, "sim::decks::F_LAID", On::Thing),
+    // #11141: the openings of a thing laid along a line that stands in the way along it.
+    r(172, "sim::borders::F_OPENINGS", On::Thing),
 ];
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
