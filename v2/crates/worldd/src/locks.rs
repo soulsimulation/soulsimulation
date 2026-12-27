@@ -64,8 +64,9 @@ impl Locking {
                         if plain(ty.as_str()) == BODY_OF {
                             self.due.extend(self.locks.0.keys().copied());
                         }
-                        let locked = ends.iter().filter(|e| self.locks.0.contains_key(e));
-                        self.due.extend(locked.copied());
+                        // Also one that keeps nobody out until somebody keeps it.
+                        let doors = ends.iter().filter(|e| self.known.contains(e));
+                        self.due.extend(doors.copied());
                     }
                     Change::Unlink { link } => {
                         let of = self.links.iter().filter(|(_, l)| l.contains(link));

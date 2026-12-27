@@ -1,15 +1,19 @@
 //! Which way a locked door keeps out (#11442).
 //!
-//! With every locked door shut the map falls into parts. Outside is the part with the most open ground; every other is as
-//! many locks away from it as the fewest that lie between. Through a lock toward fewer everybody goes; through one the
-//! other way, or between two parts equally far in, only who may undo it. So from every part there is a way out, through
-//! two doors one behind the other and out of a yard with a locked gate too, and nobody is ever shut in. Parts that no
-//! way joins to that ground (an island) have an outside of their own, found the same way.
+//! With every locked door shut the map falls into parts. Outside is, of the parts that locked doors join, the one that
+//! reaches the rim of the ground on the most sides, so a fence round most of a small world still has its yard inside it;
+//! among equals the one with the most open ground. Every other is as many locks away from it as the fewest that lie
+//! between. Through a lock toward fewer everybody goes; through one the other way, or between two parts equally far in,
+//! only who may undo it. So from every part there is a way out, through two doors one behind the other and out of a yard
+//! with a locked gate too, and nobody is ever shut in. Parts that no way joins to that ground (an island) have an outside
+//! of their own, found the same way.
 
 use super::{CLIMB, HANDS, LINK, Map, Mask, NONE, needs};
 use crate::links::locks::Locks;
 use replica::ids::Id;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a walker may use: its abilities, and with `who` the locked doors that stop it. Abilities alone read no lock.
@@ -30,6 +34,69 @@ impl From<Mask> for By<'_> {
 struct Levels {
     doors: BTreeSet<Id>,
     of: Vec<u32>,
+}
+
+/// A box: x and z, the least and the most, mm, as a triangle's.
+type Wide = [i64; 4];
+const NOWHERE: Wide = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+/// How near the farthest ground a part reaches the rim, mm.
+const RIM: u64 = 500;
+
+fn join(a: Wide, b: Wide) -> Wide {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+fn wide(bounds: &[Wide]) -> Wide {
+    bounds.iter().fold(NOWHERE, |w, b| join(w, *b))
+}
+
+/// What tells the outside from the parts behind locks.
+struct Size {
+    /// Its pieces of open ground, and all.
+    open: u32,
+    all: u32,
+    /// How far it reaches on the widest ground.
+    wide: Wide,
+    /// Its first piece by where that is.
+    first: Option<(Id, Option<(i32, i32)>, Wide)>,
+}
+
+impl Default for Size {
+    fn default() -> Size {
+        Size {
+            open: 0,
+            all: 0,
+            wide: NOWHERE,
+            first: None,
+        }
+    }
+}
+
+/// Puts `from` at 0 and every part that locked doors join to it as many doors away as the fewest between; those parts.
+fn spread(
+    from: u32,
+    next: &BTreeMap<u32, BTreeSet<u32>>,
+    level: &mut BTreeMap<u32, u32>,
+) -> Vec<u32> {
+    level.insert(from, 0);
+    let mut parts = vec![from];
+    let mut k = 0;
+    while let Some(&p) = parts.get(k) {
+        k += 1;
+        let on = level[&p] + 1;
+        for &q in next.get(&p).into_iter().flatten() {
+            if let Entry::Vacant(e) = level.entry(q) {
+                e.insert(on);
+                parts.push(q);
+            }
+        }
+    }
+    parts
 }
 
 /// The last [`Levels`] asked of a map, kept until the map or its locked doors change.
@@ -92,13 +159,6 @@ impl Map {
             !l.gone && l.blocked.is_none() && needs(l.kind) & !(HANDS | CLIMB) == 0
         };
         let part = self.parts_by(&|l| crossed(l) && !locked(l));
-        // Each part's pieces of open ground and its pieces, and the parts a locked door leads to from it.
-        let mut size: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
-        for (q, &p) in part.iter().enumerate() {
-            let s = size.entry(p).or_default();
-            s.0 += u32::from(self.pieces[q].at.square.is_some());
-            s.1 += 1;
-        }
         let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
         for l in self.links.iter().filter(|l| crossed(l) && locked(l)) {
             let on = |k: usize| {
@@ -110,29 +170,62 @@ impl Map {
                 next.entry(b).or_default().insert(a);
             }
         }
-        let mut order: Vec<u32> = size.keys().copied().collect();
-        order.sort_by_key(|p| (std::cmp::Reverse(size[p]), *p));
         let mut level: BTreeMap<u32, u32> = BTreeMap::new();
-        for outside in order {
-            if level.contains_key(&outside) {
-                continue;
+        let mut group: Vec<Vec<u32>> = Vec::new();
+        for &p in part.iter() {
+            if !level.contains_key(&p) {
+                group.push(spread(p, &next, &mut level));
             }
-            level.insert(outside, 0);
-            let mut from = VecDeque::from([outside]);
-            while let Some(p) = from.pop_front() {
-                let on = level[&p] + 1;
-                for &q in next.get(&p).into_iter().flatten() {
-                    if let std::collections::btree_map::Entry::Vacant(e) = level.entry(q) {
-                        e.insert(on);
-                        from.push_back(q);
-                    }
-                }
+        }
+        // Where no locked door leads out of a part there is nothing to find.
+        for parts in group.iter().filter(|g| g.len() > 1) {
+            let outside = self.outside(&part, parts);
+            for p in parts {
+                level.remove(p);
             }
+            spread(outside, &next, &mut level);
         }
         Levels {
             doors: locks.0.keys().copied().collect(),
             of: part.iter().map(|p| level[p]).collect(),
         }
+    }
+
+    /// Which of these parts, joined by locked doors, is outside. Told from the world alone, not from how the map was
+    /// built.
+    fn outside(&self, part: &[u32], parts: &[u32]) -> u32 {
+        let of: BTreeSet<u32> = parts.iter().copied().collect();
+        let pieces: Vec<usize> = (0..part.len())
+            .filter(|&q| of.contains(&part[q]))
+            .collect();
+        // The ground most of them stand on, and how far it reaches: x and z, the least and the most.
+        let mut grounds: BTreeMap<Id, u32> = BTreeMap::new();
+        for &q in &pieces {
+            let at = &self.pieces[q].at;
+            *grounds.entry(at.node).or_default() += u32::from(at.square.is_some());
+        }
+        let ground = grounds.iter().max_by_key(|(n, k)| (**k, **n));
+        let ground = ground.map(|(n, _)| *n);
+        let mut sizes: BTreeMap<u32, Size> = BTreeMap::new();
+        for q in pieces {
+            let (piece, s) = (&self.pieces[q], sizes.entry(part[q]).or_default());
+            let at = (piece.at.node, piece.at.square, wide(&piece.bounds));
+            s.open += u32::from(piece.at.square.is_some());
+            s.all += 1;
+            if s.first.is_none_or(|f| at < f) {
+                s.first = Some(at);
+            }
+            if Some(at.0) == ground && at.1.is_some() {
+                s.wide = join(s.wide, at.2);
+            }
+        }
+        let whole = sizes.values().fold(NOWHERE, |w, s| join(w, s.wide));
+        let rank = |s: &Size| {
+            let sides = (0..4).filter(|&k| s.wide[k].abs_diff(whole[k]) <= RIM);
+            (sides.count(), s.open, s.all, Reverse(s.first))
+        };
+        let most = sizes.iter().max_by_key(|(_, s)| rank(s));
+        most.map_or(parts[0], |(p, _)| *p)
     }
 
     /// The first link of the last search's way that `by` may not cross, and why.

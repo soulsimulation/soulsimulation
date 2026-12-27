@@ -129,6 +129,11 @@ fn who_may_undo_it_is_what_its_entry_says() {
             way.is_ok(),
             needs.is_empty() && who == anyone || needs == no_keeper
         );
+        // And another takes it.
+        tie(&mut w, 2, "way:keeper", 5);
+        w.step();
+        let way = w.try_send(6, [OUTSIDE[0], OUTSIDE[1] - 1_500], MIDDLE);
+        assert_eq!(way.is_ok(), needs.is_empty() && who == anyone, "{needs}");
     }
 }
 
@@ -167,6 +172,34 @@ fn two_locked_gates_in_a_row_keep_nobody_in() {
     w.send(3, MIDDLE, [OUT[0] + 2_000, OUT[1]]);
     w.go(0, |_| ());
     assert!(w.at(3)[1] > 77_000, "out from the middle: {:?}", w.at(3));
+}
+
+/// A fence round most of the world: the yard has more ground than the strip that is left round it, and is still inside.
+#[test]
+fn a_fence_round_most_of_the_world_keeps_out_too() {
+    const FAR: i64 = 110_000;
+    let round = [
+        [-FAR, -FAR],
+        [FAR, -FAR],
+        [FAR, FAR],
+        [-FAR, FAR],
+        [-FAR, -FAR],
+    ];
+    let (strip, yard) = ([-60_000, 118_000], [-60_000, 100_000]);
+    let mut w = W::new();
+    let kind = w.define_as(gate(OWNER, ""));
+    let ring = w.lay(&w.hedged, &round);
+    let mut stands = w.place((2, w.ground), &kind, BTreeMap::from([(LOCKED, Value::Uint(1))]));
+    if let Op::Place { at, .. } = &mut stands {
+        at.position = Vec3::new(IN_SIDE[0] * 1000, 0, FAR * 1000);
+    }
+    let gate = w.edit(vec![ring, stands]).unwrap()[&2];
+    let mut w = Walk::of(w, gate);
+    w.step();
+    kept_out(&mut w, 2, strip, yard);
+    w.send(3, yard, strip);
+    w.go(0, |_| ());
+    assert!(w.at(3)[1] > 117_000, "it is out: {:?}", w.at(3));
 }
 
 /// A ring with a second gate that is not locked: the visitor goes in by that one.
@@ -209,7 +242,7 @@ fn it_is_locked_while_somebody_is_on_the_way() {
     w.set(LOCKED, 1);
     let mut again = false;
     let took = w.go(4_000_000, |w| {
-        again |= w.t.stale.contains_key(&Walk::who(2))
+        again |= w.t.turned_back.contains(&Walk::who(2))
     });
     assert!(again, "it is planned again");
     assert!(w.at(2)[1] > 64_000, "it stays outside: {:?}", w.at(2));
