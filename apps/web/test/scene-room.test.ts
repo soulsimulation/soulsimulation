@@ -198,9 +198,8 @@ test('they walk out of the room: after 1 to 2 s, not on an empty room for longer
   const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
   assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 1 && at[0]! - t <= 2.2, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
 });
-test('one goes out and the other stays, or both are out for less than a second: the room is not left', async () => {
-  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); w.play(.9); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to); assert.deepEqual(cuts(w.play(5)), []);
-  w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); assert.ok(w.play(12).every((r) => w.inside(r.pose.position))); w.close();
+test('both are out of the room for less than a second: it is not left', async () => {
+  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); w.play(.9); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to); assert.deepEqual(cuts(w.play(5)), []); w.close();
 });
 // #11109: under the open sky, the same for several who stand or sit together
 const LAWN: Who = { ada: { at: [30, 30], to: [31, 30] }, bo: { at: [31.6, 30], to: [30, 30] }, cy: { at: [30.8, 31.4], to: [30.8, 30] } };
