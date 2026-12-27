@@ -310,7 +310,7 @@ struct Seeded {
     root: Id,
     zone: Id,
     ground: Id,
-    /// A kind the open ground admits, with solids: the walls' kind.
+    /// A kind the open ground admits, with solids: the walls' kind, where the world has one.
     wall: Name,
 }
 
@@ -356,8 +356,11 @@ fn seed_by(
         .iter()
         .filter_map(|&c| t.node(c))
         .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
-        .map(|n| n.kind().clone())
-        .expect("a thing with solids on the open ground");
+        // A world that begins with nothing in it has none: its ground's own then.
+        .map_or_else(
+            || t.node(gh).expect("the ground").kind().clone(),
+            |n| n.kind().clone(),
+        );
     let dir = d.join("w");
     let mut command = Command::new(worldd);
     command

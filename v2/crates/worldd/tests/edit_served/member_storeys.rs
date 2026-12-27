@@ -70,8 +70,20 @@ fn i9142_six_joins_build_the_upper_storey_of_two_bays() {
     six_joins_build("9142-upper", LOWER);
 }
 
+/// In a world that begins with nothing at all, the row's parts the first things in it, its six where they arrive: in a ring
+/// round the middle of the ground. The open ground there ends close by the row; the rows above keep it open with stools.
+#[test]
+fn i11082_six_joins_build_in_a_world_that_begins_empty() {
+    joins_build("11082-empty", 0, Some(12));
+}
+
 /// The creator fills the plan's first `pre` places before anybody joins; the other parts lie beside the row.
 fn six_joins_build(tag: &str, pre: usize) {
+    joins_build(tag, pre, None);
+}
+
+/// The same; with `empty` in a world that begins with nothing in it, and only until so many places are filled.
+fn joins_build(tag: &str, pre: usize, empty: Option<usize>) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -97,14 +109,20 @@ fn six_joins_build(tag: &str, pre: usize) {
     let n = slots.len();
     assert_eq!(n, 43);
 
-    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    let w = seed_entries(
-        &d,
-        &testworld::generate(1, 0).unwrap().text,
-        6,
-        (x / 1000 - 9, z / 1000),
-        Some(&entries),
-    );
+    let most = empty.unwrap_or(n);
+    let (x, z, text, from) = match empty {
+        None => {
+            let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+            let text = testworld::generate(1, 0).unwrap().text;
+            (x, z, text, (x / 1000 - 9, z / 1000))
+        }
+        Some(_) => {
+            let facts = root.join("worlds/templates/empty/facts.json");
+            let text = std::fs::read_to_string(facts).unwrap();
+            (4_000, 8_500, text, (-14, 0))
+        }
+    };
+    let w = seed_entries(&d, &text, 6, from, Some(&entries));
     let content = J::Obj(seeded_entries(&w));
     let structure = sim::structure::Structure::from_entries(&content);
     let author = creator(0xe3);
@@ -129,13 +147,14 @@ fn six_joins_build(tag: &str, pre: usize) {
         ops.push(op);
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
-    for (dx, dz) in [
+    let stools = [
         (-12_500, -13_000),
         (0, -13_000),
         (12_500, -13_000),
         (-12_500, 11_000),
         (12_500, 11_000),
-    ] {
+    ];
+    for (dx, dz) in stools.into_iter().filter(|_| empty.is_none()) {
         let mut op = ground("eden:stool", dx, dz);
         let Op::Place { name, .. } = &mut op else {
             unreachable!()
@@ -183,6 +202,22 @@ fn six_joins_build(tag: &str, pre: usize) {
         crc: start.last_crc,
     };
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    if empty.is_some() {
+        let ring = [
+            (-1_000, 0),
+            (-500, -866),
+            (-500, 866),
+            (500, -866),
+            (500, 866),
+            (1_000, 0),
+        ];
+        // The farthest first: none has to go past another.
+        for (h, (x, z)) in hands.iter_mut().zip(ring).rev() {
+            h.walk_to(w.ground, v3(x * 1000, 0, z * 1000));
+            let got = socket_end(&mut h.s);
+            eprintln!("to ({x}, {z}): {} {} {}", got.kind, got.reason, got.detail);
+        }
+    }
     let pin = pinned_activity(&w, "mars:carry_activity");
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
@@ -270,6 +305,8 @@ fn six_joins_build(tag: &str, pre: usize) {
                         why = told(&f[&2]);
                         let more = f.get(&3).map(told).unwrap_or_default();
                         eprintln!("tick {at} waits {why:?} {more}");
+                        // Nobody is walled in on open ground, however little of the world is built.
+                        assert_ne!(why, replica::edit::CUTS_OFF, "tick {at}: {more}");
                     }
                     "souls:carry-track" => {
                         let load = read_id(&f[&2]).unwrap();
@@ -314,7 +351,7 @@ fn six_joins_build(tag: &str, pre: usize) {
             eprintln!("tick {at} feet {}", stands(&feet));
         }
         // The last part in its place, they come down from the row.
-        if placed.len() == n && up.is_empty() {
+        if placed.len() >= most && (up.is_empty() || most < n) {
             break None;
         }
         if world_since(&w, progress) > STOPPED {
@@ -353,6 +390,10 @@ fn six_joins_build(tag: &str, pre: usize) {
         .count();
     eprintln!("{near} of 6 within 15 m of the site");
     let stand = placed.len();
-    assert_eq!(stand, n, "places filled of {n}");
+    assert!(stand >= most, "{stand} places filled of {most}");
+    if most < n {
+        assert!(progress - from <= 600 * 20, "tick {}", progress - from);
+        return;
+    }
     assert!(up.is_empty(), "{up:?} are still up there");
 }
