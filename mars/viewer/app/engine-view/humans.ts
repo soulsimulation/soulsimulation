@@ -86,7 +86,7 @@ import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
-import { hugOf, outlineOf, type Hug, type Hugger, type Trunk } from './hug-pose.ts';
+import type { Hug, Hugger, Trunk } from './hug-pose.ts';
 import { closeFist, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
 import type { RpsState } from '../../engine/social/rps.ts';
@@ -95,6 +95,11 @@ import {runningGaitAt} from './running-gait.ts';
 import { chooseGait, type GaitChoice } from './gait-choice.ts';
 import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
+
+/** #11292: how two hug is reckoned in a file of its own (hug-pose.ts), fetched once two bodies are here, so no page
+ *  waits for it to show its first picture. Until it is here, or if it cannot be had, two who hug are drawn by the pose in activity-poses.ts. */
+let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
+export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
 
 /** #8653: the display moment a fade began, to the microsecond. */
 const displayBoundaryOf=(time:number,age:number)=>Math.round((time-age)*1e6)/1e6;
@@ -1007,7 +1012,7 @@ export class HumanViews {
     for(const s of v.clipReference){const r=rest.get(s.o.name);if(r){s.p.copy(r.position);s.q.copy(r.quaternion);s.s.copy(r.scale);}}
     measure(v);
     holdable(v);
-    this.views.set(id, v);
+    this.views.set(id, v); if (this.views.size > 1) void hugReady();
     if(!bodyModel)this.syncAppearance(v,publicSoulKey);
     return v;
   }
@@ -2515,9 +2520,10 @@ export class HumanViews {
   private hugOf(v: View): Hug | undefined {
     const last = v.gestureSpan?.activity === 'hug' ? v.gestureSpan : v.prevSpan?.activity === 'hug' ? v.prevSpan : undefined, p = this.views.get((v.activity === 'hug' ? v.partner : undefined) ?? last?.with ?? '');
     if (!p || !v.dims?.trunk || !p.dims?.trunk || v.cur.sitW > 0 || p.cur.sitW > 0) return undefined;
+    if (!hugs) { void hugReady(); return undefined; }
     const gap = Math.round(Math.max(0.3, Math.min(1, Math.hypot(p.cur.p[0] - v.cur.p[0], p.cur.p[2] - v.cur.p[2]))) * 100) / 100, pair = [v, p].map((x) => `${x.rig.template.name} ${x.dims!.pivotH}`).join();
     // (once they let go it stays as it was: they walk apart, and each centimetre would reckon it anew)
-    if (v.hug?.pair !== pair || v.activity === 'hug' && v.hug.gap !== gap) v.hug = { pair, gap, how: hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
+    if (v.hug?.pair !== pair || v.activity === 'hug' && v.hug.gap !== gap) v.hug = { pair, gap, how: hugs.hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
     return v.hug.how;
   }
 
@@ -3490,13 +3496,15 @@ export function computeBodySphere(this:THREE.SkinnedMesh){
  eachSkinned([{mesh:this,idx}],new THREE.Vector3(),p=>sphere.expandByPoint(p),false);
 }
 
-/**
- * Front depths of the body in the Idle pose (holder at the origin facing +x): `body` = how far the front of the
- * torso is ahead of the hip joints, or a leg's surface (above the shoes) from its bones, whichever is more (lying on
- * the stomach with the pelvis pitched 90° and the legs straight, the hip joints are this high above the floor);
- * `chest` = how far the front of the chest (torso vertices within 0.25 m below the shoulders) is ahead of the shoulder
- * joints (lying flat, the shoulder joints this high); `foot` = a sample of the foot's surface about its ankle.
- */
+/** Points [forward, right] of a cut → its convex outline. */
+function outlineOf(points: readonly [number, number][]): [number, number][] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (list: readonly [number, number][]) => {
+    const out: [number, number][] = [];
+    for (const q of list) { while (out.length > 1 && (out.at(-1)![0] - out.at(-2)![0]) * (q[1] - out.at(-2)![1]) - (out.at(-1)![1] - out.at(-2)![1]) * (q[0] - out.at(-2)![0]) <= 0) out.pop(); out.push(q); }
+    return out.slice(0, -1);
+  };
+  return p.length < 3 ? p : [...half(p), ...half([...p].reverse())];
+}
 /** #11292: the outlines of what is given of each mesh (vertex → where it is), every BAND from `low` up. */
 const BAND = 0.05;
 function cutsOf(meshes: ReadonlyMap<THREE.SkinnedMesh, ReadonlyMap<number, THREE.Vector3>>, low: number): Trunk['cuts'] {
@@ -3518,6 +3526,13 @@ function armLengths(a: Arm): Trunk['arm'] {
   const at = (o: THREE.Object3D) => o.getWorldPosition(V()), wrist = at(a.hand), middle = palm(a, V());
   return [at(a.upper).distanceTo(at(a.lower)), at(a.lower).distanceTo(wrist), wrist.distanceTo(middle), a.fingers.length < 16 ? 0.24 * armLen(a) : at(a.fingers[7]).distanceTo(middle)];
 }
+/**
+ * Front depths of the body in the Idle pose (holder at the origin facing +x): `body` = how far the front of the
+ * torso is ahead of the hip joints, or a leg's surface (above the shoes) from its bones, whichever is more (lying on
+ * the stomach with the pelvis pitched 90° and the legs straight, the hip joints are this high above the floor);
+ * `chest` = how far the front of the chest (torso vertices within 0.25 m below the shoulders) is ahead of the shoulder
+ * joints (lying flat, the shoulder joints this high); `foot` = a sample of the foot's surface about its ankle.
+ */
 function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: THREE.Vector3, ankle: THREE.Vector3, legBones: [THREE.Vector3, THREE.Vector3][]) {
   const seg = new THREE.Line3(), q = V();
   let body = 0, chest = 0;

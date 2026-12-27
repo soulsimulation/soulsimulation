@@ -35,16 +35,6 @@ const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 const square = (a: P3, b: P3): P3 => { const k = a[0] * b[0] + a[1] * b[1] + a[2] * b[2], q = a.map((x, m) => x - k * b[m]), l = Math.hypot(...q) || 1; return [q[0] / l, q[1] / l, q[2] / l]; };
 const mix = (a: number, b: number, k: number) => a + (b - a) * k, clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-/** Points [forward, right] of a cut → its convex outline. */
-export function outlineOf(points: readonly [number, number][]): [number, number][] {
-  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (list: readonly [number, number][]) => {
-    const out: [number, number][] = [];
-    for (const q of list) { while (out.length > 1 && (out.at(-1)![0] - out.at(-2)![0]) * (q[1] - out.at(-2)![1]) - (out.at(-1)![1] - out.at(-2)![1]) * (q[0] - out.at(-2)![0]) <= 0) out.pop(); out.push(q); }
-    return out.slice(0, -1);
-  };
-  return p.length < 3 ? p : [...half(p), ...half([...p].reverse())];
-}
-
 /** Where a point of the standing trunk is once it bends by `lean` and to its right by `side` (humans.ts bendTorso, then its turn). */
 export function bent(d: Hugger, lean: number, side: number, [f, r, up]: P3): P3 {
   const at = [[d.trunk.f, d.pivotH], [d.trunk.f + d.chain[0].f, d.pivotH + d.chain[0].up], [d.trunk.f + d.chain[0].f + d.chain[1].f, d.pivotH + d.chain[0].up + d.chain[1].up]];
