@@ -42,7 +42,7 @@
 //!   ([`Controller::lands_on`], a shore). Off dry ground, the velocity asked is cut to that ground's gait
 //!   (`crate::gaits::WADE`, `crate::gaits::SWIM`), whatever drives it.
 //! - **Standing still is not stepped.** A body with no velocity asked, none of its own and no track is left as it is:
-//!   the mover would leave it so.
+//!   the mover would leave it so. One whose floor an edit changed takes one step, which finds the floor's height (#11410).
 //!
 //! Not here: moves themselves and cancel rules (B2), gateway intents (lane I), drawing (lane V), and the transfer
 //! records of a crossing (N6's `mover::cross`).
