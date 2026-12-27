@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -277,4 +277,36 @@ test('#7991: a shot left on near twice is not re-picked from the same place: the
   const kept = await filmGiven(true);
   assert.equal(kept.given.length, 1, `left ${kept.given.length} times`);
   assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
+});
+
+/** #11329: a round thing 5 m across, as a tree's crown is, `side` m beside the line from the lens to the Soul and `up` m over the ground, its middle `at` m off. */
+function round(at: number, side: number, up: number): THREE.Mesh {
+  const forward = LOOK.clone().sub(EYE).setY(0).normalize(), m = new THREE.Mesh(new THREE.IcosahedronGeometry(2.5, 1), material);
+  m.position.copy(EYE).addScaledVector(forward, at).addScaledVector(new THREE.Vector3(forward.z, 0, -forward.x), side).setY(up); m.updateMatrixWorld(true);
+  return m;
+}
+const POSE = { position: EYE.toArray() as [number, number, number], target: LOOK.toArray() as [number, number, number], fov: 45 };
+
+test('#11329: a round thing close beside the lens, over a third of the picture, is in the way though it is seen at a slant; the ground is not', () => {
+  const at = (m: THREE.Object3D, above = EMPTY.foot) => { const v = new WorldRenderedVisibility(); v.prepare([m]); return v.depths(POSE, 16 / 9, COVER_GRID, 7, above); }, subject = EYE.distanceTo(LOOK);
+  const crown = at(round(1.8, 2.5, 1)), slant = coverShare(crown, subject, COVER_AREA), across = acrossShare(crown, subject);
+  assert.ok(across > EMPTY.across, `${across} of the picture`); assert.ok(slant < EMPTY.cover, `of it only ${slant} faces the lens`);
+  assert.equal(emptyWhy([9, 0, 0], subject, true, true, subject, slant, across), 'cover'); assert.equal(emptyWhy([9, 0, 0], subject, true, true, subject, slant), null);
+  const land = new THREE.Mesh(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), material); land.updateMatrixWorld(true);
+  assert.equal(acrossShare(at(land), subject), 0, 'the ground they stand on'); assert.ok(acrossShare(at(land, -Infinity), subject) > 0.2, 'which is met');
+});
+
+test('#11329: a shot behind a round thing close beside the lens is left, the Soul in sight past it', async () => {
+  const r = await film([round(1.8, 2.5, 1)]);
+  assert.ok(r.on !== null && r.left !== null && r.left - r.on < EMPTY.screen + 1, `left ${r.left}`); assert.deepEqual([...r.why], ['cover']);
+});
+
+test('#11329: a wall along the picture\'s edge is what a room is seen past, not in the way, while half of the picture is left', async () => {
+  const forward = LOOK.clone().sub(EYE).setY(0).normalize(), right = new THREE.Vector3(-forward.z, 0, forward.x), subject = EYE.distanceTo(LOOK);
+  // (a wall 5.5 m long beside the lens, along the line to the Soul)
+  const along = (side: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(.2, 3, 5.5), material); m.position.copy(EYE).addScaledVector(forward, 2.95).addScaledVector(right, side + .1).setY(1.5); m.rotation.y = Math.atan2(forward.x, forward.z); m.updateMatrixWorld(true); return m; };
+  const share = (...m: THREE.Object3D[]) => { const v = new WorldRenderedVisibility(), planes: number[] = []; v.prepare(m); const d = v.depths(POSE, 16 / 9, COVER_GRID, .75 * subject + .05, EMPTY.foot, planes); return [acrossShare(d, subject), acrossShare(d, subject, planes)]; };
+  const [all, left] = share(along(.35)); assert.ok(all > EMPTY.across && all < EMPTY.left && left < .05, `${all} covered, ${left} of what is left beside the wall`);
+  const [most, little] = share(along(-.1)); assert.ok(most > EMPTY.left && little === most, `${most}: hardly a picture is left`);
+  const [, crown] = share(round(1.8, 2.5, 1)); assert.ok(crown > EMPTY.across, `${crown}: a round thing has no flat`);
 });
