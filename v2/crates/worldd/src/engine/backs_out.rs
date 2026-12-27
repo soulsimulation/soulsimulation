@@ -205,6 +205,8 @@ impl Engine {
             s.says = None;
             self.say_backs_out(tree, build, still, &said.detail, now);
             self.held_as_before(crew);
+            // The walk it got no further with is over: a carrier who walks on the spot for it would never be at rest.
+            self.led.remove(&crew);
         } else if self.asides.get(&crew).is_some_and(Aside::looked_through) {
             s.looks = false;
             s.again = now + minutes_after(s.rounds) * 60_000_000;

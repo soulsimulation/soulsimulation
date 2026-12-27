@@ -314,6 +314,9 @@ impl Engine {
                 way.aside = true;
                 a.ways += 1;
                 way.nth = a.ways;
+                if stays {
+                    way.give_up();
+                }
                 // Looked for from where it stands: from elsewhere, all of it anew.
                 a.far = a.far.map(|_| Some(0));
                 let who = |ids: &BTreeSet<Id>| {
