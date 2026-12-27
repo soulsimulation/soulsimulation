@@ -7574,11 +7574,11 @@ impl Clock {
                     let replaced = replaced.unwrap_or_default();
                     if let (Some(b), Some(places)) = (&mut self.bodies, places) {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            Ok(nobody) => {
+                            Ok(filed) => {
                                 let tree = self.replica.tree();
-                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
-                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
-                                left = crate::undo::said::and(left, nobody);
+                                for more in self.closed.filed_to_operator(actor, tree, filed) {
+                                    left = crate::undo::said::and(left, more);
+                                }
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -7815,17 +7815,23 @@ impl Clock {
                         }),
                         (None, _) => check(),
                     }
-                    .map(|_| brought)
+                    .map(|_| (brought, places))
                 });
                 if let Some(over) = held {
                     spent.push(Box::new(over));
                 }
                 self.steps.remove(&id);
                 match judged {
-                    Ok(brought) => self.end(id, |_| {
-                        let said = values_brought(brought);
-                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
-                    }),
+                    Ok((brought, places)) => {
+                        // #11181: a thing it leaves farther off than a step, said before it is put there.
+                        let tree = self.replica.tree();
+                        let far = places
+                            .far_to_board(&|thing| self.closed.kept_from_operator(actor, tree, thing));
+                        self.end(id, |_| {
+                            let said = crate::undo::said::and(values_brought(brought), far);
+                            edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
+                        })
+                    }
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
                 continue;
@@ -7896,11 +7902,11 @@ impl Clock {
                     let mut said = values_brought(brought);
                     if let Some(b) = &mut self.bodies {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            Ok(nobody) => {
+                            Ok(filed) => {
                                 let tree = self.replica.tree();
-                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
-                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
-                                said = crate::undo::said::and(said, nobody);
+                                for more in self.closed.filed_to_operator(actor, tree, filed) {
+                                    said = crate::undo::said::and(said, more);
+                                }
                             }
                             Err(e) => {
                                 self.faults += 1;

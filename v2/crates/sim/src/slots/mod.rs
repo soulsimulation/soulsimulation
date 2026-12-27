@@ -246,6 +246,29 @@ impl Footing for OnFloor<'_> {
     }
 }
 
+/// [`Footing`] on the walk map of a town's view, floor `node`, whose ground is asked for about height `y`: for a place that
+/// nobody is at yet ([`apart`]).
+struct OnMap<'a, 'v> {
+    view: &'a crate::walk::town::View<'v>,
+    node: Id,
+    y: i64,
+}
+
+impl Footing for OnMap<'_, '_> {
+    fn stand(&self, p: Vec3) -> Option<Vec3> {
+        self.view
+            .stand_near(self.node, Vec3::new(p.x, self.y, p.z), 1, None)
+    }
+
+    fn wet(&self, _: Vec3) -> bool {
+        false
+    }
+
+    fn sealed(&self, p: Vec3) -> bool {
+        self.view.sealed(self.node, p)
+    }
+}
+
 /// What a thing gives the rises of the bodies held in it: its own boxes ([`Slots::footprint`]) and its seats.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Around {
@@ -1373,6 +1396,42 @@ fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Vec<Vec3> {
 
 /// The widest open gap a body steps over between its floor's edge and the side of what it gets into, µm (#11181).
 pub const STEP_ACROSS: i64 = 1_000_000;
+/// How far from the floor's edge the side of a thing moored right beside it is told to lie, µm ([`Apart`]).
+const MOORED: i64 = 200_000;
+
+/// How far a thing that is boarded lies from the floor it is boarded from, where that is farther than a body steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// The open gap between the floor's edge and the thing's side, µm.
+    pub gap: i64,
+    /// What moves it to right beside that edge, µm on its floor (x and z).
+    pub by: [i64; 2],
+}
+
+/// #11181: whether place `at`, boarded from its stand point, lies farther from its floor's edge than a body steps
+/// ([`STEP_ACROSS`]), its thing's own boxes `own`, on the walk map of `view` for a standard body. None where a step
+/// reaches it, and where that can't be told: a place with the floor under it, or a thing with no boxes toward it.
+pub fn apart(
+    view: &crate::walk::town::View<'_>,
+    at: &PlaceAt,
+    own: &[[[i64; 2]; 4]],
+) -> Option<Apart> {
+    let ground = OnMap {
+        view,
+        node: at.floor,
+        y: at.point.y - at.place.height,
+    };
+    let clear = Climb::of(&ground, at, own, &|_| false, STANDARD_BUILD);
+    let stand = at.stand().ok()?;
+    let gap = clear.gap(stand).filter(|g| *g > STEP_ACROSS)?;
+    let on = clear.first_on(stand);
+    let far = i128::from(plan_between(clear.from, on).max(1));
+    let by = |a: i64, b: i64| (i128::from(b - a) * i128::from(gap - MOORED) / far) as i64;
+    Some(Apart {
+        gap,
+        by: [by(clear.from.x, on.x), by(clear.from.z, on.z)],
+    })
+}
 
 /// Today's standing reach of the standard 1.75 m body (`BODY_MODEL.overheadMax`, 2.06 m), µm: the highest seat top it
 /// gets onto. Above it a body would have to climb.
