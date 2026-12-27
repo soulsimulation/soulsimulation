@@ -34,6 +34,7 @@ pub mod mover;
 pub mod moves;
 pub mod orders;
 pub mod par;
+pub mod pieces;
 pub mod planner;
 pub mod random;
 pub mod reach;

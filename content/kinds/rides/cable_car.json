@@ -11,7 +11,7 @@
     "red_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[-6793,450,58500],"stand":"valley_station"},
     "yellow_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[-3207,450,58500],"stand":"valley_station"}
   },
-  "geometry": {"bounds_mm":[17586,49900,120310]},
+  "geometry": {"bounds_mm":[17586,49900,120310],"solids_mm":[[-3333,38667,700,700,0,0,710],[-3333,38667,340,340,0,0,12000],[-1667,19333,700,700,0,1860,2460]]},
   "forms": {
     "ride": {
       "who": "anyone",

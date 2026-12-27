@@ -200,8 +200,22 @@ registerMesh({
       for (const e of [-1, 1]) seg(L(e * sv, -bs), L(e * sv, bs), 0.05);
       seg(L(-sv, 0), L(sv, 0), 0.05);
       for (const s of [-1, 1]) soup.cyl(P3(0, s * np, 0), 0.05, 1.07, rgb('#3a3d40'), 8);
-      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -np, 0.1 + j * 0.1), P3(0, np, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
-      soup.rod(P3(0, -np, 0.98), P3(0, np, 0.98), 0.03, WHITE, 4);
+      // The central strap pulls the tape down. Follow the same curve with both sets of cords.
+      const cord = rgb('#20272b'), height = (x: number) => 0.914 + 0.156 * (x / np) ** 2;
+      const divisions = 8, columns = 2 * Math.ceil(np / 0.115);
+      for (let i = 1; i < columns; i++) {
+        const x = np * (2 * i / columns - 1);
+        // The pitch is drawn on both sides. Use flat strips for the fine mesh.
+        const l = x - 0.008, r = x + 0.008, top = height(x) - 0.055;
+        soup.quad(P3(0, l, 0.11), P3(0, r, 0.11), P3(0, r, top), P3(0, l, top), cord);
+      }
+      for (let i = 0; i < divisions; i++) {
+        const l = np * (2 * i / divisions - 1), r = np * (2 * (i + 1) / divisions - 1);
+        const row = (x: number, j: number, dy: number) => P3(0.003, x, 0.11 + (height(x) - 0.175) * j / 8 + dy);
+        for (let j = 0; j <= 8; j++) soup.quad(row(l, j, -0.008), row(r, j, -0.008), row(r, j, 0.008), row(l, j, 0.008), cord);
+        soup.rod(P3(0, l, height(l) - 0.04), P3(0, r, height(r) - 0.04), 0.04, WHITE, 6);
+      }
+      soup.rod(P3(0, 0, 0.05), P3(0, 0, height(0) - 0.04), 0.028, WHITE, 5);
     } else if (sport === 'basketball') {
       rect(-hl + 1, -hw + 1, hl - 1, hw - 1, 0.05); seg(L(0, -hw + 1), L(0, hw - 1), 0.05); circle(0, 0, 1.8, 0, Math.PI * 2, 0.05);
       for (const e of [-1, 1]) {

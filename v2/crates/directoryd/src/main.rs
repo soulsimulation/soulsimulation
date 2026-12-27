@@ -1,7 +1,7 @@
 //! The directory process (Engine v2, #2635): so far the sign-in (W1, #2704). Arguments: [`start::USAGE`]. It prints
 //! `listening on <address>` once it serves, and refuses to start, with a line saying why, on what [`start::parse`]
 //! refuses. With `site-operator` first it is a command instead, run by hand, that serves nothing: who may edit every world
-//! of the site ([`directoryd::accounts::operators::command`]). It ships its stores to the offsite bucket (O20b, #3523: [`directoryd::backup::run`]).
+//! of the site, and one operator's connection ([`directoryd::accounts::operators::command`]). It ships its stores to the offsite bucket (O20b, #3523: [`directoryd::backup::run`]).
 
 use directoryd::accounts::serve::{App, key_digest, now, run_on};
 use directoryd::accounts::session::{Jwks, Verifier};
@@ -20,7 +20,9 @@ fn main() {
         match directoryd::accounts::operators::command(&args[1..]) {
             Ok(said) => println!("site-operator: {said}"),
             Err(e) => {
-                eprintln!("site-operator: refused: {}: {}", e.name, e.detail);
+                let half = directoryd::accounts::operators::HALF.contains(&e.name);
+                let what = if half { "not finished" } else { "refused" };
+                eprintln!("site-operator: {what}: {}: {}", e.name, e.detail);
                 std::process::exit(2);
             }
         }

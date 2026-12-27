@@ -4,7 +4,7 @@
 // show state `media` (one web link or same-site path per slot: image or looping video), a work
 // kept as text (work.ts), or a small painting. Owner: L4.
 import * as THREE from 'three';
-import { kitArgs } from '@souls/generators';
+import { kitArgs, type KitProgramShape } from '@souls/generators';
 import { buildKit, kitState } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
@@ -351,6 +351,17 @@ export function slidePlane(entity: string, f: Face, index: number, live = true, 
   return plane;
 }
 
+/** #11480: the middle of a face's other side, for words on a cloth (`fabric`): one that hangs free is read from both sides,
+ *  and whoever puts it up doesn't have to know which is the front. Null for a board, whose back is its back. */
+export function clothBack(tags: readonly string[], shapes: readonly KitProgramShape[], f: Face): [number, number, number] | null {
+  if (!tags.includes('fabric') || f.yaw || f.pitch) return null;
+  for (const s of shapes) {
+    const at = (s.at ?? [0, 0, 0]).map(Number), size = Array.isArray(s.size) ? s.size.map(Number) : [];
+    if (s.kind === 'box' && [0, 1].every((i) => Math.abs(at[i]! - f.at[i]!) <= size[i]! / 2) && Math.abs(at[2]! + size[2]! / 2 - f.at[2]) < 0.05) return [f.at[0], f.at[1], 2 * at[2]! - f.at[2]];
+  }
+  return null;
+}
+
 registerMesh({
   gen: 'tag:sign-text',
   build(ctx) {
@@ -413,6 +424,8 @@ registerMesh({
       plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'sign-face';
       if (art) { plane.userData.art = art; coverWhenReady(map, plane.geometry as THREE.PlaneGeometry, f.w / f.h); }
       root.add(plane);
+      const back = f.media ? null : clothBack(ctx.def.tags, parsed.data.shapes, f);
+      if (back) { const other = new THREE.Mesh(plane.geometry, plane.material); other.position.set(...back); other.rotation.y = Math.PI; other.name = 'sign-face'; root.add(other); }
       // entry 38: each poster is its own paper on the wall, in its slot (the place the hands put it)
       if (ctx.def.tags.includes('posters')) for (const p of posterList(st)) {
         const [dx, dy] = posterSlot(p.s), mesh = posterMesh({ t: p.t, d: p.d, n: p.n, paper: posterPaper(p.t, p.n), age: posterAgeDays(p.day) }, POSTER_W, POSTER_H);
