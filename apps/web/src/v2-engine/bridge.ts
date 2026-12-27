@@ -698,8 +698,10 @@ export class V2Bridge {
   private gripAt(id: string, holder: string, inHand: [number, number, number], t: number, slot: number | null | undefined): [number, number, number] | null {
     const n = this.nodes.get(id), b = this.world(holder, 0, t);
     if (!n || !b) return null;
-    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
-    const size = this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
+    // #11542: a kind with no entry of its own is held as the one it borrows (field 27: a Mars cup's `eden:cup`), as it is drawn (creator-kinds.ts)
+    const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
+    const grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
+    const size = this.kindBounds.get(kind) ?? this.kindBounds.get(kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
     const hold = holdOf(grips, size && { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] }), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);

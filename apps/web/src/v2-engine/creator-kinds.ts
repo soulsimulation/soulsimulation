@@ -491,14 +491,15 @@ export class CreatorKinds {
     if (d) return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
     if (!def) return null;
     const tint = heldTint(entry);
-    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
+    return { def, points: this.pointsOf(entry.kind, entry.fields?.[27] ?? node?.fields?.[27]), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
   }
-  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). */
-  private pointsOf(kind: string): NonNullable<Drawn['points']> {
-    const bytes = kindEntry(plain(kind));
+  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). A kind
+   *  with no entry has those of the one it borrows (field 27, world-state.ts `F_ENTRY`: a Mars cup's `eden:cup`). */
+  private pointsOf(kind: string, borrows?: unknown): NonNullable<Drawn['points']> {
+    const from = kindEntry(plain(kind)) || typeof borrows !== 'string' ? plain(kind) : plain(borrows), bytes = kindEntry(from);
     if (!bytes) return {}; // the build's looks file is not here yet
     let points = this.entryPoints.get(bytes);
-    if (!points) this.entryPoints.set(bytes, points = kindDef(kind, bytes)?.points ?? {});
+    if (!points) this.entryPoints.set(bytes, points = kindDef(from + kind.slice(plain(kind).length), bytes)?.points ?? {});
     return points;
   }
   private readonly entryPoints = new WeakMap<Uint8Array, NonNullable<Drawn['points']>>();
