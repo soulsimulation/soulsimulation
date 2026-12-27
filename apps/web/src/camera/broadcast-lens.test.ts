@@ -324,6 +324,27 @@ test('a talk that shows two faces stands for forty-five seconds before a beat th
   }
 });
 
+test('one Soul of a talk of three, close or not: nobody stands in front of it and its face is seen; if somebody steps in between, the camera cuts to another place', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = [];
+  const at = [0, 120, 240].map((d) => { const a = (d * Math.PI) / 180; return [Math.cos(a) * 0.7, Math.sin(a) * 0.7, a + Math.PI]; });
+  /** Whether one of `others` is nearer to the camera and within 0.35 m of the line from it to `p`. */
+  const between = (e: Vec3, p: number[], others: number[][]) => others.some((o) => { const dx = p[0] - e[0], dz = p[1] - e[2], l = Math.hypot(dx, dz), z = ((o[0] - e[0]) * dx + (o[1] - e[2]) * dz) / l; return z > 0 && z < l - 0.2 && Math.abs((o[0] - e[0]) * dz - (o[1] - e[2]) * dx) / l < 0.35; });
+  for (const close of [true, false]) for (let k = 0; k < 24; k++) {
+    const a = (k * 15 * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, share = close ? 0.8 : 0.42; let view = { eye: [Math.cos(a) * 6, 1.6, Math.sin(a) * 6] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, hid = 0, back = 0; const souls = at.map((q) => [...q]);
+    for (let i = 0; i < 45 * 30; i++) {
+      const on = i >= 20 * 30 ? 1 : 0;
+      // (after 32 s the third steps between the camera and the one the shot is about)
+      if (i === 32 * 30) { const p = souls[on], l = Math.hypot(view.eye[0] - p[0], view.eye[2] - p[1]); souls[2] = [p[0] + ((view.eye[0] - p[0]) / l) * 0.9, p[1] + ((view.eye[2] - p[1]) / l) * 0.9, souls[2][2]]; }
+      const p: Vec3 = [souls[on][0], 0, souls[on][1]], order = [on, ...[0, 1, 2].filter((n) => n !== on)];
+      const pose = planner.update(i * dt, dt, { kind: 'soul', members: [{ id: `s${on}`, p, future: [], facing: souls[on][2] }], scene: { id: 's', line: null, at: [0, 0], faces: order.flatMap((n) => [...souls[n], 1]) }, direct: true, same: true, ...(close ? { close: true } : {}), ...(i === 20 * 30 ? { fresh: true as const } : {}), lens: 45, first: { p, share } }, view);
+      if (between(pose.eye, souls[on], souls.filter((_, n) => n !== on))) hid += dt; if (!facesTo(pose.eye, [souls[on]])) back += dt;
+      view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+    if (hid > 8 || back > 8) bad.push(`${close ? 'close' : 'medium'} from ${k * 15}: ${hid.toFixed(1)} s behind another, ${back.toFixed(1)} s with no face`);
+  }
+  assert.deepEqual(bad, []);
+});
+
 /** How many of `souls` (`[x, z, facing]`) turn their face to within 75 degrees of `eye`. */
 const facesTo = (eye: readonly number[], souls: readonly number[][]) => souls.filter(([x, z, f]) => { const d = Math.atan2(eye[2] - z, eye[0] - x) - f; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= (75 * Math.PI) / 180; }).length;
 
