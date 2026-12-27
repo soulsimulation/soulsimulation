@@ -161,9 +161,9 @@ test('not to a sleeper while somebody is awake; where nobody is, or nobody is th
 
 test('nobody there, and a Soul comes in while the overview stands: the usual opening begins from there, a travel or, too far off, a cut', async () => {
   for (const [at, how] of [[[0, 0, 0], 'first-move'], [[-150, 0, -150], 'cut']] as [V3, string][]) {
-    const souls: Record<string, { p: V3; activity?: string }> = {}, p = await page(souls), f = await film(p, 0, 30, t => { if (t > 8) souls.a ??= { p: at, activity: 'dance' }; });
-    const left = f.find(q => q.shot !== OVER)!; assert.ok(left.t > 8 && left.t < 11, `${how}: left at ${left.t}`); assert.equal(left.shot === 'first-move', how === 'first-move'); assert.equal(cuts(f.filter(q => q.t < 20)).length, how === 'cut' ? 1 : 0);
-    assert.ok(apart(f.find(q => q.t > 25)!.pose.position, at) < 12, 'the one who came is on screen');
+    const souls: Record<string, { p: V3; activity?: string }> = {}, p = await page(souls), f = await film(p, 0, 34, t => { if (t > 12) souls.a ??= { p: at, activity: 'dance' }; });
+    const left = f.find(q => q.shot !== OVER)!; assert.ok(left.t > 12 && left.t < 14.9, `${how}: left at ${left.t}`); assert.equal(left.shot === 'first-move', how === 'first-move'); assert.equal(cuts(f.filter(q => q.t < 22)).length, how === 'cut' ? 1 : 0);
+    assert.ok(apart(f.find(q => q.t > 30)!.pose.position, at) < 12, 'the one who came is on screen');
   }
 });
 
