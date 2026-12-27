@@ -3492,6 +3492,18 @@ pub(super) fn station_kept(
         }
         return;
     }
+    // #11082: one who says nothing is led off after its minute, and the build is finished. This one says that it stays.
+    until("it is asked aside", 60, &mut || {
+        let log = logged_all(w);
+        let mut events =
+            (log.iter().flat_map(|p| p.effects.iter())).flat_map(|e| e.events.iter().flatten());
+        events.any(|v| {
+            v.name.as_str() == "souls:make-way"
+                && v.fields.contains_key(&8)
+                && v.fields.get(&3) == Some(&by.to_value())
+        })
+    });
+    says_it_stays(&mut b.opener, parent, tag);
     until("every other place is filled", 300, &mut || {
         filled() == slots.len() - short && says().is_some()
     });
