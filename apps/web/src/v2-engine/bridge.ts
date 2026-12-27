@@ -1178,8 +1178,8 @@ export class V2Bridge {
       let rest = this.rests.get(key); const x = stands(b, s.from) ?? b.samples[0];
       if (!rest) {
         if (!x) continue;
-        // (#11275: who sat on the ground already stays as it sits)
-        const sat = !x.atSlot && groundAt(b.onGround, s.from) === 'sit-ground';
+        // (#11275: who sat or lay on the ground already stays as it is)
+        const sat = !x.atSlot && /^(sit-ground|lie-ground|lay-down)$/.test(groundAt(b.onGround, s.from) ?? '');
         rest = { ...s, sits: sat };
         if (!sat && !x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
           const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
