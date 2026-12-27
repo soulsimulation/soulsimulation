@@ -19,7 +19,8 @@ export function seatTurn(spans: readonly (GestureSpan | undefined)[], t: number,
     const met = s!.meets, lets = met ? Math.min(met.leaves, s!.end) : s!.end, back = Math.max(TAKES, met && s!.end >= met.end ? met.end - lets : 0);
     const k = Math.min(1 - out.k, eased((Math.min(t, s!.end) - s!.start) / (met ? Math.max(1, met.contact - s!.start) : TAKES)) * (1 - eased((t - lets) / back))); if (!(k > 0)) return;
     const trunk = within(way, TRUNK); out.k += k; out.trunk += k * trunk; out.head += k * within(way - trunk, HEAD); out.hands += k * (met ? within(way, HANDS) : trunk);
-    if (met) { out.wide = Math.min(1, Math.abs(way)); out.short = way - within(way, HANDS); }
+    // (of two greetings close after each other the newer one says where the hands go)
+    if (met && !out.wide) { out.wide = Math.min(1, Math.abs(way)); out.short = way - within(way, HANDS); }
   });
   return out.k > 0 ? out : undefined;
 }
