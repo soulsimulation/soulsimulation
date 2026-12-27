@@ -259,10 +259,10 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; fromStream?: unknown; viewer?: { frustum: { intersectsSphere(s: { center: { x: number; y: number; z: number }; radius: number }): boolean } } | null; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; fromStream?: unknown; viewer?: { frustum: { intersectsSphere(s: { center: { x: number; y: number; z: number }; radius: number }): boolean } } | null; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string }; sky?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T; readonly terrain?: { sample(x: number, z: number): number } } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
-  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
+  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string }; sky?: { palette?: string } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
  *  `souls:<palette>`, a creator's edit may set): one of the one list, or null for none (the layer's default). */
@@ -309,7 +309,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
   holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false,
-  look: ReadonlySet<string> | undefined = only): WorldDiff | null {
+  look: ReadonlySet<string> | undefined = only, palette?: string): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -365,13 +365,18 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   // #8148: the open ground's palette, once the stream has shown the ground; the layer redraws its ground when it changes
   const floor = !only && ground !== undefined && (m.state?.ground?.palette ?? null) !== ground;
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
-  const world = sky || floor ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}) } : undefined;
+  // #11318: the sky's palette, as the ground's: a creator's is seen on a page that is open
+  const hue = palette && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
+  if (hue) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
+  const world = sky || floor || hue ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue ? { sky: { ...m.state?.sky, palette } } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
+/** The sky's palette of a world that names none (source/stream-scene.ts `stateOf`). */
+const NO_PALETTE = 'clear-day';
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
 export class WorldState {
@@ -434,6 +439,8 @@ export class WorldState {
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
   private sent: number | null = null;
   weather: OldWeather | null = null;
+  /** #11318: the sky's palette, once the world's node has named one. */
+  palette?: string;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -532,6 +539,7 @@ export class WorldState {
       wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (n.parent === null) setWeatherRule(n.sky);
+      if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       this.absent.delete(n.origin); // back before it was taken out
@@ -735,7 +743,7 @@ export class WorldState {
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
     const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
     if (look && q!.entities !== entities) for (const known of [this.things, this.moved]) for (const id of known.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
-    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look);
+    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look, this.palette);
     this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
     if (!this.quiet) return d;
     if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));

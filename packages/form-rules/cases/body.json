@@ -2037,6 +2037,105 @@
         "reason": "field_differs",
         "need": 0
       }
+    },
+    {
+      "name": "body_sit_down_left_out_with_nothing_near",
+      "act": {
+        "this": "b1",
+        "form": "sit_down"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "kind": "eden:room",
+            "children": [
+              "b1"
+            ]
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_kneel_left_out_with_nothing_near",
+      "act": {
+        "this": "b1",
+        "form": "kneel"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "kind": "eden:room",
+            "children": [
+              "b1"
+            ]
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_lie_down_left_out_with_nothing_near",
+      "act": {
+        "this": "b1",
+        "form": "lie_down"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "kind": "eden:room",
+            "children": [
+              "b1"
+            ]
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     }
   ]
 }

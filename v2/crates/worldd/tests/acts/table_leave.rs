@@ -794,7 +794,8 @@ impl Game {
     pub(super) fn with_acts_left(starts: Vec<Vec3>) -> Game {
         let mut g = Game::of_souls(starts);
         for k in 0..2 {
-            let left = (id(741 + k as u64), "souls:reserves", member(k));
+            let ty = ["souls:reserves", "souls:moves-at"][k];
+            let left = (id(741 + k as u64), ty, member(k));
             write_link(&mut g.initial, left, Audience::Everyone);
         }
         g.afresh()

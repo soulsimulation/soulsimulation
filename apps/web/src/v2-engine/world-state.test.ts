@@ -511,6 +511,26 @@ test('#8148: the open ground\'s palette set on v2 redraws the layer\'s ground wi
   assert.equal(ws.diff(l, 0), null, 'only the open ground\'s palette');
 });
 
+test('#11318: the sky\'s palette set on v2 reaches a page that is open, with the part that says it, and its undo takes it back', () => {
+  const world = (palette?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(palette === undefined ? {} : { 89: palette }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), state = () => l.model.state as { sky?: { palette?: string; sun?: number } };
+  state().sky = { palette: 'eden-summer', sun: 0.6 };
+  ws.receive(part([world()])); apply(ws.diff(l, 0)); // the weather
+  assert.equal(state().sky?.palette, 'eden-summer', 'a world that names none: drawn as the layer has it');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([world('souls:mars-desert')]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'mars-desert', sun: 0.6 } }, 'the palette alone; the rest of the sky stays');
+  assert.equal(d.tick, 500_000 / TICK_US, 'drawn when the picture reaches the part that says it');
+  apply(d);
+  assert.equal(state().sky?.palette, 'mars-desert');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])]));
+  apply(ws.diff(l, 0));
+  assert.equal(state().sky?.palette, 'clear-day', 'undone to none');
+  assert.equal(ws.diff(l, 0), null);
+});
+
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
 function groundLayer(palette?: string, fromStream = false) {
   const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });
