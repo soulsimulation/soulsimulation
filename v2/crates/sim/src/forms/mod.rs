@@ -4517,12 +4517,17 @@ impl Forms {
                     .map(|(_, r)| r);
                 match taken {
                     Some(Ok(n)) => {
+                        // #11089: how much longer than its own length the way onto the seat makes this move.
+                        let own: Micros = found.phases.iter().map(|p| p.length).sum();
+                        let ends = w.moves.record(n).and_then(|r| r.ends.last().copied());
+                        let more = ends.map_or(0, |e| (e - now).saturating_sub(own).max(0));
                         // #8853: a sit that waited on a still body has its whole step from now, and its act is due
                         // again by it, as a leave whose way out cleared.
                         if self.still_way.remove(&run).is_some() {
                             self.still_told.remove(&run);
                             fr.due = now
                                 .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
+                                .saturating_add(more)
                                 .min(fr.intent.expiry);
                             self.late.push(run);
                             if let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
@@ -4535,6 +4540,21 @@ impl Forms {
                                     name: name("souls:form-deadline"),
                                 });
                             }
+                        } else if let Some((&id, _)) =
+                            self.by_timer.iter().find(|(_, r)| **r == run)
+                            && let Ok(mut timer) = w.due.clear(body, id)
+                        {
+                            // #11089: any other sit has its step's time from here too, where its move begins, and what
+                            // its way takes longer, so one that has begun is never cut on its way; its act is due as
+                            // much later.
+                            let step = fr.runner.limits().step_move.saturating_add(more);
+                            let later = now.saturating_add(step).saturating_sub(timer.due);
+                            if later > 0 {
+                                timer.due = timer.due.saturating_add(later).min(fr.intent.expiry);
+                                fr.due = fr.due.saturating_add(later).min(fr.intent.expiry);
+                                self.late.push(run);
+                            }
+                            let _ = w.due.set(timer);
                         }
                         self.crowded.remove(&run);
                         self.ended_short.remove(&run);

@@ -2904,6 +2904,18 @@ fn seat_bench() -> (Bench, Id, Id, u64, Vec3) {
     (b, body, chair, place.slot, stand)
 }
 
+/// The bench's chair taken away, and one like it `up` µm higher over the same stand point.
+fn high_seat(b: &mut Bench, up: i64) -> crate::slots::PlaceAt {
+    let old = b.slots.take().expect("the chair's places");
+    let mut at = old.every_place().next().expect("the chair").clone();
+    at.thing = b.mint.mint().expect("id");
+    at.point.y += up;
+    let mut slots = crate::slots::Slots::new();
+    slots.add(at.clone()).expect("a place");
+    b.slots = Some(slots);
+    at
+}
+
 impl Bench {
     /// Starts `steps` on `body` at `node` for `intent`, now.
     fn steps(
@@ -6511,6 +6523,72 @@ fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
         Some(&by),
         "for the hiding rule"
     );
+}
+
+/// #11089: a sit has its step's whole time from where its move begins. Held 9.5 s of its 10 by somebody who crosses its
+/// way, it is made all the same once they are gone; before, it was cut half a second in, on its way onto the seat.
+#[test]
+fn i11089_a_sit_that_begins_late_is_not_cut_on_its_way() {
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let by = b.mint.mint().expect("id");
+    stand_at(&mut b, by, Vec3::new(stand.x / 2, 0, stand.z / 2));
+    let d =
+        b.c.claim(by, &skills::route::Route::sent(0, 0).shape())
+            .expect("its legs");
+    let slow = Part::Velocity(Vec3::new(1_000, 0, 0), replica::pose::Mode::Surface);
+    b.c.set(by, d, slow).expect("walks");
+    let sit = skills::form_runner::Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(9_500_000);
+    assert!(b.forms.ended.is_empty(), "held: {:?}", b.forms.ended);
+    assert!(b.c.remove(by), "gone");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!((10_400_000..=10_700_000).contains(&e.at), "{}", e.at);
+    let support = b.c.body(body).expect("a body").pose.support;
+    assert_eq!(support, replica::pose::Support::Slot, "in its seat");
+}
+
+/// #11089: a way onto a seat that lasts longer than a step has, 5.5 m up at a walk's climb, ends in the seat: the step
+/// lasts as much longer. Before, the sit was refused `deadline-passed` a hand's breadth from its seat.
+#[test]
+fn i11089_a_sit_whose_way_is_longer_than_its_step_ends_in_the_seat() {
+    let (mut b, body, _, _, stand) = seat_bench();
+    let high = high_seat(&mut b, 5_500_000);
+    let sit = skills::form_runner::Step::Sit {
+        slot: high.place.slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    assert_eq!(b.c.body(body).expect("a body").pose.position, stand);
+    b.steps(
+        body,
+        high.thing,
+        vec![sit],
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: 5.5 m up: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!(e.at > Limits::default().step_move, "{}", e.at);
+    let pose = b.c.body(body).expect("a body").pose;
+    assert_eq!(pose.support, replica::pose::Support::Slot, "in its seat");
 }
 
 /// #10423: a Soul the crowd keeps from its place stands within reach of it and waits for somebody still in its way, and
