@@ -2402,7 +2402,7 @@ export class WorldEntityLayer {
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
     this.retainGeometry(object);
-    const box = heldMeshBounds(object);
+    const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
     let disposed = false; const size={min:box.min.toArray(),max:box.max.toArray()};
     if(this.heldSizes.size>=200)this.heldSizes.clear();this.heldSizes.set(this.heldLook(entry,resolved),size);
@@ -2422,7 +2422,7 @@ export class WorldEntityLayer {
 
   /** Same canonical kit recipe, isolated from live prototype/effect/material and geometry-owner caches. */
   private probeHeld(entry:HeldEntry,resolved:HeldKind):HeldPicture|null {
-    const known=this.heldSizes.get(this.heldLook(entry,resolved));
+    const model=modelBox(resolved.def),known=model?{min:model.min.toArray(),max:model.max.toArray()}:this.heldSizes.get(this.heldLook(entry,resolved));
     if(known){const object=new THREE.Group();return {object,...this.holdOf(resolved,known),bounds:known,dispose(){object.removeFromParent();}};}
     const def=resolved.def;if(def.make.kind!=='gen'||def.make.gen!=='kit/2')return null;
     const entity={id:entry.id,def:def.ref,in:{parent:'world'},state:resolved.state,...(entry.params?{params:entry.params}:{})} as Entity;
@@ -2692,6 +2692,8 @@ function sameBase(a: Ground, b: Ground): boolean {
 /** A ground without what lies on its tiles: its base, its noise and its extent. */
 function landOf(g: Ground): string { return JSON.stringify({ ...g, landforms: undefined, waters: undefined, _ordered: undefined }); }
 function applyTilt(obj: THREE.Object3D, e: Entity) { if (Array.isArray(e.r)) { obj.rotation.x = e.r[1]; obj.rotation.z = e.r[2]; } }
+/** The size of a thing that is a loaded model, by its def: the model is empty till its file is in, also one the page has (mesh.mesh.ts), and fills in while it is held. */
+const modelBox = ({ make, size: { box: [w, h, d] } }: StoredDef) => (make.kind === 'mesh' ? new THREE.Box3(new THREE.Vector3(-w / 2, 0, -d / 2), new THREE.Vector3(w / 2, h, d / 2)) : null);
 function disposeObject(o: THREE.Object3D) { o.traverse((c) => { const m = c as THREE.Mesh; if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose(); }); }
 const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
 const frac = (n: number) => { const x = Math.sin(n) * 43758.5453; return x - Math.floor(x); };
