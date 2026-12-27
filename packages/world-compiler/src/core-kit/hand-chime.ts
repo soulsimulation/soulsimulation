@@ -1,4 +1,4 @@
-// A deliberate finite chime pull; the ambient wind-chime@1 keeps its bytes.
+// A deliberate finite chime pull, made from the ambient wind-chime@1; the pulled cord is the 4 mm one, wherever version 1 draws it.
 import layers from './vocab-w2.json' with {type:'json'};
 import type {DefInput} from '../schemas.ts';
 const old=structuredClone(layers.find(d=>d.name==='core-wind-chime')!) as unknown as DefInput;
@@ -9,7 +9,7 @@ export const HAND_CHIME:DefInput={...old,version:2,
  description:'Five brass chimes on a garden hook, silent at rest. A Soul pulls the wooden pendant once to ring a short chime; the pendant and hand return to rest. Repeat for another ring.',
  tags:[...(old.tags??[]),'hand-rung','local-fixture'],
  make:{kind:'gen',gen:'kit/2',args:{...args,shapes:args.shapes.map(s=>{
-  if(s.kind==='cyl'&&s.tint==='cord'&&(s.at as number[])[1]===1.05)return{...s,at:[0,1.375,0],h:.45,role:'rope',pivot};
+  if(s.kind==='cyl'&&s.tint==='cord'&&s.r===.004)return{...s,at:[0,1.375,0],h:.45,role:'rope',pivot};
   if(s.kind==='box'&&s.tint==='wood')return{...s,at:grip,role:'rope',pivot};
   if(s.kind==='sphere'&&s.tint==='wood')return{...s,role:'rope',pivot};
   return s;

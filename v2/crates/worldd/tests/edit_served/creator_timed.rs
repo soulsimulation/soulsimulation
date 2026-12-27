@@ -275,3 +275,6 @@ fn i9836_an_amount_moves_in_and_out_of_a_creators_kinds_whole_number() {
     );
     drop(s);
 }
+
+#[path = "named_seat.rs"]
+mod named_seat;

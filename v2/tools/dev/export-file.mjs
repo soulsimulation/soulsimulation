@@ -23,6 +23,8 @@ const RULES = '170';
 const OWNER = '143', ACCESS = '144';
 /** Where a load first lay, before any crew took it up (`sim::activity::carry::F_ORIGIN`). */
 const ORIGIN = '161';
+/** A thing's title: the one text field whose words a world's facts name by their hash. */
+const TITLE = '4';
 /** A definition's fields (`replica::kinds::defined`): its full name, and its record's bytes. */
 const NAME = 1, RECORD = 2;
 const plain = (kind) => kind.split('@')[0];
@@ -96,9 +98,10 @@ function laid(v) {
 
 /** What of an export goes into the copy: `nodes` and `names` as the world's facts give them (`v2/tools/import-eden/src/
  *  given.rs`), the kinds its creator made among them, `models` the uploads those are drawn by (hash to bytes), `at` where
- *  Souls arrive (mm; null when it does not say), and `left`, how many of what stayed behind. Words a creator gave (a
- *  title, a calendar entry's) are named by their record in the file and by their hash in a world's facts, as its own
- *  names are. Throws in one sentence what is no export. */
+ *  Souls arrive (mm; null when it does not say), and `left`, how many of what stayed behind. Words a creator gave are named
+ *  by their record in the file. In a world's facts a title goes by its hash (`hex`), as its own names do, and other words
+ *  (a thing's other names, a calendar entry's) by `words`, their hash too: a reference there, so readers are told them
+ *  (#11111). Throws in one sentence what is no export. */
 export function kept(file, entries = library()) {
   const all = checked(file), left = { bodies: 0, running: 0, loads: [], laid: 0, closed: 0, private: 0, owners: 0, on: 0, fields: {}, kinds: [], unknown: [], shapeless: [], rule: null };
   const known = new Map(entries.map((e) => [e.kind, keeps(e)])), own = new Map();
@@ -158,8 +161,10 @@ export function kept(file, entries = library()) {
   const links = new Map(nodes.map((n) => [n.id, (n.links ?? []).filter((l) => told(n, l))]));
   for (const some of links.values()) for (const l of some) here.add(l.id);
   const names = new Map(), said = new Map(Object.entries(file.names ?? {})), words = new Map(Object.entries(file.words ?? {}));
-  const used = (v) => {
-    if (Array.isArray(v)) return v.map(used);
+  // A title goes by the hash of its words, as every name of a world's facts; other words by a reference (`words`), as the
+  // creator's own do, so whoever reads the thing is told them (#11111).
+  const used = (v, title = false) => {
+    if (Array.isArray(v)) return v.map((x) => used(x));
     if (!isObject(v)) return v;
     if (v.hex !== undefined) { if (typeof said.get(v.hex) === 'string') names.set(v.hex, said.get(v.hex)); return v; }
     if (!v.map) return v;
@@ -167,7 +172,7 @@ export function kept(file, entries = library()) {
     if (typeof text !== 'string') return { map: v.map.map(([k, x]) => [k, used(x)]) };
     const hex = createHash('sha256').update(text).digest('hex');
     names.set(hex, text);
-    return { hex };
+    return title ? { hex } : { words: hex };
   };
   const inFile = (v) => (Array.isArray(v) ? v.every(inFile) : !isObject(v) || (v.id === undefined || here.has(v.id)) && (v.map ?? []).every(([, x]) => inFile(x)));
   const wordsHere = (v) => (isObject(v) && v.map?.length === 1 && v.map[0][0] === 21 && words.has(v.map[0][1]?.id));
@@ -179,7 +184,7 @@ export function kept(file, entries = library()) {
       if (k === OWNER || k === ACCESS) { if (k === OWNER && v !== 0) left.owners++; continue; }
       if (poses.has(n.id) && k === ORIGIN) continue;
       if (hidden?.has(k)) left.private++;
-      else if (inFile(v) || wordsHere(v)) out[k] = used(v);
+      else if (inFile(v) || wordsHere(v)) out[k] = used(v, k === TITLE);
       else left.fields[`${kind} ${k}`] = (left.fields[`${kind} ${k}`] ?? 0) + 1;
     }
     return out;

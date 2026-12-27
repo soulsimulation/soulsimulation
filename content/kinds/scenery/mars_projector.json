@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [355, 115, 280]},
+  "looks": { "model": "look:mars_projector" },
   "text": {
     "card": "A projector that throws pictures on a wall.",
     "cinema": "cinema",

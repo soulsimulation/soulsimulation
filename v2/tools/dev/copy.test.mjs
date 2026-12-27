@@ -326,11 +326,11 @@ const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0,
 const ids = (got) => got.nodes.map((x) => x.id);
 
 test('what a file holds beside a world\'s things stays out of its copy', () => {
-  const lamp = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' }, hut = createHash('sha256').update('The hut').digest('hex'), mug = createHash('sha256').update('a mug').digest('hex');
+  const lamp = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' }, [hut, mug, dry] = ['The hut', 'a mug', 'Dry inside.'].map((t) => createHash('sha256').update(t).digest('hex'));
   const file = world(made('w-2', lamp), node('w-3', 'souls:body', 'w-1', { links: [{ id: 'w-9', type: 'souls:body-of@1220aa', ends: ['w-3', 'p-1'], owner: 0 }] }), node('w-4', 'eden:mug', 'w-3'),
     node('w-5', 'eden:board', 'w-1', { fields: { 7: 1, 8: { hex: mug }, 30: [{ id: 'p-1' }, 2], 31: { map: [[21, { id: 'q-1' }]] }, 32: { id: 'w-6' } } }),
-    node('w-6', 'eden:hut', 'w-1', { note: 'x', links: [{ id: 'w-7', type: 'eden:doorway', ends: ['w-6', 'w-1'], owner: 0 }], fields: { 4: { map: [[21, { id: 'q-2' }]] }, 22: [[{ id: 'w-7' }, 0]] } }));
-  Object.assign(file, { by: 'someone', names: { [mug]: 'a mug', bb: 3, cc: 'a word nothing uses' }, words: { 'q-2': 'The hut' } });
+    node('w-6', 'eden:hut', 'w-1', { note: 'x', links: [{ id: 'w-7', type: 'eden:doorway', ends: ['w-6', 'w-1'], owner: 0 }], fields: { 4: { map: [[21, { id: 'q-2' }]] }, 22: [[{ id: 'w-7' }, 0]], 106: { map: [[21, { id: 'q-3' }]] } } }));
+  Object.assign(file, { by: 'someone', names: { [mug]: 'a mug', bb: 3, cc: 'a word nothing uses' }, words: { 'q-2': 'The hut', 'q-3': 'Dry inside.' } });
   file.nodes[0].fields = { 60: 5, 89: 'souls:dusk' };
   const got = kept(file);
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6'], 'no Soul and nothing it held; a kind its creator made is one there too');
@@ -338,7 +338,8 @@ test('what a file holds beside a world\'s things stays out of its copy', () => {
   assert.deepEqual([got.own, kind.fields], [1, file.nodes[2].fields]);
   assert.deepEqual([got.nodes[0].fields, got.nodes[2].fields], [{ 89: 'souls:dusk' }, { 7: 1, 8: { hex: mug }, 32: { id: 'w-6' } }]);
   assert.deepEqual([got.left.bodies, got.left.fields], [1, { 'eden:board 30': 1, 'eden:board 31': 1 }]);
-  assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ [mug]: 'a mug', [hut]: 'The hut' }, { hex: hut }], 'the words in use, a title by its hash');
+  assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ [mug]: 'a mug', [hut]: 'The hut', [dry]: 'Dry inside.' }, { hex: hut }], 'the words in use, a title by its hash');
+  assert.deepEqual(got.nodes[3].fields[106], { words: dry }, 'other words as words, which its readers are told (#11111)');
   assert.ok(got.nodes[3].links.length === 1 && got.nodes[3].fields[22] && !('note' in got.nodes[3]));
   assert.doesNotMatch(JSON.stringify(got), /p-1|someone|nothing uses/);
 });
