@@ -82,6 +82,8 @@ struct Variant {
     /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes,
     /// say so when they are asked aside (#11082), and go (#9242).
     within: Option<[(i64, i64); 2]>,
+    /// One of those two is in the build's way: it must be asked aside, and named in what the build waits for.
+    in_the_way: bool,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
@@ -138,6 +140,7 @@ const PLAIN: Variant = Variant {
     walks_in: None,
     onlookers: false,
     within: None,
+    in_the_way: false,
     bystander: false,
     turned: 0,
     no_rest: false,
@@ -495,15 +498,45 @@ fn variant_shade_two_come_to_see_and_stay() {
 }
 
 /// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
-/// they walked to a point, so nobody sent them beside it. Asked aside, they say that they stay (#11082). The build never
-/// moves them, names one of them, keeps nobody's hands full for them for good, and goes on to its end once they have gone.
-/// A gap in the bay: all that holds but the last. Once they have gone the first frame, set down for them, is not taken up
-/// again, and nothing goes in. The shade is finished.
+/// they walked to a point, so nobody sent them beside it. One is asked aside, and says that it stays (#11082). Whoever has
+/// said so is never moved. The build names one of them, keeps nobody's hands full for them for good, and goes on to its
+/// end once they have gone.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
-    run("two inside", "v12in", Variant { within, ..PLAIN });
+    let v = Variant {
+        within,
+        in_the_way: true,
+        ..PLAIN
+    };
+    run("two inside", "v12in", v);
+}
+
+/// ... and wherever in it they stood: by one end of it, by the other, and at its long side.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_by_one_end_of_the_plan_for_two_minutes() {
+    let within = Some([(-350, -2_000), (350, -2_000)]);
+    run("two at one end", "v12in1", Variant { within, ..PLAIN });
+}
+
+/// Two gaps: the first frame, set aside for them, lies where the second one's holder or its next carrier must stand. Once
+/// they have gone the second goes up, and with 1 of 13 parts in, the build stands still. It says so for good: here that
+/// a carrier can't reach its working place, and which one; at the side, that the holder stands where the frame would be
+/// lifted from.
+#[test]
+#[ignore = "gap: #9242"]
+fn variant_12_two_stand_by_the_other_end_of_the_plan_for_two_minutes() {
+    let within = Some([(-350, 2_000), (350, 2_000)]);
+    run("two at the other end", "v12in2", Variant { within, ..PLAIN });
+}
+
+#[test]
+#[ignore = "gap: #9242"]
+fn variant_12_two_stand_at_the_side_of_the_plan_for_two_minutes() {
+    let within = Some([(-900, -700), (-900, 700)]);
+    run("two at the side", "v12in3", Variant { within, ..PLAIN });
 }
 
 #[test]
@@ -979,6 +1012,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         [4, 5].map(|k| body_at(&w, bodies[k]))
     });
 
+    let came = stayers;
+
     // The build, read from the log as the world writes it.
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
     let mut base = Vec::new();
@@ -1167,6 +1202,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut waits_for_moved: Option<i64> = None;
     // Those of the two inside whom the build asked aside (#11082), and those of them who said that they stay.
     let (mut asked, mut stay): (Vec<usize>, Vec<usize>) = Default::default();
+    // Whether the build has named one of them in what it waits for.
+    let mut said_who = false;
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -1674,15 +1711,31 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if !stay.contains(&k) {
                 super::member_wait::says_it_stays(&mut hands[k], parent, name);
                 stay.push(k);
+                if let Some(at) = &mut stayers {
+                    at[k - 4] = body_at(&w, bodies[k]);
+                }
             }
         }
+        said_who |= [4, 5].iter().any(|&k| reason.contains(&show(bodies[k])));
         if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
             stayers = None;
-            if at != [4, 5].map(|k| feet[k]) {
-                row.faults.push("one who stands inside was moved".into());
+            for (at, k) in came.into_iter().flatten().zip([4, 5]) {
+                eprintln!(
+                    "{name}: Soul {k} inside: asked aside {}, {} mm from where it came to",
+                    stay.contains(&k),
+                    flat(at, feet[k]) / 1000
+                );
             }
-            let who = [4, 5].map(|k| replica::world_model::show(bodies[k]));
-            if !who.iter().any(|w| reason.contains(w)) {
+            if v.in_the_way && (stay.is_empty() || !said_who) {
+                let what = format!("asked aside: {stay:?}, one of them named: {said_who}");
+                row.faults.push(what);
+            }
+            // One whom nobody has asked steps aside for a walker as anybody does.
+            if stay.iter().any(|&k| at[k - 4] != feet[k]) {
+                row.faults
+                    .push("one who said that it stays was moved".into());
+            }
+            if !reason.is_empty() && !said_who {
                 row.faults
                     .push(format!("neither inside is named: {reason:?}"));
             }
@@ -1874,8 +1927,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
         }
     }
-    if stayers.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
-        row.faults.push("one who stands inside was moved".into());
+    let moved = |at: [Vec3; 2]| (stay.iter()).any(|&k| at[k - 4] != body_at(&w, bodies[k]));
+    if stayers.is_some_and(moved) {
+        row.faults
+            .push("one who said that it stays was moved".into());
     }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
