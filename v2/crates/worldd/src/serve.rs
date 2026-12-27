@@ -609,30 +609,30 @@ fn renamed_over(path: &Path, text: &str) -> R<()> {
 /// What a loader's facts file gives a world: its header, its import part and its ground. Its walkers' town is built
 /// by `serve` from the world as its log leaves it, once (#3672).
 pub(crate) struct Built {
-    header: replica::effects::Header,
+    pub(crate) header: replica::effects::Header,
     /// The import encoded as the log's first part: only `seed` writes it (and tests read it), so a build `serve`
     /// starts from leaves it empty (M16, #5515): 16.8 MB of an Eden-content world, held for the world's life unread.
-    part: Vec<u8>,
-    ground: Id,
+    pub(crate) part: Vec<u8>,
+    pub(crate) ground: Id,
     root: Id,
     /// The world's rules (T2), for the engine's own acts (C2).
-    rules: replica::tree::Rules,
+    pub(crate) rules: replica::tree::Rules,
     /// The kind lines and boot body admissions the creator's client keeps (G7b, #3477).
     kinds_text: String,
     /// A Soul's body kind, its full name (C3).
-    body_kind: String,
+    pub(crate) body_kind: String,
     /// The importer’s existing immutable name dictionary, shared once with the off-clock sync worker.
     public_names: Arc<worldd::views::names::PublicNames>,
     /// The activity kinds the engine runs (C30): the conversation's, then the entries'.
-    activities: Vec<ActivityKind>,
+    pub(crate) activities: Vec<ActivityKind>,
     /// The world's stock (#4837): its stocked containers and its libraries' words, from its folder's `stock.json`.
     stock: worldd::stock::World,
     /// The kinds this build pins that the world's header does not, as [`adopt`] left them unpaired (#4954).
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
-    carried: BTreeMap<String, bool>,
+    pub(crate) carried: BTreeMap<String, bool>,
     /// What its facts say of the points their things list, for the start's geometry (#10458).
-    laid: Arc<import_eden::FactPlaces>,
+    pub(crate) laid: Arc<import_eden::FactPlaces>,
     /// The bodies the world admits, by which the start's geometry knows how wide each Soul is: set by `serve` (#11141).
     catalogue: skills::wear::Catalogue,
 }

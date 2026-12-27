@@ -6,11 +6,11 @@
 
 use crate::serve;
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Change, Effect, Header, Part, read_id};
+use replica::effects::{Actor, Body, Change, Effect, Header, Part, TransferRec, read_id};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::Intent;
-use replica::pose::Vec3;
+use replica::pose::{Pose, Vec3};
 use replica::rules::json::{self, Value as Json};
 use replica::tree::Tree;
 use replica::world_model::plain;
@@ -307,7 +307,7 @@ fn started(given: &Given) -> R<Copy> {
             .list(input::AT)?
             .get(k)
             .and_then(number)
-            .ok_or("no place")
+            .ok_or_else(|| "the copy says no place".to_owned())
     };
     let entry = Vec3::new(along(0)?, 0, along(2)?);
     let mut cfg = Config::new(built.header.lineage, serve::EPOCH);
@@ -340,8 +340,11 @@ fn started(given: &Given) -> R<Copy> {
 fn names_of(entries: &[(String, Json)]) -> BTreeMap<String, BTreeMap<u64, String>> {
     let fields = |e: &Json| {
         let own = e.get("state")?.obj()?.iter();
-        let named = own.filter_map(|(k, f)| Some((u64::try_from(f.get("n")?.int()?).ok()?, k)));
-        Some(named.map(|(n, k)| (n, k.clone())).collect())
+        let named = own.filter_map(|(k, f)| match f.get("n")? {
+            Json::Int(n) => Some((u64::try_from(*n).ok()?, k.clone())),
+            _ => None,
+        });
+        Some(named.collect())
     };
     (entries.iter())
         .filter_map(|(k, e)| Some((k.clone(), fields(e)?)))
@@ -411,12 +414,19 @@ impl Copy {
     /// The rows of one entry of the log, read before it is applied.
     fn say(&self, e: &Effect, rows: &mut Rows) {
         let at = e.envelope.at;
-        if let Body::Changes(cs) = &e.body {
-            for c in cs {
-                if let Some(row) = self.row(&c.change, rows) {
-                    rows.push(at, row);
-                }
+        let new = match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .filter_map(|c| self.row(&c.change, rows))
+                .collect(),
+            // Into another thing, or a hand: it leaves for there, and its arrival says nothing more.
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) if Some(*node) != self.body => {
+                vec![self.moved(*node, pose, rows)]
             }
+            _ => Vec::new(),
+        };
+        for row in new {
+            rows.push(at, row);
         }
         for ev in e.events.iter().flatten() {
             let fields = ev.fields.iter().map(|(k, v)| (k.to_string(), plainly(v)));
@@ -430,14 +440,28 @@ impl Copy {
         }
     }
 
-    /// One change in words, none for what is the stand-in's own or the world's own keeping.
-    fn row(&self, change: &Change, rows: &mut Rows) -> Option<Vec<(&'static str, Json)>> {
+    /// The kind of `id`, that of what this stretch made included; empty when nobody knows it.
+    fn kind(&self, id: Id, rows: &Rows) -> String {
         let tree = self.seen.tree();
-        let of = |id: Id, rows: &Rows| -> String {
-            let there = tree.handle(id).and_then(|h| tree.node(h));
-            let there = there.map(|n| n.kind().as_str().to_owned());
-            (there.or_else(|| rows.kinds.get(&id).cloned())).unwrap_or_default()
-        };
+        let there = tree.handle(id).and_then(|h| tree.node(h));
+        let there = there.map(|n| n.kind().as_str().to_owned());
+        (there.or_else(|| rows.kinds.get(&id).cloned())).unwrap_or_default()
+    }
+
+    fn moved(&self, node: Id, to: &Pose, rows: &Rows) -> Row {
+        let slot = to.frame.slot.map(|s| ("slot", Json::Int(s.into())));
+        let row = [
+            ("did", Json::s("moved")),
+            ("id", id(node)),
+            ("kind", Json::s(&self.kind(node, rows))),
+            ("in", id(to.frame.node)),
+        ];
+        row.into_iter().chain(slot).collect()
+    }
+
+    /// One change in words, none for what is the stand-in's own or the world's own keeping.
+    fn row(&self, change: &Change, rows: &mut Rows) -> Option<Row> {
+        let tree = self.seen.tree();
         let own = |id: &Id| Some(*id) == self.body;
         let link = |did: &str, ty: &Name, ends: &[Id; 2]| {
             (ty.as_str() != "souls:body-of").then(|| {
@@ -463,22 +487,15 @@ impl Copy {
             Change::Remove { node } => Some(vec![
                 ("did", Json::s("gone")),
                 ("id", id(*node)),
-                ("kind", Json::s(&of(*node, rows))),
+                ("kind", Json::s(&self.kind(*node, rows))),
             ]),
             Change::Reparent { node, pose, .. } if !own(node) => {
-                let slot = pose.frame.slot.map(|s| ("slot", Json::Int(s.into())));
-                let row = [
-                    ("did", Json::s("moved")),
-                    ("id", id(*node)),
-                    ("kind", Json::s(&of(*node, rows))),
-                    ("in", id(pose.frame.node)),
-                ];
-                Some(row.into_iter().chain(slot).collect())
+                Some(self.moved(*node, pose, rows))
             }
             Change::Set {
                 node, field, to, ..
             } if !own(node) => {
-                let kind = of(*node, rows);
+                let kind = self.kind(*node, rows);
                 let name = self.names.get(plain(&kind))?.get(field)?;
                 let was = tree.handle(*node).and_then(|h| tree.node(h));
                 let was = was.and_then(|n| n.fields().get(field));
@@ -501,6 +518,9 @@ impl Copy {
     }
 }
 
+/// One change, by its words.
+type Row = Vec<(&'static str, Json)>;
+
 /// One act's changes, as they are said.
 #[derive(Default)]
 struct Rows {
@@ -511,7 +531,7 @@ struct Rows {
 }
 
 impl Rows {
-    fn push(&mut self, at: i64, row: Vec<(&'static str, Json)>) {
+    fn push(&mut self, at: i64, row: Row) {
         if self.rows.len() == CHANGES_MOST {
             self.more += 1;
             return;
