@@ -57,6 +57,20 @@ export function fenceRuns(area: Vec2[], gate = 0): [Vec2, Vec2][] {
   }
   return runs;
 }
+/** Where a pitch's net stands across its middle, m, as the page draws it (areas.mesh.ts): its posts `post` from the middle
+ *  and `high`, the net between them from `y0` to `y1`, no higher than its band anywhere (a tennis band dips to 0.914 m in the
+ *  middle). A tennis court too large for its area is laid out smaller by one number, a metre inside the edge (#10013). None
+ *  for a sport without a net. */
+export function netOf(area: Vec2[], sport: string): { post: number; high: number; y0: number; y1: number } | null {
+  const f = areaFrame(area);
+  if (sport === 'tennis') return { post: (5.485 + 0.9) * Math.max(0.1, Math.min(1, (f.hl - 1) / 11.885, (f.hw - 1) / 5.485)), high: 1.07, y0: 0, y1: 0.91 };
+  if (sport === 'volleyball') return { post: Math.min(4, f.hw - 1) + 0.6, high: 2.5, y0: 1.7, y1: 2.58 };
+  return null;
+}
+/** The room a net's end leaves inside a fence for a body to go round, m: 0.34 to each side of it, and a little to spare. An
+ *  area as wide as `ROOMY` has it whatever its length (a smaller court is laid out larger with its area, so its posts near the
+ *  fence as it widens, until it has its full size). */
+const ROUND_THE_NET = 0.9, ROOMY: Record<string, number> = { tennis: 14.8, volleyball: 11.2 };
 export const pitchGen: Generator = {
   id: 'pitch/1', form: 'area', owner: 'L3', doc: 'A sports pitch laid out in the area (longest side = length): line markings, goals/nets/hoops/borders as parts. football, tennis, basketball, petanque, volleyball.',
   params: { sport: { type: 'enum', values: ['football', 'tennis', 'basketball', 'petanque', 'volleyball'], default: 'football' }, color: { type: 'color', doc: 'surface colour override' }, fence: { type: 'bool', default: false } },
@@ -66,11 +80,17 @@ export const pitchGen: Generator = {
     const at = (a: number, b: number): Vec2 => [f.c[0] + f.u[0] * a + f.v[0] * b, f.c[1] + f.u[1] * a + f.v[1] * b];
     const yaw = Math.atan2(-f.u[1], f.u[0]);
     if (sport === 'football') { const gw = Math.min(7.32, f.hw * 0.4); for (const e of [-1, 1]) for (const side of [-1, 1]) colliders.push({ c: at(e * (f.hl - 0.3), side * gw / 2), half: [0.06, 0.06], yaw, y0: 0, y1: 2.44, tag: 'goal-post' }); }
-    if (sport === 'tennis' || sport === 'volleyball') for (const side of [-1, 1]) colliders.push({ c: at(0, side * (f.hw + 0.3)), half: [0.06, 0.06], yaw, y0: 0, y1: sport === 'tennis' ? 1.07 : 2.43, tag: 'net-post' });
+    const net = netOf(area, sport), notes: string[] = [];
+    if (net) {
+      for (const side of [-1, 1]) colliders.push({ c: at(0, side * net.post), half: [0.06, 0.06], yaw, y0: 0, y1: net.high, tag: 'net-post' });
+      // #11222: nobody walks through the net. On a fenced court with no room round its ends it would shut one half off the other.
+      if (params.fence !== true || f.hw - net.post - 0.1 >= ROUND_THE_NET) colliders.push({ c: at(0, 0), half: [0.04, net.post], yaw, y0: net.y0, y1: net.y1, tag: 'net' });
+      else notes.push(`no room to go round the net inside the fence: the net does not block; an area ${ROOMY[sport]} m wide has it, or leave the fence out`);
+    }
     if (sport === 'basketball') for (const e of [-1, 1]) colliders.push({ c: at(e * (f.hl - 0.4), 0), half: [0.12, 0.12], yaw, y0: 0, y1: 3.4, tag: 'hoop-post' });
     const fenceH = params.fence === true ? (sport === 'tennis' ? 3 : 1.2) : 0;
     if (fenceH) for (const [a, b] of fenceRuns(area, gateOf(args))) { const l = hyp(b[0] - a[0], b[1] - a[1]); colliders.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], half: [l / 2, 0.04], yaw: Math.atan2(-(b[1] - a[1]) / l, (b[0] - a[0]) / l), y0: 0, y1: fenceH, tag: 'fence' }); }
-    return { box: boxOfBounds(bounds2(area), 3), colliders, surfaces: [{ level: 0, y: 0.03, polygon: area, material: sp.surface === 'court' ? 'asphalt' : sp.surface, tag: `pitch:${sport}` }], slots: [], tris: 1200, notes: [`${sport} pitch ${(2 * f.hl).toFixed(1)} × ${(2 * f.hw).toFixed(1)} m (regulation ${sp.L} × ${sp.W})`] };
+    return { box: boxOfBounds(bounds2(area), 3), colliders, surfaces: [{ level: 0, y: 0.03, polygon: area, material: sp.surface === 'court' ? 'asphalt' : sp.surface, tag: `pitch:${sport}` }], slots: [], tris: 1200, notes: [`${sport} pitch ${(2 * f.hl).toFixed(1)} × ${(2 * f.hw).toFixed(1)} m (regulation ${sp.L} × ${sp.W})`, ...notes] };
   },
 };
 export const parkingGen: Generator = {
