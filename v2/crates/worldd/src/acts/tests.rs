@@ -6375,3 +6375,98 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
         );
     }
 }
+
+/// #11276: a vehicle steered to a thing is asked to a place beside it: short of a road's nearest point and not of where
+/// the road's node stands (its parent's origin), and of a pier's end and not only of its middle; over a lake or a pier
+/// already, to the middle; as near as that already, to where it is.
+#[test]
+fn i11276_a_steer_to_a_thing_goes_beside_it_as_wide_as_it_is() {
+    use replica::rules::json::{Value as Json, parse};
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let drawn = |id: &str, shape: &str| {
+        (
+            id.to_owned(),
+            [0, 0],
+            format!(r#""worldShape": true, "shape": {{{shape}}}"#),
+        )
+    };
+    let boat = |id: &str, at: [i64; 2]| (id.to_owned(), at, r#""solids": []"#.to_owned());
+    let things = [
+        drawn(
+            "road",
+            r#""path": [[-40000, -40000], [-20000, -40000]], "width": 2000"#,
+        ),
+        drawn(
+            "lake",
+            r#""area": [[100000, 100000], [200000, 100000], [200000, 200000], [100000, 200000]]"#,
+        ),
+        ("pier".to_owned(), [30_000, 0], r#""solids": []"#.to_owned()),
+        boat("boat-by-the-road", [-30_000, -30_000]),
+        boat("boat-at-the-road", [-30_000, -39_000]),
+        boat("boat-off-the-pier", [60_000, 0]),
+        boat("boat-over-the-pier", [36_000, 0]),
+        boat("boat-on-the-lake", [110_000, 150_000]),
+    ];
+    let kind_of = |id: &str| id.split('-').next().unwrap().to_owned();
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => {
+                for (name, form) in [
+                    ("road", "line"),
+                    ("lake", "area"),
+                    ("pier", "point"),
+                    ("boat", "point"),
+                ] {
+                    let hash =
+                        replica::ids::sha256(format!("souls/testworld/core-{name}@1").as_bytes());
+                    let hash = replica::encode::to_hex(&hash);
+                    let kind = format!(
+                        r#"{{"ref": "core-{name}@1", "hash": "{hash}", "name": "core:{name}", "form": "{form}",
+                        "layer": "solid", "door": false, "mesh": false, "slots": 0}}"#
+                    );
+                    a.push(parse(&kind).unwrap());
+                }
+            }
+            ("things", Json::Arr(a)) => {
+                for (id, [x, z], more) in &things {
+                    let kind = kind_of(id);
+                    let thing = format!(
+                        r#"{{"id": "{id}", "def": "core-{kind}@1", "ref": "core-{kind}@1", "parent": null,
+                        "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+                    );
+                    a.push(parse(&thing).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let tree = &imported.tree;
+    let key = |id: &str| {
+        let n = tree.node(tree.handle(imported.nodes[id]).unwrap()).unwrap();
+        entry_of(&n).to_owned()
+    };
+    let bounds = |b: &str| parse(&format!(r#"{{"geometry": {{"bounds_mm": {b}}}}}"#)).unwrap();
+    let entry = bounds("[1400, 1000, 3200]");
+    let kinds = Json::Obj(vec![
+        (key("pier"), bounds("[3000, 1000, 20000]")),
+        (key("boat-by-the-road"), entry.clone()),
+    ]);
+    let goes = |boat: &str, to: &str| {
+        let (boat, to) = (imported.nodes[boat], imported.nodes[to]);
+        let asked = steer_point(tree, &kinds, (boat, &entry), (to, None), 0).expect("a place");
+        let replica::encode::Value::Array(at) = &asked[&1] else {
+            panic!("a point")
+        };
+        [0, 1].map(|k| int_of(&at[k]).unwrap() / 1_000)
+    };
+    // Half the boat's 3.2 m and a metre: 2.6 m.
+    assert_eq!(goes("boat-by-the-road", "road"), [-30_000, -37_400]);
+    assert_eq!(goes("boat-at-the-road", "road"), [-30_000, -39_000]);
+    assert_eq!(goes("boat-off-the-pier", "pier"), [42_600, 0]);
+    assert_eq!(goes("boat-over-the-pier", "pier"), [32_600, 0]);
+    assert_eq!(goes("boat-on-the-lake", "lake"), [147_400, 150_000]);
+}

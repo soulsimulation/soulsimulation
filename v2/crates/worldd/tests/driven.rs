@@ -840,6 +840,8 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     a.done("eden:steer", place.thing, load);
     // Accepted is under way: it is on a course, not only its driver's hands at the wheel.
     until(&place, Duration::from_secs(20), |r| !r.stands());
+    // Steered once more on its way: its driver sits in it, so nobody waits for it to be back at a stop.
+    a.done("eden:steer", place.thing, load_again.clone());
     let ride = place.stands(Duration::from_secs(120));
     ride.check(&[]);
     let end = ride.now().at;

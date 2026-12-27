@@ -3850,9 +3850,16 @@ fn steers_to<'a>(entry: &'a Json, form: &str) -> Option<&'a str> {
 }
 
 /// #11276: what the engine's steer of `vehicle`, whose entry is `entry`, is asked with to come beside `to`, a thing or
-/// a body with its pose, where that is at `now`: a point in the frame the vehicle moves in, short of it by half the
-/// vehicle's length and a metre on the side the vehicle is on, and that a place near it will do, for a thing may take up
-/// that point too. One that is as near as that already is asked to where it is. `None` when either is nowhere.
+/// a body with its pose, where that is at `now`: a point in the frame the vehicle moves in, short of it on the side the
+/// vehicle is on by half the thing's size, half the vehicle's and a metre, and that a place near it will do, for a thing
+/// may take up that point too.
+///
+/// - One that is as near as that already is asked to where it is; one that is over the thing itself (a boat on a lake)
+///   to its middle.
+/// - A thing drawn as a line or an outline (a road, a shore, the sea) stands at its parent's origin: it is steered to
+///   the nearest of its own shape, as a walk to it goes ([`nearest_on_drawn_shape`]), and from inside to its middle.
+///
+/// `None` when either is nowhere.
 fn steer_point(
     tree: &Tree,
     kinds: &Json,
@@ -3862,24 +3869,50 @@ fn steer_point(
 ) -> Option<BTreeMap<u64, replica::encode::Value>> {
     use replica::encode::Value;
     use replica::sky::int;
-    let at = match pose {
-        Some(_) => body_where(tree, kinds, to, pose, now)?,
-        None => node_where(tree, kinds, to, now)?,
+    let here = node_where(tree, kinds, vehicle, now)?;
+    let thing = tree.handle(to).and_then(|h| tree.node(h));
+    let on_shape = thing.as_ref().and_then(|n| {
+        let frame = n.parent()?;
+        let q = into_frame(tree, frame, here, now)?;
+        let near = nearest_on_drawn_shape(n, [q.x, q.z])?;
+        let over = (near.x, near.z) == (q.x, q.z);
+        let at = over.then(|| outline_middle(n)).flatten().unwrap_or(near);
+        carried_when(tree, Some(frame), at, Some(now))
+    });
+    let (at, own) = match (pose, on_shape) {
+        (Some(_), _) => (body_where(tree, kinds, to, pose, now)?, 0),
+        (None, Some(at)) => (at, 0),
+        (None, None) => {
+            let own = (thing.as_ref()).and_then(|n| kinds.get(entry_of(n)));
+            (node_where(tree, kinds, to, now)?, own.map_or(0, half_um))
+        }
     };
     let ground = tree.node(tree.handle(vehicle)?)?.parent();
     let there = |p: Vec3| ground.map_or(Some(p), |g| into_frame(tree, g, p, now));
-    let (at, here) = (there(at)?, there(node_where(tree, kinds, vehicle, now)?)?);
-    let long = um(entry.get("geometry").and_then(|g| g.get("bounds_mm")))
-        .map_or(0, |size| size.x.max(size.z));
+    let (at, here) = (there(at)?, there(here)?);
     let (dx, dz) = (i128::from(here.x - at.x), i128::from(here.z - at.z));
     let far = (dx * dx + dz * dz).isqrt().max(1);
-    let short = i128::from(long / 2 + 1_000_000).min(far);
+    let own = Some(i128::from(own)).filter(|o| far > *o).unwrap_or(0);
+    let short = (own + i128::from(half_um(entry) + 1_000_000)).min(far);
     let beside = |at: i64, d: i128| Some(int(at + i64::try_from(d * short / far).ok()?));
     let near = sim::courses::driven::Stand::ABOUT;
     Some(BTreeMap::from([
         (1, Value::Array(vec![beside(at.x, dx)?, beside(at.z, dz)?])),
         (2, int(near)),
     ]))
+}
+
+/// The middle of the box round thing `n`'s outline, µm in its parent's frame.
+fn outline_middle(n: &replica::tree::NodeRef<'_>) -> Option<Vec3> {
+    let ring = n.fields().get(&import_eden::F_OUTLINE).and_then(drawn)?;
+    let mid = |k: usize| {
+        let (least, most) = (
+            ring.iter().map(|p| p[k]).min()?,
+            ring.iter().map(|p| p[k]).max()?,
+        );
+        Some(least + (most - least) / 2)
+    };
+    Some(Vec3::new(mid(0)?, 0, mid(1)?))
 }
 
 /// `kinds` (entries by kind) with each form's `create` kind written as `pinned` names it (`<kind>@<hash>`), where it
@@ -5581,8 +5614,8 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
     gap <= reach
 }
 
-/// What [`reach_between`] compares, µm: how far across x and z `b` is from `n`, rounded up, and the reach.
-fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
+/// Half the longer side across the floor of a thing of entry `entry`, µm: 0 when it gives no bounds.
+fn half_um(entry: &Json) -> i64 {
     let half = entry
         .get("geometry")
         .and_then(|g| g.get("bounds_mm"))
@@ -5599,7 +5632,12 @@ fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
                 .unwrap_or(0)
                 / 2
         });
-    let reach = i128::from(half * 1_000) + i128::from(reach_um(more));
+    half * 1_000
+}
+
+/// What [`reach_between`] compares, µm: how far across x and z `b` is from `n`, rounded up, and the reach.
+fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
+    let reach = i128::from(half_um(entry)) + i128::from(reach_um(more));
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
     let square = d(b.x, n.x) + d(b.z, n.z);
     let down = square.isqrt();
@@ -9069,8 +9107,12 @@ impl Acts {
             }
             // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it, and
             // so is one that goes from stop to stop and would have left before the asker is there (#10182).
+            // Not a vehicle's own steer (#11276): who steers sits in it, and is walked nowhere.
             let from = body_measured(tree, body, body_at);
-            let boards = bodies.as_deref().map(|b| match from {
+            let boarded = bodies
+                .as_deref()
+                .filter(|_| steers_to(&entry, form).is_none());
+            let boards = boarded.map(|b| match from {
                 Some(from) => {
                     let walk = b.paces().walk();
                     b.slots.boardable_from(*node, now, from, walk)
