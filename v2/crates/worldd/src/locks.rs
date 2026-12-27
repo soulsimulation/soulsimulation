@@ -64,8 +64,9 @@ impl Locking {
                         if plain(ty.as_str()) == BODY_OF {
                             self.due.extend(self.locks.0.keys().copied());
                         }
-                        let locked = ends.iter().filter(|e| self.locks.0.contains_key(e));
-                        self.due.extend(locked.copied());
+                        // Also one that keeps nobody out until somebody keeps it.
+                        let doors = ends.iter().filter(|e| self.known.contains(e));
+                        self.due.extend(doors.copied());
                     }
                     Change::Unlink { link } => {
                         let of = self.links.iter().filter(|(_, l)| l.contains(link));
@@ -245,7 +246,9 @@ impl Door<'_> {
 
     /// The far ends of the door's links of type `ty`.
     fn ends(&self, ty: &str) -> BTreeSet<Id> {
-        let ty = replica::audience::link_type(self.n.kind().as_str(), ty);
+        // Named by the entry's kind, as `sim::forms::part_of` has it: a thing may borrow another kind's entry (#7333).
+        let kind = word(self.entry, "kind");
+        let ty = replica::audience::link_type(kind.as_deref().unwrap_or(self.n.kind().as_str()), ty);
         let links = self.tree.links_at(self.id).iter();
         let of = links.filter(|e| plain(self.tree.ty(e).as_str()) == ty);
         of.map(|e| e.other).collect()
