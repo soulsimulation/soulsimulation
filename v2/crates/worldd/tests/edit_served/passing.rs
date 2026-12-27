@@ -276,21 +276,26 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
         walk(s, w, who, *n, to[0] * M, to[1] * M);
         socket_end(s)
     };
+    let done = |got: Got| assert_eq!(got.kind, 1, "{got:?}");
     let locked = |got: Got| {
-        assert_eq!((got.kind, got.reason.as_str()), (2, "walk.door-locked"));
+        let why = (got.kind, got.reason.as_str());
+        assert_eq!(why, (2, "walk.door-locked"), "{got:?}");
         let named = got.detail.contains(&replica::world_model::show(gate));
-        assert!(named && got.detail.contains("Knock, or go round."), "{got:?}");
+        assert!(
+            named && got.detail.contains("Knock, or go round."),
+            "{got:?}"
+        );
     };
     let (out, far, inside) = ([40, -32], [42, -26], [40, -40]);
-    assert_eq!(goes(&mut keeps, &mut own, one, out).kind, 1);
-    assert_eq!(goes(&mut comes, &mut theirs, other, far).kind, 1);
+    done(goes(&mut keeps, &mut own, one, out));
+    done(goes(&mut comes, &mut theirs, other, far));
     own += 1;
     does(&mut keeps, w, one, own, "eden:lock", Some(gate));
     locked(goes(&mut comes, &mut theirs, other, inside));
 
     // Its keeper, in and out: it opened and shut for each.
     for to in [inside, out] {
-        assert_eq!(goes(&mut keeps, &mut own, one, to).kind, 1);
+        done(goes(&mut keeps, &mut own, one, to));
         until(w, gate, false);
     }
     assert_eq!(turns(w, gate), (4, false));
@@ -299,11 +304,11 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
     // Unlocked: the other comes in, is locked in, and goes out.
     own += 1;
     does(&mut keeps, w, one, own, "eden:unlock", Some(gate));
-    assert_eq!(goes(&mut comes, &mut theirs, other, inside).kind, 1);
+    done(goes(&mut comes, &mut theirs, other, inside));
     until(w, gate, false);
     own += 1;
     does(&mut keeps, w, one, own, "eden:lock", Some(gate));
-    assert_eq!(goes(&mut comes, &mut theirs, other, far).kind, 1);
+    done(goes(&mut comes, &mut theirs, other, far));
     until(w, gate, false);
     assert_eq!(turns(w, gate), (8, false));
 

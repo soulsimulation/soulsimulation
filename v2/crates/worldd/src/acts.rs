@@ -9564,6 +9564,11 @@ impl Acts {
         self.passing.locking.committed(tree, effects);
     }
 
+    /// #11442: the locked doors as those effects leave them, for the walks asked from here on.
+    pub fn locks(&mut self, tree: &Tree, b: &mut Bodies) {
+        b.town.locks = Arc::clone(self.passing.locking.now(tree, &self.kinds));
+    }
+
     /// #11383: what the world writes of the doors its walkers go through, as a tick leaves them and `tree`
     /// ([`crate::passing::Passing`]).
     pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {

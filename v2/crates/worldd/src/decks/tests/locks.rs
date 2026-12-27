@@ -218,6 +218,10 @@ fn it_is_locked_while_somebody_is_on_the_way() {
         said.contains("Knock") && took < 12_000_000,
         "{took}: {said}"
     );
+    // It stands where the leaf would sweep: that waits until it has gone.
+    assert!(w.says(OPENS) && w.says(LOCKED));
+    w.send(2, BEFORE, OUTSIDE);
+    w.go(4_000_000, |_| ());
     assert!(!w.says(OPENS) && w.says(LOCKED), "shut again");
 
     let mut w = owned();
