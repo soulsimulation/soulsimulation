@@ -4,9 +4,9 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import terrainKit from '../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import transportKit from '../../../packages/world-compiler/src/core-kit/transport.json' with { type: 'json' };
 import { arrivalMark } from './arrival-marks.ts';
-import { buildKit } from './gen-mesh/kit.mesh.ts';
+import './gen-mesh/kit.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
-import { bindMotionModel } from './gen-mesh/motion.ts';
+import { meshFor } from './gen-mesh/registry.ts';
 arrivalMark('card-done');
 const LEVEL = -0.3;
 
@@ -17,8 +17,7 @@ async function lake() {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'afloat' }), have = new Set(CORE_KIT.map((d) => d.name));
   for (const d of [...CORE_KIT, ...([...terrainKit, ...transportKit] as unknown as DefInput[]).filter((d) => !have.has(d.name) && (have.add(d.name), true))]) w.defineDef(d, 'core', 0);
   applyBatch(w, { ops: [{ op: 'place', def: 'core/lake@1', name: 'lake', shape: { area: [[-60, -60], [60, -60], [60, 60], [-60, 60]] }, params: { level: LEVEL } }, { op: 'place', def: 'core/rowing-boat@1', name: 'boat', p: [10, 10] }] } as never, 'god', 0);
-  bindMotionModel(w);
-  const e = w.get('boat')!, def = w.resolvedDef(e.def)!, obj = new THREE.Group(); obj.add(buildKit({ v: 2, ...(def.make as unknown as { args: object }).args }, { materials: new MaterialLib(), tint: (_k: string, f: string) => f, params: {} } as never) as THREE.Object3D);
+  const e = w.get('boat')!, def = w.resolvedDef(e.def)!, obj = new THREE.Group(); obj.add(meshFor(def)!.build({ def, entity: e, params: {}, args: (def.make as unknown as { args: Record<string, unknown> }).args, baked: {} as never, model: w, materials: new MaterialLib(), tint: (_k, f) => f })!);
   const layer = new WorldEntityLayer((p) => p); layer.active = true; const a = layer as any; a.thingsGroup.add(obj);
   a.model = { entities: new Map([[e.id, e]]), resolvedDef: () => def, ground: () => ({ extent: [0, 0, 0, 0] }) };
   const at = new THREE.Vector3(10, LEVEL, 10); a.drawn.set(e.id, { obj, from: { p: at, s: 1 }, to: { p: at.clone(), s: 1 }, t0: 0, dur: 0.001, defHash: 'boat', world: true, settled: false, motion: { entity: e, def, yaw: 0.6, glowOnly: false } });
