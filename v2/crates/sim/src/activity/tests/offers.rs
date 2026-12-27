@@ -1013,6 +1013,25 @@ fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
     assert!(w.tree.handle(own).is_some(), "it waits for the asker");
 }
 
+/// #11433: the one who offered it leaves the running activity before the offer's time is out: it goes on for those in it.
+#[test]
+fn i11433_a_running_activity_goes_on_without_its_asker_past_the_offers_end() {
+    let mut w = crew_world(4, 4, 0xef);
+    let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    w.comes_in(2, offer, 2_000);
+    w.comes_in(3, offer, 2_000);
+    let ask = w.ask(2, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun by those in it");
+    w.leave(0, offer, 3_000);
+    w.lapse_until(1_000 + LASTS + 1);
+    assert!(w.acts.started(offer) && w.tree.handle(offer).is_some());
+    assert_eq!(w.members(offer), [b2, b3]);
+    assert!(w.free(b0) && !w.free(b2) && !w.free(b3));
+}
+
 /// #11433: whoever accepts is one of the crew at once, also when somebody joined in a role apart from it before.
 #[test]
 fn i11433_who_accepts_is_of_the_crew() {
