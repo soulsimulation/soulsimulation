@@ -62,16 +62,16 @@ fn take_down_of(w: &Seeded, site: Id) -> String {
 }
 
 /// The world's log read on from where it was, and the world as it stands there.
-struct Reader {
+pub(super) struct Reader {
     log: std::fs::File,
     base: Vec<u8>,
     cursor: sim::log::At,
-    copy: replica::apply::Replica,
+    pub(super) copy: replica::apply::Replica,
 }
 
 impl Reader {
     /// From now on, while nothing happens in the world.
-    fn new(w: &Seeded) -> Reader {
+    pub(super) fn new(w: &Seeded) -> Reader {
         let (copy, _) = served_copy(w);
         let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
         let mut base = Vec::new();
@@ -91,7 +91,7 @@ impl Reader {
     }
 
     /// What was written since, taken into the copy.
-    fn read_on(&mut self) -> Vec<Part> {
+    pub(super) fn read_on(&mut self) -> Vec<Part> {
         let mut tail = Vec::new();
         self.log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&self.base, &tail, self.cursor)
