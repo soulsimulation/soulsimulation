@@ -36,7 +36,7 @@
     "path": {"minItems":2,"maxItems":64,"type":"array","items":{"type":"array","prefixItems":[{"type":"number"},{"type":"number"},{"type":"number"}],"items":false,"minItems":3,"maxItems":3}},
     "arc": {"type":"number","exclusiveMinimum":0},
     "collide": {"type":"boolean"},
-    "role": {"type":"string","enum":["body","head","neck","tail","ear.l","ear.r","eye.l","eye.r","wing.l","wing.r","leg.fl","leg.fr","leg.bl","leg.br","leg.l","leg.r","arm.l","arm.r","fin","beak","snout","blade","wheel","door","lid","flame","light","fill","screen","boom","forks","gondola","curtain-l","curtain-r","blind","flip","canopy","drawer","bolt","thumb","key","needle","knob","rope","stem","leaf","bloom","fruit","root","shoot.1","shoot.2","shoot.3","shoot.4","shoot.5","shoot.6","furrow.1","furrow.2","furrow.3","furrow.4","fill.2","fill.3","fill.4","fill.5","slide","handle","crank","lever"]},
+    "role": {"type":"string","enum":["body","head","neck","tail","ear.l","ear.r","eye.l","eye.r","wing.l","wing.r","leg.fl","leg.fr","leg.bl","leg.br","leg.l","leg.r","arm.l","arm.r","fin","beak","snout","blade","wheel","door","lid","flame","light","fill","screen","boom","forks","gondola","curtain-l","curtain-r","blind","flip","canopy","drawer","bolt","thumb","key","needle","knob","rope","hang","stem","leaf","bloom","fruit","root","shoot.1","shoot.2","shoot.3","shoot.4","shoot.5","shoot.6","furrow.1","furrow.2","furrow.3","furrow.4","fill.2","fill.3","fill.4","fill.5","slide","handle","crank","lever"]},
     "pivot": {"type":"array","prefixItems":[{"type":"number"},{"type":"number"},{"type":"number"}],"items":false,"minItems":3,"maxItems":3},
     "glow": {"type":"number","minimum":0,"maximum":1},
     "when": {"type":"string","maxLength":80}
