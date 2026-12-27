@@ -64,7 +64,7 @@ export function fenceRuns(area: Vec2[], gate = 0): [Vec2, Vec2][] {
 export function netOf(area: Vec2[], sport: string): { post: number; high: number; y0: number; y1: number } | null {
   const f = areaFrame(area);
   if (sport === 'tennis') return { post: (5.485 + 0.9) * Math.max(0.1, Math.min(1, (f.hl - 1) / 11.885, (f.hw - 1) / 5.485)), high: 1.07, y0: 0, y1: 0.91 };
-  if (sport === 'volleyball') return { post: Math.min(4, f.hw - 1) + 0.6, high: 2.5, y0: 1.7, y1: 2.58 };
+  if (sport === 'volleyball') return { post: Math.abs(Math.min(4, f.hw - 1) + 0.6), high: 2.5, y0: 1.7, y1: 2.58 };
   return null;
 }
 /** The room a net's end leaves inside a fence for a body to go round, m: 0.34 to each side of it, and a little to spare. An

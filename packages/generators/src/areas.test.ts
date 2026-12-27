@@ -90,6 +90,10 @@ test('with a fence and no room round its ends the net does not shut half the cou
   assert.ok(left > 0 && stood > 0, `${left} left open, ${stood} stand`);
 });
 
+test('on an area far too narrow the net still has a width', () => {
+  for (const wide of [0.6, 0.8, 1]) for (const o of solid(area(wide, 6), { sport: 'volleyball' })) assert.ok(o.half[0] > 0 && o.half[1] >= 0, `${o.tag} on ${wide} m`);
+});
+
 test('only a pitch with a net has one', () => {
   for (const sport of ['football', 'basketball', 'petanque']) assert.ok(!solid(area(20, 40), { sport }).some((o) => o.tag?.startsWith('net')));
 });
