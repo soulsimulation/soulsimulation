@@ -2,16 +2,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GENERATORS } from './index.ts';
-import type { LocalOBB, Vec2 } from './types.ts';
+import type { Generator, LocalOBB, Vec2 } from './types.ts';
 
 /** An area `wide` by `long` m about `c`, its long side along z, or along x. */
 const area = (wide: number, long: number, c: Vec2 = [0, 0], alongX = false): Vec2[] => {
   const [x, z] = alongX ? [long / 2, wide / 2] : [wide / 2, long / 2];
   return [[c[0] - x, c[1] - z], [c[0] + x, c[1] - z], [c[0] + x, c[1] + z], [c[0] - x, c[1] + z]];
 };
+type Params = Parameters<Generator['physics']>[0]['params'];
 const EDEN = area(12, 18, [99.5, 103.5]); // Eden 2026's first court
-const bake = (shape: Vec2[], params: Record<string, unknown>, gate = 0) => GENERATORS['pitch/1'].physics({ params, args: gate ? { gate } : {}, seed: 0, shape: { area: shape } });
-const solid = (shape: Vec2[], params: Record<string, unknown>, gate = 0) => bake(shape, params, gate).colliders;
+const bake = (shape: Vec2[], params: Params, gate = 0) => GENERATORS['pitch/1'].physics({ params, args: gate ? { gate } : {}, seed: 0, shape: { area: shape } });
+const solid = (shape: Vec2[], params: Params, gate = 0) => bake(shape, params, gate).colliders;
 /** How far a point is from a box, m, on the ground; 0 inside it. */
 const from = (o: LocalOBB, [x, z]: Vec2) => {
   const dx = x - o.c[0], dz = z - o.c[1], cos = Math.cos(o.yaw), sin = Math.sin(o.yaw);
