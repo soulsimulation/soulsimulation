@@ -20,13 +20,13 @@ jobs:
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
       - name: fmt (of the change itself, not of the trial's own test)
         run: |
-          git show HEAD~1:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
-          git show HEAD~1:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
+          git show 41ec1c167c5d6c82918d8655bb07b386113e310b:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
+          git show 41ec1c167c5d6c82918d8655bb07b386113e310b:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
           cargo fmt --all -- --check
       - name: the version before
         if: always()
         run: |
-          git checkout -q 98d1e983382f451697ba9a80f2a3aec664f5657b
+          git checkout -qf 98d1e983382f451697ba9a80f2a3aec664f5657b
           cargo build --locked -p worldd --bin worldd
           cp target/debug/worldd /tmp/worldd-before
           git checkout -qf "$GITHUB_SHA"
@@ -55,6 +55,6 @@ jobs:
       - name: clippy
         if: always()
         run: |
-          git show HEAD~1:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
-          git show HEAD~1:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
+          git show 41ec1c167c5d6c82918d8655bb07b386113e310b:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
+          git show 41ec1c167c5d6c82918d8655bb07b386113e310b:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
           cargo clippy --locked -p replica -p sim -p worldd --lib --test own_moves --test join --test together --test offers_view --test acts -- -D warnings
