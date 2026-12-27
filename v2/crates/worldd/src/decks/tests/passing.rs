@@ -11,6 +11,8 @@ use sim::links::F_IN_PASSING;
 
 pub(super) const OPENS: u64 = 28;
 pub(super) const LOCKED: u64 = 29;
+/// How often it was rung ([`gate_of`]).
+pub(super) const RUNG: u64 = 30;
 /// In the ring's side toward z = 64 m. Its leaf turns outward, toward +z.
 pub(super) const IN_SIDE: [i64; 2] = [-60_000, 64_000];
 /// Straight before it: outside, and inside.
@@ -54,6 +56,25 @@ pub(super) fn gate_with(sections: &str, locks: &str) -> Vec<u8> {
         state(LOCKED),
         form(false, unlocked),
         form(true, "")
+    );
+    let read = defined::read(text.as_bytes(), &|_| false);
+    read.expect("a gate's record").bytes
+}
+
+/// A gate of these `forms`, that counts how often it is `rung`, with its owner and whoever holds it open.
+pub(super) fn gate_of(forms: &str) -> Vec<u8> {
+    let state = |n: u64, of: &str| {
+        format!(r#"{{"n":{n},{of},"audience":{{"rule":"everyone"}}}}"#)
+    };
+    let link = |n: u64| {
+        format!(r#"{{"n":{n},"from":"soul","most":1,"audience":{{"rule":"everyone"}}}}"#)
+    };
+    let text = format!(
+        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"rung":{}}},"links":{{"owner":{},"holder":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"text":{{"by_bells":"Ring the three bells, low to high."}},"forms":{{{forms}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
+        state(OPENS, r#""type":"bool","default":false"#),
+        state(RUNG, r#""type":"int","unit":"count","default":0,"min":0,"max":9"#),
+        link(1),
+        link(2),
     );
     let read = defined::read(text.as_bytes(), &|_| false);
     read.expect("a gate's record").bytes

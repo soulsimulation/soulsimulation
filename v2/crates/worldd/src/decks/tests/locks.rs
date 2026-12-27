@@ -2,7 +2,7 @@
 //! what the one kept out is told.
 
 use super::borders::{MIDDLE, OUTSIDE, RING};
-use super::passing::{BEFORE, IN_SIDE, LOCKED, OPENS, TICK, Walk, gate_with};
+use super::passing::{BEFORE, IN_SIDE, LOCKED, OPENS, RUNG, TICK, Walk, gate_of, gate_with};
 use super::*;
 use replica::world_model::{End, show};
 use sim::links::locks::DOOR_LOCKED;
@@ -318,6 +318,130 @@ fn whoever_it_is_given_to_has_the_key() {
     let tree = w.w.live.tree();
     assert_eq!(owner_by_mark(tree, gate, "souls:owns"), None);
     assert_eq!(owner_by_mark(tree, gate, "way:keeper"), None);
+}
+
+/// A form that `who` may do, with these `needs`, that opens the gate or shuts it.
+fn turns(name: &str, who: &str, needs: &str) -> String {
+    let to = name == "open";
+    let starts = match who {
+        r#""world""# => "timer",
+        _ => "act",
+    };
+    let from = !to;
+    format!(
+        r#""{name}":{{"who":{who},"starts":"{starts}","needs":[{{"need":"state","field":"open","is":{from}}}{needs}],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
+    )
+}
+
+/// #11541: a shut gate lets through whoever a form of its own that opens it would let open it: here Soul 1 is its owner,
+/// and Soul 2 anybody. The words of the need that is not met are told.
+#[test]
+fn a_shut_gate_is_open_to_whoever_may_open_it() {
+    const BELLS: &str = "Ring the three bells";
+    const ELSE: &str = "ask for it to be opened";
+    let (anyone, world) = (r#""anyone""#, r#""world""#);
+    let is = r#",{"need":"state","field":"rung","is":3,"says":"by_bells"}"#;
+    let least = r#",{"need":"state","field":"rung","at_least":3,"says":"by_bells"}"#;
+    let most = r#",{"need":"state","field":"rung","at_most":3,"says":"by_bells"}"#;
+    let not = r#",{"need":"state","field":"rung","not":3,"says":"by_bells"}"#;
+    let key = r#",{"need":"held_by_actor","says":"by_bells"}"#;
+    let reach = r#",{"need":"within_reach","point":"leaf"}"#;
+    let shuts = turns("close", anyone, "");
+    let opens = |who: &str, needs: &str| format!("{},{shuts}", turns("open", who, needs));
+    let both = format!(
+        "{},{}",
+        turns("open", world, ""),
+        opens(anyone, "").replacen("open", "push", 1)
+    );
+    let set = |to: u64| format!(r#"{{"change":"set","field":"rung","to":{to}}}"#);
+    let ring = |from: u64| {
+        let to = set(from + 1);
+        format!(
+            r#""ring_{from}":{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"rung","is":{from}}}],"effects":[{to}]}}"#
+        )
+    };
+    // Three bells in one record: two that count, and a last one that opens it and counts from the start again.
+    let last = format!(
+        r#""ring_2":{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":false}},{{"need":"state","field":"rung","is":2,"says":"by_bells"}}],"effects":[{{"change":"set","field":"open","to":true,"event":"turned"}},{}]}}"#,
+        set(0)
+    );
+    let bells = format!("{},{},{last},{shuts}", ring(0), ring(1));
+    // The gate's forms, how often it is rung, whether Soul 1 and Soul 2 come in, and what the other is told.
+    for (forms, rung, [one, two], told) in [
+        (opens(anyone, ""), 0, [true, true], ""),
+        (opens(anyone, reach), 0, [true, true], ""),
+        (opens(world, ""), 0, [false, false], ELSE),
+        (opens(world, is), 2, [false, false], BELLS),
+        (opens(world, is), 3, [false, false], ELSE),
+        (opens(OWNER, ""), 0, [true, false], ELSE),
+        (opens(anyone, is), 2, [false, false], BELLS),
+        (opens(anyone, is), 3, [true, true], ""),
+        (opens(anyone, least), 2, [false, false], BELLS),
+        (opens(anyone, least), 4, [true, true], ""),
+        (opens(anyone, most), 3, [true, true], ""),
+        (opens(anyone, most), 4, [false, false], BELLS),
+        (opens(anyone, not), 3, [false, false], BELLS),
+        (opens(anyone, not), 4, [true, true], ""),
+        (opens(OWNER, least), 4, [true, false], ELSE),
+        (opens(anyone, key), 0, [false, false], BELLS),
+        (both, 0, [true, true], ""),
+        (bells.clone(), 0, [false, false], BELLS),
+        (bells.clone(), 1, [false, false], BELLS),
+        (bells, 2, [false, false], "do its act ring_2 first"),
+        // No form opens it: its record says nothing of who may.
+        (shuts.clone(), 0, [true, true], ""),
+    ] {
+        let mut w = Walk::with(gate_of(&forms));
+        tie(&mut w, 1, "souls:owns", 1);
+        w.set(RUNG, rung);
+        w.step();
+        for (n, comes) in [(1, one), (2, two)] {
+            let way = w.plan_of(n, OUTSIDE, MIDDLE);
+            assert_eq!(way.is_ok(), comes, "{n}, rung {rung}: {forms}");
+            if let Err(no) = way {
+                assert!(no.name == DOOR_LOCKED && no.detail.contains(told), "{no:?}");
+            }
+            assert!(w.plan_of(n, MIDDLE, OUTSIDE).is_ok(), "{n} gets out");
+        }
+        // It stands open: everybody comes in, whoever may open it.
+        w.set(OPENS, 1);
+        w.step();
+        assert!(w.plan_of(2, OUTSIDE, MIDDLE).is_ok(), "open: {forms}");
+    }
+}
+
+/// A gate that its owner alone opens, whoever shuts it: it opens for them and shuts behind them, and so it does behind one
+/// who goes out; while somebody holds it open it stays so.
+#[test]
+fn it_shuts_behind_whoever_it_let_through() {
+    let held = r#",{"need":"unlinked","link":"holder"}"#;
+    let opens = turns("open", OWNER, "");
+    for shuts in [
+        format!(",{}", turns("close", OWNER, "")),
+        format!(",{}", turns("close", r#""world""#, "")),
+        String::new(),
+        format!(",{}", turns("close", OWNER, held)),
+    ] {
+        let mut w = Walk::with(gate_of(&format!("{opens}{shuts}")));
+        tie(&mut w, 1, "souls:owns", 1);
+        w.step();
+        w.send(1, BEFORE, MIDDLE);
+        w.send(2, [-58_500, 58_500], [-58_000, 72_000]);
+        w.go(4_000_000, |_| ());
+        assert!(w.at(1)[1] < 61_000 && w.at(2)[1] > 69_000, "{shuts}");
+        assert!(!w.says(OPENS) && !w.turns.is_empty(), "{shuts}: {:?}", w.turns);
+        kept_out(&mut w, 2, OUTSIDE, MIDDLE);
+        if !shuts.contains("holder") {
+            continue;
+        }
+        let link = tie(&mut w, 2, "way:holder", 3);
+        w.send(1, MIDDLE, BEFORE);
+        w.go(4_000_000, |_| ());
+        assert!(w.says(OPENS), "somebody holds it open");
+        w.change(vec![Change::Unlink { link }]);
+        w.go(4_000_000, |_| ());
+        assert!(!w.says(OPENS), "and lets it go");
+    }
 }
 
 /// No tick reads an entry again while nothing of the gate changes.

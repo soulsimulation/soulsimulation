@@ -246,8 +246,9 @@ pub(crate) fn len([x, z]: [i64; 2]) -> i64 {
 
 /// Whether the entry of `door`, whose leaf is `leaf`, lets anybody shut it or open it (`to`) as things stand: a form that
 /// anyone may do does it, and nothing but the actor's own reach keeps it from being done now. An entry with no form that
-/// sets the field says nothing against it.
-fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
+/// sets the field says nothing against it. A `locked` one (#11541) the world shuts again behind whoever it was opened for,
+/// whoever's the form that shuts it is, and also where none does: only what holds it open (a link, a state) counts.
+fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool, locked: bool) -> bool {
     let (entry, name) = (&leaf.entry, leaf.name.as_str());
     let Some(n) = node(tree, door) else {
         return false;
@@ -275,7 +276,7 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
             .any(|need| is(need).as_ref() == Some(&other))
     };
     let may = |f: &Json| {
-        word(f, "who").as_deref() == Some("anyone")
+        (locked || word(f, "who").as_deref() == Some("anyone"))
             && list(f, "needs")
                 .iter()
                 .all(|need| match word(need, "need").as_deref() {
@@ -297,10 +298,10 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
                     _ => false,
                 })
     };
-    ways.is_empty()
-        || ways.iter().any(|(f, set)| {
-            set.get("to").and_then(parts::words) == Some(to.to_string()) && turns(f) && may(f)
-        })
+    let mut does = ways.iter().filter(|(f, set)| {
+        set.get("to").and_then(parts::words) == Some(to.to_string()) && turns(f)
+    });
+    ways.is_empty() || does.clone().any(|(f, _)| may(f)) || locked && does.next().is_none()
 }
 
 /// The doors that open in passing, in a served world.
@@ -519,7 +520,7 @@ impl Passing {
             let stays = used(&door)
                 || acted(door, leaf.field)
                 || leaf.holds(tree, bodies, ends, &nobody)
-                || !lets(tree, door, leaf, false);
+                || !lets(tree, door, leaf, false, self.locking.holds(door));
             if stays {
                 open.last = now;
             }
@@ -553,7 +554,7 @@ impl Passing {
                 .max()
                 .or(Some(now));
         }
-        if !locked && !lets(tree, door, leaf, true) {
+        if !locked && !lets(tree, door, leaf, true, false) {
             return Some(now);
         }
         let ends = self.doorways.ends.get(&door).map_or(&[][..], Vec::as_slice);

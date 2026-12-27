@@ -1,4 +1,4 @@
-//! Locked doors (#11442): a shut door that its entry lets nobody open just then stops whoever may not undo that.
+//! Locked doors (#11442): a shut door that its entry does not let everybody open just then stops whoever may not.
 //!
 //! The world says which doors are locked, who may undo each and what to tell the others ([`Locks`]); it reads that from
 //! the entries, whatever the kind. The walkers' map says which way each keeps out ([`crate::routes::locked`]): a lock
@@ -32,7 +32,7 @@ impl Locks {
         format!(
             "door {} is locked; next: {}",
             replica::world_model::show(door),
-            says.unwrap_or("walk somewhere else, or ask for it to be unlocked")
+            says.unwrap_or("walk somewhere else, or ask for it to be opened")
         )
     }
 }

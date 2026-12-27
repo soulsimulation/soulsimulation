@@ -44,6 +44,8 @@ enum Lock {
     Keeper,
     /// Its owner's to lock and to unlock.
     Owner,
+    /// None: the world alone opens them.
+    World,
 }
 
 /// A hedge, a gate that opens and shuts, with a `lock` or none, and a stool to sit on, as a creator defines them.
@@ -55,7 +57,7 @@ fn records(lock: Lock) -> [String; 3] {
     };
     let (mut fields, mut links, mut forms, mut opens) =
         (state("open", OPENS), String::new(), String::new(), "");
-    if lock != Lock::None {
+    if matches!(lock, Lock::Keeper | Lock::Owner) {
         let owned = lock == Lock::Owner;
         let (who, link) = match owned {
             true => (r#"{"link":"owner"}"#, "owner"),
@@ -93,8 +95,12 @@ fn records(lock: Lock) -> [String; 3] {
     }
     let form = |from: bool, needs: &str| {
         let to = !from;
+        let who = match lock {
+            Lock::World if to => r#""world","starts":"timer""#,
+            _ => r#""anyone","starts":"act""#,
+        };
         format!(
-            r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
+            r#"{{"who":{who},"needs":[{{"need":"state","field":"open","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
         )
     };
     let gate = format!(
@@ -188,14 +194,17 @@ struct Yard {
 impl Yard {
     /// The creator gives `on` to `soul`, by their edit `sequence`.
     async fn give(&mut self, sequence: u64, on: Id, soul: Id) {
-        let op = Op::Set {
-            node: Ref::Node(on),
-            field: replica::who_may::F_OWNER,
-            to: soul.to_value(),
-        };
+        let owner = replica::who_may::F_OWNER;
+        self.set(sequence, on, owner, soul.to_value()).await;
+    }
+
+    /// The creator sets `on`'s `field`, by their edit `sequence`.
+    async fn set(&mut self, sequence: u64, on: Id, field: u64, to: Value) {
+        let node = Ref::Node(on);
+        let op = Op::Set { node, field, to };
         let edit = edit_intent(&self.w, self.actor, sequence, self.version, op);
         let (got, _) = send(&mut self.ws, edit).await;
-        assert_eq!(got.kind, 1, "given: {got:?}");
+        assert_eq!(got.kind, 1, "set: {got:?}");
         self.version = got.version;
     }
 }
@@ -519,4 +528,29 @@ async fn i11537_whoever_is_given_a_gate_has_its_key() {
     let mut two = Two::at(&y, n);
     assert_eq!(two.acts(&y, 0, "eden:unlock", gate), NO);
     assert_eq!(two.acts(&y, 1, "eden:unlock", gate), "");
+}
+
+/// #11541: a creator's gate that only the world opens keeps everybody out while it is shut, lets in whoever comes once it
+/// stands open, and lets out who is inside when it is shut again.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11541_a_gate_that_only_the_world_opens_keeps_all_out() {
+    let mut y = yard("i11541-shut", Lock::World).await;
+    let (gate, back) = (y.gate, y.back.expect("a second gate"));
+    let mut two = Two::at(&y, [0, 0]);
+    let (out, far, inside) = ([40, -32], [42, -26], [40, -40]);
+    assert_eq!(two.goes(&y, 0, out), "");
+    assert_eq!(two.goes(&y, 1, far), "");
+    for k in [0, 1] {
+        assert_eq!(two.goes(&y, k, inside), "walk.door-locked");
+    }
+    assert_eq!((turns(&y.w, gate).0, turns(&y.w, back).0), (0, 0));
+    y.set(5, gate, OPENS, Value::Uint(1)).await;
+    assert_eq!(two.goes(&y, 0, inside), "");
+    y.set(6, gate, OPENS, Value::Uint(0)).await;
+    assert_eq!(two.goes(&y, 1, inside), "walk.door-locked");
+    assert_eq!(two.goes(&y, 0, out), "", "nobody is shut in");
+    for on in [gate, back] {
+        until(&y.w, on, false);
+    }
+    assert_eq!(two.goes(&y, 0, inside), "walk.door-locked");
 }

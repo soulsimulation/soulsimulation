@@ -1,11 +1,13 @@
 //! #11442: which doors of the walkers' map are locked, and who may undo each, read from their entries.
 //!
-//! - **Locked** is a door that no form of its entry opens just then, because each needs another field to say something
-//!   else (`"locked", "is": false`). It stands shut, or open only for whoever walks through ([`F_IN_PASSING`]). What
-//!   keeps it is any such field: no kind and no field is named. A form with a need this reads no field from says nothing.
-//! - **Who may undo it** is whom the entry lets set each such field back: the form's `who`, and its needs of a link of
-//!   the actor's (`keeper`). A door that anybody may undo keeps nobody out. One that somebody could undo only with
-//!   something else (a key in the hand) is undone by that act first.
+//! - **Locked** is a door that not everybody could open just then (#11541): the forms of its entry that open it are the
+//!   word, their `who` and their needs. It stands shut, or open only for whoever walks through ([`F_IN_PASSING`]). No kind
+//!   and no field is named. One that no form opens keeps nobody out: its entry says nothing of it.
+//! - **Who has its key** is whoever could open it: whom a form's `who` names (its owner; nobody, where only the world does
+//!   it), with its needs of a link of the actor's. Where it waits for another field to say something else (`"locked", "is":
+//!   false`), that is whom the entry lets set that field so. A door that anybody may undo keeps nobody out. What takes
+//!   something else (a key in the hand, a number that is reached by and by), and a form that changes another field too, is
+//!   done by its act first: nobody walks through until then.
 //!
 //! It is read when a door comes to the map, or an effect sets a field of it; who may undo a locked one again when a link
 //! of it, or of a body to its Soul, is made or ended, when anything is given to somebody (#11537), and when what the door
@@ -105,6 +107,11 @@ impl Locking {
         self.known = doors;
     }
 
+    /// Whether `door` keeps somebody out.
+    pub(crate) fn holds(&self, door: Id) -> bool {
+        self.locks.0.contains_key(&door)
+    }
+
     /// The locked doors as `tree` has them.
     pub(crate) fn now(&mut self, tree: &Tree, kinds: &Json) -> &Arc<Locks> {
         for door in std::mem::take(&mut self.due) {
@@ -174,30 +181,14 @@ fn read(tree: &Tree, kinds: &Json, door: Id) -> Option<(Lock, BTreeSet<Id>)> {
         entry: &entry,
         opens,
     };
-    // Each way to open it, and what keeps it from being done now.
+    // Whoever may open it by one of its forms, and what those say who may not.
     let (mut keys, mut told) = (May::These(BTreeSet::new()), None);
-    let mut ways = d.sets(opens, "true").peekable();
+    let mut ways = d.sets(opens, |to| to == "true").peekable();
     ways.peek()?;
-    for f in ways {
-        let shut: Vec<Json> = d.unmet(f)?;
-        if shut.is_empty() {
-            return None;
-        }
-        let mut may = d.who(f);
-        for need in shut {
-            let (field, to) = is(&need)?;
-            let mut undo = May::These(BTreeSet::new());
-            for f in d.sets(&field, &to) {
-                undo = undo.or(d.may(f, &field));
-            }
-            may = may.and(undo);
-            told = told.or_else(|| {
-                let text = entry.get("text")?.get(&word(&need, "says")?)?.str()?;
-                let end = text.floor_char_boundary(SAYS_MOST);
-                Some(Arc::from(&text[..end]))
-            });
-        }
+    for (name, f) in ways {
+        let (may, says) = d.opened_by(name, f);
         keys = keys.or(may);
+        told = told.or(says);
     }
     let May::These(ends) = keys else {
         return None;
@@ -216,51 +207,104 @@ fn read(tree: &Tree, kinds: &Json, door: Id) -> Option<(Lock, BTreeSet<Id>)> {
     Some((Lock { keys, says: told }, links))
 }
 
-/// The field a `state` need reads on the thing itself, and the value it asks for.
-fn is(need: &Json) -> Option<(String, String)> {
-    if word(need, "need").as_deref() != Some("state") || need.get("link").is_some() {
-        return None;
-    }
-    Some((word(need, "field")?, parts::words(need.get("is")?)?))
+/// The field of the thing itself that a `state` need reads.
+fn own_field(need: &Json) -> Option<String> {
+    let far = need.get("link").or(need.get("of")).is_some();
+    word(need, "field").filter(|_| !far)
+}
+
+/// Whether a field that says `now` is as the `state` need `need` asks.
+fn asks(need: &Json, now: &str) -> bool {
+    let same = |key: &str| Some(parts::words(need.get(key)?).as_deref() == Some(now));
+    let number = |v: &str| v.parse::<i64>().ok();
+    let bound = |key: &str, so: fn(i64, i64) -> bool| {
+        let to = parts::words(need.get(key)?);
+        let both = number(now).zip(to.as_deref().and_then(number));
+        Some(both.is_some_and(|(now, to)| so(now, to)))
+    };
+    let all = [
+        same("is"),
+        same("not").map(|so| !so),
+        bound("at_least", |now, to| now >= to),
+        bound("at_most", |now, to| now <= to),
+    ];
+    all.iter().any(Option::is_some) && !all.contains(&Some(false))
 }
 
 impl Door<'_> {
-    /// The forms that set `field` to `to`, each with a need or none that it is something else now.
-    fn sets<'b>(&'b self, field: &'b str, to: &'b str) -> impl Iterator<Item = &'b Json> + 'b {
+    /// The forms that set `field` to what `so` takes.
+    fn sets<'b>(
+        &'b self,
+        field: &'b str,
+        so: impl Fn(&str) -> bool + 'b,
+    ) -> impl Iterator<Item = &'b (String, Json)> + 'b {
         let forms = match self.entry.get("forms") {
             Some(Json::Obj(forms)) => forms.as_slice(),
             _ => &[],
         };
-        forms.iter().map(|(_, f)| f).filter(move |f| {
+        forms.iter().filter(move |(_, f)| {
             list(f, "effects").iter().any(|e| {
                 word(e, "change").as_deref() == Some("set")
                     && word(e, "field").as_deref() == Some(field)
-                    && e.get("to").and_then(parts::words).as_deref() == Some(to)
+                    && e.get("to").and_then(parts::words).is_some_and(|to| so(&to))
             })
         })
     }
 
-    /// Whether what `is` asks for is so now.
-    fn holds(&self, (field, to): &(String, String)) -> bool {
-        let now = parts::held(self.entry, self.n.fields())(field);
-        now.or_else(|| parts::default_words(self.entry, field))
-            .as_ref()
-            == Some(to)
+    /// Whom the form `f`, which opens it, lets open it now, or once they have set back what it waits for; and what to tell
+    /// whoever may not: the words of the first need that is not met, or that it takes the act.
+    fn opened_by(&self, name: &str, f: &Json) -> (May, Option<Arc<str>>) {
+        let (mut may, mut told) = (self.who(f), None);
+        for need in list(f, "needs") {
+            let met = match word(&need, "need").as_deref() {
+                Some("state") if self.met(&need) => May::All,
+                Some("state") => self.undone(&need),
+                _ => self.meets(&need),
+            };
+            if matches!(met, May::These(_)) && told.is_none() {
+                told = self.says(&need);
+            }
+            may = may.and(met);
+        }
+        // Whoever walks through does no more than open it: what changes another field of it too (the last of three bells) is
+        // done by its act alone.
+        let more = |e: &Json| word(e, "field").is_some_and(|field| field != self.opens);
+        if list(f, "effects").iter().any(more) {
+            if matches!(may, May::All) {
+                told = Some(Arc::from(format!("do its act {name} first")));
+            }
+            may = May::These(BTreeSet::new());
+        }
+        (may, told)
     }
 
-    /// The needs of `f` on the door's other fields that are not met now; none where a need of its fields can't be read.
-    fn unmet(&self, f: &Json) -> Option<Vec<Json>> {
-        let mut out = Vec::new();
-        for need in list(f, "needs") {
-            if word(&need, "need").as_deref() != Some("state") {
-                continue;
-            }
-            let read = is(&need)?;
-            if read.0 != self.opens && !self.holds(&read) {
-                out.push(need);
-            }
-        }
-        Some(out)
+    /// Whether the door's own fields are as the `state` need `need` asks, its own opening aside.
+    fn met(&self, need: &Json) -> bool {
+        let Some(field) = own_field(need) else {
+            return false;
+        };
+        let now = parts::held(self.entry, self.n.fields())(&field);
+        let now = now.or_else(|| parts::default_words(self.entry, &field));
+        field == self.opens || now.is_some_and(|now| asks(need, &now))
+    }
+
+    /// Who may set the field that `need` waits for as it asks. A number is reached by and by, and no lock that one undoes.
+    fn undone(&self, need: &Json) -> May {
+        let nobody = May::These(BTreeSet::new());
+        let ty = |field: &str| word(self.entry.get("state")?.get(field)?, "type");
+        let lock = own_field(need).filter(|f| matches!(ty(f).as_deref(), Some("bool" | "enum")));
+        let Some(field) = lock else {
+            return nobody;
+        };
+        let undo = self.sets(&field, |to| asks(need, to));
+        undo.fold(nobody, |all, (_, f)| all.or(self.may(f, &field)))
+    }
+
+    /// The words of the entry that `need` says when it is not met.
+    fn says(&self, need: &Json) -> Option<Arc<str>> {
+        let text = self.entry.get("text")?.get(&word(need, "says")?)?.str()?;
+        let end = text.floor_char_boundary(SAYS_MOST);
+        Some(Arc::from(&text[..end]))
     }
 
     /// The far ends of the door's links of type `ty`.
@@ -289,28 +333,31 @@ impl Door<'_> {
 
     /// Who may do `f` as things stand, once they are at the door: `field` is what it changes.
     fn may(&self, f: &Json, field: &str) -> May {
-        let nobody = || May::These(BTreeSet::new());
-        let mut may = self.who(f);
-        for need in list(f, "needs") {
-            let link = || word(&need, "link").map(|l| self.ends(&l));
-            let actor = word(&need, "end").as_deref() == Some("actor");
-            let met = match word(&need, "need").as_deref() {
-                Some("within_reach" | "hand") => true,
-                Some("state") => {
-                    is(&need).is_some_and(|r| r.0 == field || r.0 == self.opens || self.holds(&r))
-                }
-                Some("linked") if actor => {
-                    may = may.and(link().map_or_else(nobody, May::These));
-                    true
-                }
-                Some("linked") => link().is_some_and(|l| !l.is_empty()),
-                Some("unlinked") if !actor => link().is_some_and(|l| l.is_empty()),
-                _ => false,
-            };
-            if !met {
-                return nobody();
-            }
+        let needs = list(f, "needs");
+        needs.iter().fold(self.who(f), |may, need| {
+            may.and(match word(need, "need").as_deref() {
+                Some("state") if word(need, "field").as_deref() == Some(field) => May::All,
+                Some("state") if self.met(need) => May::All,
+                Some("state") => May::These(BTreeSet::new()),
+                _ => self.meets(need),
+            })
+        })
+    }
+
+    /// Who meets `need`, any but one of a state, once they are at the door. One that this cannot tell nobody does.
+    fn meets(&self, need: &Json) -> May {
+        let link = || word(need, "link").map(|l| self.ends(&l));
+        let actor = word(need, "end").as_deref() == Some("actor");
+        let met = match word(need, "need").as_deref() {
+            Some("within_reach" | "hand") => true,
+            Some("linked") if actor => return link().map_or(May::These(BTreeSet::new()), May::These),
+            Some("linked") => link().is_some_and(|l| !l.is_empty()),
+            Some("unlinked") if !actor => link().is_some_and(|l| l.is_empty()),
+            _ => false,
+        };
+        match met {
+            true => May::All,
+            false => May::These(BTreeSet::new()),
         }
-        may
     }
 }
