@@ -368,8 +368,15 @@ fn i11082_a_member_too_short_for_the_part_stands_back_from_the_station_it_shuts(
         let from = world_tick(w);
         while !done() {
             let since = world_since(w, from);
-            let said = said_on(w, parent);
-            assert!(since < Duration::from_secs(secs), "{tag}: {what}: {said:?}");
+            if since >= Duration::from_secs(secs) {
+                let live = served_copy(w).0;
+                let set = |k: &u64| in_slot(live.tree(), b.site, *k).is_some();
+                let left: Vec<u64> = (1..=slots.len() as u64).filter(|k| !set(k)).collect();
+                for (at, s) in waits_since(w, 0, parent) {
+                    eprintln!("{tag}: {at} {s:?}");
+                }
+                panic!("{tag}: {what}: {left:?} left, {:?} at {:?}", said_on(w, parent), body_at(w, by));
+            }
             pass(w, Duration::from_millis(500));
         }
         eprintln!("{tag}: {what} after {:?}", world_since(w, from));
