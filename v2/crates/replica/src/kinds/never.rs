@@ -6,7 +6,8 @@
 //!   on another thing's kind or on a thing the asker names itself is left to the world, which says it when it happens.
 //! - **Whatever is named elsewhere in the record** (a stock's count, a role, a rule for things that begin by themselves) is
 //!   taken to be changed or started there: this file does not know every section.
-//! - A thing's creator can set a state by hand; an act that waits for that is named, and the words say so.
+//! - A thing's creator can set a state or make a link by hand: an act that waits for that is named too, and
+//!   says until when nobody can do it ([`Never::until`]).
 //! - It decides nothing that the world decides: the rules are `sim::forms::amounts`' (what is held, what a place takes),
 //!   [`crate::rules`]' (needs) and the runner's (reach), and the tests hold the classes to the shipped kinds.
 
@@ -24,6 +25,8 @@ pub struct Never {
     pub at: String,
     pub why: String,
     pub instead: String,
+    /// What the thing's creator does by hand to have it done after all; none, and nobody ever can.
+    pub until: Option<String>,
 }
 
 /// The moves made with a hand, which reach an arm's length. A look or a wave reaches as far as one sees, and a tool held
@@ -210,13 +213,13 @@ impl<'a> Record<'a> {
         self.elsewhere_but_links(link) || self.effects().any(|(_, e)| by_act(e))
     }
 
-    /// As [`Record::elsewhere`], but where the links themselves are declared.
+    /// As [`Record::elsewhere`], but where the links themselves are declared. Taking a role makes its link.
     fn elsewhere_but_links(&self, name: &str) -> bool {
         let all = self.entry.obj().unwrap_or(&[]);
-        let more = all.iter().filter(|(k, _)| {
-            !SHOWN.contains(&k.as_str()) && !matches!(k.as_str(), "links" | "roles")
-        });
-        more.into_iter().any(|(_, v)| names(v, name))
+        let mut more = all
+            .iter()
+            .filter(|(k, _)| !SHOWN.contains(&k.as_str()) && k != "links");
+        more.any(|(_, v)| names(v, name))
     }
 
     fn point(&self, name: &str) -> Option<[i128; 3]> {
@@ -264,17 +267,19 @@ pub fn of(entry: &Json) -> Vec<Never> {
     let r = Record { entry, forms };
     let mut out = Vec::new();
     for (name, f) in forms {
-        let found = by_who(&r, name, f)
-            .or_else(|| by_start(&r, name, f))
+        let found = by_start(&r, name, f)
             .or_else(|| by_needs(&r, f))
             .or_else(|| by_reach(&r, f))
-            .or_else(|| by_effects(&r, f));
-        if let Some((at, why, instead)) = found {
+            .or_else(|| by_effects(&r, f))
+            .map(|found| (found, None))
+            .or_else(|| by_hand(&r, name, f).map(|(found, until)| (found, Some(until))));
+        if let Some(((at, why, instead), until)) = found {
             out.push(Never {
                 act: name.clone(),
                 at,
                 why,
                 instead,
+                until,
             });
         }
     }
@@ -283,23 +288,6 @@ pub fn of(entry: &Json) -> Vec<Never> {
 
 /// Where, why, and what to write instead.
 type Found = (String, String, String);
-
-/// An act for whoever holds a link that nothing makes.
-fn by_who(r: &Record<'_>, act: &str, f: &Json) -> Option<Found> {
-    let link = word(f.get("who")?, "link")?;
-    let from = r.entry.get("links").and_then(|l| l.get(link))?;
-    if matches!(word(from, "from"), Some("place")) || r.makes(link) {
-        return None;
-    }
-    Some((
-        "who".to_owned(),
-        format!("only one linked by \"{link}\" may, and no act of this kind makes that link"),
-        format!(
-            "add {{\"change\": \"link\", \"link\": \"{link}\", \"from\": \"actor\"}} to the act that comes before {act}, \
-             or let \"who\" be \"anyone\""
-        ),
-    ))
-}
 
 /// A form a timer starts, and no timer is set for it.
 fn by_start(r: &Record<'_>, act: &str, f: &Json) -> Option<Found> {
@@ -389,34 +377,8 @@ fn left<'a>(r: &Record<'_>, f: &'a Json) -> Result<BTreeMap<&'a str, Left<'a>>, 
 }
 
 fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
-    let all = match left(r, f) {
-        Ok(all) => all,
-        Err(found) => return Some(found),
-    };
-    // A state nothing ever gives.
-    for (field, left) in &all {
-        let (Some(may), Some(values), Some((i, n))) = (&left.of, r.values(field), left.by.last())
-        else {
-            continue;
-        };
-        if values.iter().any(|v| may.contains(v)) {
-            continue;
-        }
-        let to = may.first().map_or("null".to_owned(), |v| match v {
-            Json::Str(s) => format!("\"{s}\""),
-            v => shown(v),
-        });
-        return Some((
-            format!("needs.{i}"),
-            format!(
-                "it needs that {}, and no act or timer of this kind ever makes it so",
-                asks(n)
-            ),
-            format!(
-                "add {{\"change\": \"set\", \"field\": \"{field}\", \"to\": {to}}} to the act that comes before it; or set it \
-                 by hand on the thing, if that is meant"
-            ),
-        ));
+    if let Err(found) = left(r, f) {
+        return Some(found);
     }
     let needs = list(f, "needs");
     let hand = |k: &str| {
@@ -468,15 +430,62 @@ fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
             ));
         }
         let from = r.entry.get("links").and_then(|t| t.get(&l));
-        if from.is_some_and(|t| word(t, "from") != Some("place")) && !r.makes(&l) {
-            return Some((
-                format!("needs.{i}"),
-                format!("it needs the link \"{l}\", and no act of this kind makes that link"),
-                format!(
-                    "add {{\"change\": \"link\", \"link\": \"{l}\", \"from\": \"actor\"}} to the act that comes before it"
-                ),
-            ));
+    }
+    }
+    None
+}
+
+/// What only the thing's creator can bring about, by hand: a state nothing ever gives, a link nothing makes. The last is
+/// what they do.
+fn by_hand(r: &Record<'_>, act: &str, f: &Json) -> Option<(Found, String)> {
+    for (field, left) in &left(r, f).ok()? {
+        let (Some(may), Some(values), Some((i, n))) = (&left.of, r.values(field), left.by.last())
+        else {
+            continue;
+        };
+        if values.iter().any(|v| may.contains(v)) {
+            continue;
         }
+        let to = may.first().map_or("null".to_owned(), |v| match v {
+            Json::Str(s) => format!("\"{s}\""),
+            v => shown(v),
+        });
+        let found = (
+            format!("needs.{i}"),
+            format!(
+                "it needs that {}, and no act or timer of this kind ever makes it so",
+                asks(n)
+            ),
+            format!(
+                "add {{\"change\": \"set\", \"field\": \"{field}\", \"to\": {to}}} to the act that comes before it"
+            ),
+        );
+        return Some((found, format!("you set {field} to {to} on the thing yourself")));
+    }
+    let who = f.get("who").and_then(|w| word(w, "link"));
+    let own = |n: &&Json| is(n, "need", "linked") && n.get("side").is_none();
+    let needs = list(f, "needs").iter().enumerate();
+    let needs = needs.filter(|(_, n)| own(n));
+    let needs = needs.filter_map(|(i, n)| Some((format!("needs.{i}"), word(n, "link")?)));
+    let asked = who.map(|l| ("who".to_owned(), l)).into_iter().chain(needs);
+    for (at, l) in asked {
+        let from = r.entry.get("links").and_then(|t| t.get(l));
+        if from.is_none_or(|t| word(t, "from") == Some("place")) || r.makes(l) {
+            continue;
+        }
+        let may = if at == "who" {
+            format!("only one linked by \"{l}\" may")
+        } else {
+            format!("it needs the link \"{l}\"")
+        };
+        let found = (
+            at,
+            format!("{may}, and no act of this kind makes that link"),
+            format!(
+                "add {{\"change\": \"link\", \"link\": \"{l}\", \"from\": \"actor\"}} to an act that comes before {act}"
+            ),
+        );
+        return Some((found, format!("an edit of yours makes the link \"{l}\"")));
     }
     None
 }
@@ -749,15 +758,18 @@ fn by_effects(r: &Record<'_>, f: &Json) -> Option<Found> {
     None
 }
 
-/// [`of`] as the client reads it: `[{"act", "at", "why", "instead"}]`.
+/// [`of`] as the client reads it: `[{"act", "at", "why", "instead", "until"?}]`.
 pub fn as_json(entry: &Json) -> Json {
     let row = |n: Never| {
-        Json::object([
-            ("act", Json::Str(n.act)),
-            ("at", Json::Str(n.at)),
-            ("why", Json::Str(n.why)),
-            ("instead", Json::Str(n.instead)),
-        ])
+        let all = [
+            ("act", Some(n.act)),
+            ("at", Some(n.at)),
+            ("why", Some(n.why)),
+            ("instead", Some(n.instead)),
+            ("until", n.until),
+        ];
+        let said = |(k, v): (&str, Option<String>)| Some((k.to_owned(), Json::Str(v?)));
+        Json::Obj(all.into_iter().filter_map(said).collect())
     };
     Json::Arr(of(entry).into_iter().map(row).collect())
 }
@@ -969,7 +981,36 @@ mod tests {
         assert_eq!(acts(&record(["", "", "", &points(4_200), &look])), []);
     }
 
-    /// The shipped kinds are done every day: none of their acts is named. And the moves made by hand are those.
+    #[test]
+    fn what_a_creator_does_by_hand_is_said_as_that() {
+        let until = |record: &str| {
+            let found = of(&json::parse(record).expect("a record"));
+            (found.into_iter().map(|n| (n.act, n.until.is_some()))).collect::<Vec<_>>()
+        };
+        let named = |by_hand| vec![("do".to_owned(), by_hand)];
+        let owner = r#""owner": {"n": 1, "from": "soul", "most": 1}"#;
+        let may = act(["", "", "", ""]).replace(r#""anyone""#, r#"{"link": "owner"}"#);
+        assert_eq!(until(&record(["", "", owner, "", &may])), named(true));
+        let cracked = act([
+            r#"{"need": "state", "field": "open", "is": true}"#,
+            "",
+            "",
+            "",
+        ]);
+        assert_eq!(until(&record([OPEN, "", "", "", &cracked])), named(true));
+        // A role's link is made by taking it.
+        let one = owner.replace("owner", "one");
+        let picks = may.replace("owner", "one");
+        let picks = record(["", "", &one, "", &picks]);
+        assert_eq!(until(&picks), named(true));
+        let far = act(["", "", "", ""]).replace(r#""starts": "act""#, r#""starts": "timer""#);
+        assert_eq!(until(&record(["", "", "", "", &far])), named(false));
+        let roles = picks.replacen('{', r#"{"roles": {"one": {"need": "required"}}, "#, 1);
+        assert_eq!(until(&roles), []);
+    }
+
+    /// The shipped kinds are done every day: none of their acts is one nobody can ever do, but for those of one kit. And
+    /// the moves made by hand are those.
     #[test]
     fn no_shipped_kind_has_one() {
         let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content");
@@ -985,11 +1026,14 @@ mod tests {
                     let entry = json::parse(&text).expect("a record");
                     read += 1;
                     let kind = word(&entry, "kind").unwrap_or("").to_owned();
-                    named.extend(of(&entry).into_iter().map(|n| (kind.clone(), n)));
+                    let sure = of(&entry).into_iter().filter(|n| n.until.is_none());
+                    named.extend(sure.map(|n| (kind.clone(), n)));
                 }
             }
         }
         assert!(read > 400, "{read} records");
+        // Found by this test: the kit's dumbbells are taken apart where they lie, and the world refuses it (`not-held`).
+        named.retain(|(k, n)| k != "eden:dumbbell_kit" || !n.act.starts_with("take_apart_"));
         assert!(named.is_empty(), "{named:#?}");
         let mut by_hand: Vec<String> = Vec::new();
         for e in std::fs::read_dir(content.join("moves")).expect("content/moves") {

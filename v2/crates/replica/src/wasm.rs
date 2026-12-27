@@ -1698,8 +1698,8 @@ pub fn definition_kind() -> String {
     defined::kind().0.clone()
 }
 
-/// The acts of a record that nobody can ever do (#11555, [`crate::kinds::never`]): `[{"act", "at", "why", "instead"}]`, `at`
-/// where in the act. Empty for a text that is no record: [`define_name`] says what is wrong with that.
+/// The acts of a record that nobody can ever do (#11555, [`crate::kinds::never`]): `[{"act", "at", "why", "instead", "until"?}]`,
+/// `at` where in the act, `until` what its creator does by hand to have it done after all. Empty for a text that is no record: [`define_name`] says what is wrong with that.
 #[wasm_bindgen(js_name = kindNever)]
 pub fn kind_never(record: &str) -> String {
     let entry = crate::rules::json::parse(record);

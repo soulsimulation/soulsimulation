@@ -5532,8 +5532,10 @@ impl Clock {
                             None => Err("intent.not-an-edit"),
                         }
                     }
-                    // The kept edits' question was answered as it came (#8862).
-                    (true, Ok(edit::wire::Asked::Kept(_)) | Err(_)) => Err("intent.not-an-edit"),
+                    // The questions were answered as they came (#8862, #11555).
+                    (true, Ok(edit::wire::Asked::Kept(_) | edit::wire::Asked::Try(..)) | Err(_)) => {
+                        Err("intent.not-an-edit")
+                    }
                 }
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.

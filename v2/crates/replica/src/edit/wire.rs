@@ -717,6 +717,20 @@ pub fn edit_of(intent: &Intent, id: Id) -> Option<Edit> {
 mod tests {
     use super::*;
 
+    /// #11555: so does the question of what comes of some acts.
+    #[test]
+    fn acts_to_try_are_asked_alone() {
+        let acts = vec![vec![1, 2], vec![3]];
+        let p = parameters_of(&Asked::Try(acts.clone(), 4));
+        assert_eq!(try_asked(&p), Some((acts, 4)));
+        assert!(kept_asked(&p).is_none() && read(&p).is_err(), "no batch");
+        let mut undo = p;
+        undo.insert(UNDO, Value::Uint(UNDO_ONE));
+        assert!(asked(&undo).is_err(), "nor an undo");
+        assert_eq!(try_asked(&parameters_of(&Asked::Kept(None))), None);
+        assert!(asked(&BTreeMap::from([(TRY, Value::Uint(1))])).is_err());
+    }
+
     /// #8862: the question for the kept edits goes alone, and reads as nothing else. #8936: the newest is asked with no
     /// `first`, so the edit whose `first` is 0 (the world's very first effect) can be paged back from.
     #[test]
