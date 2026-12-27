@@ -67,7 +67,7 @@ impl Crew {
 }
 
 /// Where the builders stand when they join, in the order in which they join, mm from the plan's point.
-const STARTS: [(i64, i64); 6] = [
+pub(super) const STARTS: [(i64, i64); 6] = [
     (-3_000, -7_000),
     (-3_500, -6_130),
     (-4_500, -6_130),
@@ -472,6 +472,20 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     }
 }
 
+/// Where a row's `words` lay the parts of `plan`: by a number, or each by its place's name.
+pub(super) fn laid(plan: Plan, words: &[&str]) -> Vec<(String, Lies)> {
+    match words[0].parse() {
+        Ok(number) => somewhere(plan, number),
+        Err(_) => (words.iter())
+            .map(|w| {
+                let (label, at) = w.split_once(':').unwrap();
+                let at: Vec<i64> = at.split(',').map(|n| n.parse().unwrap()).collect();
+                (label.to_owned(), (at[0], at[1], at[2]))
+            })
+            .collect(),
+    }
+}
+
 /// A table of builds, by hand. Each line of the file `PARTS_ANYWHERE`: a plan, the number of builders (or how tall each
 /// is, `1700,1800`), and either a row's number or the parts' places (`<label>:<x>,<z>,<yaw>`, spaces between; a part
 /// left out isn't there; they are placed in the row's order). `from=<x>,<z>;...` says where the builders stand when they
@@ -513,20 +527,18 @@ fn table_of_places() {
                     if let Some(after) = said("after=") {
                         crew.after = after.split(',').map(|n| n.parse().unwrap()).collect();
                     }
-                    let lay: Vec<(String, Lies)> = match words[2].parse() {
-                        Ok(number) => somewhere(plan, number),
-                        Err(_) => (words[2..].iter())
-                            .map(|w| {
-                                let (label, at) = w.split_once(':').unwrap();
-                                let at: Vec<i64> =
-                                    at.split(',').map(|n| n.parse().unwrap()).collect();
-                                (label.to_owned(), (at[0], at[1], at[2]))
-                            })
-                            .collect(),
-                    };
+                    let lay = laid(plan, &words[2..]);
+                    let mut beside = Beside::default();
+                    if let Some(at) = said("stays=") {
+                        let point = |p: &str| {
+                            let (x, z) = p.split_once(',').unwrap();
+                            (x.parse().unwrap(), z.parse().unwrap())
+                        };
+                        beside.souls = at.split(';').map(point).collect();
+                    }
                     let tag = format!("anywhere-{n}");
                     let came = std::panic::catch_unwind(|| {
-                        goes_up(&tag, plan, &lay, &crew, enough)
+                        goes_up_beside(&tag, plan, &lay, &crew, &beside, enough)
                     });
                     if let Ok(c) = &came {
                         eprintln!("{tag}: told {:?}", c.told);
