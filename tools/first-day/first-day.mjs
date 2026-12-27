@@ -696,7 +696,7 @@ export async function firstDay(opts) {
           seenDone(d, { trail: trailX, after, soul, reply, replyAt: done, lastMove, stillGoing, settleSec: stepSettle })];
         sd.consoleErrors = con.since(n);
         sd.agentSaid = reply.slice(0, 400);
-        writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), live: x.live, chip: x.chip, ticks: x.ticks })) }));
+        writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), shown: x.shown, live: x.live, chip: x.chip, ticks: x.ticks })) }));
         steps.push(sd);
         waitBefore = stepSettle;
       };
