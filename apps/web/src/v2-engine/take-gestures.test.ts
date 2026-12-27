@@ -103,6 +103,12 @@ test('an aimed gesture (0.134 B1) turns the standing body toward its target whil
   const goes = chunkOf([off], FROM, frame).take as unknown as Take, yaws = Array.from({ length: 20 }, (_, k) => sampleTake(goes, k / 20).entities.v2_a_5.yaw), turn = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
   yaws.slice(1).forEach((y, k) => assert.ok(turn(yaws[k], y) < 0.8, `${((k + 1) / 20).toFixed(2)} s in, walking off, it turns by ${turn(yaws[k], y).toFixed(2)} rad in a twentieth`));
   assert.ok(turn(yaws.at(-1)!, -Math.PI / 2) < 0.05, `then it faces where it walks: ${yaws.at(-1)}`);
+  // who has just sat down still turns into the seat: an act aimed at something meanwhile leaves that turn as it is
+  const sits = (gestures: Body['gestures']): Body => ({ ...body, node: 'n-6', entity: 'v2_a_6', gestures, samples: [...body.samples, { at: t0 + 100_000, p: [0, 0, 0], seat: { height: 450, lie: false, heading: Math.PI } }] }), other: Body = { ...body, node: 'n-7', entity: 'v2_a_7', gestures: [], samples: [{ at: t0 - 1_000_000, p: [0, 0, 900] }] };
+  const wave = gestureFrom({ name: 'eden:wave', start: t0 + 250_000, ends: [t0 + 900_000], target: 'n-7' })!, into = (gestures: Body['gestures']) => { const c = chunkOf([sits(gestures), other], FROM, frame).take as unknown as Take; return Array.from({ length: 20 }, (_, k) => sampleTake(c, k / 20).entities.v2_a_6.yaw); };
+  const [still, waving] = [into([]), into([wave])];
+  assert.ok(turn(still[0], still.at(-1)!) > 3, 'it does turn into the seat');
+  waving.forEach((y, k) => assert.ok(turn(y, still[k]) < 0.01, `${(k / 20).toFixed(2)} s in, waving from the seat, it is ${turn(y, still[k]).toFixed(2)} rad off the turn into it`));
   const seated: Body = { ...body, entity: 'v2_a_4', samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: { height: 450, lie: false } }] };
   assert.ok(Math.abs(sampleTake(chunkOf([seated], FROM, frame).take as unknown as Take, 0.4).entities.v2_a_4.yaw) < 0.01, 'seated, it keeps its seat\'s way');
   assert.equal(gestureFrom({ name: 'eden:clap', start: t0, ends: [t0 + 1] })!.toward, undefined, 'no target: unaimed');

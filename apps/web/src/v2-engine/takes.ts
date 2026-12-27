@@ -688,7 +688,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const aimed = aim !== null && !seatHere && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1, ordinary = aimed ? Math.atan2(aim![1] - p[2], aim![0] - p[0]) : heading;
       // #4932: in a thing that was driven, whatever way they turn in the seat turns with it, until they have left it
       const under = seatAt(b.samples, t), by = under && !under.ride && under.heading !== undefined ? under.turns?.(t) ?? null : null;
-      const plan = aim && by === null ? null : handoffAt(t);
+      const plan = aimed && by === null ? null : handoffAt(t);
       const handoff = by === null || plan === null ? plan ?? by : Math.atan2(Math.sin(plan + by - under!.heading!), Math.cos(plan + by - under!.heading!));
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
