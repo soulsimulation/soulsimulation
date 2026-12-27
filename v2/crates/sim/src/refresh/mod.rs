@@ -14,7 +14,7 @@
 //!   parent, slot, pose and audience, under the new kind, with its fields; each link it had written again with the
 //!   same id; and the job's count of things left. The schema's generic changes have no "set kind" (T6 lists seven), so
 //!   the two are written as a remove and a create in one part, with a `souls:refreshed` event naming both kinds.
-//! - **A thing in use is deferred, never broken:** reserved (a form's `souls:reserves` link), held (its parent is a
+//! - **A thing in use is deferred, never broken:** reserved (a form's link, `forms::uses`), held (its parent is a
 //!   body), occupied (a body is its child) or moving. It is tried again each slice and refreshed once its user has
 //!   left. A thing with things in it that are not bodies is refused (`refresh-holds-things`), since a remove would take
 //!   them; so is a thing already holding a field number the revision adds (`refresh-field-taken`).
@@ -43,7 +43,7 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, End, plain};
 
-use crate::forms::RESERVES;
+use crate::forms::uses;
 
 /// The job node's kind. Callers load it with the two revisions ([`Plan::kinds`]) and admit it where the job is put.
 pub const JOB_KIND: &str = "{1: \"souls:refresh\", 2: \"thing\"}";
@@ -429,11 +429,7 @@ impl Job {
         if n.moved().is_some() {
             return Check::Busy("moving");
         }
-        if tree
-            .links_at(id)
-            .iter()
-            .any(|e| tree.ty(e).as_str() == RESERVES)
-        {
+        if tree.links_at(id).iter().any(|e| uses(tree.ty(e).as_str())) {
             return Check::Busy("reserved");
         }
         if n.parent().is_some_and(body) {

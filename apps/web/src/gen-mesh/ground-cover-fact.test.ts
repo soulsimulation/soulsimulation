@@ -168,6 +168,26 @@ test('a creator\'s own low deck covers the grass under it; under a high one what
   assert.ok(high.every((p) => p.y + p.top <= 0.9), 'none of them through the boards');
 });
 
+test('no plant stands up through a pier or a bridge a creator lays along a line; they are back when it goes, and grow under a high one', () => {
+  // 9 m wide along 24 m, as the world lays it (#11070): the thing, and its floor of planks 1.5 m deep
+  const lay = (w: WorldModel, k: CreatorKinds, kind: string, up: number) => put(w, k, [ROOT,
+    { id: 'ee.1', kind, parent: 'root', pos: [0, 0, 0], rot: still, slot: null, line: [[38_000, 5_000], [38_000, 29_000]] },
+    { id: 'ee.2', kind: 'eden:floor', parent: 'ee.1', pos: [38_000_000, up * 1000, 5_000_000], rot: still, slot: null, fields: { 173: 1 },
+      surfaces: Array.from({ length: 16 }, (_, i) => [0, [[4500, i * 1500], [-4500, i * 1500], [-4500, i * 1500 + 1500], [4500, i * 1500 + 1500]]]) }]);
+  const on = (w: WorldModel) => plantsIn(w, 38, 17, 9, 24), open = on(model()).length;
+  assert.ok(open > 50, `${open} on open ground`);
+  for (const kind of ['eden:pier', 'eden:bridge']) {
+    const w = model(), k = new CreatorKinds(); lay(w, k, kind, 150);
+    assert.equal(on(w).length, 0, `${kind}: ${on(w).length} of ${open} through its boards`);
+    assert.ok(plantsIn(w, 38, 17, 30, 24).length > 50, 'beside it they grow');
+    k.apply([], ['ee.2', 'ee.1']); for (const id of k.next({ seq: 2, model: w as never }, 2)!.diff.removes as string[]) w.delete(id);
+    assert.equal(on(w).length, open, `${kind} taken away`);
+    const high = model(); lay(high, new CreatorKinds(), kind, 1100);
+    const under = on(high); assert.ok(under.length > open * 0.6, `${under.length} of ${open} under one 1.1 m up`);
+    assert.ok(under.every((p) => p.y + p.top <= 1.1), 'none of them through its boards');
+  }
+});
+
 test('no tuft stands in the water at its edge, however the water lies across the page\'s squares', () => {
   const w = model(), river = { id: 'river', path: [[10, 5], [60, 27]], w: 3, level: 0.4 };
   const inRiver = (p: Plant) => { const [ax, az] = river.path[0], vx = 50, vz = 22, t = ((p.x - ax) * vx + (p.z - az) * vz) / (vx * vx + vz * vz); return t > 0.05 && t < 0.95 && Math.hypot(p.x - ax - vx * t, p.z - az - vz * t) < river.w - 0.05; };

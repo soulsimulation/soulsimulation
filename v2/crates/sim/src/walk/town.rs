@@ -6843,9 +6843,14 @@ impl Town {
             if self.tree.handle(door).is_none() {
                 return Err(refusal("node-missing", show(door)));
             }
+            // #11383: in a served world it stands at the end until the leaf is drawn open.
+            let ready = self.doors.lets(door, body.id, at);
             if door_shut(&self.tree, door) {
                 self.doors.ask(door, link, cause, Actor::Soul(body.id));
                 self.doors.flush(&mut self.tree, at)?;
+                return Ok((near as u8, None));
+            }
+            if !ready {
                 return Ok((near as u8, None));
             }
         }
@@ -7421,6 +7426,9 @@ mod passage_tests {
         );
     }
 }
+
+#[path = "town_compared.rs"]
+pub mod compared;
 
 #[cfg(test)]
 #[path = "town_local_tests.rs"]
