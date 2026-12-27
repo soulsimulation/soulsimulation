@@ -15,6 +15,7 @@ import { buildKit, parseKitArgs } from '../src/gen-mesh/kit.mesh.ts';
 import { hangRoles } from '../src/gen-mesh/hanging.ts';
 import { MaterialLib } from '../src/gen-mesh/materials.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
+import { BODIES } from '../src/humanoid/look.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
@@ -41,7 +42,7 @@ function cloth() {
 /** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed.
  *  `far`: as a running world had it (27 Dec, Eden's bed, whose stand is 0.68 m from the place): lying down begins 0.99 m from it, and one is set down 1.34 m from it.
  *  `at`: the place of the thing they lie in, its first if not said; `taken`: those somebody else lies in; `beside`: the place whose stand they come to, if another; `cut`: they give lying down up so long after its start, and the world glides them back in half a second, or (`stays`) has them in it all the same. */
-function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], beside, cut, stays }: { stays?: boolean;  at?: string; taken?: string[]; beside?: string; cut?: number } = {}) {
+function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], beside, cut, stays, move = 'souls:lie' }: { move?: string; stays?: boolean;  at?: string; taken?: string[]; beside?: string; cut?: number } = {}) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
   const names = Object.keys(thing.slots), row = (name: string) => names.indexOf(name) + 1, own = named ?? names[0], slot = thing.slots[own] as any, side = thing.points[thing.slots[beside ?? own].stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
@@ -50,7 +51,7 @@ function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: n
   const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: row(own), rot: lying } : { parent: 'w.0', pos: at === null ? before(1.2) : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null), ...taken.map((name, i) => ({ ...world, id: `b.${8 + i}`, kind: 'souls:body@1', soul: `soul-${8 + i}`, name: 'Bo', at: T0, rot: lying, parent: 'w.5', slot: row(name) }))], removed: [] } } as never);
   // as the world records them (v2/crates/replica/fixtures/moves): when each begins, how long to its contact and to its end; a rise again at its contact, with where it lands
-  const moves = [['souls:lie', IN, lies, lies + .6], ['souls:rise', up, .5, .8]].slice(0, cut ? 1 : 2) as [string, number, number, number][];
+  const moves = [[move, IN, lies, lies + .6], ['souls:rise', up, .5, .8]].slice(0, cut ? 1 : 2) as [string, number, number, number][];
   // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
   const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number, to: readonly number[] = land) => [Math.round(px + (to[0] - px) * k), 0, Math.round(pz + (to[2] - pz) * k)] as const;
   for (let u = 0; u <= 1 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN - 1.5 + u), ...before(1.2 * (1 - u))]); // they walk up to it
@@ -61,8 +62,8 @@ function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: n
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
-      moves: cut ? [IN, IN + cut].filter(here).map((said) => ({ body: 'b.7', name: 'souls:lie', target: 'w.5', start: us(IN), ends: [us(IN + lies), us(IN + lies + .6)], run: 'r.1', ...(said > IN ? { ended: { at: us(IN + cut), how: 'cancelled' } } : {}) })) : moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: land } } : { run: 'r.1' }) }))),
-      nodes: stays ? here(IN + cut!) ? [body(true, us(IN + cut!))] : [] : cut ? [] : moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === 'souls:lie', us(s + contact))) } } as never);
+      moves: cut ? [IN, IN + cut].filter(here).map((said) => ({ body: 'b.7', name: move, target: 'w.5', start: us(IN), ends: [us(IN + lies), us(IN + lies + .6)], run: 'r.1', ...(said > IN ? { ended: { at: us(IN + cut), how: 'cancelled' } } : {}) })) : moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: land } } : { run: 'r.1' }) }))),
+      nodes: stays ? here(IN + cut!) ? [body(true, us(IN + cut!))] : [] : cut ? [] : moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === move, us(s + contact))) } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
   return got;
@@ -143,4 +144,10 @@ test('#11395: whoever lies on a mat lies on it with their legs too, and stays as
     let was: THREE.Vector3[] = [], most = 0, when = 0; for await (const { s, points } of frames(windows(mat), LOOKS[name], 7, IN + 2.25, IN + 5.5, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     assert.ok(most < .03, `${name}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`);
   }
+});
+const sitter = (look: object) => ({ hair: 'short', bag: 'none', bottom: 'slacks', ...look }), SITTERS: [string, string, object][] = [['chair', 'a heavy woman', sitter({ ...BODIES.heavy, frame: 'fem', height: 1.7 })], ['chair', 'a tall man', sitter({ ...BODIES.average, frame: 'masc', height: 2 })], ['sofa', 'a man', sitter({ ...BODIES.average, frame: 'masc', height: 1.75 })], ['stool', 'a small woman', sitter({ ...BODIES.slim, frame: 'fem', height: 1.5 })]];
+for (const [what, from, to, limit, rates] of [['sitting still the hands lie still', IN + 2.5, UP - .1, .003, [60]], ['as one starts to get up the hands go with it, without a jump', UP - .1, UP + .1, .01, [60, 30]]] as const) test(`#11395: ${what}`, async () => {
+  for (const [seat, who, look] of SITTERS) { const thing = JSON.parse(readFileSync(new URL(`../../../content/kinds/seating/${seat}.json`, import.meta.url), 'utf8')), got = windows(thing, UP, 0, false, { move: 'souls:sit' });
+    for (const rate of rates) { let was: THREE.Vector3[] = [], most = 0, when = 0; for await (const { s, points, parts } of frames(got, look, 5, from, to, 1 / rate)) { points.forEach((p, i) => { if (parts[i] === 'hand' && was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+      const say = `${who} on a ${seat}: ${(most * 1000).toFixed(1)} mm in one picture of 1/${rate} s at ${when.toFixed(2)} s`; console.log('HANDS', say); assert.ok(was.length > 0 && most < limit, say); } }
 });

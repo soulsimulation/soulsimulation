@@ -312,6 +312,8 @@ type View = {
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
+  /** #11395: the share of the seat's clips in the body drawn last, their way in and out in it: without a step, as `sitW` is not. */
+  seatShare?: number;
   /** #11395: how far who lies on a mat was tipped onto it last, rad, how far they rose for it, m, and where (`limbsOnMat`). */
   onMat?: { key: string; tip: number; up: number };
   /** How far the head of who lies settled on a bed was tipped last, and where (`headOnBed`). */
@@ -1907,7 +1909,7 @@ export class HumanViews {
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
-    if (seatHands) handsOnLap(v.arms, v.legs, v.surf.leg, sitW, h);
+    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();
@@ -3087,7 +3089,7 @@ export class HumanViews {
     });
     // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
     // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
-    return seatW > 1e-4;
+    v.seatShare = supportW; return seatW > 1e-4;
   }
 
   private gaitOf(p: THREE.Vector3,v:View): { g: Gait; f: Flight } | null {
