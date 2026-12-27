@@ -1,0 +1,38 @@
+# Trial, never merged: the whole normal check of one commit, in parts.
+name: trial l7 whole
+on: { push: { branches: ['trial/l7-whole'] } }
+permissions: { contents: read }
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ edit-0, edit-1, edit-2, edit-3, edit-4, edit-5, acts, lib, others, nightly, clippy ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: f6370a7da7672bcd341469115a8e6367d97b7217 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; p='${{ matrix.part }}'; rc=0
+          show() { echo "== $1 rc=$2"; grep -aE "^test .*FAILED|^test result|^error|panicked at" -A4 "$3" | cut -c1-700 | tail -200 || true; }
+          run() { n=$1; shift; "$@" > $n.log 2>&1 && c=0 || { c=$?; rc=1; }; show $n $c $n.log; }
+          case $p in
+            edit-*)
+              cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^error' -A14 build.log | head -150; exit 1; }
+              B=$(ls -t $PWD/target/debug/deps/edit_served-* | grep -v '\.d$' | head -1); cd crates/worldd
+              "$B" --list 2>/dev/null | sed -n 's/: test$//p' | sort > /tmp/all; "$B" --list --ignored 2>/dev/null | sed -n 's/: test$//p' | sort > /tmp/ignored
+              comm -23 /tmp/all /tmp/ignored > /tmp/normal; awk -v k=${p#edit-} 'NR % 6 == k' /tmp/normal > /tmp/mine
+              echo "PART $p: $(wc -l < /tmp/mine) of $(wc -l < /tmp/normal) normal rows, $(wc -l < /tmp/ignored) left out as nightly"
+              run edit "$B" --exact --test-threads=4 $(cat /tmp/mine);;
+            acts) run acts cargo test -p worldd --test acts --locked -- --test-threads=4;;
+            lib) run lib cargo test -p worldd --lib --locked; run sim cargo test -p sim --locked --no-fail-fast;;
+            others)
+              for t in ordinary_geometry_commands carried_geometry_guard fed_alignment landing_stranger; do run $t cargo test -p worldd --test $t --locked; done;;
+            nightly) run nightly cargo test -p worldd --test edit_served --locked -- --ignored --test-threads=4 i11082 two_stand_inside storeys_down::i9142;;
+            clippy) run fmt cargo fmt --check; run clippy cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings; cat fmt.log | head -60; grep -aE "^(error|warning)" -A8 clippy.log | head -80 || true;;
+          esac; exit $rc
