@@ -937,8 +937,8 @@ fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
 /// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
-/// over until the body named has moved, which nobody makes it do: asked to make room, it says that it stays (#11082).
-/// (That the sheet is seated afterwards is not asserted.)
+/// over until the body named has moved, which nobody makes it do: it is asked to make room and says that it stays, and the
+/// build says that too (#11082). (That the sheet is seated afterwards is not asserted.)
 #[test]
 fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() {
     let (mut y, site, stock, _) = prepared("i9201-end", "s1", 4_700, S1_Z, 2, None, false);
@@ -949,16 +949,20 @@ fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() 
     until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let (_, said) = reason(&y.w, "member.crew-held-up").unwrap();
     assert!(said.contains("has come no nearer for 10 s"), "{said}");
+    let who = replica::world_model::show(three);
+    let asked = format!("{who} was asked to make room");
+    assert!(said.contains(&asked), "{said}");
     assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
     super::super::member_wait::says_it_stays(&mut y.hands[2], build, "i9201-end");
     until(&y.w, || passed_over(&y.w, "member.crew-held-up").is_some());
     let words = passed_over(&y.w, "member.crew-held-up").unwrap();
-    let who = replica::world_model::show(three);
     assert!(
         words.contains(&format!("is passed over until {who} has moved")),
         "{words}"
     );
     assert!(words.contains("has come no nearer for 30 s"), "{words}");
+    let stays = format!("{who} says that it stays.");
+    assert!(words.contains(&stays), "{words}");
     assert!(phase(&y.w, stock, "souls:set-down"));
     until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
@@ -1858,7 +1862,8 @@ fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
 /// #8500: somebody who is no member of a build stands close behind the foot of the frame its crew raises, where the
 /// frame passes only as it comes to stand, and stays. The build says it waits, naming that body; its wait over, the
 /// frame is laid down again, once: it is not taken up again while that body stands there, the build saying its place is
-/// passed over and for whom. The body gone, the frame is raised and seated.
+/// passed over and for whom. Asked to make room, that one says that it stays (#11082). It gone, the frame is raised and
+/// seated.
 #[test]
 fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
     let (mut y, site, stock, _) = prepare_in(
@@ -1944,6 +1949,12 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
             said(&y)
         );
     }
+    let who = replica::world_model::show(stranger);
+    let hears = |words: &str| said(&y).is_some_and(|w| w.1.contains(&format!("{who} {words}")));
+    until(&y.w, || hears("was asked to make room"));
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "where the frame turns through: {got:?}");
+    super::super::member_wait::says_it_stays(&mut y.hands[2], build, "i8500-stays");
     pass(&y.w, Duration::from_secs(5));
     let from = logged_all(&y.w).len();
     pass(&y.w, Duration::from_secs(40));
@@ -1973,6 +1984,8 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         ("raise.arc-blocked", Some(stranger))
     );
     assert!(passed.1.contains("is passed over until"), "{passed:?}");
+    let stays = format!("{who} says that it stays.");
+    assert!(passed.1.contains(&stays), "{passed:?}");
     y.hands[2].walk_to(ground, behind(3_000));
     let t0 = world_tick(&y.w);
     while where_is(&y.w, stock).0 != Some(site) {
