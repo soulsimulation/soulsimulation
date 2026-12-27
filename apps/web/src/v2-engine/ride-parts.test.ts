@@ -83,7 +83,7 @@ test('#11025: a seat that stands is posted by where it stands, not ten times a s
 
 test('#11169: a merry-go-round of a creator\'s own, drawn by one uploaded file, turns the piece its entry names with its riders; without the row the file stands as it is', () => {
   const e = entry('carousel') as Entry & { looks: { model?: string; shape: unknown } }, rests = seats(e), hub = [0, 1, 2].map((i) => rests.reduce((n, p) => n + p[i], 0) / rests.length * 1000);
-  e.kind = 'yard:whirl'; e.looks.model = `upload:whirl.glb#${'a'.repeat(64)}`; e.looks.shape = { shapes: [{ piece: 'Platform', role: 'wheel', pivot: hub }] };
+  e.kind = 'yard:whirl'; e.looks.model = `upload:1220${'a'.repeat(64)}`; e.looks.shape = { shapes: [{ piece: 'Platform', role: 'wheel', pivot: hub }] };
   const read = (x: Entry) => kindDef(`${x.kind}@1220abcdef`, new TextEncoder().encode(JSON.stringify(x)))!.def, def = read(e);
   assert.equal(def.make.kind, 'mesh'); assert.ok(hasMotion(def));
   const file = new THREE.Group(), deck = new THREE.Object3D(), roof = new THREE.Object3D(), obj = new THREE.Group(); deck.name = 'Platform'; file.add(deck, roof); obj.add(file);
