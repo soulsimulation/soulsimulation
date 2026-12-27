@@ -547,6 +547,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           LABEL: ${{ needs.preflight.outputs.label }}
           V2: ${{ inputs.v2 }}
+          VERSION: ${{ inputs.version }}
         run: |
           # Fails closed: no pass from ship/eyes.mjs for this run means no publish. After a real activation the summary
           # names the code-only rollback, which needs no ssh (rollback.yml, ship.sh's ROLLBACK.txt).
@@ -924,7 +925,7 @@ jobs:
           [ "$rc" = 0 ] && exit 0
           if [ "$DRY_RUN" = false ] && [ "$EYES_ONLY" != true ]; then
             { echo "The release IS live and its header controls fail (above): nothing is published. Decide; to roll back, the"
-              echo "ship job's summary names rollback.yml's exact line (code only, no ssh), and rollback-v2.yml takes the engine back (v2/docs/release.md)."; } >> "$GITHUB_STEP_SUMMARY"
+              echo "summary of the ship job that put it live names rollback.yml's exact line (code only, no ssh), and rollback-v2.yml takes the engine back (v2/docs/release.md)."; } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::we-${SHA:0:12} is live and its header controls fail; nothing is published. See the summary for the rollback."
           else
             echo "::error::the live site's header controls fail (nothing was moved by this run)"
@@ -1122,6 +1123,14 @@ jobs:
         with: { ref: main, fetch-depth: 0, token: "${{ secrets.MERGE_TRAIN_TOKEN || github.token }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
+      # #11394: such a run moves nothing, so a rollback or another release may have changed the page since preflight looked
+      - name: The checked build is still live
+        if: ${{ inputs.go_on_from != '' }}
+        env:
+          SHA: ${{ needs.preflight.outputs.sha }}
+        run: |
+          body=$(curl -sSf --retry 3 --retry-delay 5 --retry-all-errors "$SIM_ORIGIN/__sim/healthz") || { echo "::error::healthz at $SIM_ORIGIN is unreachable: nothing is tagged"; exit 1; }
+          echo "$body" | grep -q "we-${SHA:0:12}" || { echo "::error::the site no longer serves we-${SHA:0:12}, the build this run was to publish: nothing is tagged"; exit 1; }
       - name: Changelog, tag and GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

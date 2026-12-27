@@ -192,6 +192,13 @@ test('#11394: going on from a red run checks the live build again and then publi
   // a refusal in preflight (go-on.mjs) runs nothing at all, also with the old path's gate
   assert.deepEqual(play(graph, on, ['preflight']).order, ['preflight']);
   assert.deepEqual(ran(play(graph, { ...on, gate: 'required' }), 'receipts', 'v2', 'v2-move', 'ship'), Array(4).fill('skipped'));
+  // publish reads the live build again before it tags: a rollback waits for no release
+  const publish = yml.slice(yml.indexOf('\n  publish:\n')), look = publish.indexOf('name: The checked build is still live');
+  assert.ok(look > 0 && look < publish.indexOf('git tag -a'), 'the live build before the tag');
+  assert.match(publish.slice(look, publish.indexOf('git tag -a')), /if: \$\{\{ inputs\.go_on_from != '' \}\}[\s\S]*__sim\/healthz[\s\S]*we-\$\{SHA:0:12\}/);
+  // the command the red ship prints is whole: its step has the version
+  const step = yml.split(/^ {6}- /m).find((s) => s.includes('go_on_from=$GITHUB_RUN_ID'));
+  assert.match(step, /-f version=\$VERSION -f go_on_from/); assert.match(step, /^ {10}VERSION: \$\{\{ inputs\.version \}\}$/m);
   // and without it, red eyes still stop a real ship: ship fails on their verdict
   assert.deepEqual(ran(play(graph, { dry_run: false }, ['ship', 'eyes']), 'publish', 'feed'), ['skipped', 'skipped']);
 });
