@@ -1434,12 +1434,16 @@ pub fn apart(
 }
 
 /// #11181: how far below the ground at its stand point the floor of `at`'s own thing lies (a boat's bottom under the deck
-/// one boards it from), µm, on the walk map of `view`: how far down a body steps to take the place. Below zero for one
-/// it steps up to; None where nobody stands at that point.
+/// one boards it from), µm, as a standard body stands there on the ground of `view`: how far down it steps to take the
+/// place. Below zero for one it steps up to; None where nobody stands at that point.
 pub fn down(view: &crate::walk::town::View<'_>, at: &PlaceAt) -> Option<i64> {
-    let (stand, own) = (at.stand().ok()?, at.point.y - at.place.height);
-    let on = view.stand_near(at.floor, Vec3::new(stand.x, own, stand.z), 1, None)?;
-    Some(on.y - own)
+    let ground = view.surfaces().get(&at.floor)?;
+    let frame = Frame {
+        node: at.floor,
+        slot: None,
+    };
+    let on = ground.place(at.thing, frame, at.stand().ok()?, Quat::IDENTITY);
+    Some(on.ok()?.pose.position.y - (at.point.y - at.place.height))
 }
 
 /// Today's standing reach of the standard 1.75 m body (`BODY_MODEL.overheadMax`, 2.06 m), µm: the highest seat top it
