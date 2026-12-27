@@ -110,6 +110,8 @@ pub(super) struct Game {
     locker: bool,
     /// What else stands in the world.
     more: More,
+    /// Where it saves itself, if it does ([`Game::with_one_saved`]).
+    saves: Option<std::path::PathBuf>,
 }
 
 /// What stands beside the table.
@@ -341,13 +343,14 @@ const TALLIER: &str = r#"  "links": {
 "#;
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
-/// locker's entry when `locker`.
+/// locker's entry when `locker`, and checkpoints in `saves`.
 fn opened(
     initial: &Replica,
     store: &Mem,
     starts: &[Vec3],
     locker: bool,
     more: More,
+    saves: Option<&std::path::Path>,
 ) -> answers::World {
     const STAND: &str =
         include_str!("../../../../../content/kinds/conference/conference_question.json");
@@ -460,6 +463,7 @@ fn opened(
     let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
+    cfg.checkpoints = saves.map(|d| (d.to_path_buf(), 4_096));
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let (town, ground) = town();
         let frame = Frame {
@@ -783,8 +787,27 @@ impl Game {
         g.world.stop();
         write_link(&mut g.initial, "test:tallier", soul(9), Audience::Everyone);
         g.store = Mem::with(Vec::new());
-        g.world = opened(&g.initial, &g.store, &g.starts, false, More::Souls);
+        g.world = opened(&g.initial, &g.store, &g.starts, false, More::Souls, None);
         g
+    }
+
+    /// [`Game::with_one`], the world saving itself in `dir` (a checkpoint each 4 KiB of its log): started again, it
+    /// reads its log from the newest one on.
+    pub(super) fn with_one_saved(one: One, starts: Vec<Vec3>, dir: std::path::PathBuf) -> Game {
+        let mut g = Game::with_one(one, starts);
+        g.world.stop();
+        g.store = Mem::with(Vec::new());
+        g.world = opened(&g.initial, &g.store, &g.starts, false, g.more, Some(&dir));
+        g.saves = Some(dir);
+        g
+    }
+
+    /// The record of the log its newest checkpoint stands at, and how many the log has.
+    pub(super) fn saved(&self) -> (usize, usize) {
+        let names = (self.saves.iter()).flat_map(|d| std::fs::read_dir(d).unwrap().flatten());
+        let at = names.filter_map(|f| f.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok());
+        let log = recover(&self.store.0.lock().unwrap().bytes).unwrap();
+        (at.max().unwrap_or(0), log.records.len())
     }
 
     /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
@@ -942,7 +965,7 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, &starts, closed.is_some(), more),
+            world: opened(&initial, &store, &starts, closed.is_some(), more, None),
             initial,
             store,
             seq: vec![0; starts.len()],
@@ -950,6 +973,7 @@ impl Game {
             starts,
             locker: closed.is_some(),
             more,
+            saves: None,
         }
     }
 
@@ -963,6 +987,7 @@ impl Game {
                 &self.starts,
                 self.locker,
                 self.more,
+                self.saves.as_deref(),
             ),
             initial: self.initial,
             store: self.store,
@@ -971,6 +996,7 @@ impl Game {
             starts: self.starts,
             locker: self.locker,
             more: self.more,
+            saves: self.saves,
         }
     }
 

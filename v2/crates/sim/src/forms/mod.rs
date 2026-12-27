@@ -1705,6 +1705,35 @@ impl Forms {
         f
     }
 
+    /// Takes down at `now` each reservation that stands in `tree` and that no ending of [`Forms::recover`]'s takes down.
+    /// No run outlives a restart, and a start from a checkpoint reads only the log after it: a run begun before the
+    /// checkpoint is known by its link alone.
+    pub fn free(&mut self, tree: &Tree, now: Micros) {
+        let ended: BTreeSet<Id> = (self.out.iter().flat_map(Effect::changes))
+            .filter_map(|c| match c.change {
+                Change::Unlink { link } => Some(link),
+                _ => None,
+            })
+            .collect();
+        let mut below = vec![tree.root()];
+        while let Some(h) = below.pop() {
+            below.extend(tree.children(h).unwrap_or_default());
+            let (Some(n), Some(links)) = (tree.node(h), tree.links_of(h)) else {
+                continue;
+            };
+            for e in links {
+                // Each link is listed at both its ends: read at the thing's, which owns it.
+                let of_a_run = tree.ty(e).as_str() == RESERVES
+                    && tree
+                        .link(e.link)
+                        .is_some_and(|(_, [_, thing], ..)| thing == n.id());
+                if of_a_run && !ended.contains(&e.link) {
+                    self.out.push(freed(n.id(), e.link, now));
+                }
+            }
+        }
+    }
+
     /// Whether intent `intent` is one the forms hold: its run in progress, or its effects applied.
     pub fn known(&self, intent: Id) -> bool {
         self.by_intent.contains_key(&intent) || self.applied.contains_key(&intent)
@@ -6186,6 +6215,27 @@ fn entry(
             changes: named,
             rest: Rest::new(),
         }]),
+        rest: Rest::new(),
+    }
+}
+
+/// The world's entry that takes down reservation `link` of `thing` at `now` ([`Forms::free`]): its run's number and
+/// intent are not known any more.
+fn freed(thing: Id, link: Id, now: Micros) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: thing,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Unlink { link },
+            rest: Rest::new(),
+        }]),
+        events: None,
         rest: Rest::new(),
     }
 }

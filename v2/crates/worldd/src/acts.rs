@@ -7639,11 +7639,12 @@ impl Acts {
 
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
     /// started and not ended is ended `restart` now, its ending entry (which frees what it reserved) written with the
-    /// first tick. Its intent is not answered here: the gateway sends it again and it starts afresh from where the
-    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order, and `tree` the world as the
-    /// whole log leaves it.
+    /// first tick, and what a run begun before the log read here reserved is freed too ([`Forms::free`]). Its intent is
+    /// not answered here: the gateway sends it again and it starts afresh from where the body stands. `log` is the
+    /// restart's replayed entries of the Souls' acts, in order, and `tree` the world as the whole log leaves it.
     pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
         let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
+        forms.free(tree, now);
         forms.kinds(&loaded(&self.kinds));
         forms.sizes(&self.kinds);
         forms.zone(self.zone.clone());
