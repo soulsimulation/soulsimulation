@@ -2,7 +2,7 @@
 export async function show(c) {
   const { page, god, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, A, facts, save, job } = c, [x, z] = A, steps = facts.show = [], phone = (job.size?.[0] ?? 1280) < 600, tag = phone ? 'phone' : 'computer';
   const view = (eye, at) => page.evaluate(([e, a]) => { const s = window.__soulsEntity; s.controls.target.set(...a); s.camera.position.set(...e); s.camera.lookAt(...a); s.controls.update?.(); }, [eye, at]);
-  const see = () => page.evaluate(() => { const e = window.__soulsEntity, b = e.scene.getObjectByName('edit-preview'), n = document.querySelector('[data-build-note]'); return { box: b?.userData.state ?? null, shown: b?.children.filter((o) => o.visible).length ?? 0, note: n?.textContent ?? null, bad: n?.dataset.buildNote === 'refused', drawn: e.layer.drawn.size, chosen: document.querySelector('[data-build-selected]')?.dataset.buildSelected ?? null }; });
+  const see = () => page.evaluate(([ax, az]) => { const e = window.__soulsEntity, b = e.scene.getObjectByName('edit-preview'), n = document.querySelector('[data-build-note]'); return { box: b?.userData.state ?? null, shown: b?.children.filter((o) => o.visible).length ?? 0, note: n?.textContent ?? null, bad: n?.dataset.buildNote === 'refused', drawn: e.layer.drawn.size, benches: [...e.layer.model.entities.values()].filter((q) => /bench/.test(String(q.def)) && q.p && Math.hypot(q.p[0] - ax, q.p[2] - az) < 5).map((q) => { const o = e.layer.drawn.get(q.id)?.obj; return o ? [+o.position.x.toFixed(2), +o.position.z.toFixed(2), Math.round(2 * Math.atan2(o.quaternion.y, o.quaternion.w) * 57.3)] : null; }), chosen: document.querySelector('[data-build-selected]')?.dataset.buildSelected ?? null }; }, [x, z]);
   const still = async (n) => { const s = { n, ...await see() }; steps.push(s); save(); await shot(page, join(out, `${tag}-${n}.png`)); say(tag, JSON.stringify(s)); return s; };
   const box = (list) => page.evaluate((l) => new Promise((ok) => { const t = performance.now(), f = () => { const s = window.__soulsEntity.scene.getObjectByName('edit-preview')?.userData.state; if (l.includes(s) || performance.now() - t > 4000) ok(s ?? null); else requestAnimationFrame(f); }; f(); }), list);
   let cdp = null; if (phone) { cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }); }
@@ -17,11 +17,11 @@ export async function show(c) {
   if (!phone) { await page.mouse.move(a[0] - 30, a[1]); await page.mouse.move(...a); await sleep(250); await still('1-before-the-click'); }
   await tap(a); await box(['asked', 'leaving']); await still('2-placed-at-once'); await sleep(2500); await still('3-stands');
   await tap(b); await sleep(2500); await still('4-a-second-one');
-  await build('select'); const s = [a[0], a[1] - 12]; await tap(s); await sleep(700); await still('5-chosen');
+  await build('select'); const lift = phone ? 28 : 12, s = [a[0], a[1] - lift]; await tap(s); await sleep(700); await still('5-chosen');
   await slide(s, d); await still('6-dragged'); await up(); await box(['asked', 'leaving']); await still('7-let-go'); await sleep(1500); await still('8-stands-there');
   if (phone) for (let i = 0; i < 2; i++) { const q = await page.locator('[data-build-turn="right"]').boundingBox(); await tap([q.x + q.width / 2, q.y + q.height / 2]); await box(['asked', 'leaving']); if (!i) await still('9-turned-at-once'); await sleep(900); }
   else for (let i = 0; i < 2; i++) { await page.keyboard.press(']'); await box(['asked', 'leaving']); if (!i) await still('9-turned-at-once'); await sleep(900); }
   await still('10-turned');
-  const e = [d[0], d[1] - 12]; await slide(e, b); await still('11-over-the-other'); await up(); await box(['refused']); await still('12-refused'); await sleep(2500); await still('13-after-the-refusal');
+  const e = [d[0], d[1] - lift]; await slide(e, b); await still('11-over-the-other'); await up(); await box(['refused']); await still('12-refused'); await sleep(2500); await still('13-after-the-refusal');
   await openGod(); await sleep(600); const n0 = (await see()).drawn; const u = page.locator('[data-undo]').first(); if (phone) await u.tap().catch(() => u.click()); else await u.click(); await sleep(400); await still('14-undo'); await sleep(2500); await still('15-undone'); say('drawn', n0, (await see()).drawn);
 }

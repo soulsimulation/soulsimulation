@@ -187,7 +187,15 @@ const launch = () => resolvePlaywright().chromium.launch({ headless: true, chann
 /** What a page asks the stream for: every answer to a path under /views/, whole, with when it came. The worker's requests are the context's. */
 
 // ---- by hand, in Build ----------------------------------------------------------------------------------------------
-const openGod = async () => { if (!await page.locator('dialog[data-god-modal][open]').first().isVisible().catch(() => false)) await page.locator('[data-god-open], [aria-label^="God mode"]').first().click({ timeout: 8000 }); await page.locator('[data-build-open]').first().waitFor({ timeout: 30_000 }); };
+/** A control of the page; on a phone, where it is behind the menu, through the menu as a person does. */
+const press = async (sel, word) => {
+  const it = page.locator(sel).first(); if (await it.isVisible().catch(() => false)) return it.click({ timeout: 8000 });
+  await page.locator('button.hud-menu').click({ timeout: 8000 }); await sleep(700); await shot(page, join(out, `menu-${word}.png`));
+  const row = page.locator('#hud-menu-panel button.hud-menu-row').filter({ hasText: word }).first();
+  if (await row.isVisible().catch(() => false)) return row.click({ timeout: 8000 });
+  say('not in the menu:', word, JSON.stringify(await page.locator('#hud-menu-panel').innerText().catch(() => ''))); facts.notInMenu = word; await page.keyboard.press('Escape'); await page.evaluate((x) => document.querySelector(x)?.click(), sel);
+};
+const openGod = async () => { if (!await page.locator('dialog[data-god-modal][open]').first().isVisible().catch(() => false)) await press('[data-god-open]', 'God'); await page.locator('[data-build-open]').first().waitFor({ timeout: 30_000 }); };
 const build = async (mode) => {
   if (!await page.locator('[data-build-bar]').isVisible().catch(() => false)) { await openGod(); await page.locator(`[data-build-open="${mode}"]`).click({ timeout: 8000 }); await page.locator('[data-build-bar]').waitFor({ timeout: 10_000 }); }
   await page.locator(`[data-build-mode="${mode}"]`).click(); await sleep(250);
@@ -261,8 +269,8 @@ try {
   await page.waitForFunction(() => window.__soulsEntity?.camera && window.__soulsEntity.layer?.model?.entities?.size, null, { timeout: 90_000 });
   say(`page live after ${((Date.now() - tp) / 1000).toFixed(1)} s`);
   page.once('dialog', (d) => d.accept('Ada').catch(() => {}));
-  await page.locator('button.account-sign-in').first().click({ timeout: 8000 });
-  await page.waitForSelector('[data-god-open], [aria-label^="God mode"]', { timeout: 30_000 });
+  await press('button.account-sign-in', 'Sign in');
+  await page.waitForSelector('[data-god-open], [aria-label^="God mode"]', { state: 'attached', timeout: 60_000 });
   await waitLive(page, 60);
   await page.waitForFunction(() => window.__soulsEntity?.camera && window.__soulsEntity.layer?.model?.entities?.size, null, { timeout: 90_000 });
   await sleep(6000);

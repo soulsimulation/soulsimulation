@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: held, ref: c750fb0eaca9d5fc922489fdd523235da6d782fe, size: '1280,800' }
+          - { name: phone, ref: 015c1d2e1e02e973981b03b51878240bfdb8e4a7, size: '390,844' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -39,7 +39,7 @@ jobs:
         run: |
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
           mkdir -p tools/look-proof films .local/work; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/
-          printf '{"template":"worlds/templates/eden-2026.json","show":true,"held":true,"query":"hour=12:00","size":[%s]}' '${{ matrix.size }}' > .local/job.json
+          printf '{"template":"worlds/templates/eden-2026.json","show":true,"query":"hour=12:00","size":[%s]}' '${{ matrix.size }}' > .local/job.json
           node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job.json films .local/work
       - if: always()
         run: ls -lR films | head -80
