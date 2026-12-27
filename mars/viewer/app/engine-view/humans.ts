@@ -369,6 +369,8 @@ type View = {
   prevInstrument?: string;
   /** #10503: the hand the world recorded for what it did before (`moveHand` then). */
   prevMoveHand?: 'left' | 'right';
+  /** #11263: the take's record of the greeting it did before, as long as that lasted. */
+  prevSpan?: GestureSpan;
   restAge?: number;
   restFrom?: number;
   /** Idle variety weight drawn at the last render (Idle_Neutral + variant; diagnostics only). */
@@ -581,6 +583,8 @@ export type SampledHuman = {
   prevInstrument?: string;
   /** #10503: the hand the world recorded for what it did before (`moveHand` then). */
   prevMoveHand?: 'left' | 'right';
+  /** #11263: the take's record of the greeting it did before, as long as that lasted. */
+  prevSpan?: GestureSpan;
   restAge?: number;
   /** Seconds since the current walk began (the Walk weight left 0; absent: not walking, or longer than a gesture fade). */
   walkAge?: number;
@@ -1350,7 +1354,7 @@ export class HumanViews {
       v.walkAge = f.walkAge;
       v.restAgeAtWalk = f.restAgeAtWalk;
       v.restAgeAtReach = f.restAgeAtReach; v.prevReach = f.prevReach;
-      v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;v.prevMoveHand=f.prevMoveHand;
+      v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;v.prevMoveHand=f.prevMoveHand;v.prevSpan=f.prevSpan;
       v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
       v.prevDrawn = f.prevActivityFrom !== undefined && !CLIP_BODY.has(f.prevActivityFrom) ? f.prevActivityDuration : undefined;
       v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
@@ -1510,7 +1514,8 @@ export class HumanViews {
     const spanNow=v.gestureSpanTime??0;
     const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
-    const meets=span?.meets&&{meets:{contact:(span.meets.contact-span.start)/1e6,leaves:(span.meets.leaves-span.start)/1e6,end:(span.meets.end-span.start)/1e6,...(span.meets.at?{at:span.meets.at}:{})}};
+    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at}:{})}}, meets=span&&meetsOf(span);
+    const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
     const handed = (f: ActivityFrame | null, gesture: string, hand = v.gestureHand) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, hand) : LOOPED.has(gesture) ? onRecordedHand(f, v.loopHand) : f;
@@ -1564,7 +1569,7 @@ export class HumanViews {
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
       : pn?.flat ? pn.frame ?? blendFrames(null, activityFrame(pn.flat.act, v.base, tSec - (pn.flat.ago ?? 0), phaseOf(pn.flat.act), { actorId: h.name }), pn.flat.k)
       : pn ? blendFrames(null, act0, pn.settle)
-      : blendFrom ? blendFrames(blendFrom === 'reach' && v.prevReach?.every((l) => l.ran !== undefined) ? reachFrame(tSec, h.name, Object.fromEntries(v.prevReach.map((l) => [l.hand, { age: l.ran! + l.age }]))) : handed(activityFrame(blendFrom, v.prevBase ?? 'idle', tSec, phaseOf(blendFrom), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since! }),blendFrom,v.prevMoveHand ?? v.gestureHand), act0, smooth(into! / ACT_BLEND))
+      : blendFrom ? blendFrames(blendFrom === 'reach' && v.prevReach?.every((l) => l.ran !== undefined) ? reachFrame(tSec, h.name, Object.fromEntries(v.prevReach.map((l) => [l.hand, { age: l.ran! + l.age }]))) : handed(activityFrame(blendFrom, v.prevBase ?? 'idle', tSec, phaseOf(blendFrom), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since!, ...left }),blendFrom,v.prevMoveHand ?? v.gestureHand), act0, smooth(into! / ACT_BLEND))
       : act0;
     // #8439: a reach by a hand that holds the thing starts (a put) or ends (a take) at the carry point on its own envelope
     // (below), so that arm is never crossfaded with the plain posture, which would drop it, and the thing, to the side and

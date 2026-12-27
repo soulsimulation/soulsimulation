@@ -1,0 +1,137 @@
+// #11263: two Souls who greet each other. The world's records of a handshake, a high five, a fist bump and a hug go through the
+// page's own bridge, takes and people onto the real rigs, window after window as the live page draws them: the hands are where the
+// two meet at the moment the world has them touch, there as long as it says, and back when it ends, without a jump.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { V2Bridge } from './bridge.ts';
+import { seededLooksReady } from './take-bodies.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { type HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+
+await seededLooksReady();
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, AT = T0 + 6_000_000, S = 1_000_000;
+const BODY = 'souls:humanoid@1', SEAT = 'fixture:seat@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+/** When the library has two touch, begin to let go and be done, s: the ends of its move's phases. */
+const phases = async (move: string): Promise<number[]> => {
+  const { phases: p } = JSON.parse(await readFile(new URL(`../../../../content/moves/${move}.json`, import.meta.url), 'utf8')) as { phases: { start_up_us: number; slide_us?: number; recovery_us: number } };
+  const out = [p.start_up_us]; if (p.slide_us) out.push(out[0] + p.slide_us); return [...out, out.at(-1)! + p.recovery_us].map((us) => us / S);
+};
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+async function template(name: string) {
+  const loader = new GLTFLoader();
+  loader.register(() => ({ name: 'greetings-meet-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
+  const read = async (file: string) => { const b = await readFile(rigDir + '/' + file); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
+  const wire = CHARACTER_WIRE[name as keyof typeof CHARACTER_WIRE], mesh = await read(wire.mesh);
+  mesh.animations = (await read(wire.clips)).animations;
+  return templateFromGltf(name, mesh);
+}
+const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) => [n, await template(n)] as const)));
+
+/** Turned about the upright by `deg`: 90 faces along +z. */
+const facing = (deg: number) => { const a = deg * Math.PI / 360; return [Math.round(Math.cos(a) * Q), 0, Math.round(-Math.sin(a) * Q), 0]; };
+/** Two bodies .55 m apart and face to face, as the library's kinds have them, one of them seated or not; each does the same to the other. */
+type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true };
+type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[] };
+/** How a hand is held, in the world: where its middle finger points and its palm faces, and how far that finger is bent, degrees. */
+type Held = { points: THREE.Vector3; faces: THREE.Vector3; bent: number };
+function heldOf(a: Arm): Held {
+  const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), wrist = at(a.hand), knuckle = at(a.fingers[5]), tip = at(a.fingers[7]), hand = knuckle.clone().sub(wrist);
+  return { points: tip.clone().sub(wrist).normalize(), faces: new THREE.Vector3().crossVectors(a.curlAxis!, a.palmLocal).normalize().applyQuaternion(a.hand.getWorldQuaternion(new THREE.Quaternion())), bent: tip.sub(knuckle).angleTo(hand) * 180 / Math.PI };
+}
+function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
+  const b = new V2Bridge({ rulesVersion: 'greetings-meet/1' }), ids = ['b.7', 'b.8'], mm = (m: number) => Math.round(m * 1e6);
+  const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot: [Q, 0, 0, 0], at: null, ...extra });
+  const legacy = (name: string) => [{ family: 'humanoid', model: name, params: {} }];
+  b.looks(ids.map((_, i) => ({ hash: `a${i}`.repeat(32), size: 'standard', legacy: legacy(['casual', 'woman'][i]), resources: [['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] })) as never);
+  b.receive({ t: 'snapshot', s: { removed: [], nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }),
+    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: SEAT, entry: enc({ owner: 'thing', slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 0 } } }) }),
+    ...(g.seated ? [node('t.1', 'w.0', SEAT, [0, 0, mm(0.55)], { rot: facing(-90) })] : []),
+    ...ids.map((id, i) => node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * 0.55)], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(i ? -90 : 90) }) }))] } } as never);
+  const end = g.cut ?? g.ends.at(-1)!;
+  const moves = ids.flatMap((id, i) => [{ body: id, name: `souls:${g.move}`, start: AT, ends: g.ends.map((e) => AT + e * S), target: ids[1 - i], run: `m1-${i}`, limbs: ['souls:hand-right'] },
+    ...(g.next ? [{ body: id, name: `souls:${g.next}`, start: AT + end * S, ends: [AT + (end + 1) * S, AT + (end + 2) * S], target: null, run: `m2-${i}` }] : [])]);
+  const over = g.cut === undefined ? [] : ids.map((id, i) => ({ body: id, at: AT + g.cut! * S, run: `m1-${i}` }));
+  for (let n = 0; n < 24; n++) {
+    const start = T0 + n * PART, here = (at: number) => at >= start && at < start + PART;
+    b.receive({ t: 'part', p: { number: n, from: start, to: start + PART, removed: [], samples: [], moves: moves.filter((m) => here(m.start)), runEnds: over.filter((e) => here(e.at)), nodes: [], carryChanges: [] } } as never);
+  }
+  const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
+  const takes = chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) })), out: Frame[] = [];
+  const people = new TakePeople(takes[0].take as never, {} as never);
+  people.setTemplates([templates.get('casual')!]); people.setBodyTemplates(new Map(templates));
+  setHumanGround(() => 0);
+  try {
+    // (the page draws the seconds before too: what an act begins from is what was drawn then)
+    for (let k = 0, s = from; s < to; s = from + ++k / fps) {
+      const tick = (AT + s * S) / 50_000, { take, walked } = takes.find((x) => x.take.startTick <= tick && tick < x.take.startTick + x.take.ticks)!;
+      people.setTake(take as never, walked as never);
+      people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80) as never);
+      people.show((tick - take.startTick) * 0.05, AT / S + s);
+      const humans = (people as unknown as { humans: HumanViews }).humans, bones = humans.bones(), who = Object.keys(bones).sort();
+      const views = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views;
+      out.push({ s, palms: who.map((id) => (['left', 'right'] as const).map((side) => new THREE.Vector3(...(bones[id].arms.find((a) => a.side === side)!.palm as [number, number, number])))),
+        held: who.map((id) => heldOf(views.get(id)!.arms[bones[id].arms.findIndex((a) => a.side === 'right')])) });
+    }
+  } finally { people.dispose(); setHumanGround(null); }
+  return out;
+}
+const apart = (f: Frame) => f.palms[0][1].distanceTo(f.palms[1][1]);
+/** The longest way a hand goes from one picture to the next, m, and when. */
+const furthest = (fs: readonly Frame[]) => fs.slice(1).reduce((most, f, i) => { const m = Math.max(...f.palms.flatMap((p, who) => p.map((x, k) => x.distanceTo(fs[i].palms[who][k])))); return m > most.m ? { m, s: f.s } : most; }, { m: 0, s: 0 });
+const near = (fs: readonly Frame[], s: number) => fs.reduce((a, b) => Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a);
+/** Two palms in each other: 5 cm; two fists: their knuckles are, the palms 6 cm behind them each. */
+const MET: Record<string, number> = { handshake: 0.05, high_five: 0.05, fist_bump: 0.14 };
+
+test('#11263: the hands of two who greet each other meet when the world has them touch, stay as long as it says, and are back at its end', async (t) => {
+  for (const move of Object.keys(MET)) for (const own of [false, true]) {
+    // the library's times, and a world's own: slower to touch, and longer about it
+    const ends = own ? (await phases(move)).map((e) => e * 1.7) : await phases(move);
+    await t.test(`${move}, ${own ? "a world's own times" : "the library's times"}`, () => {
+      const [touch, leaves, end] = [ends[0], ends.length > 2 ? ends[1] : ends[0], ends.at(-1)!], fs = film({ move, ends }, -0.5, end + 1);
+      for (const s of touch === leaves ? [touch] : [touch, (touch + leaves) / 2, leaves]) assert.ok(apart(near(fs, s)) < MET[move], `${s.toFixed(2)} s in, the hands are ${apart(near(fs, s)).toFixed(2)} m apart`);
+      const least = fs.reduce((a, b) => apart(b) < apart(a) - 0.005 ? b : a);
+      assert.ok(least.s > touch - 0.1 && least.s < leaves + 0.1, `they are nearest ${least.s.toFixed(2)} s in, the world has them touch from ${touch} to ${leaves} s`);
+      // on their way back in the last phase, and there when it is over
+      assert.ok(apart(near(fs, (leaves + end) / 2)) > MET[move] + 0.1, 'half way through the last phase they have let go');
+      const rest = near(fs, -0.1);
+      for (const who of [0, 1]) assert.ok(near(fs, end).palms[who][1].distanceTo(rest.palms[who][1]) < 0.15, `as it ends a hand is ${near(fs, end).palms[who][1].distanceTo(rest.palms[who][1]).toFixed(2)} m from where it hung`);
+      const far = furthest(fs);
+      assert.ok(far.m < 0.13, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
+    });
+  }
+});
+
+test('#11263: a high five is met with a flat hand, the palm to the other one', async () => {
+  const ends = await phases('high_five'), f = film({ move: 'high_five', ends }, -0.5, ends[0] + 0.01).at(-1)!;
+  f.held.forEach(({ points, faces, bent }, who) => {
+    assert.ok(bent < 25, `the middle finger is bent by ${bent.toFixed(0)}°`);
+    assert.ok(points.y > 0.8, `the fingers point up (${points.toArray().map((v) => v.toFixed(2)).join(', ')})`);
+    assert.ok(faces.z * (who ? -1 : 1) > 0.8, `the palm faces the other (${faces.toArray().map((v) => v.toFixed(2)).join(', ')})`);
+  });
+});
+
+test('#11263: a greeting cut short, or gone over from at once, lets the hand go from where it is', async (t) => {
+  for (const move of ['handshake', 'high_five', 'hug']) for (const [what, next] of [['nothing', undefined], ['a nod', 'nod'], ['a clap', 'clap']] as const) {
+    const ends = await phases(move);
+    await t.test(`${move}, cut as the hands are together, then ${what}`, () => {
+      const cut = ends[0] + 0.05, far = furthest(film({ move, ends, cut, next }, cut - 0.2, cut + 0.8));
+      // (from above the head to the side in the .3 s one act goes over into the next)
+      assert.ok(far.m < 0.15, `a hand goes ${far.m.toFixed(2)} m in one picture, ${(far.s - cut).toFixed(2)} s after the cut`);
+    });
+  }
+});
+
+test('#11263: one who stands and one who sits meet between the two', async () => {
+  const ends = await phases('handshake'), f = near(film({ move: 'handshake', ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
+  assert.ok(apart(f) < 0.08, `the hands are ${apart(f).toFixed(2)} m apart`);
+});
