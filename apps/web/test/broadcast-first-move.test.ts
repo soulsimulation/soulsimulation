@@ -102,6 +102,17 @@ test('behind the card only the overview is filmed, however long it is up; the st
   const f = await film(p, 25, 45), off = f.find(q => q.shot === 'first-move')!.t - 25; assert.ok(off >= OPENS.stands && off < OPENS.stands + .8, `it stands ${off} s after the card`); assert.deepEqual(cuts(f), []);
 });
 
+test('the standing counts from when the arrival\'s light is off the world, not from when it begins to go; a light that never goes is not waited for', async () => {
+  const g = globalThis as { document?: unknown }, was = g.document; let lit = true; g.document = { querySelector: () => lit ? {} : null };
+  try {
+    for (const goes of [3, Infinity]) {
+      const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), choice = () => (p.inner as unknown as { choice: unknown }).choice; lit = true;
+      const f = await film(p, 0, 26, t => { lit = t < goes; if (t < Math.min(goes, 8) - .1) assert.equal(choice(), null, 'nothing is filmed behind the light'); }), off = f.find(q => q.shot === 'first-move')!.t - Math.min(goes, 8);
+      assert.ok(off >= OPENS.stands && off < OPENS.stands + .8, `it stands ${off} s after the light`); assert.deepEqual(cuts(f), []);
+    }
+  } finally { if (was === undefined) delete g.document; else g.document = was; }
+});
+
 test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }); assert.equal(p.b.opensOnOverview, true, 'said before its first picture'); const f = await film(p, 0, 70); assert.equal(p.b.opensOnOverview, false);
   assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== OVER && q.shot !== 'first-move')!;
