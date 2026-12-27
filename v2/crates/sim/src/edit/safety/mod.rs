@@ -608,6 +608,8 @@ impl Sides {
 #[derive(Default)]
 struct Unlisted {
     new: Vec<Solid>,
+    /// The thing of each of `new`, in its order (#11342).
+    of: Vec<Id>,
     listed: BTreeMap<Id, BTreeSet<u64>>,
     frames: BTreeMap<Id, Option<crate::ground::scene::Xform>>,
 }
@@ -679,7 +681,7 @@ fn filled_near(
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
         return (out, near, Unlisted::default());
     };
-    let mut new: Vec<Solid> = Vec::new();
+    let (mut new, mut of): (Vec<Solid>, Vec<Id>) = Default::default();
     // Under a ground the change names only for its tiles, or as the end of a doorway it takes away or makes (#10130),
     // only what it names can have a box it did not (#8464, as `overlaps` reads it, #8463): each of those is compared
     // with itself before, not with every box the ground holds, which on Eden took about 110 ms a land edit and 300 ms
@@ -713,6 +715,7 @@ fn filled_near(
             .map(key)
             .collect();
         new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
+        of.resize(new.len(), id);
     }
     if new.is_empty() {
         return (out, near, Unlisted::default());
@@ -782,6 +785,7 @@ fn filled_near(
     // `frames` holds every floor a thing stands on: each place's patch was read above, near the boxes or not.
     let unlisted = Unlisted {
         new,
+        of,
         listed,
         frames,
     };
@@ -909,6 +913,26 @@ impl Guard {
     /// no place of theirs, so only whether they still have a way out when they get up is judged of them.
     pub fn along(&mut self, before: &Tree, thing: Id) {
         subtree(before, thing, &mut self.along);
+    }
+
+    /// What the change newly stands, box by box in the open ground's frame, each with its thing, and where every thing
+    /// stood before the change: its floor or the open ground, and its origin there, µm (#11342). None in a zone with no
+    /// open ground.
+    #[allow(clippy::type_complexity)]
+    pub fn stands(
+        &self,
+    ) -> Option<(
+        impl Iterator<Item = (Id, &Solid)> + '_,
+        &BTreeMap<Id, (Id, Vec3)>,
+    )> {
+        let s = self.sides.as_ref()?;
+        let new = s.unlisted.of.iter().copied().zip(&s.unlisted.new);
+        Some((new, &s.places))
+    }
+
+    /// The nodes the change moves, removes or sets, each moved or removed one's subtree whole.
+    pub fn touched(&self) -> &BTreeSet<Id> {
+        &self.touched
     }
 
     /// The things near the boxes the change newly stands (#8544, [`FREE_NEAR`]), whose free places' stand points the
