@@ -4658,6 +4658,23 @@ impl Forms {
                                 });
                             }
                         }
+                        // #11089: a sit that has begun is not cut on its way, however late it began (somebody crossed
+                        // it) and however long it is: where its move ends past its timer, the timer goes behind it and
+                        // its act is due as much later. Where it ends in time nothing changes; nothing is due earlier.
+                        let ends = w.moves.record(n).and_then(|r| r.ends.last().copied());
+                        if let Some(until) = ends.map(|e| e.saturating_add(OWN_MARGIN))
+                            && let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
+                            && let Ok(mut timer) = w.due.clear(body, id)
+                        {
+                            let later = until.min(fr.intent.expiry).saturating_sub(timer.due);
+                            if later > 0 {
+                                timer.due = timer.due.saturating_add(later);
+                                let due = fr.due.saturating_add(later).min(fr.intent.expiry);
+                                fr.due = fr.due.max(due);
+                                self.late.push(run);
+                            }
+                            let _ = w.due.set(timer);
+                        }
                         self.crowded.remove(&run);
                         self.ended_short.remove(&run);
                         fr.mv = Some(n);
