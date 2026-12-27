@@ -46,9 +46,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `edit-check.town-differs`: an engine fault. Edits may be allowed or refused by a ground that is not the world's, and
   the look mends nothing; the place is right again once an edit has that part, or the whole ground, built anew.
   Report the whole line, which names the first difference and mostly its place, with the edits before it. The next
-  start builds the ground whole from the world's own record, which the fault doesn't touch, so it needn't be started
-  again for this alone; an edit wrongly allowed before stays as it was made. `WORLDD_TOWN_COMPARE_S` sets the seconds
-  between two looks (0: never).
+  start builds the ground whole from the world's own record, which the fault doesn't touch. The walkers' ground mostly
+  took the same part: look whether somebody walks through something there, or is stopped by nothing. If not, the world
+  needn't be started again for this alone; if so, only an edit there or a start mends it. An edit wrongly allowed
+  before stays as it was made. `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
   each sends, and the read-only command that counts them since a release, with the reasons (#5640).
 - **Exit 87, `disk-failed`.** The world's log or text store failed to write (`worldd: disk-failed: <reason>` in the
