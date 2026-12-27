@@ -352,7 +352,7 @@ fn solids_near(tree: &Tree, h: Handle, ground: Handle, p: [i64; 2]) -> Option<i6
     let Some(Value::Array(rows)) = node.fields().get(&F_SOLIDS) else {
         return None;
     };
-    let x = xform_to(tree, h, ground).ok()?;
+    let x = xform_to(tree, crate::setdown::boxes_of(tree, h), ground).ok()?;
     let mut best = None::<i64>;
     for r in rows {
         let Value::Array(r) = r else { continue };
