@@ -8,6 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
+import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -353,6 +354,19 @@ function turnFrom(to: Turn & { by?: number }, from: number, t: number): number {
   return from + d * u * u * (3 - 2 * u);
 }
 
+/** #11307: turns a body into what its move is aimed at and back out of it as fast as any other turn of a standing body, never in one
+ *  tick. Asked tick by tick: `aim` names the aim it has there (null for none), `to` the heading that goes with it; over `by` the hand's contact. */
+function aimTurns(): (t: number, aim: number | null, to: number, by?: number) => number {
+  let was: { aim: number | null; drawn: number } | null = null, turn: Turn & { by?: number } | null = null;
+  return (t, aim, to, by) => {
+    if (was && was.aim !== aim) turn = { at: t - TICK_US, from: was.drawn - to, to: 0, by: by !== undefined && by > t ? by : undefined };
+    const off = turn ? turnFrom(turn, turn.from, t) : 0;
+    if (apart(off, 0) < 1e-9) turn = null;
+    was = { aim, drawn: turn ? to + off : to };
+    return was.drawn;
+  };
+}
+
 /** How far apart two headings are (radians, 0 to half round). */
 const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
@@ -640,7 +654,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -650,8 +664,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const held = ladderClimbs(b.holdClimbs), climbs = climbsOf(b.samples, ladders, held);
     const turned: Turned[] = [...climbs, ...held.flatMap((h) => h.facing === null ? [] : [{ from: h.from, off: h.off, facing: h.facing }])].sort((a, c) => a.from - c.from);
     let on: string | null | undefined, way = 1, holdKey: string | undefined;
-    for (let k = 0; k <= ticks; k++) {
+    // (a turn to an aim, or back from one, may have begun up to two turns' length before this chunk)
+    const eased = aimTurns(), before = b.gestures?.some((x) => (x.target || x.toward) && x.start < endUs && x.end > fromTick * TICK_US - 2 * TURN_MOST) ? -2 * TURN_MOST / TICK_US : 0;
+    for (let k = before; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
+      if (k < 0 && t < b.samples[0].at) continue;
       // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
       // leavingBeams). Only a body that leaves the stream has `until`; one that walks away, sits or sleeps has none.
       if (k === 0 && b.until !== undefined && b.until <= endUs) changes.push([0, b.entity, 'leaving', true]);
@@ -666,16 +683,18 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // in the world does not. A fixed slot front alone does not establish target-directed arm depiction.
       const g = walking && !reaching ? null : gestureNow(b.gestures, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
       const op = other ? positionAt(other.samples, t) : null;
-      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !seatHere ? [g.toward[0], g.toward[1]] : null;
-      const ordinary = aim && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1 ? Math.atan2(aim[1] - p[2], aim[0] - p[0]) : heading;
+      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !g.hold && !seatHere ? [g.toward[0], g.toward[1]] : null;
+      // #11302: who sits keeps the way their seat faces: their trunk and head turn to whom their act is aimed at (`aside`, activity-poses.ts)
+      const aimed = aim !== null && !seatHere && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1, ordinary = aimed ? Math.atan2(aim![1] - p[2], aim![0] - p[0]) : heading;
       // #4932: in a thing that was driven, whatever way they turn in the seat turns with it, until they have left it
       const under = seatAt(b.samples, t), by = under && !under.ride && under.heading !== undefined ? under.turns?.(t) ?? null : null;
-      const plan = aim && by === null ? null : handoffAt(t);
+      const plan = aimed && by === null ? null : handoffAt(t);
       const handoff = by === null || plan === null ? plan ?? by : Math.atan2(Math.sin(plan + by - under!.heading!), Math.cos(plan + by - under!.heading!));
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = eased(t, aimed ? g!.start : null, standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary), g?.press?.contact ?? g?.point?.ends[0] ?? g?.meets?.contact);
+      if (k < 0) continue;
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
@@ -715,7 +734,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const move = holdLine ? null : seatOf(b, seatMoveRec(b.seatMoves, t)), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
-      const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
+      const span = gestureSpanRec(b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
       if (k < ticks && nextSpan !== spanKey && (span !== null || spanKey !== undefined)) { changes.push([k, b.entity, 'gestureSpan', span]); spanKey = nextSpan; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
@@ -761,6 +780,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #11068: or its hands on the levers it drives its thing by, while that goes
       const pulled = nextProp || nextHeldSet?.entries.length ? null : leveredBy(b, t), leversNow = JSON.stringify(pulled);
       if (k < ticks && leversNow !== (leversKey ?? 'null')) { changes.push([k, b.entity, 'levers', pulled]); leversKey = leversNow; }
+      // #11134: or goes to and fro in a place that hangs
+      const hung = hungIn(b, t), hungNow = JSON.stringify(hung);
+      if (k < ticks && hungNow !== (hangsKey ?? 'null')) { changes.push([k, b.entity, 'hangs', hung]); hangsKey = hungNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
@@ -869,6 +891,15 @@ function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: numbe
   return { at: own.at, seat: own.seat, ...(own.r ? { r: own.r } : {}), pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
 }
 
+/** #11134: the hanging place a body is in, from when it sat down there (0: before anything known) and, as it gets up, from when until it is
+ *  out of it (hanging.ts). Pure. */
+function hungIn(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Hangs | null {
+  const hang = seatAt(b.samples, t)?.hang; if (!hang) return null;
+  const { most, ...own } = hang, m = seatMoveRec(b.seatMoves, t), up = m?.kind === 'rise' && (m.cut === undefined || t < m.cut + STAYS) ? m : null; if (up && up.cut === undefined && t >= up.contact) return null;
+  const sat = (b.seatMoves ?? []).filter((x) => x.kind === 'sit' && x.cut === undefined && x.contact <= t).at(-1), room = most(t);
+  return { ...own, ...(Number.isFinite(room) ? { most: +room.toFixed(4) } : {}), since: sat?.contact ?? 0, ...(up ? { until: up.start, off: up.contact, ...(up.cut !== undefined ? { back: up.cut } : {}) } : {}) };
+}
+
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
  *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
 function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number } | null {
@@ -892,10 +923,10 @@ export const GESTURE_SPAN_TAIL = 500_000;
 const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
-export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number } | null {
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number, who?: (node: string) => string | undefined): { activity: string; start: number; end: number; meets?: Gesture['meets']; with?: string } | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
-  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: g.meets } : {}), ...(g.target && who?.(g.target) ? { with: who(g.target) } : {}) } : null;
 }
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);

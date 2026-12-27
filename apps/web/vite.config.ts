@@ -424,7 +424,7 @@ export function kindBounds(): Plugin {
       const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown; border?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
@@ -457,7 +457,7 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
         // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
         if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
       }

@@ -128,24 +128,31 @@ impl Watch {
 /// Watches a served world's heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the
 /// world runs on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name, and so, at once, does the
 /// clock's own `end` by a panic. As it ends a tick that hangs it notes in `dir` the load the tick was setting down, if
-/// it was (#9464), so the next start does not do the same again.
+/// it was (#9464), so the next start does not do the same again. An error: the machine gave it no thread, and no world
+/// starts unwatched.
 pub fn watch(
     beat: Arc<Heartbeat>,
     end: ClockEnd,
     real: Real,
     limit_ms: i64,
     (dir, build, work): (PathBuf, String, Arc<worldd::stalled::Work>),
-) {
+) -> Result<(), String> {
     watch_then(beat, end, real, limit_ms, HARD_MS, move || {
         let at = worldd::answers::now() / 1000;
         let at = u64::try_from(at).unwrap_or(0);
         worldd::stalled::note(&dir, &build, &work, at, NOTE_WITHIN);
-    });
+    })
 }
 
 /// [`watch`] with its hard limit given (`--watchdog-hard-ms`), and no note.
-pub fn watch_to(beat: Arc<Heartbeat>, end: ClockEnd, real: Real, limit_ms: i64, hard_ms: i64) {
-    watch_then(beat, end, real, limit_ms, hard_ms, || {});
+pub fn watch_to(
+    beat: Arc<Heartbeat>,
+    end: ClockEnd,
+    real: Real,
+    limit_ms: i64,
+    hard_ms: i64,
+) -> Result<(), String> {
+    watch_then(beat, end, real, limit_ms, hard_ms, || {})
 }
 
 fn watch_then(
@@ -155,9 +162,9 @@ fn watch_then(
     limit_ms: i64,
     hard_ms: i64,
     wedged: impl Fn() + Send + 'static,
-) {
+) -> Result<(), String> {
     let stalls = &worldd::measures::STALLS;
-    std::thread::spawn(move || {
+    sim::threads::at_start("watchdog", move || {
         let mut w = Watch::new(limit_ms, hard_ms);
         let ahead_ms = &worldd::measures::CLOCK_AHEAD_MS;
         let mut said = ahead_ms.load(std::sync::atomic::Ordering::Relaxed);
@@ -240,7 +247,8 @@ fn watch_then(
                 }
             }
         }
-    });
+    })
+    .map(|_| ())
 }
 
 fn read_i64(p: &Path) -> Option<i64> {
@@ -315,7 +323,10 @@ pub fn run(args: &[String]) -> i32 {
         last
     );
     let beat = Arc::new(Heartbeat::new(now));
-    watch_to(beat.clone(), ClockEnd::default(), real, limit, hard);
+    if let Err(e) = watch_to(beat.clone(), ClockEnd::default(), real, limit, hard) {
+        eprintln!("worldd: {e}");
+        return 1;
+    }
     crate::ready();
     let mut failed = None;
     loop {

@@ -4,16 +4,16 @@ import {TENT_FLAP} from './hand-openings.ts';
 
 type Shape = Record<string, unknown> & {kind:string; at:number[]; size?:number[]};
 const tent=structuredClone(TENT_FLAP) as DefInput & {make:{args:{shapes:Shape[]}}};
-const flap=tent.make.args.shapes.find(s=>s.role==='door'&&s.tint==='flap')!;
+const leaf=tent.make.args.shapes.filter(s=>s.role==='door'&&s.tint==='flap'), [flap]=leaf; // the lower panel, and the gable over it
 // A rectangular tear remains open until repair completes. All fragments retain the
 // original flap's role and hinge, so opening the damaged flap still moves one leaf.
+const gable=(side:number,x:number,y:number,half:number)=>({kind:'wedge',at:[side*x,y,1.12],size:[.03,half,half],yaw:side*Math.PI/2});
 const fragments=[
-  {at:[0,.3125,1.12],size:[1,.575,.03]},
-  {at:[0,.9875,1.12],size:[1,.175,.03]},
-  {at:[-.33,.75,1.12],size:[.34,.3,.03]},
-  {at:[.33,.75,1.12],size:[.34,.3,.03]},
+  {},
+  ...[-1,1].map(side=>gable(side,.33,.765,.34)),
+  ...[-1,1].map(side=>gable(side,.0975,.9975,.195)),
 ].map(part=>({...flap,...part,when:'@broken'}));
-tent.make.args.shapes=tent.make.args.shapes.flatMap(s=>s===flap?[{...s,when:'!@broken'},...fragments]:[s]);
+tent.make.args.shapes=tent.make.args.shapes.flatMap(s=>s===flap?[{...s,when:'!@broken'},...fragments]:leaf.includes(s)?[{...s,when:'!@broken'}]:[s]);
 
 export const MENDABLE_TENT:DefInput={...tent,version:3,
   description:'A two-person ridge or dome tent with a hand-operated canvas flap. A Soul mends a torn flap with a sewing awl; the tear stays open until repair finishes. Its interior mat is decorative: lying inside is not currently available.',
