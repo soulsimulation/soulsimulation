@@ -830,7 +830,7 @@ const straight = (arm: Arm) => { const at = arm.fingers.map((o) => o.getWorldPos
 test('#11242: a hand that gives or takes from hand to hand keeps its fingers round the thing as it reaches, and opens them only as it lets go', async (t) => {
   setHumanGround(() => 0);
   try {
-    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box] of GRIPPED.filter(([, , b]) => b.max[0] - b.min[0] < .2)) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED.filter(([, , b]) => b.max[0] - b.min[0] < .2)) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
       const seen: { ms: number; open: number }[] = [], aside = hand === 1 ? -160 : 160;
       play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside }, given: true }, 5, (x) => {
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
@@ -840,7 +840,7 @@ test('#11242: a hand that gives or takes from hand to hand keeps its fingers rou
       const round = seen.find((x) => x.ms > 1_000)!.open, held = Math.max(...seen.filter((x) => x.ms > 330 && x.ms < 1_670).map((x) => x.open)), step = Math.max(...seen.map((x, k) => x.ms > 0 && x.ms < 1_900 ? Math.abs(x.open - seen[k - 1].open) : 0));
       t.diagnostic(`${name}, ${what}: ${round.toFixed(2)} round it, ${held.toFixed(2)} at most while it is held; ${step.toFixed(3)} at most in a frame`);
       assert.ok(held < round + .04, `the fingers open to ${held.toFixed(2)} with the thing in them, ${round.toFixed(2)} round it`);
-      assert.ok(step < .2, `the fingers go ${step.toFixed(3)} in one frame`); // (from open to closed round a handle in 0.12 s; #11345)
+      assert.ok(step < (turns ? .2 : .07), `the fingers go ${step.toFixed(3)} in one frame`); // (#11345: from open to closed round a handle, in 0.12 s)
     }); }
   } finally { setHumanGround(null); }
 });
