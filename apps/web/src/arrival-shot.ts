@@ -20,7 +20,7 @@ function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
   // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
   const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
   let view: HeartView | null = null;
-  try { view = heartView({ stands: standsOf(m), woods: woodsOf(m), ranges: rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  try { view = heartView({ stands: standsOf(m), arrival: layer.arrivalAt(), woods: woodsOf(m), ranges: rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
   (globalThis as unknown as { __soulsOpening?: unknown }).__soulsOpening = { ms: performance.now() - at, view }; // probes
   last = { model: m, key, view }; return view;
 }
