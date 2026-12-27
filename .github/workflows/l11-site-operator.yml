@@ -1,0 +1,26 @@
+# Trial, never merged: directoryd's format, lints and the tests of its operators and pairing on this commit.
+name: trial-site-operator
+on:
+  push:
+    branches: ['trial/l11-site-operator']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -o pipefail {0}
+jobs:
+  directoryd:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Check
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy -c rustfmt --no-self-update
+          cargo fmt -p directoryd; echo "=== FMT PATCH"; git diff; echo "=== FMT END"
+          cargo clippy --locked -p directoryd --all-targets -- -D warnings; lint=$?
+          cargo test --locked -p directoryd -- --test-threads=4; tests=$?
+          echo "lint $lint tests $tests"; [ "$lint$tests" = 00 ]
