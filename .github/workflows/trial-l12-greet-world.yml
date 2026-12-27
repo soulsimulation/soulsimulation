@@ -1,0 +1,40 @@
+# Trial, never merged (#11263): a small and a tall Soul greet each other in a running world, on a hosted Mac: the page before and after.
+name: trial l12 greet world
+on: { push: { branches: [trial/l12-greet-world] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  films:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: a8954e8643664f7f66823e225b918ce70c78d210, path: .local/client }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: brew install --quiet caddy ffmpeg > /dev/null; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet
+      - name: engine
+        run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
+      - name: pages
+        run: |
+          mkdir -p pages kept .local/after; pnpm build 2>&1 | tail -3; cp apps/web/dist/index.html pages/after.html; cp -R apps/web/dist/assets kept/assets
+          for f in trial-greet/before/*.ts; do p=$(git ls-files "*/$(basename $f)" | grep -v ^trial-greet | head -1); cp $f $p; done; git diff --stat | cat
+          pnpm --filter @souls/web build 2>&1 | tail -2; cp apps/web/dist/index.html pages/before.html; cp -Rn kept/assets/. apps/web/dist/assets/ || true
+          cmp pages/before.html pages/after.html && { echo "both pages are one"; exit 1; }
+          W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+          (cd $W && V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn && node $W/../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG $W/node_modules/.page-build/inputs.json)
+          (cd apps/web && pnpm exec playwright install chromium > /dev/null)
+      - name: client
+        run: cd .local/client; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -2
+      - name: greet
+        run: |
+          unset CI; ulimit -n 10240 || true; export WORLDD_WIND_DOWN=45,1,1,1,3 TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src SOULS_REPLICA_PKG=$V2_REPLICA_PKG
+          node --max-old-space-size=4000 trial-greet/world/own-greet.mjs handshake,high_five,fist_bump,hug,hold_hands
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: films, path: films, retention-days: 14, if-no-files-found: warn }

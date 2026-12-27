@@ -207,7 +207,7 @@ const MEET_UP = { stands: 1050, sits: 450, side: 40 };
 const GREET_UP: Readonly<Record<string, typeof MEET_UP>> = { handshake: { stands: 1000, sits: 400, side: 0 }, 'high-five': { stands: 1700, sits: 1100, side: 0 }, 'fist-bump': { stands: 1150, sits: 550, side: 0 } };
 /** How high the hand of a body of 1.75 m gets with another before it, mm over the ground, and over a seat: two of unequal height meet
  *  no higher than the smaller one reaches. */
-const HAND_TOP = { stands: 1820, sits: 1220 };
+const HAND_TOP = { stands: 1820, sits: 960 };
 /** How tall a body is drawn, as a share of 1.75 m: its look's `height`; 1 for a look that names none. */
 const tallOf = (look: Record<string, unknown> | undefined): number => {
   const h = (look?.params as { height?: unknown } | undefined)?.height;
