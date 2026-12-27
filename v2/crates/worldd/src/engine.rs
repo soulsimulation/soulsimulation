@@ -956,6 +956,10 @@ pub(crate) struct LayTries {
     pub(crate) kept_down: Option<Refusal>,
     /// Before the part is in hand: when its way out was refused last, where the crew stood then, and why.
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
+    /// Laid down on its way, since when its crew is refused to take it up again: at first, and with no way given since.
+    pub(crate) lies_since: Option<(Micros, Option<Micros>)>,
+    /// Let down on its way over somebody who stayed there: who, and where they stood over the ground.
+    pub(crate) kept_by: Option<(Id, Vec3)>,
 }
 
 impl LayTries {
@@ -965,6 +969,22 @@ impl LayTries {
         self.taken_on += 1;
         self.other_way_round = None;
         self.stood = None;
+        self.lies_since = None;
+        self.kept_by = None;
+    }
+
+    /// Its part lies on its way, and its crew was given a way to take it up again (`goes`), or refused it. Whether it is
+    /// left lying there: refused for a minute with no way given in between, or for three in all.
+    pub(crate) fn left_lying(&mut self, goes: bool, now: Micros) -> bool {
+        const MOST: Micros = crate::assembly::STALLED_CLEARABLE;
+        if goes {
+            if let Some((_, since)) = &mut self.lies_since {
+                *since = None;
+            }
+            return false;
+        }
+        let (first, since) = self.lies_since.get_or_insert((now, None));
+        now - *since.get_or_insert(now) >= MOST || now - *first >= 3 * MOST
     }
 }
 
