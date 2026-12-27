@@ -1994,3 +1994,32 @@ fn i11485_a_deck_comes_down_whose_beam_cannot_lie_where_it_lay() {
     let plan = ("deck_single", &[][..]);
     set_up_as("11485-deck", plan, (13, 6, None), &lay, false, on).all_down(&|_| true, false);
 }
+
+/// One row of a table of take-aparts, by hand: `DOWN_ROW` is a plan, how many take it apart, and where its parts lay as in
+/// `parts_anywhere`'s table, or `usual` for the row's own piles.
+#[test]
+#[ignore = "by hand: one row of a table"]
+fn down_row() {
+    use super::parts_anywhere::{PLANS, STARTS, laid};
+    let row = std::env::var("DOWN_ROW").unwrap();
+    let words: Vec<&str> = row.split_whitespace().collect();
+    let plan = *(PLANS.iter().find(|p| p.file.ends_with(words[0]))).expect("a plan");
+    let file = plan.file.rsplit('/').next().unwrap();
+    let souls: usize = words[1].parse().unwrap();
+    let usual = words[2] == "usual";
+    let all = match usual {
+        true => Vec::new(),
+        false => laid(plan, &words[2..]),
+    };
+    let of = if usual { 43 } else { all.len() };
+    let lay = |label: &str| match usual {
+        true => Some(lies(label)),
+        false => all.iter().find(|(l, _)| l == label).map(|(_, at)| *at),
+    };
+    let from = (&(|_: &str| None) as Lay<'_>, &STARTS[..souls], 0);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let text = std::fs::read_to_string(kinds.join(format!("{}.json", plan.file))).unwrap();
+    let plan = (file, &[(file, text)][..]);
+    let size = (of, souls as u64, None);
+    set_up_as("down-row", plan, size, &lay, false, from).all_down(&|_| true, false);
+}
