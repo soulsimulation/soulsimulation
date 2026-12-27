@@ -55,12 +55,7 @@ pub fn deck_under(tree: &Tree, ground: Id, thing: Id) -> Option<Deck> {
 
 /// Whether `thing`, which the open ground `ground` holds itself, has its foot on the land, `land` giving its height at a
 /// point. Nearly everything has: a town, which has the land read already, asks this before any deck.
-pub fn on_land(
-    tree: &Tree,
-    ground: Id,
-    thing: Id,
-    land: impl Fn(i64, i64) -> Option<i64>,
-) -> bool {
+pub fn on_land(tree: &Tree, ground: Id, thing: Id, land: impl Fn(i64, i64) -> Option<i64>) -> bool {
     let foot = || foot_of(tree, tree.handle(ground)?, tree.handle(thing)?);
     foot().is_some_and(|foot| rests(foot, land(foot.x, foot.z)))
 }
@@ -95,7 +90,9 @@ fn foot_of(tree: &Tree, g: Handle, h: Handle) -> Option<Vec3> {
     let n = tree.node(h)?;
     let laid = |f| n.fields().contains_key(&f);
     let apart = n.parent() != Some(tree.node(g)?.id())
-        || [F_LINE, F_OUTLINE, F_PLACE_OF, F_COURSE].into_iter().any(laid)
+        || [F_LINE, F_OUTLINE, F_PLACE_OF, F_COURSE]
+            .into_iter()
+            .any(laid)
         || carried(tree, h);
     (!apart).then(|| xform_to(tree, h, g).ok())?.map(|x| x.pos)
 }
