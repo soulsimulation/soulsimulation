@@ -43,6 +43,14 @@ export const wantedOf = (input: DirectorInput, undrawn: ReadonlySet<string>): st
  *  would bring in things whose programs it waits for. The card ends by itself with the first picture, which is what there is to film. */
 export const staysOnArrival = (p: { filling: boolean; picture: boolean; live: boolean; past: boolean; card: boolean }): boolean => p.filling && !(p.picture && p.live) || p.card && !p.past;
 
+/** #11376: the view a world opens on (arrival-shot.ts), Broadcast's first shot on every page: `since` when a viewer first saw it
+ *  (its card gone; null: it is still behind it), `from` since when it is filmed. Once a page; it stands OVERVIEW_STANDS s. */
+export type Overview = { view: { id: string; p: readonly number[]; target: readonly number[]; indoors?: true }; since: number | null; from: number };
+export const OVERVIEW_STANDS = 5;
+/** A page is filmed at latest this long (s) after its card has gone; later the viewer was with another camera, and their
+ *  first picture is behind them. */
+export const OVERVIEW_LATE = 6;
+
 /** The id of the view that is the page's first picture, as the rundown names it. */
 export const FIRST = 'world:first';
 export type FirstPicture = { eye: readonly number[]; target: readonly number[] };
