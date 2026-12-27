@@ -1502,16 +1502,20 @@ pub fn leaves(
     form: &str,
 ) -> bool {
     let f = entry.get("forms").and_then(|fs| fs.get(form));
-    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-    let depth = replica::world_model::DEPTH_LIMIT as usize;
-    let within = || (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node);
     let role = f.and_then(|f| f.get("who")?.get("link")).is_some();
     // (a leave is given nothing: a form that takes an argument is none)
     let none = form_runner::Args::new();
     let bound = form_runner::bind_with(entry, form, &none)
         .and_then(|s| Ok((s, form_runner::bind_effects_args(entry, form, &none)?)));
-    (role || within())
+    (role || within(tree, node, body))
         && bound.is_ok_and(|(steps, effects)| amounts::lets_go(entry, form, &steps, &effects))
+}
+
+/// Whether `body` is in `node`: in a place of it, or of something in it.
+pub fn within(tree: &Tree, node: Id, body: Id) -> bool {
+    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+    let depth = replica::world_model::DEPTH_LIMIT as usize;
+    (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node)
 }
 
 /// The refusal of an act that uses `thing`, whose marks say `words` ([`anothers`]). To an asker that may not see it by

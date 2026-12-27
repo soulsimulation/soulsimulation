@@ -1,8 +1,10 @@
 //! Whether a Soul may do an act now, answered by a rule of the world's own (#11558). It is asked last, once everything the
 //! core asks of the act has said yes (of a thing handed over: once the offer is this Soul's to answer), so it can only add
 //! a no ([`crate::acts::Acts::ruled_out`]): 0, nothing against it, or 1 and its own words, which go to the Soul that asked
-//! ([`NO`]). Never of a leave, of getting up, or of putting a thing down or away: no rule holds somebody in a place, or a
-//! thing in their hands. Whatever goes wrong with an answer, the act goes on, and the host is told ([`Own::failed`]).
+//! ([`NO`]). Never of a leave, of getting up, or of putting down, putting into a thing's own place or letting go of what a
+//! Soul holds, nor of what one in a vehicle does with it: no rule holds somebody in a place or out on the water, or a thing
+//! in their hands. An act that uses a thing up (a letter posted, a log on the fire, a book put back on the shelf) is asked.
+//! Whatever goes wrong with an answer, the act goes on, and the host is told ([`Own::failed`]).
 
 use replica::effects::{Refusal, Told};
 use replica::hatch::Loaded;

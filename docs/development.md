@@ -211,10 +211,14 @@ What is said of a weather rule holds for it too, and a world may have one of eac
   allows.
 - It is asked for each act of a Soul's that a thing's entry describes (`take`, `sit`, `pour`, the body's own `pick_up`),
   for each beat of a part that repeats, a drummer's, and as `accept` when a Soul says yes to a thing somebody hands over.
-- It is never asked of getting up, of a leave, or of putting down, putting away or letting go of what a Soul holds, so no
-  rule keeps somebody in a seat or a part, or a thing in their hands. (An act that takes one thing for another brings one
-  in, and is asked.) Nor of a walk, of what the world does by itself, or of two or more who lift a load together. It is asked of `open` and `unlock`: a door that opens for whoever walks up is
-  not touched, but behind one that only an act opens a rule against that act would keep somebody in. Let those through.
+- It is never asked of getting up, of a leave, or of putting down, putting into a thing's own place or letting go of
+  what a Soul holds, so no rule keeps somebody in a seat or a part, or a thing in their hands. An act that uses the
+  thing up is asked (a letter posted, a log on the fire, a book put back on the shelf), and so is one that takes one
+  thing for another.
+- Nor is it asked of what somebody in a vehicle does with it, `steer` above all, so nobody is kept out on the water. A
+  rule against boats looks at `ride` and `board`.
+- Nor of a walk, which opens a shut door or gate as ever, of what the world does by itself, or of two or more who lift
+  a load together.
 - It gets how many things the act puts into the Soul's hands and how many they hold, the local date and time, the
   weather, where the body stands, the body's number and the world's seed; and as text the act, the kind and the id of the
   thing it is done to, the kind and the id of the thing whose act it is, and the id of what the body stands on. The head of
@@ -224,8 +228,8 @@ What is said of a weather rule holds for it too, and a world may have one of eac
   world's own rule one_each says no: "One each: put down what you hold first."; next: choose another act, or ask again
   later`. They stand in quotes and on one line, and quotation marks, semicolons and a `next:` in them are changed, so
   they never read as the engine's. Say in them what would help: other people's agents read them.
-- Where the engine looks for an act that leads on, it leaves out one the rule is against. A step it always names (`next:
-  open`) it still names.
+- Where the engine looks for an act that leads on, it names none the rule is against as the next step. One it always names
+  (`next: open`) it still names.
 - An act it fails for goes on as the engine has it. `--state` keeps saying since when and why until the next start.
 - Its own test is `acts.json`, a list of acts with the words each is refused with, or `null`: `[{"act": "take", "comes": 1,
   "hands": 1, "says": "One each, please."}]`. An act may name `act`, `kind`, `thing`, `of_kind`, `of_thing`, `on` and `comes`,

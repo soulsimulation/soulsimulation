@@ -7817,7 +7817,9 @@ impl Acts {
 
     /// #11558: what a rule of the world's own has against form `form` of `node`, whose entry is `entry`, for `body` with
     /// `args`. Asked last, of an act the core finds nothing against, so it only ever adds a no. Never of a leave or of getting
-    /// up, nor of putting down, away or into something what the body holds, unless that brings it something else.
+    /// up, nor of putting down, putting into a thing's own place or letting go of what the body holds, unless that brings
+    /// it something else (what uses it up, a letter posted, is asked); nor of what one in a vehicle does with it, or a rule
+    /// against steering would keep somebody out on the water.
     pub(crate) fn ruled_out(
         &self,
         tree: &Tree,
@@ -7840,7 +7842,10 @@ impl Acts {
         let lets_go = does.puts
             || sim::forms::lets_go(tree, node, body, entry, form)
             || crate::setdown::of_form(f, &BTreeMap::new(), args).is_some();
-        if does.comes == 0 && lets_go {
+        // A vehicle is the one thing today that brings somebody where no walk leads out. One that carries people by an act,
+        // a lift by its button, belongs here too once there is one: what gets somebody out is never asked.
+        let aboard = || entry.get("vehicle").is_some() && sim::forms::within(tree, node, body);
+        if does.comes == 0 && (lets_go || aboard()) {
             return None;
         }
         // What it is done to: the thing it takes, else one it is given.

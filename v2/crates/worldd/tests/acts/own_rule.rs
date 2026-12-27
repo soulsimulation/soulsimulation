@@ -105,11 +105,17 @@ fn says(words: &[u8; 12], body: &[u8]) -> Vec<u8> {
 
 /// The test world served, its rule for acts `rule`, kept as `worldd addon` keeps it.
 fn ruled(tag: &str, rule: Option<&[u8]>) -> (Run, Client, Client) {
-    ruled_in(world(), tag, rule)
+    ruled_in((world(), kinds()), tag, rule)
 }
 
-/// [`ruled`], of the world `made`.
-fn ruled_in(made: Replica, tag: &str, rule: Option<&[u8]>) -> (Run, Client, Client) {
+/// [`ruled`], of the world `made` with the entries `kinds`.
+fn ruled_in(
+    (made, kinds): (Replica, Json),
+    tag: &str,
+    rule: Option<&[u8]>,
+) -> (Run, Client, Client) {
+    // Each world counts its acts from the first again: a test that runs several is told of progress in each.
+    PROGRESSED.with(|p| p.borrow_mut().clear());
     let dir = std::env::temp_dir().join(format!("act-rule-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
@@ -128,7 +134,7 @@ fn ruled_in(made: Replica, tag: &str, rule: Option<&[u8]>) -> (Run, Client, Clie
         vec![activity(PAIR, ["test:first", "test:second"])],
     ));
     cfg.addons = Some(Start { dir, asked });
-    serve_world(tag, made, kinds(), cfg, Mem::with(Vec::new()))
+    serve_world(tag, made, kinds, cfg, Mem::with(Vec::new()))
 }
 
 const SAID: &str = "this world's own rule one_each says no: \"one for each\"; next: choose another act, or ask again later";
@@ -207,7 +213,7 @@ fn i11558_one_each_for_what_is_taken_out_of_a_thing_one_holds() {
     all.push(inside(basket, BASKET, w1(), 1));
     all.push(inside(can, CAN, basket, 1));
     let takes = |tag: &str, rule: Option<&[u8]>| {
-        let (run, mut a, _b) = ruled_in(world_of(zone_place(), all.clone()), tag, rule);
+        let (run, mut a, _b) = ruled_in((world_of(zone_place(), all.clone()), kinds()), tag, rule);
         let took = a.act("test:take_out", Some(basket), item(can));
         println!("#11558 {tag}: {took:?} {:?}", a.detail());
         run.stop();
@@ -240,12 +246,44 @@ fn i11558_no_rule_keeps_a_soul_where_it_is_or_a_thing_in_its_hands() {
         ("test:stand", Some(w1()), none()),
         ("test:sit", Some(sofa()), none()),
         ("test:rise", None, none()),
+        // No walk is asked of either, so none is stopped at a door.
+        ("test:walk", Some(ground()), point(at1())),
     ] {
         let did = a.act(act, at, with);
         println!("#11558 {act}: {did:?} {:?}", a.detail());
         assert!(did.is_ok(), "{act}: {did:?} {:?}", a.detail());
     }
     assert_eq!(parent(&run.replay(), vessel()).0, Some(rack()));
+    run.stop();
+}
+
+/// Who is in a vehicle does with it what it takes to come home, whatever a rule is against: here the sofa is one, and
+/// `row` is refused beside it and not in it.
+#[test]
+fn i11558_no_rule_keeps_a_soul_out_on_the_water() {
+    let mut boats = kinds();
+    let row = r#"{ "who": "anyone", "steps": [{ "step": "move", "move": "wave" }] }"#;
+    if let Json::Obj(all) = &mut boats
+        && let Some((_, Json::Obj(sofa))) = all.iter_mut().find(|(k, _)| k == SOFA)
+    {
+        let vehicle =
+            r#"{ "drive": "seat_1", "steer": "row", "speed_mm_s": 1000, "ground": "level" }"#;
+        sofa.push(("vehicle".into(), parse(vehicle).unwrap()));
+        if let Some((_, Json::Obj(forms))) = sofa.iter_mut().find(|(k, _)| k == "forms") {
+            forms.push(("row".into(), parse(row).unwrap()));
+        }
+    }
+    let rule = says(b"no boats", ALL_BUT_SIT);
+    let (run, mut a, _b) = ruled_in((world(), boats), "i11558-boat", Some(&rule));
+    let mut row = |a: &mut Client| {
+        let did = a.act("test:row", Some(sofa()), BTreeMap::new());
+        println!("#11558 row: {did:?} {:?}", a.detail());
+        did.map(|_| ())
+    };
+    assert_eq!(row(&mut a), Err("rule-said-no".to_owned()), "beside it");
+    a.act("test:sit", Some(sofa()), BTreeMap::new())
+        .expect("aboard");
+    assert_eq!(row(&mut a), Ok(()), "in it");
     run.stop();
 }
 
@@ -310,8 +348,8 @@ fn i11558_a_rules_words_are_never_a_step_of_the_worlds() {
     }
 }
 
-/// The core's own refusal comes first, and the way on it names is one the rule has nothing against. What the rule says of
-/// that one is not told there, amid the core's words.
+/// The core's own refusal comes first, and the next step it names is one the rule has nothing against. What the rule
+/// says of that one is not told there, amid the core's words.
 #[test]
 fn i11558_a_refusal_names_no_act_the_rule_is_against() {
     let throws = |tag: &str, rule: Option<&[u8]>| {
@@ -330,7 +368,8 @@ fn i11558_a_refusal_names_no_act_the_rule_is_against() {
     assert!(throws("i11558-way", None).contains("play_at_end_a"));
     let never = says(b"not in here!", ANSWERS);
     let told = throws("i11558-no-way", Some(&never));
-    assert!(!told.contains("play_at_end_a") && !told.contains("not in here"));
+    assert!(!told.contains("next: play_at_end_a") && !told.contains("not in here"));
+    assert!(told.contains("one_each is against it; next: choose another act"));
 }
 
 /// One that never ends, one that crashes, one whose words are no text, and one that is no module.

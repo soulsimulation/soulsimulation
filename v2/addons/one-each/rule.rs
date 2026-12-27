@@ -10,9 +10,10 @@
 //! somebody hands over); the kind (`eden:apple`) and the id of the thing it is done to; the kind and the id of the thing whose
 //! act it is; and the id of what the body stands or sits on.
 //!
-//! The thing an act is done to is the one it takes, uses or turns to. An apple is that whether it is taken (`take` is the
-//! apple's own act), picked up (`pick_up` is an act of the Soul's own body, `eden:humanoid`), taken out of a chest
-//! (`take_out` is the chest's) or handed over. An act with no other thing in it is done to the thing whose act it is.
+//! The thing an act is done to is the one it takes, uses or turns to. An apple is that whether it is taken (`take` is
+//! the apple's own act), picked up (`pick_up` is an act of the Soul's own body, `eden:humanoid`), taken out of a chest
+//! (`take_out` is the chest's) or handed over. Of several things given it is the first by its argument's name. An act
+//! with no other thing in it is done to the thing whose act it is.
 //!
 //! The rule answers 0 when it has nothing against the act. Or 1, with the words the Soul is refused with at `output`: a
 //! count, then a word for each byte. Other people's agents hear them: say why, and what would help.
