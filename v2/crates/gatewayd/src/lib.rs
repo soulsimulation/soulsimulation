@@ -1233,7 +1233,8 @@ pub async fn tidy(gw: Arc<Gateway>) {
             let let_go = gw.hub.lock().unwrap_or_else(|e| e.into_inner()).let_go;
             if let_go > given_back {
                 given_back = let_go;
-                let _ = tokio::task::spawn_blocking(give_back).await;
+                // Not tokio's pool: that panics when the machine gives no thread, and this loop would end with it.
+                let _ = std::thread::Builder::new().spawn(give_back);
             }
             (gw.log)(&gw.gauge());
         }
@@ -1242,7 +1243,7 @@ pub async fn tidy(gw: Arc<Gateway>) {
 
 /// Gives the pages freed by grants let go back to the system. glibc keeps freed memory in its arenas: in the farm soak
 /// (2 Dec) a gateway that had let go of 966 of its 1,000 grants still held all 147 MB. As worldd's give-back of its
-/// start-up memory (#5482), on a blocking thread, at most once every 5 min; while it walks an arena, allocations in
+/// start-up memory (#5482), on a thread of its own, at most once every 5 min; while it walks an arena, allocations in
 /// that arena wait for it. Linux with glibc only; elsewhere it does nothing.
 fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
