@@ -27,6 +27,8 @@ const GOES: i64 = 500_000;
 pub(super) struct Lift {
     of: (Id, Micros),
     still: Still,
+    /// The last pass over it.
+    seen: Micros,
     /// Who was sent back in it, and who was last, when; and when somebody may be again.
     sent: BTreeSet<Id>,
     last: Option<(Id, Micros)>,
@@ -51,13 +53,14 @@ pub(super) fn stands_back(who: &str) -> String {
 
 impl Engine {
     /// The part `build`'s `crew` holds, with `parts` in the assembly and the build seen `at` that, and since when nothing
-    /// was done with it. None: it holds none.
+    /// was done with it, less the time that one of them was at something of its `own`. None: it holds none.
     pub(super) fn holds_still(
         &mut self,
         tree: &Tree,
         c: &Controller,
         (build, crew): (Id, Option<Id>),
         (parts, at): (usize, &[At]),
+        own: bool,
         now: Micros,
     ) -> Option<InHand> {
         let was = self.quiets.get_mut(&build).and_then(|q| q.lift.take());
@@ -66,10 +69,15 @@ impl Engine {
         let mut l = was.filter(|l| l.of == of).unwrap_or_else(|| Lift {
             of,
             still: Still::new(parts, now),
+            seen: now,
             sent: BTreeSet::new(),
             last: None,
             again: 0,
         });
+        let passed = now - std::mem::replace(&mut l.seen, now);
+        if own {
+            l.still.leaves_out(passed);
+        }
         let holders = self.holders_at(tree, c, build);
         let still = (l.still).for_how_long(parts, at.iter().copied().chain(holders), now);
         let quiet = self.quiets.entry(build);
@@ -78,7 +86,8 @@ impl Engine {
         // part comes down whose carry was broken off; not that somebody stands there, or that no ground near takes it.
         let judged = (self.kept_from(crew)).is_some_and(|on| on.is_empty())
             && !self.no_ground.contains(&crew);
-        let busy = self.working(c, crew, now)
+        let busy = own
+            || self.working(c, crew, now)
             || self.room_checks.contains_key(&build)
             || judged
             || self.raise_parked(crew);
@@ -87,6 +96,23 @@ impl Engine {
             lift: of,
             still,
             stopped: !busy && !self.waits_for_others(build),
+        })
+    }
+
+    /// Whether one who holds the part of `build`'s `crew` is at something its own controller gave it, an act or a walk. Its
+    /// walk to a place in the build is the build's, and so is the one after the part with the crew, an order of the
+    /// crew's, which is not `busy`.
+    pub(super) fn at_its_own(
+        &self,
+        b: &crate::bodies::Bodies,
+        (build, crew): (Id, Id),
+        busy: &impl Fn(Id, Id) -> bool,
+        walking: &BTreeSet<(Id, Id)>,
+    ) -> bool {
+        let all = self.activities.everyone(crew).unwrap_or_default();
+        all.iter().any(|m| {
+            let comes = walking.contains(&(build, m.body));
+            b.asking(m.body) || busy(crew, m.body) && !comes
         })
     }
 
