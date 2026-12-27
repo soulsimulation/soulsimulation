@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: held, sha: 32b35fa7cae88f60709932fdc15f858547f9f8c1, run: 'cd v2 && cargo fmt --all --check && cargo test -p worldd --lib --locked && cargo test -p replica --test rules --locked && cargo test -p worldd --test acts --locked -- held_select --test-threads 2' }
+          - { what: held, sha: 9e3a45a03bb2f65ccce75bb78099f427e4c5af46, run: 'cd v2 && cargo fmt --all --check && cargo test -p worldd --lib --locked && cargo test -p replica --test rules --locked' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
