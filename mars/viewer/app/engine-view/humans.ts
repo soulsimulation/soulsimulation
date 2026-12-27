@@ -63,7 +63,7 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, cu
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
-import { handsOnLap } from './hands-on-lap.ts';
+import { handsOnLap, handsShown } from './hands-on-lap.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -1920,11 +1920,14 @@ export class HumanViews {
     h.updateMatrixWorld(true);
     const talks = Math.min(1, talkW + ([[lib.cur, curW], [lib.prev, prevW]] as const).reduce((sum, [one, share]) => one?.clip === 'Sitting_Talking_Loop' ? sum + share : sum, 0));
     // (#11419: by how much each hand has nothing to do: one that talks, holds, reaches, presses or has its place in what the body does is not laid down first)
+    // (and not at all where nobody can see its fingers: laying it down is most of what one who sits costs)
+    const shown = !seatClip || !this.viewer || v.speaking ? 1 : handsShown(this.viewer, _bodyAt.set(v.cur.p[0], v.cur.p[1] + 0.9, v.cur.p[2]), (v.out ?? 0) > BODY_R);
     const idleHand = (arm: Arm) => {
+      if (!shown) return 0;
       const side = armSide(v, v.arms.indexOf(arm)), k = side === 'left' ? 0 : 1;
       if (gripping || hands[side] || canonicalHeld && [...this.heldPictures.get(h.name) ?? []].some(([id, current]) => current.hand === side && heldAs(v, id, current))) return 0;
       const goal = act?.hands?.[k] || act?.rootHands?.[k] ? (act.handWeights?.[k] ?? 1) * (act.handW?.[k] ?? 1) : 0;
-      return (1 - talks) * (1 - Math.max(goal, carried && !canonicalHeld && side === (namedHand ?? carrySide(wantProp!)) ? carryW : 0, ...(v.formPress ?? []).map((press) => press.hand === side ? pressWeight(press, tSec) : 0)));
+      return shown * (1 - talks) * (1 - Math.max(goal, carried && !canonicalHeld && side === (namedHand ?? carrySide(wantProp!)) ? carryW : 0, ...(v.formPress ?? []).map((press) => press.hand === side ? pressWeight(press, tSec) : 0)));
     };
     if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h, v.surf.hand, idleHand);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;

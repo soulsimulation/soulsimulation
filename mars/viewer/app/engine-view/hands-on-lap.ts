@@ -147,6 +147,14 @@ function layDown(arm: Arm, skin: Refs | undefined, on: Lap[], w: number, body: T
   }
   if (arm.thumb.length === 3) { const to = world(arm.thumb[2]).sub(world(arm.thumb[0])).cross(p.copy(off).negate()); if (to.lengthSq() > 1e-6) letDown(arm.thumb[0], [arm.thumb[1], arm.thumb[2]], [0.012, 0.01, 0.008], to.normalize(), -0.5, 0.6); }
 }
+/** #11419: a hand's length, m, and how much of the picture's height it is where its fingers can be told apart, and where they no longer can (20 and 14 lines of 1080). */
+const HAND = 0.19, TOLD = 0.0185, LOST = 0.013;
+/** By how much the hands of a body at `at` are laid down for who looks (0 to 1): a hand too small to see its fingers, or `out` of the view, keeps the seat clip's. A close lens far off counts as near. */
+export function handsShown(view: { eye: THREE.Vector3; frustum: THREE.Frustum }, at: THREE.Vector3, out: boolean): number {
+  if (out) return 0;
+  const [low, high] = [view.frustum.planes[2].normal, view.frustum.planes[3].normal], half = (Math.PI - Math.acos(Math.max(-1, Math.min(1, low.dot(high))))) / 2; // (the angle between the picture's lower and upper edge)
+  return smooth((HAND / Math.max(1e-6, 2 * at.distanceTo(view.eye) * Math.tan(half)) - LOST) / (TOLD - LOST));
+}
 /** #11395: a hand that rests on a lap lies on the thigh as this body has it, not in it: the seat's clip knows one thickness. Lifts each arm by what it
  *  is under the skin, by the share `w`, and keeps the way the hand and the elbow point. A hand that is clear already stays where it is. */
 export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, w: number, body: THREE.Object3D, hand?: ReadonlyMap<number, Refs>, idle = (_: Arm) => 1) {
