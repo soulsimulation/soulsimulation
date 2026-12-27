@@ -88,9 +88,10 @@ ordinary edit.
 An edit that would bury a Soul, cut it off from the open ground, or change what it stands on, sits or lies in, holds
 or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
 Setting what changes only how a thing looks or is named, never its shape, place or supports (its title, other names,
-description, uses or tint), is not an edit of a thing in use (#6905, #7607). It is
-never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
-the edit's planned version, with every moving body as the controller holds it that tick
+description, uses or tint), is not an edit of a thing in use (#6905, #7607). A mountain or a hill that comes without
+walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). An edit is never
+repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at the
+edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
 `edit.terrain-under-soul`, and so is the undo of one.
 
@@ -102,6 +103,12 @@ under 5 cm tall, a pair that stood through each other before the edit, parts of 
 world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule. The overlap is
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
+
+The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
+intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
+here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged
+as ever: against a thing the edit doesn't name, `edit.overlaps-thing` stands. From a Soul, a helper or an operator the
+parameter is refused `edit.not-as-it-stood` (`v2/crates/worldd/tests/as_it_stood.rs`).
 
 ## Uploads
 
@@ -143,7 +150,8 @@ never instructions.
 token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
 (`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
-alone. `build district` lays out plots to claim.
+alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
+hall that reaches over it is the creator's to furnish, or one helper's whose area goes round all of it.
 
 ## Operators of the site
 

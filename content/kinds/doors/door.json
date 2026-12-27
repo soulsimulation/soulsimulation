@@ -104,8 +104,8 @@
       { "part": "door", "field": "open", "do": "rotate", "axis": "y", "at": { "true": -90000, "false": 0 }, "over_us": 900000 }
     ],
     "shape": {"round":0,"shapes":[
-      {"kind":"extrude","at":[-560,30,0],"polygon":[[-20,-60],[20,-60],[20,60],[-20,60]],"h":2200,"tint":"frame"},
-      {"kind":"extrude","at":[560,30,0],"polygon":[[-20,-60],[20,-60],[20,60],[-20,60]],"h":2200,"tint":"frame"},
+      {"kind":"extrude","at":[-560,0,0],"polygon":[[-20,-60],[20,-60],[20,60],[-20,60]],"h":2270,"tint":"frame"},
+      {"kind":"extrude","at":[560,0,0],"polygon":[[-20,-60],[20,-60],[20,60],[-20,60]],"h":2270,"tint":"frame"},
       {"kind":"extrude","at":[0,2270,0],"polygon":[[-580,-70],[580,-70],[580,70],[-580,70]],"h":60,"tint":"frame"},
       {"kind":"box","at":[0,20,0],"size":[1020,40,200],"round":0,"tint":"frame"},
       {"kind":"box","at":[0,1080,0],"size":[980,2100,60],"round":0,"tint":"leaf","role":"door","pivot":[-500,0,0]},

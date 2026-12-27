@@ -33,6 +33,7 @@
 
 pub mod given;
 pub mod json;
+pub mod known;
 pub mod placed;
 
 use json::Json;
@@ -144,6 +145,8 @@ pub struct FactPlaces {
     pub kinds: BTreeMap<String, FactPoints>,
     /// The things that list a point, as they were seeded.
     pub things: BTreeSet<Id>,
+    /// All that the facts seeded: whatever else stands in the world was put down since.
+    pub seeded: BTreeSet<Id>,
 }
 
 /// The points that things of one kind list in the facts. A point of a thing is `[x, y, z, yaw mdeg]`, mm, as its row
@@ -168,7 +171,10 @@ type R<T> = Result<T, String>;
 
 /// [`FactPlaces`] of the facts' `things`, each seeded in `tree` as its node of `nodes`.
 fn fact_places(tree: &Tree, things: &[Json], nodes: &BTreeMap<String, Id>) -> R<FactPlaces> {
-    let mut out = FactPlaces::default();
+    let mut out = FactPlaces {
+        seeded: nodes.values().copied().collect(),
+        ..FactPlaces::default()
+    };
     let mut places: BTreeMap<String, BTreeSet<[i64; 4]>> = BTreeMap::new();
     for t in things {
         let rows = t.get("slots").map(Json::arr).unwrap_or(&[]);

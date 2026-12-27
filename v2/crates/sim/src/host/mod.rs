@@ -2216,12 +2216,17 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` holds another body now, as the world last said ([`Runner::holding_each_other`]).
+    pub fn holds_another(&self, body: Id) -> bool {
+        self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+    }
+
     /// Whether other bodies hold `body` where it is now, as the world last said: in a crew ([`Runner::crews`]), holding
     /// another body ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]). Being a member of an
     /// activity is not enough (#9248): a listener or a player whose own walk ends inside another's room steps out of it.
     pub fn held_to_others(&self, body: Id) -> bool {
         self.in_crew(body)
-            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+            || self.holds_another(body)
             || self.carried.iter().any(|l| l.carriers.contains(&body))
     }
 

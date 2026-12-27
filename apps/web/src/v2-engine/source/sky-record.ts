@@ -6,8 +6,8 @@
 
 /** E6's field numbers: the calendar (60–62), how the sky is drawn (88–91, V19c #3521: the month and day it is drawn
  *  on, the palette, the morning mist, and a creator's staged hour; the clock's mapping holds 66–68), the creator's last strike (69, #3695), the
- *  light (70, 71) and the weather (75–79). */
-export const F = { dayS: 60, origin: 61, offsets: 62, skyDate: 88, palette: 89, mist: 90, skyHour: 91, strike: 69, light: 70, lightNext: 71, weather: 75, cloud: 76, rain: 77, wind: 78, weatherNext: 79 } as const;
+ *  light (70, 71), the weather (75–79) and the rule of its creator's the weather comes from (170, `../weather-rule.ts`). */
+export const F = { dayS: 60, origin: 61, offsets: 62, skyDate: 88, palette: 89, mist: 90, skyHour: 91, strike: 69, light: 70, lightNext: 71, weather: 75, cloud: 76, rain: 77, wind: 78, weatherNext: 79, rules: 170 } as const;
 const KEYS = Object.values(F);
 const DAY_US = 86_400_000_000;
 

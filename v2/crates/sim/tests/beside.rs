@@ -187,6 +187,8 @@ fn run(mut s: Scene) -> (Vec<u64>, Scene) {
 
 #[test]
 fn a1_every_tick_is_the_same_at_one_two_four_and_eight_threads() {
+    use sim::threads::{NONE, REFUSED};
+    use std::sync::atomic::Ordering::Relaxed;
     for seed in 1..=8u64 {
         let (one, s) = run(scene(seed, 1, 3));
         let arrived = s
@@ -213,6 +215,20 @@ fn a1_every_tick_is_the_same_at_one_two_four_and_eight_threads() {
                 "seed {seed}, {threads} threads, chunks of {chunk}: first differs at tick"
             );
         }
+        // Nor do eight that the machine does not give (a debug build's switch): the tick's own thread does it all.
+        if !cfg!(debug_assertions) {
+            continue;
+        }
+        let refused = REFUSED.load(Relaxed);
+        NONE.store(true, Relaxed);
+        let (got, _) = run(scene(seed, 8, 3));
+        NONE.store(false, Relaxed);
+        assert!(REFUSED.load(Relaxed) > refused, "threads were asked for");
+        let first = one.iter().zip(&got).position(|(a, b)| a != b);
+        assert_eq!(
+            first, None,
+            "seed {seed}, no thread to be had: first differs at tick"
+        );
     }
 }
 

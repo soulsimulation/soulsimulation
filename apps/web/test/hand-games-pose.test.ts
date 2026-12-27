@@ -131,6 +131,16 @@ for(const rig of ['wire-woman','kit-fem','kit-masc'])test(`a hand game starting 
  assert.ok(worst<=.08,`palm step out of a raised gesture ${worst.toFixed(3)} m per 50 ms`);
 });
 
+/** Out of the palm, by a hand's own knuckles: a right hand palm down, fingers ahead, has its index on the left. */
+const outOfPalm=(P:(name:string)=>THREE.Vector3,side:string)=>{const fwd=P('Middle2').sub(P('Wrist')).normalize(),across=P('Index2').sub(P('Pinky2'));across.addScaledVector(fwd,-across.dot(fwd)).normalize();return {fwd,across,normal:side==='R'?across.clone().cross(fwd).normalize():fwd.clone().cross(across).normalize()};};
+// #11299: the hand's back was taken for its palm, here too, so held hands lay back to back. A hand at rest says which side is which.
+for(const rig of RIGS)test(`a hanging hand's fingers bend to the side taken for its palm (${rig})`,async()=>{
+ const v=await views(rig);draw(v,[{id:'rest',p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',restAge:0}],0);
+ const holder=(v as unknown as {views:Map<string,{rig:{holder:THREE.Object3D}}>}).views.get('rest')!.rig.holder;
+ for(const side of ['L','R']){const P=(name:string)=>holder.getObjectByName(name+side)!.getWorldPosition(new THREE.Vector3()),tip=P('Middle4').sub(P('Middle2')).dot(outOfPalm(P,side).normal);
+  assert.ok(tip>.005,`${side}: the middle finger's tip is ${(tip*100).toFixed(1)} cm to the palm's side`);}
+});
+
 // F5: inspect both actual bone chains independently of hand-game diagnostic normals.
 for(const rig of RIGS)for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2])test(`clasp anatomy (${rig}, yaw ${yaw}): both hands retain radial thumbs and palmward finger curls standing and walking`,async()=>{
  const v=await views(rig),since=100,walkFrom=since+60,walkTo=walkFrom+60;
@@ -146,9 +156,7 @@ for(const rig of RIGS)for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2])test(`cl
   for(const [id,side] of [['clasp_a','R'],['clasp_b','L']] as const){
    const holder=(v as unknown as {views:Map<string,{rig:{holder:THREE.Object3D}}>}).views.get(id)!.rig.holder;
    const P=(name:string)=>{const b=holder.getObjectByName(name+side);assert.ok(b,`actual ${name}${side} bone`);assert.ok(b.matrixWorld.determinant()>0,'bone transform has no negative scale');return b.getWorldPosition(new THREE.Vector3());};
-   const wrist=P('Wrist'),middle=P('Middle2'),fwd=middle.clone().sub(wrist).normalize(),across=P('Index2').sub(P('Pinky2'));
-   across.addScaledVector(fwd,-across.dot(fwd)).normalize();
-   const normal=side==='R'?fwd.clone().cross(across).normalize():across.clone().cross(fwd).normalize();
+   const wrist=P('Wrist'),middle=P('Middle2'),{across,normal}=outOfPalm(P,side);
    pair.push({palm:wrist.clone().lerp(middle,.5),normal});
    const curls=['Index','Middle','Ring','Pinky'].map(name=>P(name+'4').sub(P(name+'2')).dot(normal));
    const thumbBase=P('Thumb1').sub(middle).dot(across),thumbTip=P('Thumb3').sub(middle).dot(across),m=minima[side];

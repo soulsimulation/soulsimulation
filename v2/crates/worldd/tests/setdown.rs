@@ -2566,11 +2566,11 @@ mod makes {
             runs.into_iter().next().expect("the gondola's run")
         };
         let table = run(0).course.load().unwrap();
-        let stops: Vec<i64> = table
+        // Each stop's station: the ones between are points of the wheel's circle it only passes (#11118).
+        let stops: Vec<(usize, i64)> = table
             .legs
             .iter()
-            .filter(|l| l.stop.is_some())
-            .map(|l| l.start + 1_000_000)
+            .filter_map(|l| Some((l.stop?, l.start + 1_000_000)))
             .collect();
         assert_eq!(stops.len(), 16);
         let gets_off: Vec<usize> = run(0).stops.iter().map(|(i, _)| *i).collect();
@@ -2585,7 +2585,7 @@ mod makes {
             h.put_told(here, who, &[], &entries)
         };
         let off = format!("by ({}, {}) mm", s.x / 1000 - 2_000, s.z / 1000 + 2_400);
-        for (i, t) in stops.iter().enumerate() {
+        for (i, t) in &stops {
             let up = table.at(*t).unwrap().0.y / 1000;
             let got = put(*t).map(|_| ());
             // #8833: where the rider gets off next, a fact beside the words: the wheel and the stand point in the
@@ -2599,9 +2599,9 @@ mod makes {
                 .map_err(|r| (r.name, r.detail));
             println!("#8827 stop {i}, {up} mm up: {got:?}; #8833 {fact:?}");
             match got {
-                Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
+                Ok(()) => assert!(gets_off.contains(i), "stop {i}, {up} mm up"),
                 Err((name, why)) => {
-                    assert!(!gets_off.contains(&i), "stop {i}: {why}");
+                    assert!(!gets_off.contains(i), "stop {i}: {why}");
                     assert_eq!(name, "setdown.frame");
                     assert!(why.contains(&off), "{why}");
                     let f = fact.unwrap_or_else(|| panic!("stop {i}: a place as a fact: {why}"));
@@ -2616,7 +2616,7 @@ mod makes {
             }
         }
         // Between two stops, the second of them by the platform too.
-        let turning = stops[0] - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
+        let turning = stops[0].1 - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
         assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
         let t = put(turning).map(|_| ()).expect_err("it turns");
         // #8833: under way too, the fact is the same place on the wheel.

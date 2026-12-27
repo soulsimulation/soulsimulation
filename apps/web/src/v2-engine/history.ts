@@ -18,7 +18,9 @@ import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
+import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
+import { pinnedHourAt } from './pinned-hour.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
 
@@ -47,12 +49,19 @@ export class V2History {
   private readonly frame: Omit<Frame, 'datetime'>;
   /** V6 (0.133): `hour=HH:MM`, as the live bridge has it: the past is drawn in that light too, its clock unchanged. */
   private readonly hour: string | undefined;
-  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];way:PastWindow['way'];struck:readonly Struck[]}[]=[];
+  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];way:PastWindow['way'];struck:()=>readonly Struck[]}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
-  /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does. */
-  struck(at: number): readonly Struck[] | null { return this.carry(at)?.struck ?? null; }
+  /** #11306: the hour its creator had pinned the sky at at world µs `at` (minutes after midnight); null: none, or not held. */
+  pinnedHour(at: number) { return this.hour ? null : pinnedHourAt(this.carry(at)?.parts.recorded, at); }
+  /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does.
+   *  #11231: and in those before it, up to five seconds earlier: what was struck there still swings in this one. */
+  struck(at: number): readonly Struck[] | null {
+    const own = this.carry(at)?.struck(), all = own ? [...own] : []; if (!own) return null;
+    for (const w of this.carryWindows) if (w.from <= at && w.to > at - 5e6) for (const s of w.struck()) if (s.at <= at && s.at > at - 5e6 && !all.some((o) => o.at === s.at && o.place.every((v, i) => Math.abs(v - s.place[i]) < .5))) all.push(s);
+    return all.length > own.length ? all.sort((x, y) => x.at - y.at) : own;
+  }
   /** #11025: the rings of seats of the windows read last, and where each seat was. */
   private ringWindows: { from: number; to: number; rings: ReturnType<V2Bridge['ringsHeld']>; places: Map<string, number[]> }[] = [];
   /** How far round the seats of thing `entity` were at world µs `t`; null outside the windows held, and of what has no such ring. */
@@ -287,14 +296,9 @@ export class V2History {
   stop(): void { this.worker?.terminate(); this.worker = null; }
 }
 
-/** K3: how fast the page plays recorded time (1, 2, 4 or 8 times the world's); LiveWorld's replay reads it. */
-let speed = 1;
-export const playSpeed = () => speed;
-export const setPlaySpeed = (x: number) => { speed = [1, 2, 4, 8].includes(x) ? x : 1; };
+export { playSpeed, setPlaySpeed, v2History } from './history-now.ts';
 
 /** The page's past-time source while it shows a moved world (LiveWorld's rewind asks it first), else null. */
-let current: V2History | null = null;
-export const setV2History = (h: V2History | null) => { current?.stop(); current = h; setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
-export const v2History = () => current;
+export const setV2History = (h: V2History | null) => { v2History()?.stop(); keepHistory(h); setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
 /** #5006 row 14: the world's history export, absolute (God Mode's edit log reads its event index), or null. */
-export const v2HistoryBase = () => (current ? new URL(current.base, location.href).href : null);
+export const v2HistoryBase = () => { const h = v2History(); return h ? new URL(h.base, location.href).href : null; };

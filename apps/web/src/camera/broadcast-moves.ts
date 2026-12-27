@@ -15,9 +15,9 @@
 // type of the shot before, and after two shots at the medium scale a cut to a Soul opens closer (CLOSE).
 // #6509: a beat of the programme asks a scale and a movement (`ask`). The lens is set so the shot's first Soul fills
 // the share of the frame's height the scale asks (broadcast-sequences.ts `SCALES`, `Lens`, the rundown's measure), never cropping a Soul of the shot
-// (a close keeps its Soul's head and chest), and the asked move is made on the cut that opens the beat: a pan across a
-// scene, a pull-out (to the wide lens for W), a push-in (into the close for C). A beat that opens with no cut (the same
-// framing, another scale) reaches its lens by a gentle zoom from the lens on screen, so nothing jumps.
+// (a close keeps its Soul's head and chest), and a pan is made on the cut that opens the beat. #11216: there the lens
+// belongs to the shot: a push-in or pull-out asked opens at the lens it would end at, and a beat that opens with no cut
+// (the same framing, another scale) keeps the lens on screen.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
 
@@ -37,12 +37,14 @@ export const MOVES = {
   settle: 2, cue: 3,
 };
 /** #6509: a beat's asked scale and movement (broadcast-programme.ts `Beat`). */
-export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
+export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind; /** The shot's first Soul fills this share of the frame's height at least, a wide too, as far as all of them fit. */ least?: number };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
+/** The top of a tall Soul's hair, metres: nobody tells the camera how tall a body is drawn, and some are 1.95 m. */
+export const CROWN = 2.05;
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
-export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.75, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
+export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], top = 1.75): boolean {
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + top, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
 }
 /** #6507 bound 3: what the shot that opens now should be, from the two shots before it: `move` it moves from its first
  *  frame; `not` the move it must not repeat; `close` it opens closer than medium. */
@@ -72,13 +74,23 @@ export type MoveIn = {
   most?: number;
   /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
   tall?: number;
+  /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */
+  shown?: number;
+  /** Where the picture on screen looks, when there is one: a stage taken up again turns from there. */
+  on?: Vec3;
+  /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
+  nearer?: number;
 };
-export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
+/** `cut` (#11216): the drawn look turned so far in this picture that it is a cut, which the planner did not make. */
+export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null; cut?: true };
 
 export type Running =
   | { kind: 'pan'; from: number; turn: number; for: number }
   | { kind: 'pull-out'; from: number; start: number }
   | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
+
+/** #6509: the share of the frame's height a shot's first Soul fills on the cut, by the scale asked. */
+export const SHARES = { W: 0.2, M: 0.42, C: 0.8, /** a wide of something going on */ going: 0.27 };
 
 export const D = Math.PI / 180;
 export const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -98,7 +110,13 @@ export function onScreen(eye: readonly number[], look: readonly number[], fov: n
 
 /** A Soul standing at `p` is in the picture: its head and its feet. */
 export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.7, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + CROWN, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+}
+
+/** #11298: a Soul standing at `p` has its head and both its shoulders (0.22 m from its middle) in the picture. */
+export function bustInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  const x = p[0] - eye[0], z = p[2] - eye[2], n = 0.22 / (Math.hypot(x, z) || 1);
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.55, p[2]], 1) && [n, -n].every((k) => onScreen(eye, look, fov, aspect, [p[0] - z * k, p[1] + 1.2, p[2] + x * k], 1));
 }
 
 /** `look` turned round the vertical through `eye` by `a` radians. */
@@ -123,12 +141,9 @@ export class Moves {
   /** Broadcast left the planner: nothing carries over. */
   /** #6509: a beat that asks a scale (broadcast-sequences.ts's `Lens`); here none is asked. */
   protected asked(m: MoveIn, _a: Ask): MoveOut { return this.shape(m); }
-  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
-  /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.toward = 0; }
+  /** #6509: the lens shown last frame (degrees; null: none yet). */
   protected lens: number | null = null;
-  /** `share` (#7010): the zoom starts from the lens at which the shot's first Soul fills this share of the frame, read
-   *  each frame, not from a lens fixed when it began. */
-  protected zoom: { from: number; at: number; for: number; move: MoveKind; share?: number } | null = null;
   /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
   protected toward = 0; protected lastT = 0;
 

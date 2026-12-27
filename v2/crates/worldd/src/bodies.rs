@@ -439,6 +439,8 @@ pub struct Bodies {
     shown: BTreeMap<Id, Shown>,
     /// Actual pre-step endpoints of rest-to-motion transitions not yet published. A catch-up may contain several.
     motion_starts: BTreeMap<Id, Vec<(Micros, Pose)>>,
+    /// #11000: the bodies that moved by the drive of their own legs, or over a link they cross, since [`Bodies::stepped`].
+    stepped: BTreeSet<Id>,
     /// The planner thread: route searches and reach distances, off the clock (K18b, #3175).
     planner: Thread,
     /// How long a tick waits for each of the planner's batches: `None` as long as it takes (lockstep, the default),
@@ -845,6 +847,7 @@ impl Bodies {
             climbs: Default::default(),
             shown: BTreeMap::new(),
             motion_starts: BTreeMap::new(),
+            stepped: BTreeSet::new(),
             hearing: Hearing::new(),
             heard: Vec::new(),
             // A test world shortens the wind-down's clocks (seconds: wander, zombie, leg min, leg max, bound).
@@ -1072,7 +1075,7 @@ impl Bodies {
                 name: r.name,
                 detail: r.detail,
             }),
-            (None, Ok(())) => unreachable!("the check's transaction always rolls back"),
+            (None, Ok(_)) => unreachable!("the check's transaction always rolls back"),
         }
     }
 
@@ -1095,7 +1098,7 @@ impl Bodies {
             })?;
         let mut refused = None;
         let town = &mut self.town;
-        let done = self
+        let (done, left) = self
             .runner
             .controller
             .commit_rebinds(&rebinds, || {
@@ -1120,8 +1123,12 @@ impl Bodies {
         let Some(worker) = maps.worker.take() else {
             unreachable!("taken with the live town's")
         };
-        self.planner
-            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part));
+        self.planner.install(
+            Arc::clone(&maps.before),
+            worker,
+            Arc::clone(&done.part),
+            left,
+        );
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = Arc::clone(&maps.after);
@@ -2942,8 +2949,10 @@ impl Bodies {
     /// place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of that
     /// place's shape, or its middle when it stands right at it. One ending
     /// within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
-    /// one rule a form's walk keeps too). The turn is its legs' facing input, set by a driver of them, as a place's
-    /// facing is ([`Self::take_places`]).
+    /// one rule a form's walk keeps too). One who leads another by the hand to a point on the ground or in a
+    /// room keeps the way it went (#11335): the other stands at its side, and a turn to what is there would leave them
+    /// back to front; it still ends a walk to a thing facing the thing. The turn is its legs' facing input, set by a
+    /// driver of them, as a place's facing is ([`Self::take_places`]).
     fn face(&mut self, world: Option<&World<'_>>, body: Id, target: Id) {
         use sim::ground::scene::{GROUND, PLACE, ROOM};
         let Some((frame, at)) = self.pose(body) else {
@@ -2976,7 +2985,10 @@ impl Bodies {
             let c = &self.runner.controller;
             // #8812: what stands there now, from the world; the map does not hear of every thing put down.
             let now = world.map_or(tree, |w| w.tree);
-            notable_near(now, frame, at, &|id| c.body(id).is_some())
+            // #11335: who leads another by the hand keeps the way it went.
+            (!self.runner.holds_another(body))
+                .then(|| notable_near(now, frame, at, &|id| c.body(id).is_some()))
+                .flatten()
         } else {
             // #8513: toward where the world has the thing now; its holder, in a hand; nowhere, out of sight.
             match world {
@@ -3628,6 +3640,12 @@ impl Bodies {
         self.step_jointly(now, &mut sim::controller::Alone)
     }
 
+    /// The bodies that moved on their own legs since this was last asked (#11000): none of them sits or lies any more
+    /// ([`sim::forms::Forms::stood_by_step`]).
+    pub fn stepped(&mut self) -> BTreeSet<Id> {
+        std::mem::take(&mut self.stepped)
+    }
+
     /// [`Bodies::step`] with `joint`'s crews (#6300): at every tick it catches up, each crew's bodies step together
     /// with what they hold, or stand ([`sim::controller::Controller::step_jointly`]).
     pub fn step_jointly(
@@ -3784,6 +3802,15 @@ impl Bodies {
                     self.motion_starts.remove(&id);
                     continue;
                 };
+                // never one the world or another carries: a passenger, a body stepped aside, a step off a seat
+                let c = &self.runner.controller;
+                if b.linear != Vec3::ZERO
+                    && (c.crossing(id).is_some()
+                        || (!c.carried(id)
+                            && c.input(id).is_some_and(|i| i.velocity != Vec3::ZERO)))
+                {
+                    self.stepped.insert(id);
+                }
                 if b.pose.frame != pose.frame || b.pose.support != pose.support {
                     self.motion_starts.remove(&id);
                 } else if linear == Vec3::ZERO

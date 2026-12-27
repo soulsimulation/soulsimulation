@@ -255,6 +255,9 @@ pub struct DriveAsk {
     seek: Option<Search>,
     /// Nobody asks for it any more: the search ends where it is.
     over: Arc<AtomicBool>,
+    /// How often the way thread took it up, each time for a [`SLICE`]: what it cost, the same on any machine.
+    #[cfg(debug_assertions)]
+    turns: u32,
 }
 
 /// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
@@ -264,11 +267,20 @@ const SLICE: usize = 8;
 impl DriveAsk {
     /// Searches on: what it came to, once that is known.
     pub fn go_on(&mut self) -> Option<Found> {
+        #[cfg(debug_assertions)]
+        {
+            self.turns += 1;
+        }
         let found = match &mut self.seek {
             Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
             _ => Found::Unsure(None),
         };
         self.seek = None;
+        // For a test that asks what a search costs (#11214).
+        #[cfg(debug_assertions)]
+        if std::env::var_os("WORLDD_TEST_WAY_TURNS").is_some() {
+            eprintln!("worldd: a way was searched in {} turns", self.turns);
+        }
         Some(found)
     }
 }
@@ -1300,6 +1312,11 @@ impl Engine {
     /// The place `thing`, which goes from stop to stop, is driven from, where nobody drives it ([`crate::lines`]).
     pub(crate) fn alone(&self, thing: Id) -> Option<u64> {
         self.lines.alone(thing)
+    }
+
+    /// Whether what `body` drives from stop to stop stands at one for want of a driver ([`crate::lines::Lines::wheel_idle`]).
+    pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
+        self.lines.wheel_idle(slots, body)
     }
 
     fn drive_step(&self, live: &Tree, c: &Controller, id: Id, d: &mut Drive, at: Micros) {
@@ -2552,6 +2569,8 @@ impl Road {
             to,
             seek: Some(seek),
             over,
+            #[cfg(debug_assertions)]
+            turns: 0,
         });
     }
 
