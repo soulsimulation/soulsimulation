@@ -778,7 +778,9 @@ fn level_chord_counts_a_top_on_a_top() {
 /// each, and 1 µm off it stands on what is there. At the edges of a quay's greatest x and z it stood on the sea floor.
 #[test]
 fn a_body_on_the_last_of_a_top_stands_on_the_top() {
-    [30_000, 300_000, 6_000_000].map(stands_to_the_last);
+    for y in [30_000, 300_000, 6_000_000] {
+        stands_to_the_last(y);
+    }
 }
 
 fn stands_to_the_last(y: i64) {
@@ -799,7 +801,11 @@ fn stands_to_the_last(y: i64) {
         assert!(level_chord(&s, &on, along), "along {a:?} to {b:?}");
         let middle = [0, 1].map(|k| (a[k] + b[k]) / 2);
         let out = [0, 1].map(|k| middle[k] + (middle[k] - 1_000_000).signum());
-        assert_eq!(stands(middle[0], middle[1]).pose.position.y, y, "{middle:?}");
+        assert_eq!(
+            stands(middle[0], middle[1]).pose.position.y,
+            y,
+            "{middle:?}"
+        );
         assert_eq!(stands(out[0], out[1]).pose.position.y, 0, "{out:?}");
     }
 }

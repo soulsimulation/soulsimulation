@@ -199,9 +199,7 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
         slot: None,
     };
     let body = w.bodies[0];
-    let stands = on
-        .place(body, frame, edge, Quat::IDENTITY)
-        .expect("placed");
+    let stands = on.place(body, frame, edge, Quat::IDENTITY).expect("placed");
     assert_eq!(stands.pose.position, edge, "on the quay");
     for b in &w.bodies {
         assert!(w.c.remove(*b));
