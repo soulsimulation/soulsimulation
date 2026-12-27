@@ -61,7 +61,7 @@ impl Crew {
 }
 
 /// Where the builders stand when they join, in the order in which they join, mm from the plan's point.
-const STARTS: [(i64, i64); 6] = [
+pub(super) const STARTS: [(i64, i64); 6] = [
     (-3_000, -7_000),
     (-3_500, -6_130),
     (-4_500, -6_130),
@@ -432,17 +432,20 @@ fn apart(a: &[Vec3; 4], b: &[Vec3; 4]) -> bool {
 fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut sizes = BTreeMap::new();
+    let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
     for group in ["construction", "carpentry"] {
         for f in std::fs::read_dir(kinds.join(group)).unwrap() {
             let entry = json::parse(&std::fs::read_to_string(f.unwrap().path()).unwrap()).unwrap();
             let Some(b) = (entry.get("geometry")).and_then(|g| g.get("bounds_mm")?.arr()) else {
                 continue;
             };
-            let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
             sizes.insert(field(&entry, "kind").to_owned(), [mm(&b[0]), mm(&b[2])]);
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let own = entry.get("geometry").and_then(|g| g.get("bounds_mm")?.arr());
+    let own = own.expect("the plan's size");
+    sizes.insert(field(&entry, "kind").to_owned(), [mm(&own[0]), mm(&own[2])]);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let mut numbers = Numbers(row);
     'all: loop {
@@ -469,6 +472,20 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
             lay.push((label.clone(), at));
         }
         return lay;
+    }
+}
+
+/// Where a row's `words` lay the parts of `plan`: by a number, or each by its place's name.
+pub(super) fn laid(plan: Plan, words: &[&str]) -> Vec<(String, Lies)> {
+    match words[0].parse() {
+        Ok(number) => somewhere(plan, number),
+        Err(_) => (words.iter())
+            .map(|w| {
+                let (label, at) = w.split_once(':').unwrap();
+                let at: Vec<i64> = at.split(',').map(|n| n.parse().unwrap()).collect();
+                (label.to_owned(), (at[0], at[1], at[2]))
+            })
+            .collect(),
     }
 }
 
@@ -513,20 +530,18 @@ fn table_of_places() {
                     if let Some(after) = said("after=") {
                         crew.after = after.split(',').map(|n| n.parse().unwrap()).collect();
                     }
-                    let lay: Vec<(String, Lies)> = match words[2].parse() {
-                        Ok(number) => somewhere(plan, number),
-                        Err(_) => (words[2..].iter())
-                            .map(|w| {
-                                let (label, at) = w.split_once(':').unwrap();
-                                let at: Vec<i64> =
-                                    at.split(',').map(|n| n.parse().unwrap()).collect();
-                                (label.to_owned(), (at[0], at[1], at[2]))
-                            })
-                            .collect(),
-                    };
+                    let lay = laid(plan, &words[2..]);
+                    let mut beside = Beside::default();
+                    if let Some(at) = said("stays=") {
+                        let point = |p: &str| {
+                            let (x, z) = p.split_once(',').unwrap();
+                            (x.parse().unwrap(), z.parse().unwrap())
+                        };
+                        beside.souls = at.split(';').map(point).collect();
+                    }
                     let tag = format!("anywhere-{n}");
                     let came = std::panic::catch_unwind(|| {
-                        goes_up(&tag, plan, &lay, &crew, enough)
+                        goes_up_beside(&tag, plan, &lay, &crew, &beside, enough)
                     });
                     if let Ok(c) = &came {
                         eprintln!("{tag}: told {:?}", c.told);
