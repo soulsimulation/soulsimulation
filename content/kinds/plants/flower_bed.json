@@ -15,6 +15,7 @@
   "loose": {
     "ever": true
   },
+  "looks": { "model": "look:flower_bed" },
   "text": {
     "card": "A round flower bed of mixed blooms, edged with stones.",
     "blossoms": "blossoms",

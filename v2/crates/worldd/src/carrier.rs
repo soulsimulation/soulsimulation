@@ -424,7 +424,8 @@ pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Re
     let node = thing.and_then(|t| live.node(live.handle(t)?));
     let boat = |n: &replica::tree::NodeRef<'_>| {
         let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields());
-        home_of(n.fields()).is_none() && entry.is_some_and(|e| crate::courses::boat_speed(&e).is_some())
+        home_of(n.fields()).is_none()
+            && entry.is_some_and(|e| crate::courses::boat_speed(&e).is_some())
     };
     match node.filter(|n| r.name == "not-a-carrier" && boat(n)) {
         None => r,
@@ -477,7 +478,10 @@ pub fn begin(
             if had.is_some_and(|h| one_place(h, home)) && slots.moves(thing) {
                 return None;
             }
-            let c = Course { t0: now, ..c.clone() };
+            let c = Course {
+                t0: now,
+                ..c.clone()
+            };
             if let Err(r) = slots.moving(thing, &c, home) {
                 eprintln!("worldd: {}'s course is not given: {r}", show(thing));
                 return None;

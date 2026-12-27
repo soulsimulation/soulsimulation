@@ -4,7 +4,7 @@
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
-import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
@@ -38,7 +38,7 @@ export const LOOP_HOLD = 700_000;
 /** #8129: a move with a phase between its contact and its last (a slide, a turn, a tug) gives its press a `second` point:
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean };
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean };
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
@@ -117,6 +117,15 @@ export function glideOf(m: SeatMove): [number, number] | null {
 }
 const TICK = 50_000;
 
+/** #11060: a creator's movement whose hand goes to a point of the thing, as a press: from its key before the point, there as the
+ *  world has its contact, resting until its last key there, and back at the next one. */
+function ownPress(move: { start: number; ends: readonly number[] }, activity: string | null, hands: readonly string[]): FormPress | undefined {
+  const to = activity === null ? undefined : ownDrawing(activity)?.touch;
+  if (!to || move.ends.length < 2) return undefined;
+  const us = move.ends[move.ends.length - 1] - move.start, [start, there, second, end] = to.at.map((k) => move.start + Math.round(k * us / 1000));
+  return { hand: (hands.length === 1 ? hands[0] === 'souls:hand-left' : to.hand === 0) ? 'left' : 'right', start, contact: move.ends[0], ...(second > there ? { second } : {}), end, rests: true };
+}
+
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
 export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
   const juggle = juggleFrom(move);
@@ -127,7 +136,7 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const end = activity && LOOPS.has(activity) ? last + LOOP_HOLD : last;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
   const press: FormPress | undefined = activity === 'operate' && hands.length === 1 && move.ends.length >= 2 && move.ends[0] > move.start && last > move.ends[0]
-    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], ...(secondOf(move.ends) ? { second: secondOf(move.ends) } : {}), end: last } : undefined;
+    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], ...(secondOf(move.ends) ? { second: secondOf(move.ends) } : {}), end: last } : ownPress(move, activity, hands);
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;

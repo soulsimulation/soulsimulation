@@ -148,7 +148,7 @@ export const JOBS = [
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul. It runs the tools' own tests
   // too (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it.
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|apps/web/src/v2-engine/source|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
@@ -158,7 +158,7 @@ export const JOBS = [
   { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/set-down\/|tools\/entry\/look\.mjs$|tools\/mesh-floors\/tops\.mjs$)/ },
   // Where a world template lays something where it can't lie (#10061): when a template, the check, or what a template's facts
   // come from changes: a map, a kind, the kit, a maker or the exporter. Under half a minute for all templates. `pathsOnly`.
-  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/[^/]+\.json$|content\/(kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
+  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
   // meal.test.mjs red on main), and the daily full run add it. The slow ones run in playtest-nightly below. It

@@ -5,13 +5,13 @@
   "state": {
     "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
-  "points": {"landing":{"role":"stand","at_mm":[0,0,2400],"yaw_mdeg":180000},"oar_grips":{"role":"contact","at_mm":[0,600,300]},
+  "points": {"landing":{"role":"stand","at_mm":[0,0,2400],"yaw_mdeg":180000},"oar_grips":{"role":"contact","at_mm":[0,600,-100]},"oar_left":{"role":"contact","at_mm":[425,623,-407]},"oar_right":{"role":"contact","at_mm":[-425,623,-407]},
     "grip_stern": { "role": "grip", "at_mm": [0, 500, -1480], "hand_offsets_mm": [[-167, 0, 0], [167, 0, 0]] },
     "grip_bow": { "role": "grip", "at_mm": [0, 500, 1480], "hand_offsets_mm": [[-167, 0, 0], [167, 0, 0]] }
   },
   "slots": {
-    "oars": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,100],"stand":"landing","board_mm":4000},
-    "bow": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,900],"stand":"landing","board_mm":4000},
+    "oars": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,100],"yaw_mdeg":180000,"stand":"landing","board_mm":4000},
+    "bow": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,900],"yaw_mdeg":180000,"stand":"landing","board_mm":4000},
     "stern": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,-600],"stand":"landing","board_mm":4000}
   },
   "geometry": {"bounds_mm":[2339,1030,3200]},
@@ -53,11 +53,15 @@
       "shapes": [
         {"kind":"lathe","at":[0,0,0],"profile":[[0,0],[320,20],[460,300],[500,500],[450,500],[410,300],[280,110],[0,100]],"segments":12,"tint":"hull","scale":[1300,1000,3200]},
         {"kind":"ring","at":[0,500,0],"r":480,"r2":35,"segments":14,"tint":"rim","scale":[1300,1000,3200]},
-        {"kind":"extrude","at":[0,355,-600],"polygon":[[-530,-105],[530,-105],[530,105],[-530,105]],"h":10,"tint":"seat"},
+        {"kind":"extrude","at":[0,355,-600],"polygon":[[-480,-105],[480,-105],[520,105],[-520,105]],"h":10,"tint":"seat"},
         {"kind":"extrude","at":[0,355,100],"polygon":[[-530,-105],[530,-105],[530,105],[-530,105]],"h":10,"tint":"seat"},
-        {"kind":"extrude","at":[0,355,900],"polygon":[[-530,-105],[530,-105],[530,105],[-530,105]],"h":10,"tint":"seat"},
-        {"kind":"cyl","at":[850,450,100],"r":25,"h":2000,"segments":5,"tint":"oar","pitch":90000,"yaw":17189},
-        {"kind":"cyl","at":[-850,450,100],"r":25,"h":2000,"segments":5,"tint":"oar","pitch":90000,"yaw":-17189}
+        {"kind":"extrude","at":[0,355,900],"polygon":[[-460,-105],[460,-105],[375,105],[-375,105]],"h":10,"tint":"seat"},
+        {"kind":"cyl","at":[786,463,301],"r":20,"h":1620,"segments":5,"collide":true,"tint":"oar","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
+        {"kind":"cyl","at":[425,623,-407],"r":25,"h":160,"segments":5,"tint":"seat","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
+        {"kind":"box","at":[1057,341,833],"size":[20,440,140],"round":0,"tint":"oar","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
+        {"kind":"cyl","at":[-786,463,301],"r":20,"h":1620,"segments":5,"collide":true,"tint":"oar","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]},
+        {"kind":"cyl","at":[-425,623,-407],"r":25,"h":160,"segments":5,"tint":"seat","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]},
+        {"kind":"box","at":[-1057,341,833],"size":[20,440,140],"round":0,"tint":"oar","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]}
       ],
       "round": 20,
       "palette": {"hull":"#3f6f8a","rim":"#e9e2cf","seat":"#9a6b46","oar":"#c9a77a"},

@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [2240, 9180, 760], "solids_mm": [[0, 0, 140, 140, 0, 0, 9000]]},
+  "looks": { "model": "look:power_pole" },
   "text": {
     "card": "A pole that carries electric wires.",
     "utility": "utility",

@@ -919,20 +919,23 @@ pub fn rides_given(
 }
 
 /// What the trips of the rides that fly a loop from their stop set back when they end (a balloon's `under_way`,
-/// `sim::courses::rides::trip_ends`): each thing of `places` on a course whose entry in `kinds` has a ride that
-/// [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it next stands at its home, so a balloon
-/// set off once is boarded again.
+/// `sim::courses::rides::trip_ends`): each thing of `places` that is on a course or is `given` one ([`rides_given`]) and
+/// whose entry in `kinds` has a ride that [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it
+/// next stands at its home, so a balloon set off once is boarded again.
 pub fn ride_trips(
     town: &Town,
     kinds: &[(String, Json)],
     places: &[PlaceAt],
+    given: &[(Id, Option<sim::courses::Course>)],
 ) -> Vec<(Id, Vec<(u64, replica::encode::Value)>)> {
     let things: std::collections::BTreeSet<Id> = places.iter().map(|p| p.thing).collect();
     things
         .into_iter()
         .filter_map(|thing| {
             let node = town.tree.handle(thing).and_then(|h| town.tree.node(h))?;
-            node.fields().get(&replica::schedule::F_COURSE)?;
+            let on = node.fields().contains_key(&replica::schedule::F_COURSE)
+                || given.iter().any(|(id, c)| *id == thing && c.is_some());
+            on.then_some(())?;
             let name = import_eden::entry_name(node.kind().as_str(), node.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
             sim::courses::rides::Ride::of(entry)?

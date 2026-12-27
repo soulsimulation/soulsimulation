@@ -41,7 +41,7 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           cd v2; rc=0
-          t() { echo "== $*"; cargo test --locked "$@" 2>&1 | grep -v "\.\.\. ok$\|Compiling\|Downloaded" | tail -150 | cut -c1-1200; [ "${PIPESTATUS[0]}" = 0 ] || rc=1; }
+          t() { echo "== $*"; cargo test --locked "$@" 2>&1 | grep -v "\.\.\. ok$\|Compiling\|Downloaded" > t.log; [ "${PIPESTATUS[0]}" = 0 ] || rc=1; grep -A25 "panicked at" t.log | grep -v "^track " | head -120 | cut -c1-1200; grep -v "^track " t.log | tail -60 | cut -c1-1200; }
           case $PART in
             lib) cargo clippy --locked -p sim -p worldd -p import-eden --all-targets -- -D warnings 2>&1 | grep -v "Checking\|Compiling" | tail -80
                  [ "${PIPESTATUS[0]}" = 0 ] || exit 1

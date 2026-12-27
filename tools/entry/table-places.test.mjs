@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {KINDS_DIR} from './check.mjs';
+import {STANDARD_REACH} from './reach.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
 const entries = (dir) => readdirSync(dir, {withFileTypes: true}).flatMap((d) =>
@@ -34,7 +35,8 @@ function boxes(e) {
 /** Each seat of a thing that gives its walk boxes (`solids_mm`) and names a stand point: whether its stand point is in
  *  a box, and the boxes its step onto the seat crosses other than the one it sits on. A thing with no `solids_mm` is
  *  one box its bounds' size, and the world moves a stand point inside it to clear ground when it registers the seat
- *  (worldd's places, C15), so its seats are not read here. */
+ *  (worldd's places, C15), so its seats are not read here. Nor is a seat declared above a standing body's reach: nobody
+ *  steps onto it where it's declared, a wheel's car comes down to its platform first (sim::courses). */
 function tableSeats() {
   const out = [];
   for (const e of all) {
@@ -43,7 +45,7 @@ function tableSeats() {
     for (const [name, slot] of Object.entries(e.slots ?? {})) {
       if (slot.admits !== 'body' || slot.posture !== 'sit' || !slot.at_mm || !slot.stand) continue;
       const stand = e.points?.[slot.stand]?.at_mm;
-      if (!stand) continue;
+      if (!stand || (slot.at_mm[1] - stand[1]) * 1000 > STANDARD_REACH) continue;
       const seat = [slot.at_mm[0], slot.at_mm[2]], from = [stand[0], stand[2]];
       out.push({kind: e.kind, name, in: bs.some((b) => b.inside(from)), crosses: bs.filter((b) => !b.inside(seat) && b.crossed(from, seat)).length});
     }

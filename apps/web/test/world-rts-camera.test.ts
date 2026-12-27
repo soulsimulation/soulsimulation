@@ -104,3 +104,16 @@ test('camera arrows leave editors, widget buttons, modal dialogs and focused pan
   }finally{f.rts.dispose();}
  }
 });
+test('#11104: in hand from the press to the release, also when the drag takes Broadcast over, and while the wheel glides; not for keys or the stick',()=>{
+ const f=manualRig(30);f.rts.dispose();const again=()=>Object.assign(new THREE.EventDispatcher(),{target:f.controls.target.clone(),maxPolarAngle:Math.PI}) as unknown as OrbitControls;Object.assign(f.canvas,{getBoundingClientRect:()=>({left:0,top:0,width:1280,height:720})});let controls=f.controls,mode:'broadcast'|'manual'='broadcast';
+ const rts=new WorldRtsCamera(f.canvas,f.camera,{controls:()=>controls,mode:()=>mode,takeOver:()=>{mode='manual';},scene:()=>new THREE.Scene(),pickRoots:()=>[]});try{
+  assert.equal(rts.inHand,false);f.fire('pointerdown',{button:0,pointerType:'mouse'},f.canvas);controls.dispatchEvent({type:'start'});assert.equal(rts.inHand,true);
+  mode='manual';controls=again();rts.update(1/60);assert.equal(rts.inHand,true,'the controls are made anew in the middle of the drag');
+  f.fire('pointermove',{buttons:1},f.canvas);assert.equal(rts.inHand,true);f.fire('pointerup',{button:0});assert.equal(rts.inHand,false);
+  f.fire('wheel',{deltaY:-100,deltaMode:0},f.canvas);assert.equal(rts.inHand,true);for(let i=0;i<90;i++)rts.update(1/60);assert.equal(rts.inHand,false,'the wheel has glided out');
+  f.fire('keydown',{code:'KeyW'});rts.update(1/60);assert.equal(rts.inHand,false,'walking');f.fire('keyup',{code:'KeyW'});
+  f.fire('pointerdown',{button:0,pointerType:'touch',pointerId:7},f.canvas);assert.equal(rts.inHand,true);rts.setStick(1,0);assert.equal(rts.inHand,false,'the stick');rts.setStick(0,0);
+  assert.equal(rts.inHand,true);f.fire('blur');assert.equal(rts.inHand,false,'the window lost the pointer');
+  f.fire('pointerdown',{button:0,pointerType:'mouse'},f.canvas);f.fire('pointermove',{buttons:0},f.canvas);assert.equal(rts.inHand,false,'let go outside the window');
+ }finally{rts.dispose();}
+});
