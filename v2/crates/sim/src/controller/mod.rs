@@ -626,6 +626,16 @@ impl BuildBasis {
     pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
         self.lands_dry
     }
+
+    /// Whether this body stands or walks freely on its own feet, so that its floor may come out a step higher or lower
+    /// under it (#11410): not one that sits or lies, that the world is moving, or that holds something with its hands (a
+    /// load carried with others, a rail).
+    pub fn free_on_its_feet(&self) -> bool {
+        self.input.stance == Stance::Stand
+            && self.track.is_none()
+            && !self.gliding
+            && !self.claims.holds_any(Class::Manipulator)
+    }
 }
 
 /// A captured admission basis and one opaque off-clock target-triangle certificate.
@@ -1255,7 +1265,8 @@ impl Controller {
                 || self.build_basis(before.moved.id).as_ref() != Some(before)
                 || after.id != before.moved.id
                 || after.pose != before.moved.pose
-                || after.linear != before.moved.linear
+                || [after.linear.x, after.linear.z]
+                    != [before.moved.linear.x, before.moved.linear.z]
             {
                 return refuse("edit.body-stale", BODY_MOVED);
             }
@@ -1276,6 +1287,11 @@ impl Controller {
                 .expect("validated surface-owned actor");
             slot.moved.piece = after.piece;
             slot.moved.tri = after.tri;
+            // One whose floor came out at another height is brought to it from the next step (#11410).
+            if slot.moved.linear != after.linear {
+                slot.moved.linear = after.linear;
+                slot.touched = true;
+            }
         }
         Ok(value)
     }

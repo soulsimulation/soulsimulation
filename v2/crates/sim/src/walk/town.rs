@@ -948,7 +948,7 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support. A few lookups for each, no rule
+    /// class or node has no kept surface, or the placing would change its support, its height by more than a step. A few lookups for each, no rule
     /// check and no search: the clock places those again who walked on since (#10418).
     pub fn place(
         &self,
@@ -987,7 +987,12 @@ impl RebindSurfaces {
                 })?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
-            if moved.pose != pose {
+            // A floor may come out a step higher or lower under one who stands or walks freely (#11410): it is as if they
+            // had walked onto it, and the mover brings them there.
+            let off = moved.pose.position.y - pose.position.y;
+            let with_it = before.free_on_its_feet() && crate::mover::within_a_step(off);
+            moved.pose.position.y = pose.position.y;
+            if moved.pose != pose || (off != 0 && !with_it) {
                 return Err(NotPlaced {
                     name: "edit.body-support-changed",
                     detail: "a floor somebody stands on comes out at another height; next: ask again once nobody is on it"
