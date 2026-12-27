@@ -1,6 +1,6 @@
 //! #11384: a thing that was put down before its kind's entry listed its solid boxes stands in one box of its size. At a
 //! world's next start it gets the listed ones, and a ride its riders' places, unless that would put a box into somebody or
-//! something or take away what they stand on. What the world was laid out with keeps what its facts gave it.
+//! something or take away what they stand on. So does a low thing whose one box is as high as its highest part (#11397). What the world was laid out with keeps what its facts gave it.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -72,6 +72,21 @@ fn posts(off: i64) -> Value {
     ])
 }
 
+/// The shipped sleeping mat, whose pillow is higher than what one lies on.
+fn sleeping_mat() -> Json {
+    let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
+    let text = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
+    json::parse(&text).unwrap()
+}
+
+/// Its box as it was, as high as its pillow, and as it is now.
+fn at_the_pillow() -> Value {
+    rows(&[&[0, 0, 410, 1000, 0, 0, 150]])
+}
+fn at_the_mattress() -> Value {
+    rows(&[&[0, 0, 410, 1000, 0, 0, 70]])
+}
+
 struct World {
     tree: Tree,
     header: Header,
@@ -92,12 +107,14 @@ impl World {
             ("test:gate", gate),
             ("test:crate", crate_()),
             ("test:mat", mat()),
+            ("eden:sleeping_mat", sleeping_mat()),
         ];
         let thing = r#""thing","geometry":{"bounds_mm":[100,100,100]},"motion":{"how":"fixed"}"#;
         for (name, owner) in [
             ("test:gate", thing),
             ("test:crate", thing),
             ("test:mat", thing),
+            ("eden:sleeping_mat", thing),
             ("test:soul", r#""family""#),
         ] {
             let plain = format!(r#"{{"format":"souls-entry/1","kind":"{name}","owner":{owner}}}"#);
@@ -384,4 +401,67 @@ fn two_side_by_side_get_their_posts_together() {
     for gate in pair {
         assert_eq!(w.field(gate, F_SOLIDS), Some(posts(2100)));
     }
+}
+
+/// A mat that stood before its box came down to where one lies is that low at the next start, once, where nobody and nothing
+/// is on it. One somebody gave another box keeps it, and so does one the world was laid out with.
+#[test]
+fn a_mat_put_down_before_comes_down_to_its_mattress_at_the_next_start() {
+    let mut w = World::new(gate(1900));
+    let mat = w.stand("eden:sleeping_mat", [0, 0, 0], &[(F_SOLIDS, at_the_pillow())]);
+    let own = rows(&[&[0, 0, 410, 1000, 0, 0, 149]]);
+    let given = w.stand("eden:sleeping_mat", [0, 0, 6000], &[(F_SOLIDS, own.clone())]);
+    let laid = w.stand("eden:sleeping_mat", [0, 0, -6000], &[(F_SOLIDS, at_the_pillow())]);
+    w.seeded.push(laid);
+    let before = w.at(mat);
+    w.start();
+    assert_eq!(w.field(mat, F_SOLIDS), Some(at_the_mattress()));
+    assert_eq!(w.at(mat), before);
+    assert_eq!(w.field(given, F_SOLIDS), Some(own));
+    assert_eq!(w.field(laid, F_SOLIDS), Some(at_the_pillow()));
+    let again = w.start();
+    assert!(again.iter().all(|e| e.envelope.node != mat), "once");
+}
+
+/// Who stands, sits or lies on the mat's old top, or a thing that stands there, holds it back, so nobody and nothing is left
+/// in the air; it comes down at the first start after they are gone. Who lies in the mat's own place, and who stands beside
+/// it, hold nothing back: they are where they were.
+#[test]
+fn who_is_on_a_mats_old_top_holds_it_back_until_they_are_gone() {
+    let crate_box = || vec![(F_SOLIDS, rows(&[&[0, 0, 100, 100, 0, 0, 200]]))];
+    let soul = |at: [i64; 3]| ("test:soul", at, vec![]);
+    for (what, (kind, at, fields), held) in [
+        ("on the mat", soul([0, 150, 0]), true),
+        ("on its edge", soul([400, 150, 900]), true),
+        ("a crate on it", ("test:crate", [100, 150, 200], crate_box()), true),
+        ("beside it", soul([900, 0, 0]), false),
+    ] {
+        let mut w = World::new(gate(1900));
+        let mat = w.stand("eden:sleeping_mat", [0, 0, 0], &[(F_SOLIDS, at_the_pillow())]);
+        let other = w.stand(kind, at, &fields);
+        let stood = w.at(other);
+        w.start();
+        let has = if held { at_the_pillow() } else { at_the_mattress() };
+        assert_eq!(w.field(mat, F_SOLIDS), Some(has), "{what}");
+        assert_eq!(w.at(other), stood, "{what}");
+        if held {
+            let again = w.start();
+            assert!(again.iter().all(|e| e.envelope.node != mat), "{what}");
+        }
+    }
+    let mut w = World::new(gate(1900));
+    let mat = w.stand("eden:sleeping_mat", [0, 0, 0], &[(F_SOLIDS, at_the_pillow())]);
+    let lies = Pose {
+        frame: Frame {
+            node: mat,
+            slot: Some(1),
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let who = w.put("test:soul", lies, BTreeMap::new());
+    w.start();
+    assert_eq!(w.field(mat, F_SOLIDS), Some(at_the_mattress()));
+    assert_eq!(w.at(who), Vec3::ZERO, "in their place on it");
 }

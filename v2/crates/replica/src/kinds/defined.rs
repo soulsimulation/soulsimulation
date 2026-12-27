@@ -1946,6 +1946,28 @@ fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
     })
 }
 
+/// The one box that a low thing of this record was given before a small high part stopped lifting all of it (#11397):
+/// over all of it, as high as the highest it draws. `None` for a thing that is not low, or gets no box as one
+/// ([`solids_of`]).
+pub fn low_box_at_its_highest(entry: &Json) -> Option<Value> {
+    let g = entry.get("geometry")?;
+    if g.get("solids_mm").is_some() || carried_kind(entry) {
+        return None;
+    }
+    let mut mm = g.get("bounds_mm")?.arr()?.iter().map(|v| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    });
+    let [w, h, d] = [mm.next()??, mm.next()??, mm.next()??];
+    if h > super::place::FLAT {
+        return None;
+    }
+    let top = drawn_parts(entry)?.first()?.top.min(h);
+    let row = [0, 0, w / 2, d / 2, 0, 0, top].map(|n| u64::try_from(n).ok().map(Value::Uint));
+    let row: Option<Vec<Value>> = row.into_iter().collect();
+    (top > 0).then_some(Value::Array(vec![Value::Array(row?)]))
+}
+
 /// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
 /// hold it (`state.carry_crew`, `state.hold_crew`). Such a thing is walked round or over, never stood on. A `loose`
 /// section is not read so: it says how long a thing lies about, and rugs and stage floors have one.
