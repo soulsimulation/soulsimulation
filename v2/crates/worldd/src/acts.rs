@@ -9228,9 +9228,7 @@ impl Acts {
             }
             // #11276: the form its kind's vehicle names as its steer drives it. It has no run of its own: who may and
             // what it needs are asked above, and the rest is the engine's steer, whose answer is this act's.
-            if permitted
-                && let Some(key) = steers_to(&entry, form)
-            {
+            if permitted && let Some(key) = steers_to(&entry, form) {
                 let at = match args.things.get(key) {
                     None => Err(refusal(
                         "steer-needs-a-point",

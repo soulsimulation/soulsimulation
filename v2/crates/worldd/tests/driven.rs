@@ -813,8 +813,8 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
-/// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused as
-/// the engine refuses it, and one that names nothing is told so; neither moves it.
+/// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused by
+/// its own words, and one that names nothing is told so; neither moves it.
 #[test]
 fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     let place = Place::with("steered-by-its-form", &[CAR]);
@@ -829,7 +829,9 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     };
     let load = toward(place.im.nodes[LOAD.0]);
     let not = b.act("eden:steer", Some(place.thing), load.clone());
-    assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
+    assert!(
+        not.is_err_and(|e| e.starts_with("not-permitted: who may: whoever sits in its driver"))
+    );
     let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
     assert!(nowhere.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
     let start = START.map(|v| v * 1_000);
@@ -840,7 +842,10 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     let ride = place.stands(Duration::from_secs(120));
     ride.check(&[]);
     let end = ride.now().at;
-    println!("steered to the thing at {:?} mm it stands at {end:?}", LOAD.1);
+    println!(
+        "steered to the thing at {:?} mm it stands at {end:?}",
+        LOAD.1
+    );
     assert!(beside(end, LOAD.1.map(|v| v * 1_000), 8_100), "{end:?}");
     drop(served);
     place.end();
