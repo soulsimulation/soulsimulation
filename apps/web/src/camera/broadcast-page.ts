@@ -124,6 +124,8 @@ export class BroadcastStage {
    *  planner's cuts are nobody's, so the lens on screen (`f.shown`) stays. */
   arriving: false | 'choosing' | 'going' = false;
   private met = 0;
+  /** The beat the lens on screen was set for: one that began with no cut has the lens of the picture before it, so it is no wide. */
+  private lensOf: Beat | Step | null = null;
   /** Until when (`now` of `shot`) the picture it came to stands. */
   stays = -Infinity;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
@@ -293,14 +295,14 @@ export class BroadcastStage {
       given.pose = { ...aimed, eye: o && w ? [to[0] + o[0] * w, to[1] + o[1] * w, to[2] + o[2] * w] : to };
     } else this.nearBy = this.nearOff = null;
     const m = this.moves.apply(given);
-    this.planned = out;
+    this.planned = out; if (out.cut || m.cut) this.lensOf = b;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
     this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov, ...(m.cut ? { cut: true } : {}) } : out;
     if (!asked && this.moved.fov > most) this.moved = { ...this.moved, fov: most };
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
-    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}), ...(going ? { wide: true as const } : {}) };
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}), ...(going && this.lensOf === b ? { wide: true as const } : {}) };
   }
 }
 

@@ -605,11 +605,11 @@ test('a Soul whose head is hidden from everywhere by what is right about it is f
 test('a wide of something going on shows its first Soul at a quarter of the frame at least, all of them in the picture; a wide of a place keeps its size', async () => {
   const { BroadcastStage, sequences } = await page(), cast: Record<string, Vec3> = { a: [0, 0, 0], b: [1.6, 0, 0.8], c: [0.2, 0, 1.9] };
   const wides = async (seed: number, ids: string[], activity: string, more: object) => {
-    const stage = new BroadcastStage(seed, await sequences(seed)), out: { why: string; share: number; whole: boolean }[] = []; let eye: Vec3 = [30, 6, 30], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity;
+    const stage = new BroadcastStage(seed, await sequences(seed)), out: { why: string; share: number; whole: boolean }[] = []; let eye: Vec3 = [30, 6, 30], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, told = false;
     for (let i = 0; i < 30 * 90; i++) {
       const t = i / 30, o = stage.shot({ key: 'scene:a', focus: 'a', members: ids, tier: 1, ...more }, { id: 'a', entities: Object.fromEntries(ids.map((id) => [id, { p: cast[id], yaw: 0, activity }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
       if (!o || o === 'reject' || !('pose' in o)) continue;
-      const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) cutAt = t;
+      const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) { cutAt = t; told = !!o.wide; } else assert.ok(told || !o.wide, `${t.toFixed(1)} s: told as a wide, with the lens of the picture before it`); // (#11381)
       if (p.cut && o.scale === 'W') { assert.equal(!!o.wide, activity === 'dance' && o.beat.why !== 'place'); const d = look.map((x, k) => x - eye[k]), n = Math.hypot(...d), z = [cast.a[0] - eye[0], .875 - eye[1], cast.a[2] - eye[2]].reduce((s, x, k) => s + x * d[k] / n, 0);
         out.push({ why: o.beat.why, share: 1.75 / (2 * z * Math.tan(shown * Math.PI / 360)), whole: ids.every((id) => onScreen(eye, look, shown, 16 / 9, cast[id]) && onScreen(eye, look, shown, 16 / 9, [cast[id][0], 1.75, cast[id][2]])) }); }
     }
