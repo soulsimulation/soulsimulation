@@ -727,7 +727,7 @@ export class FollowPlanner {
     const c = s.centre, seen = (x: Shot) => this.facesFrom(s, eyeOf(x, c[0], c[1], c[2], [0, 0, 0]), view.aspect), mine = seen(shot);
     const l = list.map((x) => ({ ...x, n: seen(x.shot) })).filter((x) => x.n > mine && this.aside(s, x.shot, view.eye)).sort((a, b) => b.n - a.n);
     // (#11329: a place that shows all of them with nothing before the lens is not given up for one that does not)
-    return l.length ? this.confirmed(t, s, l, undefined, false, !this.dullAt(eyeOf(shot, c[0], c[1], c[2], tmp2))) : null;
+    return l.length ? this.confirmed(t, s, l, undefined, false, this.dullAt(eyeOf(shot, c[0], c[1], c[2], tmp2))?.fair !== false) : null;
   }
   /** The faces of the scene: of its Souls where the page says them, else the subject's own. */
   private facesOf(s: Subject): number[] { return this.sceneIn?.faces?.length ? this.sceneIn.faces : s.faces; }
