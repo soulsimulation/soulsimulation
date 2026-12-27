@@ -261,6 +261,8 @@ fn comes_up_first(
     );
     if tag.contains("-mixed") {
         of_heights(&w, &MIXED);
+    } else if tag.contains("-nearly") {
+        of_heights(&w, &NEARLY);
     }
     let author = creator(0xe6);
     static_creator(&w, author.0);
@@ -429,6 +431,9 @@ fn comes_up_first(
 
 /// Six as tall as people are, mm: no two of them alike.
 const MIXED: [i64; 6] = [1_720, 1_840, 1_750, 1_700, 1_800, 1_760];
+
+/// Six of nearly one height: each may go in another's stead almost everywhere, and yet no two are alike.
+const NEARLY: [i64; 6] = [1_750, 1_800, 1_760, 1_750, 1_780, 1_770];
 
 /// The Souls of `w`, which isn't served yet, are as tall as `heights` has them, mm.
 fn of_heights(w: &Seeded, heights: &[i64]) {
@@ -1442,6 +1447,12 @@ fn i9142_six_of_different_heights_build_and_take_down_from_behind() {
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_of_nearly_one_height_build_and_take_down_from_behind() {
+    up_and_down_from("9142-nearly-behind", &FROM_BEHIND);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
 fn i9142_six_alike_build_and_take_down_from_before() {
     up_and_down_from("9142-alike-before", &FROM_BEFORE);
 }
@@ -1470,6 +1481,13 @@ fn i9142_six_joins_take_two_bays_of_two_storeys_down() {
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i9142_six_of_different_heights_take_two_bays_of_two_storeys_down() {
     row_comes_down("9142-down-mixed", 43, false);
+}
+
+/// The one who shuts the way to a place on another sheet of the floor is told from there: it goes itself, or stands back.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i9142_six_of_nearly_one_height_take_two_bays_of_two_storeys_down() {
+    row_comes_down("9142-down-nearly", 43, false);
 }
 
 /// The lower storey with its deck, on the same tall frames: no part of it goes past a floor.
