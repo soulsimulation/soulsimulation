@@ -18,6 +18,8 @@ pub(super) use lies_there::Lies;
 #[path = "engine/quiet.rs"]
 mod quiet;
 pub(super) use quiet::Quiet;
+#[path = "engine/stands_back.rs"]
+mod stands_back;
 #[path = "engine/who_carries.rs"]
 mod who_carries;
 pub(super) use who_carries::Failed;
@@ -438,7 +440,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
                 Until::At(_) | Until::Low(..) | Until::Near(_, _) => "a minute on".to_owned(),
             };
             let next = match (w.member, kept.back) {
-                (true, true) => format!(" Next, {by} stands back."),
+                (true, true) => stands_back::stands_back(&by),
                 (true, false) => " Next, both wait.".to_owned(),
                 (false, _) => format!(" Next, {by} moves away."),
             };
