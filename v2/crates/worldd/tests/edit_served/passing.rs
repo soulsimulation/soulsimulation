@@ -9,7 +9,9 @@ const OPENS: u64 = 28;
 const LOCKED: u64 = 29;
 /// Where the gate stands, mm: its leaf turns out of the hedge's ring, toward +z.
 const GATE: [i64; 2] = [40_000, -36_000];
-/// Beside it, where the leaf goes.
+/// Where a second one stands, in the ring's side opposite.
+const BACK: [i64; 2] = [40_000, -44_000];
+/// Beside the first, where its leaf goes.
 const STOOL: [i64; 2] = [39_300, -35_100];
 
 /// Flat ground of 128 m a side with a chair on it, far off.
@@ -135,6 +137,8 @@ struct Yard {
     w: Seeded,
     socket: PathBuf,
     gate: Id,
+    /// The second gate, where the gates have locks.
+    back: Option<Id>,
     stool: Id,
     _served: Served,
 }
@@ -200,18 +204,23 @@ async fn yard(name: &str, lock: bool) -> Yard {
         (F_LINE_WIDTH, int(3_000)),
         (F_OUTLINE, line(&ribbon)),
     ]);
-    let ops = vec![
+    let mut ops = vec![
         put(1, &kinds[0], w.ground, [0, 0], laid),
         put(2, &kinds[1], w.ground, GATE, BTreeMap::new()),
         put(3, &kinds[2], w.ground, STOOL, BTreeMap::new()),
     ];
+    if lock {
+        ops.push(put(4, &kinds[1], w.ground, BACK, BTreeMap::new()));
+    }
     let (got, _) = send(&mut ws, edit_batch_intent(&w, actor, 4, version, ops)).await;
     assert_eq!(got.kind, 1, "hedge, gate and stool stand: {got:?}");
     let (gate, stool) = (got.names[&2], got.names[&3]);
+    let back = got.names.get(&4).copied();
     Yard {
         w,
         socket,
         gate,
+        back,
         stool,
         _served: served,
     }
@@ -273,11 +282,12 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
 }
 
 /// #11442: one who locked the gate goes through it and it stays locked; another is told by name, is let out, is turned back
-/// when it is locked before them, and comes in once it is unlocked.
+/// when it is locked before them, and comes in once it is unlocked, by a second gate too when the first is locked before
+/// them.
 #[tokio::test(flavor = "multi_thread")]
 async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
     let y = yard("i11442-locked", true).await;
-    let (w, gate) = (&y.w, y.gate);
+    let (w, gate, back) = (&y.w, y.gate, y.back.expect("a second gate"));
     let [mut keeps, mut comes] = [0, 1].map(|_| {
         let s = connect_socket(&y.socket);
         s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
@@ -303,8 +313,10 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
     let (out, far, inside) = ([40, -32], [42, -26], [40, -40]);
     done(goes(&mut keeps, &mut own, one, out));
     done(goes(&mut comes, &mut theirs, other, far));
-    own += 1;
-    does(&mut keeps, w, one, own, "eden:lock", Some(gate));
+    for g in [gate, back] {
+        own += 1;
+        does(&mut keeps, w, one, own, "eden:lock", Some(g));
+    }
     locked(goes(&mut comes, &mut theirs, other, inside));
 
     // Its keeper, in and out: it opened and shut for each.
@@ -326,13 +338,26 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
     until(w, gate, false);
     assert_eq!(turns(w, gate), (8, false));
 
-    // Locked while the other is on the way in.
-    own += 1;
-    does(&mut keeps, w, one, own, "eden:unlock", Some(gate));
-    theirs += 1;
-    walk(&mut comes, w, other, theirs, inside[0] * M, inside[1] * M);
-    std::thread::sleep(Duration::from_secs(2));
-    own += 1;
-    does(&mut keeps, w, one, own, "eden:lock", Some(gate));
-    locked(socket_end(&mut comes));
+    // Locked while the other is on the way in: told, and with the second gate unlocked in by that one.
+    for round in [false, true] {
+        let first = if round { vec![gate, back] } else { vec![gate] };
+        for g in first {
+            own += 1;
+            does(&mut keeps, w, one, own, "eden:unlock", Some(g));
+        }
+        theirs += 1;
+        walk(&mut comes, w, other, theirs, inside[0] * M, inside[1] * M);
+        std::thread::sleep(Duration::from_secs(2));
+        own += 1;
+        does(&mut keeps, w, one, own, "eden:lock", Some(gate));
+        let got = socket_end(&mut comes);
+        if !round {
+            locked(got);
+            done(goes(&mut comes, &mut theirs, other, far));
+            continue;
+        }
+        done(got);
+        until(w, back, false);
+        assert_eq!(turns(w, back), (2, false), "it went round");
+    }
 }
