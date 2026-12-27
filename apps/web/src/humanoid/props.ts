@@ -7,12 +7,12 @@ import {faceMarks, facialHairGrid} from './beard.ts';
 
 export type HeadFit = {cz: number; rx: number; rz: number; top: number; eye: [number, number, number]; eyeX: number; templeX: number};
 export type TorsoFit = {back: number; front: number; chestY: number; hipsY: number};
-type Piece = {geo: THREE.BufferGeometry; slot: (typeof SLOTS)[number]; role: number; rough: number; bone: number};
+type Piece = {geo: THREE.BufferGeometry; slot: (typeof SLOTS)[number]; role: number; rough: number; bone: number; /** goes with this geometry instead, each vertex as the nearest of its own (a strap over chest and waist) */ on?: THREE.BufferGeometry};
 const ROLE = {cloth: 2, leather: 4, trinket: 9, eye: 8};
 const S = (s: (typeof SLOTS)[number]) => SLOTS.indexOf(s);
 
 /** Flat-shaded, indexed copy with skin/info attributes in the kit's formats (merges with kit parts). */
-export function skinned({geo, slot, role, rough, bone}: Piece): THREE.BufferGeometry {
+export function skinned({geo, slot, role, rough, bone, on}: Piece): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo.clone();
   g.deleteAttribute('uv'); g.computeVertexNormals();
   const n = g.attributes.position.count, out = new THREE.BufferGeometry();
@@ -22,6 +22,9 @@ export function skinned({geo, slot, role, rough, bone}: Piece): THREE.BufferGeom
   out.setAttribute('normal', nor);
   const j = new Uint8Array(n * 4), w = new Uint8Array(n * 4), info = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) { j[i * 4] = bone; w[i * 4] = 255; info.set([S(slot), role, Math.round(rough * 255), 0], i * 4); }
+  if (on) { const P = g.attributes.position, O = on.attributes.position, J = on.attributes.skinIndex, W = on.attributes.skinWeight;
+    for (let i = 0; i < n; i++) { let best = 0, d = Infinity; for (let k = 0; k < O.count; k++) { const e = (P.getX(i) - O.getX(k)) ** 2 + (P.getY(i) - O.getY(k)) ** 2 + (P.getZ(i) - O.getZ(k)) ** 2; if (e < d) { d = e; best = k; } }
+      for (let c = 0; c < 4; c++) { j[i * 4 + c] = J.getComponent(best, c); w[i * 4 + c] = Math.round(W.getComponent(best, c) * 255); } } }
   out.setAttribute('skinIndex', new THREE.BufferAttribute(j, 4)); out.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4, true));
   out.setAttribute('hinfo', new THREE.BufferAttribute(info, 4));
   out.setIndex(Array.from({length: n}, (_, i) => i));
@@ -178,7 +181,7 @@ export function bagPieces(kind: Look['bag'], fit: TorsoFit, bones: {chest: numbe
   const hx = 0.19, hy = fit.hipsY + 0.04, hz = 0.03;
   const path: [number, number][] = [[-0.1, cy + 0.12], [-0.05, cy + 0.02], [0.03, cy - 0.1], [0.1, cy - 0.21], [0.16, cy - 0.3]];
   const pieces = [leather(at(bag, hx, hy, hz), bones.hips), leather(at(flap, hx, hy + 0.045, hz + 0.002), bones.hips, 'gearDark')];
-  for (const side of [1, -1] as const) for (const g of drape(top, path, side, 0.028, 0.009)) pieces.push(leather(g, bones.chest, 'gearDark'));
+  for (const side of [1, -1] as const) for (const g of drape(top, path, side, 0.028, 0.009)) pieces.push({...leather(g, bones.chest, 'gearDark'), on: top}); // (#11303: held stiff by the chest it stood off a bent back, and whoever lay down lay on it)
   const zf = surfaceZ(top, -0.1, cy + 0.12, 1) ?? fit.front, zb = surfaceZ(top, -0.1, cy + 0.12, -1) ?? fit.back;
   pieces.push(leather(bar(new THREE.Vector3(-0.1, cy + 0.135, zf), new THREE.Vector3(-0.1, cy + 0.135, zb), 0.028, 0.009, new THREE.Vector3(0, 1, 0)), bones.chest, 'gearDark'));
   return pieces;
