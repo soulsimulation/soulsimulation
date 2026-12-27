@@ -892,10 +892,10 @@ export const GESTURE_SPAN_TAIL = 500_000;
 const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
-export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number } | null {
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number; meets?: Gesture['meets'] } | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
-  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: g.meets } : {}) } : null;
 }
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);

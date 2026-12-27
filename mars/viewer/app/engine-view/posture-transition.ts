@@ -204,6 +204,8 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
   }
   const out: ActivityFrame = { ...near, pairedContact: !!(prev?.pairedContact || cur?.pairedContact), hands: hands[0] || hands[1] ? hands : null, handW: w, rootHands: undefined, places: places[0] || places[1] ? places : undefined, lying: lying ? { ...lying, raise: mix(prev?.lying?.raise, cur?.lying?.raise) } : null,
     feetOut: mix(prev?.feetOut, cur?.feetOut), hop: mix(prev?.hop, cur?.hop), lean: mix(prev?.lean, cur?.lean), side: mix(prev?.side, cur?.side), look: mix(prev?.look, cur?.look) };
+  // #11263: on the way to a greeting's place, or cut off there: its share is the frame's that has it
+  const meet = cur?.meet ?? prev?.meet; if (meet) out.meet = { ...meet, k: meet.k * (cur?.meet ? prev?.hands ? k : 1 : 1 - k) };
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
   if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
   if (prev?.pitch !== undefined || cur?.pitch !== undefined) out.pitch = mix(prev?.pitch, cur?.pitch);

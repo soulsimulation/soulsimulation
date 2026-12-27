@@ -101,6 +101,9 @@ export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the 
    *  how far above this body's shoulders that is (half the partner's shoulder height less its own, m), and this body's
    *  shoulder half-width, so a short and a tall Soul's fists meet. Undefined: the frames' standard body. */
   meetUp?: number; shHalf?: number;
+  /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
+   *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
+  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number] };
 instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
@@ -168,6 +171,9 @@ export type ActivityFrame = {
   /** #8653: [left, right]: that hand's goal is only where it rests while the other does the work. When it holds a thing it
    *  keeps it where a carried thing is held instead (humans.ts). */
   rest?: [boolean, boolean];
+  /** #11263: the hand that has a goal is on its way (`k`, 0–1) to a place in the world where it meets another's, `at` (metres): its palm
+   *  `off` it, its fingers along `fingers`, its palm to `faces` ([forward, outward, up] of this body). humans.ts puts it there. */
+  meet?: { at: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal };
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
   /** Torso lean (rad, + forward) and side lean (rad, + to the right). */
@@ -201,8 +207,13 @@ const SING_REACH = 1.1;
 export const SING_LET_GO = 1.0;
 /** One-off gestures whose pose is still out when their move ends (a greeting's bow and point are 1.15 s, their arcs
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
-export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point']);
+export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point', 'handshake', 'high-five', 'fist-bump', 'hug']);
 export const GESTURE_RETURN = 0.5;
+/** #11263: the library's times of what two do to each other (content/moves), s: they touch, begin to let go, are back. Used where the
+ *  take brings none (an old recording). */
+const GREETS: Readonly<Record<string, readonly [number, number, number]>> = { handshake: [0.6, 1.8, 2.3], 'high-five': [0.4, 0.4, 0.8], 'fist-bump': [0.4, 0.4, 0.8], hug: [0.7, 2.2, 2.8] };
+/** Where an empty hand hangs, from its shoulder: a greeting's hand sets out from there and comes back to it. */
+const HANGS: HandGoal = [0.06, 0.02, -0.6];
 export { LOOPED, ONE_HAND_GESTURES } from './one-hand-gestures.ts';
 /** The arm the shared rigs' authored Wave clip (people.ts EXTRA_CLIPS) raises: the body's left. */
 export const WAVE_CLIP_HAND = 'left';
@@ -279,9 +290,15 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     const out = activityFrame(activity, base, seconds, id, { ...opts, released: undefined, since: opts.priorAge });
     if (!out) return out;
     const w = 1 - S(Math.min(1, opts.released / GESTURE_RETURN));
-    out.lean *= w; out.look *= w; out.side *= w; out.handW = [w, w];
+    out.lean *= w; out.look *= w; out.side *= w; out.handW = [w * (out.handW?.[0] ?? 1), w * (out.handW?.[1] ?? 1)];
     return out;
   }
+  const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
+  const greets = () => since <= met[0] ? S(Math.max(0, since / Math.max(1e-6, met[0]))) : 1 - S(Math.max(0, Math.min(1, (since - met[1]) / Math.max(1e-6, met[2] - met[1]))));
+  const paired = (k: number, to: HandGoal, held: Omit<NonNullable<ActivityFrame['meet']>, 'at' | 'k'>) => { f.pairedContact = true; const at = opts.meets?.at;
+    f.hands = [null, at ? HANGS : [0, 1, 2].map((i) => HANGS[i] + (to[i] - HANGS[i]) * k) as unknown as HandGoal]; if (at) f.meet = { at, k, ...held };
+    // it leaves the arm as it was found over the first half of the way: hanging or on a thigh
+    f.handW = [1, S(Math.max(0, Math.min(1, since / Math.max(1e-6, met[0] / 2))))]; };
   const own = ownDrawing(activity), keys = opts.keys ?? KEYED.get(activity) ?? (own?.keys ? { keys: own.keys, us: own.us, loop: own.loop } : undefined);
   if (keys) return keyed(f, keys, since);
   if (own || CLIPPED.has(activity)) return f;
@@ -397,19 +414,19 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'listen': { const nod = Math.max(0, Math.sin(t * 0.5) - 0.9) * 4;
       f.hands = [[0.24, -0.1, down + 0.02], [0.26, -0.08, down + 0.02]]; f.look = 0.05 + 0.15 * nod; return f; }
     // together/1 paired gestures: the meeting points are on the line between the two bodies (mid = half the gap)
-    case 'handshake': { f.pairedContact = true; const pump = Math.sin(since * 9) * 0.035 * S(Math.min(1, since / 0.6)), k = env(0.6, 2.9);
-      f.hands = [null, [0.06 + (mid - 0.06) * k, 0.02 - (MH + 0.02) * k, -0.62 + (1.0 - SH + MEET + 0.62) * k + pump]]; f.lean = 0.05 * k; f.look = 0.12; return f; }
-    case 'high-five': { f.pairedContact = true; const k = since < 0.83 ? S(since / 0.83) : 1 - S((since - 0.9) / 0.9);
-      f.hands = [null, [0.06 + (mid - 0.1 - 0.06) * k, 0.08 - (MH + 0.03) * k, -0.55 + (1.95 - SH + MEET + 0.55) * k]]; f.look = -0.25 * k; return f; }
-    // #8129: the right fist out to the partner's at chest height, knuckles meeting on the line between the bodies, and back,
-    // inside the move's 0.8 s (content/moves/fist_bump.json): out by 0.3 s, held to 0.5 s, down by 0.8 s
-    case 'fist-bump': { f.pairedContact = true; const k = since < 0.3 ? S(Math.max(0, since / 0.3)) : 1 - S(Math.max(0, Math.min(1, (since - 0.5) / 0.3)));
-      f.hands = [null, [0.06 + (mid - 0.04 - 0.06) * k, 0.02 - (MH + 0.02) * k, -0.6 + (1.18 - SH + MEET + 0.6) * k]]; f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
-    case 'hug': { f.pairedContact = true; const k = env(0.9, 4.4), sway = Math.sin(since * 1.6) * 0.05 * k;
+    // #11263: what two do to each other goes by the world's times: out to where they meet until it has them touch, there until it lets
+    // them go, back by its end. The way there is one for all; an act says only how the hand is held.
+    case 'handshake': { const k = greets(), shake = Math.sin(Math.max(0, since - met[0]) * 9) * 0.035 * k;
+      paired(k, [mid, -MH, 1.0 - SH + MEET + shake], { off: [0, 0.015, shake], fingers: [1, 0, 0.1], faces: [0, -1, 0] }); f.curl = [0, 0.35 * k]; f.lean = 0.05 * k; f.look = 0.12 * k; return f; }
+    case 'high-five': { const k = greets();
+      paired(k, [mid - 0.015, -MH, 1.7 - SH + MEET], { off: [-0.015, 0, 0], fingers: [0.1, 0, 1], faces: [1, 0, 0] }); f.curl = [0, 0]; f.look = -0.15 * k; return f; }
+    case 'fist-bump': { const k = greets(); // #8129: the knuckles meet
+      paired(k, [mid - 0.06, -MH, 1.15 - SH + MEET], { off: [-0.06, 0, 0], fingers: [1, 0, 0], faces: [0, 0, -1] }); f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
+    case 'hug': { f.pairedContact = true; const k = greets(), sway = Math.sin(since * 1.6) * 0.05 * k;
       // both arms around the other's upper back: one over the shoulder, one under the arm; a little forward lean and sway
       // the hands reach past the partner's flanks to the middle of their back (gap + a torso's depth ahead)
       f.hands = [[0.08 + (mid * 2 + 0.02 - 0.08) * k, 0.1 - (HALF + 0.02) * k, -0.55 + (-0.1 + 0.55) * k], [0.08 + (mid * 2 - 0.04 - 0.08) * k, 0.1 - (HALF + 0.05) * k, -0.55 + (-0.36 + 0.55) * k]];
-      f.lean = 0.1 * k; f.side = sway; f.look = -0.05; return f; }
+      f.lean = 0.1 * k; f.side = sway; f.look = -0.05 * k; return f; }
     case 'give': case 'take': { f.pairedContact = true; const k = env(0.7, 2.0), right = activity === 'give' ? 0.06 : -0.06;
       f.hands = [null, [0.1 + (mid - 0.1) * k, 0.04 - (MH + right) * k, -0.6 + (1.05 - SH + MEET + 0.6) * k]]; f.look = 0.3 * k; return f; }
     case 'clap': { const c = Math.abs(Math.sin(t * Math.PI * 2.2)), k = S(Math.min(1, since / 0.4));
