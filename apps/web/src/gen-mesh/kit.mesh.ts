@@ -166,7 +166,7 @@ const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? `${sh.m
 export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string, unknown> = {}, state?: Record<string, unknown>): string {
   return args.shapes.some((s) => s.when) ? args.shapes.map((s) => (s.when ? (kitWhen(s.when, params, state ?? {}) ? '1' : '0') : '')).join('') : '';
 }
-export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; plant?: 'tree' | 'small' | null }): THREE.Group {
+export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; args?: Record<string, unknown>; plant?: 'tree' | 'small' | null }): THREE.Group {
   // K2 hook: the same expansion runs before physics and before mesh construction.
   const args = expandKitProgram(input, ctx.params);
   const root = new THREE.Group();
@@ -195,7 +195,7 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     if (k.startsWith('water')) return rippleMaterial(matForBase(k)); // W2: fountain water ripples
     return matForBase(k);
   };
-  const gain = typeof ctx.args?.glow_gain === 'number' ? ctx.args.glow_gain : 1; // a creator's glow of a dark paint shines stronger (v2-engine/own-lights.ts)
+  const said = (input as { glow_gain?: unknown } | null)?.glow_gain ?? ctx.args?.glow_gain, gain = typeof said === 'number' ? said : 1; // a creator's glow of a dark paint shines stronger (v2-engine/own-lights.ts)
   const matForBase = (k: string): THREE.Material => {
     if (args.v !== 2) return k === 'glass' ? ctx.materials.get('glass', undefined, { vertexColors: true }) : k === 'water' ? ctx.materials.get('water', undefined, { vertexColors: true }) : k === 'glow' ? ctx.materials.get('emissive', undefined, { vertexColors: true, glow: 0.8 }) : ctx.materials.get('paint', undefined, { vertexColors: true });
     const [kind, level] = k.split(':');
