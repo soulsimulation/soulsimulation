@@ -30,5 +30,17 @@ export const speechLook=(c:ConversationChoice,camera:{cameraMode?:string;flyingT
  *  wide one (a phone on its side): there the words go over the heads until the bar is closed or lower. So they do on a phone that `follows` a Soul: its feet and its name
  *  plate stand just above the lowest bar, right where the lines would (#11107). */
 export const noRoomOver=(up:number,wide:number,high:number,follows=false)=>up>0&&(follows&&wide<=700||high-up-(wide<=1000?130:90)<high*(wide<=700?.5:1/3));
+type Box={left:number;right:number;top:number;bottom:number};
+/** How far up, px, words over the heads have to go so that none is behind `bar`, nor two that went up behind one another. */
+export function liftOver(bar:Box|undefined,words:readonly Box[],gap=6):number[]{
+ const beside=(a:Box,b:Box)=>Math.min(a.right,b.right)<=Math.max(a.left,b.left),stood:Box[]=[],by=words.map(()=>0);if(!bar)return by;
+ // the lowest first: it stands right above the bar, the others over it
+ for(const i of words.map((_,i)=>i).sort((a,b)=>words[b]!.bottom-words[a]!.bottom)){
+  const w=words[i]!;if(beside(w,bar)||w.bottom<=bar.top-gap||w.top>=bar.bottom)continue;
+  let foot=bar.top-gap;for(const o of stood)if(!beside(w,o))foot=Math.min(foot,o.top-gap);
+  by[i]=Math.ceil(w.bottom-foot);stood.push({...w,top:w.top-by[i]!,bottom:w.bottom-by[i]!});
+ }
+ return by;
+}
 /** Who spoke within this time is in the conversation still (as Broadcast's CONVERSATION_RECENT). */
 export const RECENT_MS=40_000;

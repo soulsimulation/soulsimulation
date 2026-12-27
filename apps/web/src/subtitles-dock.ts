@@ -5,7 +5,7 @@ import type {WorldViewerState} from './WorldViewer.ts';
 import type {DialogueThread} from './dialogue-threads.ts';
 import type {SubtitleStage} from './subtitles.ts';
 import {session,watchSession} from './auth-session.ts';
-import {conversationChoice,noRoomOver,onConversationChoice,RECENT_MS,speechLook,type SpeechLook} from './conversation-look.ts';
+import {conversationChoice,liftOver,noRoomOver,onConversationChoice,RECENT_MS,speechLook,type SpeechLook} from './conversation-look.ts';
 import {showSpeech} from './dialogue-speaking.ts';
 import {quietly} from './quietly.ts';
 import {loadSubtitles,subtitlesPiece,SUBTITLES_AGAIN_MS,type SubtitlesPiece} from './subtitles-load.ts';
@@ -48,6 +48,19 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  });
  useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
  return up;
+}
+/** Words over a head that would lie behind the Build bar or its tray stand above it, one over the other (#11039: a phone on its side, where the
+ *  subtitles have no room and the tray covers half the picture). */
+export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:number){
+ const lifted=useRef(new Set<HTMLElement>());
+ useEffect(()=>{
+  const frame=root.current,bar=build>0?frame?.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined;if(!frame||!bar&&!lifted.current.size)return;
+  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).translate.split(' ')[1]??'0')||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up}};}):[],by=liftOver(bar,words.map(w=>w.at));
+  const up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
+  words.forEach(({el},i)=>{if(by[i])el.style.translate=`0 ${-by[i]!}px`;});
+  for(const el of lifted.current)if(!up.has(el))el.style.translate='';
+  lifted.current=up;
+ });
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. `piece`: null until it has loaded. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean,piece:SubtitlesPiece|null):{look:SpeechLook;wanted:readonly string[]}{
