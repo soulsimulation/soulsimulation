@@ -197,11 +197,12 @@ test('dedicated seats, floor, locomotion, paired and held owners ignore upright 
     {activity:'idle',formPress:[{hand:'left',start:0,contact:250000,end:550000}]},
     {activity:'jump',activityAge:.4},
   ];
-  const draw=(extra:Partial<SampledHuman>,history:boolean,speaking=false)=>{
+  // (#11203: a raised hand does go over into a greeting and a hop: wave-reads.test.ts; a nod leaves nothing to go over)
+  const draw=(extra:Partial<SampledHuman>,history:boolean,speaking=false,from=extra.partner||extra.activity==='jump'?'nod':'wave')=>{
     const views=new HumanViews();views.setTemplates([source]);
     try{
       const sample:SampledHuman={id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:'nod',activityAge:.1,...extra};
-      if(history)sample.clipOrigin={age:.1,sample:{id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:'wave',activityAge:.6}};
+      if(history)sample.clipOrigin={age:.1,sample:{id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:from,activityAge:.6}};
       views.setFrame([sample,{id:'partner',p:[.85,0,0],yaw:Math.PI,walk:0,walkDist:0,activity:'handshake',activityAge:.7,partner:id}],.3);
       if(speaking)views.setSpeaking(new Set([id]));views.render(1);
       return {points:views.meshPoints(id,1),root:views.bodyObject(id)!.position.toArray(),bones:views.bones()[id]};

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
-import {takesPlace} from './newly-come.ts';
+import {takesPlace,unseen} from './newly-come.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
 import {dressedByName,compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/first-load.ts';
 
@@ -303,7 +303,8 @@ export class StaticBatchOwner{
     if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     // drawn in the batch's place as soon as something in it moves: the new look must not take them for new (rendering/look/first-picture.ts)
-    for(const b of built)for(const s of b.sources)takesPlace(s.mesh);
+    // and so must a batch itself be drawn at once if any of it has been seen (asked before its sources are marked)
+    for(const b of built){if(!b.sources.every(s=>unseen(s.mesh)))takesPlace(b.mesh);for(const s of b.sources)takesPlace(s.mesh);}
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
     this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;this.givenUp=0;
     built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
