@@ -13,7 +13,8 @@
 //!
 //! No thing and no Soul moves for it. A thing keeps what it has, and the next start tries again, when a real box would
 //! come nearer to a Soul, to a place where somebody sits or lies or to another thing than its old box was; when something
-//! stands on top of its old box and the real ones have no top at that very height there; and, of a ride whose places move, when a Soul is in one of them.
+//! stands on top of its old box and the real ones have no top at that very height there; and, of a ride whose places
+//! move, when a Soul is in one of them.
 use super::penetration::intersects;
 use super::*;
 use replica::kinds::defined;
@@ -209,7 +210,8 @@ fn placed(rows: &Value, at: &Xform) -> Option<Vec<Solid>> {
 
 impl Engine {
     /// `id`, a thing of `kind` and `entry` with `fields`, where it was put down and has the box of its size though its
-    /// entry lists real boxes, or where it is low and has the one of its highest part (#11397). `rows`: its slots field as this start leaves it.
+    /// entry lists real boxes, or where it is low and has the one of its highest part (#11397). `rows`: its slots field as
+    /// this start leaves it.
     pub(super) fn outdated(
         &self,
         (id, kind): (Id, &str),
