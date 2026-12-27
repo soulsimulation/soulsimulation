@@ -204,6 +204,10 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
   }
   const out: ActivityFrame = { ...near, pairedContact: !!(prev?.pairedContact || cur?.pairedContact), hands: hands[0] || hands[1] ? hands : null, handW: w, rootHands: undefined, places: places[0] || places[1] ? places : undefined, lying: lying ? { ...lying, raise: mix(prev?.lying?.raise, cur?.lying?.raise) } : null,
     feetOut: mix(prev?.feetOut, cur?.feetOut), hop: mix(prev?.hop, cur?.hop), lean: mix(prev?.lean, cur?.lean), side: mix(prev?.side, cur?.side), look: mix(prev?.look, cur?.look) };
+  // #11263: a hand on the way to a greeting's place, or cut off there: its share is the frame's that has it; the other hand goes its own way
+  const meet = (i: 0 | 1) => { const c = cur?.meet?.[i], m = c ?? prev?.meet?.[i]; return m ? { ...m, k: m.k * (!c ? 1 - k : prev?.hands?.[i] ? k : 1) } : null; };
+  if (cur?.meet || prev?.meet) out.meet = [meet(0), meet(1)];
+  if (cur?.fist || prev?.fist) out.fist = [mix(prev?.fist?.[0], cur?.fist?.[0]), mix(prev?.fist?.[1], cur?.fist?.[1])];
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
   if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
   if (prev?.pitch !== undefined || cur?.pitch !== undefined) out.pitch = mix(prev?.pitch, cur?.pitch);

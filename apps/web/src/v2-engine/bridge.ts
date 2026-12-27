@@ -208,6 +208,12 @@ const handIn = (look: Record<string, unknown> | undefined, slot: number | null |
 /** #11237: how high a body of 1.75 m holds a hand out to another, mm: standing over its ground, sitting over its seat; and how far
  *  each of the two hands is from the middle of the thing between them. */
 const MEET_UP = { stands: 1050, sits: 450, side: 40 };
+/** #11263: the same for two who greet each other, by the activity drawn: their palms or fists meet in the middle. As MEET_UP a
+ *  listed stand-in: the world says who, when and with which hand, not how high. */
+const GREET_UP: Readonly<Record<string, typeof MEET_UP>> = { handshake: { stands: 1000, sits: 400, side: 0 }, 'high-five': { stands: 1700, sits: 1100, side: 0 }, 'fist-bump': { stands: 1150, sits: 550, side: 0 } };
+/** How high the hand of a body of 1.75 m gets with another before it, mm over the ground, and over a seat: two of unequal height meet
+ *  no higher than the smaller one reaches. */
+const HAND_TOP = { stands: 1820, sits: 960 };
 /** How tall a body is drawn, as a share of 1.75 m: its look's `height`; 1 for a look that names none. */
 const tallOf = (look: Record<string, unknown> | undefined): number => {
   const h = (look?.params as { height?: unknown } | undefined)?.height;
@@ -444,6 +450,10 @@ export class V2Bridge {
       const touch = !g || !m.target || m.target === m.body || !m.contact ? null
         : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
       if (g && touch) g.touch = touch;
+      // #11263: where the two meet; none for one who is on something under way, whom a place in the world would stay behind
+      const goes = (id: string) => { const n = this.nodes.get(id); return this.aboard(id) || !!n && n.slot !== null && (this.onCourseFrame(n.parent, n.slot) || this.places.has(seatKey(n.parent ?? '', n.slot))); };
+      const greet = g?.meets && !goes(m.body) && !goes(m.target!) && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];
+      if (meet) g!.meets!.at = [meet[0] / 1000, meet[2] / 1000, meet[1] / 1000];
       // A later target/ancestor pose in this part cannot supply a point's earlier arm bearing.
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
@@ -704,13 +714,14 @@ export class V2Bridge {
    *  The world keeps a held thing at its holder's own point, on the ground: no place for a hand to go to. So they meet halfway
    *  between the two, at the height the two hold a hand out (MEET_UP), each on its own side of the thing. A listed stand-in:
    *  the world says who gives, who takes and when. Null while the page has not placed them both. */
-  private handsMeet(giver: string, taker: string, t: number): [giver: [number, number, number], taker: [number, number, number]] | null {
+  private handsMeet(giver: string, taker: string, t: number, meet = MEET_UP): [giver: [number, number, number], taker: [number, number, number]] | null {
     const [a, b] = [giver, taker].map((id) => {
-      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat;
-      return p && { x: p[0], z: p[2], up: p[1] + (seat && !seat.ride ? seat.height + MEET_UP.sits * tallOf(track!.drawn?.drawn.look) : MEET_UP.stands * tallOf(track!.drawn?.drawn.look)) };
+      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat, tall = tallOf(track?.drawn?.drawn.look);
+      const how = seat && !seat.ride ? 'sits' : 'stands', over = p && p[1] + (how === 'sits' ? seat!.height : 0);
+      return p && { x: p[0], z: p[2], up: over! + meet[how] * tall, top: over! + HAND_TOP[how] * tall };
     });
     if (!a || !b) return null;
-    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, MEET_UP.side / (Math.hypot(dx, dz) || 1)), up = (a.up + b.up) / 2;
+    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, meet.side / (Math.hypot(dx, dz) || 1)), up = Math.min((a.up + b.up) / 2, a.top, b.top);
     const on = (k: number): [number, number, number] => [a.x + dx * k, a.z + dz * k, up];
     return [on(0.5 - side), on(0.5 + side)];
   }
