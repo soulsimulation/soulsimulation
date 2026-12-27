@@ -141,17 +141,26 @@ impl Engine {
             idle.retain(|m| {
                 !l.sent.contains(&m.body) && self.may_send(tree, c, (plan, holds.lift.0), m)
             });
-            let goes = idle.into_iter().filter_map(|m| {
-                let at = c.body(m.body)?.pose.position;
-                let step = self.stand_back(tree, b, (build, plan), &[m], now).pop()?;
-                let off = way.map_or(0, |way| off_way(at, way));
-                (apart(at, step.1.to.0) >= GOES)
-                    .then_some(((named != Some(m.body), off, m.body), step))
+            // Each where it is over the ground the part is carried on, somebody up on the build as well.
+            let ground = self.carries.get(&holds.crew).map(|k| k.ground);
+            let mut near: Vec<_> = (idle.into_iter())
+                .filter_map(|m| {
+                    let at = stands_on(tree, c, ground?, m.body).ok()?;
+                    let off = way.map_or(0, |way| off_way(at, way));
+                    Some(((named != Some(m.body), off, m.body), at, m))
+                })
+                .collect();
+            near.sort_by_key(|(k, ..)| *k);
+            let goes = near.into_iter().find_map(|(_, at, m)| {
+                let step = (self.stand_back(tree, b, (build, plan), &[m], now)).pop()?;
+                (apart(at, step.1.to.0) >= GOES).then_some(step)
             });
-            if let Some((_, (id, step))) = goes.min_by_key(|(k, _)| *k) {
+            if let Some((id, step)) = goes {
                 self.step_clears.insert(id, step);
                 l.sent.insert(id);
                 l.last = Some((id, now));
+                // The next one once this one is out of the way, or the crew has stood long enough for it.
+                l.again = now + STANDS;
             }
         }
         if let Some(q) = self.quiets.get_mut(&build) {
