@@ -63,6 +63,27 @@ test('outer-face marks survive the worker hand-off (raw -> fromRaw)', async () =
   assert.deepEqual([...f], [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0], 'the plus (outer) face only');
 });
 
+test('a wall under a sill or the eaves says how far below that edge a place lies, inner faces and other pieces do not, also over the worker (#11531)', async () => {
+  const { Builder } = await import('./building-kit.ts'), { DRIP } = await import('./drip.ts');
+  const b = new Builder();
+  b.wallSlab(0, 2, 0, 1.2, -0.1, 0.1, '#aa5544', '#eeeeee', { outer: 1, top: '#aa5544' });
+  b.wallSlab(2, 4, 0, 3, -0.1, 0.1, '#eeeeee', '#aa5544', { outer: -1, top: '#aa5544' });
+  b.wallSlab(4, 6, 0, 3, -0.1, 0.1, '#aa5544', '#eeeeee', { outer: 1 });
+  b.wallSlab(6, 8, 0, 9, -0.1, 0.1, '#aa5544', '#eeeeee', { outer: 1, top: '#aa5544' });
+  const again = Builder.fromRaw(b.raw()); again.finish = { wall: 0, roof: 0 };
+  const g = ([...again.emit(new MaterialLib()).groups.values()][0].children[0] as THREE.Mesh).geometry, f = g.attributes.edenFace, p = g.attributes.position, n = g.attributes.normal;
+  let under = 0;
+  for (let i = 0; i < f.count; i++) {
+    if (Math.abs(n.getY(i)) > 0.5) continue;
+    const x = p.getX(i), corners = p.getX(i - i % 3) + p.getX(i - i % 3 + 1) + p.getX(i - i % 3 + 2);
+    const [from, top] = corners < 6 ? [0, 1.2] : corners < 12 ? [2, 3] : corners < 18 ? [4, 0] : [6, 9];
+    if (from === 2 ? n.getZ(i) > 0 : n.getZ(i) < 0) { assert.equal(f.getX(i), 0, `inner face at ${x}`); continue; }
+    if (!top) { assert.equal(f.getX(i), 1); continue; }
+    under++; assert.ok(Math.abs(f.getX(i) - Math.max(2 - (top - p.getY(i)) / DRIP, 0.6)) < 1e-6 && f.getX(i) > 0.5, `${x}: ${f.getX(i)}`);
+  }
+  assert.equal(under, 18);
+});
+
 test('a building whose stair keeps a body clear keeps its shutters, flower boxes and finish (#8772)', () => {
   const library = coreLibrary(), seed = (ref: string) => {
     const def = library.get(ref)!, args = def.make.kind === 'gen' ? def.make.args ?? {} : {};
