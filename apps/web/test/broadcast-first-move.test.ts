@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { arrivalMark } from '../src/arrival-marks.ts';
+import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
+import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+
+// #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
+type V3 = [number, number, number];
+const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const turned = (a: Look, b: Look) => { const d = (p: Look) => { const v = p.target.map((x, i) => x - p.position[i]), l = Math.hypot(...v); return v.map(x => x / l); }, [u, v] = [d(a), d(b)]; return Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])) * 180 / Math.PI; };
+const air: Drawn = { clear: () => true, open: () => true };
+/** Boxes `[x0, y0, z0, x1, y1, z1]`, sampled every 20 cm. */
+const boxes = (list: readonly (readonly number[])[]): Drawn => {
+  const inside = (p: readonly number[], r = 0) => list.some(b => [0, 1, 2].every(i => p[i] > b[i] - r && p[i] < b[i + 3] + r));
+  return { clear: (p, r) => !inside(p, r), open: (a, b) => { const n = Math.ceil(apart(a, b) / .2); for (let i = 0; i <= n; i++) if (inside(a.map((x, k) => x + (b[k] - x) * i / n))) return false; return true; } };
+};
+const over: Look = { position: [80, 60, 80], target: [0, 3, 0], fov: 45 };
+const scene = (at: readonly number[], from: readonly number[]): Look => ({ position: [at[0] + from[0], at[1] + 2, at[2] + from[1]], target: [at[0], at[1] + 1, at[2]], fov: 45 });
+const found = (a: Look, b: Look, drawn = air, bodies: V3[] = []) => { const s = new Search(a, b, bodies); s.go(drawn, () => false); return s.found; };
+
+test('a move sets off and arrives softly, within its speed and turn, in 8 to 14 s by the distance, at the scene\'s own picture and with the overview\'s lens', () => {
+  let short = 0, long = 0;
+  for (const [a, b] of [[over, scene([0, 0, 0], [6, 5])], [over, scene([30, 0, -20], [5, 6])], [{ position: [30, 18, 5], target: [0, 2, 0], fov: 45 } as Look, scene([4, 0, 0], [6, 0])], [{ position: [200, 110, 60], target: [0, 0, 0], fov: 45 } as Look, scene([-20, 0, 10], [6, 3])]] as const) {
+    const f = found(a, b)!; assert.ok(f, 'a way'); const m = new FirstMove(f), seen: Look[] = [m.picture(0, a, b)];
+    while (!m.arrived) seen.push(m.picture(1 / 30, a, b));
+    assert.ok(apart(seen[0].position, a.position) < 1e-6 && turned(seen[0], a) < 1e-4, 'from the overview as it stands'); const end = seen.at(-1)!;
+    assert.ok(apart(end.position, b.position) < 1e-6 && apart(end.target, b.target) < 1e-6, 'to the scene as it stands');
+    assert.ok(f.m.seconds >= 8 && f.m.seconds <= 14); short = short || f.m.seconds; long = f.m.seconds;
+    const speeds = seen.slice(1).map((q, i) => apart(q.position, seen[i].position) * 30), top = Math.max(...speeds);
+    assert.ok(speeds[3] < top * .1 && speeds.at(-3)! < top * .1, 'softly');
+    for (let i = 1; i < speeds.length; i++) assert.ok(Math.abs(speeds[i] - speeds[i - 1]) < top * .06, 'no hop in its speed');
+    assert.ok(seen.every(q => q.fov === 45)); for (let i = 1; i < seen.length; i++) assert.ok(turned(seen[i], seen[i - 1]) * 30 <= FIRST_MOVE.turn * FIRST_MOVE.most + .1);
+  }
+  assert.ok(long > short || long === 14);
+});
+
+test('it goes round what stands in the way, and there is none where no bow is free', () => {
+  const b = scene([0, 0, 0], [6, 5]), plain = found(over, b)!.way, half = plain.eye(.5), wall = [half[0] - 6, 0, half[2] - 6, half[0] + 6, half[1] + 4, half[2] + 6], w = boxes([wall]);
+  const f = found(over, b, w)!; assert.ok(f, 'another bow');
+  for (let x = 0; x <= 1; x += .005) assert.ok(w.clear(f.way.eye(x), .5), `${x}`);
+  assert.equal(found(over, b, { clear: p => p[1] > 8 && p[1] < 50, open: () => false }), null);
+  const body: V3 = [plain.eye(.7)[0], plain.eye(.7)[1] - 1, plain.eye(.7)[2]], g = found(over, b, air, [body]); assert.ok(!g || g.way !== plain); if (g) for (let x = 0; x <= 1; x += .005) assert.ok(apart(g.way.eye(x), [body[0], body[1] + 1, body[2]]) > 1.5);
+  assert.ok(BOWS.every(o => { const r = wayBy(over, scene([78, 0, 78], [-3, -3]), o); return !r || measure(r.way).turn <= FIRST_MOVE.turn * FIRST_MOVE.most; }), 'none that turns in a hurry');
+});
+
+test('the end goes with Souls who walk on; the scene taken from elsewhere is faded over to, or waits until after the arrival when little is left', () => {
+  const at = (x: number): Look => scene([x, 0, 0], [6, 5]);
+  const f = found(over, at(0))!, m = new FirstMove(f); let last = m.picture(0, over, at(0)), t = 0, q = last;
+  while (!m.arrived) { t += 1 / 30; q = m.picture(1 / 30, over, at(t * 1.2)); assert.ok(apart(q.position, last.position) * 30 < f.m.speed + 3); last = q; }
+  assert.ok(apart(q.position, at(t * 1.2).position) < 1e-6);
+  for (const [when, waits] of [[.4, false], [.85, true]] as const) {
+    const n = new FirstMove(f), other = scene([0, 0, 0], [-5, 6]); last = n.picture(0, over, at(0)); let top = 0, turn = 0;
+    while (!n.arrived) { const b = n.t < when * f.m.seconds ? at(0) : other; q = n.picture(1 / 30, over, b); top = Math.max(top, apart(q.position, last.position) * 30); turn = Math.max(turn, turned(q, last) * 30); last = q; }
+    assert.ok(top < f.m.speed * 1.3 + 2 && turn < 40, `no jump: ${top.toFixed(1)} m/s, ${turn.toFixed(1)} degrees/s`); assert.equal(n.waits, waits);
+    assert.ok(apart(q.position, (waits ? at(0) : other).position) < .01);
+  }
+});
+
+test('a page that stood still for a second goes on from where it was; something built into the way ends the move with a cut', () => {
+  const b = scene([0, 0, 0], [6, 5]), f = found(over, b)!, m = new FirstMove(f); let q = m.picture(0, over, b); for (let i = 0; i < 120; i++) q = m.picture(1 / 30, over, b);
+  const on = m.picture(1, over, b); assert.ok(apart(on.position, q.position) < f.m.speed * FIRST_MOVE.step + .1);
+  const o = new Opener(), half = f.way.eye(.6), wall = boxes([[half[0] - 9, 0, half[2] - 9, half[0] + 9, half[1] + 9, half[2] + 9]]); let built = false, r; const said: string[] = [];
+  for (let t = 0; t < 14; t += 1 / 30) { if (t > 4) built = true; r = o.step({ now: t, over, since: 0, scene: { key: 'a', pose: b }, still: false, bodies: [], rays: (_, run) => run(built ? wall : air) }); if (said.at(-1) !== r.on) said.push(r.on); if (r.on === 'cut') break; }
+  assert.deepEqual(said, ['over', 'move', 'cut']); assert.equal(r!.kept, true); assert.equal(o.why, 'something stands in the way');
+});
+
+/** A page: Souls, a place or two, and the opening on the first of them. */
+async function page(souls: Record<string, { p: V3; activity?: string }>, more: { sleep?: string[]; card?: number; stage?: ReturnType<typeof fakeStage>; open?: boolean } = {}) {
+  arrivalMark('card-done' as never);
+  const views = [{ id: 'god:heart', label: 'The heart', p: [80, 60, 80] as V3, target: [0, 3, 0] as V3, radius: 8 }, { id: 'god:hall', label: 'The hall', p: [-30, 12, 30] as V3, target: [-50, 2, 10] as V3, radius: 8 }];
+  const b = new WorldBroadcast({ ...(more.stage ?? fakeStage()), views: () => new Promise(() => {}), first: async () => ({ Opener }) }, 7), inner = b as unknown as { choice: { key: string } | null; overview: unknown };
+  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views, ...(more.sleep ? { sleep: () => new Map(Object.keys(souls).map(id => [id, more.sleep!.includes(id)])) } : {}) });
+  if (more.open !== false) b.opening = 'god:heart'; await loaded(); let tick = 100;
+  const ground = { bounds: [-200, -200, 200, 200], levels: [], surfaces: [], obstacles: [], links: [] } as never;
+  const at = async (t: number) => { const frame = Object.fromEntries(Object.entries(souls).map(([id, s]) => [id, { p: s.p, yaw: 0, activity: s.activity ?? 'idle', state: {} }])) as never; const s = b.sample(frame, Object.fromEntries(Object.keys(souls).map(id => [id, { kind: 'human' }])) as never, ground, tick++, .05, 16 / 9, t, 1 / 30); if (t < .5) await loaded(); return s; };
+  return { b, inner, at };
+}
+const film = async (p: Awaited<ReturnType<typeof page>>, from: number, to: number, each: (t: number) => void = () => {}) => { const out: { t: number; pose: Look; shot: string }[] = []; for (let t = from; t < to; t += 1 / 30) { each(t); const s = await p.at(t); if (s?.pose) out.push({ t, pose: { position: [...s.pose.position], target: [...s.pose.target], fov: s.pose.fov }, shot: s.shot }); } return out; };
+/** Where a film jumps. */
+const cuts = (f: { t: number; pose: Look }[]) => f.flatMap((q, i) => i && (apart(q.pose.position, f[i - 1].pose.position) > 2 || turned(q.pose, f[i - 1].pose) > 3) ? [+q.t.toFixed(2)] : []);
+
+test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }), f = await film(p, 0, 70);
+  assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== 'overview' && q.shot !== 'first-move')!;
+  assert.ok(off >= OPENS.stands && off < OPENS.stands + .5, `it stands ${off} s`); assert.ok(first.t - off >= 8 && first.t - off <= 14.2);
+  assert.ok(apart(first.pose.position, [6, 2, 6]) < 1e-6, 'the scene\'s own picture'); assert.ok(f.filter(q => q.t <= first.t).every(q => q.pose.fov === 45));
+  const c = cuts(f); assert.ok(!c.length || c[0] >= first.t + 6, `no cut before it, nor for a while: ${c}`); assert.ok(f.filter(q => q.t > first.t).every(q => q.shot !== 'first-move' && q.shot !== 'overview'), 'no second time');
+  p.b.reset(); assert.ok((await film(p, 70, 90)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'), 'nor after the camera was elsewhere');
+});
+
+test('input ends it at once and for good; a page that was given no overview is as before', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }); assert.equal((await film(p, 0, 6)).at(-1)!.shot, 'first-move'); p.b.reset();
+  assert.ok((await film(p, 6, 30)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'));
+  assert.ok((await film(await page({ a: { p: [0, 0, 0] } }, { open: false }), 0, 20)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'));
+});
+
+test('less motion: the overview, then a cut', async () => {
+  const g = globalThis as { matchMedia?: unknown }; g.matchMedia = () => ({ matches: true });
+  try { const f = await film(await page({ a: { p: [0, 0, 0], activity: 'dance' } }), 0, 12); assert.ok(f.every(q => q.shot !== 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(Math.abs(cuts(f)[0] - OPENS.still) < .3); }
+  finally { delete g.matchMedia; }
+});
+
+test('not to a sleeper while somebody is awake; to a place when nobody is, or nobody is there', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'sleep' }, b: { p: [30, 0, 10] } }, { sleep: ['a'] }); const f = await film(p, 0, 20); assert.ok(apart(f.at(-1)!.pose.position, [36, 2, 16]) < 1e-6);
+  for (const souls of [{ a: { p: [0, 0, 0] as V3, activity: 'sleep' } }, {}] as Record<string, { p: V3; activity?: string }>[]) {
+    const g = await film(await page(souls, { sleep: ['a'] }), 0, 17); assert.ok(g.some(q => q.shot === 'first-move')); assert.deepEqual(cuts(g), []); assert.ok(apart(g.at(-1)!.pose.position, [-30, 12, 30]) < 2, `${g.at(-1)!.pose.position}`);
+  }
+});
+
+test('the Souls gone on the way, or a scene that can\'t be filmed: a cut, never a move to nobody', async () => {
+  const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [30, 0, 0] } }, p = await page(souls);
+  const f = await film(p, 0, 15, t => { if (t > 6) delete souls.a; }); assert.equal(cuts(f).length, 1); assert.ok(f.at(-1)!.shot !== 'first-move'); assert.ok(apart(f.at(-1)!.pose.target, [30, 1, 0]) < 1e-6);
+  const none = await film(await page({ a: { p: [0, 0, 0] } }, { stage: fakeStage({ answer: null, calls: 0 }) }), 0, OPENS.most - .5); assert.ok(none.every(q => q.shot === 'overview'));
+});

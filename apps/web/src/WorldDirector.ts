@@ -54,6 +54,8 @@ export type DirectorInput = {
   asleep?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;
+  /** #11377: the scene is looked for behind the opening view: nobody sees a change of choice, so none waits for a cut. */
+  behind?: boolean;
   /** #6508: the bodies of the viewer's own Souls present (empty or absent: the plain programme). */
   mine?: ReadonlySet<string>;
   /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
@@ -431,6 +433,8 @@ export class WorldDirector {
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
   noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); this.screenCut = Math.max(this.screenCut, now); }
+  /** #11377: the camera is on its way to the choice, or has come to it at `now`: its hold counts from here, and the page has had its opening. */
+  arrived(now: number) { this.started = now - OPENING; this.since = this.shownAt = this.lastCut = this.screenCut = now; }
   /** #6883: the programme moved the shot on screen to a clearly different framing at `now` (its fresh beat: a glide
    *  within one scene, not a cut, #5771). The framing changed, so the HOLD_LIMIT count starts again; MIN_CUT does not. */
   noteFresh(now: number) { this.freshAt = Math.max(this.freshAt, now); }
@@ -493,6 +497,7 @@ export class WorldDirector {
   choose(input: DirectorInput): DirectorChoice | null {
     if (!this.stories && input.stories) input = { ...input, stories: undefined };
     const now = input.now;
+    if (input.behind) { this.started = now - OPENING; this.lastCut = this.screenCut = -Infinity; }
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
     // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).

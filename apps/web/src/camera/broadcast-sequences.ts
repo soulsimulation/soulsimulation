@@ -214,6 +214,9 @@ export class Sequences {
 
   /** The running beat, or null. */
   get beat(): Beat | null { return this.cur; }
+  /** #11377: the camera is still on its way to the scene: its first beat goes on, and runs its length from the last such call.
+   *  (Souls who stand together become a scene once they have for `age` s: that is taken meanwhile.) */
+  hold = false;
   /** #6577: the move round the story has shown its first frame: the beat runs its length from now. */
   begun(t: number): void {
     const c = this.cur;
@@ -237,6 +240,7 @@ export class Sequences {
     this.talk = talk;
     if (this.roundKey !== null && this.roundKey !== choice.key) this.roundKey = null; // (another story: the visit is over)
     const cur = this.cur;
+    if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (cur.kind === 'scene' || !group || choice.members.length < 2 || group.age < SEQUENCES.age)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
     // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
@@ -587,6 +591,12 @@ export class Lens extends Moves {
     let k = Math.min(Math.max(this.aim(m, a, look), m.nearer && m.souls.length ? this.fill(m, SCALES.near * m.nearer, look) : 0), most);
     while (k < most && !this.seen(m, a, look, k)) k = Math.min(most, k + 0.025);
     return k * m.pose.fov;
+  }
+  /** #11377: how much nearer (a share of its distance, 1 at most) the camera must stand for the lens on screen to show what the
+   *  lens a cut would set shows. No nearer than 2.5 m. */
+  nearer(m: MoveIn, a: Ask): number {
+    const look = this.centre(m, a) ?? m.pose.look, half = (deg: number) => Math.tan((deg * D) / 2), k = half(this.right(m, a, look)) / half(m.shown || m.pose.fov), d = Math.hypot(m.pose.eye[0] - look[0], m.pose.eye[1] - look[1], m.pose.eye[2] - look[2]);
+    return k > 0 ? Math.min(1, Math.max(k, 2.5 / d)) : 1;
   }
   /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
   private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
