@@ -1,0 +1,98 @@
+{
+ "format": "souls-entry/1",
+ "kind": "eden:camp_floor",
+ "owner": "thing",
+ "slots": {
+  "sheet_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    -920,
+    0,
+    -1230
+   ]
+  },
+  "sheet_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    920,
+    0,
+    -1230
+   ]
+  },
+  "sheet_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    -920,
+    0,
+    0
+   ]
+  },
+  "sheet_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    920,
+    0,
+    0
+   ]
+  },
+  "sheet_5": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    -920,
+    0,
+    1230
+   ]
+  },
+  "sheet_6": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [
+    920,
+    0,
+    1230
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   3700,
+   20,
+   3700
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ }
+}
