@@ -538,10 +538,11 @@ export class WorldBroadcast {
     // solid in a shot of Souls: most frames meet none and cast no more rays)
     // (#11329: nor is what lies on the ground they stand on in the way)
     const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
+    const planes: number[] = [];
     const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
-      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground) : [];
+      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground, planes) : [];
       return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
-        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject), filmed.every(x => x === id || sighted(x, frame[x]))] as const;
+        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x]))] as const;
     });
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
     const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover, across);

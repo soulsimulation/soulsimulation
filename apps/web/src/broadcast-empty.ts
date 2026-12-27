@@ -60,7 +60,7 @@ export const EMPTY = {
   /** #11329: whatever stands there and however it is slanted, over this share of the middle of the frame it is in the way: a
    *  round thing close to the lens, a tree's crown, turns nearly all of itself aside or up. What is no higher than `foot`
    *  (m) over the feet of the lowest Soul filmed is the ground they stand on. */
-  across: 1 / 3, foot: .3,
+  across: 1 / 3, foot: .3, flat: .05, left: .5,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
   /** #7991: a shot of Souls left for a reason about the camera's place (`cover`, `near`, `hidden`, `wall`; not `none`,
@@ -88,11 +88,18 @@ export function coverShare(depths: readonly number[], subject: number, area = 1)
   return n ? cover / n * area : 0;
 }
 /** #11329: the share of the sample's points with anything between the lens and a subject `subject` m off, whichever way it
- *  faces (`depths` without what is on the ground: WorldRenderedVisibility.depths `above`). */
-export function acrossShare(depths: readonly number[], subject: number): number {
-  const n = depths.length / 3; let k = 0;
-  for (let i = 0; i < depths.length; i += 3) if (depths[i] <= EMPTY.short * subject) k++;
-  return n ? k / n : 0;
+ *  faces (`depths` without what is on the ground: WorldRenderedVisibility.depths `above`). A wall seen along its length
+ *  (`planes`: over `flat` of the sample on one upright flat, not facing the lens) is the picture's edge, a door frame or the
+ *  corner a room is seen past, and what is left beside it counts as the picture; not where less than `left` is. */
+export function acrossShare(depths: readonly number[], subject: number, planes: readonly number[] = []): number {
+  const n = depths.length / 3, flats = new Map<number, number>(); let k = 0, walls = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(depths[i * 3] <= EMPTY.short * subject)) continue;
+    k++;
+    if (planes[i] && depths[i * 3 + 2] < EMPTY.facing) flats.set(planes[i], (flats.get(planes[i]) ?? 0) + 1);
+  }
+  for (const c of flats.values()) if (c >= EMPTY.flat * n) walls += c;
+  return !n ? 0 : k > EMPTY.left * n ? k / n : (k - walls) / (n - walls);
 }
 /** Why a frame has nothing to see, or null. `depths`: flat `d, ny, facing` per grid point
  *  (WorldRenderedVisibility.depths); `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul,

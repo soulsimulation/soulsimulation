@@ -139,17 +139,18 @@ export class WorldRenderedVisibility {
    * first opaque surface the camera sees there (Infinity when none within `far`), and that surface's world normal
    * height (1 a floor seen from above, -1 a ceiling or underside from below, 0 a wall), and (#7980) how squarely it faces
    * the lens (the cosine of its face to the line of sight: 1 square on, 0 edge on). Flat `d, ny, facing` triples.
-   * What is met lower than `above` (m) is passed over. */
-  depths(pose:CameraPose,aspect:number,grid:readonly (readonly [number,number])[],far:number,above=-Infinity):number[]{
+   * What is met lower than `above` (m) is passed over. `planes` is given a number for each point: the same for all on one
+   * upright flat (a wall), 0 for any other surface. */
+  depths(pose:CameraPose,aspect:number,grid:readonly (readonly [number,number])[],far:number,above=-Infinity,planes?:number[]):number[]{
     const out:number[]=[];if(!this.objects.length){for(let i=0;i<grid.length;i++)out.push(Infinity,0,0);return out;}
     const eye=this.eye.fromArray(pose.position),forward=this.direction.fromArray(pose.target).sub(eye),d=forward.length();
     if(!(d>1e-3)||!(aspect>0)||!Number.isFinite(pose.fov)){for(let i=0;i<grid.length;i++)out.push(Infinity,0,0);return out;}
     forward.multiplyScalar(1/d);const right=this.side.crossVectors(forward,UP);if(right.lengthSq()<1e-8)right.set(1,0,0);right.normalize();const up=this.upward.crossVectors(right,forward),t=Math.tan(pose.fov*Math.PI/360);
     return this.instances.withQuery(this.objects,()=>{
       for(const [x,y] of grid){this.work++;this.point.copy(forward).addScaledVector(right,x*t*aspect).addScaledVector(up,y*t).normalize();this.ray.set(eye,this.point);this.ray.near=.05;this.ray.far=far;this.hits.length=0;
-        let nearest=Infinity,ny=0,facing=0;const along=this.instances.along(this.ray,this.along);
-        for(let k=0;k<along.length;k++){const o=along[k];const from=this.hits.length;this.instances.intersect(this.objects[o],this.ray,this.hits,o);for(let h=from;h<this.hits.length;h++){const q=this.hits[h];if(q.distance<nearest&&q.point.y>=above&&q.face&&this.opaque(q)){nearest=q.distance;const n=this.worldNormal(q);ny=n.y;facing=Math.abs(n.dot(this.ray.ray.direction));this.ray.far=nearest;}}this.hits.length=0;}
-        out.push(nearest,ny,facing);}
+        let nearest=Infinity,ny=0,facing=0,plane=0;const along=this.instances.along(this.ray,this.along);
+        for(let k=0;k<along.length;k++){const o=along[k];const from=this.hits.length;this.instances.intersect(this.objects[o],this.ray,this.hits,o);for(let h=from;h<this.hits.length;h++){const q=this.hits[h];if(q.distance<nearest&&q.point.y>=above&&q.face&&this.opaque(q)){nearest=q.distance;const n=this.worldNormal(q);ny=n.y;facing=Math.abs(n.dot(this.ray.ray.direction));this.ray.far=nearest;if(planes)plane=Math.abs(ny)<.1?1+Math.round((Math.atan2(n.z,n.x)+4)*57)*1e5+Math.round((n.dot(q.point)+2e3)*20):0;}}this.hits.length=0;}
+        out.push(nearest,ny,facing);planes?.push(plane);}
       return out;});
   }
   private side=new THREE.Vector3();private upward=new THREE.Vector3();private normalW=new THREE.Vector3();private instanceMatrix=new THREE.Matrix4();
