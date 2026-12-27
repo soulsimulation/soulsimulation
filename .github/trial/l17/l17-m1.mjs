@@ -311,6 +311,7 @@ try {
   if (job.doors2) { const m = await import('./l17-doors.mjs'); await m.doors2({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
   if (job.doors3) { const m = await import('./l17-doors.mjs'); await m.doors3({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
   if (job.apart) { const m = await import('./l17-apart.mjs'); await m.apart({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, glide, waitLive, A, facts, save }); }
+  if (job.pond) { const m = await import('./l17-pond.mjs'); await m.pond({ page, god, sleep, say, shot, out, join, facts, save, build, pickKind, onScreen, glide, pointer, roll, cut, ground }); }
   if (job.seats) { const m = await import('./l17-seats.mjs'); await m.seats({ page, god, world, sleep, say, shot, out, join, facts, save, waitLive, work, SRC, PKG, ground, A }); }
   if (job.near) { const m = await import('./l17-near.mjs'); await m.near({ page, god, fly, sleep, say, shot, out, join, build, onScreen, glide, ground, A, facts, save }); }
   if (job.sleepers) { const m = await import('./l17-sleepers.mjs'); await m.sleepers({ page, god, browser, launch, world, sleep, say, shot, out, join, facts, save, waitLive, work, SRC, PKG }); }
