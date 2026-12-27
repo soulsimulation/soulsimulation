@@ -30,7 +30,7 @@ pub(super) const PLANS: [Plan; 3] = [
     },
     Plan {
         file: "construction/deck_row_2_storey_2",
-        hash: "7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7",
+        hash: "396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589",
     },
 ];
 
