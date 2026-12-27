@@ -1341,6 +1341,7 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
 /// E8 (#2779): offers, accepted, declined and lapsed, on this file's world.
 mod call;
 mod give;
+mod newer;
 mod offers;
 mod pairs;
 mod places;
