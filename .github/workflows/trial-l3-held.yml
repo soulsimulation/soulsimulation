@@ -9,13 +9,13 @@ jobs:
   engine:
     name: ${{ matrix.what }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         include:
           - what: sit-here
-            sha: 577115a0a23d48383a520d7f6547bd1dca14dbe8
+            sha: a2bd27b1dcaabe94a4cc2a9dc02ee279f66eee44
             run: |
               cd v2 && cargo fmt --all --check
               cargo test -p skills --test form_args --locked
@@ -25,6 +25,10 @@ jobs:
               echo BEFORE: the body as main has it, the new test must fail
               sed -i '/"default": "me",/d' ../content/kinds/body/humanoid.json
               if cargo test -p worldd --test join --locked i11272 -- --nocapture; then echo NO-DIFFERENCE; exit 1; else echo as expected; fi
+              echo OLD: the release 0.200 reads the new entry and serves it as before
+              git checkout -q -- ../content && cp ../content/kinds/body/humanoid.json /tmp/new.json
+              git fetch -q --depth 1 origin tag v0.200 && git checkout -q v0.200 && cp /tmp/new.json ../content/kinds/body/humanoid.json && git diff --stat
+              cargo test -p worldd --test join --locked base_forms -- --nocapture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
