@@ -97,6 +97,9 @@ export function pressAlong(p: FormPress, seconds: number): number {
   return Number.isFinite(t) ? S(Math.max(0, Math.min(1, (t - p.contact) / (p.second - p.contact)))) : 0;
 }
 
+/** #11302: how far somebody who sits turns to whom their act is aimed at: the trunk, and the head on it, rad; and how long that takes, s. */
+const TURN_TO = 0.4, TRUNK_TURNS = 0.7, HEAD_TURNS = 1, PAIRED = new Set(['handshake', 'high-five', 'fist-bump', 'hug']), within = (x: number, most: number) => Math.max(-most, Math.min(most, x));
+export const trunkTurn = (way: number): number => within(way, TRUNK_TURNS), headTurn = (way: number): number => within(way - trunkTurn(way), HEAD_TURNS);
 /** Where a hand meets another body, and how: `k` (0–1) of the way to `at` (world metres; absent: this body's own point), its palm `off` it,
  *  its fingers along `fingers`, its palm to `faces` ([forward, outward, up] of this body), the way there bent outward by `round`, m. */
 export type Meet = { at?: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal; round?: number; /** which way from the shoulder the elbow is */ elbow?: HandGoal };
@@ -105,6 +108,8 @@ export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-p
    *  how far above this body's shoulders that is (half the partner's shoulder height less its own, m), and this body's
    *  shoulder half-width, so a short and a tall Soul's fists meet. Undefined: the frames' standard body. */
   meetUp?: number; shHalf?: number;
+  /** #11302: how far to their left the partner of somebody who sits is, rad (to their right: less than 0). */
+  aside?: number;
   /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
    *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
   meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number] };
@@ -189,6 +194,8 @@ export type ActivityFrame = {
   look: number;
   /** Head yaw about the world up axis (rad, + toward the body's left): a pointing Soul looking where it points. */
   lookYaw?: number;
+  /** #11302: turned by `k` (0–1) to a partner who is `way` rad to the left: the trunk turns there as far as it can (`trunkTurn`), the head the rest; the hands go by the whole way where they meet the partner's (`hands`), else with the trunk. */
+  aside?: { way: number; k: number; hands: boolean };
   /** leisure: riding a playground swing (play-motion.ts): its angle now (rad). */
   ride?: { kind: 'swing'; angle: number };
   /** Entry 36: hand goals relative to the body root instead of the shoulder: [forward, outward, height above the floor]
@@ -304,6 +311,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     f.hands = [null, at ? HANGS : [0, 1, 2].map((i) => HANGS[i] + (to[i] - HANGS[i]) * k) as unknown as HandGoal]; if (at) f.meet = [null, { at, k, ...held }];
     // it leaves the arm as it was found over the first half of the way: hanging or on a thigh
     f.handW = [1, S(Math.max(0, Math.min(1, since / Math.max(1e-6, met[0] / 2))))]; };
+  if (opts.aside !== undefined) { const hands = PAIRED.has(activity); f.aside = { way: opts.aside, hands, k: hands ? greets() : S(Math.max(0, Math.min(1, since / TURN_TO))) }; }
   const own = ownDrawing(activity), keys = opts.keys ?? KEYED.get(activity) ?? (own?.keys ? { keys: own.keys, us: own.us, loop: own.loop } : undefined);
   if (keys) return keyed(f, keys, since);
   if (own || CLIPPED.has(activity)) return f;

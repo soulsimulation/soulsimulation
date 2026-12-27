@@ -79,7 +79,7 @@ import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shor
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
-import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, headTurn, trunkTurn, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
@@ -1526,7 +1526,7 @@ export class HumanViews {
     const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at}:{})}}, meets=span&&meetsOf(span);
-    const holds=this.hugOf(v),hug=holds&&{hug:holds};
+    const holds=this.hugOf(v),hug={...(holds&&{hug:holds}),...this.asideOf(v)};
     const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
@@ -1988,6 +1988,7 @@ export class HumanViews {
         if (act.pitch && sitW === 0 && v.legs.length >= 2) frontLegs(v, h, lieFloor, smooth(act.pitch / 0.35));
         if (act.lean) bendTorso(v.spine, act.lean);
         if (act.side) turn(v.spine.abdomen, _fwd, act.side);
+        if (act.aside) for (const o of [v.spine.abdomen, v.spine.torso]) turn(o, UP, trunkTurn(act.aside.way) * act.aside.k / 2);
       }
       h.updateMatrixWorld(true);
     }
@@ -2170,12 +2171,12 @@ export class HumanViews {
         }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         // (#11263: a hand laid on its place takes its whole arm along: that arm is eased in and out as one)
-        const m=act.meet?.[left?0:1], weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
+        const m=act.meet?.[left?0:1], [toF,toR]=turnedBy(act.aside?(act.aside.hands?act.aside.way:trunkTurn(act.aside.way))*act.aside.k:0), weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
         arm.upper.getWorldPosition(_s);
         // entry 36: a goal on a fixed thing (the mic's grip) is placed from the body root at its own height above the floor
         const t = r ? V().copy(h.position).addScaledVector(_fwd, r[0]).addScaledVector(_right, (left ? -1 : 1) * r[1]).addScaledVector(UP, r[2])
-          : V().copy(_s).addScaledVector(_fwd, q![0]).addScaledVector(_right, (left ? -1 : 1) * q![1]).addScaledVector(UP, q![2]);
+          : V().copy(_s).addScaledVector(toF, q![0]).addScaledVector(toR, (left ? -1 : 1) * q![1]).addScaledVector(UP, q![2]);
         if (aimedPoint && q) {
           const direction = V().set(point!.at[0]-_s.x,0,point!.at[1]-_s.z), level = direction.length(), reach = Math.hypot(q[0],q[1]);
           // P5e D1: aimed in three dimensions, the pitch to the height aimed at clamped to ±0.6 rad, eased in with the
@@ -2214,7 +2215,7 @@ export class HumanViews {
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
         const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
         // #11263: the hand of one who greets another goes to where the two meet, held as the act has it
-        if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(_fwd,g[0]).addScaledVector(_right,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
+        if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(toF,g[0]).addScaledVector(toR,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
           const goal=way(m.off,m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position));meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
@@ -2222,6 +2223,8 @@ export class HumanViews {
         if (wgt <= 0) return;
         targets[i] = t;
         const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
+        // (#11302: an arm that goes aside keeps its elbow behind and below it: beside it the elbow would have to change sides)
+        if(act.aside?.hands)pole.lerp(V().addScaledVector(turnedBy(trunkTurn(act.aside.way)*act.aside.k)[0],-.6).addScaledVector(UP,-.5),Math.min(1,Math.abs(act.aside.way)));
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k);
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*pull,h,pole);
@@ -2368,6 +2371,12 @@ export class HumanViews {
       const axis=_right.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert());
       head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,-(v.readingGaze.prev+(v.readingGaze.cur-v.readingGaze.prev)*alpha)));
     }
+    // #11302: who sits and is greeted looks at whom they greet, wherever they looked before
+    if (act?.aside && v.spine?.head) {
+      const head = v.spine.head; headStraight(head, v.spine.torso, act.aside.k);
+      head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert()), headTurn(act.aside.way) * act.aside.k));
+      h.updateMatrixWorld(true);
+    }
     if (act && v.spine?.head && (act.look || act.lookYaw) && !act.lying && !(v.readingGaze && sitW > .9 && v.readingGaze.cur > 0)) {
       const head = v.spine.head, parentQ = head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
       if (act.look) head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_right.clone().applyQuaternion(parentQ), -act.look));
@@ -2489,9 +2498,15 @@ export class HumanViews {
     const shoulder = (x: Dims) => x.pivotH + x.sh.up;
     return { shHalf: d.shHalf, ...(p ? { meetUp: (shoulder(p) - shoulder(d)) / 2 } : {}) };
   }
+  /** #11302: how far to their left the one is at whom an act of somebody who sits is aimed, or was last, rad. */
+  private asideOf(v: View): { aside?: number } {
+    const id = v.partner ?? v.gestureSpan?.with ?? v.prevSpan?.with, p = id ? this.views.get(id)?.cur.p : undefined;
+    if (!p || p === v.cur.p || !v.base.startsWith('sit')) return {};
+    const d = v.cur.yaw - Math.atan2(p[2] - v.cur.p[2], p[0] - v.cur.p[0]); return { aside: Math.atan2(Math.sin(d), Math.cos(d)) };
+  }
   /** #11292: how this body holds the one it hugs, or did last, both on their feet; the same as long as they stand as they do. */
   private hugOf(v: View): Hug | undefined {
-    const last = v.gestureSpan?.activity === 'hug' ? v.gestureSpan : v.prevSpan?.activity === 'hug' ? v.prevSpan : undefined, p = this.views.get((v.activity === 'hug' ? v.partner : undefined) ?? last?.meets?.with ?? '');
+    const last = v.gestureSpan?.activity === 'hug' ? v.gestureSpan : v.prevSpan?.activity === 'hug' ? v.prevSpan : undefined, p = this.views.get((v.activity === 'hug' ? v.partner : undefined) ?? last?.with ?? '');
     if (!p || !v.dims?.trunk || !p.dims?.trunk || v.cur.sitW > 0 || p.cur.sitW > 0) return undefined;
     const gap = Math.round(Math.max(0.3, Math.min(1, Math.hypot(p.cur.p[0] - v.cur.p[0], p.cur.p[2] - v.cur.p[2]))) * 100) / 100, key = [v, p].map((x) => `${x.rig.template.name} ${x.dims!.pivotH}`).join() + gap;
     if (v.hug?.key !== key) v.hug = { key, how: hugOf(v.dims as Hugger, p.dims as Hugger, gap) };
@@ -3514,6 +3529,23 @@ function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: TH
   return { body: body + 0.005, chest, trunk, foot: foot.filter((_, i) => i % 3 === 0) };
 }
 
+/** How a head stands on its trunk in the bind pose, where it looks straight ahead. */
+const AHEAD = new WeakMap<THREE.Object3D, THREE.Quaternion>();
+/** The head by `k` of the way to straight ahead on its trunk. The head alone: the neck carries the shoulders. */
+function headStraight(head: THREE.Object3D, trunk: THREE.Object3D, k: number) {
+  let ahead = AHEAD.get(head);
+  if (!ahead) {
+    let root = head, sk: THREE.Skeleton | undefined; while (root.parent) root = root.parent;
+    root.traverse((o) => { const s = (o as THREE.SkinnedMesh).skeleton; if (!sk && s?.bones.includes(head as THREE.Bone) && s.bones.includes(trunk as THREE.Bone)) sk = s; });
+    const inverse = (o: THREE.Object3D) => sk!.boneInverses[sk!.bones.indexOf(o as THREE.Bone)];
+    AHEAD.set(head, ahead = sk ? new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(inverse(trunk).clone().multiply(inverse(head).clone().invert()))) : head.quaternion.clone());
+  }
+  head.quaternion.slerp(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(trunk.getWorldQuaternion(new THREE.Quaternion())).multiply(ahead), k);
+}
+/** The body's forward and right, turned by `yaw` rad to its left. */
+function turnedBy(yaw: number): [THREE.Vector3, THREE.Vector3] {
+  const c = Math.cos(yaw), s = Math.sin(yaw); return yaw ? [V().copy(_fwd).multiplyScalar(c).addScaledVector(_right, -s), V().copy(_right).multiplyScalar(c).addScaledVector(_fwd, s)] : [_fwd, _right];
+}
 /** Bend the upper body forward by `bend` rad at the hips (60 %), abdomen (20 %) and torso (20 %). */
 function bendTorso(sp: Spine, bend: number) {
   _ax.crossVectors(UP, _fwd).normalize(); // rotating up about up×fwd tips it forward
