@@ -1109,6 +1109,43 @@ impl Structure {
         )
     }
 
+    /// Of the filled places `above` of assembly `at`, the first whose part could no longer come out by itself once the
+    /// one in `place` is out (#11082): with it in, they come out one after another, each holding nothing up by then.
+    pub fn leaves_to(&self, tree: &Tree, at: Id, place: u64, above: &[u64]) -> Option<u64> {
+        let node = tree.node(tree.handle(at)?)?;
+        let plan = self.plans.get(plain(node.kind().as_str()))?;
+        let with = self.read(tree, at);
+        let places: BTreeMap<u64, Id> = (with.parts.iter())
+            .filter_map(|(id, (_, p))| Some(((*p)?, *id)))
+            .collect();
+        let left_in = |mut a: Assembly| {
+            let mut left = above.to_vec();
+            let (mut up, _) = a.held_up(self, plan);
+            loop {
+                let next = left.iter().enumerate().find_map(|(n, k)| {
+                    let mut b = a.clone();
+                    b.drop_part(*places.get(k)?);
+                    let (after, _) = b.held_up(self, plan);
+                    let falls = |id: &Id| up.contains(id) && !after.contains(id);
+                    (!b.parts.keys().any(falls)).then_some((n, b, after))
+                });
+                let Some((n, b, after)) = next else {
+                    return left;
+                };
+                left.remove(n);
+                (a, up) = (b, after);
+            }
+        };
+        let mut without = with.clone();
+        without.drop_part(*places.get(&place)?);
+        let left = left_in(without);
+        if left.is_empty() {
+            return None;
+        }
+        let anyway = left_in(with);
+        left.into_iter().find(|k| !anyway.contains(k))
+    }
+
     /// [`F_KEEPS`] as a field's value: each filled place's number to the list of numbers.
     pub fn keeps_value(keeps: &BTreeMap<u64, Vec<u64>>) -> Value {
         Self::waits_value(keeps)
