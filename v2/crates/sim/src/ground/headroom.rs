@@ -158,7 +158,7 @@ fn apart(ring: &[P], face: &[P]) -> bool {
     turns == 0
 }
 
-/// The parts of a solid's outline over a top. At a half-open top edge even a
+/// The parts of a solid's outline over a top. At a top's edge even a
 /// path on the grid boundary must miss the support: each edge is grown to
 /// allow for both projections' mm rounding.
 fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {

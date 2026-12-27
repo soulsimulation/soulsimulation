@@ -48,6 +48,7 @@ export const SHARE = [
   'tools/entry/own-moves.mjs',             // format.mjs imports it: a kind's own movements (#10933)
   'content/own-moves.json',                // own-moves.mjs reads its limits from it
   'packages/form-rules/placements.json',   // format.mjs reads it
+  'packages/form-rules/shapes.json',       // what a page draws of a shape: the client's check of a creator's kind (#11032)
   'packages/form-rules/cases/changes_over_time.json',   // the client's local check is held to the same answers (#8184)
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
   // The machine's host agent (#6591): the directory writes a world's files and asks for its archive only through it,

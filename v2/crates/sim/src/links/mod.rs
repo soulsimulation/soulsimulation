@@ -355,7 +355,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
     let mut found: Vec<(usize, Vec<Link>)> = std::thread::scope(|s| {
         let parts: Vec<_> = (0..threads)
             .map(|t| {
-                s.spawn(move || {
+                crate::threads::part(s, move || {
                     (t..bs.len())
                         .step_by(threads)
                         .map(|i| (i, steps_from(bs, i)))
@@ -365,7 +365,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
             .collect();
         parts
             .into_iter()
-            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .flat_map(crate::threads::Part::join)
             .collect()
     });
     found.sort_by_key(|(i, _)| *i);
