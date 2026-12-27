@@ -66,6 +66,10 @@ type R<T> = Result<T, Refusal>;
 /// what a rounding makes, nothing that is seen.
 const AS_ONE: (i64, i64) = (50_000, 1_000);
 
+/// How far it may be turned where it stands, millidegrees, and still be put back along its way with its riders in their
+/// seats: one step of a creator's turn. Turned farther it stands until they have got off.
+const A_TURN: i64 = 15_000;
+
 /// How long its way must have been free before it goes on, µs: whoever stepped out of it has gone on.
 const CLEAR: Micros = 500_000;
 /// How long it stands between two stops for what is in its way before it is put down there, µs: as long as a stop lasts,
@@ -1664,7 +1668,8 @@ impl Kept {
             return Ok(out);
         };
         let laid = found.lay(on, thing).and_then(|(laid, calls)| {
-            // With somebody in any of them, it goes on from where it stands and none is moved anywhere.
+            // With somebody in any of them it goes on from where it stands. One with somebody in it is moved nowhere, and
+            // turned back by a step at most; one that nobody is in is drawn onto its way whoever is in the others.
             let all = || {
                 [thing]
                     .into_iter()
@@ -1715,13 +1720,14 @@ impl Kept {
                         format!("{who} stands {} mm off its way{turned}, {why}", far / 1000);
                     refusal(lines::OFF_WAY, words)
                 };
-                if aboard {
+                let held = slots.holder(id).is_some();
+                if held && (far > AS_ONE.0 || by > A_TURN + AS_ONE.1) {
                     again = true;
                     return Err(off(
                         "with somebody in it: it goes on once they have got off",
                     ));
                 }
-                if by > AS_ONE.1 && on.now < turning {
+                if !held && by > AS_ONE.1 && on.now < turning {
                     again = true;
                     return Err(off(
                         "as it was turned there just now: it goes back onto it once it is left so",
