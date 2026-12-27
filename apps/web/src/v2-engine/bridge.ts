@@ -31,7 +31,7 @@ import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
-import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
+import { holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
 import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
@@ -197,6 +197,20 @@ const KEEP_CHUNKS_US = 12_000_000;
 
 /** #10758: a boat within this of its mooring, µm, lies there. */
 const MOORED = 10_000;
+
+/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold.
+ *  The world says where a body is every 0.2 s or so: from the first moment of such a while to its last it is there, and before and after where it was. */
+function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
+  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []).filter((x) => x.from < x.to); if (!ways?.length) return samples;
+  const at = (t: number): WorldSample | null => { // where the world has it, between two of its words
+    const i = samples.findIndex((s) => s.at > t), a = samples[i - 1], b = samples[i]; if (!a || !b || b.seat) return null;
+    if (a.seat) return moves!.some((m) => m.kind === 'rise' && m.climbed?.drawn.some((w) => w.from <= t && t <= w.to)) ? { ...b, at: t } : null; // (out of the place from the contact on, whenever the next word comes)
+    const k = (t - a.at) / (b.at - a.at); return { ...a, at: t, p: a.p.map((v, n) => v + (b.p[n] - v) * k) as WorldSample['p'] };
+  };
+  const there = (s: WorldSample): WorldSample => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; };
+  const ends = [...new Set(ways.flatMap((w) => [w.from - 1, w.from, w.to - 1, w.to]))].filter((t) => !samples.some((s) => s.at === t)).map(at).filter((s) => s !== null);
+  return [...samples, ...ends].sort((a, b) => a.at - b.at).map(there);
+}
 
 /** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
  *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
@@ -434,10 +448,12 @@ export class V2Bridge {
       if (!t) continue;
       if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
       // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
-      if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
+      let climb: HoldClimb | null = null;
+      if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) climb = c; }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
-      if (seat && seat.kind !== 'sit' && m.target) this.overEdge(m.body, m.target, seat, m.land);
+      if (seat && seat.kind !== 'sit' && m.target) climb = this.overEdge(m.body, m.target, seat, m.land, climb);
+      if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
@@ -1129,8 +1145,14 @@ export class V2Bridge {
    *  itself may come from, and the world may set it down at `land`, further out than that. It is that point itself, if the body comes or goes another
    *  way or the entry has none. For who lies down also `goes`, the place: the nearest of the thing (a bed has two, each lain down in from its own
    *  side). The world says which only as it hands the body in, at the contact; until then it would be drawn walking on into the mattress. */
-  private overEdge(id: string, thing: string, m: SeatMove, land: MoveRec['land']): void {
-    const n = this.nodes.get(thing), f = this.world(thing, 0, m.start), t = this.tracks.get(id), at = t?.samples[newestAt(t.samples, m.start)]?.p; if (!n || !f || !at) return;
+  private overEdge(id: string, thing: string, m: SeatMove, land: MoveRec['land'], climb: HoldClimb | null): HoldClimb | null {
+    const n = this.nodes.get(thing), f = this.world(thing, 0, m.start), t = this.tracks.get(id), was = t?.samples[newestAt(t.samples, m.start)], at = was?.p; if (!n || !f || !at) return climb;
+    // #11367: a place climbed into is got into from its top hold; the move said again, given up on the way, keeps the start it was given
+    const before = t!.seatMoves?.find((x) => x.climbed?.said === m.start && x.kind === m.kind), rung = climb && m.cut === undefined && (m.kind === 'lie' || was!.seat?.lie) ? toTopHold(climb, m.kind === 'lie' ? null : m.contact) : null;
+    if (before && !rung) {
+      m.start = before.start; if (before.faces !== undefined) m.faces = before.faces; if (m.cut !== undefined) { m.cut = Math.max(m.cut, m.start); for (const d of before.climbed!.drawn) d.to = m.cut > m.start ? Math.min(d.to, m.cut + 1.5 * TICK_US) : d.from; }
+      return (climb && toTopHold(climb, m.kind === 'lie' ? null : m.contact)?.climb) ?? climb;
+    }
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
     let best = Infinity, goes: SeatMove['goes'], faces: number | undefined;
@@ -1139,14 +1161,19 @@ export class V2Bridge {
       if (s.posture !== 'lie' || m.kind === 'lie' && [...this.nodes.childrenOf(thing)].some((o) => o.id !== id && o.slot === s.row[0] && isBody(o))) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); if (!m.goes) continue;
       const { p, seat } = m.goes as WorldSample, stand = s.by && point(f, s.by.map((v) => v * 1000)), to = m.kind === 'lie' && stand ? stand.map((v) => v * 1000) : p;
-      const off = Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] - at[1] : 0, to[2] - at[2]); if (off >= best) continue;
+      const off = Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] + seat!.height - at[1] - (was!.seat?.height ?? seat!.height) : 0, to[2] - at[2]); if (off >= best) continue;
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
       const [a, b] = [stand && out(stand), other && out(other)];
-      const by = a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
-      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
+      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
+      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
+    if (rung && !goes) delete m.by;
+    if (rung && goes) { // (what is drawn changes hands a tick after the contact, getting out; and getting in, the world hands them the place then)
+      const p = [...goes.p] as [number, number, number], out = m.contact + 1.5 * TICK_US;
+      m.climbed = { said: m.start, drawn: m.kind === 'lie' ? [{ from: rung.at + TICK_US / 2, to: out, p }] : [{ from: m.contact, to: out, p }, { from: out, to: rung.at, p: rung.top }] }; if (m.kind === 'lie') m.start = rung.at; }
     if (goes && m.kind === 'lie') m.goes = goes; else delete m.goes;
     if (faces !== undefined && m.kind === 'lie') m.faces = faces; // #11366: a flat place too: it turns to it as it goes down
+    return m.climbed ? rung!.climb : climb;
   }
 
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
@@ -1197,7 +1224,7 @@ export class V2Bridge {
         if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(look, g.juggle.slot) ?? g.juggle.hand;
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
-      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
+      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: offTheLine(t.samples, t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);
