@@ -2873,4 +2873,5 @@ fn i9428_a_soul_on_the_old_place_is_said_and_the_frame_goes_back_once_it_has_gon
 #[test]
 fn i9428_a_way_back_that_is_held_up_is_not_said_to_carry_the_part_back() {
     way_back("a way back held up", "i9428b", Meets::Beside);
+    panic!("the end, for its story");
 }

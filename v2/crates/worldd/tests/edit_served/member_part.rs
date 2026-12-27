@@ -960,6 +960,7 @@ fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() 
     assert!(phase(&y.w, stock, "souls:set-down"));
     until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+    panic!("the end, for its story");
 }
 
 /// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
@@ -1211,6 +1212,7 @@ fn i9242_a_way_aside_that_is_given_up_is_followed_by_another() {
     assert!(asides(&words) >= 2, "{words:#?}");
     y.walk(&CLEAR, "the two go");
     assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
+    panic!("the end, for its story");
 }
 
 /// #9242: four ways aside are the most of one lift, so nobody is led to and fro for good. The crew then holds, as with
@@ -1236,6 +1238,7 @@ fn i9242_a_crew_whose_ways_aside_are_used_up_walks_on_once_its_way_is_clear() {
     }
     assert!(seated, "held for good: {:?}", words.last());
     assert_eq!(count(&y, "souls:lifted"), 1, "never taken up again");
+    panic!("the end, for its story");
 }
 
 /// #9278. Only the bystander moves on request. The original crew lifts the same

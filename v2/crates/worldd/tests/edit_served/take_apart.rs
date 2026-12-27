@@ -1315,4 +1315,5 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     pass(&y.w, Duration::from_secs(2));
     assert!(world_since(&y.w, start) <= Duration::from_secs(240));
     y.check_pickups(1);
+    panic!("the end, for its story");
 }
