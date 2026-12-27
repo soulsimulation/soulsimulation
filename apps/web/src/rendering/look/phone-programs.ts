@@ -4,7 +4,7 @@
 // goes with the first whole picture, and what comes new after it, or is seen for the first time after a cut, appears when its program is
 // there. A chunk of its own: page code imports it with `import()`.
 import * as THREE from 'three';
-import { whenMarked } from '../../arrival-marks.ts';
+import { cardGone, whenMarked } from '../../arrival-marks.ts';
 import { FirstPicture, linkRest } from './first-picture.ts';
 
 /** So long at most the card waits for programs, as long as it waited for the linking of the whole scene (`compileSceneAsync`). Then the page
@@ -37,8 +37,8 @@ export class PhonePrograms {
     if (this.waiting) return true; if (!this.on || this.dressed) return false;
     if (plain && this.behindCard) return true; this.dressed = true; return false;
   }
-  /** The card is still up for the first picture or for its Souls. */
-  private get behindCard(): boolean { return this.on && (this.waiting || !this.dressed && performance.now() - this.whole < this.dressMs); }
+  /** The card is still up for the first picture or for its Souls. Never once it is gone, whatever took it away. */
+  private get behindCard(): boolean { return this.on && !cardGone(Infinity) && (this.waiting || !this.dressed && performance.now() - this.whole < this.dressMs); }
   /** So many bodies a frame may build. One, or the picture stands still for a moment; where the card waits for them (`dressMs`) more behind it,
    *  nobody sees that: twelve Souls held it for a quarter of a second. */
   get bodies(): number { return this.dressMs && this.behindCard ? 4 : 1; }

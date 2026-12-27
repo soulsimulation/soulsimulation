@@ -112,6 +112,17 @@ void test('cut after cut: what waits is left out for six seconds at most, once, 
   }
 });
 
+// here the card goes, once for a page: tests of what happens behind it stand above
+void test('four bodies a frame only while the card covers the page on a computer: never before its start, on a phone, once the Souls are dressed, or when the card went some other way', () => {
+  const of = (options: { dressMs?: number }) => { const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, options); return { seen, p, frame: framesOf(p, renderer, scene, camera) }; };
+  const phone = of({}); phone.p.start(); assert.equal(phone.p.waiting, true); assert.equal(phone.p.bodies, 1, 'a phone'); phone.p.dispose();
+  const dressed = of({ dressMs: 60_000 }); assert.equal(dressed.p.bodies, 1, 'before its start'); dressed.p.start(); assert.equal(dressed.p.bodies, 4);
+  dressed.seen.ready = true; for (let i = 0; i < 12 && dressed.p.waiting; i++) dressed.frame(); assert.equal(dressed.p.holds(1), true); assert.equal(dressed.p.bodies, 4);
+  assert.equal(dressed.p.holds(0), false, 'the card may go'); for (let i = 0; i < 5; i++) { assert.equal(dressed.p.bodies, 1, 'from this very frame on'); dressed.frame(); assert.equal(dressed.p.holds(9), false); } dressed.p.dispose();
+  const other = of({ dressMs: 60_000 }); other.p.start(); other.p.viewed(performance.now()); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 4); assert.equal(other.p.stays(performance.now()), true);
+  arrivalMark('card-done'); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 1, 'the page shows'); assert.equal(other.p.stays(performance.now()), false, 'and the director has the view again'); other.p.dispose();
+});
+
 void test('once the card is gone what was out of the picture is linked beside the page, until the page ends', async () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera), behind = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); behind.position.z = 50; scene.add(behind);
   p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); const { linked } = seen; arrivalMark('card-done'); await new Promise((r) => { setTimeout(r, 300); }); assert.ok(seen.linked > linked); assert.equal(seen.held, 0); p.dispose();
