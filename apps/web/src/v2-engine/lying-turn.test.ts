@@ -72,7 +72,7 @@ test('handed into another place than the page thought, which lies the other way 
   assert.ok(turned > 10, `the page thought of the other place only ${turned} times: nothing was tried`); assert.ok(by < TICK_MOST, what);
 });
 test('broken off before the world hands it in: it turns to the way the world has it, without a jump', () => {
-  for (const kind of ['sleeping_mat', 'bed']) for (const cut of [.1, .35, .8, 1.1]) { // (1.1: at the contact itself, as the world ends one it refuses into the place, or who walks off)
+  for (const kind of ['sleeping_mat', 'bed']) for (const cut of [.1, .35, .8, 1.1]) { // (1.1: at the contact itself, as the world ends one it refuses into the place)
     const { by, what } = most(kind, { cut }, (all, starts, w, from) => {
       const faces = towards(from); // (both places lie along +z)
       assert.ok(turnBy(all.at(-1)!.yaw, faces) < 1, `${kind}, broken off at ${cut} s: it ends ${turnBy(all.at(-1)!.yaw, faces).toFixed(0)} degrees from the way the world has it, ${w}`);
