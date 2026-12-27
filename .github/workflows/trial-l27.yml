@@ -1,0 +1,25 @@
+# Trial, never merged.
+name: trial l27 ca
+on: { push: { branches: [trial/l27-ca] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-ca, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'cargo fmt -p worldd; git diff --no-color > /tmp/fmt; cat /tmp/fmt; git checkout -q .; cargo clippy -p worldd --all-targets --locked; cargo check -p worldd --release --locked'
+          - 'cargo test -p worldd --lib --locked'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; ( ${{ matrix.what }} ) > /tmp/log 2>&1 || c=$?
+          grep -aE "^error|^warning|^test .*FAILED|^test result|panicked at" -A12 /tmp/log | cut -c1-600 | head -500; echo "== TAIL"; tail -60 /tmp/log | cut -c1-600; [ ! -s /tmp/fmt ] || { echo "== FMT"; cat /tmp/fmt; }
+          exit ${c:-0}
