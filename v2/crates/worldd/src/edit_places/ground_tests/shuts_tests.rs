@@ -384,7 +384,10 @@ fn i11342_a_creators_own_kind_says_what_is_shut() {
         f.commits(cut, &part);
         board.full
     };
-    let (board, sign) = (define(&mut f, 1, "board", 700), define(&mut f, 2, "sign", 6_000));
+    let (board, sign) = (
+        define(&mut f, 1, "board", 700),
+        define(&mut f, 2, "sign", 6_000),
+    );
     let stands = [(10, &board, 0), (11, &sign, 15_000), (12, &board, -15_000)];
     let stands = stands.map(|(n, kind, x)| own(&f, n, kind, ground, [x, 0], BTreeMap::new()));
     let (part, cut) = f.part(Vec::from(stands));
@@ -411,7 +414,9 @@ fn i11342_a_creators_own_kind_says_what_is_shut() {
     // Planks side by side, no body between them, over all the ground a walk to (x, z) may end on.
     let planks = |f: &Field, first: u64, [x, z]: [i64; 2]| -> Vec<(Id, Change)> {
         let row = |n: u64| [x, z + 400 * n as i64 - 1_400];
-        (0..8).map(|n| f.create(id(first + n), "eden:plank_4000", ground, row(n))).collect()
+        (0..8)
+            .map(|n| f.create(id(first + n), "eden:plank_4000", ground, row(n)))
+            .collect()
     };
     let before = planks(&f, 20, [0, 700]);
     says(&mut f, "planks before a board", before, 10);
