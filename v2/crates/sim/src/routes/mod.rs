@@ -84,13 +84,13 @@ use crate::links::locks::DOOR_LOCKED;
 use crate::links::{
     Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
+pub use locked::By;
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
-pub use locked::By;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -3012,7 +3012,10 @@ impl Map {
             // went in by, a doorway used as a bridge between two squares' pieces of the open ground, which no walk
             // follows (#3187). Ground there is reached across the pieces.
             if cross && l != NONE && sc.seen[u as usize].3 != LINK | l {
-                if let Some(why) = self.refuse(tree, l, side as usize, by).filter(|_| !self.ashore(l, side)) {
+                if let Some(why) = self
+                    .refuse(tree, l, side as usize, by)
+                    .filter(|_| !self.ashore(l, side))
+                {
                     let far = self.links[l as usize].ends[1 - side as usize]
                         .iter()
                         .map(|&r| len3(self.portals[r as usize].world, goal_w))

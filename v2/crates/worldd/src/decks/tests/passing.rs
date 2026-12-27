@@ -119,12 +119,7 @@ impl Walk {
     }
 
     /// As [`Walk::send`]; the refusal where there is no way.
-    pub(super) fn try_send(
-        &mut self,
-        n: u64,
-        from: [i64; 2],
-        to: [i64; 2],
-    ) -> Result<(), Refusal> {
+    pub(super) fn try_send(&mut self, n: u64, from: [i64; 2], to: [i64; 2]) -> Result<(), Refusal> {
         let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         let (who, ground) = (Walk::who(n), self.w.ground);
         let frame = replica::pose::Frame {

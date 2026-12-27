@@ -5408,7 +5408,15 @@ fn plan_on(
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
     let route = map
-        .route(tree, from, to, By { has, who: Some((body.id, locks)) })
+        .route(
+            tree,
+            from,
+            to,
+            By {
+                has,
+                who: Some((body.id, locks)),
+            },
+        )
         .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();

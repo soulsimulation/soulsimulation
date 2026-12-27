@@ -11,7 +11,7 @@
 //! of it, or of a body to its Soul, is made or ended. A tick that does none of these reads nothing.
 
 use crate::acts::entry_as_written;
-use crate::passing::{list, node, opener, says, word};
+use crate::passing::{self, list, opener, says, word};
 use replica::effects::{Body, Change, Effect, TransferRec};
 use replica::ids::Id;
 use replica::kinds::{defined, parts};
@@ -53,7 +53,8 @@ impl Locking {
                         if self.known.contains(node) {
                             self.due.insert(*node);
                         } else if *field == defined::ENTRY
-                            && node(tree, *node).is_some_and(|n| *n.kind() == defined::kind().0)
+                            && passing::node(tree, *node)
+                                .is_some_and(|n| n.kind().as_str() == defined::kind().0)
                         {
                             // A creator's own entry may be any door's.
                             self.due.extend(self.known.iter().copied());
@@ -139,7 +140,7 @@ struct Door<'a> {
 
 /// The lock of `door` and the links that say who may undo it; none where it is not locked, or anybody may undo it.
 fn read(tree: &Tree, kinds: &Json, door: Id) -> Option<(Lock, BTreeSet<Id>)> {
-    let n = node(tree, door)?;
+    let n = passing::node(tree, door)?;
     let entry = entry_as_written(kinds, tree, &n)?;
     let (field, opens) = opener(&entry, &n)?;
     if says(tree, door, field) && !says(tree, door, F_IN_PASSING) {

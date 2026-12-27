@@ -6,6 +6,7 @@ use replica::kinds::defined;
 use sim::ground::scene::{F_LINE, F_LINE_WIDTH, F_OUTLINE};
 
 const OPENS: u64 = 28;
+const LOCKED: u64 = 29;
 /// Where the gate stands, mm: its leaf turns out of the hedge's ring, toward +z.
 const GATE: [i64; 2] = [40_000, -36_000];
 /// Beside it, where the leaf goes.
@@ -32,18 +33,46 @@ fn flat() -> String {
     )
 }
 
-/// A hedge, a gate that opens and shuts, and a stool to sit on, as a creator defines them.
-fn records() -> [String; 3] {
-    let form = |from: bool| {
+/// A hedge, a gate that opens and shuts, or with a `lock` one that whoever locked it unlocks, and a stool to sit on, as a
+/// creator defines them.
+fn records(lock: bool) -> [String; 3] {
+    let state = |name: &str, n: u64| {
+        format!(
+            r#""{name}":{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#
+        )
+    };
+    let (mut fields, mut links, mut forms, mut opens) =
+        (state("open", OPENS), String::new(), String::new(), "");
+    if lock {
+        fields = format!("{fields},{}", state("locked", LOCKED));
+        opens = r#",{"need":"state","field":"locked","is":false,"says":"is_locked"}"#;
+        links = r#""links":{"keeper":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},"text":{"is_locked":"Knock, or go round."},"#.to_owned();
+        let turned = |from: bool, needs: &str, change: &str| {
+            let to = !from;
+            format!(
+                r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"locked","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"locked","to":{to},"event":"lock_turned"}},{{"change":"{change}","link":"keeper","from":"actor","event":"kept"}}]}}"#
+            )
+        };
+        forms = format!(
+            r#","lock":{},"unlock":{}"#,
+            turned(false, "", "link"),
+            turned(
+                true,
+                r#",{"need":"linked","link":"keeper","end":"actor"}"#,
+                "unlink"
+            )
+        );
+    }
+    let form = |from: bool, needs: &str| {
         let to = !from;
         format!(
-            r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}],"steps":[],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
+            r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
         )
     };
     let gate = format!(
-        r#"{{"format":"souls-entry/1","kind":"mine:gate","owner":"thing","state":{{"open":{{"n":{OPENS},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"forms":{{"open":{},"close":{}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":900000}}]}}}}"#,
-        form(false),
-        form(true)
+        r#"{{"format":"souls-entry/1","kind":"mine:gate","owner":"thing","state":{{{fields}}},{links}"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"forms":{{"open":{},"close":{}{forms}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":900000}}]}}}}"#,
+        form(false, opens),
+        form(true, "")
     );
     let hedge = r#"{"format":"souls-entry/1","kind":"mine:hedge","owner":"thing","geometry":{"bounds_mm":[10000,2400,3000],"border":{"thick_mm":800,"high_mm":1200}}}"#;
     let stool = r#"{"format":"souls-entry/1","kind":"mine:stool","owner":"thing","points":{"front":{"role":"stand","at_mm":[0,0,480],"yaw_mdeg":180000}},"slots":{"seat":{"admits":"body","posture":"sit","most":1,"at_mm":[0,450,0],"stand":"front"}},"geometry":{"bounds_mm":[300,450,300]},"forms":{"sit":{"who":"anyone","starts":"act","takes":{"seat":{"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}},"needs":[{"need":"slot_free","slot":{"arg":"seat"}}],"steps":[{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],"effects":[{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"sat_down"}]}}}"#;
@@ -100,9 +129,18 @@ fn does(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on:
     assert_eq!(got.kind, 1, "{verb}: {got:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
-    let d = scratch("i11383-sits");
+/// A served world with a ring of hedge 8 m a side, the gate in its side toward +z, and the stool beside the gate, where its
+/// leaf goes.
+struct Yard {
+    w: Seeded,
+    socket: PathBuf,
+    gate: Id,
+    stool: Id,
+    _served: Served,
+}
+
+async fn yard(name: &str, lock: bool) -> Yard {
+    let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let w = seed_entries(&d, &flat(), 2, (40, -30), Some(&entries));
     let (c, actor) = creator(0xd7);
@@ -134,7 +172,7 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
             fields,
         };
     let (mut kinds, mut version) = (Vec::new(), 0);
-    for (n, text) in (1..).zip(records()) {
+    for (n, text) in (1..).zip(records(lock)) {
         let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
         let fields = BTreeMap::from([(defined::ENTRY, Value::Bytes(read.bytes))]);
         let define = put(1, &defined::kind().0, w.root, [0, 0], fields);
@@ -143,7 +181,6 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
         kinds.push(read.full);
         version = got.version;
     }
-    // A ring of hedge 8 m a side with the gate in its side toward +z, and the stool beside the gate, where its leaf goes.
     let line = |points: &[[i64; 2]]| {
         let point = |p: &[i64; 2]| Value::Array(vec![int(p[0]), int(p[1])]);
         Value::Array(points.iter().map(point).collect())
@@ -171,40 +208,112 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
     let (got, _) = send(&mut ws, edit_batch_intent(&w, actor, 4, version, ops)).await;
     assert_eq!(got.kind, 1, "hedge, gate and stool stand: {got:?}");
     let (gate, stool) = (got.names[&2], got.names[&3]);
+    Yard {
+        w,
+        socket,
+        gate,
+        stool,
+        _served: served,
+    }
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
+    let y = yard("i11383-sits", false).await;
+    let (w, socket, gate, stool) = (&y.w, &y.socket, y.gate, y.stool);
     let [mut goes, mut sits] = [0, 1].map(|_| {
-        let s = connect_socket(&socket);
+        let s = connect_socket(socket);
         s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         s
     });
     let (one, other) = (w.souls[0], w.souls[1]);
     let mut to = |sequence: u64, z: i64| {
-        walk(&mut goes, &w, one, sequence, 40 * M, z * M);
+        walk(&mut goes, w, one, sequence, 40 * M, z * M);
         let got = socket_end(&mut goes);
         assert_eq!(got.kind, 1, "it comes through: {got:?}");
     };
     to(1, -30);
-    walk(&mut sits, &w, other, 1, 39 * M, -34_300_000);
+    walk(&mut sits, w, other, 1, 39 * M, -34_300_000);
     assert_eq!(socket_end(&mut sits).kind, 1);
-    assert_eq!(turns(&w, gate), (0, false), "nobody is on the way through");
+    assert_eq!(turns(w, gate), (0, false), "nobody is on the way through");
 
     // One goes in, and the other sits down where the leaf stands open: it stays open for as long as that one sits.
     std::thread::scope(|threads| {
         threads.spawn(|| to(2, -40));
-        until(&w, gate, true);
+        until(w, gate, true);
         // Its turn is drawn for 0.9 s, and no walk ends in it.
         std::thread::sleep(Duration::from_secs(1));
-        does(&mut sits, &w, other, 2, "eden:sit", Some(stool));
+        does(&mut sits, w, other, 2, "eden:sit", Some(stool));
     });
     std::thread::sleep(Duration::from_secs(4));
-    assert_eq!(turns(&w, gate), (1, true), "it turned through the seated");
-    does(&mut sits, &w, other, 3, "eden:rise", None);
-    walk(&mut sits, &w, other, 4, 39 * M, -31 * M);
+    assert_eq!(turns(w, gate), (1, true), "it turned through the seated");
+    does(&mut sits, w, other, 3, "eden:rise", None);
+    walk(&mut sits, w, other, 4, 39 * M, -31 * M);
     assert_eq!(socket_end(&mut sits).kind, 1);
-    until(&w, gate, false);
+    until(w, gate, false);
 
     // The other sits there before the one comes out: that one gets through, and the leaf doesn't turn.
-    does(&mut sits, &w, other, 5, "eden:sit", Some(stool));
+    does(&mut sits, w, other, 5, "eden:sit", Some(stool));
     to(3, -30);
-    assert_eq!(turns(&w, gate), (2, false), "it turned through the seated");
+    assert_eq!(turns(w, gate), (2, false), "it turned through the seated");
+}
+
+/// #11442: one who locked the gate goes through it and it stays locked; another is told by name, is let out, is turned back
+/// when it is locked before them, and comes in once it is unlocked.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
+    let y = yard("i11442-locked", true).await;
+    let (w, gate) = (&y.w, y.gate);
+    let [mut keeps, mut comes] = [0, 1].map(|_| {
+        let s = connect_socket(&y.socket);
+        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        s
+    });
+    let (one, other) = (w.souls[0], w.souls[1]);
+    let (mut own, mut theirs) = (0, 0);
+    let goes = |s: &mut UnixStream, n: &mut u64, who: Id, to: [i64; 2]| {
+        *n += 1;
+        walk(s, w, who, *n, to[0] * M, to[1] * M);
+        socket_end(s)
+    };
+    let locked = |got: Got| {
+        assert_eq!((got.kind, got.reason.as_str()), (2, "walk.door-locked"));
+        let named = got.detail.contains(&replica::world_model::show(gate));
+        assert!(named && got.detail.contains("Knock, or go round."), "{got:?}");
+    };
+    let (out, far, inside) = ([40, -32], [42, -26], [40, -40]);
+    assert_eq!(goes(&mut keeps, &mut own, one, out).kind, 1);
+    assert_eq!(goes(&mut comes, &mut theirs, other, far).kind, 1);
+    own += 1;
+    does(&mut keeps, w, one, own, "eden:lock", Some(gate));
+    locked(goes(&mut comes, &mut theirs, other, inside));
+
+    // Its keeper, in and out: it opened and shut for each.
+    for to in [inside, out] {
+        assert_eq!(goes(&mut keeps, &mut own, one, to).kind, 1);
+        until(w, gate, false);
+    }
+    assert_eq!(turns(w, gate), (4, false));
+    locked(goes(&mut comes, &mut theirs, other, inside));
+
+    // Unlocked: the other comes in, is locked in, and goes out.
+    own += 1;
+    does(&mut keeps, w, one, own, "eden:unlock", Some(gate));
+    assert_eq!(goes(&mut comes, &mut theirs, other, inside).kind, 1);
+    until(w, gate, false);
+    own += 1;
+    does(&mut keeps, w, one, own, "eden:lock", Some(gate));
+    assert_eq!(goes(&mut comes, &mut theirs, other, far).kind, 1);
+    until(w, gate, false);
+    assert_eq!(turns(w, gate), (8, false));
+
+    // Locked while the other is on the way in.
+    own += 1;
+    does(&mut keeps, w, one, own, "eden:unlock", Some(gate));
+    theirs += 1;
+    walk(&mut comes, w, other, theirs, inside[0] * M, inside[1] * M);
+    std::thread::sleep(Duration::from_secs(2));
+    own += 1;
+    does(&mut keeps, w, one, own, "eden:lock", Some(gate));
+    locked(socket_end(&mut comes));
 }

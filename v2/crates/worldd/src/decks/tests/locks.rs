@@ -125,7 +125,10 @@ fn who_may_undo_it_is_what_its_entry_says() {
         w.change(vec![Change::Unlink { link: keeps }]);
         w.step();
         let way = w.try_send(4, OUTSIDE, MIDDLE);
-        assert_eq!(way.is_ok(), needs.is_empty() && who == anyone || needs == no_keeper);
+        assert_eq!(
+            way.is_ok(),
+            needs.is_empty() && who == anyone || needs == no_keeper
+        );
     }
 }
 
@@ -205,11 +208,16 @@ fn it_is_locked_while_somebody_is_on_the_way() {
     }
     w.set(LOCKED, 1);
     let mut again = false;
-    let took = w.go(4_000_000, |w| again |= w.t.stale.contains_key(&Walk::who(2)));
+    let took = w.go(4_000_000, |w| {
+        again |= w.t.stale.contains_key(&Walk::who(2))
+    });
     assert!(again, "it is planned again");
     assert!(w.at(2)[1] > 64_000, "it stays outside: {:?}", w.at(2));
     let said = w.t.turned_away(Walk::who(2)).expect("it is told");
-    assert!(said.contains("Knock") && took < 12_000_000, "{took}: {said}");
+    assert!(
+        said.contains("Knock") && took < 12_000_000,
+        "{took}: {said}"
+    );
     assert!(!w.says(OPENS) && w.says(LOCKED), "shut again");
 
     let mut w = owned();
