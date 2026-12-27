@@ -139,11 +139,11 @@ export const INTERIOR = {
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, faces: { worth: 0.8, turn: 75 * DEG, profile: 100 * DEG, back: 105 * DEG, wide: 0.3 }, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; /** #11346: the Souls of the scene, `[x, z, facing, 1]` each. */ faces?: readonly number[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -298,21 +298,6 @@ export class RoomPlans {
     return { share, too };
   }
 
-  /** #11346: what the faces of a scene are worth to a camera at (x, z): each that is seen, less in profile, none behind another
-   *  body; less where the nearest of them has its back to it. */
-  private faced(x: number, z: number, faces: readonly number[]): number {
-    const F = INTERIOR.direct.faces; let sum = 0, near = Infinity, back = false;
-    for (let i = 0; i < faces.length; i += 4) {
-      const dx = faces[i] - x, dz = faces[i + 1] - z, d = Math.hypot(dx, dz), a = Math.atan2(-dz, -dx) - faces[i + 2], off = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
-      if (d < near) { near = d; back = off > F.back; }
-      if (off > F.profile) continue;
-      let free = true;
-      for (let k = 0; k < faces.length && free; k += 4) if (k !== i) { const u = ((faces[k] - x) * dx + (faces[k + 1] - z) * dz) / (d * d || 1); free = !(u > 0 && u < 0.97 && Math.hypot(x + dx * u - faces[k], z + dz * u - faces[k + 1]) < F.wide); }
-      if (free) sum += off <= F.turn ? 1 : 0.7;
-    }
-    return F.worth * (Math.min(3, sum) - (back ? 1 : 0));
-  }
-
   /** Broadcast: whether a camera at `e` in room plan `p` shows the body at `b` (feet): `least` of its points in clear
    *  sight (broadcast-empty.ts `bodyPoints`; a point is looked at to just short of the body, as `shows` does), and
    *  (`near`) no large thing of the room near the lens before it. It stops asking once it knows. */
@@ -349,7 +334,7 @@ export class RoomPlans {
    *  A place where a Soul fills the picture (`large`) comes after all others, and with `clear`
    *  (the lead's way ahead) not at all, nor one it is about to fill.
    *  It stops (`yield`) before a body whose lines would pass `most` this frame, and goes on from there when asked again. */
-  *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78, faces: readonly number[] = []): Generator<undefined, void, unknown> {
+  *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78): Generator<undefined, void, unknown> {
     const p = this.of(i), I = INTERIOR, D = I.direct, lead = bodies[0], all = [...bodies.flat(), ...others];
     if (!p) return;
     const least = p.size === 'tiny' ? I.nearMin : I.leastSmall, spots: [number, number, number][] = p.spots.filter((s) => s.kind === 'corner').map((s) => [s.x, s.z, 0.25]);
@@ -381,9 +366,7 @@ export class RoomPlans {
         score -= S.cost * Math.max(0, 1 - 1.75 / (2 * far * Math.tan((lens * DEG) / 2)) / tall);
         for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
         // (from three-quarter front on, no face is better than another; profile and back lose to it)
-        // (the first of a scene's bodies is its middle, which faces nowhere: there the faces of its Souls count, below)
-        if (front !== null && !(bodies.length > 1 && faces.length > 4)) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
-        if (faces.length > 4) score += this.faced(x, z, faces);
+        if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
         if (entry) {
           const wx = lead[0] - entry[0], wz = lead[2] - entry[2], u = Math.max(0, Math.min(1, ((x - entry[0]) * wx + (z - entry[2]) * wz) / (wx * wx + wz * wz || 1)));
           if (Math.hypot(entry[0] + wx * u - x, entry[2] + wz * u - z) < 0.8) continue;
@@ -745,7 +728,7 @@ export class Interior {
     if (!this.search) {
       if (t - this.noneAt < D.rest && this.noneFor === `${room} ${why}`) return null;
       const out = { best: null as Vantage | null }, avoid = [...this.direct!.avoid, ...this.leftPlaces.filter((a) => a.until > t)];
-      this.search = { room, why, at: t, lead: [bodies[0][0], bodies[0][1], bodies[0][2]], run: P.bodyView(room, bodies.map((b): Vec3 => [b[0], b[1], b[2]]), entry, front, avoid, others, out, from, clear, this.direct!.aspect, this.direct!.faces), out };
+      this.search = { room, why, at: t, lead: [bodies[0][0], bodies[0][1], bodies[0][2]], run: P.bodyView(room, bodies.map((b): Vec3 => [b[0], b[1], b[2]]), entry, front, avoid, others, out, from, clear, this.direct!.aspect), out };
     }
     P.most = now ? D.first : D.lines;
     const { run, out } = this.search, done = run.next().done;

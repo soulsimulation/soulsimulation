@@ -8,7 +8,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { bustInView, headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
-import { INTERIOR, RoomPlans, type Vantage } from './interior.ts';
+import { INTERIOR } from './interior.ts';
 
 /** The page's stage, in a test. */
 const page = () => {
@@ -368,21 +368,6 @@ test('a talk with a line: the place with the most faces sets the side of it, and
     if (Math.abs(cuts[0]) > 40) { clear++; const to = Math.sign(cuts[0]); if (cuts.some((x) => x * to < -25) || !cuts.slice(1).some((x) => x * to > 25)) shut.push(`${k * 15}/${side}: ${cuts.map((x) => x.toFixed(0))}`); }
   }
   assert.ok(clear >= 12, `${clear}`); assert.deepEqual(shut, []);
-});
-
-test('two Souls face to face in a narrow room are filmed from where a face is seen, not in line with them', () => {
-  const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
-    node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [10600, 0], [10600, 2800], [0, 2800]], fields: { 9: 2600 } })], removed: [] } });
-  if (u) map.apply(u);
-  const a: Vec3 = [7.9, 0, 1.6], b: Vec3 = [9.1, 0, 1.6], middle: Vec3 = [8.5, 0, 1.6], r = map.roomAt(5, 1, 1.4), plans = new RoomPlans(map); assert.ok(r);
-  // (a scene's first body is its middle, which faces across the room)
-  for (const faces of [[a[0], a[2], 0, 1, b[0], b[2], Math.PI, 1], [b[0], b[2], Math.PI, 1, a[0], a[2], 0, 1]]) {
-    const out: { best: Vantage | null } = { best: null }, run = plans.bodyView(r, [middle, a, b], null, Math.PI / 2, [], [], out, null, null, 16 / 9, faces); while (!run.next().done);
-    const e = out.best!.shot.anchor!, seen = [[a, 0], [b, Math.PI]].filter(([p, f]) => facesTo(e, [[(p as Vec3)[0], (p as Vec3)[2], f as number]])), near = Math.hypot(e[0] - a[0], e[2] - a[2]) < Math.hypot(e[0] - b[0], e[2] - b[2]) ? [a, b] : [b, a];
-    // (how far the way to the farther of them passes from the nearer)
-    const dx = near[1][0] - e[0], dz = near[1][2] - e[2], past = Math.abs((near[0][0] - e[0]) * dz - (near[0][2] - e[2]) * dx) / Math.hypot(dx, dz);
-    assert.ok(seen.length >= 1 && past >= 0.3, `from ${e.map((x) => x.toFixed(1))}: ${seen.length} faces, ${past.toFixed(2)} m past the nearer one`);
-  }
 });
 
 test('a Soul that turns its back to the camera is cut to from where its face is seen, eleven seconds after the last cut at the soonest; one that turns a little is not', async () => {

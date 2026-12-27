@@ -480,7 +480,7 @@ export class FollowPlanner {
     const recut = this.recut = (other || dim || (this.strayed > KEEP.wrong && t - this.cutAt >= KEEP.gap)) && (this.room ? !this.leaving(s) : !this.entering(s, true)), had = this.shot, why = this.reason;
     if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), ...(this.facesOf(s).length > 4 ? { faces: this.facesOf(s) } : {}), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) { if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
