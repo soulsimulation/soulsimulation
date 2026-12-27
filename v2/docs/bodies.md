@@ -57,7 +57,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    draws from the world's random numbers, controller inputs (T4's own `ControllerInput`: a velocity in three
    dimensions in the body's frame and a movement mode), a request to be carried across a link by the link's move
    (T4; the controller carries it, its read shows field 40 meanwhile, and a shut door on the way is opened for it by
-   the world, the body as the acting Soul, while it stands that tick), and entries of its own node (T6 rule 6:
+   the world, the body as the acting Soul, while it stands that tick; in a served world it stands until the door is drawn
+   open, which it is before a body that comes walking is there, #11383), and entries of its own node (T6 rule 6:
    generic changes, all or none, with the named event that says what they meant), any other node refused as
    `write-outside-own`, a motion change on its own body refused as `motion-outside-controller` and a reparent of its
    own body as `reparent-outside-controller` (it moves only by controller inputs and crossings). A skill

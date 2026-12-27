@@ -13,10 +13,19 @@ use sim::courses::rides::SeatRun;
 
 /// Flat ground from -32 to 32 m, a pond 1.5 m deep from 8 to 28 m east, and a wall 4 m wide, its west face at -4 m.
 fn flat(kinds: &[(String, Json)], things: &[String]) -> String {
+    flat_over(kinds, things, [-2..2, -2..2])
+}
+
+/// [`flat`], the ground over these tiles of 16 m, x and z.
+fn flat_over(
+    kinds: &[(String, Json)],
+    things: &[String],
+    [xs, zs]: [std::ops::Range<i64>; 2],
+) -> String {
     let zeros = |n: usize| "A".repeat(n / 3 * 4) + ["", "AA==", "AAA="][n % 3];
     let (heights, classes) = (zeros(17 * 17 * 4), zeros(256));
-    let tiles: Vec<String> = (-2..2)
-        .flat_map(|z| (-2..2).map(move |x| (x, z)))
+    let tiles: Vec<String> = zs
+        .flat_map(|z| xs.clone().map(move |x| (x, z)))
         .map(|(x, z)| {
             format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
         })
@@ -47,7 +56,7 @@ fn plain_name(kind: &str) -> &str {
     kind.rsplit(':').next().unwrap()
 }
 
-fn kind_row(kind: &str) -> String {
+pub(super) fn kind_row(kind: &str) -> String {
     let hash = replica::encode::to_hex(&replica::ids::sha256(kind.as_bytes()));
     let name = plain_name(kind);
     format!(r#"{{"ref":"core-{name}@1","hash":"{hash}","name":"{kind}","form":"point"}}"#)
@@ -75,7 +84,7 @@ fn with_places() -> Vec<(String, Json)> {
 }
 
 /// How wide and long an entry's thing is, mm.
-fn size(entry: &Json) -> [i64; 3] {
+pub(super) fn size(entry: &Json) -> [i64; 3] {
     let of = entry.get("geometry").and_then(|g| g.get("bounds_mm"));
     let at = |i: usize| match of.and_then(Json::arr).and_then(|b| b.get(i)) {
         Some(Json::Int(n)) => i64::try_from(*n).unwrap(),
@@ -85,15 +94,15 @@ fn size(entry: &Json) -> [i64; 3] {
 }
 
 /// A world, the replica its edits are written on, and a thing of each kind to place: its kind and its fields.
-struct Field {
-    w: World,
+pub(super) struct Field {
+    pub(super) w: World,
     copy: Replica,
     things: BTreeMap<String, (Name, BTreeMap<u64, Value>)>,
 }
 
 impl Field {
     /// The world of `text`, whose kinds are among `kinds`.
-    fn of(text: &str, kinds: Vec<(String, Json)>) -> Field {
+    pub(super) fn of(text: &str, kinds: Vec<(String, Json)>) -> Field {
         // Each kind's thing as the facts give it: one box, for those up to 6 m.
         let rows: Vec<String> = kinds
             .iter()
@@ -126,7 +135,7 @@ impl Field {
         }
     }
 
-    fn create(&self, node: Id, kind: &str, on: Id, [x, z]: [i64; 2]) -> (Id, Change) {
+    pub(super) fn create(&self, node: Id, kind: &str, on: Id, [x, z]: [i64; 2]) -> (Id, Change) {
         let (kind, fields) = self.things[kind].clone();
         let change = Change::Create {
             node,
@@ -139,7 +148,7 @@ impl Field {
     }
 
     /// The part an undo that writes `changes` is, and the ground it leaves.
-    fn part(&self, changes: Vec<(Id, Change)>) -> (Part, sim::walk::town::Rebuilt) {
+    pub(super) fn part(&self, changes: Vec<(Id, Change)>) -> (Part, sim::walk::town::Rebuilt) {
         let id = |n: u64| Id::new(Scope([0x7b; 16]), n).unwrap();
         let effect = |(node, change)| Effect {
             envelope: Envelope {
@@ -167,7 +176,7 @@ impl Field {
     }
 
     /// The part is written.
-    fn commits(&mut self, cut: sim::walk::town::Rebuilt, part: &Part) {
+    pub(super) fn commits(&mut self, cut: sim::walk::town::Rebuilt, part: &Part) {
         self.copy.apply(part).unwrap();
         self.w.town.install(cut, part).unwrap();
     }
@@ -184,10 +193,11 @@ impl Field {
         self.commits(cut, &part);
         let mine = read.0.iter().find(|d| d.0 == Ref::Node(thing));
         let mine = mine.expect("the thing's own places");
-        let beside = (mine.2.clone(), show(mine.3.iter()), mine.4.clone());
+        let (own, runs, trips) = (mine.2.clone(), show(mine.3.iter()), mine.4.clone());
         let w = &mut self.w;
         read.install(&mut w.slots, &BTreeMap::new(), Some(&mut w.town))
             .unwrap();
+        let beside = (own, runs, trips, given(w.slots.courses_given(), thing));
         let mut judged = BTreeSet::from([thing]);
         if moved {
             let tree = w.town.tree.frozen();
@@ -211,7 +221,8 @@ impl Field {
         let w = &mut self.w;
         let places = crate::places::register(&mut w.town, &w.kinds).0;
         let runs = crate::places::runs(&w.town, &w.kinds, &places);
-        let trips = crate::places::ride_trips(&w.town, &w.kinds, &places);
+        let to_go = crate::places::rides_given(&w.town, &w.kinds);
+        let trips = crate::places::ride_trips(&w.town, &w.kinds, &places, &to_go);
         let own = places.iter().find(|p| p.thing == thing);
         let own = own.map(|p| crate::places::footprint(&w.town.tree, thing, p.floor));
         let mut slots = Slots::new();
@@ -232,6 +243,7 @@ impl Field {
             own.unwrap_or_default(),
             show(runs.iter().filter(|(t, _)| *t == thing).map(|(_, r)| r)),
             ends.flat_map(|(_, e)| e).collect(),
+            given(to_go, thing),
         );
         let live = std::mem::replace(&mut w.slots, slots);
         let due = std::mem::take(&mut w.due);
@@ -273,12 +285,20 @@ impl Field {
         );
         same("each run", filed.1, beside.1);
         same("trips", format!("{:?}", filed.2), format!("{:?}", beside.2));
+        same("course", filed.3, beside.3);
         out
     }
 }
 
-/// A thing's own boxes, its places' runs and what its trips' ends set back.
-type Beside = (sim::slots::Footprint, String, Vec<(u64, Value)>);
+/// A thing's own boxes, its places' runs, what its trips' ends set back, and the course of its own it is given (#11169).
+type Beside = (sim::slots::Footprint, String, Vec<(u64, Value)>, String);
+
+/// The course `thing` is given among `all`; one that goes on none is given none.
+fn given(all: Vec<(Id, Option<sim::courses::Course>)>, thing: Id) -> String {
+    let of = all.into_iter().rfind(|(t, _)| *t == thing);
+    of.and_then(|(_, c)| c)
+        .map_or_else(String::new, |c| format!("{c:?}"))
+}
 
 fn show<'a>(runs: impl Iterator<Item = &'a SeatRun>) -> String {
     let mut all: Vec<_> = runs.collect();
@@ -287,7 +307,7 @@ fn show<'a>(runs: impl Iterator<Item = &'a SeatRun>) -> String {
 }
 
 /// At (`x`, `z`) mm on `node`.
-fn pose(node: Id, [x, z]: [i64; 2]) -> Pose {
+pub(super) fn pose(node: Id, [x, z]: [i64; 2]) -> Pose {
     Pose {
         frame: Frame { node, slot: None },
         position: Vec3::new(x * 1000, 0, z * 1000),
@@ -402,6 +422,190 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
         first.join("\n")
     );
     assert!(boats >= 4, "{boats} places of boats");
+}
+
+/// #11183: a thing a creator puts down has the boxes its entry gives it, the whole of its bounds where it gives none, not
+/// those of its drawn model as one the world was laid out with. In the open each place of every shipped kind can be taken
+/// all the same; and where a ride or a vehicle is got on or off, on the ground, is never inside its own boxes.
+#[test]
+fn a_placed_thing_of_every_shipped_kind_can_be_got_on() {
+    let kinds = with_places();
+    let text = flat_over(&kinds, &[], [-7..2, -5..5]);
+    let mut f = Field::of(&text, kinds.clone());
+    let ground = f.w.town.ground;
+    let (mut wrong, mut rides) = (Vec::new(), 0);
+    for (i, (kind, entry)) in kinds.iter().enumerate() {
+        let thing = Id::new(Scope([0x7e; 16]), i as u64 + 1).unwrap();
+        let own = replica::kinds::defined::solids_of(entry);
+        let fields = &mut f.things.get_mut(kind).unwrap().1;
+        match own.clone() {
+            Some(v) => fields.insert(import_eden::F_SOLIDS, v),
+            None => fields.remove(&import_eden::F_SOLIDS),
+        };
+        // A boat by the shore, anything else in the open.
+        let boat = crate::courses::boat_speed(entry).is_some();
+        let at = if boat { BY_THE_SHORE } else { [-60_000, 0] };
+        let change = f.create(thing, kind, ground, at);
+        f.writes(thing, change);
+        let at: Vec<PlaceAt> = f.w.slots.places_of(thing).cloned().collect();
+        let judged = crate::place_classes::PlaceClasses::of(&mut f.w.town, &f.w.kinds, &at);
+        for p in &at {
+            let (slot, size) = (p.place.slot, replica::kinds::sizes::Size::Standard);
+            if f.w.slots.no_ground(thing, slot) || judged.cannot(thing, slot, size) {
+                wrong.push(format!("{kind}: nobody can take its place {slot}"));
+            }
+        }
+        if entry.get("ride").is_some() || entry.get("vehicle").is_some() {
+            rides += 1;
+            for (point, by) in within(entry, own.as_ref()) {
+                wrong.push(format!("{kind}: {point} is {by} mm inside its own boxes"));
+            }
+        }
+        f.writes(thing, (thing, Change::Remove { node: thing }));
+    }
+    println!("{} kinds, {rides} to ride", kinds.len());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(rides >= 13, "{rides} to ride");
+}
+
+/// #11183: and each walk of every shipped kind's acts to a point of the thing's own ends where a body may stand.
+#[test]
+fn the_walks_of_every_shipped_kind_put_down_in_the_open_are_reached() {
+    let mut found = Vec::new();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+    entries_in(std::path::Path::new(root), &mut found);
+    let of = found.into_iter().map(|(k, _, v)| (k, v));
+    let placed = |v: &Json| {
+        v.get("owner").and_then(Json::str) == Some("thing") && v.get("geometry").is_some()
+    };
+    let kinds: Vec<_> = of.filter(|(_, v)| placed(v)).collect();
+    assert!(kinds.len() > 400, "the library's: {}", kinds.len());
+    let text = flat_over(&kinds, &[], [-7..2, -5..5]);
+    let mut f = Field::of(&text, kinds.clone());
+    let ground = f.w.town.ground;
+    let mut wrong = Vec::new();
+    for (i, (kind, entry)) in kinds.iter().enumerate() {
+        let thing = Id::new(Scope([0x7f; 16]), i as u64 + 1).unwrap();
+        let fields = &mut f.things.get_mut(kind).unwrap().1;
+        match replica::kinds::defined::solids_of(entry) {
+            Some(v) => fields.insert(import_eden::F_SOLIDS, v),
+            None => fields.remove(&import_eden::F_SOLIDS),
+        };
+        let create = f.create(thing, kind, ground, [-60_000, 0]);
+        for change in [create, (thing, Change::Remove { node: thing })] {
+            let (part, cut) = f.part(vec![change]);
+            f.commits(cut, &part);
+            let no = crate::no_reach::NoReach::of_on(&mut f.w.town, &f.w.kinds, 1).to_json();
+            for u in no.get("uses").and_then(Json::arr).unwrap_or(&[]) {
+                wrong.push(format!("{kind}: {}", u.to_json()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} walks:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// #11169: a boat has its course while there is water under it: a water taken away takes it, one laid gives it.
+#[test]
+fn a_water_taken_away_or_laid_changes_the_course_of_the_boat_on_it() {
+    let mut kinds = with_places();
+    kinds.retain(|(k, _)| k == "eden:canoe");
+    let mut f = Field::of(&flat(&kinds, &[]), kinds);
+    let ground = f.w.town.ground;
+    let boat = Id::new(Scope([0x7c; 16]), 1).unwrap();
+    let put_down = f.create(boat, "eden:canoe", ground, BY_THE_SHORE);
+    let filed = f.writes(boat, put_down);
+    assert!(!filed.3.is_empty(), "it lies on the pond");
+    let t = &f.w.town.tree;
+    let on = t.children(t.handle(ground).unwrap()).unwrap().iter();
+    let mut on = on.filter_map(|&h| t.node(h));
+    let pond = on
+        .find(|n| sim::courses::punts::is_water(n.fields()))
+        .expect("the pond");
+    let (node, fields) = (pond.id(), pond.fields().clone());
+    let back = Change::Create {
+        node,
+        kind: pond.kind().clone(),
+        pose: pose(ground, [0, 0]),
+        audience: Audience::Everyone,
+        fields,
+    };
+    for (change, lies) in [
+        ((node, Change::Remove { node }), false),
+        ((ground, back), true),
+    ] {
+        let (part, cut) = f.part(vec![change]);
+        let read = Projection::of_undo(&f.copy, &part, &f.w.entries).unwrap();
+        f.commits(cut, &part);
+        let w = &mut f.w;
+        read.install(&mut w.slots, &BTreeMap::new(), Some(&mut w.town))
+            .unwrap();
+        let filed = w.slots.courses_given();
+        assert!(filed.iter().any(|(t, _)| *t == boat), "{lies}: {filed:?}");
+        assert_eq!(!given(filed, boat).is_empty(), lies);
+    }
+}
+
+/// #11183: a boat that an edit took off the open ground, onto a floor or into a stand, goes on the course it had there no more.
+#[test]
+fn a_boat_taken_off_the_ground_leaves_its_course_behind() {
+    let mut kinds = with_places();
+    kinds.retain(|(k, _)| k == "eden:canoe");
+    let mut f = Field::of(&flat(&kinds, &[]), kinds);
+    let ground = f.w.town.ground;
+    let boat = Id::new(Scope([0x7b; 16]), 1).unwrap();
+    let course = sim::courses::punts::once_through(Vec3::ZERO, &[], 0, 1_500_000).unwrap();
+    let fields = &mut f.things.get_mut("eden:canoe").unwrap().1;
+    fields.insert(replica::schedule::F_COURSE, course.to_value());
+    let put_down = f.create(boat, "eden:canoe", ground, BY_THE_SHORE);
+    let (part, cut) = f.part(vec![put_down]);
+    f.commits(cut, &part);
+    let given = |on: Id| super::super::courses(&f.w.town.tree, on, &f.w.entries, [boat]);
+    assert!(matches!(&given(ground)[..], [(b, Some(_))] if *b == boat));
+    // It stands on none but that one.
+    assert!(matches!(&given(boat)[..], [(b, None)] if *b == boat));
+}
+
+/// The points on the ground where a body stands to get on or off a thing of `entry` that are nearer to one of its own
+/// boxes (`own`) than the body's middle can be, and by how much, mm.
+fn within(entry: &Json, own: Option<&Value>) -> Vec<(String, i64)> {
+    let row = |v: &Value| -> Vec<i64> {
+        let Value::Array(a) = v else {
+            return Vec::new();
+        };
+        a.iter().map(|v| replica::sky::as_int(v).unwrap()).collect()
+    };
+    let boxes: Vec<Vec<i64>> = match own {
+        Some(Value::Array(rows)) => rows.iter().map(row).collect(),
+        _ => Vec::new(),
+    };
+    let radius = replica::kinds::sizes::Size::Standard.radius_mm();
+    let mut out = Vec::new();
+    for (name, p) in entry.get("points").and_then(Json::obj).unwrap_or(&[]) {
+        if p.get("role").and_then(Json::str) != Some("stand") {
+            continue;
+        }
+        let at: Vec<i64> = (p.get("at_mm").and_then(Json::arr).unwrap().iter())
+            .map(|v| match v {
+                Json::Int(n) => i64::try_from(*n).unwrap(),
+                _ => panic!("a whole mm"),
+            })
+            .collect();
+        for b in &boxes {
+            // Its boxes are square to it (yaw 0), and one a step high or less is stepped onto.
+            let gap = ((at[0] - b[0]).abs() - b[2]).max((at[2] - b[1]).abs() - b[3]);
+            let beside = at[1] < b[6] && at[1] + 1_750 > b[5] && b[6] - at[1] > 220;
+            if beside && gap < radius {
+                assert_eq!(b[4], 0, "{name}: a turned box");
+                out.push((name.clone(), radius - gap));
+            }
+        }
+    }
+    out
 }
 
 /// #10384: ground too far off to board a boat from is told by its distance, without a look at each point in reach:

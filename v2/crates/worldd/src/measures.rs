@@ -829,21 +829,22 @@ impl LogWaiting {
 
 /// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
 /// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
-/// judged, and the walkers' maps.
-pub const EDIT_STAGES: [&str; 6] = ["basis", "check", "town", "plan", "places", "maps"];
+/// judged, the walkers' maps, and what the edit shuts off (#11342).
+pub const EDIT_STAGES: [&str; 7] = ["basis", "check", "town", "plan", "places", "maps", "shuts"];
 pub const EDIT_BASIS: usize = 0;
 pub const EDIT_CHECK: usize = 1;
 pub const EDIT_TOWN: usize = 2;
 pub const EDIT_PLAN: usize = 3;
 pub const EDIT_PLACES: usize = 4;
 pub const EDIT_MAPS: usize = 5;
+pub const EDIT_SHUTS: usize = 6;
 
 /// One edit's check on the checker's thread: its time by stage (each [`EditStages::end`] closes the stage named, from
 /// the end of the one before; a stage never reached, the edit refused before it, stays 0), and the ground its maps
 /// were prepared from ([`EditStages::ground`]).
 pub struct EditStages {
     at: std::cell::Cell<u64>,
-    us: [std::cell::Cell<u64>; 6],
+    us: [std::cell::Cell<u64>; EDIT_STAGES.len()],
     ground: std::cell::Cell<Option<EditGround>>,
 }
 
@@ -904,7 +905,7 @@ pub struct EditChecks {
     most: AtomicU64,
     refused: AtomicU64,
     checked: AtomicU64,
-    last_us: [AtomicU64; 6],
+    last_us: [AtomicU64; EDIT_STAGES.len()],
     longest_us: AtomicU64,
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
@@ -913,6 +914,11 @@ pub struct EditChecks {
     /// took in all: seconds each on a large world, and every check behind it waits.
     towns: AtomicU64,
     towns_us: AtomicU64,
+    /// The times its town was held against one built whole ([`crate::town_compare`]), how many of them found a
+    /// difference, and what the last took (ms), on a thread of its own.
+    compared: AtomicU64,
+    compared_differ: AtomicU64,
+    compared_last_ms: AtomicU64,
     /// The last edit's ground, and the last reason a whole ground was built.
     last: Mutex<(Option<EditGround>, Option<&'static str>)>,
     wholes: AtomicU64,
@@ -924,11 +930,14 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     most: AtomicU64::new(0),
     refused: AtomicU64::new(0),
     checked: AtomicU64::new(0),
-    last_us: [const { AtomicU64::new(0) }; 6],
+    last_us: [const { AtomicU64::new(0) }; EDIT_STAGES.len()],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
     towns: AtomicU64::new(0),
     towns_us: AtomicU64::new(0),
+    compared: AtomicU64::new(0),
+    compared_differ: AtomicU64::new(0),
+    compared_last_ms: AtomicU64::new(0),
     last: Mutex::new((None, None)),
     wholes: AtomicU64::new(0),
 };
@@ -965,6 +974,14 @@ impl EditChecks {
         built
     }
 
+    /// The comparing thread: the checker's town was held against one built whole in `ms`.
+    pub fn compared(&self, ms: u64, differs: bool) {
+        self.compared_last_ms.store(ms, Ordering::Relaxed);
+        self.compared_differ
+            .fetch_add(u64::from(differs), Ordering::Relaxed);
+        self.compared.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The checker's thread: an edit's or an undo's check ended, passed or refused; the cuts a refused one made count.
     pub fn checked(&self, stages: &EditStages) {
         self.cuts(sim::edit::safety::cuts());
@@ -992,7 +1009,8 @@ impl EditChecks {
 
     /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"towns_built":n,
     /// "towns_built_us":n,"last_us":{<stage>:n,...},
-    /// "last_ground":{"whole":false,"squares":n,"buildings":n},"whole":{"count":n,"why":"..."}}`; `last_ground` only
+    /// "last_ground":{"whole":false,"squares":n,"buildings":n},"compared":{"count":n,"differ":n,"last_ms":n},
+    /// "whole":{"count":n,"why":"..."}}`; `last_ground` only
     /// when the last edit had its maps prepared, `why` once a whole ground was built.
     pub fn json(&self, o: &mut String) {
         let _ = write!(
@@ -1026,7 +1044,10 @@ impl EditChecks {
         }
         let _ = write!(
             o,
-            ",\"whole\":{{\"count\":{}",
+            ",\"compared\":{{\"count\":{},\"differ\":{},\"last_ms\":{}}},\"whole\":{{\"count\":{}",
+            self.compared.load(Ordering::Relaxed),
+            self.compared_differ.load(Ordering::Relaxed),
+            self.compared_last_ms.load(Ordering::Relaxed),
             self.wholes.load(Ordering::Relaxed)
         );
         if let Some(why) = why {
