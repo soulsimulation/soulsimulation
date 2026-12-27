@@ -507,9 +507,9 @@ export class Sequences {
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
-// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently)
+// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently; `room`: in a room, the widest that is)
 // (#11216: `near`: a Soul on its way to the camera fills at most this share where it comes nearest, its hair above it)
-export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
+export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, room: 45, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
 
 /** #11216: the one change of lens within a shot: a wide lens a camera brings into a room closes by `soft` degrees a second. */
 export const ZOOM = { soft: 2.5 };
@@ -570,9 +570,9 @@ export class Lens extends Moves {
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
-    // it looked, over `reframe`; outdoors a turn of over `snap` is a cut, `asked`, but not within `again` seconds of the last)
+    // it looked, over `reframe`; a turn of over `snap`, in a room `room`, is a cut, `asked`, but not within `again` seconds of the last)
     const hops = !!this.wanted && apart(eye, this.wanted, look) > Math.max(SCALES.hop, SCALES.fast * dt); this.wanted = look;
-    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (cap < Infinity || t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= SCALES.snap)) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
+    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= (cap < Infinity ? SCALES.room : SCALES.snap))) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
     const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
     // (what is left of the difference is added to the look of now, so the picture stays with a Soul that walks on)
     if (x >= 1) this.from = null; else { const w = 1 - ease(x), o = this.from!.off; look = [look[0] + o[0] * w, look[1] + o[1] * w, look[2] + o[2] * w]; }

@@ -189,6 +189,19 @@ test('the stage lets go for a frame and begins again on another Soul from the sa
   }
 });
 
+test('in a room a beat that goes on to another Soul from the same place: up to 45 degrees the picture turns gently, further it is a marked cut', () => {
+  for (const [off, cut] of [[130, true], [60, true], [35, false]] as const) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], a = (off * Math.PI) / 180, first = {}, then = {}; let on: Vec3 = [0, 1, 0], shown = 45, most = 0, cuts = 0, all = 0;
+    for (let i = 0; i < 5 * FPS; i++) {
+      const p: Vec3 = i < 60 ? [3, 0, 0] : [4 * Math.cos(a), 0, 4 * Math.sin(a)];
+      const out = lens.apply({ t: i / FPS, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat: i < 60 ? first : then, kind: 'member', wide: false, souls: [p], cue: false, most: 58, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i >= 60) { const d = angle(eye, on, out.look); if (out.cut) cuts++; else most = Math.max(most, d); all += d; }
+      on = out.look; shown = out.fov;
+    }
+    assert.equal(cuts, cut ? 1 : 0, `${off}`); assert.ok(all > off - 8 && most < 2.5, `${off}: turned by ${all.toFixed(1)}, at most ${most.toFixed(1)} degrees in one picture`);
+  }
+});
+
 test('a scene cut to from the same place, another Soul of it out of the picture, is cut to from a real place eight seconds later; not again where that has no room either', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   for (const room of [true, false]) {
