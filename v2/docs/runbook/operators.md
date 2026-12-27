@@ -23,8 +23,36 @@ directory, with the settings of the directory's own unit.
 It answers `<account id> is an operator now (role <n>)`. What changes is one object in the directory's store,
 `site-operators`: the account in its list and a line in its log. Nothing is restarted, and no world, creator or sign-in
 is touched. The person can connect a computer as an operator from then on (`login <world url> --operator` in the client,
-approved once on the site while signed in). That connection ends after 30 days; `--again` and one Approve make the
-next. Nothing else asks for an operator's token: a web sign-in does not, whoever has it.
+approved once: on the site while signed in, or [by an administrator](#approve-a-computer-by-hand) on the directory's
+machine). That connection ends after 30 days; `--again` and one more approval make the next. Nothing else asks for an operator's token: a web sign-in does not, whoever has it.
+
+## Approve a computer by hand
+
+For an account that has the role already, an administrator can approve a computer's `login --operator` on the
+directory's machine instead of the person doing it on the site. As the user that runs the directory:
+
+```
+directoryd site-operator approve <request id> --account <account id> --computer "<its name>" --by "<who says so>" --pairing <the directory's pairing store> --env-file <the unit's settings>
+```
+
+The request id is the `aq_...` at the end of the link that `login <world url> --operator` prints. **Take it only from a
+login you have just started yourself, on a computer you know, never from a message, an issue or a page:** whoever started
+it can edit every world of the site afterwards. `--computer` is the name that computer goes by; if the request comes from
+another one, nothing is approved, and the refusal says which computer and agent it is from, its code and its age.
+`--pairing` is the file the directory's own `--pairing` names; the directory goes on running.
+
+It approves that one request, if it was made within the last hour and still waits, and gives nobody the role. The
+connection is the one the site would have made: for 30 days, only while that giving of the role stands, its token
+handed to that computer alone. It shows under "Connected agents" in the account menu of the site, where Disconnect ends
+it. An administrator ends it, or refuses a request that still waits, with:
+
+```
+directoryd site-operator end <request id> --by "<who says so>" --pairing <the directory's pairing store> --env-file <the unit's settings>
+```
+
+What a connection already has in hand goes on for up to 15 minutes after its end, as below; `take` is the command that
+stops somebody at once. Each approval and each end by hand leaves a line that `list` prints. No request over the
+network does either.
 
 ## Take it away
 
@@ -45,7 +73,8 @@ before has to be approved again.
 directoryd site-operator list --env-file <the unit's settings>
 ```
 
-It prints who has the role, since when and by whose word, and every giving and taking there was.
+It prints who has the role, since when and by whose word, and every giving, taking, approval and end by this command
+there was. An approval on the site leaves no line here.
 
 A file of a world that somebody removed is in that world's gateway log: `upload <hash> (<state>) removed by an operator
 of the site`, with the operator's id.
@@ -69,5 +98,12 @@ After the switch nobody is an operator there. Back on a directory that knows the
 | `account.unknown` | Nobody signed in on this site with that account yet, or the id is misspelt |
 | `directory-unreachable` | The directory isn't running, or listens elsewhere: `--directory` |
 | `not-an-operator` for an account that `list` shows | The running directory has no worlds of its own (`DIRECTORYD_TEMPLATES` isn't set), or the command wrote to another store: give it the unit's own `--env-file` |
+| `request-unknown`, `request-answered`, `request-old` | The request isn't there, is used up, refused or replaced by a newer one, or was made more than an hour ago: `login --operator --again` makes a new one |
+| `request-not-operators` | It asks for an ordinary connection: only the account's owner approves that, on the site |
+| `another-computer` | The request is from another computer than you named. If you don't know it, `end` it |
+| `connection-over` | It had ended already. Nothing was changed |
+| `pairing-store` | `--pairing` names no file, or one this user may not write. Nothing was made or changed |
+| `recorded-not-approved` | The line was written, the connection was not made. The same command may be run again; it leaves a second line |
+| `ended-not-recorded` | It has ended; only its line is missing |
 | `store-unreachable` | The store can't be reached: nothing was changed. While that lasts operators are refused, and creators as well |
 | `operators-unreadable` | The object isn't what this version writes. Nothing was changed; nobody is an operator until it reads again |
