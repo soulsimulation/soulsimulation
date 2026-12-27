@@ -219,7 +219,8 @@
           ],
           "round": 0,
           "tint": "canvas2",
-          "yaw": -90000
+          "yaw": -90000,
+          "collide": true
         },
         {
           "kind": "cyl",
@@ -238,12 +239,12 @@
           "kind": "box",
           "at": [
             0,
-            310,
+            315,
             1120
           ],
           "size": [
             1000,
-            570,
+            580,
             30
           ],
           "round": 0,
@@ -294,7 +295,8 @@
           ],
           "round": 0,
           "tint": "canvas2",
-          "yaw": 90000
+          "yaw": 90000,
+          "collide": true
         },
         {
           "kind": "wedge",
@@ -339,7 +341,9 @@
             0,
             1150
           ]
-        }
+        },
+        {"kind": "cyl", "at": [0, 1250, -1180], "r": 20, "h": 160, "segments": 5, "tint": "pole", "collide": false},
+        {"kind": "cyl", "at": [0, 1250, 1180], "r": 20, "h": 160, "segments": 5, "tint": "pole", "collide": false}
       ],
       "palette": {
         "canvas": "#d06a3a",
