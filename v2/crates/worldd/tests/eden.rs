@@ -7423,8 +7423,7 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
 
 /// Beds, swings and seats on Eden: every seat-like thing on [`SEATS`] is taken from outside its building (or beside
 /// it) and left again, each answer printed; the lie, sit or ride ends `done`, and so does the way off. A swing's
-/// `get_off` sent 12 s into its 30 s swing ends the swinging and gets off. `SEATS_ONLY=<words>` runs the rows whose
-/// name holds them.
+/// `get_off` is sent 12 s on, when it swings, and gets off. `SEATS_ONLY=<words>` runs the rows whose name holds them.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn every_eden_seat_is_taken_and_left_from_outside() {

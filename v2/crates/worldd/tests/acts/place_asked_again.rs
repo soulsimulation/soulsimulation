@@ -339,7 +339,10 @@ fn i11253_a_push_is_taken_as_soon_as_the_friend_sits_on_the_swing() {
     let swing = Value::Array(vec![Value::Bytes(b"swing".to_vec()), Value::Uint(1)]);
     let args = BTreeMap::from([(1, Value::Array(vec![swing]))]);
     let push = g.sent_to(1, "test:push", Some(band()), args, 200)();
-    println!("#11253 the push: {push:?}; the one who sat down: {:?}", sits());
+    println!(
+        "#11253 the push: {push:?}; the one who sat down: {:?}",
+        sits()
+    );
     assert_eq!(push, vec![Ok(())], "a push by a friend");
     assert_eq!(asks(&mut g, 2, "test:swing", 200)(), vec![Ok(())]);
     let r = g.now();
