@@ -970,33 +970,27 @@ impl Terrain {
     }
 
     /// The same terrain with the tops of the ground cover `covers` (the open ground's frame, µm) over it: inside one,
-    /// [`Terrain::height_at`] reads the highest top there when it lies above the terrain. Its tiles stay shared.
+    /// [`Terrain::height_at`] reads the highest top there when it lies above the terrain. Each reaches [`RIM`] past its
+    /// outline. Its tiles stay shared.
     pub fn with_tops(&self, covers: &[Surface]) -> Terrain {
+        let covers = covers.iter().filter(|s| s.ring.len() >= 3);
+        self.topped(covers.map(|s| (widened(&s.ring, RIM), s.y)))
+    }
+
+    /// The same terrain with these rings at these heights as its tops.
+    fn topped(&self, rings: impl Iterator<Item = (Vec<Xz>, i64)>) -> Terrain {
         let mut tops = Tops::default();
         // In one order whatever order the covers came in, so the same covers make the same tops.
-        let mut covers: Vec<(&Surface, [i64; 4])> = covers
-            .iter()
-            .filter(|s| s.ring.len() >= 3)
-            .map(|s| {
-                let bb = s
-                    .ring
-                    .iter()
-                    .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
-                        [
-                            b[0].min(p[0]),
-                            b[1].min(p[1]),
-                            b[2].max(p[0]),
-                            b[3].max(p[1]),
-                        ]
-                    });
-                (s, bb)
+        let mut covers: Vec<_> = rings
+            .map(|(ring, y)| {
+                let bb = xz_bounds(&ring);
+                (ring, y, bb)
             })
             .collect();
-        covers.sort_by(|a, b| (a.1, a.0.y, &a.0.ring).cmp(&(b.1, b.0.y, &b.0.ring)));
-        for (s, bb) in covers {
-            let k = tops.list.len() as u32;
-            tops.grid.enter(k, bb);
-            tops.list.push((s.ring.clone(), s.y, bb));
+        covers.sort_by(|a, b| (a.2, a.1, &a.0).cmp(&(b.2, b.1, &b.0)));
+        for (k, c) in (0u32..).zip(covers) {
+            tops.grid.enter(k, c.2);
+            tops.list.push(c);
         }
         Terrain {
             side: self.side,
@@ -3443,6 +3437,47 @@ fn inside(r: &[Xz], p: Xz) -> bool {
     c
 }
 
+/// How far a cover's top reaches past its outline ([`Terrain::with_tops`]), µm. What a body walks on is cut in whole
+/// millimetres, so along a side that runs at an angle it can stand up to 0.7 mm outside the outline: at a quay's edge it
+/// was read as standing on the sea floor (#11287).
+const RIM: i64 = 2_000;
+
+/// The ring `r` with every side `by` µm farther out, its corners where the sides then meet, but no farther than twice
+/// that from where they were (a sharp one).
+fn widened(r: &[Xz], by: i64) -> Vec<Xz> {
+    const ONE: i128 = 1 << 20;
+    let n = r.len();
+    let turn: i128 = (0..n)
+        .map(|k| (r[k], r[(k + 1) % n]))
+        .map(|(a, b)| {
+            let (a, b) = (a.map(i128::from), b.map(i128::from));
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    // The way out of the side from `a` to `b`, `ONE` long.
+    let out = |a: Xz, b: Xz| {
+        let d = [0, 1].map(|k| i128::from(b[k]) - i128::from(a[k]));
+        let len = (d[0] * d[0] + d[1] * d[1]).isqrt().max(1);
+        [d[1], -d[0]].map(|v| v * turn.signum() * ONE / len)
+    };
+    (0..n)
+        .map(|k| {
+            let at = r[k];
+            let before = (1..n).map(|i| r[(k + n - i) % n]).find(|p| *p != at);
+            let after = (1..n).map(|i| r[(k + i) % n]).find(|p| *p != at);
+            let (Some(a), Some(b)) = (before, after) else {
+                return at;
+            };
+            let (u, v) = (out(a, at), out(at, b));
+            let meet = (ONE + (u[0] * v[0] + u[1] * v[1]) / ONE).max(ONE / 2);
+            [0, 1].map(|i| {
+                let off = i128::from(by) * (u[i] + v[i]) / meet;
+                at[i] + i64::try_from(off).unwrap_or(0)
+            })
+        })
+        .collect()
+}
+
 /// Whether `p` lies inside the ring `r` or anywhere on its edge. [`inside`] alone counts a square's edges at its least
 /// x and z in and those at its greatest out.
 fn holds(r: &[Xz], p: Xz) -> bool {
@@ -4129,6 +4164,11 @@ mod legs {
         }
     }
 
+    /// `land` with `covers` as its tops, just as wide as they are: the marked places lie on their edges.
+    fn as_drawn(land: Terrain, covers: &[Surface]) -> Terrain {
+        land.topped(covers.iter().map(|c| (c.ring.clone(), c.y)))
+    }
+
     /// Flat, hilly and covered ground, each with the heights a leg over it is asked at.
     fn grounds() -> Vec<(&'static str, Terrain, Vec<i64>)> {
         let hills = |x: i64, z: i64| i64::from((x * 5 + z * 3).rem_euclid(23) == 0) * 400_000;
@@ -4215,12 +4255,12 @@ mod legs {
             ("hilly", land(hills), vec![0, 400_000]),
             (
                 "covered",
-                land(|_, _| 0).with_tops(&covers),
+                as_drawn(land(|_, _| 0), &covers),
                 vec![0, 90_000, 150_000, 300_000, 2_000_000],
             ),
             (
                 "covered hills",
-                land(hills).with_tops(&covers),
+                as_drawn(land(hills), &covers),
                 vec![0, 150_000, 300_000],
             ),
         ]
@@ -4382,8 +4422,8 @@ mod legs {
                     .map(|((x, z), tile)| ((x + FAR, z - FAR), std::sync::Arc::clone(tile)))
                     .collect(),
                 tops: Default::default(),
-            }
-            .with_tops(&covers);
+            };
+            let far = as_drawn(far, &covers);
             let mut seen = [0, 0];
             for n in 0..4_000 {
                 let reach = [45_000, 600_000, 5_000_000, 25_000_000][n % 4];
@@ -4707,7 +4747,7 @@ mod tops_moved {
     }
 
     /// #11089: a deck's edges are on it, all four, and its corners. At its greatest x and z a body stood on what lies
-    /// under the deck: at a quay's edge 6 m down on the sea floor.
+    /// under the deck: at a quay's edge 6 m down on the sea floor. Past them it reaches [`RIM`] (#11287).
     #[test]
     fn a_top_is_stood_on_to_the_last_of_every_edge() {
         let sea = Terrain::read(&two_tiles(100), None, None).unwrap();
@@ -4721,7 +4761,11 @@ mod tops_moved {
             for (x, z) in [(at, 0), (at, end), (0, at), (end, at)] {
                 assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
             }
-            for (x, z) in [(at, end + 1), (end + 1, at)] {
+            let past = end + RIM;
+            for (x, z) in [(at, past), (past, at), (at, -RIM), (-RIM, at)] {
+                assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
+            }
+            for (x, z) in [(at, past + 1), (past + 1, at)] {
                 assert_eq!(deck.height_at(x, z), sea.height_at(x, z), "at {x}, {z}");
                 assert_eq!(deck.top_over(x, z), None, "at {x}, {z}");
             }
@@ -4730,11 +4774,64 @@ mod tops_moved {
             (3_000_000, 500_000, true),
             (2_500_000, 750_000, true),
             (2_500_000, 250_000, true),
-            (2_500_001, 750_000, false),
-            (2_500_001, 250_000, false),
-            (3_000_000, 499_999, false),
+            (2_504_400, 750_000, true),
+            (2_504_400, 250_000, true),
+            (3_003_500, 500_000, true),
+            (2_504_500, 750_000, false),
+            (2_504_500, 250_000, false),
+            (3_003_600, 500_000, false),
         ] {
             assert_eq!(slope.top_over(x, z).is_some(), on, "at {x}, {z}");
+        }
+    }
+
+    /// #11287: a quay that stands at an angle is stood on at its height all along its edge, wherever the whole
+    /// millimetre a body stops at lies: up to 0.7 mm outside the outline it was read 6 m lower, on the sea floor.
+    #[test]
+    fn a_turned_quay_is_stood_on_all_along_its_edge() {
+        let sea = Terrain::read(&two_tiles(100), None, None).unwrap();
+        let sea = sea.expect("a terrain");
+        let y = 6_000_000;
+        for degrees in [10, 33, 45, 100, 213] {
+            let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+            let turned = |x: f64, z: f64| {
+                let (x, z) = (x * cos - z * sin, x * sin + z * cos);
+                [x + 1_500_000.0, z + 1_000_000.0]
+            };
+            let corners = [
+                [-400_000.0, -300_000.0],
+                [400_000.0, -300_000.0],
+                [400_000.0, 300_000.0],
+                [-400_000.0, 300_000.0],
+            ];
+            let um = |p: [f64; 2]| p.map(|v| v.round() as i64);
+            for back in [false, true] {
+                let mut ring: Vec<Xz> = corners.iter().map(|c| um(turned(c[0], c[1]))).collect();
+                if back {
+                    ring.reverse();
+                }
+                let quay = sea.with_tops(&[Surface {
+                    y,
+                    ring: ring.clone(),
+                }]);
+                let mut outside = 0;
+                for k in 0..4 {
+                    let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                    for i in 0..=1_000 {
+                        let t = f64::from(i) / 1_000.0;
+                        let at = |k: usize| a[k] + (b[k] - a[k]) * t;
+                        let [x, z] = turned(at(0), at(1)).map(|v| (v / 1_000.0).round() as i64 * 1_000);
+                        outside += usize::from(!holds(&ring, [x, z]));
+                        assert_eq!(quay.height_at(x, z), Some(y), "{degrees} degrees, {x}, {z}");
+                    }
+                }
+                assert!(outside > 100, "{degrees} degrees: {outside} outside its outline");
+                // A step past its edge there is no quay.
+                for c in [[-404_000.0, 0.0], [0.0, 304_000.0]] {
+                    let [x, z] = um(turned(c[0], c[1]));
+                    assert_eq!(quay.top_over(x, z), None, "{degrees} degrees");
+                }
+            }
         }
     }
 
@@ -4764,15 +4861,15 @@ mod tops_moved {
         assert_eq!(
             moved,
             vec![
-                [0, 30_000_000, 2_000_000, 32_000_000],
-                [10_000_000, 0, 12_000_000, 2_000_000]
+                [-RIM, 30_000_000 - RIM, 2_000_000 + RIM, 32_000_000 + RIM],
+                [10_000_000 - RIM, -RIM, 12_000_000 + RIM, 2_000_000 + RIM]
             ]
         );
         // `a` raised: its box, once in each.
         let raised = raw.with_tops(&[cover(0, 0, 300_000), b]);
         assert_eq!(
             before.tops_moved(&raised),
-            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+            vec![[-RIM, -RIM, 2_000_000 + RIM, 2_000_000 + RIM]; 2]
         );
         assert!(after.tops_moved(&raw).len() == 2 && raw.tops_moved(&raw).is_empty());
         // One box, two heights: only the height that differs; a top twice against once: the one left over.
@@ -4780,7 +4877,7 @@ mod tops_moved {
         let both = raw.with_tops(&[high.clone(), low.clone()]);
         assert_eq!(
             both.tops_moved(&raw.with_tops(&[low.clone(), cover(0, 0, 200_000)])),
-            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+            vec![[-RIM, -RIM, 2_000_000 + RIM, 2_000_000 + RIM]; 2]
         );
         assert!(
             both.tops_moved(&raw.with_tops(&[low.clone(), high]))
