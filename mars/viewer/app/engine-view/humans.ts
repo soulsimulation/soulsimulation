@@ -62,6 +62,7 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, cu
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
+import { handsOnLap } from './hands-on-lap.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -1906,6 +1907,7 @@ export class HumanViews {
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
+    if (seatHands) handsOnLap(v.arms, v.legs, v.surf.leg, sitW, h);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();
