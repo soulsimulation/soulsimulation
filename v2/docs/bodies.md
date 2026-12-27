@@ -550,6 +550,12 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
+**A place on a thing that has fallen over is not offered** (#11559). Where a thing is turned so far that its top points
+more to the side, or down, than up (more than 45 degrees off level, `PlaceAt::overturned`), none of its places is offered,
+counted free or chosen; named, it is refused `place-overturned`, and so is a queue for it. A thing that only leans is
+used as it is. Read from the thing's turn as its places are filed, so one set upright again offers them at once; a body
+in such a place keeps it and leaves it as any. A place on a course (a wheel's cabin, a boat) is never judged so.
+
 **A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
 moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not

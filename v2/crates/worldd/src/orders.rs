@@ -207,13 +207,18 @@ fn available(slots: &Slots, thing: Id) -> bool {
         .any(|p| !slots.full(thing, p.place.slot))
 }
 
-/// #8871: whether nobody can stand at any place of `thing` to take it ([`Slots::no_ground`]): a queue for it would wait
-/// for good, as no place of it is offered until its thing, or what stands in the way, moves. A place that waits to be
+/// #8871: whether nobody can stand at any place of `thing` to take it ([`Slots::no_ground`]), or it has
+/// fallen over (#11559, [`Slots::overturned`]): a queue for it would wait for good, as no place of it is offered until
+/// its thing, or what stands in the way, moves. A place that waits to be
 /// judged again, asked for (#9009, [`Slots::judging`]), is not known to have no ground.
 fn no_ground_at_all(slots: &Slots, thing: Id) -> bool {
     let mut of = slots.places_of(thing).peekable();
     of.peek().is_some()
-        && of.all(|p| slots.no_ground(thing, p.place.slot) && !slots.judging(thing, p.place.slot))
+        && of.all(|p| {
+            let slot = p.place.slot;
+            slots.overturned(thing, slot)
+                || slots.no_ground(thing, slot) && !slots.judging(thing, slot)
+        })
 }
 
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field. The closed
@@ -470,7 +475,10 @@ pub fn step(
                     if b.orders.unseen(&w, body).is_some() {
                         continue;
                     }
-                    let (c, name) = (&mut b.runner.controller, sim::slots::PLACE_NO_GROUND);
+                    // #11559: by the name a sit there is refused by (its thing has fallen over, or no ground).
+                    let why = b.slots.ground_refused(body, slot, None);
+                    let name = why.map_or(sim::slots::PLACE_NO_GROUND, |e| e.name);
+                    let c = &mut b.runner.controller;
                     b.orders.end_by(c, &w, body, name, now);
                 }
             } else {
