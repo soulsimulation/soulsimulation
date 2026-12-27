@@ -12,7 +12,7 @@
 //! - **At the timer, test again.** [`Loose::fire`] runs at the due time: a thing still loose and free ends, by
 //!   [`expired`]: one effect, the world its actor, that removes it with the event [`EXPIRED`]. Its subtree and links go
 //!   with it (T2 rule 3), and the remove drops its timers. A thing kept by then has its timer cleared.
-//! - **Busy waits.** A thing reserved by a run (`souls:reserves`, F3), or the target of an accepted intent (the
+//! - **Busy waits.** A thing reserved by a run (its link, `forms::uses`, F3), or the target of an accepted intent (the
 //!   caller says which), waits: [`Loose::released`] ends it when that ends, if it is still loose.
 //! - **Undo** brings a removed thing back under its own id; the caller calls [`Loose::changed`] for it, and its timer
 //!   starts again.
@@ -36,6 +36,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
 
+use crate::forms::uses;
 use crate::timers::{DueList, Key, Timer};
 
 /// The timer's name: a loose thing's end.
@@ -43,17 +44,15 @@ pub const ENDS: &str = "souls:loose-ends";
 /// The event of the effect that ends it: the issue's `thing.expired`, spelt as the log's names are (`namespace:name`,
 /// no dot; `v2/docs/effects.md` rule 10).
 pub const EXPIRED: &str = "souls:thing_expired";
-/// A run's reservation of a thing (F3).
-pub const RESERVES: &str = "souls:reserves";
 
 fn name(n: &str) -> Name {
     Name::new(n).unwrap_or_else(|| unreachable!("a name"))
 }
 
-fn has_link(tree: &Tree, node: Id, ty: &str) -> bool {
+fn has_link(tree: &Tree, node: Id, is: impl Fn(&str) -> bool) -> bool {
     tree.links_at(node)
         .iter()
-        .any(|e| plain(tree.ty(e).as_str()) == ty)
+        .any(|e| is(plain(tree.ty(e).as_str())))
 }
 
 /// Whether `node` is kept: an owner's link at it, or held in a slot of its parent. A node not in the tree is not.
@@ -61,7 +60,7 @@ pub fn kept(tree: &Tree, node: Id) -> bool {
     let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
         return false;
     };
-    n.slot().is_some() || has_link(tree, node, OWNS)
+    n.slot().is_some() || has_link(tree, node, |ty| ty == OWNS)
 }
 
 /// How long a thing of kind `kind` (its full name) lasts loose, µs; `None` for ever, a kind not loaded included.
@@ -204,7 +203,7 @@ impl Loose {
         if tree.handle(node).is_none() || kept(tree, node) {
             return Some(Fired::Cleared(node, TimerRec::Clear { timer: t.id }));
         }
-        if busy(node) || has_link(tree, node, RESERVES) {
+        if busy(node) || has_link(tree, node, uses) {
             self.waiting.insert(node);
             return Some(Fired::Waits(node));
         }
@@ -217,7 +216,7 @@ impl Loose {
         self.waiting.remove(&node)
             && tree.handle(node).is_some()
             && !kept(tree, node)
-            && !has_link(tree, node, RESERVES)
+            && !has_link(tree, node, uses)
     }
 
     /// Forgets `node`, removed by anything (its timers leave the due list with K9's `cancel_under`).

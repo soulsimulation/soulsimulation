@@ -374,6 +374,146 @@ pub fn rest_as_kinds(
     }
 }
 
+/// How near a thing's height is to a surface to lie on it, µm: a page and a client read the ground's height in steps of
+/// their own.
+const RESTS: i64 = 10_000;
+
+/// Whether an entry says that its things float: a vehicle on deep water, or a look tagged as a boat (#11249).
+fn floats(entry: &Json) -> bool {
+    let at = |path: &[&str]| path.iter().try_fold(entry, |v, k| v.get(k));
+    at(&["vehicle", "ground"]).and_then(Json::str) == Some("deep_water")
+        || at(&["looks", "shape", "tags"])
+            .and_then(Json::arr)
+            .is_some_and(|tags| tags.iter().any(|t| t.str() == Some("boat")))
+}
+
+/// Where a thing that floats is, or is put, µm: its own height, the ground's there, and the level of the water that floats
+/// it there, if any ([`sim::courses::punts::level_at`]).
+#[derive(Clone, Copy)]
+struct Afloat {
+    y: i64,
+    ground: i64,
+    level: Option<i64>,
+}
+
+impl Afloat {
+    /// How high it rests there.
+    fn rests(self) -> i64 {
+        self.level.unwrap_or(self.ground)
+    }
+
+    /// The height it gets where it is put as `self` says, moved there from `from` or new (#11249). Put at the ground's
+    /// height it rests. Moved as high over the ground as it was (a move by a distance keeps that), it rests where it
+    /// rested before; one that hung over where it would rest hangs as far over it. Any other height is somebody's own.
+    fn put(self, from: Option<Afloat>) -> i64 {
+        let near = |a: i64, b: i64| (a - b).abs() <= RESTS;
+        if near(self.y, self.ground) {
+            return self.level.unwrap_or(self.y);
+        }
+        let Some(from) = from.filter(|f| near(self.y - self.ground, f.y - f.ground)) else {
+            return self.y;
+        };
+        let over = from.y - from.rests();
+        // Under where it would rest: a wreck in the water, a hull half in the ground. On dry land no water holds it.
+        if over < -RESTS && !(from.level.is_some() && self.level.is_none()) {
+            return self.y;
+        }
+        self.rests() + if over > RESTS { over } else { 0 }
+    }
+}
+
+/// What floats lies on the water (#11249). Whoever places a thing gives the height of the ground where nothing else is
+/// said; in a pond that is its bed. So a thing whose entry says that it [`floats`], placed or moved on the open ground
+/// `ground`, gets the height [`Afloat::put`] says. A page, a client and a program of a creator's own then need no rule of
+/// their own for it. Not asked of an edit that brings things in as they stood ([`replica::edit::Stood`]): a file's
+/// things are found again by the exact place it says.
+///
+/// Left as stated: a height given on purpose (a wreck a little over the bed, a boat on a crane), one that is only
+/// turned, a place into a slot or into another thing, and what is not there. The waters are those of `tree`, before the
+/// edit.
+pub fn float_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    tree: &Tree,
+    ground: Option<Id>,
+) {
+    use replica::edit::{Op, Ref};
+    use replica::encode::Value;
+    use replica::kinds::defined;
+    use sim::courses::punts::{level_at, waters_of};
+    let Some(ground) = ground else { return };
+    let mut made: BTreeMap<String, bool> = BTreeMap::new();
+    for op in &edit.ops {
+        if let Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
+        {
+            // Its full name may be left to the world, which gives it only when it checks the edit.
+            let d = match defined::named(fields) {
+                Some(full) => defined::stored(full, b),
+                None => defined::read(b, &|_| false).ok().map(Arc::new),
+            };
+            if let Some(d) = d {
+                made.insert(d.full.clone(), floats(&d.entry));
+            }
+        }
+    }
+    let mut known = |kind: &str, fields: &BTreeMap<u64, Value>| {
+        if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
+            return floats(entry);
+        }
+        *made
+            .entry(kind.to_owned())
+            .or_insert_with(|| defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry)))
+    };
+    // The ground is read once, and only for an edit that places or moves what floats.
+    let mut land = None;
+    for op in &mut edit.ops {
+        let (at, from) = match op {
+            Op::Place {
+                kind,
+                parent,
+                at,
+                fields,
+                ..
+            } if *parent == Ref::Node(ground) && known(kind.as_str(), fields) => (at, None),
+            Op::Move {
+                node: Ref::Node(id),
+                at,
+            } => {
+                let Some(n) = tree.handle(*id).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if n.parent() != Some(ground) || !known(n.kind().as_str(), n.fields()) {
+                    continue;
+                }
+                (at, n.place().map(|p| p.position))
+            }
+            _ => continue,
+        };
+        if at.slot.is_some() {
+            continue;
+        }
+        let Some((waters, terrain)) = land.get_or_insert_with(|| waters_of(tree, ground).ok())
+        else {
+            return;
+        };
+        let afloat = |p: Vec3| Afloat {
+            y: p.y,
+            ground: terrain
+                .as_ref()
+                .and_then(|t| t.height_at(p.x, p.z))
+                .unwrap_or(0),
+            level: level_at(waters, terrain.as_ref(), p.x, p.z),
+        };
+        let to = at.position;
+        if from.is_some_and(|f| (f.x, f.z) == (to.x, to.z)) {
+            continue;
+        }
+        at.position.y = afloat(to).put(from.map(afloat));
+    }
+}
+
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
@@ -2590,5 +2730,73 @@ mod checker_town_tests {
         let both = [(thing, 1_468), (other, 1_579)];
         assert_eq!(high(&both, next + 9), [true, true], "two at one version");
         assert_eq!(high(&[(thing, 1_681)], next + 9), [true], "and one more");
+    }
+}
+
+#[cfg(test)]
+mod afloat {
+    use super::Afloat;
+
+    const fn at(y: i64, ground: i64, level: Option<i64>) -> Afloat {
+        Afloat { y, ground, level }
+    }
+
+    /// A pond, dry land and a river, and a move from one to the other by a distance: as high over the ground as before.
+    const POND: Afloat = at(0, -1_400_000, Some(-200_000));
+    const LAND: Afloat = at(0, 300_000, None);
+    const RIVER: Afloat = at(0, -1_000_000, Some(500_000));
+
+    fn by(from: Afloat, y: i64, to: Afloat) -> i64 {
+        let from = Afloat { y, ..from };
+        let sent = y - from.ground + to.ground;
+        Afloat { y: sent, ..to }.put(Some(from))
+    }
+
+    /// #11249: what the page's `movedTo` (apps/web/src/v2-engine/on-water.ts) says of the same places.
+    #[test]
+    fn i11249_one_moved_by_a_distance_rests_where_it_rested() {
+        assert_eq!(by(POND, -200_000, LAND), 300_000, "from the water to land");
+        assert_eq!(by(LAND, 300_000, POND), -200_000, "and back");
+        assert_eq!(by(POND, -200_000, RIVER), 500_000, "to a higher water");
+        assert_eq!(by(POND, -1_400_000, RIVER), 500_000, "from the bed");
+        assert_eq!(by(LAND, 2_300_000, POND), 1_800_000, "2 m over both");
+        // The water sank by 0.3 m since, rose by 0.4 m, or its bed was dug 0.5 m deeper and the boat with it.
+        let sunk = at(0, -1_400_000, Some(-500_000));
+        assert_eq!(by(sunk, -200_000, LAND), 600_000, "0.3 m over both");
+        assert_eq!(by(POND, -600_000, LAND), 300_000, "it comes up");
+        let dug = at(0, -1_900_000, Some(-200_000));
+        assert_eq!(by(dug, -700_000, LAND), 300_000, "and here");
+        // The water was taken away: the boat hangs over the dry bed, and as far over the land.
+        let gone = at(0, -1_400_000, None);
+        assert_eq!(by(gone, -200_000, LAND), 1_500_000, "as far over the land");
+    }
+
+    /// A height given on purpose stays, and so does the one that the page has worked out.
+    #[test]
+    fn i11249_a_height_of_its_own_stays() {
+        for (to, ys) in [
+            (POND, [-1_100_000, -200_000, 1_800_000]),
+            (LAND, [0, 300_000, 2_300_000]),
+            (RIVER, [-600_000, 500_000, 2_500_000]),
+        ] {
+            for y in ys {
+                let to = Afloat { y, ..to };
+                assert_eq!(to.put(None), y, "placed");
+                for from in [POND, LAND, RIVER] {
+                    let from = Afloat {
+                        y: from.rests(),
+                        ..from
+                    };
+                    if y - to.ground != from.y - from.ground {
+                        assert_eq!(to.put(Some(from)), y, "moved there");
+                    }
+                }
+            }
+        }
+        // A wreck in the water and a hull half in the ground, moved along: the same height again is on purpose too.
+        assert_eq!(by(POND, -1_100_000, POND), -1_100_000);
+        assert_eq!(by(LAND, 0, LAND), 0);
+        // Water too shallow to float it is no water to it: at the ground's height it stays there.
+        assert_eq!(at(-250_000, -250_000, None).put(None), -250_000);
     }
 }

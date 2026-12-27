@@ -30,7 +30,7 @@ fn held_at(g: &Game, thing: Id) -> usize {
     let t = r.tree();
     let links = t.links_at(thing);
     (links.iter())
-        .filter(|e| t.ty(e).as_str() == "souls:reserves")
+        .filter(|e| sim::forms::uses(t.ty(e).as_str()))
         .count()
 }
 
@@ -75,7 +75,7 @@ fn i11331_a_start_from_a_checkpoint_holds_nothing_of_an_act_begun_before_it() {
     g.all(Vec::new(), 5);
     assert_eq!(held(&g), 0, "nor after a second start");
     let made = g.changes().into_iter().filter_map(|c| match c {
-        Change::Link { link, ty, .. } if ty.as_str() == "souls:reserves" => Some(link),
+        Change::Link { link, ty, .. } if sim::forms::uses(ty.as_str()) => Some(link),
         _ => None,
     });
     assert_eq!(
