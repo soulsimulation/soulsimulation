@@ -112,16 +112,20 @@ const plain = (k: string) => k.split('@')[0]!;
 const isBody = (n: BuildNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** Whether `n` holds a floor: a building, under which the world changes no ground. */
 const buildings = (nodes: Nodes): Set<string> => { const out = new Set<string>(); for (const n of nodes.values()) if (n.parent && /:floor$/.test(plain(n.kind))) out.add(n.parent); return out; };
+/** How far round the middle of its feet a Soul stands on the ground, m (the client's `BODY_REACH_UM`). */
+const STANDS_M = 0.35;
+const soulThere = (far: number) => `Not now: a Soul stands on that ground, ${far.toFixed(1)} m from the middle. Try again when it has moved.`;
 /** What the world refused a shape round `c` for, to be named and shown: the building or the Soul nearest to its middle. */
-export function inTheWay(nodes: Nodes, refusal: string | undefined, c: Point): { id: string; says: string } | null {
-  const soul = refusal === 'edit.terrain-under-soul', held = soul ? null : refusal === 'edit.terrain-under-building' ? buildings(nodes) : new Set<string>(), ground = groundOf(nodes);
+export function inTheWay(nodes: Nodes, refusal: string | undefined, c: Point, r = 0): { id: string; says: string } | null {
+  // (the world tries an edit out before it asks who stands there: a Soul's own body is then a thing that was left behind)
+  const soul = refusal === 'edit.terrain-under-soul' || refusal === 'edit.terrain-unsettled', held = soul ? null : refusal === 'edit.terrain-under-building' ? buildings(nodes) : new Set<string>(), ground = groundOf(nodes);
   let best: BuildNode | null = null, near = Infinity;
   for (const n of nodes.values()) {
     if (!n.pos || n.parent !== ground || (held ? !held.has(n.id) : !isBody(n))) continue;
     const d = Math.hypot(n.pos[0] / 1e6 - c[0], n.pos[2] / 1e6 - c[1]); if (d < near) { near = d; best = n; }
   }
-  if (!best) return null;
-  return { id: best.id, says: soul ? `Not now: a Soul stands on that ground, ${near.toFixed(1)} m from the middle. Try again when it has moved.` : `The ground can't change there: the ${shortKind(best.kind)} stands on it, its middle ${near.toFixed(1)} m away.` };
+  if (!best || refusal === 'edit.terrain-unsettled' && near > r + 1) return null;
+  return { id: best.id, says: soul ? soulThere(near) : `The ground can't change there: the ${shortKind(best.kind)} stands on it, its middle ${near.toFixed(1)} m away.` };
 }
 
 const NOT_HERE = 'Part of that ground lies outside this world, or too far from the camera to be shaped. Go nearer, or make it smaller.';
@@ -142,6 +146,15 @@ export async function groundOps(nodes: Nodes, ground: { id: string; tile: TileOf
     const to = shaped(was, tx, tz, l); if (to) { now.set(`${tx},${tz}`, to); rows.push(await cellsRow(tx, tz, was, to)); }
   }
   if (!rows.length) return { why: 'The ground is so already: nothing would change.' };
+  // whoever stands there is looked for first, as `land` does it
+  const differs = (i: number, j: number) => { const tx = Math.floor(i / TILE_M), tz = Math.floor(j / TILE_M), to = now.get(`${tx},${tz}`), was = tile(tx, tz), k = (j - tz * TILE_M) * TILE_N + i - tx * TILE_M; return !!to && !!was && [k, k + 1, k + TILE_N, k + TILE_N + 1].some((q) => to[q] !== was[q]); };
+  let soul: { id: string; far: number } | null = null;
+  for (const n of nodes.values()) {
+    if (n.parent !== ground.id || !n.pos || n.slot != null || !isBody(n)) continue;
+    const x = n.pos[0] / 1e6, z = n.pos[2] / 1e6, far = Math.hypot(x - c[0], z - c[1]); if (soul && far >= soul.far) continue;
+    for (let i = Math.floor(x - STANDS_M); i <= Math.floor(x + STANDS_M); i++) for (let j = Math.floor(z - STANDS_M); j <= Math.floor(z + STANDS_M); j++) if (differs(i, j)) soul = { id: n.id, far };
+  }
+  if (soul) return { why: soulThere(soul.far), at: soul.id };
   const moves: Op[] = [], held = buildings(nodes); let way: { id: string; far: number } | null = null, moved = 0;
   for (const n of nodes.values()) {
     if (n.parent !== ground.id || !n.pos || n.slot != null || plain(n.kind) === 'eden:place' || isBody(n)) continue;

@@ -12,7 +12,7 @@ const WHY: Record<string, string> = {
   'edit.terrain-under-soul': 'Not now: a Soul stands on that ground. Try again when it has moved.',
   'edit.terrain-under-building': 'The ground can\'t change there: a building stands on it.',
   'edit.terrain-stands-on': 'The ground can\'t go there: a thing stands on it.',
-  'edit.terrain-unsettled': 'The ground can\'t change there just now: something was put on it a moment ago. Try once more.',
+  'edit.terrain-unsettled': 'The ground can\'t change there just now: something came to stand on it a moment ago. Try once more.',
   'edit.ground-too-large': 'The ground can\'t reach that far.',
   'rows-basis-differs': 'The ground has changed there since. Look again, then try once more.',
   'edit.rows-changed': 'The ground has changed there since. Look again, then try once more.',

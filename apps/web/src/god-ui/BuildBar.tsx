@@ -250,7 +250,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const a = await g.ask(nodes, w.layer, s, c, r, live.current.pinned ?? [], live.current.entries).catch(() => ({ why: 'The page could not work this out. Nothing changed.' }) as Awaited<ReturnType<Ground['ask']>>);
       if ('why' in a) { setBusy(false); setNote({ text: a.why, bad: true }); if (a.at) setSelected(a.at); stopShape(); return; }
       const names = await send(a.ops, g.done(s, r, a.moved), (name) => {
-        const w = g.inTheWay(buildNodes() ?? nodes, name, c); if (w) setSelected(w.id); return w?.says; // named, and ringed
+        const w = g.inTheWay(buildNodes() ?? nodes, name, c, r); if (w) setSelected(w.id); return w?.says; // named, and ringed
       });
       // the ring stays until the ground is drawn as it is now
       const until = performance.now() + RING_WAITS_MS;

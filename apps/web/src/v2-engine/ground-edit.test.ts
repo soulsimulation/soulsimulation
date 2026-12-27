@@ -56,7 +56,7 @@ test('#11471: a hill 24 m across is small enough for the socket', async () => {
 test('#11471: what rests on the ground goes along by just as much and goes on standing on it; what does not, stays', async () => {
   const on: [number, string, number] = [1, id(2), 0];
   const nodes = world(around(() => flat(0)), [thing(3, 'eden:bench@x', [0, 0, 0], { support: on }), thing(4, 'eden:lamp@x', [30e6, 0, 0], { support: on }),
-    thing(5, 'eden:cup@x', [0, 1e6, 0], { parent: id(3) }), thing(6, 'eden:humanoid@x', [1e6, 0, 0], { soul: 'soul-a' }), thing(7, 'eden:place@x', [0, 0, 0], { outline: [[0, 0]] } as Partial<BuildNode>)]);
+    thing(5, 'eden:cup@x', [0, 1e6, 0], { parent: id(3) }), thing(6, 'eden:humanoid@x', [20e6, 0, 0], { soul: 'soul-a' }), thing(8, 'eden:humanoid@x', [0, 0.4e6, 0], { parent: id(3), slot: 1, soul: 'soul-b' }), thing(7, 'eden:place@x', [0, 0, 0], { outline: [[0, 0]] } as Partial<BuildNode>)]);
   const a = await make(nodes, 'raise', [0, 0], 12); assert.ok('ops' in a);
   assert.deepEqual(a.ops.slice(2), [{ op: 'move', node: id(3), at: { x: 0, y: 3_000_000, z: 0 }, rot: [Q, 0, 0, 0], support: on }]); assert.equal(a.moved, 1);
 });
@@ -66,6 +66,15 @@ test('#11471: a pond is not dug under a thing, and the page says which and where
   assert.ok('why' in a); assert.equal(a.at, id(3)); assert.match(a.why, /The park bench stands where the water would be, 5\.0 m from its middle/);
   const steep = world(around((tx) => Int32Array.from({ length: W * W }, (_, k) => (tx * 64 + (k % W)) * 200))), b = await make(steep, 'water', [0, 0], 8);
   assert.ok('why' in b); assert.match(b.why, /too steep for a pond/);
+});
+
+test('#11471: ground a Soul stands on is not shaped, up to a foot at the very edge; the page says who and how far', async () => {
+  const at = (x: number, z: number) => world(around(() => flat(0)), [thing(7, 'souls:body@1', [x * 1e6, 0, z * 1e6], { soul: 'soul-a' })]), refused = async (x: number, z: number, r = 12) => { const a = await make(at(x, z), 'raise', [0, 0], r); return 'why' in a ? [a.at, a.why] : null; };
+  assert.deepEqual(await refused(0, 0), [id(7), 'Not now: a Soul stands on that ground, 0.0 m from the middle. Try again when it has moved.']);
+  assert.equal((await refused(8.9, 8.9))?.[0], id(7), '12.6 m away, its foot in a square metre that rises at one corner: the world refuses it (seen in a running world)');
+  assert.equal(await refused(9.4, 9.4), null, 'a step further it is free'); assert.equal(await refused(-13, 0), null);
+  // one that steps in between: the world's trial without the Souls calls its body a thing left behind
+  const nodes = at(1, 0); assert.equal(inTheWay(nodes, 'edit.terrain-unsettled', [0, 0], 12)?.id, id(7)); assert.equal(inTheWay(nodes, 'edit.terrain-unsettled', [30, 0], 12), null, 'nobody near: something else came to stand there');
 });
 
 test('#11471: at the edge of the world only the ground that is there changes; ground the page does not have is not shaped', async () => {
