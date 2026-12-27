@@ -512,7 +512,7 @@ async function chime() {
   await mia.cli('act', `walk:8,${Z + 1}`, '--wait'); const t = Date.now(); say('rings', { answer: brief(await ring('chime')) }); await sleep(6500); say('rings again', { answer: brief(await ring('chime')) }); await sleep(6500); const t2 = Date.now();
   await mia.cli('act', `walk:14,${Z + 1.2}`, '--wait'); const b = Date.now(); say('rings the bell', { answer: brief(await ring('bell')) }); await sleep(6000); const b2 = Date.now();
   await god.quit(); await sleep(4000);
-  await film('chime-back', t - 1000, t + 8000, cam, 20); await film('chime-back-early', t - 12_000, t + 8000, cam, 20);
+  await film('chime-back', t - 1000, t2, cam, 30); await film('bell-back', b - 1000, b2, { fixed: { position: [16.6, 1.8, Z + 2.2], target: [14, 1.4, Z], fov: 45 } }, 30);
   await mia.cli('act', `walk:9,${Z + 1}`, '--wait');
   const seconds = 18; await place(); let on = true; const wait = sleep(25_000); const rung = [];
   const ringing = (async () => { await wait; while (on) { const sent = Date.now(), a = await ring('other'); rung.push({ sent, ended: Date.now(), answer: brief(a) }); await sleep(6000); } })();

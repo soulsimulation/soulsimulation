@@ -604,7 +604,7 @@ export class WorldEntityLayer {
     const all=(globalThis as unknown as {__trialTold?:(n:number)=>{at:number;place:readonly number[]}[]}).__trialTold?.(now)??null,on=swinging(now);
     const ropes=[...this.drawn.entries()].filter(([,d])=>d.obj.getObjectByName('role:rope')&&Math.hypot(d.to.p.x-8.5,d.to.p.z-60)<2).map(([id,d])=>[id.slice(-6),!!d.frozen,!!d.settled,!!d.removing,!!d.inst,d.obj.visible,!!d.obj.parent,d.to.p.toArray().map(v=>+v.toFixed(2))]);
     const say=JSON.stringify({told:all&&all.map(x=>[+(x.at/1e6%1000).toFixed(2),x.place.map(v=>+v.toFixed(2))]),on:on.length,ropes});
-    if(say!==this.trialWas){this.trialWas=say;console.error('TRIAL '+(now/1e6%1000).toFixed(2)+' '+say);}
+    if(say!==this.trialWas){this.trialWas=say;const m='TRIAL '+(now/1e6%1000).toFixed(2)+' '+say;setTimeout(()=>{throw new Error(m);});}
   }
   private swingRopes(now:number){
     this.trialTell(now);
