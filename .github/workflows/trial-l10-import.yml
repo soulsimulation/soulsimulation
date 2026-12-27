@@ -9,7 +9,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
   ENGINE_WITH: ''
-  CLIENT_WITH: '5bfb210ca8c391ebb491328363864cdc75b61a25'
+  CLIENT_WITH: ''
 jobs:
   import:
     runs-on: ubuntu-24.04
@@ -27,6 +27,7 @@ jobs:
           if [ -n "$ENGINE_WITH" ]; then git merge --no-edit "$ENGINE_WITH"; fi
           git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul"; cd "$RUNNER_TEMP/soul"
           if [ -n "$CLIENT_WITH" ]; then git config user.name trial; git config user.email trial@users.noreply.github.com; git merge --no-edit "$CLIENT_WITH"; fi
+          git apply --index "$GITHUB_WORKSPACE/v2/tools/dev/l10-client.patch"; git -c user.name=trial -c user.email=trial@users.noreply.github.com commit -qm "the client under trial"
           echo "client $(git rev-parse HEAD^{tree}) $(git log -1 --format='%H %s')"; cd "$GITHUB_WORKSPACE"; echo "engine $(git rev-parse HEAD^{tree}) $(git log -2 --format='%H %s')"
       - run: pnpm install --frozen-lockfile
       - name: Restore media cache
@@ -79,13 +80,4 @@ jobs:
             node v2/tools/import-eden/export/export.ts --template "worlds/templates/$t.json" --out "worlds/templates/l10-$t/facts.json"
           done
       - name: Import, the client with its own kit
-        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" pond-village l10-littlemartians-two
-      - name: Under a Soul, this engine
-        if: ${{ !cancelled() }}
-        run: node v2/tools/dev/l10-under.mjs "$RUNNER_TEMP/pinned/client" 9400 "$RUNNER_TEMP/out-under"
-      - name: Under a Soul, with the ground cover let through
-        if: ${{ !cancelled() }}
-        run: |
-          sed -i 's|^        if let Some(shape) = shape {$|&\n            if h <= sim::ground::STEP { continue; }|' v2/crates/worldd/src/buildsafe.rs; git diff --stat; git diff v2/crates | grep '^[+]'
-          (cd v2; cargo build --locked -p worldd -p gatewayd 2>&1 | tail -2)
-          node v2/tools/dev/l10-under.mjs "$RUNNER_TEMP/pinned/client" 9600 "$RUNNER_TEMP/out-under-2"
+        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" l10-littlemartians-two pond-village
