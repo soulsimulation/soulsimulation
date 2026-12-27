@@ -1630,6 +1630,8 @@ pub(crate) struct About {
     members: BTreeMap<Id, Id>,
     /// Whether other places of the plan wait for this one (#9142).
     awaited: bool,
+    /// Whether it is tried again for the time that has passed, whatever the reason was tested against (#11485).
+    timed: bool,
     moved: bool,
     /// When the place was passed over.
     since: Micros,
@@ -1651,6 +1653,7 @@ impl About {
             ours: [part].into(),
             members: BTreeMap::new(),
             awaited: false,
+            timed: false,
             moved: false,
             since: now,
         }
@@ -1659,6 +1662,14 @@ impl About {
     /// It, for a build with these `members`, each body with its join.
     pub(crate) fn of(self, members: BTreeMap<Id, Id>) -> Self {
         Self { members, ..self }
+    }
+
+    /// It, for a place that is tried again after a while too, also where nothing about it has moved.
+    pub(crate) fn timed(self) -> Self {
+        Self {
+            timed: true,
+            ..self
+        }
     }
 
     /// It, for a place others of the plan wait for if so `awaited`.
@@ -8359,8 +8370,9 @@ impl Assembly {
     /// or emptied, or a member has joined; not for the time that has passed, so nobody lifts the part again for a way that
     /// is as closed as it was. A reason tested against nothing (ways were found, and walks of them held up) is no proof
     /// that the way is closed: its place is tried again a minute on too. So is one that other places wait for (#9142):
-    /// no other is filled meanwhile, and the build would stand for good. With nothing changed since, each such wait is
-    /// longer than the last ([`minutes_after`]).
+    /// no other is filled meanwhile, and the build would stand for good; and one that is passed over because its crew got
+    /// no further, whatever it was ([`About::timed`]). With nothing changed since, each such wait is longer than the last
+    /// ([`minutes_after`]).
     pub(crate) fn skip_no_way(
         &mut self,
         tree: &Tree,
@@ -8377,7 +8389,7 @@ impl Assembly {
         };
         // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
         // over, so it is not met here; if one were, a join would have it tried again.
-        let timed = reason.tested.is_none() || about.awaited;
+        let timed = reason.tested.is_none() || about.awaited || about.timed;
         let wait = minutes_after(self.rounds.get(&(plan, slot)).copied().unwrap_or(0));
         let again = timed.then_some(about.since + wait * TRIED_AGAIN_AFTER);
         let mut until = match (thing, stood) {

@@ -15,6 +15,8 @@
 //! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, for crews
 //!   of two or more (#11082), at once where somebody beneath was asked aside and keeps that place. With no place, or past
 //!   them, the crew holds, the build says who stands where, and the set-down is asked again each pass, as before.
+//! - **A crew that gets no further** at all, whatever stopped it (#11485, [`super::backs_out`]), looks farther off, and
+//!   for a way of any shape.
 //! - **After it** the part lies free and its place is passed over ([`Engine::passes_over`]) until what stopped it has
 //!   moved: then the build takes the part up again by itself.
 //!
@@ -45,7 +47,7 @@ const BARE: i64 = 10_000;
 const KEEPS: Micros = 5_000_000;
 
 /// How far apart the stretches `a` and `b` lie on the ground, µm: 0 where they cross.
-fn stretches_apart(a: [Vec3; 2], b: [Vec3; 2]) -> i64 {
+pub(super) fn stretches_apart(a: [Vec3; 2], b: [Vec3; 2]) -> i64 {
     let side = |p: Vec3, [q, r]: [Vec3; 2]| {
         let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
         (d(r.x, q.x) * d(p.z, q.z) - d(r.z, q.z) * d(p.x, q.x)).signum()
@@ -73,9 +75,30 @@ pub(in crate::engine) struct Aside {
     looked: Option<Micros>,
     /// Since when its crew is as near as it comes, with one of them not at rest.
     ends: Option<Micros>,
+    /// How many ways aside it had, over the whole lift.
+    ways: u64,
+    /// It looks far off (#11485): where in that search the next look goes on. None once it was all looked through.
+    far: Option<Option<usize>>,
 }
 
 impl Aside {
+    /// Whether it looked everywhere it looks far off, or had all its ways, and has none now.
+    pub(super) fn looked_through(&self) -> bool {
+        self.way.is_none() && (self.far == Some(None) || self.went.len() >= WALKS)
+    }
+
+    /// Whether it looks far off.
+    pub(super) fn is_far(&self) -> bool {
+        self.far.is_some()
+    }
+
+    /// It looks far off from the start, at the places it was led to before as well: something may have changed. Not
+    /// `any`: as if there were none.
+    fn looks_far(&mut self, any: bool) {
+        self.went.clear();
+        self.far = Some(any.then_some(0));
+    }
+
     /// What the build says while its crew has a way aside.
     pub(super) fn goes(&self) -> Option<Refusal> {
         self.way.as_ref().map(|_| self.said.clone())
@@ -92,6 +115,8 @@ pub(super) enum Because {
     Lets(Id),
     /// It lay where another part of its build is laid down to be raised (#11574).
     Lay,
+    /// Its crew gets no further with it, whatever the reason (#11485): farther off, and `true` from the start.
+    Stuck(bool),
 }
 
 /// Whether a set-down refused as `no` says would be taken a little aside: somebody is beneath, or the part would tip.
@@ -107,11 +132,11 @@ pub(super) enum Step {
 }
 
 /// The offset, up to `far` µm, of way round `(cos, sin)` in thousandths.
-fn over_by((cos, sin): (i64, i64), far: i64) -> [i64; 2] {
+pub(super) fn over_by((cos, sin): (i64, i64), far: i64) -> [i64; 2] {
     [far * cos / 1000, far * sin / 1000]
 }
 
-fn moved(q: &Quad, by: [i64; 2]) -> Quad {
+pub(super) fn moved(q: &Quad, by: [i64; 2]) -> Quad {
     q.map(|p| [p[0] + by[0], p[1] + by[1]])
 }
 
@@ -149,7 +174,7 @@ impl Engine {
         Some((k.board, k.track.first()?.0))
     }
 
-    /// One pass of `crew` on its way aside, or while it lets one of its build stand back (#11485). None when it has neither.
+    /// What `crew` does this pass in place of its ordinary step. None: its ordinary step is asked.
     pub(super) fn goes_aside(
         &mut self,
         tree: &Tree,
@@ -161,6 +186,21 @@ impl Engine {
         if let Some(said) = self.lets_them_back(tree, crew, now) {
             return Some(Step::Waits(said));
         }
+        let step = self.on_way_aside(tree, b, crew, now, busy);
+        #[cfg(debug_assertions)]
+        let step = step.or_else(|| Some(Step::Waits(self.stopped_in_test(tree, crew)?)));
+        step
+    }
+
+    /// One pass of `crew` on its way aside. None when it has none.
+    fn on_way_aside(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> Option<Step> {
         let mut a = self.asides.remove(&crew)?;
         if self.lift_of(crew) != Some(a.lift) {
             return None;
@@ -212,20 +252,27 @@ impl Engine {
         cause: Because,
         now: Micros,
     ) {
-        let Some(lift) = self.lift_of(crew).filter(|_| !self.no_asides) else {
+        let ordinary = !matches!(cause, Because::Stuck(..));
+        let Some(lift) = (self.lift_of(crew)).filter(|_| !(self.no_asides && ordinary)) else {
             return;
         };
         let was = self.asides.remove(&crew).filter(|a| a.lift == lift);
         let mut a = was.unwrap_or_else(|| Aside {
             lift,
             said: why.0.refusal.clone(),
-            why,
+            why: why.clone(),
             way: None,
             went: Vec::new(),
             since: now,
             looked: None,
             ends: None,
+            ways: 0,
+            far: None,
         });
+        if let Because::Stuck(true) = cause {
+            a.why = why;
+            a.looks_far(!self.no_asides);
+        }
         // A way it was on is over, or this would not be asked: with no other, the crew goes on with its ordinary part.
         a.way = None;
         if a.went.len() < WALKS && a.looked.is_none_or(|t| now - t >= AGAIN) {
@@ -240,7 +287,7 @@ impl Engine {
                 Because::Refused(_) if kept => 0,
                 Because::Refused(most) if below.iter().any(ours) => most.max(STEPS_OFF),
                 Because::Refused(most) => most,
-                Because::Lets(_) | Because::Lay => 0,
+                Because::Lets(_) | Because::Lay | Because::Stuck(..) => 0,
             };
             if now - a.since < first {
                 self.asides.insert(crew, a);
@@ -248,20 +295,36 @@ impl Engine {
             }
             // #6503: a part that would tip goes back to where it lay, while it can.
             let tips = a.why.0.refusal.name == sim::activity::carry::UNBALANCED;
-            let back = (tips && matches!(cause, Because::Refused(_)))
-                .then(|| self.place_back(tree, b, crew, now, &mut None))
-                .flatten()
-                .filter(|w| !a.went.iter().any(|p| apart(*p, w.front) < RING));
-            let way = match back {
+            let first = a.far == Some(Some(0));
+            let new = |w: &Return| !a.went.iter().any(|p| apart(*p, w.front) < RING);
+            let here = (first.then(|| self.place_here(tree, b, crew, now)).flatten()).filter(new);
+            let stays = here.is_some();
+            let back = || {
+                (tips && matches!(cause, Because::Refused(_)) || first)
+                    .then(|| self.place_back_within(tree, b, (crew, first), now, &mut None))
+                    .flatten()
+                    .filter(new)
+            };
+            let way = match here.or_else(back) {
                 Some(way) => Some((way, None)),
-                None => {
-                    let clear = matches!(cause, Because::Lay);
-                    let way = self.place_aside(tree, b, crew, now, (&a.went, clear));
-                    way.map(|(w, far)| (w, Some(far)))
+                None => match &mut a.far {
+                    Some(from) => self.place_far(tree, b, crew, now, (&a.went, from)),
+                    None => {
+                        let clear = matches!(cause, Because::Lay);
+                        self.place_aside(tree, b, crew, now, (&a.went, clear))
+                    }
                 }
+                .map(|(w, far)| (w, Some(far))),
             };
             if let Some((mut way, far)) = way {
                 way.aside = true;
+                a.ways += 1;
+                way.nth = a.ways;
+                if stays {
+                    way.give_up();
+                }
+                // Looked for from where it stands: from elsewhere, all of it anew.
+                a.far = a.far.map(|_| Some(0));
                 let who = |ids: &BTreeSet<Id>| {
                     let seen = ids.iter().all(|id| self.open_obstacle(tree, *id));
                     match seen {
@@ -275,6 +338,7 @@ impl Engine {
                         format!("{} cannot walk on past its carriers", who(&[id].into()))
                     }
                     Because::Lay => super::lies_there::LAY.to_owned(),
+                    Because::Stuck(..) => "its crew gets no further with it".to_owned(),
                     _ if below.is_empty() => "it would tip where it is held".to_owned(),
                     _ => format!("{} where it would rest", who(&below)),
                 };
@@ -283,11 +347,13 @@ impl Engine {
                 let to = far.map_or("back to where it lay".to_owned(), |far| {
                     format!("{} mm aside", far / 1000)
                 });
+                let does = match stays {
+                    true => "sets it down where it is".to_owned(),
+                    false => format!("carries it {to} and sets it down there"),
+                };
                 a.said = refusal(
                     a.why.0.refusal.name,
-                    format!(
-                        "{part}: {cause}. Its crew carries it {to} and sets it down there{lies}"
-                    ),
+                    format!("{part}: {cause}. Its crew {does}{lies}"),
                 );
                 a.went.push(way.front);
                 (a.way, a.ends) = (Some(way), None);
@@ -307,7 +373,7 @@ impl Engine {
         now: Micros,
     ) -> Refusal {
         let first = self.activities.members(crew).and_then(|m| m.first());
-        let (Some(m), Some(place)) = (first.cloned(), goal_of(tree, crew)) else {
+        let Some(m) = first.cloned() else {
             return why.0.refusal;
         };
         let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
@@ -316,12 +382,16 @@ impl Engine {
             self.looks_aside(tree, b, (parent, crew), why, Because::Refused(0), now);
             return no;
         }
-        // Taken is not yet going down: where it would rest is judged off the clock first, and asked again meanwhile.
-        if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
-            return self
-                .asides
-                .get(&crew)
-                .map_or(why.0.refusal, |a| a.said.clone());
+        // Taken is not yet going down: where it would rest is judged off the clock first, and asked again meanwhile. A part
+        // taken out of a plan has no place that waits for it.
+        let lowers = self.carries.get(&crew).is_some_and(|k| k.lowering());
+        let place = goal_of(tree, crew).filter(|_| lowers && !self.takes_out(tree, crew));
+        let Some(place) = place else {
+            let said = self.asides.get(&crew).map(|a| a.said.clone());
+            return said.unwrap_or(why.0.refusal);
+        };
+        if self.asides.get(&crew).is_some_and(Aside::is_far) {
+            return self.over_until_changed(tree, b, (parent, crew), (&m, place), why, now);
         }
         self.passes_over(tree, (parent, crew), place, why, now)
     }

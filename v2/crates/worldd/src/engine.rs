@@ -1228,6 +1228,8 @@ pub struct Engine {
     /// The builds' own parts that lie so, and who takes them aside (#11574).
     own_way: steps::OwnWay,
     no_asides: bool,
+    #[cfg(debug_assertions)]
+    stops: steps::Stops,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
     asides_up: usize,
     leave_waits: BTreeMap<Id, Id>,
@@ -4879,6 +4881,8 @@ impl Engine {
             own_way: Default::default(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            #[cfg(debug_assertions)]
+            stops: steps::Stops::asked(),
             asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
                 .filter(|_| cfg!(debug_assertions))
                 .and_then(|n| n.parse().ok())
