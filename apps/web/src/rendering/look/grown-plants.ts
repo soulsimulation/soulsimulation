@@ -39,7 +39,7 @@ type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: 
 /** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
-type Grown = { error: number; levels: number[] };
+type Grown = { error: number; sooner: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number; /** Drawn as a copy; where, and its shade. */ far: boolean; at: THREE.Matrix4; shade: THREE.Color };
 
 /** A scattered thing a plant stands in for: where, and its own tint. */
@@ -120,7 +120,7 @@ class Kind {
     const mesh = this.start(points, corners, material);
     for (const groups of plants) {
       const row: Grown[] = [];
-      for (const { error, levels } of groups) { const ids: number[] = []; for (const l of levels) { const g = unpacked(l); ids.push(mesh.addGeometry(g)); this.last(g, ids.length); yield; } row.push({ error, levels: ids }); }
+      for (const { error, sooner, levels } of groups) { const ids: number[] = []; for (const l of levels) { const g = unpacked(l); ids.push(mesh.addGeometry(g)); this.last(g, ids.length); yield; } row.push({ error, sooner, levels: ids }); }
       this.grown.push(row); this.gathered();
     }
     return mesh;
@@ -148,7 +148,7 @@ class Kind {
           mesh ??= this.start(points, corners, material);
           levels.push(mesh.addGeometry(g)); this.last(g, levels.length); yield;
         }
-        row.push({ error: group.error, levels });
+        row.push({ error: group.error, sooner: group.sooner, levels });
       }
       this.grown.push(row); this.gathered();
     }
@@ -259,13 +259,13 @@ class Kind {
     if (first && this.afar.length && !atOnce) { const all = [mesh, ...this.afar]; for (const m of all) m.visible = false; void compileObject(this.afar[0]).finally(() => { for (const m of [mesh, ...this.afar]) m.visible = true; }); }
     this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
-  /** Each group's level for this eye; `ppu`: pixels a metre fills one metre away. */
+  /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills one metre away. */
   levels(eye: THREE.Vector3, ppu: number, strayPx: number) {
     const { mesh } = this; if (!mesh || !this.ready) return;
     if (this.eye.distanceToSquared(eye) < 0.04 && ppu === this.ppu && strayPx === this.stray) return;   // 20 cm change no level anybody could see
     let changed = this.eye.x === Infinity; this.eye.copy(eye); this.ppu = ppu; this.stray = strayPx;
-    for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, levels }, k) => {
-      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = pickLevel(STRAYS.map((s) => (error * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
+    for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, sooner, levels }, k) => {
+      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = pickLevel(STRAYS.map((s, i) => (error * (i < COARSEST ? sooner : 1) * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
       if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); changed = true; }
     });
     if (changed) this.drawFar();

@@ -76,12 +76,16 @@ export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | nu
 /** Grows one form; one made of many parts stops after each, so that no frame waits for all of it. */
 type Job = (g: Growth, fine: number) => void | Generator<void>;
 /** What one plant is made of, in groups that are drawn, and made coarser, each on its own. `error`: how far, in metres, the
- *  finest level's flat faces stray from the true curve; a level half as fine strays four times as far. */
-export type Group = { name: 'crown' | 'stems'; error: number; jobs: Job[] };
+ *  finest level's flat faces stray from the true curve; a level half as fine strays four times as far. `sooner`: how much
+ *  farther away than that this one takes its finer levels (below 1: nearer), so that a tree's parts change one after another. */
+export type Group = { name: 'crown' | 'stems'; error: number; sooner: number; jobs: Job[] };
+
+/** The first ball of a crown takes its leaves this much farther away than the middle one, the last as much nearer. */
+const SPREAD = 1.5;
 
 /** The `variant`th plant of a kind. */
 export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number): Group[] {
-  const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, jobs: [] }, stems: Group = { name: 'stems', error: 0, jobs: [] };
+  const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, sooner: 1, jobs: [] }, stems: Group = { name: 'stems', error: 0, sooner: 1, jobs: [] }, balls: Group[] = [];
   const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })).map((m, _i, all) => m.rule?.as === 'stem' ? { ...m, s: lined(m.s, all.filter((o) => o.rule?.as === 'foliage').map((o) => o.s)) } : m).map((m) => m.rule && 'girth' in m.rule ? { ...m, s: girthed(m.s, m.rule.girth ?? 1) } : m), taken = new Set<Shape>();
   const moved = (at: V3, c: Dice, k = 1): V3 => [at[0] + c.between(-1, 1) * kind.stray * k, at[1], at[2] + c.between(-1, 1) * kind.stray * k];
   const put = (to: Group, size: number, share: number, job: Job) => { to.error = Math.max(to.error, size * share); to.jobs.push(job); };
@@ -132,8 +136,10 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       put(stems, radius, 0.006, (g, fine) => bud(g, { at: span ?? s.at, radius, height, colour }, k, c.fork('grow'), fine));
     } else if (rule.as === 'foliage') {
       const all = mine.filter((m) => m.rule === rule).map((m) => m.s); for (const o of all) taken.add(o);
-      const k = { ...FOLIAGE, ...rule }, balls = all.map((o, n) => { const e = c.fork(`ball${n}`), size = (o.r ?? 1) * e.between(1 - kind.size, 1 + kind.size * 0.4), w = o.scale ?? [1, 1, 1]; return { at: n ? moved(o.at, e) : o.at, r: [size * w[0], size * w[1], size * w[2]] as V3, colour: rgb(o.color ?? '#ffffff') }; });
-      put(crown, 1, k.stray, (g, fine) => foliage(g, balls, k, c.fork('grow'), fine));
+      const k = { ...FOLIAGE, ...rule }, round = all.map((o, n) => { const e = c.fork(`ball${n}`), size = (o.r ?? 1) * e.between(1 - kind.size, 1 + kind.size * 0.4), w = o.scale ?? [1, 1, 1]; return { at: n ? moved(o.at, e) : o.at, r: [size * w[0], size * w[1], size * w[2]] as V3, colour: rgb(o.color ?? '#ffffff') }; });
+      // a part a ball: a crown that got all its leaves in one picture would be seen to jump
+      const first = Math.floor(c.fork('first')() * round.length);
+      round.forEach((_, n) => balls.push({ name: 'crown', error: k.stray, sooner: round.length > 1 ? SPREAD ** ((2 * ((n + first) % round.length)) / (round.length - 1) - 1) : 1, jobs: [(g, fine) => foliage(g, round, k, c.fork('grow'), fine, n)] }));
     } else if (rule.as === 'crown') {
       const [sx, sy] = s.scale ?? [1, 1, 1], k = { ...CROWN, ...rule }, radius = r * sx * c.between(0.97, 1.05), half = r * sy, at = moved(s.at, c.fork('at'), 0.6), stalk = carried(s, at, radius, half, c.fork('stalk'));
       put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, colour, stalk }, k, c.fork('grow'), fine * k.fine));
@@ -165,7 +171,7 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, stalk, colour: blend(rgb(a.color ?? '#ffffff'), rgb(b.color ?? '#ffffff'), e()) }, k, e.fork('grow'), fine * k.fine));
     }
   }
-  return [crown, stems].filter((g) => g.jobs.length);
+  return [crown, ...balls, stems].filter((g) => g.jobs.length);
 }
 const blendAt = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
@@ -243,8 +249,8 @@ export function* grow(group: Group, fine: number, unit: number, room = whole(mea
   const g = new Growth(unit, room); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; }
   return g.data()!;
 }
-/** What a worker hands over: a group's error, and its levels. */
-export type Packed = { error: number; levels: Sheet[] };
+/** What a worker hands over: a group's error, how much sooner it is fine, and its levels. */
+export type Packed = { error: number; sooner: number; levels: Sheet[] };
 /** Every plant of a kind, group by group, at every level; null when its shapes cannot be read or nothing grows. */
 export function packed(args: unknown, rule: GrownKind, levels: readonly number[]): Packed[][] | null {
   const shapes = shapesOf(args); if (!shapes) return null; const unit = unitOf(shapes), out: Packed[][] = [];
@@ -252,7 +258,7 @@ export function packed(args: unknown, rule: GrownKind, levels: readonly number[]
   const own = <T extends Int16Array | Int8Array | Uint8Array | Uint32Array>(a: T) => (a.byteLength === a.buffer.byteLength ? a : a.slice()) as T;
   for (let v = 0; v < rule.variants; v++) {
     const groups = plan(shapes, rule, v); if (!groups.length) return null;
-    out.push(groups.map((group) => ({ error: group.error, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
+    out.push(groups.map((group) => ({ error: group.error, sooner: group.sooner, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
   }
   return out;
 }

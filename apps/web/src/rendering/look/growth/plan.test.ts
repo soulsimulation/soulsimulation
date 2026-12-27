@@ -85,7 +85,7 @@ void test('a bud that is far away, its body alone, faces outward', () => {
 
 void test('what a worker hands over is the plant the page would have grown', () => {
   const levels = [0.8, 0.2], all = structuredClone(packed(args, kind, levels)!); assert.equal(all.length, kind.variants);
-  all.forEach((groups, v) => plan(shapesOf(args)!, kind, v).forEach((group, k) => { assert.equal(groups[k].error, group.error); levels.forEach((fine, n) => {
+  all.forEach((groups, v) => plan(shapesOf(args)!, kind, v).forEach((group, k) => { assert.equal(groups[k].error, group.error); assert.equal(groups[k].sooner, group.sooner); levels.forEach((fine, n) => {
     const here = unpacked(whole(grow(group, fine, UNIT))), there = unpacked(groups[k].levels[n]); assert.deepEqual(Object.keys(there.attributes), Object.keys(here.attributes));
     for (const name of Object.keys(here.attributes)) { assert.deepEqual(numbers(there, name), numbers(here, name)); assert.equal(there.attributes[name].normalized, here.attributes[name].normalized); }
     assert.deepEqual([...there.index!.array], [...here.index!.array]); assert.ok(there.boundingSphere!.equals(here.boundingSphere!));
@@ -126,10 +126,12 @@ void test('balls grow as one crown of small leaves: fewer from level to level, t
     { kind: 'sphere', at: [0, 3, 0], r: 1.4, tint: 'leaf' }, { kind: 'sphere', at: [0.9, 2.7, 0.2], r: 0.9, tint: 'leaf' } ] };
   assert.equal(painted(tree, {}), tree); const shapes = shapesOf(painted(tree, { bark: '#503010', leaf: '#4f8a3e' }))!; assert.equal(shapes[2].color, '#4f8a3e');
   const rule: GrownKind = { of: 'tree', part: 'kit:paint:0*', variants: 1, lean: 0, stray: 0.05, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem' }] };
-  const [crown, stems] = plan(shapes, rule, 0), unit = unitOf(shapes); assert.ok(crown && stems);
+  // a part a ball, each with its own distance for its finer levels, about the same one in the middle: no crown gets all its leaves in one picture
+  const groups = plan(shapes, rule, 0), balls = groups.filter((g) => g.name === 'crown'), unit = unitOf(shapes); assert.deepEqual(groups.map((g) => g.name), ['crown', 'crown', 'stems']);
+  const sooner = balls.map((g) => g.sooner).sort((x, y) => x - y); assert.ok(sooner[1] / sooner[0] > 1.8 && Math.abs(sooner[0] * sooner[1] - 1) < 1e-9, `${sooner}`); assert.equal(balls[0].error, balls[1].error); assert.equal(groups[2].sooner, 1);
   let before = Infinity; for (const fine of [0.8, 0.52, 0.34, 0.22, 0.13]) {
-    const g = whole(grow(crown, fine, unit)), n = g.index.length / 3; assert.ok(n < before * 0.8, `${fine}: ${n} after ${before}`); before = n;
-    assert.ok(g.high[1] * unit < 5 && g.high[1] * unit > 4 && g.low[1] * unit > 1.2 && g.high[0] * unit < 2.3, `${fine}: ${g.low.map((x) => x * unit)} ${g.high.map((x) => x * unit)}`);
+    const grown = balls.map((g) => whole(grow(g, fine, unit))), n = grown.reduce((sum, g) => sum + g.index.length / 3, 0); assert.ok(n < before * 0.8, `${fine}: ${n} after ${before}`); before = n;
+    const high = [0, 1].map((k) => Math.max(...grown.map((g) => g.high[k])) * unit), low = Math.min(...grown.map((g) => g.low[1])) * unit; assert.ok(high[1] < 5 && high[1] > 4 && low > 1.2 && high[0] < 2.3, `${fine}: ${low} ${high}`);
   }
   assert.ok(before < 400, `${before}`);
 });
