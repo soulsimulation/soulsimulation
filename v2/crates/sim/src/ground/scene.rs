@@ -4774,15 +4774,16 @@ mod tops_moved {
                 assert_eq!(deck.top_over(x, z), None, "at {x}, {z}");
             }
         }
+        // The corner at x 3 m is a sharp one: it goes out less than its sides would meet, and they with it.
         for (x, z, on) in [
             (3_000_000, 500_000, true),
             (2_500_000, 750_000, true),
             (2_500_000, 250_000, true),
-            (2_504_400, 750_000, true),
-            (2_504_400, 250_000, true),
+            (2_504_000, 750_000, true),
+            (2_504_000, 250_000, true),
             (3_003_500, 500_000, true),
-            (2_504_500, 750_000, false),
-            (2_504_500, 250_000, false),
+            (2_504_100, 750_000, false),
+            (2_504_100, 250_000, false),
             (3_003_600, 500_000, false),
         ] {
             assert_eq!(slope.top_over(x, z).is_some(), on, "at {x}, {z}");
