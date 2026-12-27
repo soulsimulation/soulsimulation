@@ -829,8 +829,10 @@ mod tests {
     #[test]
     fn i11118_an_upright_ring_is_round_and_a_ring_on_no_circle_stays_straight() {
         let w = entry("big_wheel.json");
-        let runs = seat_runs(&w, &places_of(&w), &|p| Some(p), &|_, _| Some(0), 0);
-        let mid = Vec3::new(0, 14_500_000, 0);
+        let places = places_of(&w);
+        let runs = seat_runs(&w, &places, &|p| Some(p), &|_, _| Some(0), 0);
+        // The middle of the seats' circle, 13 m over the lowest one.
+        let mid = Vec3::new(0, places[&1].point.y + 13_000_000, 0);
         let mut inside = 0;
         for r in &runs {
             assert!(r.course.going.ways.is_empty());

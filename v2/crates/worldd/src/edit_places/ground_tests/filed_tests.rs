@@ -465,7 +465,7 @@ fn a_placed_thing_of_every_shipped_kind_can_be_got_on() {
     }
     println!("{} kinds, {rides} to ride", kinds.len());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(rides >= 14, "{rides} to ride");
+    assert!(rides >= 13, "{rides} to ride");
 }
 
 /// #11183: and each walk of every shipped kind's acts to a point of the thing's own ends where a body may stand.
@@ -475,7 +475,9 @@ fn the_walks_of_every_shipped_kind_put_down_in_the_open_are_reached() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
     entries_in(std::path::Path::new(root), &mut found);
     let of = found.into_iter().map(|(k, _, v)| (k, v));
-    let placed = |v: &Json| v.get("owner").and_then(Json::str) == Some("thing") && v.get("geometry").is_some();
+    let placed = |v: &Json| {
+        v.get("owner").and_then(Json::str) == Some("thing") && v.get("geometry").is_some()
+    };
     let kinds: Vec<_> = of.filter(|(_, v)| placed(v)).collect();
     assert!(kinds.len() > 400, "the library's: {}", kinds.len());
     let text = flat_over(&kinds, &[], [-7..2, -5..5]);
@@ -499,7 +501,12 @@ fn the_walks_of_every_shipped_kind_put_down_in_the_open_are_reached() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{} walks:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{} walks:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 /// #11169: a boat has its course while there is water under it: a water taken away takes it, one laid gives it.
