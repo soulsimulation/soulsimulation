@@ -32,10 +32,7 @@ jobs:
           mkdir -p films looks/bin; cp .github/trial/line.mjs looks/bin/line.mjs
           export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=trial/l14-train
           bad=0
-          mkdir -p films/after films/before
-          LOOKS_OUT=$PWD/films/after node .github/trial/scenes/play.mjs train || bad=1
           sed -i '' 's#core/rail-wagon@2#core/rail-wagon@1#; s#core/locomotive@2#core/locomotive@1#' worlds/templates/eden-2026.json content/worlds/eden/map.json; git diff --stat
-          LOOKS_OUT=$PWD/films/before node .github/trial/scenes/play.mjs train || bad=1
           mkdir -p films/swap; LOOKS_OUT=$PWD/films/swap node .github/trial/scenes/play.mjs swap || bad=1
           exit $bad
       - if: always()

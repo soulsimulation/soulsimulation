@@ -583,12 +583,12 @@ async function swap() {
   const [, first, second] = train(), file = join(dir, 'export.json');
   // something lies on the second wagon
   let loaf = null;
-  for (const kind of ['eden:loaf', 'eden:bread_roll', 'eden:apple']) { const r = await god('place', kind, '--on', second.id); say('the creator lays something on the second wagon', { kind, answer: brief(r), names: r?.names ?? null }); if (r?.ok) { loaf = Object.values(r.names ?? {})[0] ?? null; break; } }
-  const loafIs = () => { const n = loaf && viewer.nodes.get(loaf); return n && !n.gone ? { kind: n.kind.split('@')[0], parent: n.parent, onA: viewer.nodes.get(n.parent)?.kind?.split('@')[0] ?? null } : null; };
+  for (const kind of ['eden:loaf', 'eden:bread_roll', 'eden:apple']) { let r = await god('place', kind, '--on', clientKey(second.id)); if (!r?.ok) { say('not on it', { kind, answer: brief(r) }); r = await god('place', kind, '--in', clientKey(second.id), '--at', '0,0.9,0'); } say('the creator lays something on the second wagon', { kind, answer: brief(r), names: r?.names ?? null }); if (r?.ok) { loaf = Object.values(r.names ?? {})[0] ?? null; break; } }
+  const loafIs = () => { const n = loaf && viewer.node(loaf); return n && !n.gone ? { kind: n.kind.split('@')[0], parent: n.parent, onA: viewer.nodes.get(n.parent)?.kind?.split('@')[0] ?? null } : null; };
   await sleep(2000); say('where it lies', { loaf: loafIs() });
   const ops = async () => {
     const r = await god('export', file); if (!r?.ok) say('no export', { answer: brief(r) });
-    const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => n.id)), out = []; let name = 0;
+    const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => clientKey(n.id))), out = []; let name = 0;
     for (const n of nodes.filter((n) => ids.has(n.id))) {
       const su = n.pose.support, rows = /locomotive/.test(n.kind) ? [['part:paint', 0x2f6b4f]] : [['part:body', 0xa8352d]];
       out.push({ op: 'remove', node: n.id }, { op: 'place', name: ++name, kind: n.kind.split('@')[0], in: n.parent, atUm: n.pose.at.map(Number), orientation: n.pose.orientation.map(Number),
@@ -596,8 +596,8 @@ async function swap() {
     }
     return out;
   };
-  const under = async () => { const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => n.id)); return nodes.filter((n) => ids.has(n.parent)).map((n) => [n.kind.split('@')[0], n.parent]); };
-  const doing = async () => { const b = viewer.nodes.get(mia.is); return { in: viewer.nodes.get(b?.parent)?.kind?.split('@')[0] ?? null, slot: b?.slot ?? null, look: String((await mia.cli('look'))?.doing ?? '').slice(0, 120) }; };
+  const under = async () => { const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => clientKey(n.id))); return nodes.filter((n) => ids.has(n.parent)).map((n) => [n.kind.split('@')[0], n.parent]); };
+  const doing = async () => { const b = viewer.node(mia.is); return { in: viewer.nodes.get(b?.parent)?.kind?.split('@')[0] ?? null, slot: b?.slot ?? null, look: String((await mia.cli('look'))?.doing ?? '').slice(0, 120) }; };
   const wait = async (words) => { let r = await mia.cli('act', words, '--wait'); for (let i = 0; i < 60 && r?.stillRunning; i++) { await sleep(3000); r = await mia.cli('receipt'); } return brief(r); };
   say('mia boards the first wagon', { answer: await wait(`board:${clientKey(first.id)}`), mia: await doing() });
   // the page that stays open through it all
@@ -606,7 +606,7 @@ async function swap() {
   const seen = (p) => p.evaluate(() => [...window.__soulsEntity.layer.model.entities.values()].filter((e) => e.p && /rail.?wagon|locomotive/i.test(String(e.def)) && Math.abs(e.p[2] + 49) < 1).map((e) => [e.def, +e.p[0].toFixed(1), e.state?.tint ?? null]));
   const shot = async (name) => { await sleep(4000); await still(stays.p, `swap-${name}-open-page`); const fresh = await open(EYE); await still(fresh.p, `swap-${name}-new-page`); say(`pictures: ${name}`, { openPage: await seen(stays.p), newPage: await seen(fresh.p) }); await fresh.close(); };
   await shot('0-before');
-  const plan = await ops(); say('what lies under the five', { under: await under(), operations: plan.length });
+  const plan = await ops(); if (plan.length !== 10) throw new Error(`the edit has ${plan.length} operations, not 10`); say('what lies under the five', { under: await under(), operations: plan.length });
   say('the edit while mia sits there', { answer: brief(await god('batch', JSON.stringify(plan))), mia: await doing(), train: told().length });
   say('mia gets off', { answer: await wait('rise'), mia: await doing() });
   const t = Date.now(), done = await god('batch', JSON.stringify(await ops())); say('the edit with nobody in it', { answer: brief(done), ms: Date.now() - t });
