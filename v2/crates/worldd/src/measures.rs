@@ -829,21 +829,22 @@ impl LogWaiting {
 
 /// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
 /// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
-/// judged, and the walkers' maps.
-pub const EDIT_STAGES: [&str; 6] = ["basis", "check", "town", "plan", "places", "maps"];
+/// judged, the walkers' maps, and what the edit shuts off (#11342).
+pub const EDIT_STAGES: [&str; 7] = ["basis", "check", "town", "plan", "places", "maps", "shuts"];
 pub const EDIT_BASIS: usize = 0;
 pub const EDIT_CHECK: usize = 1;
 pub const EDIT_TOWN: usize = 2;
 pub const EDIT_PLAN: usize = 3;
 pub const EDIT_PLACES: usize = 4;
 pub const EDIT_MAPS: usize = 5;
+pub const EDIT_SHUTS: usize = 6;
 
 /// One edit's check on the checker's thread: its time by stage (each [`EditStages::end`] closes the stage named, from
 /// the end of the one before; a stage never reached, the edit refused before it, stays 0), and the ground its maps
 /// were prepared from ([`EditStages::ground`]).
 pub struct EditStages {
     at: std::cell::Cell<u64>,
-    us: [std::cell::Cell<u64>; 6],
+    us: [std::cell::Cell<u64>; EDIT_STAGES.len()],
     ground: std::cell::Cell<Option<EditGround>>,
 }
 
@@ -904,7 +905,7 @@ pub struct EditChecks {
     most: AtomicU64,
     refused: AtomicU64,
     checked: AtomicU64,
-    last_us: [AtomicU64; 6],
+    last_us: [AtomicU64; EDIT_STAGES.len()],
     longest_us: AtomicU64,
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
@@ -924,7 +925,7 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     most: AtomicU64::new(0),
     refused: AtomicU64::new(0),
     checked: AtomicU64::new(0),
-    last_us: [const { AtomicU64::new(0) }; 6],
+    last_us: [const { AtomicU64::new(0) }; EDIT_STAGES.len()],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
     towns: AtomicU64::new(0),
