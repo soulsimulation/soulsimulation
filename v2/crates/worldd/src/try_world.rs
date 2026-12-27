@@ -255,7 +255,9 @@ fn started(given: &Given) -> R<Copy> {
         return Err("a world of this sort cannot be copied yet".into());
     }
     let imported = Part::read(&built.part).map_err(said)?.effects;
-    let copied = Part::read(given.bytes(input::EFFECTS)?).map_err(said)?.effects;
+    let copied = Part::read(given.bytes(input::EFFECTS)?)
+        .map_err(said)?
+        .effects;
     let header = Header::read(given.bytes(input::HEADER)?).map_err(said)?;
     serve::kept_revisions(given.text(input::KEPT)?, &header, &mut built);
     let owners = serve::owners_in(given.text(input::OWNERS)?);
@@ -300,7 +302,13 @@ fn started(given: &Given) -> R<Copy> {
         moves: json::parse(given.text(input::MOVES)?).unwrap_or(Json::Obj(Vec::new())),
     };
     // Births try the ground round the thing, a metre out first.
-    let along = |k: usize| given.list(input::AT)?.get(k).and_then(number).ok_or("no place");
+    let along = |k: usize| {
+        given
+            .list(input::AT)?
+            .get(k)
+            .and_then(number)
+            .ok_or("no place")
+    };
     let entry = Vec3::new(along(0)?, 0, along(2)?);
     let mut cfg = Config::new(built.header.lineage, serve::EPOCH);
     cfg.lockstep = true;

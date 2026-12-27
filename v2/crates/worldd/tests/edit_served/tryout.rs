@@ -130,9 +130,8 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     assert_eq!(rows[2].set("step"), Some(&json::Value::Int(2)));
     let yes = |v: Option<&json::Value>| v.map(json::Value::to_json);
     let (on, off) = (["true", "1"], ["false", "0"]);
-    let is = |v: Option<&json::Value>, one: [&str; 2]| {
-        yes(v).is_some_and(|v| one.contains(&v.as_str()))
-    };
+    let is =
+        |v: Option<&json::Value>, one: [&str; 2]| yes(v).is_some_and(|v| one.contains(&v.as_str()));
     assert!(is(rows[3].set("open"), on), "opened");
     assert!(rows[4].act.is_none() && rows[4].answer.is_none());
     assert!(is(rows[4].set("open"), off), "it fell shut by itself");

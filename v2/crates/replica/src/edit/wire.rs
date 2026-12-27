@@ -603,7 +603,11 @@ fn step_name(b: &[u8]) -> Option<String> {
 /// or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
     if let Some(v) = parameters.get(&TRY) {
-        let not = || format!("acts are tried with {{11: [[act, ...], times]}}, alone, {TRY_MOST} acts at most");
+        let not = || {
+            format!(
+                "acts are tried with {{11: [[act, ...], times]}}, alone, {TRY_MOST} acts at most"
+            )
+        };
         let Value::Array(a) = v else {
             return Err(not());
         };

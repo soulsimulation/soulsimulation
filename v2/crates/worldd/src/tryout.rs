@@ -14,7 +14,9 @@
 
 use crate::answers::Event;
 use crate::closed::Closed;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest,
+};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::intents::Target;
@@ -167,8 +169,7 @@ pub fn start(
                         None => Texts::read(&base)?,
                     };
                     let read = texts.insert(read);
-                    let (input, left_out) =
-                        cut(copy.tree(), (&base, read), &entries, hides, &ask)?;
+                    let (input, left_out) = cut(copy.tree(), (&base, read), &entries, hides, &ask)?;
                     drop(copy);
                     let mut told = run(&base.program, input)?;
                     if let Value::Map(m) = &mut told {
@@ -236,7 +237,11 @@ pub fn cut(
             None => return Err(gone()),
         }
     }
-    let here = |h: Handle| sim::ground::scene::xform_to(tree, h, ground).ok().map(|x| x.pos);
+    let here = |h: Handle| {
+        sim::ground::scene::xform_to(tree, h, ground)
+            .ok()
+            .map(|x| x.pos)
+    };
     let at = tree.handle(id).and_then(here).ok_or_else(gone)?;
     let far = |p: Vec3| (p.x - at.x).abs().max((p.z - at.z).abs());
     let mut round: Vec<(i64, Id, Handle)> = Vec::new();
@@ -372,11 +377,7 @@ fn made(tree: &Tree, h: Handle) -> Option<Change> {
 }
 
 /// The ground's own fields, the land no further than [`LAND_UM`] from `at`.
-fn land(
-    fields: &std::collections::BTreeMap<u64, Value>,
-    node: Id,
-    at: Vec3,
-) -> Vec<Change> {
+fn land(fields: &std::collections::BTreeMap<u64, Value>, node: Id, at: Vec3) -> Vec<Change> {
     use sim::ground::scene::{F_TILE_SIZE, F_TILES};
     let number = |v: &Value| match v {
         Value::Uint(n) => i64::try_from(*n).ok(),
@@ -499,7 +500,10 @@ fn run(program: &std::path::Path, input: Vec<u8>) -> R<Value> {
             Value::Bytes(why) => refused("try.failed", String::from_utf8_lossy(&why).into_owned()),
             told => Ok(told),
         },
-        Some(_) => refused("try.too-much", "what came of it is more than one answer holds"),
+        Some(_) => refused(
+            "try.too-much",
+            "what came of it is more than one answer holds",
+        ),
         None if in_time => refused("try.failed", "the try ended without an answer"),
         None => refused("try.too-long", format!("it took more than {LONGEST:?}")),
     }
