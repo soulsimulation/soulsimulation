@@ -2028,9 +2028,10 @@ field is named:
 
 The `owner` is whoever god mode's `own` gave the thing to, or the nearest thing round it that is given to somebody
 ([#11537](https://github.com/soulsimulation/soulsimulation/issues/11537), `who_may::owner_by_mark`): whoever has the
-house has its doors, and given to another they are that one's at once. That holds wherever an entry's `who`, or a need
-of its links, names the `owner`; where nothing is given to anybody its links count. A thing with a form that makes its
-`owner` link (a locker that is claimed) is theirs who did it, in anybody's house.
+house has the doors that stand in it (one on the ground outside is given by itself), and given to another they are that
+one's at once. That holds wherever an entry's `who`, or a need of its links, names the `owner`; where nothing is given
+to anybody its links count. A thing with a form that makes its `owner` link (a locker that is claimed) is theirs who did
+it, in anybody's house.
 
 A lock stays locked behind whoever it lets through, and one that `anyone` may undo stops nobody. On the way out it
 stops nobody: with every locked door shut, outside is the part of the map that reaches the rim of the ground on the
