@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Whoever's climb into a bunk or up a stepladder is ended on the way goes back down by the holds they came by, facing it. Before, hands and feet went on to the next holds without them, and the body jumped. And whoever gets up from a bed while the connection lags gets off it: before, they could stand still in the middle of the mattress until the page heard more.
+A Soul whose climb into a bunk or up a stepladder is broken off goes back down by the holds it came by, facing them. Before, its hands and feet went on without it, and the body jumped. And a Soul that gets up from a bed while your connection lags gets off it; before, it could stand still in the middle of the mattress.
