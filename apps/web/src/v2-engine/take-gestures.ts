@@ -8,6 +8,7 @@ import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } fro
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
+import type { WorldSample } from './takes.ts';
 import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
@@ -46,7 +47,9 @@ export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; end
    *  meet, world metres `[x, y, z]` (bridge.ts `handsMeet`; none in a hug, and while the page has not placed them both). */
   meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
-  slot?: number };
+  slot?: number;
+  /** #11242: the reach is one of a give, from hand to hand: the thing comes from no surface and goes onto none. */
+  given?: true };
 
 export const isConsume = (name: string): boolean => commonMove(name) === 'consume';
 
@@ -80,8 +83,13 @@ export function gestureOf(move: string): string | null {
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
  *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
  *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
- *  the seat over [S, C]; a rise glides it off over [C, L]. */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number };
+ *  the seat over [S, C]; a rise glides it off over [C, L]. #11264: `by`: the
+ *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264);
+ *  `faces`: the way that place lies, rad, for any place one lies down in, known as early (#11366). */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; by?: [number, number, number]; goes?: WorldSample; faces?: number;
+  /** #11367: a place climbed into by holds: the world's own start of the move, and from when to when the body is between the top hold and the
+   *  place, and where it is drawn then, world mm. */
+  climbed?: { said: number; drawn: { from: number; to: number; p: [number, number, number] }[] } };
 /** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
  *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;
@@ -103,6 +111,8 @@ export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
   if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
   if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
   if (m.land !== undefined) same.land = m.land;
+  if (m.by) same.by = m.by;
+  if (m.climbed) same.climbed = m.climbed;
 }
 /** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
 export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
@@ -115,7 +125,7 @@ export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void 
  *  walked at the world's pace, as any walk is. While world time is inside one, the body is carried, not walking. */
 export function glideOf(m: SeatMove): [number, number] | null {
   if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, Math.min(riseLand(m), m.contact + Math.round(RISE_LEAN * 1e6))];
-  if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
+  if (m.cut !== undefined && m.cut <= m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
   return m.contact > m.start ? [m.start, m.contact] : null;
 }
 const TICK = 50_000;
@@ -155,8 +165,8 @@ export const REACH_IN = 400_000, REACH_HOLD = 300_000, REACH_OUT = 500_000;
 export const REACH = 'reach';
 /** The reach of a take or a put at world time `at` (µs), the hand's palm to `touch` (world mm `[x, z, y]`, the takes'
  *  units) on the body's hand slot `slot` (its hand is named from the body's hands, takes.ts). */
-export function reachAt(at: number, touch: [number, number, number], slot: number | null): Gesture {
-  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}) };
+export function reachAt(at: number, touch: [number, number, number], slot: number | null, given = false): Gesture {
+  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
 }
 /** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
  *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
@@ -269,13 +279,15 @@ export function cut(gestures: Gesture[], at: number, run?: string): void {
 }
 
 /** #8653: for each hand, where the world had the thing it last took (or put) rest, world metres, and when, world µs: a
- *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR. */
+ *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR.
+ *  #11242: and, `given`, the hands whose reach at `t` is one of a give, from its start to its end, each with the world's moment of it. */
 export function takenAt(gestures: readonly Gesture[] | undefined, t: number): TakenAt | null {
   let out: TakenAt | null = null;
   for (const g of gestures ?? []) if (g.activity === REACH && g.hand && g.touch && g.start + REACH_IN <= t && t < g.start + REACH_IN + TAKEN_FOR) (out ??= {})[g.hand] = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000, g.start + REACH_IN];
+  for (const g of gestures ?? []) if (g.given && g.hand && g.start <= t && t < g.end) ((out ??= {}).given ??= {})[g.hand] = g.start + REACH_IN;
   return out;
 }
-export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number] };
+export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number]; given?: { left?: number; right?: number } };
 /** How long the page goes by that place, µs: a body's gestures are kept a little over a minute (bridge.ts). */
 export const TAKEN_FOR = 60_000_000;
 
@@ -321,7 +333,7 @@ export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): 
   }
   return overlap ? out : null;
 }
-export type Reaches = { [hand in keyof TakenAt]: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
+export type Reaches = { [hand in 'left' | 'right']?: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
 /** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
 const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 
