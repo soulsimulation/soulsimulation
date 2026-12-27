@@ -1,6 +1,6 @@
 # TRIAL, never merged (#11437).
 name: trial-t2-beam
-on: { push: { branches: [trial/t2-beam-4] } }
+on: { push: { branches: [trial/t2-beam-5] } }
 permissions:
   contents: read
 env:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [facts, quick, walk]
+        part: [facts, walk]
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
