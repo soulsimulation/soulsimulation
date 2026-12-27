@@ -423,6 +423,40 @@ mod tests {
         );
     }
 
+    /// #11180: a word is known where this version reads it, not everywhere: one another need, step, argument or function has
+    /// is as unknown there as any, and so is a new value of a word that takes only some.
+    #[test]
+    fn a_word_of_one_need_or_step_is_unknown_at_another() {
+        let act = |f: &str| format!(r#", "new": {{"who": "anyone", "starts": "act", {f}}}"#);
+        for (form, word) in [
+            (r#""needs": [{"need": "linked", "link": "guest", "at_least": 2}]"#, "needs.0.at_least"),
+            (r#""needs": [{"need": "within_reach", "point": "top", "is": 3}]"#, "needs.0.is"),
+            (r#""needs": [{"need": "state", "field": "lit", "not": {"field": "old"}}]"#, "needs.0.not.field"),
+            (r#""needs": [{"need": "linked", "link": "guest", "end": "neighbour"}]"#, "needs.0.end.neighbour"),
+            (r#""steps": [{"step": "wait", "us": 5, "toward": {"arg": "a"}}]"#, "steps.0.toward"),
+            (r#""steps": [{"step": "sit", "slot": {"arg": "a", "nearest": true}}]"#, "steps.0.slot.nearest"),
+            (r#""steps": [{"step": "put", "place": {"at": "on", "tilt": 5}}]"#, "steps.0.place.tilt"),
+            (r#""takes": {"a": {"type": "count", "of": [1, 2]}}"#, "takes.a.of"),
+            (r#""takes": {"a": {"type": "colour"}}"#, "takes.a.type.colour"),
+            (r#""takes": {"a": {"type": "slot", "select": {"of": "free_slots", "order": "quietest"}}}"#, "takes.a.select.order.quietest"),
+            (r#""takes": {"a": {"type": "thing", "select": {"of": "things", "tinted": "red"}}}"#, "takes.a.select.tinted"),
+            (r#""hatch": {"module": "prov-1220", "reads": [{"field": "lit", "at": 1}]}"#, "hatch.reads.0.at"),
+        ] {
+            let e = held(&table("", "", &act(form))).entry;
+            let at = format!("forms.new.{word}");
+            assert_eq!(of_act(&e, "new"), Some(at.as_str()));
+            assert_eq!(of_act(&e, "light"), None);
+        }
+        for (form, word) in [
+            (r#"{"who": {"link": "guest", "or": "host"}, "starts": "act"}"#, "who.or"),
+            (r#"{"who": "neighbour", "starts": "act"}"#, "who.neighbour"),
+            (r#"{"who": "anyone", "starts": "rain"}"#, "starts.rain"),
+        ] {
+            let e = held(&table("", "", &format!(r#", "new": {form}"#))).entry;
+            assert_eq!(of_act(&e, "new"), Some(format!("forms.new.{word}").as_str()));
+        }
+    }
+
     /// The words are the entry check's (`tools/entry/act-words.test.mjs` holds that side to the same file).
     #[test]
     fn i11180_the_words_are_the_entry_checks() {
