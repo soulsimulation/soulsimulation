@@ -1,0 +1,35 @@
+# Trial, never merged: five open changes in one copy (#10932, #11180, #11242, #11243) on a hosted runner.
+name: trial-L13-five-2
+on: { push: { branches: [trial/L13-five-2] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-five-2, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: fmt
+        run: |
+          cd v2 && cargo fmt --all -- --check
+      - name: replica
+        if: always()
+        run: |
+          cd v2 && cargo test --locked -p replica --lib kinds:: && cargo test --locked -p replica --lib own_moves
+      - name: words and architecture
+        if: always()
+        run: |
+          cd v2 && node tools/arch/check.mjs
+          ! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src | grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!"
+      - name: clippy
+        if: always()
+        run: |
+          cd v2 && cargo clippy --locked -p replica --all-targets -- -D warnings
