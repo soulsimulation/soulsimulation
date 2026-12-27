@@ -219,6 +219,14 @@ test('a backpack goes round what its body lies in, on the way off and on: throug
     const off = packOf(model)!.userData.off as number, mid = (n: string) => { const own = points.filter((_, i) => parts[i] === n); return own.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(own.length).setY(0); }; if (off > 0 && off < 1) away = Math.max(away, mid('pack').distanceTo(mid('torso'))); }
   assert.ok(away > 0 && away < .95, `${(away * 100).toFixed(0)} cm from them`);
 });
+test('a backpack taken off goes in their hand: it does not hang in the air by itself', async () => {
+  for (const [kind, at, most] of [['bed', '', .12], ['bunk', 'lower', .22], ['hammock', '', .28]] as [string, string, number][]) { let free = 0;
+    for await (const { points, parts, model } of frames(windows(entry(kind), UP, 0, false, at ? { at } : {}), LOOKS['with a backpack'], 1, IN - .2, IN + 2.5, 1 / 30)) {
+      const off = packOf(model)!.userData.off as number; if (!off || off >= 1) continue;
+      const own = points.filter((_, i) => parts[i] === 'pack'), dist = (n: string) => Math.min(...points.filter((_, i) => parts[i] === n).map((q) => Math.min(...own.filter((_, k) => k % 3 === 0).map((o) => o.distanceTo(q)))));
+      if (dist('hand') > .06 && dist('torso') > .06 && Math.min(...own.map((q) => q.y)) > .06) free += 1 / 30; }
+    assert.ok(free < most, `${kind} ${at}: ${free.toFixed(2)} s with no hand on it`); }
+});
 test('#11395: whoever lies on a mat lies on it with their legs too, and stays as they lie', async () => {
   const mat = entry('sleeping_mat'), args = parseKitArgs({ shapes: shapeInMetres(mat.looks.shape).shapes, round: 0 }); assert.ok(args.success);
   const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }), ray = new THREE.Raycaster(); obj.updateMatrixWorld(true);
