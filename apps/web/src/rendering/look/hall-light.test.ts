@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, outline, SEEN, SUM_SHELL_GLSL, thickPanes, WAYS } from './hall-light.ts';
+import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, outline, SEEN, SUM_SHELL_GLSL, thickPanes, WALL_GLSL, WAYS } from './hall-light.ts';
 
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** A function of numbers out of a shader's text, to be run here. */
@@ -54,6 +54,17 @@ void test('a pale frame passes the floor\'s light on, paler than a dark one, and
 void test('white panes over half a shell of half-grey clay: the clay is a quarter to a bit over a third as bright as they are', () => {
   const sky = Math.PI, one = lit(0.25, 0.5, 0.5 * sky, 0, 0, 1) * 0.5 / Math.PI, all = lit(0.25, 0.5, 0.5 * sky, 0, 0, 0) * 0.5 / Math.PI;
   assert.ok(Math.abs(one - 0.25) < 0.001, `once ${one}`); assert.ok(all > 1 / 3 && all < 0.36, `to and fro ${all}`); // the glass throws a little back, too
+});
+
+void test('a wall under deep green panes has the light of the red floor and the clay around it, not of panes it does not see', () => {
+  // a hall at noon: clay a little olive, a third of what the middle sees; deep green panes; a pale sky; a red floor, half of it in the sun
+  const [, args, body] = WALL_GLSL.match(/float wallLit\(([^)]*)\) \{([\s\S]*?)\n\}/)!, wall = new Function('hallLit', 'max', ...args.split(',').map((a) => a.trim().split(' ')[1]), body.replace('float clay', 'let clay')) as (...n: unknown[]) => number;
+  const clay = [0.4, 0.41, 0.32], share = 0.37, pane = [0.32, 0.56, 0.54], sky = [0.7, 0.66, 0.6], ground = [0.83, 0.41, 0.23], each = (of: (i: number) => number) => [0, 1, 2].map(of), luma = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const middle = each((i) => lit(share * clay[i], share, (1 - share) * pane[i] * sky[i], ground[i], 0, 0.67)), side = each((i) => wall(lit, Math.max, share * clay[i], share, (1 - share) * pane[i] * sky[i], ground[i], 0, 0.67));
+  assert.ok(middle[0] * clay[0] < middle[1] * clay[1], 'with the light of the middle the clay is green'); assert.ok(side[0] * clay[0] > 1.2 * side[1] * clay[1] && side[1] > side[2], `warm: ${side}`);
+  assert.ok(luma(side) < luma(middle), 'and by itself less of it: the hall gives it no more than now');
+  // clear air in place of panes: the wall still has less of the sky than the middle, and no shell at all is no division by nothing
+  assert.ok(Number.isFinite(wall(lit, Math.max, 0, 0, 0.7, 0.4, 0, 0.67)));
 });
 
 void test('thick panes let in what their glass leaves, and glow in the sun by the colour that is in them', () => {
