@@ -40,8 +40,9 @@ const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) =>
 /** Turned about the upright by `deg`: 90 faces along +z. */
 const facing = (deg: number) => { const a = deg * Math.PI / 360; return [Math.round(Math.cos(a) * Q), 0, Math.round(-Math.sin(a) * Q), 0]; };
 /** Two bodies .55 m apart and face to face, as the library's kinds have them, one of them seated or not; each does the same to the other. */
-type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true };
-type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[] };
+type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true;
+  /** they stand side by side and look one way, .58 m apart, and both walk that way at 1.2 m/s between these two times, s */ beside?: { walk: [number, number] } };
+type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[]; /** how far each one's shoulders are turned from the way they were put, degrees */ turned: number[] };
 /** How a hand is held, in the world: where its middle finger points and its palm faces, and how far that finger is bent, degrees. */
 type Held = { points: THREE.Vector3; faces: THREE.Vector3; bent: number };
 function heldOf(a: Arm): Held {
@@ -56,14 +57,15 @@ function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
   b.receive({ t: 'snapshot', s: { removed: [], nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }),
     node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: SEAT, entry: enc({ owner: 'thing', slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 0 } } }) }),
     ...(g.seated ? [node('t.1', 'w.0', SEAT, [0, 0, mm(0.55)], { rot: facing(-90) })] : []),
-    ...ids.map((id, i) => node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * 0.55)], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(i ? -90 : 90) }) }))] } } as never);
+    ...ids.map((id, i) => node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * (g.beside ? 0.58 : 0.55))], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(g.beside ? 0 : i ? -90 : 90) }) }))] } } as never);
   const end = g.cut ?? g.ends.at(-1)!;
   const moves = ids.flatMap((id, i) => [{ body: id, name: `souls:${g.move}`, start: AT, ends: g.ends.map((e) => AT + e * S), target: ids[1 - i], run: `m1-${i}`, limbs: ['souls:hand-right'] },
     ...(g.next ? [{ body: id, name: `souls:${g.next}`, start: AT + end * S, ends: [AT + (end + 1) * S, AT + (end + 2) * S], target: null, run: `m2-${i}` }] : [])]);
   const over = g.cut === undefined ? [] : ids.map((id, i) => ({ body: id, at: AT + g.cut! * S, run: `m1-${i}` }));
+  const [off, stop] = (g.beside?.walk ?? [0, 0]).map((w) => AT + w * S), gone = (at: number) => mm(1.2 * (Math.min(Math.max(at, off), stop) - off) / S);
   for (let n = 0; n < 24; n++) {
     const start = T0 + n * PART, here = (at: number) => at >= start && at < start + PART;
-    b.receive({ t: 'part', p: { number: n, from: start, to: start + PART, removed: [], samples: [], moves: moves.filter((m) => here(m.start)), runEnds: over.filter((e) => here(e.at)), nodes: [], carryChanges: [] } } as never);
+    b.receive({ t: 'part', p: { number: n, from: start, to: start + PART, removed: [], samples: !g.beside ? [] : Array.from({ length: 10 }, (_, k) => start + (k + 1) * 50_000).filter((at) => at > off && at <= stop).flatMap((at) => ids.map((id, i) => [id, 'w.0', null, at, gone(at), 0, mm(i * 0.58)])), moves: moves.filter((m) => here(m.start)), runEnds: over.filter((e) => here(e.at)), nodes: [], carryChanges: [] } } as never);
   }
   const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
   const takes = chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) })), out: Frame[] = [];
@@ -80,7 +82,8 @@ function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
       const humans = (people as unknown as { humans: HumanViews }).humans, bones = humans.bones(), who = Object.keys(bones).sort();
       const views = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views;
       out.push({ s, palms: who.map((id) => (['left', 'right'] as const).map((side) => new THREE.Vector3(...(bones[id].arms.find((a) => a.side === side)!.palm as [number, number, number])))),
-        held: who.map((id) => heldOf(views.get(id)!.arms[bones[id].arms.findIndex((a) => a.side === 'right')])) });
+        held: who.map((id) => heldOf(views.get(id)!.arms[bones[id].arms.findIndex((a) => a.side === 'right')])),
+        turned: who.map((id) => { const [l, r] = (['left', 'right'] as const).map((side) => views.get(id)!.arms[bones[id].arms.findIndex((a) => a.side === side)].upper.getWorldPosition(new THREE.Vector3())), across = r.sub(l); return Math.abs(Math.atan2(across.x, g.beside ? across.z : Infinity)) * 180 / Math.PI; }) });
     }
   } finally { people.dispose(); setHumanGround(null); }
   return out;
@@ -136,4 +139,13 @@ test('#11263: one who stands and one who sits meet between the two, no higher th
     const ends = await phases(move), f = near(film({ move, ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
     assert.ok(apart(f) < 0.08, `${move}: the hands are ${apart(f).toFixed(2)} m apart`);
   }
+});
+
+test('#11299: two who hold hands stand side by side as the world has them, and stay so while they walk and when they stop', async () => {
+  // (a held hand's last phase has no end of its own; they walk from 2.4 to 3.6 s and stand again)
+  const fs = film({ move: 'hold_hand', ends: [0.6, 60], beside: { walk: [2.4, 3.6] } }, -0.5, 4.8, 30);
+  for (const f of fs) assert.ok(Math.max(...f.turned) < 45, `at ${f.s.toFixed(2)} s one is turned by ${Math.max(...f.turned).toFixed(0)}°`);
+  // (the one on the left holds with the right hand, the other with the left: palm on palm, half a hand from each centre)
+  const inner = (f: Frame) => f.palms[0][1].distanceTo(f.palms[1][0]);
+  for (const f of fs.filter((x) => x.s > 1.9)) assert.ok(inner(f) < 0.06, `at ${f.s.toFixed(2)} s the hands are ${inner(f).toFixed(2)} m apart`);
 });
