@@ -206,8 +206,9 @@ worldd addon --dir <run>/world --clear act                     # the engine's ow
 
 What is said of a weather rule holds for it too, and a world may have one of each. What differs:
 
-- It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. So it can only add a
-  no. What the engine refuses, no rule allows.
+- It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. Of a thing handed over
+  it is asked as soon as the offer is this Soul's to answer. So it can only add a no. What the engine refuses, no rule
+  allows.
 - It is asked for each act of a Soul's that the thing's entry describes (`take`, `sit`, `pour`), and as `accept` when a
   Soul says yes to a thing somebody hands over. It is never asked of a leave, or of putting down or letting go of a thing
   anywhere, so no rule keeps somebody in a place or a thing in their hands. Nor of a walk, of what the world does by

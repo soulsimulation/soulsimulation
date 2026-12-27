@@ -1,7 +1,8 @@
 //! Whether a Soul may do an act now, answered by a rule of the world's own (#11558). It is asked last, once everything the
-//! core asks of the act has said yes, so it can only add a no ([`crate::acts::Acts::ruled_out`]): 0, nothing against it, or 1
-//! and its own words, which go to the Soul that asked ([`NO`]). Never of a leave, or of letting a thing go: no rule holds
-//! somebody in a place. Whatever goes wrong with an answer, the act goes on, and the host is told ([`Own::failed`]).
+//! core asks of the act has said yes (of a thing handed over: once the offer is this Soul's to answer), so it can only add
+//! a no ([`crate::acts::Acts::ruled_out`]): 0, nothing against it, or 1 and its own words, which go to the Soul that asked
+//! ([`NO`]). Never of a leave, or of letting a thing go: no rule holds somebody in a place. Whatever goes wrong with an
+//! answer, the act goes on, and the host is told ([`Own::failed`]).
 
 use replica::effects::Refusal;
 use replica::hatch::Loaded;

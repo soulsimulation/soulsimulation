@@ -13,8 +13,8 @@
 //!   other people's worlds are never started so: without the word no file here is opened, whatever a folder brings along,
 //!   and a root that names a rule is set back to none.
 //! - **It cannot stop its world.** The interpreter gives a rule nothing but the day, the walk or the act it is asked for,
-//!   limits its memory and counts its steps. Whatever goes wrong with one, its file missing among it, is answered by the core, and the
-//!   host is told since when and why (`addons` in `health.json`, `worldd addon --state`).
+//!   limits its memory and counts its steps. Whatever goes wrong with one, its file missing among it, is answered by the
+//!   core, and the host is told since when and why (`addons` in `health.json`, `worldd addon --state`).
 
 pub mod act;
 pub mod pace;
@@ -485,8 +485,8 @@ fn fails(question: Question, since: &str, because: &str) -> String {
 
 /// `worldd addon --dir <world folder> --weather <file.wasm>`: the world's weather goes by this rule from its next start,
 /// with `--pace <file.wasm>` how fast its Souls walk does, and with `--act <file.wasm>` what they may do; `--clear`, by the
-/// core's own again, all of it or the one named after it; `--state`, how it stands now. `worldd addon --check <folder>` needs no world: it says of an add-on's
-/// folder what handing it in asks first ([`check`]).
+/// core's own again, all of it or the one named after it; `--state`, how it stands now. `worldd addon --check <folder>`
+/// needs no world: it says of an add-on's folder what handing it in asks first ([`check`]).
 pub fn run(args: &[String]) -> i32 {
     match set(args) {
         Ok(line) => {
