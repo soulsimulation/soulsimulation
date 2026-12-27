@@ -759,6 +759,8 @@ impl Clock {
 pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::Town) {
     static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if std::env::var_os("WORLDD_TEST_OWN_TOWN").is_none()
+        // a publisher that is late: that copy holds no ground of the last edits, and a later idle turn looks again
+        || copy.version() < edited
         || SAID.swap(edited, std::sync::atomic::Ordering::Relaxed) == edited
     {
         return;
