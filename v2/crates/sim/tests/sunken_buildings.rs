@@ -265,7 +265,7 @@ fn i11408_a_beam_over_a_door_on_a_slope_leaves_the_room_there_is_at_the_door() {
     let mut wrong = Vec::new();
     for foot in [-1_100, 0, 2_000] {
         for by in [-1_000, 1_000] {
-            let land = bank(foot as i32, by as i32);
+            let land = bank(foot as i32, by);
             for (head, open) in [(2_200, true), (1_600, false)] {
                 let beam = House {
                     head: (head, [-600, 15_000]),
