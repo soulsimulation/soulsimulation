@@ -507,7 +507,7 @@ fn chord_within(bounds: &[i64; 4], p: [i128; 2], denominator: i128) -> Result<bo
         && p[1] <= scale(bounds[3])?)
 }
 
-// The same half-open crossing rule as inside(), evaluated at the exact rational point `p` of the chord, `at` along it.
+// The same rule as holds(), every edge in, evaluated at the exact rational point `p` of the chord, `at` along it.
 // Its side of an edge comes from those of the chord's two ends, whose numbers are whole and short.
 fn chord_inside(
     ring: &[Xz],
@@ -515,12 +515,16 @@ fn chord_inside(
     p: [i128; 2],
     at: ChordAt,
 ) -> Result<bool, ()> {
-    let above = |v: Xz| Ok::<_, ()>(i128::from(v[1]).checked_mul(at.1).ok_or(())? > p[1]);
+    use std::cmp::Ordering::Greater;
+    let past = |v: Xz, k: usize| {
+        let v = i128::from(v[k]).checked_mul(at.1).ok_or(())?;
+        Ok::<_, ()>(v.cmp(&p[k]))
+    };
     let mut inside = false;
     for k in 0..ring.len() {
         let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-        let up = above(b)?;
-        if above(a)? == up {
+        let (from_z, to_z) = (past(a, 1)?, past(b, 1)?);
+        if from_z == to_z && from_z.is_ne() {
             continue;
         }
         let side = |end| chord_side(a.map(i128::from), b.map(i128::from), end);
@@ -529,7 +533,12 @@ fn chord_inside(
             .and_then(|left| first.checked_mul(left))
             .and_then(|first| last.checked_mul(at.0)?.checked_add(first))
             .ok_or(())?;
-        if (up && side > 0) || (!up && side < 0) {
+        let (from_x, to_x) = (past(a, 0)?, past(b, 0)?);
+        if side == 0 && (from_x != to_x || from_x.is_eq()) {
+            return Ok(true);
+        }
+        let up = to_z == Greater;
+        if (from_z == Greater) != up && ((up && side > 0) || (!up && side < 0)) {
             inside = !inside;
         }
     }
@@ -1095,13 +1104,15 @@ impl Terrain {
     /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
     /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
     /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
+    /// Every edge of a top is on it ([`holds`]), as it is on the triangles a body walks: one on the last µm of a deck
+    /// stands on the deck and not on the sea floor under it.
     pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
         let tops = &self.tops;
         tops.grid
             .over(x, z)
             .filter_map(|k| tops.list.get(k as usize))
             .filter(|(r, _, b)| {
-                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
+                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && holds(r, [x, z])
             })
             .map(|(_, y, _)| *y)
             .max()
@@ -3434,6 +3445,20 @@ fn inside(r: &[Xz], p: Xz) -> bool {
     c
 }
 
+/// Whether `p` lies inside the ring `r` or anywhere on its edge. [`inside`] alone counts a square's edges at its least
+/// x and z in and those at its greatest out.
+fn holds(r: &[Xz], p: Xz) -> bool {
+    let on = |k: usize| {
+        let (a, b) = (r[k], r[(k + 1) % r.len()]);
+        let within = |i: usize| a[i].min(b[i]) <= p[i] && p[i] <= a[i].max(b[i]);
+        within(0)
+            && within(1)
+            && i128::from(p[0] - a[0]) * i128::from(b[1] - a[1])
+                == i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+    };
+    inside(r, p) || (0..r.len()).any(on)
+}
+
 /// The steps off the floor `floor` of a thing standing on the open ground: each edge of the outline of its surfaces
 /// (their union, in the thing's frame) where the surface it bounds lies within [`STEP`] of the open ground's height
 /// there (`to_ground` moves the thing's frame into the ground's; the ground's height is its terrain's, `t`, or 0): a
@@ -3811,6 +3836,10 @@ mod legs {
                 scale(ring[(k + 1) % ring.len()][0])?,
                 scale(ring[(k + 1) % ring.len()][1])?,
             ];
+            let within = |k: usize| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]);
+            if within(0) && within(1) && chord_side(a, b, p)? == 0 {
+                return Ok(true);
+            }
             if (a[1] > p[1]) != (b[1] > p[1]) {
                 let side = chord_side(a, b, p)?;
                 if (b[1] > a[1] && side > 0) || (b[1] < a[1] && side < 0) {
@@ -3845,7 +3874,7 @@ mod legs {
         [from, to]: [[i128; 2]; 2],
         at: ChordAt,
     ) -> Result<bool, ()> {
-        use std::cmp::Ordering::{Greater, Less};
+        use std::cmp::Ordering::{Equal, Greater, Less};
         let way = [to[0] - from[0], to[1] - from[1]];
         // The point against `v` along an axis.
         let to_line = |k: usize, v: i64| compare([way[k], at.0], [i128::from(v) - from[k], at.1]);
@@ -3855,15 +3884,24 @@ mod legs {
         let mut inside = false;
         for k in 0..ring.len() {
             let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-            let up = to_line(1, b[1]) == Less;
-            if (to_line(1, a[1]) == Less) == up {
+            let away = |k: usize| {
+                let (a, b) = (to_line(k, a[k]), to_line(k, b[k]));
+                a == b && a != Equal
+            };
+            if away(1) {
                 continue;
             }
             let e = [0, 1].map(|k| i128::from(b[k]) - i128::from(a[k]));
             let begin = e[0] * (from[1] - i128::from(a[1])) - e[1] * (from[0] - i128::from(a[0]));
             let turn = e[0] * way[1] - e[1] * way[0];
             let side = compare([begin, at.1], [-turn, at.0]);
-            inside ^= side == if up { Greater } else { Less };
+            if side == Equal && !away(0) {
+                return Ok(true);
+            }
+            let up = to_line(1, b[1]) == Less;
+            if (to_line(1, a[1]) == Less) != up {
+                inside ^= side == if up { Greater } else { Less };
+            }
         }
         Ok(inside)
     }
@@ -4668,6 +4706,38 @@ mod tops_moved {
         // Other tests of this process read other grounds between two tries, never between all of them.
         assert!((0..100).any(|_| same(&read(), &read())));
         assert_eq!(read().height_at(500_000, 0), Some(500_000));
+    }
+
+    /// #11089: a deck's edges are on it, all four, and its corners. At its greatest x and z a body stood on what lies
+    /// under the deck: at a quay's edge 6 m down on the sea floor.
+    #[test]
+    fn a_top_is_stood_on_to_the_last_of_every_edge() {
+        let sea = Terrain::read(&two_tiles(100), None, None).unwrap();
+        let sea = sea.expect("a terrain");
+        let (y, end) = (6_000_000, 1_500_000);
+        let ring = vec![[0, 0], [end, 0], [end, end], [0, end]];
+        let deck = sea.with_tops(&[Surface { y, ring }]);
+        let slope = vec![[2_000_000, 0], [3_000_000, 500_000], [2_000_000, 1_000_000]];
+        let slope = sea.with_tops(&[Surface { y, ring: slope }]);
+        for at in [0, 1, 700_000, end - 1, end] {
+            for (x, z) in [(at, 0), (at, end), (0, at), (end, at)] {
+                assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
+            }
+            for (x, z) in [(at, end + 1), (end + 1, at)] {
+                assert_eq!(deck.height_at(x, z), sea.height_at(x, z), "at {x}, {z}");
+                assert_eq!(deck.top_over(x, z), None, "at {x}, {z}");
+            }
+        }
+        for (x, z, on) in [
+            (3_000_000, 500_000, true),
+            (2_500_000, 750_000, true),
+            (2_500_000, 250_000, true),
+            (2_500_001, 750_000, false),
+            (2_500_001, 250_000, false),
+            (3_000_000, 499_999, false),
+        ] {
+            assert_eq!(slope.top_over(x, z).is_some(), on, "at {x}, {z}");
+        }
     }
 
     #[test]

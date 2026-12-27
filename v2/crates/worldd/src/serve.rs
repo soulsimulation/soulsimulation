@@ -4512,15 +4512,16 @@ fn report<T: Send + 'static>(
     what: &'static str,
     broke: impl FnOnce() + Send + 'static,
     h: std::thread::JoinHandle<Result<T, Refusal>>,
-) {
-    std::thread::spawn(move || match h.join() {
+) -> R<()> {
+    sim::threads::at_start("reports", move || match h.join() {
         Ok(Err(e)) => eprintln!("worldd: {what} stopped, the world goes on: {}", refusal(e)),
         Err(_) => {
             eprintln!("worldd: {what} panicked, the world goes on");
             broke();
         }
         Ok(Ok(_)) => {}
-    });
+    })
+    .map(|_| ())
 }
 
 /// V3's archiver on a thread of its own: each part as it comes, and the day's bundle index written again each time a
@@ -4544,7 +4545,7 @@ fn archiving(
     closed: impl Fn(u64) + Send + 'static,
     waits: &'static [u64],
     pauses: &'static [u64],
-) -> std::thread::JoinHandle<Result<(), Refusal>> {
+) -> R<std::thread::JoinHandle<Result<(), Refusal>>> {
     measures::ARCHIVE.recovering();
     // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
     // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
@@ -4577,7 +4578,7 @@ fn archiving(
             );
         });
     }
-    std::thread::spawn(move || {
+    sim::threads::at_start("archive", move || {
         loop {
             let life = std::panic::AssertUnwindSafe(|| {
                 let a = if feed.place.ended == 0 {
@@ -5342,7 +5343,11 @@ fn off_machine(
             // R18: the shipper stopping while the world runs (a panic, or a refused push such as `ship-gap`) would
             // freeze its marks, so it ends the process by name. Only its last flush, once the records' sender is
             // dropped as the world ends, is said and passed over.
-            match shipper.run(records).join() {
+            match shipper
+                .run(records)
+                .unwrap_or_else(|e| refused_at_start(e))
+                .join()
+            {
                 Err(panic) => shipping_panicked(panic.as_ref()),
                 Ok(Err(e)) if !ending.load(std::sync::atomic::Ordering::SeqCst) => {
                     refused_at_start(e)
@@ -5360,11 +5365,11 @@ fn off_machine(
         })
         .map_err(|e| e.to_string())?;
     // R18: a panic on the shipping thread ends the process by name; its refusals already do (`refused_at_start`).
-    std::thread::spawn(move || {
+    sim::threads::at_start("shipping-end", move || {
         if let Err(panic) = opening.join() {
             shipping_panicked(panic.as_ref());
         }
-    });
+    })?;
     let mut based = false;
     let mut archive_base = 0;
     let again = Again::new(
@@ -5441,8 +5446,8 @@ fn off_machine(
                 publish,
                 &STREAM_RETRY_MS,
                 &ARCHIVE_ANEW_MS,
-            ),
-        );
+            )?,
+        )?;
         Some(tx)
     } else if let Some(kind) = built
         .header
@@ -5490,8 +5495,8 @@ fn off_machine(
                 publish,
                 &STREAM_RETRY_MS,
                 &ARCHIVE_ANEW_MS,
-            ),
-        );
+            )?,
+        )?;
         Some(tx)
     } else {
         None
@@ -5688,10 +5693,10 @@ fn serve(args: &[String]) -> R<()> {
     // and the towns and the stream a frozen copy of its tree, which shares the nodes' fields with it.
     let restoring = {
         let d = dir.join("checkpoints");
-        std::thread::spawn(move || match d.is_dir() {
+        sim::threads::at_start("restore", move || match d.is_dir() {
             true => answers::restore(&d),
             false => Ok(None),
-        })
+        })?
     };
     // The world's stock (#4837): one that does not read is said, and the world serves with none.
     let stock = worldd::stock::Data::read(&dir).unwrap_or_else(|e| {
@@ -6688,14 +6693,14 @@ fn serve(args: &[String]) -> R<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| worldd::directory::beside(&dir.join("tokens")));
     let (answers, answered) = std::sync::mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
+    sim::threads::at_start("directory-answers", move || {
         for frame in answered {
             eprintln!(
                 "worldd: the directory's intent answered: {}",
                 worldd::directory::show(&frame)
             );
         }
-    });
+    })?;
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
@@ -6705,7 +6710,7 @@ fn serve(args: &[String]) -> R<()> {
             world.real,
             crate::watchdog::LIMIT_MS,
             (dir.clone(), build_id(), work),
-        );
+        )?;
     }
     let views_dir = views.clone();
     // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs
@@ -7141,7 +7146,7 @@ fn serve(args: &[String]) -> R<()> {
     }
     for stream in listener.incoming().flatten() {
         let door = door.clone();
-        std::thread::spawn(move || answers::serve(door, stream));
+        sim::threads::for_one("gateway", move || answers::serve(door, stream));
     }
     Ok(())
 }
@@ -7275,7 +7280,7 @@ fn test_clock_listen(
     use std::io::Read as _;
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path).map_err(io(path))?;
-    std::thread::spawn(move || {
+    sim::threads::at_start("test-clock", move || {
         for mut stream in listener.incoming().flatten() {
             loop {
                 let mut ask = [0u8; 16];
@@ -7320,7 +7325,7 @@ fn test_clock_listen(
                 }
             }
         }
-    });
+    })?;
     Ok(())
 }
 
@@ -8479,7 +8484,7 @@ mod tests {
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
-        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]);
+        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]).expect("a thread");
         let largest = parts.iter().map(Vec::len).max().unwrap() as u64;
         let (mut most, mut in_log) = (0, 0);
         for (n, p) in parts.iter().enumerate() {
@@ -8809,7 +8814,7 @@ mod tests {
                 off,
                 again,
                 opens,
-                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]),
+                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]).expect("a thread"),
             }
         }
 
@@ -9875,16 +9880,16 @@ mod tests {
             let tx = tx.clone();
             move || tx.send(n).unwrap()
         };
-        report("a helper", tell(1), std::thread::spawn(|| Ok(())));
+        report("a helper", tell(1), std::thread::spawn(|| Ok(()))).expect("a thread");
         let refused = || -> Result<(), Refusal> {
             Err(Refusal {
                 name: "planted",
                 detail: String::new(),
             })
         };
-        report("a helper", tell(2), std::thread::spawn(refused));
+        report("a helper", tell(2), std::thread::spawn(refused)).expect("a thread");
         let broken = || -> Result<(), Refusal> { panic!("planted") };
-        report("a helper", tell(3), std::thread::spawn(broken));
+        report("a helper", tell(3), std::thread::spawn(broken)).expect("a thread");
         drop(tx);
         // Ends when each has been reported.
         assert_eq!(rx.iter().collect::<Vec<_>>(), [3]);

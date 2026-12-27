@@ -17956,7 +17956,7 @@ pub fn serve(world: Door, mut stream: UnixStream) {
         let (ended, gateway, handover) = (ended.clone(), gateway.clone(), handover.clone());
         // The writer lives while anything may still answer on this connection (an open act's waiter), so what comes
         // after the end is handed on rather than lost.
-        std::thread::spawn(move || {
+        let answering = sim::threads::for_one("gateway-answers", move || {
             for frame in answers {
                 if !ended.load(SeqCst) {
                     delivery_trace(trace, "native-write-start", &frame, "ready");
@@ -17974,6 +17974,9 @@ pub fn serve(world: Door, mut stream: UnixStream) {
                 }
             }
         });
+        if !answering {
+            return;
+        }
     }
     // #5378: a connection that told presence takes it with it when it ends.
     let told = AtomicBool::new(false);
@@ -18009,18 +18012,22 @@ pub fn serve(world: Door, mut stream: UnixStream) {
         if bytes == ask {
             let (words, told) = channel::<Vec<u8>>();
             let (to, ended) = (reply.clone(), ended.clone());
-            std::thread::spawn(move || {
+            let telling = sim::threads::for_one("gateway-states", move || {
                 for f in told {
                     if ended.load(SeqCst) || to.send(f).is_err() {
                         return;
                     }
                 }
             });
+            if !telling {
+                return end();
+            }
             if world.events.send(Event::States(words)).is_err() {
                 return end();
             }
             continue;
         }
+        sim::threads::served();
         // #5378: the gateway's word of whose clients are connected; it answers nothing.
         if let Some((rows, whole)) = crate::away::read_frame(&bytes) {
             told.store(true, SeqCst);

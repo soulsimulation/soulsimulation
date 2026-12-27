@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-An import into your own world brings along the kinds that Souls' own templates are built with, also those no library offers; the things of such kinds stayed away.
+Bring a village from one of Souls' own templates into a world of yours, and the things that no library offers come along too; before, they stayed away. It needs the Soul client of this release.
