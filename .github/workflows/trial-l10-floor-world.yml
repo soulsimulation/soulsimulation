@@ -107,11 +107,13 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: The bridge
         working-directory: v2
-        run: cargo test --locked -p worldd --lib decks:: -- --nocapture
+        run: |
+          cargo test --locked -p worldd --lib decks:: -- --nocapture
       - name: Bodies, the mover, the town, decks
         if: always()
         working-directory: v2
-        run: cargo test --locked -p sim --lib -- controller:: mover:: walk::town decks:: --nocapture | grep -vE "^test .* ok$" | tail -80
+        run: |
+          cargo test --locked -p sim --lib -- controller:: mover:: walk::town decks:: --nocapture | grep -vE "^test .* ok$" | tail -80
       - name: As it stood, and the edits that bury
         if: always()
         working-directory: v2
