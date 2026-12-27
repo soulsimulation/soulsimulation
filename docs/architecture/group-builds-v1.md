@@ -105,10 +105,11 @@ places count anew once the number of parts in it changes or it had other words. 
 only says it: nobody is moved and nothing is given up for it. The words go once something gets done.
 
 A member of the build with nothing to do who stands where its crew has to go with its part is sent back by the build
-(#11485): once nothing has got done with that part for 15 s, to the nearest point clear of the work, by an ordinary
-walk. The one the build names goes first, else the one nearest to the part's way to its place, one at a time and each
-once in a lift, and the crew stands until it has gone, 20 s at most. Nobody who holds something, sits or may not know
-of the part is sent, and nobody while the build waits for somebody who isn't in it or for more to join.
+(#11485): once nothing has got done with that part for 15 s, to the nearest point clear of the work and of the part's
+way to its place, by an ordinary walk. The one the build names goes first, else the one nearest to the part's way to
+its place, one at a time and each once in a lift, and the crew stands until it has gone, 20 s at most. Nobody who holds
+something, sits or may not know of the part is sent, and nobody while the build waits for somebody who isn't in it or
+for more to join.
 
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
