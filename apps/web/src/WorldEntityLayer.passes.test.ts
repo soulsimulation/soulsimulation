@@ -99,6 +99,24 @@ test('motion things out of view animate every 2nd frame (routes, rigs) or 4th (s
   assert.deepEqual([...ticks.values()].map((v) => v.length), [4, 4, 4, 4], 'no viewer (eyes, shots): every frame as before');
 });
 
+test('#11469: a thing that has walked out of view stays there in the frames that skip its motion, never back where it rests', async () => {
+  const { layer, inner, put, frame } = await layerFor();
+  inner.model = null;
+  // each rests in full view, 10 m ahead, and has gone 30 m to the side by its own motion: out of view there
+  const walker = (id: string, components: Record<string, unknown>, rig: boolean) => {
+    const t = put(id, [0, 0, -10], 1, { motion: { entity: { id, seed: 1 }, def: { components }, yaw: 0, glowOnly: false } });
+    t.obj.userData.tick = () => { t.obj.position.x += 30; };
+    if (rig) t.obj.userData.rig = {};
+    return t.obj;
+  };
+  const things = [walker('grazes', {}, true), walker('rides', { route: {} }, false), walker('hovers', { hover: {} }, false)];
+  layer.viewer = viewerOf(camera([0, 1, 0], [0, 1, -1]));
+  for (let i = 0; i < 8; i++) frame();   // come to rest, their view spheres measured, each animated at least once
+  layer.motionStats.animated = layer.motionStats.skipped = 0;
+  for (let i = 0; i < 16; i++) { frame(); assert.deepEqual(things.map((o) => o.position.x), [30, 30, 30], `frame ${i}: drawn where their motion has them`); }
+  assert.ok(layer.motionStats.skipped >= 16, 'out of view they still skip frames');
+});
+
 test('cover candidates: the other groups, frozen things whose circle covers the point, and every unfrozen thing; the upward ray agrees with the whole layer', async () => {
   const { layer, inner, put, frame } = await layerFor();
   const roofed = put('roof', [0, 0, 0], 8), far = put('far', [40, 0, 0], 2), mover = put('mover', [60, 0, 0], 2, { motion: { entity: { id: 'mover', seed: 1 }, def: { components: { sway: {} } }, yaw: 0, glowOnly: false } });

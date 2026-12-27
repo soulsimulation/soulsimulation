@@ -47,6 +47,7 @@ const RIGHT = {
   create: [{kind: 'test:cup', into: 'here', set: [{field: 'full', to: true}]}],
   remove: [{what: 'this'}],
   timer: [{form: 'later', after_us: 1, keep_pending: true}],
+  offer: [{what: {held: 'test:cup'}, to: {link: 'side'}}],
   transfer: [{field: 'a', from: 'this', into: 'this', into_field: 'b', amount: 1}],
 };
 // What an object in the place of a plain value may hold: each word with a value that is right somewhere.

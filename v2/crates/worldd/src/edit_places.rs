@@ -35,7 +35,7 @@ pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
 }
 
 /// Micrometres as metres to the centimetre.
-fn metres(v: i64) -> String {
+pub(crate) fn metres(v: i64) -> String {
     let sign = if v < 0 { "-" } else { "" };
     let a = v.unsigned_abs();
     format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
@@ -63,11 +63,14 @@ type Delta = (
 ///
 /// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
 /// have to be boarded and have no ground to board them from (#10384).
+///
+/// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169).
 pub struct Projection(
     Vec<Delta>,
     Vec<(Id, sim::slots::Footprint)>,
     Option<Near>,
     Option<BTreeSet<(Ref, u64)>>,
+    Vec<(Ref, Option<sim::courses::Course>)>,
 );
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
@@ -378,6 +381,24 @@ fn declared(
         places.push((place, slot.board));
     }
     (places, own, holds)
+}
+
+/// The places of `thing` as it stands in `tree` ([`declared`]), each with its slot's boarding reach; none for one not
+/// there or with none.
+pub(crate) fn places_of(
+    tree: &Tree,
+    ground: Option<Id>,
+    thing: Id,
+    entries: &Json,
+) -> Vec<(PlaceAt, i64)> {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return Vec::new();
+    };
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields);
+    entry.map_or_else(Vec::new, |entry| {
+        declared(tree, ground, thing, kind, fields, entry.as_ref()).0
+    })
 }
 
 /// Whether `thing` rests under a floor in `tree` (`true`) or is carried (`false`): it, or a node between it and the floor
@@ -997,6 +1018,47 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
     })
 }
 
+/// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
+/// ([`crate::courses::own_at`]), `None` for a boat on dry ground, and for one that an edit took off the open ground (into a
+/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. The ground's waters and
+/// heights are read once, and only for a kind that has one.
+fn courses(
+    tree: &Tree,
+    ground: Id,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) -> Vec<(Id, Option<sim::courses::Course>)> {
+    let mut waters = None;
+    let mut out = Vec::new();
+    for thing in things {
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (on, had) = (
+            n.parent() == Some(ground),
+            crate::carrier::home_of(n.fields()),
+        );
+        let Some(at) = n.place().filter(|_| on || had.is_some()) else {
+            continue;
+        };
+        let Some(entry) = entry_of(tree, entries, n.kind().as_str(), n.fields()) else {
+            continue;
+        };
+        if !crate::courses::has_own(&entry) {
+            continue;
+        }
+        if !on {
+            out.push((thing, None));
+            continue;
+        }
+        let read = || sim::courses::punts::waters_of(tree, ground).unwrap_or_default();
+        let waters = waters.get_or_insert_with(read);
+        let course = crate::courses::own_at(&entry, at.position, waters);
+        out.push((thing, course));
+    }
+    out
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -1112,6 +1174,21 @@ impl Projection {
         };
         let others = |id: &Id| gives(copy.tree(), *id) != gives(preview.tree(), *id);
         affected.extend(set.into_iter().filter(others));
+        // #11169: with a water laid, moved or taken away, every boat on the ground is looked at.
+        let tree = preview.tree();
+        let water = |id: &Id| {
+            [copy.tree(), tree].into_iter().any(|t| {
+                let n = t.handle(*id).and_then(|h| t.node(h));
+                n.is_some_and(|n| sim::courses::punts::is_water(n.fields()))
+            })
+        };
+        let mut lie = affected.clone();
+        if edited.iter().any(water) {
+            let on = ground.and_then(|g| tree.children(tree.handle(g)?));
+            let ids = on.unwrap_or(&[]).iter();
+            lie.extend(ids.filter_map(|&h| tree.node(h).map(|n| n.id())));
+        }
+        let given = ground.map_or_else(Vec::new, |g| courses(tree, g, entries, lie));
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
@@ -1176,9 +1253,12 @@ impl Projection {
                             (p, floor, reach)
                         })
                         .collect();
-                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
+                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up), and
+                    // so does one that is given its course here.
+                    let flies = n.fields().contains_key(&replica::schedule::F_COURSE)
+                        || given.iter().any(|(id, c)| *id == thing && c.is_some());
                     if !places.is_empty()
-                        && n.fields().contains_key(&replica::schedule::F_COURSE)
+                        && flies
                         && sim::courses::rides::Ride::of(entry).is_some_and(|r| r.loops_aloft())
                     {
                         trips = sim::courses::rides::trip_ends(entry);
@@ -1217,7 +1297,8 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Self(deltas, refresh, near, None)
+        let given = given.into_iter().map(|(id, c)| (named(id), c)).collect();
+        Self(deltas, refresh, near, None, given)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -1284,24 +1365,13 @@ impl Projection {
         Ok(())
     }
 
-    /// Finds each place's stand point on the very ground the edit's commit installs, off the clock ([`Projection::stand`]);
-    /// with the actor's `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since
-    /// what it brings back stood there. A private town shares the prepared geometry; it never advances the checker's
-    /// committed town, `before`. With no map worker, this preview is built here. `entry`: the world's
-    /// ([`sim::walk::town::Town::entry`]), which the checker's town does not know. `awaited`: whether its asker still waits
-    /// for it, asked place by place ([`ended`]).
-    pub fn stands_after(
-        &mut self,
+    /// The ground the edit's commit installs, off the clock: a private town that shares the prepared geometry and never
+    /// advances the checker's committed one, `before`. With no map worker, it is built here.
+    pub fn ground_after(
         before: &sim::walk::town::Town,
         part: &replica::effects::Part,
         maps: Option<&sim::walk::town::Rebuilt>,
-        entry: Option<(Id, Vec3)>,
-        reach: Option<i64>,
-        awaited: &dyn Fn() -> bool,
-    ) -> Result<(), Refused> {
-        if self.0.iter().all(|d| d.1.is_empty()) {
-            return Ok(());
-        }
+    ) -> Result<sim::walk::town::Town, Refused> {
         let bad = |detail| Refused {
             op: None,
             name: "edit.map-unchecked",
@@ -1321,11 +1391,51 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
+        Ok(after)
+    }
+
+    /// Finds each place's stand point on the very ground the edit's commit installs ([`Projection::ground_after`]), off
+    /// the clock ([`Projection::stands_on`]).
+    pub fn stands_after(
+        &mut self,
+        before: &sim::walk::town::Town,
+        part: &replica::effects::Part,
+        maps: Option<&sim::walk::town::Rebuilt>,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
+        let mut after = Self::ground_after(before, part, maps)?;
+        self.stands_on(&mut after, entry, reach, awaited)
+    }
+
+    /// [`Projection::stands_after`] on `after`, that ground made already ([`Projection::stand`]); with the actor's
+    /// `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since what it brings
+    /// back stood there. `entry`: the world's ([`sim::walk::town::Town::entry`]), which the checker's town does not know.
+    /// `awaited`: whether its asker still waits for it, asked place by place ([`ended`]).
+    pub fn stands_on(
+        &mut self,
+        after: &mut sim::walk::town::Town,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
         if let Some(reach) = reach {
             self.passages(&after.view(), reach)?;
         }
         after.enter(entry);
         self.stand(&after.view(), true, awaited)
+    }
+
+    /// Whether the edit registers no place again: then none has a stand point to find.
+    pub fn no_places(&self) -> bool {
+        self.0.iter().all(|d| d.1.is_empty())
     }
 
     /// Each place taken from where a start has it taken from on the ground of `view` ([`crate::places::file`]): its stand
@@ -1492,6 +1602,9 @@ impl Projection {
                 slots.run(thing, r.slot, &r.course, stops, &r.own)?;
             }
         }
+        for (named, course) in self.4 {
+            slots.give_course(id(named), course);
+        }
         Ok(nobody)
     }
 }
@@ -1540,7 +1653,7 @@ pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'sta
 }
 
 /// A kind's name in words: `eden:chess_table@3` as `chess table`.
-fn kind_in_words(kind: &str) -> String {
+pub(crate) fn kind_in_words(kind: &str) -> String {
     let kind = plain(kind);
     kind.rsplit(':').next().unwrap_or(kind).replace('_', " ")
 }
@@ -1690,6 +1803,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         // With no town (a world without walkers) the stand point is kept as the entry gives it.
@@ -1782,6 +1896,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let reach = seat_reach(&crate::moves::library().unwrap());
@@ -1988,6 +2103,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let part = apply(
@@ -2213,6 +2329,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             )
         };
         let mut slots = Slots::new();

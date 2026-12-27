@@ -56,7 +56,7 @@
       "act": { "this": "r1", "form": "draw", "args": { "into": "p1" } },
       "state": { "actor": "b1", "nodes": { "r1": { "kind": "eden:rain_collector", "fields": { "water": 2000 } }, "p1": { "kind": "eden:pitcher" }, "b1": { "hands": { "left": null, "right": null } } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "not_holding_kind", "need": 0, "detail": { "kind": "eden:pitcher" }, "fix": { "step": "take", "kind": "eden:pitcher" } }
+      "expect": { "verdict": "no", "reason": "not_held", "need": 0, "detail": { "thing": "p1" }, "fix": { "step": "take", "thing": "p1" } }
     },
     {
       "name": "draw_empty",

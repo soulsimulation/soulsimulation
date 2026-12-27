@@ -3529,9 +3529,34 @@ impl Town {
     /// entry is known and no ground is sealed. Never chosen by size: a small island's dry ground in a large sea is the
     /// main ground when the entry is on it.
     pub fn set_entry(&mut self, at: Vec3) {
+        self.entry = self.entry_from(at);
+    }
+
+    /// The world's entry as a start on this ground takes it ([`Town::set_entry`]) from the one another town of the same
+    /// world took: where that is still dry, itself. A thing put on the very place moves it to the nearest dry one, so
+    /// what is sealed off is still told apart.
+    pub fn enter_anew(&mut self, entry: Option<(Id, Vec3)>) {
+        self.entry = entry.and_then(|(node, at)| {
+            if self.map.spot_near(node, at, AT_EDGE).is_some() {
+                return Some((node, at));
+            }
+            let on_ground = |b: &Building| {
+                let floor = b.floors.contains_key(&node);
+                floor.then(|| b.place.point(at).ok()).flatten()
+            };
+            let at = if node == self.ground {
+                Some(at)
+            } else {
+                self.buildings.iter().find_map(on_ground)
+            };
+            self.entry_from(at?)
+        });
+    }
+
+    fn entry_from(&self, at: Vec3) -> Option<(Id, Vec3)> {
         let ground = self.ground;
         let dry = |node: Id, p: Vec3| self.map.spot_near(node, p, AT_EDGE).is_some();
-        self.entry = if dry(ground, at) {
+        if dry(ground, at) {
             Some((ground, at))
         } else if let Some((node, p)) = self.entry_floor(at).filter(|&(n, p)| dry(n, p)) {
             Some((node, p))
@@ -3540,7 +3565,7 @@ impl Town {
                 s.nearest_where(at, &|p| dry(ground, p))
                     .map(|(_, p)| (ground, p))
             })
-        };
+        }
     }
 
     /// The world's entry as another town of the same world took it ([`Town::entry`]): for a copy its places are filed on
@@ -6833,9 +6858,14 @@ impl Town {
             if self.tree.handle(door).is_none() {
                 return Err(refusal("node-missing", show(door)));
             }
+            // #11383: in a served world it stands at the end until the leaf is drawn open.
+            let ready = self.doors.lets(door, body.id, at);
             if door_shut(&self.tree, door) {
                 self.doors.ask(door, link, cause, Actor::Soul(body.id));
                 self.doors.flush(&mut self.tree, at)?;
+                return Ok((near as u8, None));
+            }
+            if !ready {
                 return Ok((near as u8, None));
             }
         }
@@ -7411,6 +7441,9 @@ mod passage_tests {
         );
     }
 }
+
+#[path = "town_compared.rs"]
+pub mod compared;
 
 #[cfg(test)]
 #[path = "town_local_tests.rs"]
