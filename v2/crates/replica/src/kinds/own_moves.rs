@@ -27,6 +27,8 @@ use super::defined::{Defined, defined_named};
 
 const RULES: &str = include_str!("../../../../../content/own-moves.json");
 const CLASSES: [&str; 4] = ["locomotion", "manipulator", "gaze", "voice"];
+/// In a key, in place of a hand's numbers: it is at the point of the thing that the step names (#11060).
+const POINT: &str = "point";
 /// The section's name.
 pub const SECTION: &str = "moves";
 
@@ -47,6 +49,8 @@ struct Rules {
     values: BTreeMap<String, (i128, i128, String)>,
     engine: Vec<String>,
     common: Vec<String>,
+    /// Where on its own body a hand may be told to go by a word.
+    places: Vec<String>,
     clips: Vec<String>,
 }
 
@@ -94,6 +98,7 @@ fn read_rules() -> Option<Rules> {
             .collect::<Option<_>>()?,
         engine: words("engine")?,
         common: words("common")?,
+        places: words("places")?,
         clips: words("clips")?,
     })
 }
@@ -337,6 +342,8 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
     }
     let gap = |a: i128, b: i128| (b - a) * us >= r.key_gap_us * 1000;
     let (mut first, mut before, mut shape) = (0, None, None);
+    // The hand at the point, and its first and last key there.
+    let mut touch: Option<(usize, usize, usize)> = None;
     for (i, key) in keys.iter().enumerate() {
         let at = format!("{p}.keys.{i}");
         let (permille, has) = key_of(&at, key, m)?;
@@ -357,6 +364,17 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
             ));
         }
         shape = Some(has);
+        for hand in at_point(key) {
+            touch = match touch {
+                None => Some((hand, i, i)),
+                Some((h, from, to)) if h == hand && to + 1 == i => Some((h, from, i)),
+                Some(_) => {
+                    return Err(format!(
+                        "{at}.hands: one hand goes to the point, once: the keys that say \"{POINT}\" are next to each other, for the same hand"
+                    ));
+                }
+            };
+        }
     }
     if d.get("loop") == Some(&Json::Bool(true))
         && keys.len() > 1
@@ -367,7 +385,61 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
             r.key_gap_us
         ));
     }
+    match touch {
+        Some((_, from, to)) => touching(p, m, us, keys, (from, to)),
+        None => Ok(()),
+    }
+}
+
+/// The hands of a key that are at the point of the thing: their places in `[left, right]`.
+fn at_point(key: &Json) -> impl Iterator<Item = usize> + '_ {
+    let hands = key.get("hands").and_then(Json::arr).unwrap_or(&[]);
+    (hands.iter().enumerate()).filter_map(|(i, h)| (h.str() == Some(POINT)).then_some(i))
+}
+
+/// A movement whose hand is at the point of the thing from key `from` to key `to` (#11060): it comes from a key and goes
+/// on to one, once, and is there at the very moment the world has its contact, the end of `start_up_us`.
+fn touching(
+    p: &str,
+    m: &Json,
+    us: i128,
+    keys: &[Json],
+    (from, to): (usize, usize),
+) -> Result<(), String> {
+    if m.get("effector").and_then(Json::str) != Some("hand") {
+        return Err(format!(
+            "{p}.keys.{from}.hands: a movement to a point reaches with the hand: \"effector\": \"hand\""
+        ));
+    }
+    if m.get("draw").and_then(|d| d.get("loop")) == Some(&Json::Bool(true)) {
+        return Err(format!(
+            "{p}.loop: a movement to a point goes there once; write the step again for each time"
+        ));
+    }
+    if from == 0 || to + 1 == keys.len() {
+        return Err(format!(
+            "{p}.keys: the hand comes to the point from a key before it and goes on to one after it"
+        ));
+    }
+    let start = m.get("phases").and_then(|v| v.get("start_up_us"));
+    let start = whole(start, 1, us).unwrap_or(0);
+    let said = whole(keys[from].get("at_permille"), 0, 1000).unwrap_or(0);
+    if (said * us - start * 1000).abs() * 2 > us {
+        return Err(format!(
+            "{p}.keys.{from}.at_permille: the hand is at the point when start_up_us ends, at {}, not at {said}",
+            (start * 2000 + us) / (us * 2)
+        ));
+    }
     Ok(())
+}
+
+/// Whether movement `m` goes to a point of the thing.
+fn to_point(m: &Json) -> bool {
+    let keys = m
+        .get("draw")
+        .and_then(|d| d.get("keys"))
+        .and_then(Json::arr);
+    keys.is_some_and(|k| k.iter().any(|k| at_point(k).next().is_some()))
 }
 
 /// One key checked by itself: when it is, and which hands have a place in it.
@@ -388,9 +460,11 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     // Far past any arm, so that the squares below stay small.
     let mm = |v: &Json| whole(Some(v), -1_000_000, 1_000_000);
+    // A place on its own body (#11059) or the thing's point is no way from the shoulder: 0 here.
     let place = |v: &Json| -> Option<Option<[i128; 3]>> {
         match v {
             Json::Null => Some(None),
+            Json::Str(s) if s == POINT || r.places.contains(s) => Some(Some([0; 3])),
             Json::Arr(a) => match a.as_slice() {
                 [x, y, z] => Some(Some([mm(x)?, mm(y)?, mm(z)?])),
                 _ => None,
@@ -408,7 +482,8 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     let Some(hands) = hands else {
         return Err(format!(
-            "{at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder"
+            "{at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: {}, or \"{POINT}\" of the thing",
+            r.places.join(", ")
         ));
     };
     for (j, h) in hands.iter().enumerate() {
@@ -489,6 +564,20 @@ struct Naming<'a> {
     at: String,
     of: &'a Json,
     role: bool,
+    /// What the act takes, for the step of a form.
+    takes: Option<&'a Json>,
+}
+
+impl Naming<'_> {
+    /// Whether its `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them.
+    fn own_place(&self) -> bool {
+        let Some(arg) = self.of.get("at").and_then(|a| a.get("arg")) else {
+            return true;
+        };
+        let taken = arg.str().and_then(|a| self.takes?.get(a));
+        let of = taken.and_then(|t| t.get("type")).and_then(Json::str);
+        matches!(of, Some("part" | "field"))
+    }
 }
 
 /// Every place of `entry` that names a movement: its forms' steps, its stages' steps, its roles.
@@ -508,6 +597,7 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
                         at: format!("{p}.steps.{i}"),
                         of,
                         role: false,
+                        takes: f.get("takes"),
                     });
                 }
             }
@@ -519,6 +609,7 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
                 at: format!("roles.{role}"),
                 of,
                 role: true,
+                takes: None,
             });
         }
     }
@@ -555,7 +646,9 @@ pub fn check(entry: &Json) -> Result<(), String> {
         movement(name, m)?;
     }
     let names: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
-    for Naming { at, of, role } in namings(entry) {
+    for naming in namings(entry) {
+        let own_place = naming.own_place();
+        let Naming { at, of, role, .. } = naming;
         let Some(n) = of.get("move").and_then(Json::str) else {
             return Err(format!("{at}.move: names a movement"));
         };
@@ -579,6 +672,12 @@ pub fn check(entry: &Json) -> Result<(), String> {
                 nearest(n, &names)
             ));
         }
+        let goes = own.iter().any(|(o, m)| *o == n && to_point(m));
+        if role && goes {
+            return Err(format!(
+                "{at}.move: this movement goes to a point, and only a step names one, with \"at\""
+            ));
+        }
         if role {
             continue;
         }
@@ -587,9 +686,25 @@ pub fn check(entry: &Json) -> Result<(), String> {
                 "{at}.move: only a move step is made with a movement of a world's own"
             ));
         }
-        if of.get("at").is_some() {
+        if goes && of.get("at").is_none() {
             return Err(format!(
-                "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, or make a common one there (touch, press, stroke)"
+                "{at}.at: this movement goes to a point of the thing: name it"
+            ));
+        }
+        // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
+        if goes && of.get("for_s").is_some() {
+            return Err(format!(
+                "{at}.for_s: a movement to a point goes there once; write the step again for each time"
+            ));
+        }
+        if goes && !own_place {
+            return Err(format!(
+                "{at}.at: this movement goes to a point of the kind's own thing: name one, or take an argument of type part or field"
+            ));
+        }
+        if of.get("at").is_some() && !goes {
+            return Err(format!(
+                "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, say \"point\" in its keys, or make a common one there (touch, press, stroke)"
             ));
         }
     }
@@ -614,6 +729,17 @@ pub fn fits(entry: &Json, all: &[Arc<Defined>]) -> Result<(), (&'static str, Str
         let there = all.iter().find(|d| d.full == full);
         let whole = format!("{full}/{name}");
         if there.is_some_and(|d| d.moves.iter().any(|m| m.name.as_str() == whole)) {
+            // (its own are written with its full name by now, so it is another kind's when it is another record's)
+            let others = there.filter(|d| d.entry != *entry);
+            let moves = others.and_then(|d| d.entry.get(SECTION));
+            if moves.and_then(|t| t.get(&name)).is_some_and(to_point) {
+                return Err((
+                    "kind.invalid",
+                    format!(
+                        "{at}: \"{name}\" of {full} goes to a point of that kind's own thing; write one of this kind's own"
+                    ),
+                ));
+            }
             continue;
         }
         let own: Vec<&str> = there
@@ -834,6 +960,38 @@ mod tests {
         let both = e.to_json().replace("[null,[", "[[60,20,-600],[");
         let all = moves(&parse(&both).unwrap(), "mine:board@12ab");
         assert_eq!(all[0].claims, [Want::All(Class::Manipulator)]);
+    }
+
+    /// A record of a thing with a point, whose act is the step `mv`.
+    fn pointed(kind: &str, moves: &str, mv: &str) -> Vec<u8> {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"{kind}","owner":"thing",
+            "points":{{"rim":{{"role":"contact","at_mm":[0,900,0]}}}},
+            "geometry":{{"bounds_mm":[300,900,300]}},{moves}
+            "forms":{{"greet":{{"who":"anyone","starts":"act","steps":[{{"step":"move",{mv}}}]}}}},
+            "motion":{{"how":"fixed"}},"loose":{{"ever":true}}}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_movement_to_a_point_is_for_the_things_of_its_own_kind() {
+        let ring = r#""moves":{"ring":{"claims":["manipulator"],"blocks":["manipulator"],"cancels_on":["claim_taken"],
+            "effector":"hand","reach_mm":700,"phases":{"start_up_us":800000,"slide_us":500000,"recovery_us":700000},
+            "draw":{"keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":400,"hands":[null,"point"]},
+            {"at_permille":650,"hands":[null,"point"]},{"at_permille":1000,"hands":[null,[60,20,-600]]}]}}},"#;
+        let new = |sent: Vec<u8>| {
+            let read = super::super::defined::read_new(&sent, &|_| false);
+            Arc::new(read.unwrap())
+        };
+        let bell = new(pointed("mine:bell", ring, r#""move":"ring","at":"rim""#));
+        let named = format!(r#""move":"{}/ring""#, bell.full);
+        assert_eq!(references(&bell.entry)[0].2, "ring", "in full by now");
+        assert_eq!(fits(&bell.entry, std::slice::from_ref(&bell)), Ok(()));
+        let gong = new(pointed("mine:gong", "", &named));
+        let (name, why) = fits(&gong.entry, &[bell, gong.clone()]).unwrap_err();
+        assert_eq!(name, "kind.invalid");
+        assert!(why.contains("a point of that kind's own thing"), "{why}");
     }
 
     #[test]

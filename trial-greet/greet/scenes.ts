@@ -1,4 +1,5 @@
 import { V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts'; import { RecordedGaitContinuity } from '../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import { appearanceFromSeed } from '../../apps/web/src/humanoid/look-seeded.ts';
 const Q = 2 ** 30; export const T0 = 1_000_000_000_000, PART = 600_000, AT = T0 + 2_900_000;
 const BODY = 'souls:humanoid@1', SEAT = 'fixture:seat@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
@@ -23,13 +24,14 @@ export const SCENES: Record<string, Scene> = {
   hug_sizes: two('a hug, the tallest and the smallest', [['hug', 0, HUG, true]], 3.9, [.7, 1.4, 2.2], [TALL, SMALL]),
   hold_hands: { ...two('they hold hands', [['hold_hand', 0, HOLD, true]], 2.6, [.3, .6, 1, 2]), bodies: [{ x: 0, z: -.29, to: 0, look: A, moves: [['hold_hand', 0, HOLD, true]] }, { x: 0, z: .29, to: 0, look: B, moves: [['hold_hand', 0, HOLD, true]] }] },
   hold_hands_sizes: { ...two('they hold hands, the tallest and the smallest', [['hold_hand', 0, HOLD, true]], 2.6, [1, 2]), bodies: [{ x: 0, z: -.29, to: 0, look: TALL, moves: [['hold_hand', 0, HOLD, true]] }, { x: 0, z: .29, to: 0, look: SMALL, moves: [['hold_hand', 0, HOLD, true]] }] },
+  high_five_seated: { ...two('a high five, one standing, one seated', [['high_five', 0, HF, true, 2]], 1.8, [.2, .4, .6, .82]), bodies: [{ x: 0, z: -.3, to: 90, look: A, moves: [['high_five', 0, HF, true, 2]] }, { x: 0, z: .3, to: -90, look: B, seated: true, moves: [['high_five', 0, HF, true, 2]] }] },
   bow: two('they bow to each other', [['bow', 0, [.5, 1.1], true]], 2.2, [.5, 1], [A, B], .6),
   seated: { ...two('seated side by side, at rest', [], 1.6, [1]), bodies: [{ x: 0, z: -.4, to: 0, look: A, seated: true, moves: [] }, { x: 0, z: .4, to: 0, look: B, seated: true, moves: [] }], camera: [[1.9, 1.2, 0, 0, .75, 0, 40], [1.3, 1.4, 1.1, 0, .75, 0, 40]] },
 };
 export function takesOf(s: Scene) {
   const b = new V2Bridge({ rulesVersion: 'greet/1' }), node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null, rot: [Q, 0, 0, 0], at: null, ...extra });
   const ids = s.bodies.map((_, i) => `b.${i + 7}`), hash = (i: number) => ((i + 1).toString(16).padStart(2, '0')).repeat(32), mm = (n: number) => Math.round(n * 1e6);
-  b.looks(s.bodies.map((_, i) => ({ hash: hash(i), size: 'standard', legacy: [{ family: 'humanoid' }], resources: [['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] })) as never);
+  b.looks(s.bodies.map((x, i) => ({ hash: hash(i), size: 'standard', legacy: [{ family: 'humanoid', params: { height: (appearanceFromSeed((x.look ?? 0) * 7919 + 3) as any).height } }], resources: [['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] })) as never);
   b.receive({ t: 'snapshot', s: { removed: [], nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: SEAT, entry: enc({ owner: 'thing', slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 0 } } }) }),
     ...s.bodies.flatMap((x, i) => [...(x.seated ? [node(`t.${i + 1}`, 'w.0', SEAT, [mm(x.x), 0, mm(x.z)], { rot: facing(x.to) })] : []), node(ids[i], x.seated ? `t.${i + 1}` : 'w.0', BODY, x.seated ? [0, 0, 0] : [mm(x.x), 0, mm(x.z)], { body: hash(i), soul: `greet-${i}`, ...(x.seated ? { slot: 1, at: T0 } : { rot: facing(x.to) }) })])] } } as never);
   const moves = s.bodies.flatMap((x, i) => x.moves.map(([name, at, ends, aimed, limb], k) => ({ body: ids[i], name: `souls:${name}`, start: AT + at * 1e6, ends: ends.map((e) => AT + (at + e) * 1e6), target: aimed ? ids[1 - i] : null, run: `m${i}-${k}`, ...(limb ? { limbs: [limb === 1 ? 'souls:hand-left' : 'souls:hand-right'] } : {}) })));

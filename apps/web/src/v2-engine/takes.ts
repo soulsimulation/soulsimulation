@@ -8,6 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
+import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
@@ -72,6 +73,8 @@ export type Body = {
   look?: Record<string, unknown>;
   /** #9194: its size class, as its body's catalogue row gives it; absent: standard. */
   size?: string;
+  /** #11075: when it slept on open ground, and whether it sat down for it (asleep-ground.ts), in time order. */
+  rests?: readonly Rest[];
 };
 
 /** K4 (0.135): a thing the take carries beside the bodies, so the camera can follow it and the page can frame a ride with
@@ -250,6 +253,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   return [a.p[0] + (b.p[0] - a.p[0]) * f, a.p[1] + (b.p[1] - a.p[1]) * f, a.p[2] + (b.p[2] - a.p[2]) * f];
 }
 
+import { restAt, type Rest } from './asleep-ground.ts';
 import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -290,8 +294,8 @@ export function activityAt(b: Body, t: number): string {
   const line = onLineAt(b.holdClimbs, t);
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
-  const posture = postureOf(seatNow(b, t)), gesture = gestureNow(b.gestures, t)?.activity;
-  return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? 'idle';
+  const rest = restAt(b.rests, t), posture = postureOf(seatNow(b, t)) ?? (rest === 'sleep' ? rest : null), gesture = gestureNow(b.gestures, t)?.activity;
+  return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? rest ?? 'idle';
 }
 
 /** The heading of the last step that moved before t, and when that step ended (µs; -Infinity: none, `fallback`). */
@@ -636,7 +640,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -708,7 +712,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #8013: on the holds, and up the line holding on once climbed: the climb's activity, never its place's posture
       const onHolds = onLineAt(b.holdClimbs, t);
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
-      const move = holdLine ? null : seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
+      const move = holdLine ? null : seatOf(b, seatMoveRec(b.seatMoves, t)), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
       const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
@@ -743,22 +747,25 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const nextHeldSet = heldEntriesAt(b.heldEntries, t);
       if (k < ticks && nextHeldSet !== heldSet) { changes.push([k, b.entity, 'heldEntries', nextHeldSet]); heldSet = nextHeldSet; }
       // A gesture plays where the body stands; seated or lying it keeps its posture (the old poses are standing ones).
-      const posture = postureOf(seat);
+      const rest = walking || seatHere ? null : restAt(b.rests, t), posture = postureOf(seat) ?? (rest === 'sleep' ? rest : null);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
       // thing in a hand takes them from it, until that is over
-      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
-      const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null, rounds = steers && seat!.rounds;
+      const nextSteers = steers ? { at: steers, ...(rounds ? { rounds } : {}), since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
       if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
       // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
       const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);
       if (k < ticks && pedalsNow !== (pedalsKey ?? 'null')) { changes.push([k, b.entity, 'pedals', pedalled]); pedalsKey = pedalsNow; }
+      // #11068: or its hands on the levers it drives its thing by, while that goes
+      const pulled = nextProp || nextHeldSet?.entries.length ? null : leveredBy(b, t), leversNow = JSON.stringify(pulled);
+      if (k < ticks && leversNow !== (leversKey ?? 'null')) { changes.push([k, b.entity, 'levers', pulled]); leversKey = leversNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
       if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
-      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
+      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? rest ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       // #9685: a body that reaches with both hands: each hand's own place and start
       const reaches = nextActivity === REACH ? reachesAt(b.gestures, t) : null, nextReach = JSON.stringify(reaches);
@@ -850,6 +857,18 @@ function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNull
   return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
 }
 
+/** #11068: the levers of a body that sits where its thing is driven from by two, from when the thing sets out (levers.ts). A
+ *  move of its own with a hand (a wave), but for the one it steers its thing by, takes the hands off them until it is over, as
+ *  a stop does; `until`: they go off because it gets up. Pure. */
+function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: number): { at: Levers['at']; seat: Levers['seat']; pulls: Pulls; until?: number; r?: number } | null {
+  const seat = seatAt(b.samples, t), own = seat?.levers && !seat.ride && !seat.lie ? seat.levers : null, goes = own?.pulls(t); if (!own || !goes) return null;
+  const pulls = { ...goes };
+  for (const g of b.gestures ?? []) if (g.start <= t && g.target !== own.thing && g.start < (pulls.to ?? Infinity)) { if (g.end <= t) pulls.from = Math.max(pulls.from, g.end); else pulls.to = g.start; }
+  if (pulls.to !== undefined && pulls.to <= pulls.from) return null;
+  const m = seatMoveRec(b.seatMoves, t);
+  return { at: own.at, seat: own.seat, ...(own.r ? { r: own.r } : {}), pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
+}
+
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
  *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
 function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number } | null {
@@ -859,16 +878,24 @@ function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind:
   return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
 }
 
+/** #11149: a sit's, a lie's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
+ *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`). Pure. */
+function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number }) | null {
+  if (!m) return null;
+  const s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, m as unknown as SeatMove);
+  return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q } : m;
+}
+
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
  *  (activity-poses.ts GESTURE_RETURN, 0.5 s). */
 export const GESTURE_SPAN_TAIL = 500_000;
 const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
-export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number } | null {
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number; meets?: Gesture['meets'] } | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
-  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: g.meets } : {}) } : null;
 }
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);

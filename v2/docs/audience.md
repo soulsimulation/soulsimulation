@@ -133,6 +133,11 @@ removal end to end (W7) and who may act (F6) are not here.
    2). Anything else is refused at commit (`reference-audience`), public words quoted in a private record included,
    and delivery gives words to no view outside the line even if such a record exists. The fixture log holds one such
    refused record on purpose (seq 13), to show delivery does not leak it.
+   One exception: in a copy opened from a file on its opener's own machine, a text of the file (a thing's other names,
+   description or uses, a board's words) has a reference made from the hash of its words
+   (`v2/tools/import-eden/src/given.rs`), so every start gives the same one. The opener already has the file with all
+   its words, so the hash tells nobody more. These words are the file's, not the log's: `worldd remove-words` cannot
+   hide them; changing or clearing the field does.
 8. **A view never holds words; delivery may.** A view (T7, [views.md](views.md)) carries references. Delivered, a
    reference gets its words beside it, `{21: id, 23: words}`, when the view's audience is on the reference's line,
    the store has them and the redaction list does not name them. Words not at hand leave the reference bare. The list
