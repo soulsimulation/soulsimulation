@@ -9,15 +9,15 @@ use replica::kinds::defined::entry_named;
 use sim::host::Runner;
 use sim::links::F_IN_PASSING;
 
-const OPENS: u64 = 28;
-const LOCKED: u64 = 29;
+pub(super) const OPENS: u64 = 28;
+pub(super) const LOCKED: u64 = 29;
 /// In the ring's side toward z = 64 m. Its leaf turns outward, toward +z.
-const IN_SIDE: [i64; 2] = [-60_000, 64_000];
+pub(super) const IN_SIDE: [i64; 2] = [-60_000, 64_000];
 /// Straight before it: outside, and inside.
-const BEFORE: [i64; 2] = [-60_000, 70_000];
+pub(super) const BEFORE: [i64; 2] = [-60_000, 70_000];
 /// Beside it, where its leaf turns to: whoever walks through it passes there and touches nobody.
 const ASIDE: [i64; 2] = [-60_700, 64_900];
-const TICK: i64 = 50_000;
+pub(super) const TICK: i64 = 50_000;
 /// How long its leaf is drawn turning.
 const OVER: i64 = 900_000;
 
@@ -33,6 +33,11 @@ fn walker() -> Family {
 }
 
 fn gate() -> Vec<u8> {
+    gate_with("", "")
+}
+
+/// The gate's record with `sections` before its forms, and with the forms `locks` too.
+pub(super) fn gate_with(sections: &str, locks: &str) -> Vec<u8> {
     let state = |n: u64| {
         format!(r#"{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#)
     };
@@ -42,9 +47,9 @@ fn gate() -> Vec<u8> {
             r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"open","is":{from}}}{more}],"effects":[{{"change":"set","field":"open","to":{to},"event":"turned"}}]}}"#
         )
     };
-    let unlocked = r#",{"need":"state","field":"locked","is":false}"#;
+    let unlocked = r#",{"need":"state","field":"locked","is":false,"says":"is_locked"}"#;
     let text = format!(
-        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"locked":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"forms":{{"open":{},"close":{}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
+        r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"locked":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},{sections}"text":{{"is_locked":"Knock, or ask its owner."}},"forms":{{"open":{},"close":{}{locks}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
         state(OPENS),
         state(LOCKED),
         form(false, unlocked),
@@ -55,22 +60,27 @@ fn gate() -> Vec<u8> {
 }
 
 /// A served world's walkers and their gate, a tick at a time.
-struct Walk {
-    w: W,
-    gate: Id,
-    t: Town,
-    r: Runner,
+pub(super) struct Walk {
+    pub(super) w: W,
+    pub(super) gate: Id,
+    pub(super) t: Town,
+    pub(super) r: Runner,
     passing: Option<Passing>,
     turning: Turning,
     leaf: Swung,
     /// When the gate was opened and shut, in the world's record.
-    turns: Vec<(i64, bool)>,
+    pub(super) turns: Vec<(i64, bool)>,
 }
 
 impl Walk {
     fn new() -> Walk {
+        Walk::with(gate())
+    }
+
+    /// The ring with a gate of this record in its side.
+    pub(super) fn with(gate: Vec<u8>) -> Walk {
         let mut w = W::new();
-        let kind = w.define_as(gate());
+        let kind = w.define_as(gate);
         let mut stands = w.place((2, w.ground), &kind, BTreeMap::new());
         if let Op::Place { at, .. } = &mut stands {
             at.position = Vec3::new(IN_SIDE[0] * 1000, 0, IN_SIDE[1] * 1000);
@@ -81,7 +91,7 @@ impl Walk {
     }
 
     /// As the world starts.
-    fn of(w: W, gate: Id) -> Walk {
+    pub(super) fn of(w: W, gate: Id) -> Walk {
         let tree = w.live.tree();
         let n = tree.handle(gate).and_then(|h| tree.node(h)).unwrap();
         let entry = entry_named(tree, n.kind().as_str()).expect("a creator's own");
@@ -99,12 +109,22 @@ impl Walk {
         }
     }
 
-    fn who(n: u64) -> Id {
+    pub(super) fn who(n: u64) -> Id {
         Id::new(Scope([0x5e; 16]), n).unwrap()
     }
 
     /// Soul `n` is sent to `to`, mm; one not there yet stands at `from` first.
-    fn send(&mut self, n: u64, from: [i64; 2], to: [i64; 2]) {
+    pub(super) fn send(&mut self, n: u64, from: [i64; 2], to: [i64; 2]) {
+        self.try_send(n, from, to).expect("a way");
+    }
+
+    /// As [`Walk::send`]; the refusal where there is no way.
+    pub(super) fn try_send(
+        &mut self,
+        n: u64,
+        from: [i64; 2],
+        to: [i64; 2],
+    ) -> Result<(), Refusal> {
         let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         let (who, ground) = (Walk::who(n), self.w.ground);
         let frame = replica::pose::Frame {
@@ -115,24 +135,26 @@ impl Walk {
         let new = there.is_none();
         let place = || self.t.surfaces[&ground].place(who, frame, at(from), Quat::IDENTITY);
         let body = there.unwrap_or_else(|| place().expect("it stands"));
-        let legs = self.t.plan(&body, ground, at(to)).expect("a way");
+        let legs = self.t.plan(&body, ground, at(to))?;
         let legs = legs.iter().map(|l| skills::route::Leg {
             to: l.to,
             link: l.link,
         });
         let walk = Box::new(skills::route::Route::new(legs.collect(), 1_400_000, TICK));
         if !new {
-            return self.r.start(who, walk).unwrap();
+            self.r.start(who, walk).unwrap();
+        } else {
+            self.r.add(walker(), body, walk).unwrap();
         }
-        self.r.add(walker(), body, walk).unwrap();
+        Ok(())
     }
 
-    fn at(&self, n: u64) -> [i64; 2] {
+    pub(super) fn at(&self, n: u64) -> [i64; 2] {
         let p = self.r.controller.body(Walk::who(n)).unwrap().pose.position;
         [p.x / 1000, p.z / 1000]
     }
 
-    fn says(&self, field: u64) -> bool {
+    pub(super) fn says(&self, field: u64) -> bool {
         self.w.field_of(self.gate, field) == Some(Value::Uint(1))
     }
 
@@ -146,6 +168,30 @@ impl Walk {
         })
     }
 
+    /// Somebody's `changes` of the gate.
+    pub(super) fn change(&mut self, changes: Vec<Change>) {
+        let tree = self.w.live.tree();
+        let one = crate::carrier::entry(
+            tree,
+            self.gate,
+            changes,
+            self.r.now,
+            Cause::World,
+            Actor::World,
+        );
+        self.write(vec![one.unwrap()]);
+    }
+
+    /// Its `field` set to `to`.
+    pub(super) fn set(&mut self, field: u64, to: u64) {
+        self.change(vec![Change::Set {
+            node: self.gate,
+            field,
+            to: Value::Uint(to),
+            by: None,
+        }]);
+    }
+
     fn write(&mut self, out: Vec<Effect>) {
         for one in out {
             let part = part_of(self.w.live.tree(), &self.w.live.header().clone(), vec![one]);
@@ -155,10 +201,13 @@ impl Walk {
             let tree = self.w.live.tree();
             self.turning
                 .committed(&entries, tree, &part.effects, self.r.now);
+            if let Some(p) = &mut self.passing {
+                p.locking.committed(tree, &part.effects);
+            }
         }
     }
 
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         self.r.tick(&mut self.t).unwrap();
         let (now, was) = (self.r.now, self.says(OPENS));
         self.turning.expire(now);
@@ -180,7 +229,7 @@ impl Walk {
     }
 
     /// Until nobody walks, and `more` µs beyond it: how long they walked, `each` tick looked at.
-    fn go(&mut self, more: i64, mut each: impl FnMut(&Walk)) -> i64 {
+    pub(super) fn go(&mut self, more: i64, mut each: impl FnMut(&Walk)) -> i64 {
         let from = self.r.now;
         let mut last = from;
         while self.r.now - last < more.max(TICK) {
@@ -302,39 +351,18 @@ fn whoever_sets_out_beside_it_waits_for_the_leaf() {
     assert!(went <= OVER + 10 * TICK, "it stood until {went}");
 }
 
-/// What somebody opened stays open, what is locked stays shut, and one shut behind a walker's back is open for the next.
+/// What somebody opened stays open, and one shut behind a walker's back is open for the next.
 #[test]
 fn what_somebody_did_to_it_counts() {
     let mut w = Walk::new();
-    let set = |w: &mut Walk, field: u64, to: u64| {
-        let one = crate::carrier::entry(
-            w.w.live.tree(),
-            w.gate,
-            vec![Change::Set {
-                node: w.gate,
-                field,
-                to: Value::Uint(to),
-                by: None,
-            }],
-            w.r.now,
-            Cause::World,
-            Actor::World,
-        );
-        w.write(vec![one.unwrap()]);
-    };
-    set(&mut w, OPENS, 1);
+    w.set(OPENS, 1);
     w.send(1, BEFORE, MIDDLE);
     w.go(4_000_000, |_| ());
     assert!(w.says(OPENS) && w.turns.is_empty(), "it stays open");
-    // Locked: it goes through as before, and the gate reads as it is.
-    set(&mut w, OPENS, 0);
-    set(&mut w, LOCKED, 1);
+    w.set(OPENS, 0);
     w.send(1, MIDDLE, BEFORE);
     w.go(4_000_000, |_| ());
-    assert!(!w.says(OPENS) && w.turns.is_empty(), "it stays shut");
-    assert!(w.at(1)[1] > 69_000, "it went through: {:?}", w.at(1));
     // Shut by somebody while it stands open in passing: the mark goes too.
-    set(&mut w, LOCKED, 0);
     w.send(1, BEFORE, MIDDLE);
     let mut told = false;
     while w.r.running(Walk::who(1)) {
@@ -342,7 +370,7 @@ fn what_somebody_did_to_it_counts() {
         if !told && w.at(1)[1] < 63_300 {
             told = true;
             assert!(w.says(OPENS));
-            set(&mut w, OPENS, 0);
+            w.set(OPENS, 0);
         }
     }
     w.go(4_000_000, |_| ());

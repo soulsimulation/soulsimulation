@@ -78,6 +78,7 @@ use sim::gaits::Paces;
 use sim::host::Runner;
 use sim::host::{Batches, Planned, ReachKey, ReachQuestion, Wants};
 use sim::life::{Born, Life, Retired, Standing};
+use sim::links::locks::DOOR_LOCKED;
 use sim::mover::Body as Moved;
 use sim::moves::{Fired, Instance, Moves, Reach};
 use sim::planner::{Planner, Thread};
@@ -2217,6 +2218,7 @@ impl Bodies {
                 );
             }
         }
+        w.locks = Arc::clone(&self.town.locks);
         let before = self.planner.pending();
         self.planner.send(w);
         self.sent += (self.planner.pending() - before) as u64;
@@ -2854,6 +2856,17 @@ impl Bodies {
         planned: &Planned,
         name: &str,
     ) -> Option<Refusal> {
+        // #11442: which door is locked and what to do, as the search or the door itself told.
+        if name == DOOR_LOCKED {
+            let said = planned.said.get(&body).filter(|(order, _)| *order == id);
+            let detail = said
+                .map(|(_, words)| words.clone())
+                .or_else(|| self.town.turned_away(body))?;
+            return Some(Refusal {
+                name: DOOR_LOCKED,
+                detail,
+            });
+        }
         let (name, detail) = match name {
             "spot-none-near" => (
                 "spot-none-near",

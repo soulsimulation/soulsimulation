@@ -1,0 +1,239 @@
+//! #11442: a locked gate keeps out whoever may not undo its lock, and nobody in: the walkers' map, the gate's record and
+//! what the one kept out is told.
+
+use super::borders::{MIDDLE, OUTSIDE, RING};
+use super::passing::{BEFORE, IN_SIDE, LOCKED, OPENS, TICK, Walk, gate_with};
+use super::*;
+use replica::world_model::{End, show};
+use sim::links::locks::DOOR_LOCKED;
+
+/// A bigger ring round the first, its gate before the first one's.
+const ROUND: [[i64; 2]; 5] = [
+    [-72_000, 48_000],
+    [-48_000, 48_000],
+    [-48_000, 72_000],
+    [-72_000, 72_000],
+    [-72_000, 48_000],
+];
+const OUT: [i64; 2] = [-60_000, 78_000];
+
+const LINKS: &str = r#""links":{"owner":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}},"keeper":{"n":2,"from":"soul","most":1,"audience":{"rule":"everyone"}}},"#;
+
+/// A gate whose lock `who` undoes, if they meet `needs` too.
+fn gate(who: &str, needs: &str) -> Vec<u8> {
+    let undo = format!(
+        r#","unlock":{{"who":{who},"starts":"act","needs":[{{"need":"state","field":"locked","is":true}}{needs}],"effects":[{{"change":"set","field":"locked","to":false,"event":"unlocked"}}]}}"#
+    );
+    gate_with(LINKS, &undo)
+}
+
+const OWNER: &str = r#"{"link":"owner"}"#;
+
+/// Soul `n` tied to the gate by `ty`.
+fn tie(w: &mut Walk, link: u64, ty: &str, n: u64) -> Id {
+    let link = Id::new(Scope([0x71; 16]), link).unwrap();
+    w.change(vec![Change::Link {
+        link,
+        ty: Name::new(ty).unwrap(),
+        ends: [Walk::who(n), w.gate],
+        owner: End::Second,
+        audience: Audience::Everyone,
+    }]);
+    link
+}
+
+/// Soul 1's gate, locked.
+fn owned() -> Walk {
+    let mut w = Walk::with(gate(OWNER, ""));
+    tie(&mut w, 1, "souls:owns", 1);
+    w.set(LOCKED, 1);
+    w.step();
+    w
+}
+
+fn kept_out(w: &mut Walk, n: u64, from: [i64; 2], to: [i64; 2]) -> String {
+    let no = w.try_send(n, from, to).expect_err("no way");
+    assert_eq!(no.name, DOOR_LOCKED, "{}", no.detail);
+    no.detail
+}
+
+/// Its owner goes in and out, and it is locked before, between and after; a visitor is told which it is and what to do,
+/// also while it stands open for its owner, and gets in once it is unlocked.
+#[test]
+fn it_lets_in_whoever_may_undo_it() {
+    let mut w = owned();
+    let said = kept_out(&mut w, 2, OUTSIDE, MIDDLE);
+    assert!(said.contains(&show(w.gate)), "{said}");
+    assert!(said.contains("Knock, or ask its owner."), "{said}");
+    assert!(!said.contains(&show(Walk::who(1))), "whose it is: {said}");
+    for (from, to) in [(BEFORE, MIDDLE), (MIDDLE, BEFORE)] {
+        w.turns.clear();
+        w.send(1, from, to);
+        while !w.says(OPENS) {
+            w.step();
+        }
+        assert!(w.says(LOCKED));
+        kept_out(&mut w, 2, OUTSIDE, MIDDLE);
+        w.go(4_000_000, |_| ());
+        let turns: Vec<bool> = w.turns.iter().map(|t| t.1).collect();
+        assert_eq!(turns, [true, false], "seen open and shut again");
+        assert!(w.says(LOCKED) && (w.at(1)[1] - to[1]).abs() < 500);
+    }
+    w.set(LOCKED, 0);
+    w.step();
+    w.send(2, OUTSIDE, MIDDLE);
+    w.go(0, |_| ());
+    assert!(w.at(2)[1] < 61_000, "it is in: {:?}", w.at(2));
+}
+
+/// Whoever is inside goes out, may they undo the lock or not, and not in again.
+#[test]
+fn it_keeps_nobody_in() {
+    let mut w = owned();
+    w.send(2, MIDDLE, BEFORE);
+    w.go(4_000_000, |_| ());
+    assert!(w.at(2)[1] > 69_000, "it came out: {:?}", w.at(2));
+    assert!(w.turns.len() == 2 && w.says(LOCKED), "{:?}", w.turns);
+    kept_out(&mut w, 2, BEFORE, MIDDLE);
+}
+
+/// A lock that anybody may undo keeps nobody out; one with a keeper all but the keeper; one that nobody may undo, all;
+/// and one undone with something else in the hand, all until it is undone.
+#[test]
+fn who_may_undo_it_is_what_its_entry_says() {
+    let keeper = r#",{"need":"linked","link":"keeper","end":"actor"}"#;
+    let no_keeper = r#",{"need":"unlinked","link":"keeper"}"#;
+    let key = r#",{"need":"held_by_actor"}"#;
+    let anyone = r#""anyone""#;
+    // Whether Soul 2, who keeps it, and Soul 3 come in.
+    for (who, needs, two, three) in [
+        (anyone, "", true, true),
+        (anyone, keeper, true, false),
+        (anyone, no_keeper, false, false),
+        (OWNER, "", false, false),
+        (anyone, key, false, false),
+    ] {
+        let mut w = Walk::with(gate(who, needs));
+        let keeps = tie(&mut w, 1, "way:keeper", 2);
+        w.set(LOCKED, 1);
+        w.step();
+        for (n, comes) in [(2, two), (3, three)] {
+            let way = w.try_send(n, [OUTSIDE[0], OUTSIDE[1] + 1_500 * n as i64], MIDDLE);
+            assert_eq!(way.is_ok(), comes, "{n}: {who} {needs}");
+        }
+        // The keeper gives it up.
+        w.change(vec![Change::Unlink { link: keeps }]);
+        w.step();
+        let way = w.try_send(4, OUTSIDE, MIDDLE);
+        assert_eq!(way.is_ok(), needs.is_empty() && who == anyone || needs == no_keeper);
+    }
+}
+
+/// A second ring round the first: two locked gates one behind the other. From the middle and from between them everybody
+/// gets out through what is left, and nobody a step farther in.
+#[test]
+fn two_locked_gates_in_a_row_keep_nobody_in() {
+    let mut w = W::new();
+    let kind = w.define_as(gate(OWNER, ""));
+    let outer = w.lay(&w.hedged, &ROUND);
+    let inner = w.lay(&w.hedged, &RING);
+    let mut gates = Vec::new();
+    for (ring, z) in [(outer, ROUND[2][1]), (inner, IN_SIDE[1])] {
+        let locked = BTreeMap::from([(LOCKED, Value::Uint(1))]);
+        let mut stands = w.place((2, w.ground), &kind, locked);
+        if let Op::Place { at, .. } = &mut stands {
+            at.position = Vec3::new(IN_SIDE[0] * 1000, 0, z * 1000);
+        }
+        gates.push(w.edit(vec![ring, stands]).unwrap()[&2]);
+    }
+    let mut w = Walk::of(w, gates[1]);
+    w.step();
+    let named = |w: &Walk, k: usize, said: &str| {
+        assert!(said.contains(&show(gates[k])), "{k}: {said}");
+        assert_ne!(w.gate, gates[0]);
+    };
+    let said = kept_out(&mut w, 2, OUT, BEFORE);
+    named(&w, 0, &said);
+    let said = kept_out(&mut w, 2, OUT, MIDDLE);
+    named(&w, 0, &said);
+    let said = kept_out(&mut w, 2, BEFORE, MIDDLE);
+    named(&w, 1, &said);
+    w.send(2, BEFORE, OUT);
+    w.go(0, |_| ());
+    assert!(w.at(2)[1] > 77_000, "out from between: {:?}", w.at(2));
+    w.send(3, MIDDLE, [OUT[0] + 2_000, OUT[1]]);
+    w.go(0, |_| ());
+    assert!(w.at(3)[1] > 77_000, "out from the middle: {:?}", w.at(3));
+}
+
+/// A ring with a second gate that is not locked: the visitor goes in by that one.
+#[test]
+fn a_way_round_is_taken() {
+    let mut w = W::new();
+    let kind = w.define_as(gate(OWNER, ""));
+    let ring = w.lay(&w.hedged, &RING);
+    let mut ops = vec![ring];
+    for (n, z, locked) in [(2, IN_SIDE[1], 1), (3, RING[0][1], 0)] {
+        let fields = BTreeMap::from([(LOCKED, Value::Uint(locked))]);
+        let mut stands = w.place((n, w.ground), &kind, fields);
+        if let Op::Place { at, .. } = &mut stands {
+            at.position = Vec3::new(IN_SIDE[0] * 1000, 0, z * 1000);
+        }
+        ops.push(stands);
+    }
+    let gate = w.edit(ops).unwrap()[&2];
+    let mut w = Walk::of(w, gate);
+    w.step();
+    w.send(2, BEFORE, MIDDLE);
+    let mut low = i64::MAX;
+    w.go(0, |w| low = low.min(w.at(2)[1]));
+    assert!(low < 56_000, "it went round: {low}");
+    assert!((w.at(2)[1] - MIDDLE[1]).abs() < 500 && w.turns.is_empty());
+}
+
+/// Locked while somebody is on the way: they are planned again from the gate, and one who can't go on is told. Locked
+/// while somebody is in the doorway: they go on, and the leaf shuts behind them (`Walk::step` sees that it never turns
+/// through anybody).
+#[test]
+fn it_is_locked_while_somebody_is_on_the_way() {
+    let mut w = owned();
+    w.set(LOCKED, 0);
+    w.step();
+    w.send(2, BEFORE, MIDDLE);
+    while !w.says(OPENS) {
+        w.step();
+    }
+    w.set(LOCKED, 1);
+    let mut again = false;
+    let took = w.go(4_000_000, |w| again |= w.t.stale.contains_key(&Walk::who(2)));
+    assert!(again, "it is planned again");
+    assert!(w.at(2)[1] > 64_000, "it stays outside: {:?}", w.at(2));
+    let said = w.t.turned_away(Walk::who(2)).expect("it is told");
+    assert!(said.contains("Knock") && took < 12_000_000, "{took}: {said}");
+    assert!(!w.says(OPENS) && w.says(LOCKED), "shut again");
+
+    let mut w = owned();
+    w.set(LOCKED, 0);
+    w.step();
+    w.send(2, BEFORE, MIDDLE);
+    while w.r.controller.carrying(Walk::who(2)).is_none() {
+        w.step();
+        assert!(w.r.now < 60_000_000);
+    }
+    w.set(LOCKED, 1);
+    w.go(4_000_000, |_| ());
+    assert!(w.at(2)[1] < 61_000, "it went on: {:?}", w.at(2));
+    assert!(!w.says(OPENS) && w.says(LOCKED));
+}
+
+/// No tick reads an entry again while nothing of the gate changes.
+#[test]
+fn a_still_world_keeps_its_locks() {
+    let mut w = owned();
+    let locks = Arc::clone(&w.t.locks);
+    assert_eq!(locks.0.len(), 1);
+    for _ in 0..20 {
+        w.step();
+    }
+    assert!(Arc::ptr_eq(&locks, &w.t.locks), "{TICK} µs each");
+}

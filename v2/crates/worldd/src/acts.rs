@@ -9561,6 +9561,7 @@ impl Acts {
     /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
     pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
         self.turning.committed(&self.kinds, tree, effects, now);
+        self.passing.locking.committed(tree, effects);
     }
 
     /// #11383: what the world writes of the doors its walkers go through, as a tick leaves them and `tree`
