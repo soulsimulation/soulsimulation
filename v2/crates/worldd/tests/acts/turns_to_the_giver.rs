@@ -25,7 +25,8 @@ fn made(at: [Vec3; 2]) -> Replica {
 }
 
 /// `steep`: ten seconds of waiting in the middle of an act, which has neither a hand nor the legs.
-const STEEP: &str = r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 10000000 }] }"#;
+const STEEP: &str =
+    r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 10000000 }] }"#;
 
 /// It, served, its sofa with the form `steep`.
 fn holding(at: [Vec3; 2]) -> Run {
@@ -215,7 +216,10 @@ fn i11243_one_who_walks_is_not_turned() {
     let (walked, there) = (end(&walks), poses(&run)[&w2()].position);
     run.stop();
     let by = off(way.orientation, way.position, from);
-    assert!(by > 150.0, "it faces its way: {by:.1} degrees from the giver");
+    assert!(
+        by > 150.0,
+        "it faces its way: {by:.1} degrees from the giver"
+    );
     assert!(matches!(walked, Some(Ok(_))), "it walked: {walked:?}");
     let left = (goal.x - there.x).abs().max((goal.z - there.z).abs());
     assert!(left < 500_000, "it is there: {left} µm off");
