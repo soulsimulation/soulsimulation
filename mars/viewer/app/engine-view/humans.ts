@@ -1561,6 +1561,7 @@ export class HumanViews {
       && postureKind(v.prevAct, v.prevBase) === postureKind(v.activity, v.base) ? v.prevAct : null;
     let act: ActivityFrame | null = !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
+      : pn?.flat && clipBody && pn.flat.act === v.activity ? act0 // #11264: the clip has laid this body down already; the frame on top of it turned it over
       : pn?.flat ? pn.frame ?? blendFrames(null, activityFrame(pn.flat.act, v.base, tSec - (pn.flat.ago ?? 0), phaseOf(pn.flat.act), { actorId: h.name }), pn.flat.k)
       : pn ? blendFrames(null, act0, pn.settle)
       : blendFrom ? blendFrames(blendFrom === 'reach' && v.prevReach?.every((l) => l.ran !== undefined) ? reachFrame(tSec, h.name, Object.fromEntries(v.prevReach.map((l) => [l.hand, { age: l.ran! + l.age }]))) : handed(activityFrame(blendFrom, v.prevBase ?? 'idle', tSec, phaseOf(blendFrom), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since! }),blendFrom,v.prevMoveHand ?? v.gestureHand), act0, smooth(into! / ACT_BLEND))
@@ -2655,7 +2656,7 @@ export class HumanViews {
       // This private evaluator is never attached to the world and never loads appearances, props or network assets.
       const evaluator = new HumanViews(false);evaluator.templates=[v.rig.template];
       const old=evaluator.make(h.name,snap,from,undefined,undefined,true);
-      Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,moveHand:from===v.prevAct?v.prevMoveHand:undefined,
+      Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,bench:v.bench,moveHand:from===v.prevAct?v.prevMoveHand:undefined,
         restAge:REST_ACTS.has(from)?age:undefined,restFrom:REST_ACTS.has(from)&&age!==undefined?boundary-age:undefined});
       try {
         evaluator.pose(old,1,undefined,true);

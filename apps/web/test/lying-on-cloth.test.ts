@@ -1,0 +1,80 @@
+// #11264: whoever lies in a hammock lies on its cloth, not in it: a plain body, one with a backpack on, a small and a
+// tall one. The world's records through the page's own bridge and body onto the real
+// bodies, against the hammock as the page builds it.
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
+import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
+import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+// @ts-expect-error the look gate is plain JS.
+import { shapeInMetres } from '../../../tools/entry/look.mjs';
+import { buildKit, parseKitArgs } from '../src/gen-mesh/kit.mesh.ts';
+import { hangRoles } from '../src/gen-mesh/hanging.ts';
+import { MaterialLib } from '../src/gen-mesh/materials.ts';
+import { HumanoidKit } from '../src/humanoid/compose.ts';
+import { V2Bridge } from '../src/v2-engine/bridge.ts';
+import { TICK_US } from '../src/v2-engine/takes.ts';
+
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, IN = 2, UP = 8, LAST = 11;
+const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
+const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../content/kinds/rest/${name}.json`, import.meta.url), 'utf8')), hammock = entry('hammock');
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+const LOOKS = { plain: { frame: 'fem', hair: 'bob', height: 1.7 }, 'with a backpack': { frame: 'fem', hair: 'bob', height: 1.7, bag: 'backpack' }, small: { frame: 'fem', hair: 'short', height: 1.5 }, tall: { frame: 'masc', height: 2 } };
+
+/** What hangs in the hammock, as built and at rest: per 2 cm of ground, the heights at which it is drawn there, lowest first. */
+function cloth() {
+  const args = parseKitArgs({ shapes: shapeInMetres(hammock.looks.shape).shapes, round: 0 }); assert.ok(args.success);
+  const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }); obj.updateMatrixWorld(true); hangRoles(obj, 'e_thing');
+  const hung = obj.children.find((o) => o.userData.role === 'hang')!; assert.ok(hung);
+  const ray = new THREE.Raycaster(), cells = new Map<string, number[]>(); hung.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.side = THREE.DoubleSide; });
+  for (let x = -85; x <= 85; x++) for (let z = -30; z <= 30; z++) {
+    ray.set(new THREE.Vector3(x * CELL + 1e-4, 3, z * CELL + 1e-4), new THREE.Vector3(0, -1, 0)); const ys = ray.intersectObject(hung, true).map((h) => h.point.y).sort((a, b) => a - b);
+    if (ys.length) cells.set(`${x},${z}`, ys);
+  }
+  return (p: THREE.Vector3) => cells.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`);
+}
+/** The page's windows of somebody who lies down at IN and gets up at UP. */
+function windows(thing: typeof hammock) {
+  const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6), stand = [0, 0, 700_000];
+  const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: [0, 0, Q, 0], ...(on ? { parent: 'w.5', slot: 1, rot } : { parent: 'w.0', pos: stand }) });
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null)], removed: [] } } as never);
+  const moves = [['souls:sit', IN], ['souls:rise', UP]] as const;
+  // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
+  const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u);
+  for (let u = .05; u < .5; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), 0, 0, Math.round(700_000 * (1 - ease(u / .5)))]);
+  for (let u = .05; u <= .6 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(UP + .5 + u), 0, 0, Math.round(700_000 * ease(u / .6))]);
+  for (let n = 0; n < 2 * LAST; n++) {
+    const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
+    b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
+      moves: moves.filter(([, s]) => here(s)).map(([name, s]) => ({ body: 'b.7', name, target: 'w.5', run: name, start: us(s), ends: [us(s + .5), us(s + .8)], ...(name === 'souls:rise' ? { land: { at: us(s + 1.1), on: 'w.0', position: stand } } : {}) })),
+      nodes: moves.filter(([, s]) => here(s + .5)).map(([name, s]) => body(name === 'souls:sit', us(s + .5))) } } as never);
+    for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
+  }
+  return got;
+}
+const at = cloth(), inHammock = windows(hammock);
+/** The points of the body at each time, every `stride`th. */
+async function* frames(got: ReturnType<typeof windows>, look: object, stride: number, from: number, to: number, by: number) {
+  const people = new TakePeople([...got.values()][0].take as unknown as Take), humans = (people as unknown as { humans: HumanViews }).humans, template = await kit.template(look), set = humans.setFrame.bind(humans);
+  people.setTemplates([template]); humans.setFrame = (s, ...rest) => set(s.map(({ bodyModel: _, ...p }) => p as SampledHuman), ...rest);
+  try {
+    for (let s = from; s < to; s += by) {
+      const tick = (T0 + s * 1e6) / TICK_US, w = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory([...got.values()].filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + s);
+      const id = [...(humans as unknown as { views: Map<string, unknown> }).views.keys()][0]; yield { s, points: humans.meshPoints(id, stride).map((q) => new THREE.Vector3(...q.p)) };
+    }
+  } finally { people.dispose(); }
+}
+for (const [name, look] of Object.entries(LOOKS)) test(`${name}: lies on the cloth`, async () => {
+  let deep = 0, over = Infinity, within = 0, all = 0;
+  for await (const { points } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const p of points) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over = Math.min(over, p.y - ys.at(-1)!); }
+  assert.ok(within > .8 * all, `${within} of ${all} points are over it`); assert.ok(deep < .01, `${name} is ${(deep * 1000).toFixed(0)} mm inside the cloth`); assert.ok(over < .04, `${name} floats ${(over * 1000).toFixed(0)} mm above it`);
+});
+test('whoever has lain down stays as they lie: in a bed as in a hammock', async () => {
+  for (const kind of ['bed', 'hammock']) { let was: THREE.Vector3[] = [], most = 0, when = 0;
+    for await (const { s, points } of frames(windows(entry(kind)), LOOKS.plain, 7, IN + .95, IN + 2, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    assert.ok(most < .03, `${kind}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`); }
+});
