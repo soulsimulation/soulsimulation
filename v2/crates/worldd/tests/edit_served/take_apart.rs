@@ -1262,45 +1262,32 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let by = y.bodies[4];
     let blocker = body_at(&y.w, by);
 
-    // The four start west of the bay. Time the obstruction from the
-    // first approach within a step of the occupied standing place.
-    let named = format!("{} is in the way", show(by));
-    let approach = loop {
-        let elapsed = world_since(&y.w, start);
-        assert!(
-            elapsed < Duration::from_secs(30),
-            "nobody approached: {}",
-            y.seen()
-        );
-        assert_eq!(where_is(&y.w, part), here);
-        assert_eq!(joints_at(&y.w, part), joined);
-        if y.bodies[..4].iter().any(|&id| {
-            let d = body_at(&y.w, id).minus(blocker).unwrap();
-            i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 1_000_000_i128.pow(2)
-        }) {
-            break world_tick(&y.w);
-        }
-        pass(&y.w, Duration::from_millis(250));
-    };
+    // #11082: who stands where the crew has to work is asked aside, and until they go nobody takes this beam up, nor
+    // another one from where they don't reach it.
+    let named = format!("while {} stands where it comes down", show(by));
+    let mut since = None;
     loop {
-        let elapsed = world_since(&y.w, approach);
-        assert!(
-            elapsed <= Duration::from_secs(30),
-            "no named wait: {}",
-            y.seen()
-        );
+        let elapsed = world_since(&y.w, start);
         assert_eq!(body_at(&y.w, by), blocker);
         assert_eq!(where_is(&y.w, part), here);
         assert_eq!(joints_at(&y.w, part), joined);
-        if let Some(wait) = super::teardown::build_says(&y.w, y.apart)
-            && wait.contains("member.place-unreachable")
-            && wait.contains(&named)
-        {
-            println!(
-                "blocked after {elapsed:?} from approach, {:?} from join: {wait}",
-                world_since(&y.w, start)
-            );
-            break;
+        let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+        match since {
+            None if says.contains(&named) => {
+                println!("named after {elapsed:?}: {says}");
+                since = Some(world_tick(&y.w));
+            }
+            None => assert!(
+                elapsed < Duration::from_secs(30),
+                "no named wait: {}",
+                y.seen()
+            ),
+            Some(t) => {
+                assert!(says.contains(&named), "{says}: {}", y.seen());
+                if world_since(&y.w, t) >= Duration::from_secs(20) {
+                    break;
+                }
+            }
         }
         pass(&y.w, Duration::from_millis(250));
     }
