@@ -64,6 +64,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod carried;
 pub mod driven;
 
 /// The engine's generic kind a definition is a node of: owned by nothing a slot admits, admitting nothing.
@@ -86,10 +87,10 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 23] = [
+const SECTIONS: [&str; 24] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams", "moves", "vehicle",
+    "roams", "moves", "vehicle", "ride",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -707,6 +708,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     super::roams::Roams::read(&entry).or_else(invalid)?;
     // #11169: how it is driven, as the library's are.
     driven::check(&entry).or_else(invalid)?;
+    carried::check(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -811,7 +813,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             .iter()
             .filter(|(k, _)| {
                 ![
-                    "forms", "roles", "looks", "text", "card", "ground", "moves", "vehicle",
+                    "forms", "roles", "looks", "text", "card", "ground", "moves", "vehicle", "ride",
                 ]
                 .contains(&k.as_str())
             })
