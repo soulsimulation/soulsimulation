@@ -1,0 +1,75 @@
+# Trial, never merged: a path laid under a standing Soul in a real world (#11410).
+name: trial-l10-floor-world
+on: { push: { branches: [trial/l10-floor-world] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-floor-world, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BRAIN_MODE: fake
+  ENGINE_WITH: ''
+  CLIENT_WITH: ''
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: What is tried together
+        run: |
+          git config user.name trial; git config user.email trial@users.noreply.github.com
+          if [ -n "$ENGINE_WITH" ]; then git merge --no-edit "$ENGINE_WITH"; fi
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul"; cd "$RUNNER_TEMP/soul"
+          if [ -n "$CLIENT_WITH" ]; then git config user.name trial; git config user.email trial@users.noreply.github.com; git merge --no-edit "$CLIENT_WITH"; fi
+          echo "client $(git rev-parse HEAD^{tree}) $(git log -1 --format='%H %s')"; cd "$GITHUB_WORKSPACE"; echo "engine $(git rev-parse HEAD^{tree}) $(git log -2 --format='%H %s')"
+      - run: pnpm install --frozen-lockfile
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --locked -p assets --bin assets-check
+          cargo build --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The client, with its own kit and with this engine's replica
+        run: |
+          cd "$RUNNER_TEMP/soul"; npm ci --no-audit --no-fund; node tools/kit.mjs fetch
+          node tools/release.mjs build --version 0.6.98 --out "$RUNNER_TEMP/pinned"
+          cp "$V2_REPLICA_PKG/replica.js" "$V2_REPLICA_PKG/replica_bg.wasm" kit/lib/
+          node tools/release.mjs build --version 0.6.99 --out "$RUNNER_TEMP/own"
+      - run: npm ci --prefix v2/web --no-audit --no-fund
+      - name: A floor under who stands
+        run: node v2/tools/dev/l10-floor.mjs "$RUNNER_TEMP/pinned/client" 9200
