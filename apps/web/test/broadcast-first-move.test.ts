@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
-import { Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
+import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
+import { onScreen, type MoveIn } from '../src/camera/broadcast-moves.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
@@ -130,4 +131,32 @@ test('it is on its way to all who are together, not to one of them; the beat run
   p.hold = 'going'; for (let t = .4; t < 15; t += .1) assert.equal(at(t).kind, 'scene');
   p.hold = false; const first = at(15), n = SEQUENCES.sequence[0].len[0]; assert.equal(first.kind, 'scene'); assert.ok(first.wide);
   for (let t = 15; t < 14.9 + n; t += .1) assert.equal((p.next(t, c, g, 15, 0) as Beat).why, first.why, `${t}`);
+});
+
+test('a group that is known only when the camera has set off waits: the shot it goes to stays the same one, and has its length after the arrival', () => {
+  const p = new Sequences(1), c = { key: 'conversation:a', focus: 'a', members: ['a', 'b'], tier: 1 as const }, g = { id: 'group:1', age: Infinity, members: ['a', 'b'], cast: ['a', 'b'] };
+  p.hold = 'choosing'; p.next(0, c, null, -9, 0); p.hold = 'going'; const b = p.beat!; assert.equal(b.kind, 'soul');
+  for (let t = .1; t < 14; t += .1) { p.next(t, c, g, t, 0); assert.equal(p.beat!.kind, 'soul'); } assert.ok((p.beat as unknown as { until: number }).until > 14 + 2, 'its length is still before it');
+});
+
+test('it arrives at the whole group: every head well inside the picture, with the overview\'s lens, on a computer and on a phone', () => {
+  const fire: V3[] = [[-1.6, 0, 0], [1.6, 0, .4], [.2, 0, 1.7]]; let nearer = 0, back = 0, all = 0, most = 0;
+  for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M', 'C'] as const) for (let k = 0; k < 24; k++) for (const [far, up, aim] of [[7, 2.2, 0], [9, 3, .5], [5, 1.8, -.6], [12, 4, 0]]) {
+    const wide = aspect < 1 ? 2 : 1, a = k * Math.PI / 12, eye: V3 = [Math.cos(a) * far * wide, up, Math.sin(a) * far * wide], look: V3 = [aim, 1, aim], m: MoveIn = { t: 0, pose: { eye, look, fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still' } } as MoveIn;
+    const l = new Lens(), n = l.nearer(m, m.ask!); if (n < 1) nearer++; if (n > 1) back++;
+    let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: l.stand(m, n) } });
+    const off = Math.max(...[.3, .4, .5, .6, .7, .75, .8, .85, .9, .95, 1].filter(x => !fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], x))), 0);
+    all++; if (n < NEAR.back) assert.ok(off < .85, `${aspect} ${scale} ${k} ${far}: ${n}, ${off}, lens ${d.fov}`); else most++;
+  }
+  assert.ok(nearer > 20 && most < all / 10, `${all}: ${nearer} nearer, ${back} further back, ${most} as far as it goes`);
+});
+
+test('where something goes on the picture it came to stands 15 s or more, whatever happens elsewhere; the programme keeps its beat as long', async () => {
+  const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] }, c: { p: [118, 0, 90] } }, p = await page(souls); let there: number | null = null;
+  const f = await film(p, 0, 60, t => { if (t > 5 && there === null && p.inner.overview === null) there = t; if (there !== null && t > there + 3) { souls.a.activity = 'idle'; souls.b.activity = souls.c.activity = 'dance'; } });
+  const first = f.find(q => q.shot !== OVER && q.shot !== 'first-move')!; assert.ok(first && cuts(f).every(t => t >= first.t + 15 - .05), `${first?.t}: ${cuts(f)}`); assert.ok(cuts(f).length, 'and then it goes on');
+  const s = new Sequences(1), c = { key: 'conversation:a', focus: 'a', members: ['a', 'b'], tier: 1 as const }, g = { id: 'group:1', age: Infinity, members: ['a', 'b'], cast: ['a', 'b'] }, other = [{ id: 'group:2', age: 60, members: ['x', 'y', 'z'], cast: ['x', 'y', 'z'] }];
+  const at = (t: number) => { const b = s.next(t, c, g, 12, 0, () => true, other); if ('kind' in b && b.move === 'round') s.refuse(); return s.beat!; };
+  s.hold = 'going'; for (let t = 0; t < 12; t += .1) at(t); s.hold = false; s.stays = 27; const b = at(12);
+  for (let t = 12; t < 26.95; t += .1) { const n = at(t); assert.equal(n.lead, b.lead, `${t}`); assert.equal(n.why, b.why, `${t}`); } let after = b; for (let t = 27; t < 40; t += .1) after = at(t); assert.notEqual(after.why, b.why);
 });

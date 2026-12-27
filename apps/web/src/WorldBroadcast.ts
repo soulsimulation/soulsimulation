@@ -273,7 +273,10 @@ export class WorldBroadcast {
     this.leaving = r.on === 'move'; if (this.stage) this.stage.arriving = this.leaving ? 'going' : 'choosing';
     if (r.on === 'scene' || r.on === 'cut') {
       broadcastLog('first-move', `${r.on} ${this.opener?.why ?? ''}`); this.overview = null; this.settled(); this.picker.arrived(now); this.cutClock = now;
-      if (r.on === 'scene') return shot;
+      if (r.on === 'scene') { // (where something goes on, or Souls are together, the picture it came to stands for a good while)
+        const c = this.choice; if (c?.kind === 'subjects' && (c.members.length > 1 || activityScore(frame[c.focus]?.activity).score >= 2.5)) this.stays = now + STAYS;
+        if (this.stage) this.stage.stays = this.stays; return shot;
+      }
       this.stage?.leave(); if (!r.kept) { this.picker.reset(); this.openingShown(); this.owed = now + FIGURE_WAIT; this.choice = null; this.lastPick = -Infinity; this.refused = null; }
     }
     // (the scene goes on behind the picture on screen; the planner is given its own view of it, never this one)
@@ -291,7 +294,7 @@ export class WorldBroadcast {
   }
   private seen: number | null = null;
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
-  private leaving = false; private chosen = false; private placed = 0; private travels: ReadonlySet<string> = new Set();
+  private leaving = false; private stays = -Infinity; private chosen = false; private placed = 0; private travels: ReadonlySet<string> = new Set();
   /** Where the move goes when nobody is awake: one of the world's places, as it is shown. */
   private placeFor(now: number): { key: string; pose: CameraPose; place: true } | null {
     if (this.stirs) return null;
@@ -504,7 +507,7 @@ export class WorldBroadcast {
 
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
-    this.settled(); this.seen = null; this.asked = this.chosen = this.stirs = false; this.placed = 0; this.behind = null; this.over = null;
+    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = false; this.placed = 0; this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
@@ -671,7 +674,7 @@ export class WorldBroadcast {
       if (to) for (const id of speaking.keys()) if (!to.has(id)) speaking.delete(id);
       // (it is chosen once more when the overview has stood a second and the world is known better, and then kept)
       const once = !!this.overview?.since && !this.chosen && wallSeconds - this.overview.since >= 1; if (once) { this.chosen = true; this.picker.reset(); }
-      if (to && !once && this.choice?.kind === 'subjects' && (this.leaving || to.has(this.choice.focus))) this.picker.arrived(wallSeconds); else this.choice = pick(to ? [] : landmarks);
+      if (wallSeconds < this.stays && this.choice?.kind === 'subjects' && frame[this.choice.focus] && this.refused !== this.choice.key) { /* it stays */ } else if (to && !once && this.choice?.kind === 'subjects' && (this.leaving || to.has(this.choice.focus))) this.picker.arrived(wallSeconds); else this.choice = pick(to ? [] : landmarks);
       if (go) { this.owed = -Infinity; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
       if (this.choice?.key !== this.refused) this.refused = null;
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
@@ -848,7 +851,8 @@ export class WorldBroadcast {
 type Shot = { pose: CameraPose; shot: string; planned?: PlannedMark; held?: true; round?: true; asShown?: true } | null;
 /** #11377: a page that never says its card is gone is taken to have none after so long (ms). */
 const CARD_AT_MOST = 90_000;
-/** #11377 */
+/** #11377: how long (s) at least a scene in which something goes on stands after the camera has come to it. */
+const STAYS = 15;
 const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const awake = (e: SampledEntity) => !/sleeping|swimming/.test(activityScore(e.activity).label);
 

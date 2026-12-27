@@ -105,7 +105,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = this.near = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.traj.reset();
+    this.moves.reset(); this.planned = this.moved = this.near = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -118,6 +118,8 @@ export class BroadcastStage {
   /** #11377: the scene is filmed while the camera is still on its way to it (camera/first-move.ts): its beat waits, and the
    *  planner's cuts are nobody's, so the lens on screen (`f.shown`) stays. */
   arriving: false | 'choosing' | 'going' = false;
+  /** Until when (`now` of `shot`) the picture it came to stands. */
+  stays = -Infinity;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
   private near: { beat: Beat | Step; k: number } | null = null;
   /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
@@ -167,7 +169,7 @@ export class BroadcastStage {
     const seq = 'facts' in this.programme ? this.programme : null;
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
-    if (seq) seq.hold = this.arriving;
+    if (seq) { seq.hold = this.arriving; seq.stays = this.stays; }
     const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
@@ -249,7 +251,7 @@ export class BroadcastStage {
     // #11377: the lens on screen stays, so a scene that would have had a narrower one is filmed from nearer, until the next cut
     if (this.arriving && this.near?.beat !== b && at.length && given.ask && 'nearer' in this.moves) this.near = { beat: b, k: (this.moves as Lens).nearer(given, given.ask) };
     else if (out.cut) this.near = null;
-    if (this.near && at.length) { const n = at.length, c = [0, 1, 2].map((i) => at.reduce((a, p) => a + p[i], 0) / n + (i === 1 ? 1 : 0)), k = this.near.k, e = aimed.eye; given.pose = { ...aimed, eye: [c[0] + (e[0] - c[0]) * k, c[1] + (e[1] - c[1]) * k, c[2] + (e[2] - c[2]) * k] }; }
+    if (this.near && at.length) given.pose = { ...aimed, eye: (this.moves as Lens).stand(given, this.near.k) };
     const m = this.moves.apply(given);
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the

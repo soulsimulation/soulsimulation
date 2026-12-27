@@ -217,6 +217,8 @@ export class Sequences {
   /** #11377: the camera is still on its way to the scene: its first beat goes on, and runs its length from the last such call.
    *  (While it is still `choosing`, a Soul's own beat gives way to the scene of the group it is in.) */
   hold: false | 'choosing' | 'going' = false;
+  /** #11377: until when (the caller's clock) the shot it arrived at stands, while its Souls are there. */
+  stays = -Infinity;
   /** #6577: the move round the story has shown its first frame: the beat runs its length from now. */
   begun(t: number): void {
     const c = this.cur;
@@ -241,6 +243,7 @@ export class Sequences {
     if (this.roundKey !== null && this.roundKey !== choice.key) this.roundKey = null; // (another story: the visit is over)
     const cur = this.cur;
     if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (this.hold === 'going' || cur.kind === 'scene' || !group || choice.members.length < 2)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
+    if (t < this.stays && cur && cur.key === choice.key && drawn(cur.lead)) return this.shown(cur, t);
     // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
@@ -524,6 +527,9 @@ function apart(e: Vec3, a: Vec3, b: Vec3): number {
   return Math.acos(Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1))) / D;
 }
 
+/** #11377 (`Lens.nearer`): how far from the middle of the picture a head may be (1: its edge), and how far back the camera goes for it. */
+export const NEAR = { inside: 0.8, back: 1.4 } as const;
+
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): on a cut the lens is set
  *  so the shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and an
  *  asked pan is made. The lens belongs to the shot: until the next cut it stands, whoever comes nearer or goes and whatever
@@ -592,11 +598,20 @@ export class Lens extends Moves {
     while (k < most && !this.seen(m, a, look, k)) k = Math.min(most, k + 0.025);
     return k * m.pose.fov;
   }
-  /** #11377: how much nearer (a share of its distance, 1 at most) the camera must stand for the lens on screen to show what the
-   *  lens a cut would set shows. No nearer than 2.5 m. */
+  /** #11377: the camera at the share `k` of its distance from the middle of the shot's Souls. */
+  stand(m: MoveIn, k: number): Vec3 {
+    const n = m.souls.length, e = m.pose.eye, c = [0, 1, 2].map((i) => m.souls.reduce((a, p) => a + p[i], 0) / n + (i === 1 ? 1 : 0));
+    return [c[0] + (e[0] - c[0]) * k, c[1] + (e[1] - c[1]) * k, c[2] + (e[2] - c[2]) * k];
+  }
+  /** #11377: how much nearer (a share of its distance) the camera must stand for the lens on screen to show what the lens a cut
+   *  would set shows. No nearer than 2.5 m, nor than keeps the head of every Soul of the shot well in the picture, for which it
+   *  stands up to `NEAR.back` of its distance. */
   nearer(m: MoveIn, a: Ask): number {
     const look = this.centre(m, a) ?? m.pose.look, half = (deg: number) => Math.tan((deg * D) / 2), k = half(this.right(m, a, look)) / half(m.shown || m.pose.fov), d = Math.hypot(m.pose.eye[0] - look[0], m.pose.eye[1] - look[1], m.pose.eye[2] - look[2]);
-    return k > 0 ? Math.min(1, Math.max(k, 2.5 / d)) : 1;
+    let at = k > 0 ? Math.min(1, Math.max(k, 2.5 / d)) : 1;
+    const heads = () => { const eye = this.stand(m, at); return m.souls.every((p) => onScreen(eye, look, m.shown || m.pose.fov, m.aspect, [p[0], p[1] + 1.7, p[2]], NEAR.inside)); };
+    while (at < NEAR.back && !heads()) at = Math.min(NEAR.back, at + 0.025);
+    return at;
   }
   /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
   private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
