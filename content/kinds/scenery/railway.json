@@ -4,6 +4,23 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:railway", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 120, 0], "size": [8000, 180, 2740], "tint": "ballast"},
+    {"kind": "box", "at": [-3667, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [-3000, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [-2333, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [-1666, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [-999, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [-332, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [335, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [1002, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [1669, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [2336, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [3003, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [3670, 270, 0], "size": [240, 100, 2300], "tint": "sleeper"},
+    {"kind": "box", "at": [0, 360, -720], "size": [8000, 120, 70], "tint": "rail"},
+    {"kind": "box", "at": [0, 360, 720], "size": [8000, 120, 70], "tint": "rail"}
+  ], "palette": {"ballast": "#8c857a", "sleeper": "#5e4a38", "rail": "#6e6a66"} } },
   "text": {
     "card": "The bed and rails that a train goes along.",
     "rail": "rail",

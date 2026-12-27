@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [820, 1870, 1482]},
+  "looks": { "model": "look:mars_freeside_hydro_cart_chrome" },
   "text": {
     "card": "A chrome cart on wheels for growing plants in water.",
     "storage": "storage",
