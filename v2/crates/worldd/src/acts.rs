@@ -9557,8 +9557,7 @@ impl Acts {
     /// ([`crate::passing::Passing`]).
     pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {
         let world = (tree, &*self.kinds, self.turning.drawn.as_slice());
-        self.passing
-            .tick(world, &mut b.town, &b.runner.controller, now)
+        self.passing.tick(world, &mut b.town, &b.runner, now)
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then

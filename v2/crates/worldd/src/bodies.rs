@@ -3222,6 +3222,17 @@ impl Bodies {
                             self.runner.now,
                         )
                     });
+                    // #11383: only one that would be there before that turn is over; one from farther off sets out.
+                    let turning = turning.filter(|(_, until)| {
+                        let left = until - self.runner.now;
+                        let from = self.runner.controller.body(a.body).map(|b| b.pose);
+                        let ends = goal.as_ref().ok().map(|g| (g.node, g.point()));
+                        from.zip(ends).is_none_or(|(p, to)| {
+                            let from = (p.frame.node, p.position);
+                            let pace = self.pace(a.body, gait);
+                            crate::swing::there_in(&self.town.tree, from, to, pace, left)
+                        })
+                    });
                     if let Some((thing, until)) = turning {
                         let ms = (until - self.runner.now + 999) / 1000;
                         out.push((

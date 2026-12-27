@@ -1950,8 +1950,9 @@ The same holds whatever turns the part. It is checked again as the effects land,
 included, and for a timer's world form, which has no body of its own. A creator's edit that sets the field while a
 Soul stands in the swing is refused `edit.in-the-swing`, naming the Soul (BUILDSAFE: refused, not repaired). The page
 draws the turn over its looks row's `over_us` after the field changes. Until then a walk sent to end in the swing is
-refused `in-the-swing`, with the time to walk there again. The places offered to stand clear are places the body can
-stand on and walk to, so by a door in a wall they are on the body's own side of it.
+refused `in-the-swing`, with the time to walk there again, when the body would be there before the turn is over; from
+farther off it sets out. The places offered to stand clear are places the body can stand on and walk to, so by a door in
+a wall they are on the body's own side of it.
 
 **In passing** ([#11383](https://github.com/soulsimulation/soulsimulation/issues/11383), `v2/crates/worldd/src/passing.rs`).
 A door that stands in a doorway, and a gate that is one (`geometry.doorway`), opens for whoever walks through. The world
@@ -1960,4 +1961,5 @@ sets the field that opens it so early that the leaf is drawn open before the bod
 open. One that a form or an edit opened stays open. The entry has the last word: where the forms that set the field are
 not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (`locked` on a door, a `holder`
 as it would shut), the world leaves it as it is, and the walk goes through all the same. It opens through no other body
-that stands in its swing: after a second the walk goes through it shut.
+that stands or sits in its
+swing: after a second whoever walks goes through it shut, and so does everybody behind, until that one has gone.

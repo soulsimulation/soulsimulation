@@ -15,6 +15,8 @@ const LOCKED: u64 = 29;
 const IN_SIDE: [i64; 2] = [-60_000, 64_000];
 /// Straight before it: outside, and inside.
 const BEFORE: [i64; 2] = [-60_000, 70_000];
+/// Beside it, where its leaf turns to: whoever walks through it passes there and touches nobody.
+const ASIDE: [i64; 2] = [-60_700, 64_900];
 const TICK: i64 = 50_000;
 /// How long its leaf is drawn turning.
 const OVER: i64 = 900_000;
@@ -163,7 +165,7 @@ impl Walk {
                 &*self.w.entries,
                 &self.turning.drawn[..],
             );
-            let out = p.tick(world, &mut self.t, &self.r.controller, now);
+            let out = p.tick(world, &mut self.t, &self.r, now);
             self.write(out);
         }
         if self.says(OPENS) != was {
@@ -182,7 +184,7 @@ impl Walk {
             assert!(self.r.now - from < 60_000_000, "it goes on for ever");
             self.step();
             each(self);
-            if (1..4).any(|n| self.r.running(Walk::who(n))) {
+            if (1..9).any(|n| self.r.running(Walk::who(n))) {
                 last = self.r.now;
             }
         }
@@ -365,8 +367,7 @@ fn a_start_shuts_what_stood_open_in_passing() {
 fn it_opens_through_nobody_and_holds_nobody_up() {
     let mut w = Walk::new();
     // One stands in the leaf's way and stays there.
-    let aside = [-60_700, 64_900];
-    w.send(2, aside, aside);
+    w.send(2, ASIDE, ASIDE);
     w.go(0, |_| ());
     w.send(1, MIDDLE, [-63_000, 70_000]);
     let took = w.go(4_000_000, |_| ());
@@ -374,4 +375,131 @@ fn it_opens_through_nobody_and_holds_nobody_up() {
     assert!(w.at(1)[1] > 69_000, "it came through: {:?}", w.at(1));
     // Ten metres at a walk, and the wait.
     assert!(took < 14_000_000 + OVER + PATIENCE, "{took}");
+}
+
+/// Four, one behind the other, past somebody who stands where its leaf would go: the first waits for all of them.
+#[test]
+fn a_queue_at_a_leaf_that_cannot_turn_waits_once() {
+    let took = |record: bool| {
+        let mut w = Walk::new();
+        if !record {
+            w.passing = None;
+        }
+        w.send(9, ASIDE, ASIDE);
+        w.go(0, |_| ());
+        for n in 1..=4 {
+            let (row, step) = (1_000 * n as i64, 1_200 * n as i64);
+            w.send(n, [-60_000, 63_000 - row], [-64_000 - step, 74_000 - row]);
+        }
+        let took = w.go(0, |_| ());
+        assert!(w.turns.is_empty(), "{:?}", w.turns);
+        for n in 1..=4 {
+            assert!(w.at(n)[1] > 69_000, "{n} came through: {:?}", w.at(n));
+        }
+        took
+    };
+    let (as_before, now) = (took(false), took(true));
+    let once = OVER + PATIENCE + 10 * TICK;
+    assert!(now <= as_before + once, "{now} beside {as_before}");
+}
+
+/// Somebody on a seat where its leaf would go is in its way as one who stands there is, though the pose of one in a place
+/// names the seat and not the ground.
+#[test]
+fn it_opens_through_nobody_on_a_seat() {
+    let mut w = W::new();
+    let stool = r#"{"format":"souls-entry/1","kind":"way:stool","owner":"thing","geometry":{"bounds_mm":[300,450,300]}}"#;
+    let stool = defined::read(stool.as_bytes(), &|_| false).expect("a stool's record");
+    let (kind, stool) = (w.define_as(gate()), w.define_as(stool.bytes));
+    let put = |w: &W, n: u64, kind: &str, to: [i64; 2]| {
+        let mut op = w.place((n, w.ground), kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut op {
+            at.position = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+        }
+        op
+    };
+    let ops = vec![
+        w.lay(&w.hedged, &RING),
+        put(&w, 2, &kind, IN_SIDE),
+        put(&w, 3, &stool, ASIDE),
+    ];
+    let made = w.edit(ops).unwrap();
+    let (gate, stool) = (made[&2], made[&3]);
+    let mut w = Walk::of(w, gate);
+    // One sits on it, 0.45 m up.
+    let at = Vec3::new(0, 450_000, 0);
+    w.r.slot_points = Some(Arc::new(move |_, thing, slot| {
+        (thing == stool && slot == 1).then_some(sim::setdown::Given { at, stand: at })
+    }));
+    let ground = w.w.ground;
+    let on = |node, slot| replica::pose::Frame { node, slot };
+    let stands = Vec3::new(BEFORE[0] * 1000, 0, BEFORE[1] * 1000);
+    let mut sits = w.t.surfaces[&ground]
+        .place(Walk::who(9), on(ground, None), stands, Quat::IDENTITY)
+        .expect("it stands");
+    sits.pose.frame = on(stool, Some(1));
+    sits.pose.position = Vec3::ZERO;
+    sits.pose.support = Support::Slot;
+    let family = Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: Vec::new(),
+    };
+    w.r.add_body(family, sits).unwrap();
+    w.send(1, MIDDLE, [-63_000, 70_000]);
+    w.go(4_000_000, |_| ());
+    assert!(w.turns.is_empty(), "{:?}", w.turns);
+    assert!(w.at(1)[1] > 69_000, "it came through: {:?}", w.at(1));
+}
+
+/// Its entry is read once for all who are on the way to it, however far off, and let go when nobody is.
+#[test]
+fn its_entry_is_kept_while_somebody_is_on_the_way() {
+    let mut w = Walk::new();
+    let held = |w: &Walk| w.passing.as_ref().map(Passing::held);
+    w.step();
+    assert_eq!(held(&w), Some(0));
+    w.send(1, [-60_000, 90_000], MIDDLE);
+    for _ in 0..40 {
+        w.step();
+    }
+    assert!(w.turns.is_empty(), "26 m off: {:?}", w.at(1));
+    assert_eq!(held(&w), Some(1));
+    w.go(4_000_000, never_through_a_leaf);
+    assert_eq!(held(&w), Some(0));
+}
+
+/// Taken away while it stands open in passing and brought back by an undo, as it was: it shuts.
+#[test]
+fn one_that_an_undo_brings_back_open_shuts() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    while !w.says(OPENS) {
+        w.step();
+    }
+    let now = w.r.now;
+    let Walk {
+        mut w,
+        gate,
+        passing,
+        ..
+    } = w;
+    let mut passing = passing.unwrap();
+    w.edit(vec![Op::Remove {
+        node: Ref::Node(gate),
+    }])
+    .unwrap();
+    // The world's map says anew where its doorways are at each edit of them.
+    let mut t = w.town();
+    t.versions.bump([&gate]);
+    let world = (w.live.tree(), &*w.entries, &[][..]);
+    let out = passing.tick(world, &mut t, &Runner::new(TICK), now + TICK);
+    assert!(out.is_empty(), "nothing is said of what is gone");
+    w.undo(false);
+    let mut w = Walk::of(w, gate);
+    assert!(w.says(OPENS) && w.says(F_IN_PASSING), "as it was");
+    w.passing = Some(passing);
+    w.r.now = now + 2 * TICK;
+    w.t.versions.bump([&gate, &gate]);
+    w.go(4_000_000, |_| ());
+    assert!(!w.says(OPENS) && !w.says(F_IN_PASSING));
 }

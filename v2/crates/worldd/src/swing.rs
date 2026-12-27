@@ -391,6 +391,7 @@ impl Turning {
 
 /// The thing whose drawn turn of `drawn` ([`Turning::drawn`]), at world time `now`, sweeps where a standard body would
 /// stand at `p` of node `frame`'s frame (read on `tree`), with when its drawing ends.
+/// Whether a walk there is refused for it, [`there_in`] says.
 pub fn holding(
     drawn: &[(Swung, Micros)],
     tree: &Tree,
@@ -405,4 +406,19 @@ pub fn holding(
         .filter(|(_, until)| *until > now)
         .find(|(s, _)| s.holds(tree, frame, p, radius, tall))
         .map(|(s, until)| (s.thing, *until))
+}
+
+/// Whether a body `from` a place would be at `to`, each a point of a node's frame, within `left` µs at `pace` µm/s: not
+/// when even the straight way there takes longer (#11383). One whose way can't be measured is taken to be there.
+pub(crate) fn there_in(
+    tree: &Tree,
+    (from, p): (Id, Vec3),
+    (to, q): (Id, Vec3),
+    pace: i64,
+    left: Micros,
+) -> bool {
+    into_frame(tree, from, p, to).is_none_or(|p| {
+        let off = crate::passing::len([q.x - p.x, q.z - p.z]);
+        off < pace.saturating_mul(left) / 1_000_000
+    })
 }
