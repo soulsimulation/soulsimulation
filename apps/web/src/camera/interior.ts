@@ -131,7 +131,7 @@ export const INTERIOR = {
    *  `over` that: doors and windows lean in such a view. A preference: the Soul's face counts for as much (a cost of 3 left
    *  more Souls half covered by a thing beside them).
    *  `large`: a Soul, the filmed one or another, fills the picture when it is nearer the lens than `near` m or takes more
-   *  than `share` of the frame (a standing body, `radius` and `height` m). No place is taken where one does while another
+   *  than `share` of the frame from under `near` + `gain` (a standing body, `radius` and `height` m). No place is taken where one does while another
    *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (`long` with the
    *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
    *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
@@ -304,7 +304,8 @@ export class RoomPlans {
       const clip = (lo: number, hi: number) => Math.max(0, Math.min(1, hi) - Math.max(-1, lo)) / 2, up = (y: number) => Math.tan(Math.atan2(y - e[1], along) - tilt) / half;
       const n = clip((side - L.radius) / (along * half * aspect), (side + L.radius) / (along * half * aspect)) * clip(up(bodies[k + 1]), up(bodies[k + 1] + L.height));
       share = Math.max(share, n);
-      if (n > L.share || n > 0 && d < near) too = true;
+      // (a close from farther off is large by its lens, as asked: no other place is needed for that)
+      if (n > L.share && d < L.near + L.gain || n > 0 && d < near) too = true;
       if (n > 0 && d < least) { least = d; by = [bodies[k], bodies[k + 1], bodies[k + 2]]; }
     }
     return { share, too, by };

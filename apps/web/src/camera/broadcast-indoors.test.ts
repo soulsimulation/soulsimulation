@@ -446,6 +446,9 @@ test('somebody right by the lens (#11164): in a small room too the camera gets a
     const f = besides(10, 8, a, (t, e) => { if (t >= 20 && e && !came) { came = true; const n = Math.hypot(a[0] - e[0], a[2] - e[2]), x = e[0] + 1.5 * (a[0] - e[0]) / n, z = e[2] + 1.5 * (a[2] - e[2]) / n; a[0] = x; a[2] = z; } return away; }, 34, facing);
     assert.deepEqual(f.filter((q) => q.cut && q.t > 20.2).map((q) => q.t), [], `facing ${facing}: no cut from the Soul filmed`);
   }
+  // (a close asked on a phone: large through its lens, from 5 m)
+  const plans = new RoomPlans(room(10, 8));
+  assert.equal(plans.large([0.5, 1.6, 4], [5.5, 0, 4], [5.5, 0, 4], 18, 0.46).too, false); assert.equal(plans.large([3.8, 1.6, 4], [5.5, 0, 4], [5.5, 0, 4], 40, 0.46).too, true);
 });
 
 test('a place left because somebody came too near (#11164): not for one where another Soul stands right behind the lead', () => {
