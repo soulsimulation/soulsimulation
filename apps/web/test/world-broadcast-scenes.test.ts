@@ -242,3 +242,9 @@ test('#11216: while the viewer stays the lens changes on a cut only, whatever le
   if (leaves) { channels.automatic(); watched(2); assert.ok(cuts > before); assert.equal(w.shot()!.pose.fov, 38); w.close(); continue; }
   lens = 70; f.to(140); watched(35); assert.ok(cuts > before); assert.equal(w.shot()!.pose.fov, 70); w.close();
 } });
+test('#11216: a ride that starts while the viewer stays: one marked cut, with the ride\'s own lens', async () => {
+  // (the picture is still Broadcast\'s own: nothing the hold itself would tell apart)
+  const w = await onAda((w) => { const planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { fov: number } } } }).stage, shot = planner.shot.bind(planner); planner.shot = (...a) => { const s = shot(...a); s.pose.fov = 38; return s; }; });
+  w.put('bo', .4, 'paint'); w.play(1); assert.ok(!(stayOf(w) as { steadied: boolean }).steadied); const hints = w.b.hints!; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
+  const rows: Row[] = []; for (let i = 0; i < 200; i++) rows.push(...w.play(.05)); const at = rows.findIndex((r) => r.path === 'ride'); assert.ok(at >= 0); assert.deepEqual(rows.flatMap((r, i) => (r.cut ? [i] : [])), [at]); assert.equal(w.shot()!.pose.fov, 45); w.close();
+});

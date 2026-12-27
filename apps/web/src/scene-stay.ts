@@ -104,7 +104,9 @@ export class SceneStay {
    *  long one already); null: as Broadcast has it. */
   picture(pose: CameraPose | null, held: boolean, planned: boolean, cut: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const b = this.b;
-    if (!this.staying || b.framing?.path === 'ride') { if (this.steadied && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
+    // (a ride that starts has its own place and lens: the picture jumps there)
+    const starts = !!this.staying && !!pose && !!b.onScreen && b.framing?.path === 'ride' && b.rundownHeld()?.path !== 'ride' && differs(b.onScreen, pose);
+    if (!this.staying || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     // (in a room the place is the hold's own already)
     if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     return pose && b.framing ? this.calmly(pose, cut, planned, frame, aspect, now, dt) : null;
