@@ -232,6 +232,11 @@ const shown = (w: Awaited<ReturnType<typeof stay>>, p: V, id: string) => {
 };
 /** A dance as it was: four in a square, each turned to its middle. */
 const SQUARE: Who = { ada: { at: [18.13, 45.98], to: [17.53, 45.77] }, bo: { at: [17.74, 45.17], to: [17.53, 45.77] }, cy: { at: [16.93, 45.56], to: [17.53, 45.77] }, dov: { at: [17.32, 46.37], to: [17.53, 45.77] } };
+test('outdoors: of places as good, the one that shows the face of who speaks; it alone is no reason for a cut', async () => {
+  const w = await stay(SQUARE, [17.5, 1.6, 56]), ids = Object.keys(SQUARE), find = () => { const g = (w.inner.stay as unknown as { find(...a: unknown[]): Generator<undefined, { pose: { position: V }; seen: number }> }).find(-1, ids, 16 / 9); for (;;) { const n = g.next(); if (n.done) return n.value; } };
+  for (const id of ids) { w.says(id); w.play(2); const top = find(); assert.equal(top.seen, 4, id); assert.ok(w.face(top.pose.position, id), id); }
+  w.play(12); let n = 0; for (const id of ids) { w.says(id); n += cuts(w.play(8)).length; } assert.equal(n, 0); w.close();
+});
 test('outdoors: four in a square, each of them shows, at least three quarters of the body', async () => {
   const w = await stay(SQUARE, [17.5, 1.6, 56]), p = w.at(); for (const id of Object.keys(SQUARE)) assert.ok(w.sees(p, id) && shown(w, p, id) >= .75, `${id} ${shown(w, p, id).toFixed(2)}`);
   // (of all those places only the likeliest are looked at: three lines of sight for each of them, here from one place)

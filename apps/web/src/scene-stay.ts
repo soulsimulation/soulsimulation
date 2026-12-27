@@ -292,9 +292,10 @@ export class SceneStay {
     for (const ask of [() => plans.corner(room, p(one), null, me.yaw), () => plans.insideView(room, p(one), null, me.yaw), ...ids.slice(0, 2).map(id => () => plans.nearView(room, p(id), f[id].yaw, f[id].activity === 'sit')), () => plans.corner(room, middle, null, null), () => plans.insideView(room, middle, null, null, true)]) { yield; found.push(ask()); }
     return lens([...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...ring(Math.min(plan.y0 + 1.6, plan.y1 - .25), [3.4, 2.4, 1.7])]);
   }
-  /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; once none can be better than the best, nothing more is asked. */
+  /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; of two as good the one that shows the face of who speaks; once none can be better than the best, nothing more is asked. */
   private *find(room: number, of: string[], aspect: number, back = 1): Generator<undefined, Found> {
-    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 : 0;
+    const speaker = this.speaker(of), told = (v: CameraPose) => speaker && turned(this.frame[speaker], v.position as V3) > .2 ? .1 : 0;
+    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 - told(v) : -told(v);
     const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - small(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;
     for (const { pose, most } of all) {
@@ -337,13 +338,12 @@ export class SceneStay {
       if (was) {
         if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, ids, aspect));
         // (who has come since is judged with them: shown already, they are no reason for another place)
-        const came = ids.filter(id => !was.of.includes(id)).length;
         // (nor do all of them turn their backs to it: seen side on at first, that is worth hardly less)
         const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
         if (backs) { back = BACK; is = { ...is, worth: is.worth - (1 - BACK) * is.seen }; }
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
-        search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen + came || now - was.since >= HOLD.turns);
+        search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         if (search && !ids.length) { room = first(); ids = within(room); }
