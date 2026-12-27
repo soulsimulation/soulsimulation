@@ -1,0 +1,153 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-26 (#11005). 33 library drawings took from their kinds' entries the parts that a state shows or moves, and have new hashes. core-bathtub@1 and core-office-desk@1 and @2 re-pin overruns already documented with the same numbers. core-car-lift@1, core-office-chair@1, core-pew@1 and core-washbasin@1 draw one part more in the construction view, core-drinking-fountain@1 too (its water), with 410 triangles there and 458 in one random sample. core-shop-counter@1 has 6 draws instead of 2 in every sample: its four apples can be taken one by one; 14 instead of 10 in the construction view. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-bathtub@1",
+      "hash": "cda08e5453374ec90be386b9a364d7224043090c1b7a802edd876ea5f7bef919",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-car-lift@1",
+      "hash": "6b77886dd146f1fa59d82935cac668db1ef5a2b064905b2a9ac7156aa357efed",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "12 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-drinking-fountain@1",
+      "hash": "1b2b2671864d21981683afd0abf6a3fa476d4989371ebc8af9f3664bfbb70ae1",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "410 > 400",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-drinking-fountain@1",
+      "hash": "1b2b2671864d21981683afd0abf6a3fa476d4989371ebc8af9f3664bfbb70ae1",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-drinking-fountain@1",
+      "hash": "1b2b2671864d21981683afd0abf6a3fa476d4989371ebc8af9f3664bfbb70ae1",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "458 > 400",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-drinking-fountain@1",
+      "hash": "1b2b2671864d21981683afd0abf6a3fa476d4989371ebc8af9f3664bfbb70ae1",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-office-chair@1",
+      "hash": "726fffc6fbb88a287e9ab9f85ce8148c1ea04b39e3562d11be39550e30006e54",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-office-desk@1",
+      "hash": "3075b07a7013fc0f2e0a0f50f98b1e42574589ea021b9c4bf3bd1657ecc87323",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-desk@2",
+      "hash": "9975879f8dece56537c0106668db3b1067a43dcb442421c494a07dbf95b01bfc",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-pew@1",
+      "hash": "fdef52f6aae19e0825c93a634565ddd52787938af8017832de1bef18371c8d8f",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "8 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-shop-counter@1",
+      "hash": "85b44f5d3ebe4f5ac5176e0f194629efb8e33cda29a7a9e9b6d93798be6f1c67",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "defaults",
+        "params.sx.min",
+        "params.sx.max",
+        "params.sy.min",
+        "params.sy.max",
+        "params.sz.min",
+        "params.sz.max",
+        "params.vary.min",
+        "params.vary.max",
+        "params.condition=new",
+        "params.condition=worn",
+        "params.condition=damaged",
+        "params.variant=shop",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-shop-counter@1",
+      "hash": "85b44f5d3ebe4f5ac5176e0f194629efb8e33cda29a7a9e9b6d93798be6f1c67",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "14 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-washbasin@1",
+      "hash": "80405afed916ebad40648d9f953f2aa17ab491331a885f4394b37f65d410c83f",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}

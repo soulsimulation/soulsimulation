@@ -20,10 +20,14 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #4932 adds core-open-car: one kind more, the others' bytes as they were.
   // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
   // #4932 gave the same three two more: drive and side.
+  // #10926 gave core-open-bus a driver's seat at the front, in place of its fourth row, a steering wheel, and headlamps that are lit while it is driven.
+  // #11071 set core-bicycle's basket 35 mm back, against the handlebar post: it hung before it.
+  // #11068 gave core-rowing-boat its kind entry's benches and oars, each oar a lever about its rowlock.
+  // #11134 gave core-swings and core-hammock the parts that hang, and the swings' seats and ropes their entry's places.
+  // #11071 gave 25 more their kind entries' mended parts (authoring/as-entry.mjs): nothing of them hangs, and they block what they blocked.
   // #10998 gave core-bowl, core-stove, core-fridge and core-sink the parts, state and looks table of their kind entries.
   // #11005 gave 33 more (tables, seats, books, washing, garden, storage) theirs; the shop counter's apples lie on its shop form alone, and a drinking fountain's water does not glow.
-  // #10926 gave core-open-bus a driver's seat at the front, in place of its fourth row, a steering wheel, and headlamps that are lit while it is driven.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '9a3b2a87c25effdd6acb747bb5628e738e4f0e1af8da84d0fe5c2214ae829794');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'b8785b98ecefabe5e7f17f16e083483623665be0531e55284c62cbfa79a2ffea');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

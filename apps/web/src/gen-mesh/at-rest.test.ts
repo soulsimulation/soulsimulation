@@ -101,3 +101,12 @@ test('#11005: a thing whose move takes time is shared until it moves, and again 
   const open = pic('slow-1', true);
   assert.ok(open.key, 'open and still: shared again'); assert.equal(open.key, pic('slow-3', true).key); assert.notEqual(open.key, a.key);
 });
+
+test('a thing with a part that hangs keeps its own picture, also where its table names that part', () => {
+  const door = made('fridge', { open: false }); assert.ok(door.rest, 'as it is, a shut fridge is shared');
+  const def = FAMILY_KITS.find((d) => d.name === 'core-fridge') as never as { make: { args: { shapes: { role?: string }[]; looks_table: { part?: string }[] } } }, was = structuredClone(def.make.args), role = was.looks_table.find((r) => r.part)!.part;
+  try {
+    for (const x of def.make.args.shapes) if (x.role === role) x.role = 'hang'; for (const r of def.make.args.looks_table) if (r.part === role) r.part = 'hang';
+    const hung = made('fridge', { open: false }); assert.equal(hung.rest, null); assert.equal(hung.key, null, 'and shares with nobody');
+  } finally { def.make.args.shapes = was.shapes; def.make.args.looks_table = was.looks_table; }
+});

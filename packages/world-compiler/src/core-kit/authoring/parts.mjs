@@ -28,6 +28,13 @@ const off = (a, b, tint) => (a.kind === b.kind && a.tint === tint && GEOMETRY.ev
 /** Whether a shape of `def` stands in the way as the kit works it out for one with no name: it still does once it is a part. */
 const solid = (s, def) => !s.role && kitPhysics(kitArgs.parse({ ...def.make.args, shapes: [s] })).colliders.length > 0;
 
+/** An upright sheet drawn as an extruded rectangle with square edges is a box: the same to look at and in the way, with fewer triangles. */
+function sheet(s) {
+  const p = s.kind === 'extrude' && s.round === 0 && s.polygon.length === 4 && !s.pitch && !s.roll && !s.role ? s.polygon : null; if (!p) return s;
+  const [hx, hz] = p[2]; if (JSON.stringify(p) !== JSON.stringify([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]])) return s;
+  const { polygon: _p, h, ...rest } = s; return { ...rest, kind: 'box', at: [s.at[0], s.at[1] + h / 2, s.at[2]], size: [2 * hx, h, 2 * hz] };
+}
+
 /** `def` with the parts its entry's looks table names: a shape the picture has already gets the part's name, one it has not is added.
  *  `within`: how far apart the two may stand, m. */
 export function withParts(def, from) {
@@ -49,7 +56,7 @@ export function withParts(def, from) {
   }
   for (const p of moves) if (!shapes.some((s) => s.role === p)) throw new Error(`${path}: nothing is its part ${p}`);
   if (shapes.length > 96) throw new Error(`${path}: ${shapes.length} shapes > 96`);
-  const out = { ...def, state: { ...fieldsOf(path, entry, table), ...def.state }, make: { ...def.make, args: { ...def.make.args, shapes, looks_table: table } } };
+  const out = { ...def, state: { ...fieldsOf(path, entry, table), ...def.state }, make: { ...def.make, args: { ...def.make.args, shapes: shapes.map(sheet), looks_table: table } } };
   Object.defineProperty(out, '__tris', { value: def.__tris, enumerable: false });
   return out;
 }

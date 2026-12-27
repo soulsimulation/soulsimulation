@@ -74,12 +74,32 @@ v2 adapter turns the engine's public stream into that frame's input.
    An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
    and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
    second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
+   A body in a place of a thing is drawn moved as that thing's own drawing moves (`drawn-frame.ts`: a boat's bob, a
+   see-saw's plank). It comes into that motion from the start of sitting down to its contact, and out of it from the start
+   of getting up to its contact, by the world's record of the move. Where one part of the thing carries the seat (the
+   plank), the body's feet stay on the ground the thing stands on, however low the seat goes: the shins swing out ahead.
+   **Stand-ins:** how the way in and out is eased, and where the feet are then.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
    under the page's id for that thing, where the replica's `courseAt` has it at each tick. The page's own layers draw
    it (the entity layer moves a god's balloon to it); the take only lets the camera follow it and frame a ride with it.
    A body in its slot rides with it, standing, activity `ride` (hands on the rim), which Broadcast scores as riding.
+   Whoever sits in the slot named by `vehicle.drive` of a thing with two hand levers (a boat's oars) has a hand on each
+   while it goes (`mars/viewer/app/engine-view/levers.ts`). The entry says which: two `contact` points, each on a part
+   of its shape with the role `lever` and a `pivot`. **A stand-in:** the world says that the thing goes and from when to
+   when, not how it is rowed, so the stroke is the page's own, one in 2 s by the world's clock. It moves nothing in the
+   world; replay and a page opened late draw the same instant alike.
+   Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar), `round-thing.ts` reads from the shape
+   the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
+   fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
+   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
+   sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
+   A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
+   The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
+   Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
+   from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
+   live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
