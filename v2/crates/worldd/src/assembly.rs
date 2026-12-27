@@ -11897,6 +11897,8 @@ mod tests {
         straight: bool,
         /// #8844: the point the holder's entry gives its slot 7, for a holder that lists none ([`Rests::SeatOfNoPoint`]).
         given: Option<Vec3>,
+        /// #11488: what a carry's steps read about it, when that is asked.
+        about: Option<Fixed>,
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
@@ -12485,6 +12487,7 @@ mod tests {
                 now: 3_000,
                 straight,
                 given: None,
+                about: None,
             })
         }
 
@@ -12557,8 +12560,19 @@ mod tests {
                 self.mint.mint().expect("an id"),
                 self.mint.mint().expect("an id"),
             );
+            let fx = self.about.as_ref();
+            let (record, reads) = (search::Recording::default(), |_: &Tree| fx);
+            let world = search::World {
+                record: &record,
+                load: self.load,
+                floor: 0,
+                sizes: &|_| (None, false),
+                surface: &|_| None,
+                fixed: &reads,
+                installed: &reads,
+            };
             self.asm
-                .put(
+                .put_in(
                     &mut self.tree,
                     &self.acts,
                     &self.mint,
@@ -12591,6 +12605,7 @@ mod tests {
                                 .filter(|_| slot == 7)
                         },
                     },
+                    fx.map(|_| &world),
                 )
                 .map(|(_, walks)| walks)
         }
@@ -14086,6 +14101,32 @@ mod tests {
                 <= i128::from(PUT_REACH).pow(2),
             "the offered approach must not strand a normally arrived crew at the Put boundary"
         );
+    }
+
+    /// #11488: of the places a part may be set in from, one is named where its crew may stand with it as its carry's
+    /// steps read it. Where they may stand at none, the one it would name with nothing about it is named still, once
+    /// every place has been tried.
+    #[test]
+    fn i11488_a_place_its_crew_may_not_stand_at_is_named_only_when_there_is_no_other() {
+        let ask = |boxes: &[(Vec3, i64)]| {
+            let mut w = PutWorld::new();
+            let about = |&(p, half): &(Vec3, i64)| {
+                [(1, 1), (1, -1), (-1, -1), (-1, 1)].map(|(x, z)| [p.x + x * half, p.z + z * half])
+            };
+            w.about = Some(Fixed::new(boxes.iter().map(about).collect()));
+            let (began, far) = (w.now, Vec3::new(10_000_000, 0, 0));
+            let r = w.put_at(1_870_000, [960_000, 960_000], far).unwrap_err();
+            assert_eq!(r.name, "part.out-of-reach");
+            (advised(&r), (w.now - began) / 50_000)
+        };
+        let (usual, ticks) = ask(&[]);
+        assert_eq!(ticks, 0);
+        let (other, _) = ask(&[(usual, 50_000)]);
+        assert_ne!(other, usual);
+        let (still, ticks) = ask(&[(usual, 40_000_000)]);
+        assert_eq!(still, usual);
+        eprintln!("named after {ticks} ticks");
+        assert!((1..=100).contains(&ticks), "{ticks}");
     }
 
     /// What a search of the tests below reads: nothing that changes.
