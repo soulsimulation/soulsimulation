@@ -1,12 +1,16 @@
 // Play and rides (L4): swings, slide, see-saw, sandpit, climbing frame, goal, ferris wheel (spins on
 // role `wheel`), carousel (spins on role `wheel`). Origin on the ground, front +z.
 import { readFileSync } from 'node:fs';
+import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
 import { box, cap, cbox, cone, cyl, kitDef, limb, seat, sph, stand, tor, withRole } from './dsl.mjs';
 
 // #8444: the see-saw's plank tilts with its kind's `low_end`. The picture's moving part (role `boom`, about the pivot) and
 // the looks table that turns it are the kind entry's own (`content/kinds/play/see_saw.json`), read here so there is one table.
 const SEE_SAW = JSON.parse(readFileSync(new URL('../../../../../content/kinds/play/see_saw.json', import.meta.url), 'utf8'));
 const seeSawState = Object.fromEntries(Object.entries(SEE_SAW.state).map(([k, f]) => [k, { type: f.type, values: f.values, default: f.default }]));
+
+// #11134: the swings' parts are their kind entry's own too: each seat with its two ropes hangs (role `hang`) from the bar
+const SWINGS = shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/play/swings.json', import.meta.url), 'utf8')).looks.shape);
 
 const RED = '#d9534f', BLUE = '#3a8fd9', YEL = '#f1c84b', GRN = '#2e9e5a', STEEL = '#7d8783', WOOD = '#a47a4c', WHITE = '#f2efe6';
 const play = (name, description, tags, shapes, palette, extra = {}) => kitDef({ name, description, tags: ['play', ...tags], shapes, palette, round: 0.02, ...extra });
@@ -39,9 +43,8 @@ const carousel = [
 
 export default [
   play('swings', 'A swing set: an A-frame with two swings.', ['swings', 'playground', 'seat'],
-    [...[-1.6, 1.6].flatMap((x) => [limb([x, 0.03, -0.9], [x, 2.4, 0], 0.07, 'frame', { kind: 'cyl', seg: 6 }), limb([x, 0.03, 0.9], [x, 2.4, 0], 0.07, 'frame', { kind: 'cyl', seg: 6 })]), cyl([0, 2.4, 0], 0.07, 3.4, 'frame', { roll: Math.PI / 2, seg: 6 }),
-      ...[-0.7, 0.7].flatMap((x) => [box([x - 0.2, 1.5, 0], [0.02, 1.8, 0.02], 'rope'), box([x + 0.2, 1.5, 0], [0.02, 1.8, 0.02], 'rope'), cbox([x, 0.55, 0], [0.5, 0.05, 0.22], x < 0 ? 'seat1' : 'seat2')])],
-    { frame: STEEL, rope: '#d8d4c8', seat1: RED, seat2: BLUE }, { slots: [seat('swing-1', [-0.7, 0.58, 0]), seat('swing-2', [0.7, 0.58, 0])], components: { seat: { height: 0.58 } } }),
+    SWINGS.shapes,
+    { frame: STEEL, rope: '#d8d4c8', seat1: RED, seat2: BLUE }, { slots: [seat('swing-1', [-0.7, 0.58, -0.06]), seat('swing-2', [0.7, 0.58, -0.06])], components: { seat: { height: 0.58 } } }),
   play('slide', 'A playground slide with a ladder and a platform.', ['slide', 'playground'],
     [...[[-0.35, -1.0], [0.35, -1.0], [-0.35, -0.4], [0.35, -0.4]].map(([x, z]) => cyl([x, 0.8, z], 0.05, 1.6, 'frame', { seg: 6 })), cbox([0, 1.6, -0.7], [0.8, 0.08, 0.7], 'deck'),
       ...[0.3, 0.7, 1.1, 1.5].map((y) => box([0, y, -1.12], [0.6, 0.04, 0.06], 'frame')), box([0, 0.9, 0.5], [0.6, 0.05, 2.4], 'chute', { pitch: 0.62 }), box([0.32, 1.0, 0.5], [0.04, 0.2, 2.4], 'chute', { pitch: 0.62 }), box([-0.32, 1.0, 0.5], [0.04, 0.2, 2.4], 'chute', { pitch: 0.62 })],

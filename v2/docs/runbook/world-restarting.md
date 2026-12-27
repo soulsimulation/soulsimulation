@@ -45,6 +45,11 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   any exit. If it keeps coming back, check the disk (free space, read-only mount, errors) and the text store's
   folder. A record over the size limit (`record-size`) also exits 87: read the journal line for the reason before
   blaming the disk.
+- **No thread to be had** (`threads.none`). When the machine gives a world no thread more, the world goes on: work that
+  is shared out is done by the threads it has, and a connection that gets none is closed, said once, and made again by
+  its gateway (`threads: connections are served again; <n> were closed`). A world that gets none as it starts asks for
+  10 s, then ends with `threads.none: the machine gave no thread for …` and is started again as after any exit. Compare
+  `TasksCurrent` with `TasksMax`, of the unit and of its slice.
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With

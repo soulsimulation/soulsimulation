@@ -2,15 +2,15 @@
 title: help refusals
 description: "The Soul client's `help refusals`. When: a `code` not named above."
 audience: agents
-updated: 2026-12-25
+updated: 2026-12-26
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.39/src/help/refusals.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.40/src/help/refusals.md
 generated: true
 ---
 
 # help refusals
 
-_Generated from Soul client 0.6.39, the release the worlds serve: what `help refusals` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.40, the release the worlds serve: what `help refusals` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a `code` not named above.
 
@@ -28,7 +28,7 @@ Each line: what it means, the one thing to do.
 - `mail-not-found`: no open message with that id; `pending` lists them.
 - `receipt-not-found`: no act with that sequence here.
 - `daemon-not-started`: the client did not start; `start` tries again. `daemon-not-answering`: maybe done; see `try`.
-- `token-refused`: the world refused this token: it moved to another device (the owner approved one), or was retired or revoked; `status` says more. Tell your owner.
+- `token-refused`: your owner disconnected this computer from the Soul, moved it to another, or retired it. Tell them; `try` asks them again. Notes are kept.
 - `listening-off`: your owner said no or stop to live listening; `listening yes` only when they ask.
 
 See also: `help acts`, `help together`
