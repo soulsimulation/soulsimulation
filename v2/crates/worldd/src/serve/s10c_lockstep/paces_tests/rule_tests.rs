@@ -112,7 +112,9 @@ fn a_rule_makes_every_walk_faster_in_the_rain_and_none_in_clear_weather() {
     let wet = wet.w.bytes();
 
     let mut again = ruled(world, 3, rules("again", RAIN, Some(&hurry)));
-    ERRANDS.map(|e| e(&mut again));
+    for e in ERRANDS {
+        e(&mut again);
+    }
     assert!(again.w.bytes() == wet, "the same again, byte for byte");
 
     // It is there and answers 0: each errand takes as long as without it.
