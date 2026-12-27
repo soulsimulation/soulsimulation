@@ -37,6 +37,7 @@ for (const point of [false, true]) test(`it sits from when the world says so unt
     assert.deepEqual([e.p, e.state.seatHeight, e.state.inSlot], [root, undefined, 0], `at ${s}: where it stood, in no seat`);
   }
   assert.ok(p.labels.includes('sitting') && p.labels.at(-1) === 'standing');
+  assert.deepEqual(new Set(p.labels.slice(4, 10)), new Set(['sitting']), 'also while it looks around there, which has no word of its own');
 });
 
 test('a page opened while it sits there shows it so at once', () => {

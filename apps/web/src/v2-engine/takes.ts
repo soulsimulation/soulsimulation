@@ -257,6 +257,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
 }
 
 import { groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
+import { DOING } from './doing.ts';
 import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -291,14 +292,16 @@ const gliding = (glides: readonly [number, number][], t: number) => glides.some(
 const glided = (glides: readonly [number, number][], a: number, b: number) => gliding(glides, (a + b) / 2);
 
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
- *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle. */
+ *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle.
+ *  The card's words go by it (doing.ts): a gesture in the seat that has no word there (a clap) is the posture, so nobody who sits is said to stand. */
 export function activityAt(b: Body, t: number): string {
   // #8013: on a line of holds, or up it holding on, the body climbs (what the card says is the climb's word)
   const line = onLineAt(b.holdClimbs, t);
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
   const seat = seatNow(b, t), rest = groundRest(b, t, !!seat), posture = postureOf(seat) ?? restPosture(rest);
-  return inPosture(posture, gestureNow(b.gestures, t)?.activity) ?? rest ?? 'idle';
+  const drawn = inPosture(posture, gestureNow(b.gestures, t)?.activity) ?? rest ?? 'idle';
+  return posture && !(drawn in DOING) ? posture : drawn;
 }
 
 /** #11075, #11275: what a body in no slot does on the ground: it sleeps there, sits or lies, or gets up from it. */
