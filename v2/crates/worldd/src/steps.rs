@@ -4876,6 +4876,27 @@ impl Engine {
         next
     }
 
+    /// The way of `crew`'s part from the end of the walk that takes its members to `ends` into its place, past where its
+    /// node is to come first when that is known, and half the part's length ([`Engine::carried_way`]).
+    fn onward(
+        &self,
+        tree: &Tree,
+        crew: Id,
+        ends: &[(Id, [Vec3; 2])],
+    ) -> Option<([[Vec3; 2]; 2], i64)> {
+        use crate::assembly::Approach;
+        let [(_, [_, f]), (_, [_, b]), ..] = ends else {
+            return None;
+        };
+        let ([_, place], by) = *self.carried_way(tree, crew)?.1.first()?;
+        let end = Vec3::new((f.x + b.x) / 2, place.y, (f.z + b.z) / 2);
+        let via = match self.asm.as_ref()?.approaches.get(&crew).map(|a| &a.approach) {
+            Some(Approach::Straight(at) | Approach::Feed(at, _)) => *at,
+            _ => end,
+        };
+        Some(([[end, via], [via, place]], by))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn joined_clearance_place(
         &self,
@@ -5108,7 +5129,13 @@ impl Engine {
                 [(d, 0), (-d, 0), (0, d), (0, -d)]
             });
             let candidates = search.filter_map(|(dx, dz)| at.plus(Vec3::new(dx, 0, dz)).ok());
-            for point in candidates.chain(retry_points) {
+            let mut points: Vec<_> = candidates.chain(retry_points).collect();
+            // #11488: first those its part doesn't come through later, on the rest of its way into its place.
+            if let Some((way, by)) = self.onward(tree, clearance.child, &ends) {
+                let by = by + class_radius(c, m.body) * 1000 + STEP_CLEAR_MORE;
+                points.sort_by_key(|p| !way.iter().all(|leg| clear_of_way(*p, *leg, by)));
+            }
+            for point in points {
                 check_delta(at, point)?;
                 let at_capacity = clearance.full(m.intent, ground);
                 let rejection = clearance.rejected.get_mut(&(m.intent, ground, point));
