@@ -130,7 +130,7 @@ fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
 }
 
 fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(rd_bin());
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])

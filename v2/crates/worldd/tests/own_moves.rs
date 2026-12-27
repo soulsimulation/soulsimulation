@@ -854,3 +854,169 @@ async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_o
     assert_eq!(n.parent(), Some(body), "the baby is still in the hand");
     drop(process);
 }
+
+static RD_OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn rd_bin() -> String {
+    if RD_OLD.load(std::sync::atomic::Ordering::SeqCst) {
+        std::env::var("RD_OLD_WORLDD").expect("RD_OLD_WORLDD")
+    } else {
+        env!("CARGO_BIN_EXE_worldd").to_owned()
+    }
+}
+
+fn rd_row(w: &Seeded, plain: &str) -> Option<String> {
+    let text = std::fs::read_to_string(w.dir.join("activities.json")).ok()?;
+    let all = json::parse(&text).ok()?;
+    let mut rows = all.get("activities")?.arr()?.iter();
+    rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
+        .map(json::Value::to_json)
+}
+
+fn rd_try(h: &mut Hand, verb: &str, target: Id, name: Option<&str>) -> Got {
+    let p = name.map(|n| (1, Value::Text(Name::new(n).unwrap())));
+    h.send(verb, target, p.into_iter().collect());
+    let got = socket_end(&mut h.s);
+    println!("RD   {verb} {name:?}: {} {} {}", got.kind, got.reason, got.detail);
+    got
+}
+
+/// Reader D's trial, never landed: a world that has used a list is served by the version before, then by this one.
+#[tokio::test(flavor = "multi_thread")]
+async fn rd_there_and_back() {
+    let (w, socket, process, scope, mut god) = opened("rdback", 2).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let welcome = of_two("mine:welcome", &table, r#""moves":["wave","salute","clap","bow"]"#);
+    let full = god.defines(&w, &welcome).await;
+    let _ = god.defines(&w, &of_two("mine:hello", &table, r#""move":"wave""#)).await;
+    let thing = god.places(&w, &full, 12 * M).await;
+    let hello_name = |w: &Seeded, k: &str| {
+        let r = rd_row(w, k)?;
+        let v = json::parse(&r).unwrap();
+        Some(v.get("name").and_then(json::Value::str).unwrap().to_owned())
+    };
+    let mut hands: Vec<Hand> = (1..=2).map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap())).collect();
+    for (h, x) in hands.iter_mut().zip([5 * M, 8 * M]) {
+        walked(h, &w, x);
+    }
+    let bodies: Vec<Id> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let row = served_row(&w, "mine:welcome");
+    begins(&w, &mut hands, "mine:welcome", &row);
+    over(&w, &mut hands, "mine:welcome", false);
+    println!("RD this: {:?}", names(&made(&w, bodies[0])));
+    // Begun again, and the world is stopped in the middle of the list.
+    begins(&w, &mut hands, "mine:welcome", &row);
+    std::thread::sleep(Duration::from_millis(1_200));
+    println!("RD this, stopped with it live: {:?}", live(&w, "mine:welcome"));
+    let stop = made(&w, bodies[0]).len();
+    let mut seqs: Vec<u64> = hands.iter().map(|h| h.sequence).collect();
+    drop(hands);
+    drop(god.ws);
+    drop(process);
+
+    for (old, who) in [(true, "before"), (false, "this again"), (true, "before again"), (false, "this at last")] {
+        RD_OLD.store(old, std::sync::atomic::Ordering::SeqCst);
+        println!("RD == {who}: {}", rd_bin());
+        let process = serve_with(&w, &socket, None);
+        process.line("listening ", 120);
+        std::thread::sleep(Duration::from_secs(2));
+        println!("RD {who}: mine:welcome served: {:?}", rd_row(&w, "mine:welcome").map(|r| r.len()));
+        println!("RD {who}: mine:hello served: {:?}", rd_row(&w, "mine:hello").map(|r| r.len()));
+        println!("RD {who}: live welcome: {:?}", live(&w, "mine:welcome"));
+        assert!(served_copy(&w).0.tree().handle(thing).is_some(), "{who}: the thing is there");
+        assert_eq!(rd_row(&w, "mine:welcome").is_some(), !old, "{who}: served only by the version that knows it");
+        assert!(rd_row(&w, "mine:hello").is_some(), "{who}: the other kind is served all along");
+        let mut hands: Vec<Hand> = (1..=2).map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap())).collect();
+        for (h, s) in hands.iter_mut().zip(&seqs) {
+            h.sequence = *s;
+        }
+        for (h, x) in hands.iter_mut().zip([5_500_000, 8_500_000]) {
+            h.walk_to(w.ground, v3(x, 0, 6 * M));
+            let got = socket_end(&mut h.s);
+            println!("RD {who}: a walk: {} {} {}", got.kind, got.reason, got.detail);
+        }
+        for k in ["mine:hello", "mine:welcome"] {
+            let before = made(&w, bodies[0]).len();
+            let Some(name) = hello_name(&w, k) else {
+                println!("RD {who}: {k} is not offered");
+                rd_try(&mut hands[0], "activity:propose", w.ground, Some(row.get("name").and_then(json::Value::str).unwrap()));
+                continue;
+            };
+            rd_try(&mut hands[0], "activity:propose", w.ground, Some(&name));
+            std::thread::sleep(Duration::from_millis(500));
+            let Some((a, ..)) = live(&w, k) else {
+                println!("RD {who}: {k} is not live");
+                continue;
+            };
+            rd_try(&mut hands[0], "activity:join", a, Some("mine:one"));
+            rd_try(&mut hands[1], "activity:join", a, Some("mine:other"));
+            if live(&w, k).is_some_and(|(_, _, s)| !s) {
+                rd_try(&mut hands[0], "activity:start", a, None);
+            }
+            std::thread::sleep(Duration::from_secs(14));
+            println!("RD {who}: {k} then live: {:?}", live(&w, k));
+            println!("RD {who}: made {:?}", names(&made(&w, bodies[0])[before..]));
+        }
+        seqs = hands.iter().map(|h| h.sequence).collect();
+        drop(hands);
+        drop(process);
+    }
+    println!("RD records at the first stop: {stop}, at the end: {}", made(&w, bodies[0]).len());
+}
+
+/// Reader D's trial, never landed: two have joined what nobody has started, one leaves; with one movement and with a list.
+#[tokio::test(flavor = "multi_thread")]
+async fn rd_leave_before_the_start() {
+    let (w, socket, process, scope, mut god) = opened("rdleave", 2).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let _ = god.defines(&w, &of_two("mine:hello", &table, r#""move":"wave""#)).await;
+    let _ = god.defines(&w, &of_two("mine:welcome", &table, r#""moves":["wave","clap"]"#)).await;
+    let mut hands: Vec<Hand> = (1..=2).map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap())).collect();
+    for (h, x) in hands.iter_mut().zip([5 * M, 8 * M]) {
+        walked(h, &w, x);
+    }
+    for k in ["mine:hello", "mine:welcome"] {
+        let row = served_row(&w, k);
+        let name = row.get("name").and_then(json::Value::str).unwrap().to_owned();
+        rd_try(&mut hands[0], "activity:propose", w.ground, Some(&name));
+        let (a, ..) = found("the proposed activity", || live(&w, k));
+        rd_try(&mut hands[0], "activity:join", a, Some("mine:one"));
+        rd_try(&mut hands[1], "activity:join", a, Some("mine:other"));
+        println!("RD {k}: both in it: {:?}", live(&w, k));
+        rd_try(&mut hands[1], "activity:leave", a, None);
+        std::thread::sleep(Duration::from_secs(1));
+        println!("RD {k}: after one left: {:?}", live(&w, k));
+        rd_try(&mut hands[0], "activity:leave", a, None);
+    }
+    drop(process);
+}
+
+/// Reader D's trial, never landed: entries that are wrong or huge, one after another, and the world goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn rd_wrong_and_huge() {
+    let (w, _socket, process, _scope, mut god) = opened("rdhuge", 1).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let many = |n: usize| vec![r#""wave""#; n].join(",");
+    let long = "w".repeat(500);
+    for (what, does) in [
+        ("500 of them", format!(r#""moves":[{}]"#, many(500))),
+        ("a name of 500 letters", format!(r#""moves":["wave","{long}"]"#)),
+        ("an empty name", r#""moves":["wave",""]"#.to_owned()),
+        ("null", r#""moves":null"#.to_owned()),
+        ("an object", r#""moves":{"0":"wave","1":"clap"}"#.to_owned()),
+        ("lists in it", r#""moves":[["wave"],["clap"]]"#.to_owned()),
+        ("both keys", r#""move":"wave","moves":["wave","clap"]"#.to_owned()),
+        ("the key twice", r#""moves":["wave","clap"],"moves":["bow","hug","wave"]"#.to_owned()),
+        ("on the beat", r#""moves":["wave","clap"],"on_beat":true"#.to_owned()),
+        ("a held one first", r#""moves":["hold_hand","wave"]"#.to_owned()),
+        ("a full name of nothing", r#""moves":["wave","mine:none@12200000000000000000000000000000000000000000000000000000000000000001/x"]"#.to_owned()),
+        ("eight", format!(r#""moves":[{}]"#, many(8))),
+    ] {
+        let record = of_two("mine:odd", &table, &does);
+        let got = god.edit(&w, vec![define(&w, &record)]).await;
+        let d: String = got.detail.chars().take(260).collect();
+        println!("RD {what}: {} {} ({} letters) {d}", got.kind, got.reason, got.detail.len());
+    }
+    println!("RD served after all that: {:?}", rd_row(&w, "mine:odd").map(|r| r.len()));
+    drop(process);
+}

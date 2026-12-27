@@ -1,0 +1,60 @@
+# Trial, never merged: three open changes about gives and movements in one copy (#10932, #11243) on a hosted runner.
+name: trial-L13-three-2
+on: { push: { branches: [trial/L13-three-2] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-three-2, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        working-directory: /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: fmt (of the change itself, not of the trial's own test)
+        run: |
+          git show HEAD~1:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
+          git show HEAD~1:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
+          cargo fmt --all -- --check
+      - name: the version before
+        if: always()
+        run: |
+          git checkout -q 98d1e983382f451697ba9a80f2a3aec664f5657b
+          cargo build --locked -p worldd --bin worldd
+          cp target/debug/worldd /tmp/worldd-before
+          git checkout -qf "$GITHUB_SHA"
+      - name: sim
+        if: always()
+        run: |
+          cargo test --locked -p sim --lib activity::
+          cargo test --locked -p sim --lib forms::
+      - name: replica
+        if: always()
+        run: |
+          cargo test --locked -p replica --lib kinds::
+      - name: the give as a step, and who turns
+        if: always()
+        run: |
+          cargo test --locked -p worldd --test acts -- hand_on turns_to_the_giver
+          cargo test --locked -p worldd --lib i11243
+      - name: movements and activities
+        if: always()
+        run: |
+          cargo test --locked -p worldd --test own_moves --test join --test together --test defined_activity --test offers_view --test seat_turns -- --skip rd_
+      - name: there and back with the version before
+        if: always()
+        run: |
+          RD_OLD_WORLDD=/tmp/worldd-before cargo test --locked -p worldd --test own_moves -- rd_ --nocapture --test-threads 1
+      - name: clippy
+        if: always()
+        run: |
+          git show HEAD~1:v2/crates/worldd/tests/own_moves.rs > crates/worldd/tests/own_moves.rs
+          git show HEAD~1:v2/crates/worldd/tests/creator_restart/support.rs > crates/worldd/tests/creator_restart/support.rs
+          cargo clippy --locked -p replica -p sim -p worldd --lib --test own_moves --test join --test together --test offers_view --test acts -- -D warnings
