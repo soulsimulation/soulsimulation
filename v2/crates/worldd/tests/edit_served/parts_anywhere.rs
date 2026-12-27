@@ -82,7 +82,8 @@ const STOPPED: i64 = 240_000_000 / TICK_US;
 
 /// What came of a build: how many places hold their part, of how many, after how long (seconds of world time), and
 /// what the build said last. Also the longest time between two places filled, what it said most often, how often, and
-/// how often it told each thing by name (`souls:member-waiting`), and how often a load was lifted and let go.
+/// how often it told each thing by name (`souls:member-waiting`), and when first, and how often a load was lifted and let
+/// go.
 #[derive(Debug)]
 pub(super) struct Came {
     pub(super) set: usize,
@@ -92,6 +93,7 @@ pub(super) struct Came {
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
     pub(super) told: BTreeMap<String, usize>,
+    pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
     pub(super) released: usize,
     pub(super) walks: Walks,
@@ -182,6 +184,9 @@ pub(super) struct Beside<'a> {
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
     pub(super) until: Option<i64>,
+    /// From when the build tells this first, by its name, and for so many seconds, one of the crew that holds its part,
+    /// not the one who took it up, leads that crew to and fro: the one thing of their own that is let while they hold it.
+    pub(super) leads: Option<(&'a str, i64)>,
     /// The world ends, and is started again, while one of the build's own parts is carried out of another's way. From
     /// there it runs until one place more holds its part, for three minutes of its own time at most.
     pub(super) again: bool,
@@ -344,12 +349,19 @@ pub(super) fn goes_up_beside(
     let mut longest = 0;
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    let mut first: BTreeMap<String, i64> = BTreeMap::new();
     let (mut lifted, mut released) = (0, 0);
     let mut walks = Walks::default();
     let things: Vec<Id> = ids.values().copied().collect();
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
+    let in_hand = |t: &replica::tree::Tree| {
+        let held_by = |part: Id| t.node(t.handle(part)?)?.parent();
+        let crew_of = |part: Id| held_by(part).filter(|by| ![w.ground, site].contains(by));
+        (ids.values()).find_map(|part| Some((*part, crew_of(*part)?)))
+    };
+    let mut led_from = None;
     loop {
         if until.is_some_and(|s| (world_tick(&w) - from) * TICK_US >= s * 1_000_000) {
             until = None;
@@ -399,6 +411,7 @@ pub(super) fn goes_up_beside(
                         && !name.is_empty()
                     {
                         let name = String::from_utf8_lossy(name).into_owned();
+                        first.entry(name.clone()).or_insert(s);
                         *told.entry(name).or_default() += 1;
                     }
                     if ev.name.as_str() == "souls:carry-track" {
@@ -449,12 +462,7 @@ pub(super) fn goes_up_beside(
         }
         let again = beside.again && says.contains(ASIDE);
         if again {
-            let t = copy.tree();
-            let held_by = |part: Id| t.node(t.handle(part)?)?.parent();
-            let crew_of = |part: Id| held_by(part).filter(|by| ![w.ground, site].contains(by));
-            let (part, by) = (ids.values())
-                .find_map(|part| Some((*part, crew_of(*part)?)))
-                .expect("a part in hand");
+            let (part, by) = in_hand(copy.tree()).expect("a part in hand");
             let tick = world_tick(&w);
             server.child.kill().unwrap();
             server.child.wait().unwrap();
@@ -508,6 +516,7 @@ pub(super) fn goes_up_beside(
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
             told: told.clone(),
+            first: first.clone(),
             lifted,
             released,
             walks: walks.clone(),
@@ -526,6 +535,24 @@ pub(super) fn goes_up_beside(
                 );
             }
             return came(says, longest.max(STOPPED * TICK_US / 1_000_000));
+        }
+        let now = (world_tick(&w) - from) * TICK_US / 1_000_000;
+        let leads = |(at, long): (&str, i64)| first.get(at).is_some_and(|since| now - since < long);
+        if beside.leads.is_some_and(leads) {
+            let t = copy.tree();
+            let (_, by) = in_hand(t).expect("SETUP: a part in hand");
+            let node = t.handle(by).and_then(|h| t.node(h)).unwrap();
+            let held = replica::activity::Node::from_fields(node.fields()).unwrap();
+            let k = who(held.members[1].body).unwrap();
+            let from = *led_from.get_or_insert(feet[k]);
+            hands[k].crew = Some(by);
+            for x in [from.x - 2_000_000, from.x] {
+                hands[k].walk_to(w.ground, v3(x, 0, from.z));
+                let got = socket_end(&mut hands[k].s);
+                assert_eq!(got.kind, 1, "SETUP: Soul {k} leads its crew: {got:?}");
+            }
+            // One walk after another, with no pause between them.
+            continue;
         }
         pass(&w, Duration::from_secs(1));
     }
