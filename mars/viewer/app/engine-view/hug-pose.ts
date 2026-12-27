@@ -150,7 +150,8 @@ export function hugOf(me: Hugger, you: Hugger, gap: number): Hug {
   const shoulder = (d: Hugger) => d.pivotH + d.sh.up, taller = clamp((shoulder(me) - shoulder(you)) / 0.3, -1, 1);
   // the taller one bends further; both until their fronts touch
   const share = (l: number): [number, number] => [l * (1 + 0.75 * taller), l * (1 - 0.75 * taller)];
-  let lo = 0, hi = room(me, you, gap, share(0)) <= APART ? 0 : MOST_LEAN / (1 + 0.75 * Math.abs(taller));
+  // (Infinity: one of them has no front to lean against)
+  const upright = room(me, you, gap, share(0)); let lo = 0, hi = upright <= APART || upright === Infinity ? 0 : MOST_LEAN / (1 + 0.75 * Math.abs(taller));
   for (let i = 0; i < 18 && hi; i++) { const l = (lo + hi) / 2; if (room(me, you, gap, share(l)) > APART) lo = l; else hi = l; }
   const [lean, yours] = share(hi);
   // the heads go past each other, each to its own right
