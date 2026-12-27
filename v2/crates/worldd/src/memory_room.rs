@@ -1,4 +1,4 @@
-//! How much more memory this program may take before the kernel ends it (#10130): what is left under the limit of the
+//! How much more memory this program may take under its limits (#10130): what is left under the limit of the
 //! group it runs in (a world's unit) and of each group above that one (the slice the machine's worlds share), whichever
 //! is least. Work a world can do without asks first (`town_compare`).
 use std::path::Path;
@@ -43,7 +43,7 @@ fn left_in(mine: &str, groups: &Path) -> Option<u64> {
 }
 
 /// What the group in the folder `g` has left under its own limit, if it has one. Files the kernel only keeps at hand
-/// count as free: it gives them up before it ends a program.
+/// count as free: it gives them up first.
 fn left_to(g: &Path) -> Option<u64> {
     let read = |name: &str| std::fs::read_to_string(g.join(name)).ok();
     let number = |name: &str| read(name)?.trim().parse::<u64>().ok();

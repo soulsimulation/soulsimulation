@@ -38,6 +38,17 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   each (`worldd: edit-check.ground-whole: …: <why>`). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
+- **The edit checker's ground, looked at** (#10130). At most once an hour, and only after edits or a load put down
+  have changed ground, floors or buildings, a world compares the ground its edit checker keeps with one built whole
+  from the same world. The journal has one line for each look, and `health.json`'s `edit_check.compared` counts the
+  finished ones (`count`, `differ`, `last_ms`). `edit-check.town-compared`: the same, nothing to do.
+  `edit-check.town-not-compared`: too little memory was left; the world asks again by itself.
+  `edit-check.town-differs`: an engine fault. Edits may be allowed or refused by a ground that is not the world's, and
+  the look mends nothing; the place is right again once an edit has that part, or the whole ground, built anew.
+  Report the whole line, which names the first difference and mostly its place, with the edits before it. The next
+  start builds the ground whole from the world's own record, which the fault doesn't touch, so it needn't be started
+  again for this alone; an edit wrongly allowed before stays as it was made. `WORLDD_TOWN_COMPARE_S` sets the seconds
+  between two looks (0: never).
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
   each sends, and the read-only command that counts them since a release, with the reasons (#5640).
 - **Exit 87, `disk-failed`.** The world's log or text store failed to write (`worldd: disk-failed: <reason>` in the
