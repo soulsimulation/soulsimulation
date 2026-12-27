@@ -9,7 +9,8 @@
 
 use replica::apply::Replica;
 use replica::edit::{
-    Edit, NODES_MOST, OPS_MOST, Op, Ref, Refused, Spot, WRITTEN_MOST, World, check,
+    Edit, NODES_MOST, OPS_MOST, OPS_WITH_PARTS_MOST, Op, Ref, Refused, Spot, WRITTEN_MOST, World,
+    check,
 };
 use replica::effects::{
     Actor, Body, Cause, Effect, FIXTURE_HEADER, Header, Part, State, fixture_bytes,
@@ -492,7 +493,7 @@ fn a4_another_actor_an_oversized_batch_and_an_unknown_kind_are_refused_by_name()
         assert_eq!(r.name, "edit.not-the-creator", "{actor:?}");
     }
     let r = w
-        .edit(w.creator(), v, vec![set.clone(); OPS_MOST + 1])
+        .edit(w.creator(), v, vec![set.clone(); OPS_WITH_PARTS_MOST + 1])
         .expect_err("refused");
     assert_eq!(r.name, "edit.too-many-operations");
     // A known plain name with another hash is not a pinned kind.

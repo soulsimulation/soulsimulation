@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [2740, 1520, 2400]},
+  "looks": { "model": "look:buffer_stop" },
   "text": {
     "card": "A buffer at the end of a railway track, where trains stop.",
     "rail": "rail",

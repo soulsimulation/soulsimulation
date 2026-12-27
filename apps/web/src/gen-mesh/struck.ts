@@ -33,6 +33,14 @@ export function strikesOf(entry: { looks?: { table?: unknown }; forms?: unknown;
   return all.some((x) => x.sounds.length) ? all : [];
 }
 
+/** How far a drawn thing's sound may be from where the world has it and still be the same thing's, on the ground, m. */
+const SAME_PLACE = 1;
+/** #10973: whether the world tells a thing's strokes itself: the entry's sound for its event is heard at the stroke's moment. The
+ *  library def the thing may be drawn by has a sound of its own for the change of the same field, and that change is there
+ *  as soon as the part has come, up to a second and a half before the stroke is shown; it is then not heard as well. */
+export const toldBy = (struck: readonly Struck[], sound: string, at: readonly number[] | undefined): boolean =>
+  !!at && struck.some((s) => Math.hypot(s.place[0] - at[0], s.place[2] - at[2]) <= SAME_PLACE && s.sounds.some((h) => h.sound === sound));
+
 /** The latest a strike is still heard, after its moment: a still world is drawn on past its word, so a part may bring
  *  a moment already shown. An older one (a tab that slept, a jump) is let go. */
 const LATE_US = 2_000_000;
@@ -48,3 +56,16 @@ export class Strikes {
     return first ? [] : come.filter((s) => now - s.at <= LATE_US);
   }
 }
+
+/** Hears the strokes of a past the page plays (#11033): those between the moment shown last and the one shown now. The first look, a
+ *  jump and a step back hear nothing, nor does any `speed` but the world's own; what is played over again is heard again. */
+export class StrikesThen {
+  private last: number | null = null;
+  due(struck: readonly Struck[] | null, now: number, speed = 1): Struck[] {
+    const from = this.last;
+    this.last = struck ? now : null;
+    return !struck || speed !== 1 || from === null || now < from || now - from > JUMP_US ? [] : struck.filter((s) => from < s.at && s.at <= now);
+  }
+}
+/** The furthest the time shown goes on between two looks when it plays: the sound layer looks several times a second. */
+const JUMP_US = 1_000_000;

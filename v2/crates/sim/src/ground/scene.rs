@@ -507,7 +507,7 @@ fn chord_within(bounds: &[i64; 4], p: [i128; 2], denominator: i128) -> Result<bo
         && p[1] <= scale(bounds[3])?)
 }
 
-// The same half-open crossing rule as inside(), evaluated at the exact rational point `p` of the chord, `at` along it.
+// The same rule as holds(), every edge in, evaluated at the exact rational point `p` of the chord, `at` along it.
 // Its side of an edge comes from those of the chord's two ends, whose numbers are whole and short.
 fn chord_inside(
     ring: &[Xz],
@@ -515,12 +515,16 @@ fn chord_inside(
     p: [i128; 2],
     at: ChordAt,
 ) -> Result<bool, ()> {
-    let above = |v: Xz| Ok::<_, ()>(i128::from(v[1]).checked_mul(at.1).ok_or(())? > p[1]);
+    use std::cmp::Ordering::Greater;
+    let past = |v: Xz, k: usize| {
+        let v = i128::from(v[k]).checked_mul(at.1).ok_or(())?;
+        Ok::<_, ()>(v.cmp(&p[k]))
+    };
     let mut inside = false;
     for k in 0..ring.len() {
         let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-        let up = above(b)?;
-        if above(a)? == up {
+        let (from_z, to_z) = (past(a, 1)?, past(b, 1)?);
+        if from_z == to_z && from_z.is_ne() {
             continue;
         }
         let side = |end| chord_side(a.map(i128::from), b.map(i128::from), end);
@@ -529,7 +533,12 @@ fn chord_inside(
             .and_then(|left| first.checked_mul(left))
             .and_then(|first| last.checked_mul(at.0)?.checked_add(first))
             .ok_or(())?;
-        if (up && side > 0) || (!up && side < 0) {
+        let (from_x, to_x) = (past(a, 0)?, past(b, 0)?);
+        if side == 0 && (from_x != to_x || from_x.is_eq()) {
+            return Ok(true);
+        }
+        let up = to_z == Greater;
+        if (from_z == Greater) != up && ((up && side > 0) || (!up && side < 0)) {
             inside = !inside;
         }
     }
@@ -1056,6 +1065,13 @@ impl Terrain {
         ))
     }
 
+    /// The tops it carries whose bounds may come into the box `b` (µm), in their one order: each one's height and its
+    /// outline.
+    pub(super) fn tops_by(&self, b: [i64; 4]) -> impl Iterator<Item = (i64, &[Xz])> {
+        let near = self.tops.grid.near(b).into_iter();
+        near.map(|k| (self.tops.list[k].1, &self.tops.list[k].0[..]))
+    }
+
     /// Whether `other` carries the same tops (its tiles aside).
     pub fn same_tops(&self, other: &Terrain) -> bool {
         self.tops == other.tops
@@ -1088,13 +1104,15 @@ impl Terrain {
     /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
     /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
     /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
+    /// Every edge of a top is on it ([`holds`]), as it is on the triangles a body walks: one on the last µm of a deck
+    /// stands on the deck and not on the sea floor under it.
     pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
         let tops = &self.tops;
         tops.grid
             .over(x, z)
             .filter_map(|k| tops.list.get(k as usize))
             .filter(|(r, _, b)| {
-                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
+                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && holds(r, [x, z])
             })
             .map(|(_, y, _)| *y)
             .max()
@@ -2012,14 +2030,16 @@ pub(crate) fn surfaces_held(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec
         .collect()
 }
 
+/// The middle of a ring's points.
+fn middle(ring: &[Xz]) -> Xz {
+    let n = ring.len().max(1) as i64;
+    (ring.iter()).fold([0, 0], |[x, z], p| [x + p[0] / n, z + p[1] / n])
+}
+
 /// How far the surface `s` (in the open ground's frame) lies above the open ground under the middle of its ring
 /// ([`Terrain::ground`], #3227).
 pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
-    let n = s.ring.len().max(1) as i64;
-    let (x, z) = s
-        .ring
-        .iter()
-        .fold((0, 0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
+    let [x, z] = middle(&s.ring);
     s.y - Terrain::ground(t, x, z, s.y)
 }
 
@@ -2030,6 +2050,18 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
 /// a water lies beyond (`waters`: a pier's edge over the sea) the edge is left as it is. Each stretch runs from the last
 /// sample before it to the first after, every 250 mm.
 pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface) -> Vec<(Xz, Xz)> {
+    high_edges_by(raw, lifted, waters, c, &|_| true)
+}
+
+/// [`high_edges`] of the sides of the cover's ring alone whose bounds `asked` takes (#10130): a side's stretches lie on
+/// that side, so a cut of a few squares reads no more of a long road than passes them.
+pub fn high_edges_by(
+    raw: &Terrain,
+    lifted: &Terrain,
+    waters: &[Water],
+    c: &Surface,
+    asked: &dyn Fn([i64; 4]) -> bool,
+) -> Vec<(Xz, Xz)> {
     const EVERY: i64 = 250_000;
     const BEYOND: i64 = 50_000;
     let mut out = Vec::new();
@@ -2037,6 +2069,9 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     let n = c.ring.len();
     for k in 0..n {
         let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
+        if !asked(xz_bounds(&[a, b])) {
+            continue;
+        }
         let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
         let len = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt())
             .unwrap_or(i64::MAX);
@@ -2601,7 +2636,7 @@ fn treads_of(
     among: Among,
 ) -> Result<Vec<Surface>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
-    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+    if laid_along(tree, floor) || kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
         return Ok(Vec::new());
     }
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
@@ -2778,6 +2813,18 @@ fn treads_of(
     Ok(out)
 }
 
+/// Whether the world laid the floor `floor` along its thing's line (#11070, [`crate::decks`]). Such a one may lie over a
+/// hollow that people walk along, so it is measured against the terrain as it is, whatever its height ([`over_terrain`]);
+/// it is a floor of its own also where it lies low, and gets no treads, its planks being its steps.
+fn laid_along(tree: &Tree, floor: Handle) -> bool {
+    (tree.node(floor)).is_some_and(|n| n.fields().contains_key(&crate::decks::F_LAID))
+}
+
+/// How far `y` lies over the terrain `t` at (x, z), µm: over 0 off it or with none.
+fn over_terrain(t: Option<&Terrain>, [x, z]: Xz, y: i64) -> i64 {
+    y - t.and_then(|t| t.height_at(x, z)).unwrap_or(0)
+}
+
 /// Ground cover: the floor `floor` holds no room (no walls bound it) and every surface of it lies within [`STEP`] of
 /// the ground under it, read in `frame` (the open ground's, on its terrain `t`). Its surfaces in `frame` when it is;
 /// `None` when it is a floor of its own.
@@ -2788,7 +2835,7 @@ fn cover_of(
     t: Option<&Terrain>,
 ) -> Result<Option<Vec<Surface>>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
-    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+    if laid_along(tree, floor) || kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
         return Ok(None);
     }
     let thing = tree
@@ -2894,7 +2941,13 @@ fn things_below_on(
                 None => {
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
-                    f.extend(surfaces_of(tree, h, &x)?);
+                    let mut own = surfaces_of(tree, h, &x)?;
+                    if laid_along(tree, h) {
+                        // The way under it is the ground's where a body has room.
+                        let low = |s: &Surface| over_terrain(t, middle(&s.ring), s.y);
+                        own.retain(|s| low(s) < BODY_HIGH * 1000);
+                    }
+                    f.extend(own);
                     let treads = treads_of(tree, h, frame, &x, t, None)?;
                     for s in &treads {
                         f.push(moved(&x, s)?);
@@ -3390,6 +3443,20 @@ fn inside(r: &[Xz], p: Xz) -> bool {
     c
 }
 
+/// Whether `p` lies inside the ring `r` or anywhere on its edge. [`inside`] alone counts a square's edges at its least
+/// x and z in and those at its greatest out.
+fn holds(r: &[Xz], p: Xz) -> bool {
+    let on = |k: usize| {
+        let (a, b) = (r[k], r[(k + 1) % r.len()]);
+        let within = |i: usize| a[i].min(b[i]) <= p[i] && p[i] <= a[i].max(b[i]);
+        within(0)
+            && within(1)
+            && i128::from(p[0] - a[0]) * i128::from(b[1] - a[1])
+                == i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+    };
+    inside(r, p) || (0..r.len()).any(on)
+}
+
 /// The steps off the floor `floor` of a thing standing on the open ground: each edge of the outline of its surfaces
 /// (their union, in the thing's frame) where the surface it bounds lies within [`STEP`] of the open ground's height
 /// there (`to_ground` moves the thing's frame into the ground's; the ground's height is its terrain's, `t`, or 0): a
@@ -3405,6 +3472,7 @@ fn steps_of(
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
+    let laid = laid_along(tree, floor);
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
     own.extend(treads.iter().cloned());
     // The surfaces are whole millimetres (N1), so the grid holds them exactly.
@@ -3441,7 +3509,11 @@ fn steps_of(
                 continue;
             };
             let g = on_plane(to_ground, mid, y)?;
-            if (g.y - Terrain::ground(t, g.x, g.z, g.y)).abs() > STEP * 1000 {
+            let over = match laid {
+                true => over_terrain(t, [g.x, g.z], g.y),
+                false => g.y - Terrain::ground(t, g.x, g.z, g.y),
+            };
+            if over.abs() > STEP * 1000 {
                 continue;
             }
             let at = on_plane(x, mid, y)?;
@@ -3762,6 +3834,10 @@ mod legs {
                 scale(ring[(k + 1) % ring.len()][0])?,
                 scale(ring[(k + 1) % ring.len()][1])?,
             ];
+            let within = |k: usize| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]);
+            if within(0) && within(1) && chord_side(a, b, p)? == 0 {
+                return Ok(true);
+            }
             if (a[1] > p[1]) != (b[1] > p[1]) {
                 let side = chord_side(a, b, p)?;
                 if (b[1] > a[1] && side > 0) || (b[1] < a[1] && side < 0) {
@@ -3796,7 +3872,7 @@ mod legs {
         [from, to]: [[i128; 2]; 2],
         at: ChordAt,
     ) -> Result<bool, ()> {
-        use std::cmp::Ordering::{Greater, Less};
+        use std::cmp::Ordering::{Equal, Greater, Less};
         let way = [to[0] - from[0], to[1] - from[1]];
         // The point against `v` along an axis.
         let to_line = |k: usize, v: i64| compare([way[k], at.0], [i128::from(v) - from[k], at.1]);
@@ -3806,15 +3882,24 @@ mod legs {
         let mut inside = false;
         for k in 0..ring.len() {
             let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-            let up = to_line(1, b[1]) == Less;
-            if (to_line(1, a[1]) == Less) == up {
+            let away = |k: usize| {
+                let (a, b) = (to_line(k, a[k]), to_line(k, b[k]));
+                a == b && a != Equal
+            };
+            if away(1) {
                 continue;
             }
             let e = [0, 1].map(|k| i128::from(b[k]) - i128::from(a[k]));
             let begin = e[0] * (from[1] - i128::from(a[1])) - e[1] * (from[0] - i128::from(a[0]));
             let turn = e[0] * way[1] - e[1] * way[0];
             let side = compare([begin, at.1], [-turn, at.0]);
-            inside ^= side == if up { Greater } else { Less };
+            if side == Equal && !away(0) {
+                return Ok(true);
+            }
+            let up = to_line(1, b[1]) == Less;
+            if (to_line(1, a[1]) == Less) != up {
+                inside ^= side == if up { Greater } else { Less };
+            }
         }
         Ok(inside)
     }
@@ -4619,6 +4704,38 @@ mod tops_moved {
         // Other tests of this process read other grounds between two tries, never between all of them.
         assert!((0..100).any(|_| same(&read(), &read())));
         assert_eq!(read().height_at(500_000, 0), Some(500_000));
+    }
+
+    /// #11089: a deck's edges are on it, all four, and its corners. At its greatest x and z a body stood on what lies
+    /// under the deck: at a quay's edge 6 m down on the sea floor.
+    #[test]
+    fn a_top_is_stood_on_to_the_last_of_every_edge() {
+        let sea = Terrain::read(&two_tiles(100), None, None).unwrap();
+        let sea = sea.expect("a terrain");
+        let (y, end) = (6_000_000, 1_500_000);
+        let ring = vec![[0, 0], [end, 0], [end, end], [0, end]];
+        let deck = sea.with_tops(&[Surface { y, ring }]);
+        let slope = vec![[2_000_000, 0], [3_000_000, 500_000], [2_000_000, 1_000_000]];
+        let slope = sea.with_tops(&[Surface { y, ring: slope }]);
+        for at in [0, 1, 700_000, end - 1, end] {
+            for (x, z) in [(at, 0), (at, end), (0, at), (end, at)] {
+                assert_eq!(deck.height_at(x, z), Some(y), "at {x}, {z}");
+            }
+            for (x, z) in [(at, end + 1), (end + 1, at)] {
+                assert_eq!(deck.height_at(x, z), sea.height_at(x, z), "at {x}, {z}");
+                assert_eq!(deck.top_over(x, z), None, "at {x}, {z}");
+            }
+        }
+        for (x, z, on) in [
+            (3_000_000, 500_000, true),
+            (2_500_000, 750_000, true),
+            (2_500_000, 250_000, true),
+            (2_500_001, 750_000, false),
+            (2_500_001, 250_000, false),
+            (3_000_000, 499_999, false),
+        ] {
+            assert_eq!(slope.top_over(x, z).is_some(), on, "at {x}, {z}");
+        }
     }
 
     #[test]
