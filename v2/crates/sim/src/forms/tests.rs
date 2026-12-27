@@ -953,6 +953,56 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     assert_eq!(effect_entries(&log).len(), 1);
 }
 
+/// #11331: a start knows each reservation that stands in the world by its thing, one its run's end took down meanwhile is
+/// let be, and each other is taken down by exactly one entry.
+#[test]
+fn i11331_what_stands_reserved_at_a_start_is_freed_once() {
+    let kinds = parse_kinds(
+        r#"{1: "t:ground", 2: "place", 11: ["body", "thing"]}
+        {1: "t:body", 2: "family"}
+        {1: "t:chair", 2: "thing"}"#,
+    )
+    .expect("kinds");
+    let world = |links: &str| {
+        let text = format!(
+            r#"{{1: [], 2: {{}}, 3: [
+                {{1: 1, 2: "t:ground"}},
+                {{1: 2, 2: "t:chair", 3: 1}},
+                {{1: 3, 2: "t:chair", 3: 1}},
+                {{1: 4, 2: "t:body", 3: 1}},
+                {{1: 5, 2: "t:body", 3: 1}}
+              ], 4: [{links}]}}"#
+        );
+        Tree::load(&parse_world(&kinds, &text).expect("a world"))
+            .expect("loads")
+            .0
+    };
+    let (ada, bea) = (
+        r#"{1: 12, 2: "souls:reserves", 3: [4, 2], 4: 1, 5: "everyone"}"#,
+        r#"{1: 13, 2: "souls:reserves", 3: [5, 3], 4: 1, 5: "everyone"}"#,
+    );
+    let owns = r#"{1: 14, 2: "souls:owns", 3: [4, 3], 4: 1, 5: "everyone"}"#;
+    let mut left = super::reserved(&world(&format!("{ada}, {bea}, {owns}")));
+    left.sort_unstable();
+    let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).expect("an id");
+    let [two, three, twelve, thirteen] = [2, 3, 12, 13].map(id);
+    assert_eq!(left, [(two, twelve), (three, thirteen)]);
+
+    let cut = |still: &str| -> Vec<(Id, Change)> {
+        let all = super::freed(&world(still), &left, 7);
+        let one = |e: &Effect| match e.changes() {
+            [c] => (e.envelope.node, c.change.clone()),
+            more => panic!("one change each: {more:?}"),
+        };
+        all.iter().map(one).collect()
+    };
+    let of = |thing, link| (thing, Change::Unlink { link });
+    let both = [of(two, twelve), of(three, thirteen)];
+    assert_eq!(cut(&format!("{ada}, {bea}, {owns}")), both);
+    assert_eq!(cut(&format!("{bea}, {owns}")), [of(three, thirteen)]);
+    assert_eq!(cut(owns), []);
+}
+
 /// #9728: a run whose body has gone out of the world, and its thing (a wave: the body is the thing), is told ended at a
 /// restart and writes nothing: the world has no node for its ending, and would refuse it at each restart.
 #[test]
