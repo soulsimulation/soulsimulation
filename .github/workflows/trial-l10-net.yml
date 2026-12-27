@@ -24,19 +24,28 @@ jobs:
           restore-keys: sim-assets-
       - name: Pull media (web, runtime)
         run: timeout 840 pnpm assets:pull --quiet --set web,runtime
-      - name: What moves in Eden's facts
+      - name: Which open changes move the search set's hashes
         run: |
-          mkdir -p .local; F=packages/generators/src/areas.ts; E="node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json"
-          $E --out .local/new.json; git checkout -q origin/main -- $F; $E --out .local/old.json; git checkout -q HEAD -- $F
-          cat > .local/pin.mjs <<'JS'
+          mkdir -p .local; git config user.name trial; git config user.email trial@example.invalid
+          cat > .local/sha.mjs <<'JS'
           import { readFileSync } from 'node:fs';
-          import { factsSha, SET } from '../tools/client-eval/search/run.mjs';
-          const [a, b] = ['old', 'new'].map((f) => JSON.parse(readFileSync(`.local/${f}.json`)));
-          const bare = (f) => JSON.stringify({ ...f, things: f.things.map(({ solids, ...t }) => t) });
-          console.log('PIN held', SET.worlds.eden.factsSha256, 'main', factsSha(readFileSync('.local/old.json')), 'here', factsSha(readFileSync('.local/new.json')));
-          const walk = (x, y, at, out) => { if (JSON.stringify(x) === JSON.stringify(y) || out.length > 40) return out;
-            if (x && y && typeof x === 'object' && typeof y === 'object' && Array.isArray(x) === Array.isArray(y) && Object.keys(x).length === Object.keys(y).length) { for (const k of Object.keys(x)) walk(x[k], y[k], `${at}.${k}`, out); return out; }
-            out.push(`${at}: ${JSON.stringify(x)?.slice(0, 160)} -> ${JSON.stringify(y)?.slice(0, 160)}`); return out; };
-          for (const l of walk(a, b, 'facts', [])) console.log('PIN', l);
+          import { createHash } from 'node:crypto';
+          const f = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          console.log(createHash('sha256').update(JSON.stringify({ ...f, kinds: f.kinds.map(({ hash, ...k }) => k) })).digest('hex').slice(0, 12));
           JS
-          node .local/pin.mjs
+          three() { # the three hashes at commit $1, kept
+            if [ ! -s ".local/at-$1" ]; then
+              git checkout -q --detach "$1"
+              for w in eden-2026:eden mars-two:mars hello-hamlet:godmode-lab; do
+                if node v2/tools/import-eden/export/export.ts --template "worlds/templates/${w%%:*}.json" --map "content/worlds/${w##*:}/map.json" --out .local/f.json > .local/log 2>&1
+                then node .local/sha.mjs .local/f.json; else echo "failed:$(tail -1 .local/log | cut -c1-80)" | tr ' ' '_'; fi
+              done | tr '\n' ' ' > ".local/at-$1"
+            fi; cat ".local/at-$1"
+          }
+          echo "MOVES main $(three "$(git rev-parse origin/main)")"
+          for n in 11204 11209 11211 11246 11248 11251 11255 11257 11259 11260 11273 11284 11285 11286 11291; do
+            git fetch -q origin "pull/$n/head"; h=$(git rev-parse FETCH_HEAD); b=$(git merge-base "$h" origin/main)
+            old=$(three "$b"); new=$(three "$h")
+            [ "$old" = "$new" ] && w=no || w=YES
+            echo "MOVES $n ${h:0:10} $w | $old| $new"
+          done
