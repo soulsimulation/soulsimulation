@@ -7,8 +7,9 @@
 
 mod common;
 
-use common::{arrived, id, stand, walk};
+use common::{arrived, floater, id, placed, stand, walk};
 use replica::ids::Id;
+use replica::kinds::sizes::Build;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::ground::STEP;
 use sim::ground::scene::{Scene, Surface, Terrain};
@@ -725,34 +726,35 @@ fn i11470_a_cellar_under_what_is_spread_keeps_its_floor() {
 /// who hovers keeps as high over the land all the way.
 #[test]
 fn i11470_a_walk_through_the_hollow_keeps_to_the_land() {
-    let im = import_eden::load(&meadow(HOLLOW, SPREAD, ["", ""])).expect("the meadow loads");
-    let (mut t, nodes) = common::town_of(im, b"souls/cover-slopes-test/8");
-    let ground = nodes["ground"];
-    let scene = Scene::of(&t.tree, ground).expect("the open ground's scene");
-    let land = scene.terrain.as_ref();
-    let me = stand(&t, id(1), ground, Vec3::new(8_000_000, 0, 32_000_000));
-    let mut c = Runner::new(50_000);
-    let to = Vec3::new(56_000_000, 0, 32_000_000);
-    walk(&mut c, &mut t, me, 1_400_000, ground, to)
-        .unwrap_or_else(|e| panic!("no way across: {}: {}", e.name, e.detail));
-    let (mut last, mut low, mut jump, mut off) = (me.pose.position.y, 0, 0, 0);
-    for _ in 0..12_000 {
-        if c.runs.is_empty() {
-            break;
+    for build in [Build::STANDARD, floater()] {
+        let im = import_eden::load(&meadow(HOLLOW, SPREAD, ["", ""])).expect("the meadow loads");
+        let (mut t, nodes) = common::town_of(im, b"souls/cover-slopes-test/8");
+        let ground = nodes["ground"];
+        let scene = Scene::of(&t.tree, ground).expect("the open ground's scene");
+        let (land, over) = (scene.terrain.as_ref(), build.hover_mm * 1000);
+        let mut c = Runner::new(50_000);
+        let from = Vec3::new(8_000_000, 0, 32_000_000);
+        let me = placed(&mut c, &mut t, ground, from, build);
+        let to = Vec3::new(56_000_000, 0, 32_000_000);
+        walk(&mut c, &mut t, me, 1_400_000, ground, to)
+            .unwrap_or_else(|e| panic!("no way across: {}: {}", e.name, e.detail));
+        let (mut last, mut low, mut jump, mut off) = (me.pose.position.y, 0, 0, 0);
+        for _ in 0..12_000 {
+            if c.runs.is_empty() {
+                break;
+            }
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let p = c.controller.body(id(1)).unwrap().pose.position;
+            off = off.max((p.y - over - terrain_at(land, p.x, p.z)).abs());
+            (low, jump, last) = (low.min(p.y - over), jump.max((p.y - last).abs()), p.y);
         }
-        c.tick(&mut t)
-            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
-        let p = c.controller.body(id(1)).unwrap().pose.position;
-        off = off.max((p.y - terrain_at(land, p.x, p.z)).abs());
-        (low, jump, last) = (low.min(p.y), jump.max((p.y - last).abs()), p.y);
+        assert!(arrived(&c, id(1)).is_some(), "the walk arrives");
+        println!("hovering {over} µm: lowest {low} µm, most in a tick {jump} µm, off the land {off} µm");
+        assert_eq!(low, -i64::from(HOLLOW) * 1000, "over the hollow's floor");
+        assert!(off <= 50_000, "on the land all the way: {off} µm off it");
+        assert!(jump <= 50_000, "no jump: {jump} µm in a tick");
     }
-    assert!(arrived(&c, id(1)).is_some(), "the walk arrives");
-    println!(
-        "lowest {low} µm, largest change of height in a tick {jump} µm, farthest off the land {off} µm"
-    );
-    assert_eq!(low, -i64::from(HOLLOW) * 1000, "over the hollow's floor");
-    assert!(off <= 50_000, "on the land all the way: {off} µm off it");
-    assert!(jump <= 50_000, "no jump: {jump} µm in a tick");
 }
 
 /// #11470: who stood too high over the hollow, as a world kept them, stands on the land once found again on the ground:
@@ -765,12 +767,18 @@ fn i11470_who_stood_over_the_hollow_comes_down_when_found_again() {
         let im = import_eden::load(&meadow(HOLLOW, sheet, ["", ""])).expect("the meadow loads");
         common::town_of(im, b"souls/cover-slopes-test/9")
     };
-    let (plate, nodes) = load(None);
-    let high = stand(&plate, id(1), nodes["ground"], at);
-    assert_eq!(high.pose.position.y, 15_000, "as it stood on the plate");
-    let (t, nodes) = load(Some(RING));
-    let mut b = high;
-    b.pose.frame.node = nodes["ground"];
-    let now = t.relocate(&b).expect("found again");
-    assert_eq!(now.pose.position.y, -i64::from(HOLLOW) * 1000);
+    for build in [Build::STANDARD, floater()] {
+        let over = build.hover_mm * 1000;
+        let (mut plate, nodes) = load(None);
+        let mut r = Runner::new(50_000);
+        let high = placed(&mut r, &mut plate, nodes["ground"], at, build);
+        assert_eq!(high.pose.position.y, 15_000 + over, "on the plate");
+        let (mut t, nodes) = load(Some(RING));
+        t.prepare_classes([build.size]).unwrap();
+        t.set_class(id(1), build.size);
+        let mut b = high;
+        b.pose.frame.node = nodes["ground"];
+        let now = t.relocate(&b).expect("found again");
+        assert_eq!(now.pose.position.y, over - i64::from(HOLLOW) * 1000);
+    }
 }

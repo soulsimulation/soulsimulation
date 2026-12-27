@@ -655,14 +655,15 @@ fn own_links(b: &Building) -> BTreeSet<Id> {
 
 /// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
 /// cover, whatever the body's radius (`OpenGround::squares`): every box's footprint, each water's outline, the ground
-/// cover and the places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid.
+/// cover (a top or not) and the places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid.
 fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i64; 4]> {
     let mut points: Vec<[i64; 2]> = Vec::new();
     for s in parts {
         points.extend(s.solids.iter().flat_map(|b| b.ring));
         let waters = s.waters.iter().filter(|w| w.ring.len() >= 3);
         points.extend(waters.flat_map(|w| w.ring.iter().copied()));
-        points.extend(s.covers.iter().flat_map(|c| c.ring.iter().copied()));
+        let covers = s.covers.iter().chain(&s.laid);
+        points.extend(covers.flat_map(|c| c.ring.iter().copied()));
         points.extend(s.areas.iter().flatten().copied());
     }
     let b = points.into_iter().fold(None, |b: Option<[i64; 4]>, p| {
