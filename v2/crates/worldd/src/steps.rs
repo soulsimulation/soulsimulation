@@ -4844,12 +4844,8 @@ impl Engine {
                     && frame.node == ground
                     && frame.slot.is_none()
                     && c.build(other.id).is_none_or(|other_build| {
-                        turning::near_chord(
-                            at,
-                            point,
-                            other.pose.position,
-                            build.size.apart_mm(other_build.size) * 1000,
-                        )
+                        let room = build.size.apart_mm(other_build.size) * 1000;
+                        bars(at, point, other.pose.position, room)
                     })
             })
         };
@@ -7859,6 +7855,17 @@ pub(crate) struct TakeLeft {
 const STOOD_UNDER: &str = "part.stood-under";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
 const NOBODY_REACHES: &str = "member.nobody-reaches";
+/// Whether somebody at `other` bars the way from `at` to `to` for one who keeps `room` from it, µm. One who stands
+/// nearer than that already may go straight away from it, to where there is room: any other way comes nearer still.
+fn bars(at: Vec3, to: Vec3, other: Vec3, room: i64) -> bool {
+    if !turning::near_chord(at, at, other, room) {
+        return turning::near_chord(at, to, other, room);
+    }
+    let d = |a: i64, b: i64| i128::from(a) - i128::from(b);
+    let along = [(to.x, other.x, at.x), (to.z, other.z, at.z)].map(|(t, o, a)| d(t, a) * d(o, a));
+    along[0] + along[1] > 0 || turning::near_chord(to, to, other, room)
+}
+
 /// Who is to take a part out has no place on the ground by its own end of it (#11082).
 const NO_PLACE_BESIDE: &str = "member.no-place-beside";
 /// A place waits until another is filled.
@@ -13333,8 +13340,15 @@ impl Engine {
             reason.tested,
             Some(sim::activity::Tested::AtRest { loose: false, .. })
         );
-        self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now)
-            .map_err(Told::words_only)?;
+        let asked = self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now);
+        if let Err(no) = asked.map_err(Told::words_only) {
+            // #9242: where it would tip, or come to rest on somebody, it goes aside first, as one refused at its place.
+            if carried_aside::rests_elsewhere(&no) {
+                let cause = Because::Refused(0);
+                self.looks_aside(tree, b, (parent, crew), (reason, stood), cause, now);
+            }
+            return Err(no);
+        }
         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
             return Ok(reason.refusal);
         }
@@ -13418,6 +13432,21 @@ mod stand_back_tests {
             c.add_built(family, body, Build::STANDARD).unwrap();
         }
         (c, town, ground)
+    }
+
+    /// #9142: who stands nearer somebody than they keep apart walks straight away from them, to where there is room, and
+    /// no nearer on the way; one with room keeps it.
+    #[test]
+    fn i9142_one_who_stands_too_near_may_walk_away() {
+        let (room, other) = (560_000, at(0, 0));
+        let bars = |from, to| bars(from, to, other, room);
+        assert!(!bars(at(512, 0), at(762, 0)), "straight away");
+        assert!(!bars(at(512, 0), at(512, 250)), "beside, to where there is room");
+        assert!(bars(at(512, 0), at(530, 0)), "still too near");
+        assert!(bars(at(512, 0), at(262, 0)), "nearer");
+        assert!(bars(at(512, 0), at(-762, 0)), "through");
+        assert!(bars(at(800, 0), at(-800, 0)), "with room it doesn't go through");
+        assert!(!bars(at(800, 0), at(1050, 0)) && !bars(at(800, 0), at(800, 250)));
     }
 
     /// #6499: two who stand almost in each other beside what they built step clear of it and of each other and of the
