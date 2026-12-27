@@ -6,13 +6,13 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { FurtherBack } from '../further-back.ts';
 import { LiveClock } from '../live-clock.ts';
-import { stepLive } from '../live-target.ts';
+import { pictureLag, stepLive } from '../live-target.ts';
 import { chunkAt, recordingTick, validChunks } from '../WorldGeometry.ts';
 import { V2Bridge } from './bridge.ts';
 import { setCarryHeading } from './carry-heading.ts';
 import { coursePlaces, type CourseAt } from './course-samples.ts';
 import { GO_ON_US, stands, STILL_US } from './still-time.ts';
-import { STREAM_NOTICE, STREAM_SILENCE_MS, StreamLife, streamNotice } from './stream-health.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_SILENCE_MS, STREAM_WAITING, STREAM_WAITS_MS, StreamLife, streamNotice } from './stream-health.ts';
 import { DT, TICK_US, type RecordedChunk } from './takes.ts';
 
 const Q = 2 ** 30, S = 1_000_000, T0 = 1_000 * S, V = 1.4;
@@ -66,7 +66,7 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
       if (now - looked >= 200) {
         looked = now; bridge.goOn(); life.see(bridge.view, now);
         if (bridge.view.error && errorAt === null) errorAt = now;
-        const says = streamNotice({ failed: false, error: bridge.view.error, errorAtParts: life.parts, errorAt, parts: life.parts, startedAt: 0, lastPartAt: life.lastPartAt, now });
+        const says = streamNotice({ failed: false, error: bridge.view.error, errorAtParts: life.parts, errorAt, parts: life.parts, startedAt: 0, lastPartAt: life.lastPartAt, now, wait: life.wait(now, pictureLag) });
         if (says !== (notices.at(-1)?.says ?? null)) notices.push({ at: now, says });
       }
       const t = bridge.view.takes, chunks = validChunks(t.chunks).filter((c) => c.fromTick <= t.serverTick);
@@ -196,12 +196,34 @@ test('#9657 a world truly gone: the picture stops 2.5 s past its last word, and 
   const end = F.at(-1)!;
   assert.ok(r.held(end), 'the picture stands');
   assert.ok(end.tick * TICK_US <= to + GO_ON_US && end.tick * TICK_US > to + GO_ON_US - S, `at ${((end.tick * TICK_US - to) / S).toFixed(2)} s past the last word`);
-  assert.deepEqual(r.notices.map((n) => n.says), [STREAM_NOTICE]);
-  assert.ok(r.notices[0]!.at - word >= STREAM_SILENCE_MS && r.notices[0]!.at - word < STREAM_SILENCE_MS + 400, `the notice comes ${r.notices[0]!.at - word} ms after the last word`);
+  // #11186: first that the page waits, then that the stream is not there
+  assert.deepEqual(r.notices.map((n) => n.says), [STREAM_WAITING, STREAM_NOTICE]);
+  for (const [i, ms] of [STREAM_WAITS_MS, STREAM_SILENCE_MS].entries()) assert.ok(r.notices[i]!.at - word >= ms && r.notices[i]!.at - word < ms + 400, `the notice comes ${r.notices[i]!.at - word} ms after the last word`);
   // cut off: the reader's error says so at once, though the picture still goes on
   const cut = page({ stops: 11.9, until: 16, seconds: 20, more: [{ at: 16_500, m: { t: 'error', message: 'Failed to fetch' } }] });
   assert.deepEqual(cut.notices.map((n) => n.says), [STREAM_NOTICE]);
   assert.ok(cut.notices[0]!.at - 16_500 <= 200, `${cut.notices[0]!.at - 16_500} ms after the read failed`);
+});
+
+test('#11186 a stream that pauses and goes on: the page says that it waits, then that it catches up, then nothing, and everybody stands where the stream has them', () => {
+  // she walks all the time; every part that ends in the pause comes when it is over. 8 s, 12 s and 20 s: the last is past
+  // the 15 s after which the stream is said to be gone, and past what the clock plays: it cuts once
+  for (const [pause, says] of [[8, [STREAM_WAITING, STREAM_CATCHING, null]], [12, [STREAM_WAITING, STREAM_CATCHING, null]], [20, [STREAM_WAITING, STREAM_NOTICE, STREAM_CATCHING, null]]] as const) {
+    const on = 12 + pause, r = page({ stops: 90, seconds: on + 30, late: (end) => (end > 12 && end < on ? (on - end) * 1000 : 0) }), what = `${pause} s`;
+    assert.deepEqual(r.notices.map((n) => n.says), says, what);
+    assert.ok(r.notices[0]!.at > 12_000 + STREAM_WAITS_MS && r.notices[0]!.at < 12_600 + STREAM_WAITS_MS, `${what}: it waits from ${r.notices[0]!.at}`);
+    const [again, level] = r.notices.slice(-2).map((n) => n.at) as [number, number], F = r.frames.filter((f) => f.now > 5000), behind = (f: Frame) => f.now / 1000 - r.sec(f);
+    assert.ok(again >= on * 1000 && again < on * 1000 + 700, `${what}: it catches up from ${again}`);
+    // while it says so the picture is late, and when it stops saying so it is where it was before the pause
+    const before = behind(F[0]!), gone = F.find((f) => f.now >= level)!;
+    assert.ok(behind(gone) - before < 1, `${what}: ${(behind(gone) - before).toFixed(2)} s late when the words go`);
+    assert.ok(behind(F.find((f) => f.now >= level - 2200)!) - before > 0.5, `${what}: they went ${level - again} ms after it went on, late`);
+    for (const f of F) assert.ok(Math.abs(f.x! - r.pos(r.sec(f))) < 0.02, `${what}: at ${r.sec(f).toFixed(2)} s she is drawn at ${f.x!.toFixed(2)} m, and was at ${r.pos(r.sec(f)).toFixed(2)}`);
+    assert.equal(back(F), 0, `${what}: never back`);
+  }
+  // a part that is late by less, and a world that is still for a minute: no words
+  assert.deepEqual(page({ stops: 90, seconds: 30, late: (end) => (end > 12 && end < 16 ? (16 - end) * 1000 : 0) }).notices, []);
+  assert.deepEqual(page({ stops: 11.9, seconds: 70 }).notices, []);
 });
 
 test('#9657 a new generation, read while the world stands, stops nothing and is no word of its own', () => {

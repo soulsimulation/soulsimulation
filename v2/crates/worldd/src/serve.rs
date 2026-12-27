@@ -6944,6 +6944,7 @@ fn serve(args: &[String]) -> R<()> {
                 // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
                 // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
                 writer.write_beside()?;
+                worldd::stream_pause::watch(); // #11186: says when nothing is written though something waits
                 // ... and a stop (SIGTERM, SIGINT) gives it up to 8 s to hold the spool's head first, inside the
                 // unit's 10 s stop timeout; best effort.
                 // A stopping world cuts nothing new: the stream thread is asked to stop cutting first, the part writer
