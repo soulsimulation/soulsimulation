@@ -16,9 +16,25 @@ pub(super) struct Path {
     feet: [Vec3; 2],
     size: Size,
     height: i64,
-    // A lying or slotted body's root need not be its middle. As in assembly::others,
-    // reserve its full length in every horizontal direction from that root.
+    // How much farther than its radius it may reach every way on the plan ([`beyond`]).
     length: i64,
+}
+
+/// How much farther than its radius `body` may reach from its root every way on the plan, µm: nothing for one that stands.
+/// One that lies on the ground has its root in its middle ([`sim::host::met`]) and reaches half its length either way, as
+/// one that sits in a place does with its legs out. One that lies in a place may have its root at either end, as in
+/// assembly::others: its full length.
+pub(super) fn beyond(c: &Controller, body: &Body) -> Option<i64> {
+    let build = c.build(body.id)?;
+    let height = build.height_mm.checked_mul(1000)?;
+    let lies = c.input(body.id)?.stance == Stance::Lie;
+    let half = height / 2 - build.size.radius_mm() * 1000;
+    Some(match (body.pose.frame.slot.is_some(), lies) {
+        (true, true) => height,
+        (true, false) => height / 2,
+        (false, true) => c.lies_along(body).map_or(height, |_| half.max(0)),
+        (false, false) => 0,
+    })
 }
 
 impl Path {
@@ -552,9 +568,7 @@ pub(super) fn body_path(
     let [from, to] = path(id)?;
     let build = controller.build(id)?;
     let height = build.height_mm.checked_mul(1000)?;
-    let long = from.pose.frame.slot.is_some()
-        || to.pose.frame.slot.is_some()
-        || controller.input(id)?.stance == Stance::Lie;
+    let length = beyond(controller, &from)?.max(beyond(controller, &to)?);
     Some(Path {
         feet: [
             point(tree, ground, from, places_at)?,
@@ -562,7 +576,7 @@ pub(super) fn body_path(
         ],
         size: build.size,
         height,
-        length: if long { height } else { 0 },
+        length,
     })
 }
 
@@ -621,8 +635,8 @@ fn goes_away(legs: &[Leg], body: Path, stance: Stance) -> bool {
 }
 
 /// #11082: whether a crew that walks with its load, which hangs within the room of `body` or at the edge of it, takes it
-/// away from there by this step: nowhere nearer them than it hangs now, or behind that ([`only_behind`]). They stand
-/// still. Without this a crew whose load came up against somebody who stays could go nowhere with it.
+/// away from there by this step: nowhere nearer them than it hangs now, or behind that ([`only_behind`]). They stand, sit
+/// or lie still. Without this a crew whose load came up against somebody who stays could go nowhere with it.
 fn goes_off(tree: &Tree, carry: &Carry, [from, to]: [Sample; 2], body: Path) -> bool {
     let place = body.feet[0];
     let corners = |at: Sample| Sweep::held(tree, carry, [at; 2])?.corners(place);
@@ -632,9 +646,8 @@ fn goes_off(tree: &Tree, carry: &Carry, [from, to]: [Sample; 2], body: Path) -> 
         sweeps.extend(&hangs);
         Some((hangs, sweeps))
     };
-    let room = body.size.radius_mm() * 1000;
+    let room = body.size.radius_mm() * 1000 + body.length;
     carry.hoist.is_none()
-        && body.length == 0
         && body.feet[1] == place
         && hangs_and_sweeps().is_some_and(|(hangs, sweeps)| only_behind(&hangs, &sweeps, room))
 }
@@ -766,16 +779,12 @@ pub(super) fn walk_clearance(
     let body = |id, feet| {
         let from = c.body(id)?;
         let build = c.build(id)?;
-        let stance = c.input(id)?.stance;
+        let length = beyond(c, from)?;
         (from.pose.frame.node == carry.ground && from.pose.frame.slot.is_none()).then(|| Path {
             feet,
             size: build.size,
             height: build.height_mm * 1000,
-            length: if stance == Stance::Lie {
-                build.height_mm * 1000
-            } else {
-                0
-            },
+            length,
         })
     };
     let walking = body(walker, feet)?;
@@ -1583,7 +1592,8 @@ mod tests {
             feet: [Vec3::ZERO; 2],
             size: Size::Standard,
             height,
-            length: height,
+            // As [`beyond`] has it for one on the ground.
+            length: height / 2 - Size::Standard.radius_mm() * 1000,
         };
         let points = [-570_000, 0, 570_000];
         let mut held = 0;

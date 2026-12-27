@@ -10,6 +10,7 @@ use super::hand_up::bears;
 use super::held_unstuck::carried_pose;
 use super::member_bay::{field, place, slot_kind};
 use super::member_storeys::{LOWER, lies};
+use super::member_unloaded::flat;
 use super::member_wait::edit_more;
 use super::*;
 use replica::effects::{Change, Part, read_id};
@@ -294,6 +295,9 @@ fn comes_up_first(
             ops.push(loose(slot_kind(slot), dx, dz, yaw, ops.len() + 1));
         }
     }
+    if let (Some(Some(Past::Round(Still::OnAStool))), Some((dx, dz))) = (built, stand.last()) {
+        ops.push(loose("eden:stool", dx + 200, dz - 2_700, 0, ops.len() + 1));
+    }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {
         for dz in [-13_000, 11_000] {
@@ -486,6 +490,29 @@ enum Past {
     Busy,
     /// They hold another's hand there and say nothing; once asked twice, that they let go of each other is up to them.
     HoldsHands,
+    /// They are at this on the way of a part, where nothing goes in, and say nothing: all of it goes up round them, and
+    /// nobody moves them.
+    Round(Still),
+}
+
+/// What somebody is at who stays in a crew's way without a word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Still {
+    /// Yoga by themselves, for an hour.
+    Busy,
+    /// They hold another's hand, who stands beside them.
+    HoldsHands,
+    /// They lie on the ground, as whoever sleeps there does.
+    Lies,
+    /// They sit on a stool of the world's.
+    OnAStool,
+}
+
+impl Past {
+    /// Whether another holds their hand.
+    fn holds_hands(self) -> bool {
+        matches!(self, Past::HoldsHands | Past::Round(Still::HoldsHands))
+    }
 }
 
 /// What the ground needs who sits on it: the body's entry with a form of its own that settles it where it stands.
@@ -497,21 +524,32 @@ const RESTS: (&str, &str) = (
 /// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled: but for the
 /// last of them with `past`, who stands in its way and does that.
 fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Past>) {
-    let out = usize::from(past.is_some()) + usize::from(past == Some(Past::HoldsHands));
+    let out = usize::from(past.is_some()) + usize::from(past.is_some_and(Past::holds_hands));
     let (hands, out) = hands.split_at_mut(hands.len() - out);
     let (seventh, friend) = out.split_last_mut().unzip();
     let mut other = seventh.zip(past);
     let other_body = other.as_ref().map(|(h, _)| body_of(w, h.soul));
     let mut held = None;
     match (&mut other, other_body) {
-        (Some((h, Past::Sits)), Some(me)) => {
+        (Some((h, Past::Sits | Past::Round(Still::Lies))), Some(me)) => {
             let got = h.act("eden:rest_here", me, BTreeMap::new());
-            assert_eq!(got.kind, 1, "it sits down: {got:?}");
+            assert_eq!(got.kind, 1, "it settles: {got:?}");
         }
-        (Some((h, Past::Busy)), Some(me)) => {
+        (Some((h, Past::Busy | Past::Round(Still::Busy))), Some(me)) => {
             h.send_for("eden:yoga", Some(me), BTreeMap::new(), 3_600_000_000);
         }
-        (Some((h, Past::HoldsHands)), Some(me)) => {
+        (Some((h, Past::Round(Still::OnAStool))), Some(me)) => {
+            let (copy, _) = served_copy(w);
+            let t = copy.tree();
+            let stools = (t.children(t.handle(w.ground).unwrap()).unwrap().iter())
+                .filter_map(|h| t.node(*h))
+                .filter(|n| plain(n.kind().as_str()) == "eden:stool");
+            let from = body_at(w, me);
+            let near = stools.min_by_key(|n| flat(n.place().unwrap().position, from));
+            let got = h.act("eden:sit", near.expect("a stool").id(), BTreeMap::new());
+            assert_eq!(got.kind, 1, "it sits down: {got:?}");
+        }
+        (Some((h, Past::HoldsHands | Past::Round(Still::HoldsHands))), Some(me)) => {
             let kind = "eden:hold_hands_activity";
             let role = Value::Text(Name::new("eden:one").unwrap());
             let to = Value::Array(vec![me.to_value()]);
@@ -525,6 +563,10 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             held = Some(both);
         }
         _ => {}
+    }
+    let round = matches!(past, Some(Past::Round(_)));
+    if round {
+        pass(w, Duration::from_secs(10));
     }
     let kind = "mars:carry_activity";
     let got = hands[0].act(
@@ -544,7 +586,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
     let mut lifted = world_tick(w);
     // One at something of its own has three minutes for it first, and is asked once more.
     let long = matches!(past, Some(Past::Busy | Past::HoldsHands));
-    let stopped = if long { STOPPED * 2 } else { STOPPED };
+    let stopped = if long || round { STOPPED * 2 } else { STOPPED };
     let mut twice = false;
     let bodies: Vec<Id> = hands.iter().map(|h| body_of(w, h.soul)).collect();
     let mut shown = 0;
@@ -571,7 +613,8 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
                     println!("tick {at} ASKS, to {:?}", v.fields.get(&7));
                     if v.fields.contains_key(&9) {
                         let first = asked.expect("asked before");
-                        assert!(long && when - first >= 3 * ANSWERS, "{} µs", when - first);
+                        let later = when - first;
+                        assert!((long || round) && later >= 3 * ANSWERS, "{later} µs");
                         twice = true;
                     }
                     asked = Some(when);
@@ -713,6 +756,15 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             "UP {does:?}: {filled} parts in {} ticks",
             world_tick(w) - from
         );
+    }
+    if round {
+        assert_eq!(led, None, "nobody moves it");
+        assert_eq!(
+            other_body.map(|b| body_at(w, b)),
+            stood,
+            "it is where it was"
+        );
+    } else if let Some(does) = past {
         assert!(asked.is_some(), "it was asked");
         // Whoever sets off but finds a held part across their own way ends short, and says nothing more: led then.
         println!("UP {does:?}: led {}", led.is_some());
@@ -1618,23 +1670,27 @@ fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
         std::fs::read_to_string(kinds.join(path)).unwrap()
     };
     let mut more = vec![("timber_bent", bent)];
-    if past == Past::Sits {
+    let lies = past == Past::Round(Still::Lies);
+    if past == Past::Sits || lies {
         let body = content("body/humanoid.json");
         assert!(body.contains(RESTS.0));
-        more.push(("humanoid", body.replacen(RESTS.0, RESTS.1, 1)));
+        let rests = RESTS.1.replace("sit", if lies { "lie" } else { "sit" });
+        more.push(("humanoid", body.replacen(RESTS.0, &rests, 1)));
     }
     let plan = ("shade_site", &more[..]);
     let lay = |label: &str| {
         Some(match label {
             "bent_a" => (-5_000, -3_000, 90_000),
             "bent_b" => (-5_000, 3_000, 90_000),
+            // Whoever lies on the way of a bent, or sits there, shuts a carrier's place at this rail beside it.
+            "rail_l" if lies || past == Past::Round(Still::OnAStool) => (3_600, 0, 0),
             "rail_l" => (-2_600, 0, 0),
             _ => (2_600, 0, 0),
         })
     };
     let stand = [-2, -1, 0, 1, 2].map(|k| (-6_500, k * 1_000));
     let mut stand = stand.to_vec();
-    if past == Past::HoldsHands {
+    if past.holds_hands() {
         stand.push((stands.0 + 700, stands.1));
     }
     stand.push(stands);
@@ -1666,6 +1722,9 @@ fn row_goes_up_past(tag: &str, set: usize, stands: (i64, i64), past: Past) {
 /// In the middle of where the shade's first bent goes, mm.
 const IN_A_BENTS_PLACE: (i64, i64) = (0, -1_500);
 
+/// On the straight way there from where it lies, and nowhere that a part goes, mm.
+const ON_A_BENTS_WAY: (i64, i64) = (-3_000, -2_200);
+
 #[test]
 fn i11082_a_shade_goes_up_where_one_stands_by_a_rail_that_lies_for_it() {
     shade_goes_up("11082-shade-up-rail", (2_900, 0), Past::Silent);
@@ -1690,7 +1749,45 @@ fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
 /// goes up, round them. Before, each walk ended at them, and nothing stood.
 #[test]
 fn i11082_a_shade_goes_up_past_one_who_stays_on_a_bents_way() {
-    shade_goes_up("11082-shade-up-way", (-3_000, -2_200), Past::Stays(4));
+    shade_goes_up("11082-shade-up-way", ON_A_BENTS_WAY, Past::Stays(4));
+}
+
+/// Whoever is on the way of its first bent and does not get out of it stops nothing: a crew goes round one at something of
+/// its own that says nothing...
+#[test]
+fn i11082_a_shade_goes_up_round_one_who_does_yoga_on_a_bents_way() {
+    shade_goes_up(
+        "11082-shade-round-yoga",
+        ON_A_BENTS_WAY,
+        Past::Round(Still::Busy),
+    );
+}
+
+/// ... round two who hold hands, and leaves them their hands...
+#[test]
+fn i11082_a_shade_goes_up_round_two_who_hold_hands_on_a_bents_way() {
+    let past = Past::Round(Still::HoldsHands);
+    shade_goes_up("11082-shade-round-hands", ON_A_BENTS_WAY, past);
+}
+
+/// ... round one who lies there, asleep or awake, with room for all of its length...
+#[test]
+fn i11082_a_shade_goes_up_round_one_who_lies_on_a_bents_way() {
+    shade_goes_up(
+        "11082-shade-round-lies",
+        ON_A_BENTS_WAY,
+        Past::Round(Still::Lies),
+    );
+}
+
+/// ... and round one who sits on something there.
+#[test]
+fn i11082_a_shade_goes_up_round_one_who_sits_on_a_stool_on_a_bents_way() {
+    shade_goes_up(
+        "11082-shade-round-stool",
+        ON_A_BENTS_WAY,
+        Past::Round(Still::OnAStool),
+    );
 }
 
 #[test]
