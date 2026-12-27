@@ -58,7 +58,7 @@ export function EdenTour({onView,souls=new Map(),present=new Set(),onSoul,previe
    <header className="explore-heading"><h2 id="explore-title">Explore {worldName}</h2><button type="button" aria-label="Close Explore" onClick={close}>×</button></header>
    <input ref={search} className="explore-search" type="search" aria-label="Search locations and Souls" placeholder="Find a location or Soul…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={enter}/>
    <div className="explore-scroll">
-    {rules&&<p className="explore-rules" data-world-rules="">{rules}</p>}
+    {rules&&!query.trim()&&<p className="explore-rules" data-world-rules="">{rules}</p>}
     {!!shownSouls.length&&<section aria-labelledby="explore-souls"><h3 id="explore-souls">Souls in {worldName}</h3>{room&&<p className="dim">{room.name}: {roster.inRoom.size} {roster.inRoom.size===1?'Soul':'Souls'} here</p>}<div className="explore-souls">{shownSouls.map(s=>{const st=exploreSoulState(s,bodies),word=bodyWord(st.body),fade=presence.get(s.id)==='active'?'Active':presence.get(s.id)==='fading'?'Fading':presence.get(s.id)==='departed'?'Away':'',label=word??fade,
      line=[label,st.now?`“${truncateNow(st.now.text)}”`:'',roster.inRoom.has(s.id)?(label?'in this room':'In this room'):''].filter(Boolean).join(' · ');
      return <button type="button" key={s.id} className={'explore-soul '+(st.body?`body-${st.body.state}`:(presence.get(s.id)??'unknown'))} title={st.now?.text} onClick={()=>pickSoul(s)}><SoulAvatar soul={s}/><span><b title={s.name}>{s.name}</b><small><i/><span className="explore-line">{line}</span></small></span></button>;})}</div></section>}
