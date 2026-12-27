@@ -1939,7 +1939,8 @@ function form(f, path, ctx, err) {
     } else if (e.change === 'timer') {
       only(e, ['change', 'form', 'after_us', 'keep_pending', 'event'], p, err);
       if (ctx.forms[e.form]?.starts !== 'timer') err(`${p}.form`, 'names a form of this kind that a timer starts');
-      if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero');
+      if (isArg(e.after_us)) arg(e.after_us, `${p}.after_us`, ['duration']);
+      else if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero, or a duration argument');
       if ('keep_pending' in e && e.keep_pending !== true) err(`${p}.keep_pending`, 'true, or left out to replace a pending timer');
     } else if (e.change === 'offer') {
       only(e, ['change', 'what', 'to', 'event'], p, err);

@@ -358,6 +358,32 @@ fn a1_a_move_with_no_point_and_a_take_with_no_move() {
     assert!(!r.take_effect(), "once");
 }
 
+/// #11548: a timer's first wait may be given with the act, within what a written one may be.
+#[test]
+fn i11548_a_timers_wait_is_given_with_the_act() {
+    let e = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:stall", "forms": {
+          "open": {"who": "world", "starts": "timer", "steps": [], "effects": []},
+          "wind": {"who": "anyone", "starts": "act", "takes": {"wait": {"type": "duration"}}, "steps": [],
+            "effects": [{"change": "timer", "form": "open", "after_us": {"arg": "wait"}, "event": "wound"}]}}}"#,
+    )
+    .expect("an entry");
+    let wound = |a: &[(&str, Arg)]| bind_effects_args(&e, "wind", &args(a));
+    let day = 86_400_000_000;
+    let Ok([Effect::Timer { after, .. }]) = wound(&[("wait", Arg::Int(day))]).as_deref() else {
+        panic!("not wound")
+    };
+    assert_eq!(*after, day);
+    for (given, name) in [
+        (vec![], "arg-missing"),
+        (vec![("wait", Arg::Int(0))], "arg-malformed"),
+        (vec![("wait", Arg::Int(366 * day))], "arg-malformed"),
+        (vec![("wait", Arg::Name("soon".into()))], "arg-malformed"),
+    ] {
+        assert_eq!(refused(wound(&given)).0, name, "{given:?}");
+    }
+}
+
 #[test]
 fn a2_a_set_writes_a_name_an_id_or_a_text_reference() {
     let e = entry();

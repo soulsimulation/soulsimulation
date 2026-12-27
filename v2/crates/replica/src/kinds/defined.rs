@@ -1662,7 +1662,7 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 10] = [
         ],
     ),
     ("remove", &["what", "what.arg", "what.held"]),
-    ("timer", &["form", "after_us", "keep_pending"]),
+    ("timer", &["form", "after_us", "after_us.arg", "keep_pending"]),
     ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",
@@ -1866,8 +1866,13 @@ pub fn effects_checked(
                     }
                 }
                 Some("timer") => {
-                    if let (Some(to), Some(Json::Int(us))) =
-                        (e.get("form").and_then(Json::str), e.get("after_us"))
+                    // One given with the act may be the shortest there is.
+                    let us = match e.get("after_us") {
+                        Some(Json::Int(us)) => Some(us),
+                        Some(Json::Obj(_)) => Some(&1),
+                        _ => None,
+                    };
+                    if let (Some(to), Some(us)) = (e.get("form").and_then(Json::str), us)
                         && *us < i128::from(TIMER_LEAST_US)
                     {
                         let soonest = quick
@@ -2444,8 +2449,8 @@ mod tests {
                 "forms.light.effects.0.set.0.too: this world does not know the word \"too\"; here it knows field, to",
             ),
             (
-                r#"{"change": "timer", "form": "light", "after_us": {"arg": "long"}, "event": "armed"}"#,
-                "forms.light.effects.0.after_us.arg: this world does not know the word \"arg\"; \
+                r#"{"change": "timer", "form": {"arg": "which"}, "after_us": 5, "event": "armed"}"#,
+                "forms.light.effects.0.form.arg: this world does not know the word \"arg\"; \
                  a plain value stands here, not an object",
             ),
             (
@@ -2661,6 +2666,31 @@ mod tests {
                 assert_eq!(v, &Json::Int(read_to), "{at}");
             }
         }
+    }
+
+    /// #11548: a timer's wait may be given with the act; as it may be the shortest there is, no two acts that start each
+    /// other may both wait so.
+    #[test]
+    fn i11548_a_wait_given_with_the_act_makes_no_quick_ring() {
+        let asked = |back: &str| {
+            let after = r#"{"arg": "wait"}"#;
+            let act = |to: &str, after: &str| {
+                format!(
+                    r#"{{"who": "anyone", "starts": "act", "takes": {{"wait": {{"type": "duration"}}}}, "steps": [], "effects": [{{"change": "timer", "form": "{to}", "after_us": {after}, "event": "set"}}]}}"#
+                )
+            };
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:stall", "owner": "thing", "forms": {{"open": {}, "shut": {}}}}}"#,
+                act("shut", after),
+                act("open", back)
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        assert_eq!(asked("60000000"), Ok(()));
+        let (name, why) = asked(r#"{"arg": "wait"}"#).unwrap_err();
+        assert_eq!(name, "kind.effects");
+        assert!(why.contains("starts itself again by timer"), "{why}");
     }
 
     /// #10440: a length, a speed, a wait and a time each have a most of their own; one past it is refused by where it

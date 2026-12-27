@@ -28,7 +28,7 @@ const entry = (effect) => ({
   forms: {
     later: {starts: 'timer', effects: []},
     act: {who: 'anyone', starts: 'act', needs: [{need: 'hand', holds: 'test:cup'}], effects: [effect],
-      takes: {thing: {type: 'thing'}, slot: {type: 'slot'}, field: {type: 'field', of: ['flag', 'other']}, value: {type: 'value', of: ['x', 'y']}, count: {type: 'count'}}},
+      takes: {thing: {type: 'thing'}, slot: {type: 'slot'}, field: {type: 'field', of: ['flag', 'other']}, value: {type: 'value', of: ['x', 'y']}, count: {type: 'count'}, duration: {type: 'duration'}}},
   },
 });
 const AT = 'forms.act.effects.0';
@@ -52,7 +52,7 @@ const RIGHT = {
   transfer: [{field: 'a', from: 'this', into: 'this', into_field: 'b', amount: 1}],
 };
 // What an object in the place of a plain value may hold: each word with a value that is right somewhere.
-const HELD = [...['thing', 'slot', 'field', 'value', 'count'].map((arg) => ({arg})), {next: 'side'}, {held: 'test:cup'}];
+const HELD = [...['thing', 'slot', 'field', 'value', 'count', 'duration'].map((arg) => ({arg})), {next: 'side'}, {held: 'test:cup'}];
 
 function taken(change) {
   const out = new Set();

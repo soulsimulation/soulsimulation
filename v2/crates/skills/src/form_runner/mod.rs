@@ -113,6 +113,7 @@ use replica::encode::{self, Name};
 use replica::hatch::Loaded;
 use replica::host::{Answers, Hatch, Host, Progress, Read, Skill};
 use replica::ids::Id;
+use replica::kinds::defined::TIME_MOST_US;
 use replica::kinds::newer;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value;
@@ -1593,8 +1594,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("link" | "unlink", _) => link(entry, change, e)?,
             ("timer", _) => {
                 let form = text(e.get("form"), "timer.form")?;
-                let after = match e.get("after_us") {
-                    Some(Value::Int(n)) if *n > 0 => i64::try_from(*n).ok(),
+                let given = (e.get("after_us").and_then(|v| v.get("arg"))).and_then(Value::str);
+                let after = match (given, e.get("after_us")) {
+                    // The length the act is given, within what a written one may be.
+                    (Some(a), _) => match args.get(a) {
+                        Some(Arg::Int(n)) if (1..=TIME_MOST_US).contains(&i128::from(*n)) => {
+                            Some(*n)
+                        }
+                        None => return refuse("arg-missing", a),
+                        _ => {
+                            return refuse(
+                                "arg-malformed",
+                                format!("{a}: a wait, 1 to {TIME_MOST_US} µs"),
+                            );
+                        }
+                    },
+                    (None, Some(Value::Int(n))) if *n > 0 => i64::try_from(*n).ok(),
                     _ => None,
                 }
                 .ok_or_else(|| Refusal {
