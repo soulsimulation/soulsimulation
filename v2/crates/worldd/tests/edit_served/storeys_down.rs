@@ -415,7 +415,7 @@ fn comes_up_first(
 }
 
 /// Six as tall as people are, mm: no two of them alike.
-const MIXED: [i64; 6] = [1_720, 1_840, 1_750, 1_700, 1_800, 1_760];
+const MIXED: [i64; 6] = [1_750, 1_800, 1_760, 1_750, 1_780, 1_770];
 
 /// The Souls of `w`, which isn't served yet, are as tall as `heights` has them, mm.
 fn of_heights(w: &Seeded, heights: &[i64]) {
