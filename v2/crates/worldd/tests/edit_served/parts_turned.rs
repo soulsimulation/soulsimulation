@@ -1,0 +1,120 @@
+//! #11488: a joined build's crew brings a part to its place however it lies turned there. It comes turned as the part is
+//! seated, and turns on the way only where the part has room to.
+use super::parts_anywhere::{Beside, Came, Crew, Lies, Plan, SHADE, USUAL, goes_up, goes_up_beside};
+
+/// A row of three arches with a span between each two, the middle one facing the other way: neither a shade nor a rack.
+const ARCADE: Plan = Plan {
+    file: "../../v2/crates/worldd/tests/edit_served/parts_turned/arcade",
+    hash: "25e8e5f38f7a81059e16ca1a6e450739ea63b6d3294e78cfdd7a03e10fc71757",
+};
+
+fn lay(parts: &[(&str, Lies)]) -> Vec<(String, Lies)> {
+    let named = |(label, at): &(&str, Lies)| ((*label).to_owned(), *at);
+    parts.iter().map(named).collect()
+}
+
+/// One arch of the shade alone, east of its place, lying at `yaw` thousandths of a degree, with `beside` about it.
+fn one_arch(tag: &str, yaw: i64, beside: &Beside<'_>) -> Came {
+    let lay = lay(&[("bent_a", (3_600, -1_500, yaw))]);
+    goes_up_beside(tag, SHADE, &lay, &Crew::of(vec![USUAL; 5]), beside, 1)
+}
+
+/// The arch goes in from each of 24 turns, 15 degrees apart. Before, at 60 degrees or more from its seat no place near by
+/// would do for its crew as it was turned: it stood with the arch for a minute and set it down again, every time.
+#[test]
+fn i11488_a_part_is_brought_to_its_place_however_it_lies_turned() {
+    let next = std::sync::atomic::AtomicI64::new(0);
+    let left = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|on| {
+        for _ in 0..4 {
+            on.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if k >= 24 {
+                        return;
+                    }
+                    let came = one_arch(&format!("turned-{k}"), k * 15_000, &Beside::default());
+                    if came.set != 1 || came.after > 30 {
+                        left.lock().unwrap().push((k * 15, came));
+                    }
+                }
+            });
+        }
+    });
+    let left = left.into_inner().unwrap();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Stools stand in two rows along the way to the arch's place: between them it passes only turned as it is seated. Its
+/// crew turns it before it comes in between.
+#[test]
+fn i11488_a_part_is_turned_where_there_is_room_for_it() {
+    let row = |z: i64| (0..5).map(move |k| ("eden:stool", (400 + k * 600, -1_500 + z, 0)));
+    let beside = Beside {
+        things: row(-1_100).chain(row(1_100)).collect(),
+        ..Beside::default()
+    };
+    let came = one_arch("turned-between", 90_000, &beside);
+    assert_eq!(came.set, 1, "{came:?}");
+}
+
+/// Stools stand close about the arch, which lies across the only gap between them: nobody can turn it there. It stays
+/// where it is, on the ground, and the build says that its crew has no way with it.
+#[test]
+fn i11488_a_part_with_no_room_to_turn_stays_and_the_build_says_why() {
+    let side = |x: i64| (0..7).map(move |k| ("eden:stool", (x, -3_300 + k * 600, 0)));
+    let end = |z: i64| [3_000, 3_600, 4_200].map(|x| ("eden:stool", (x, z, 0)));
+    let things = (side(2_450).filter(|s| s.1.1 != -1_500))
+        .chain(side(4_750))
+        .chain(end(-3_900))
+        .chain(end(900));
+    let beside = Beside {
+        things: things.collect(),
+        ..Beside::default()
+    };
+    let came = one_arch("turned-shut-in", 90_000, &beside);
+    assert_eq!(came.set, 0, "{came:?}");
+    assert!(came.most_said.1.contains("carry-load-blocked"), "{came:?}");
+}
+
+/// The first rail lies 30 degrees across the line between those who carry it. They are not sent where the rail itself has
+/// room beside a bent's post but the carry would not let them stand with it, or the rail is set down again for good.
+#[test]
+fn i11488_a_rail_held_across_is_not_sent_where_its_crew_may_not_stand() {
+    let lay = lay(&[
+        ("bent_a", (-6_292, 1_289, 210_000)),
+        ("bent_b", (4_382, -6_453, 300_000)),
+        ("rail_l", (6_618, -2_902, 30_000)),
+        ("rail_r", (-4_354, 2_908, 60_000)),
+        ("cloth", (-3_340, 6_223, 210_000)),
+    ]);
+    let came = goes_up("turned-rail", SHADE, &lay, &Crew::of(vec![USUAL; 5]), 4);
+    assert!(came.set >= 4, "{came:?}");
+}
+
+/// Somebody stands where the arch would sweep round, and stays for a minute and a half: nobody turns it through them, and
+/// it goes in once they have left.
+#[test]
+fn i11488_a_part_is_not_turned_through_somebody_who_stands_there() {
+    let beside = Beside {
+        souls: vec![(1_100, -2_500), (1_100, -500)],
+        until: Some(90),
+        ..Beside::default()
+    };
+    let came = one_arch("turned-somebody", 180_000, &beside);
+    assert!(came.set == 1 && came.after >= 90, "{came:?}");
+}
+
+/// The arcade's three arches lie turned 60, 90 and 180 degrees from their seats, and all three go up.
+#[test]
+fn i11488_an_arcades_arches_go_up_from_parts_that_lie_turned() {
+    let lay = lay(&[
+        ("arch_1", (4_500, -4_000, 60_000)),
+        ("arch_2", (5_000, 0, 270_000)),
+        ("arch_3", (4_500, 4_500, 180_000)),
+        ("span_1", (-4_000, -1_500, 0)),
+        ("span_2", (-5_500, 3_000, 90_000)),
+    ]);
+    let came = goes_up("turned-arcade", ARCADE, &lay, &Crew::of(vec![USUAL; 6]), 3);
+    assert!(came.set >= 3, "{came:?}");
+}
