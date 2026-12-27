@@ -7397,6 +7397,9 @@ mod passage_tests {
     }
 }
 
+#[path = "town_compared.rs"]
+pub mod compared;
+
 #[cfg(test)]
 #[path = "town_local_tests.rs"]
 mod local_tests;
