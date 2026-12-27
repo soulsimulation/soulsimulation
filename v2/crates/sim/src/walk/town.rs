@@ -906,8 +906,9 @@ impl Rebuilt {
     }
 }
 
-/// Why a body near a change was not placed on the changed ground. `body` is whose place it is when it has none there
-/// (#9747): for the world's own log. Who asked is told the refusal alone, since the body may be one it cannot see.
+/// Why a body near a change was not placed on the changed ground. `body` is whose place it is when it has none there, or
+/// one at another height (#9747): for the world's own log, and for who may see every body. Anybody else who asked is told
+/// the refusal alone, which names nobody.
 #[derive(Clone, Debug)]
 pub struct NotPlaced {
     pub name: &'static str,
@@ -987,9 +988,12 @@ impl RebindSurfaces {
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
             if moved.pose != pose {
-                return Err(
-                    refusal("edit.body-support-changed", "prepared support differs").into(),
-                );
+                return Err(NotPlaced {
+                    name: "edit.body-support-changed",
+                    detail: "a floor somebody stands on comes out at another height; next: ask again once nobody is on it"
+                        .into(),
+                    body: Some(before.moved.id),
+                });
             }
             out.push(crate::controller::PreparedRebind {
                 before: before.clone(),

@@ -511,6 +511,13 @@ test('#10175: a kind states 1 to 16 tops, each within its bounds but for 50 mm',
   for (const past of [{top_mm: 800}, {size_mm: [1400, 770]}, {at_mm: [0, 100]}]) assert.deepEqual(table([row, {...row, ...past}]), ['geometry.tops.1']);
 });
 
+test('#11070: a thing laid along a line says how it is walked: a hump from bank to bank, or level over water', () => {
+  const bridge = deck => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/places/bridge.json', import.meta.url)), 'utf8')); e.geometry.deck = deck; return F.validateEntry(e).map(f => f.path); };
+  for (const deck of [{width_mm: 3000}, {width_mm: 600, rise_mm: 0}, {width_mm: 2400, over_water_mm: 700, platform_mm: 5000}]) assert.deepEqual(bridge(deck), []);
+  for (const [deck, path] of [[{}, 'geometry.deck.width_mm'], [[3000], 'geometry.deck'], [{width_mm: 599}, 'geometry.deck.width_mm'], [{width_mm: 3000, rise_mm: 10001}, 'geometry.deck.rise_mm'], [{width_mm: 3000, high: 1}, 'geometry.deck.high'],
+    [{width_mm: 3000, rise_mm: 1400, over_water_mm: 700}, 'geometry.deck'], [{width_mm: 3000, platform_mm: 5000}, 'geometry.deck.platform_mm']]) assert.deepEqual(bridge(deck), [path]);
+});
+
 test('#10434: every number of a kind lies within the range the world takes', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');

@@ -48,7 +48,7 @@ use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
 use sim::ground::scene::{
-    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, FLOOR, GROUND,
 };
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
@@ -1022,6 +1022,8 @@ pub struct PreparedMaps {
     pub rebinds: Vec<sim::controller::PreparedRebind>,
     /// The (class, node) surfaces `rebinds` were placed on, kept for a reprepare (B12b) and released off the clock.
     pub surfaces: sim::walk::town::RebindSurfaces,
+    /// What a refusal calls the floors the change concerns (#11070), for who is told who stands there.
+    called: Option<Called>,
     /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
     pub here: u32,
 }
@@ -1072,7 +1074,9 @@ impl PreparedMaps {
             sim::edit::commit_classes(&mut preview, &mut reserved, planned, souls, 0, classes)?
                 .part;
         let kept = kept.and_then(|k| k.reuse(&part, source.ground, &source.stamp, &source.basis));
-        Self::prepare_rebuilt(copy, part, source, movers, kept)
+        let edit = &planned.checked.edit;
+        let named = told(edit.actor, edit.claim.is_some());
+        Self::prepare_rebuilt(copy, part, source, movers, kept, named)
     }
 
     /// The same preparation for an undo's or a redo's part, whose guard on the checker's town built the ground `kept`
@@ -1085,7 +1089,10 @@ impl PreparedMaps {
         movers: &[sim::controller::BuildBasis],
     ) -> Result<Self, replica::edit::Refused> {
         let kept = kept.and_then(|k| k.reuse(&part, source.ground, &source.stamp, &source.basis));
-        Self::prepare_rebuilt(copy, part, source, movers, kept)
+        // Nobody undoes under a claim.
+        let by = part.effects.first().map(|e| e.envelope.actor);
+        let named = by.is_some_and(|by| told(by, false));
+        Self::prepare_rebuilt(copy, part, source, movers, kept, named)
     }
 
     /// The same preparation for a part already made off the clock (a set-down's, #3604), not an edit's plan.
@@ -1095,7 +1102,7 @@ impl PreparedMaps {
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
     ) -> Result<Self, replica::edit::Refused> {
-        Self::prepare_rebuilt(copy, part, source, movers, None)
+        Self::prepare_rebuilt(copy, part, source, movers, None, false)
     }
 
     /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
@@ -1112,7 +1119,7 @@ impl PreparedMaps {
         let rebuilt = Self::cut_on((tree, header), &part, source)?;
         let affected = movers.iter().filter(|b| rebuilt.affects(b, source.ground));
         near.extend(affected.map(|b| b.moved.id));
-        Self::rebound(rebuilt, part, source, movers)
+        Self::rebound(rebuilt, part, source, movers, None)
     }
 
     fn cut_on(
@@ -1136,19 +1143,22 @@ impl PreparedMaps {
     }
 
     /// The ground for `part`: `kept` when the plan's guard already built it (#3743), else built here; then the rebinds.
+    /// `named`: a refusal says who stands in the way, and on what.
     fn prepare_rebuilt(
         copy: &Replica,
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
         kept: Option<Rebuilt>,
+        named: bool,
     ) -> Result<Self, replica::edit::Refused> {
         let rebuilt = match kept {
             Some(r) => r,
             None => Self::cut_on((copy.tree(), copy.header()), &part, source)?,
         };
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
-        Self::rebound(rebuilt, part, source, movers)
+        let called = named.then(|| called(copy.tree(), &rebuilt.touched));
+        Self::rebound(rebuilt, part, source, movers, called)
     }
 
     fn rebound(
@@ -1156,10 +1166,11 @@ impl PreparedMaps {
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
+        called: Option<Called>,
     ) -> Result<Self, replica::edit::Refused> {
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
-            .map_err(not_placed)?;
+            .map_err(|r| not_placed(r, movers, called.as_ref()))?;
         let (live, worker) = rebuilt.into_pair();
         let checker = Some(live.copy());
         Ok(Self {
@@ -1172,6 +1183,7 @@ impl PreparedMaps {
             checker,
             rebinds,
             surfaces,
+            called,
             here: 0,
         })
     }
@@ -1192,26 +1204,65 @@ impl PreparedMaps {
         &mut self,
         current: &[sim::controller::BuildBasis],
     ) -> Result<(), replica::edit::Refused> {
+        let refused = |r| not_placed(r, current, self.called.as_ref());
         if self.surfaces.hold(current) {
-            self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+            self.rebinds = self.surfaces.place(current).map_err(refused)?;
             return Ok(());
         }
         let (surfaces, rebinds) = self
             .live()?
             .prepare_rebind_surfaces(current, self.ground)
-            .map_err(not_placed)?;
+            .map_err(refused)?;
         (self.surfaces, self.rebinds) = (surfaces, rebinds);
         Ok(())
     }
 }
 
-/// A change refused for a body it leaves with no place (#9747): the world's own log names the body, the answer does not,
-/// since who asked may not know of it.
-fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
+/// What a refusal calls the floors a change concerns, each by its node.
+type Called = BTreeMap<Id, String>;
+
+/// Whether a refusal may tell `actor` which Soul stands in the way of its change (#11070): the world's creator, who sees
+/// every body. Not a claim's helper, which edits `under_claim`, nor an operator of the site: a body may be one they cannot
+/// see (#9747).
+fn told(actor: Actor, under_claim: bool) -> bool {
+    matches!(actor, Actor::Creator(_)) && !under_claim && !replica::operator::acts(actor)
+}
+
+/// Each of `floors` as a refusal calls it: the thing it is a floor of, or itself for one that is no thing's part.
+fn called(tree: &Tree, floors: &BTreeSet<Id>) -> Called {
+    let thing = |floor: Id| {
+        let n = tree.handle(floor).and_then(|h| tree.node(h));
+        let part = n.filter(|n| plain(n.kind().as_str()) == FLOOR);
+        part.and_then(|n| n.parent()).unwrap_or(floor)
+    };
+    let named = |floor: &Id| (*floor, crate::decks::called(tree, thing(*floor)));
+    floors.iter().map(named).collect()
+}
+
+/// A change refused for a body it leaves with no place, or one at another height (#9747): the world's own log names the
+/// body. The answer does too, with what it is on, for who has the floors `called` ([`told`]); it names nobody to anybody
+/// else.
+fn not_placed(
+    r: sim::walk::town::NotPlaced,
+    movers: &[sim::controller::BuildBasis],
+    called: Option<&Called>,
+) -> replica::edit::Refused {
+    let show = replica::world_model::show;
+    let mut detail = r.detail.clone();
+    if let (Some(body), Some(called)) = (r.body, called) {
+        let on = movers.iter().find(|b| b.moved.id == body);
+        let on = on.map(|b| b.moved.pose.frame.node);
+        let on = on.map(|n| match called.get(&n) {
+            Some(thing) => format!(" is on {thing}"),
+            None => format!(" is on node {}", show(n)),
+        });
+        let on = on.unwrap_or_default();
+        detail = format!("Soul {}{on}: {}", show(body), r.detail);
+    }
     if let Some(body) = r.body {
         eprintln!(
             "worldd: a change has no ground for {}: {}: {}",
-            replica::world_model::show(body),
+            show(body),
             r.name,
             r.detail
         );
@@ -1219,7 +1270,7 @@ fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
     replica::edit::Refused {
         op: None,
         name: r.name,
-        detail: r.detail,
+        detail,
     }
 }
 

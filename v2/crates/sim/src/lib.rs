@@ -16,6 +16,7 @@ pub mod compare;
 pub mod controller;
 pub mod courses;
 pub mod daylight;
+pub mod decks;
 pub mod edit;
 pub mod expiry;
 pub mod forms;
