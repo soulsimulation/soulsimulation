@@ -288,6 +288,8 @@ type View = {
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
+  /** How far the head of who lies settled on a bed was tipped last, and where (`headOnBed`). */
+  headTip?: { key: string; tip: number };
   /** #11075: the same for a sleeper on the ground, once it is settled. */
   asleepCache?: Partial<Record<AsleepPart, RestCache>>;
   stairShoes?:ReturnType<typeof stairShoeRefs>;
@@ -3437,16 +3439,19 @@ function headAndTrunk(v: View): { head: VertexRefs; trunk: VertexRefs } {
 }
 /** #11264: whoever lies with their back on a bed lies on it with their head too: it is behind the back's line, so it comes up at the neck as far as
  *  that takes (by share `k`), HEAD_UP at most. */
-const HEAD_UP = .95;
+const HEAD_UP = .95, /** lying still from then on, s */ HEAD_SETTLED = 3;
 function headOnBed(v: View, floor: number, k: number): void {
   const head = v.spine?.head, refs = headAndTrunk(v).head; if (!head || !refs.length) return;
   const pivot = head.getWorldPosition(V()), crown = pivot.clone().sub(v.spine!.body.getWorldPosition(V())).setY(0); if (crown.lengthSq() < 1e-4) return;
-  crown.normalize(); const axis = V().crossVectors(crown, UP), rest = head.quaternion.clone(), at = V(); let tip = 0;
+  crown.normalize(); const axis = V().crossVectors(crown, UP), rest = head.quaternion.clone(), at = V(), key = v.restCache!.key, settled = k >= 1 && (v.since ?? Infinity) > HEAD_SETTLED;
+  // (settled, it goes on from where it was: one look at the head's points a picture in place of up to five)
+  let tip = settled && v.headTip?.key === key ? v.headTip.tip : 0; if (tip > 0) turn(head, axis, tip);
   for (let n = 0; n < 5; n++) {
     let need = 0, lever = 0; eachSkinnedWorld(refs, _vp, (p) => { const under = floor + 0.012 - p.y; if (under > need) { need = under; lever = at.copy(p).sub(pivot).dot(crown); } });
     if (need < 0.002 || tip >= HEAD_UP) break;
     tip = Math.min(HEAD_UP, tip + need / Math.max(0.08, lever)); head.quaternion.copy(rest); turn(head, axis, tip);
   }
+  v.headTip = settled ? { key, tip } : undefined;
   if (tip > 0 && k < 1) { head.quaternion.copy(rest); turn(head, axis, tip * k); }
 }
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
