@@ -15732,7 +15732,9 @@ pub fn start<S: Storage + 'static>(
             )
             .with_loads(&engine_entries)
             .with_laid(&cfg.laid);
-            let mut effects = engine.starting_geometry(world.tree(), body_start)?;
+            let catalogue = cfg.wear.as_ref().map(|w| &w.catalogue);
+            let at = (world.tree(), &engine_header, body_start);
+            let mut effects = crate::decks::at_start(&engine, at, catalogue)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }

@@ -633,6 +633,8 @@ pub(crate) struct Built {
     carried: BTreeMap<String, bool>,
     /// What its facts say of the points their things list, for the start's geometry (#10458).
     laid: Arc<import_eden::FactPlaces>,
+    /// The bodies the world admits, by which the start's geometry knows how wide each Soul is: set by `serve` (#11141).
+    catalogue: skills::wear::Catalogue,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -1007,6 +1009,7 @@ fn build_from(
         anew: Vec::new(),
         carried,
         laid: Arc::new(im.laid),
+        catalogue: Default::default(),
     })
 }
 
@@ -1450,7 +1453,9 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
     )
     .with_laid(&built.laid);
-    let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
+    let at = (live.tree(), &built.header, 0);
+    let mut geometry =
+        worldd::decks::at_start(&engine, at, Some(&built.catalogue)).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -5704,6 +5709,7 @@ fn serve(args: &[String]) -> R<()> {
         stock.as_ref(),
         false,
     )?;
+    built.catalogue = catalogue.clone();
     if stock.is_some() {
         println!(
             "stock: {} containers stocked, {} library words",
