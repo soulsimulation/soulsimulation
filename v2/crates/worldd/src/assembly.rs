@@ -121,6 +121,7 @@ use over::on_legs;
 use std::collections::BTreeMap;
 
 use crate::engine::metres;
+use replica::edit::CUTS_OFF;
 use replica::effects::{Actor, Cause, Effect, Header, Refusal};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
@@ -328,6 +329,14 @@ pub struct Setting {
     pub walks: Vec<Walk>,
 }
 
+impl Setting {
+    /// Whether `body` is one of its carriers: one who stands, walks beside the part or steps off its line.
+    fn carries(&self, body: Id) -> bool {
+        let walks = self.asides.iter().map(|a| &a.walk).chain(&self.walks);
+        self.holding.contains(&body) || walks.into_iter().any(|w| w.body == body)
+    }
+}
+
 /// A carrier of a fed part stepping off its line where it let go ([`STEP_ASIDE`]): its walk, when it sets off and when
 /// it is there (µs, the world's clock on the way in), whether it has set off, and whether it has turned back (the
 /// set-in stopped: it steps back onto the line as the way back passes the time it stepped off, so it is there to take
@@ -500,6 +509,10 @@ pub struct Assembly {
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
+    /// Where a carrier ended that a part seated in a place would have shut in (#11474), by plan and place, with how many
+    /// parts the plan held then: no crew ends there, or where one walks straight to from there, while it holds as many.
+    /// Learned when the world refuses the seating ([`Assembly::would_shut_in`]). In memory only.
+    shut_in: BTreeMap<(Id, u64), (usize, Vec<Vec3>)>,
 }
 
 /// What slot `slot` of `node` holds on `tree`, if anything (#5373).
@@ -1417,6 +1430,9 @@ pub(crate) const STALLED_AT_REST: Micros = 10_000_000;
 /// before the world sets its part down and passes the place over, µs of world time: long enough for the body to walk
 /// off or a Soul to take the thing. A refusal that states no fact is given the same time ([`Stall::of`]).
 pub(crate) const STALLED_CLEARABLE: Micros = 60_000_000;
+
+/// How many points at which a carrier would be shut in are kept for one place (#11474): the oldest goes first.
+const SHUT_IN_KEPT: usize = 8;
 
 /// #8717: how long a place is passed over when its reason names nothing whose move would have it tried again, µs of
 /// world time.
@@ -3296,10 +3312,37 @@ enum Unfed {
     Load([(Vec3, Quat); 2]),
 }
 
-/// Whether a body with its feet at a point would have the part, seated, too low over its head there, though it is over a
-/// usual one (#8145).
-type Under<'a> = &'a dyn Fn(Id, Vec3) -> bool;
-const NOBODY_UNDER: Under<'static> = &|_, _| false;
+/// Why a body with its feet at a point can't stay there with the part seated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unfit {
+    /// The part would be too low over its head there, though it is over a usual one (#8145).
+    Low,
+    /// It would have no way out from there ([`Assembly::shut_in`], #11474).
+    Shut,
+}
+
+impl Unfit {
+    /// The refusal of a put that would end with carrier `body` there.
+    fn refusal(self, body: Id) -> Refusal {
+        match self {
+            Unfit::Low => {
+                let why = "would stand under it, its head too high for that";
+                refusal(OCCUPIED, format!("{} {why}", show(body)))
+            }
+            Unfit::Shut => shuts_in(body, "it"),
+        }
+    }
+}
+
+/// The refusal of a seating that would leave `body` no way out (#11474), `part` the part in words.
+fn shuts_in(body: Id, part: &str) -> Refusal {
+    let body = show(body);
+    let why = format!("{body} would have no way out from where it stands with {part} in its place");
+    refusal(CUTS_OFF, why)
+}
+
+type Under<'a> = &'a dyn Fn(Id, Vec3) -> Option<Unfit>;
+const NOBODY_UNDER: Under<'static> = &|_, _| None;
 /// How much sooner each end is that is tried for a carrier who would end `under` the part, µm.
 const SHORT_STEP: i64 = 50_000;
 
@@ -3486,7 +3529,7 @@ fn fed_by<T>(
             Vec3::new(k(c.feet.x, beside.x), c.feet.y, k(c.feet.z, beside.z))
         };
         let ends = (1..=far).rev().step_by(SHORT_STEP as usize).map(short);
-        ends.filter(|p| !under(c.body, *p) && walkable(c.body, c.feet, *p))
+        ends.filter(|p| under(c.body, *p).is_none() && walkable(c.body, c.feet, *p))
             .find_map(|to| {
                 let walk = Walk {
                     body: c.body,
@@ -3514,7 +3557,7 @@ fn fed_by<T>(
             }
         }
         let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
-        if under(c.body, if out { beside } else { c.feet })
+        if under(c.body, if out { beside } else { c.feet }).is_some()
             && let Some((walk, feet)) = out_from_under(c, beside)
         {
             walks.push(walk);
@@ -3607,12 +3650,9 @@ fn fed_by<T>(
         let mut all = asides.iter().map(|(w, _)| w).chain(&walks);
         all.find(|w| w.body == c.body).map_or(c.feet, |w| w.to)
     };
-    if let Some(c) = carriers.iter().find(|c| under(c.body, ends(c))) {
-        let why = format!(
-            "{} would stand under it, its head too high for that",
-            show(c.body)
-        );
-        return Err(refusal(OCCUPIED, why));
+    let unfit = |c: &Carrier| Some(under(c.body, ends(&c))?.refusal(c.body));
+    if let Some(r) = carriers.iter().find_map(unfit) {
+        return Err(r);
     }
     Ok(Fed {
         before: before.to_vec(),
@@ -4556,6 +4596,7 @@ impl Assembly {
             committing: BTreeMap::new(),
             ready: Vec::new(),
             waits_started: false,
+            shut_in: BTreeMap::new(),
             refused: Vec::new(),
             stopped: Vec::new(),
             moved: Vec::new(),
@@ -5497,8 +5538,25 @@ impl Assembly {
             )
             .map_err(|e| refusal("seating.unread", e))
         };
+        // #11474: whether a body at `at` would be shut in, for all this place has taught: one was that stood at one of
+        // the points kept, and there is a straight way from there to here with the part in its place.
+        let shut = {
+            let goal = slot.and_then(|s| self.shut_in.get(&(to, s)));
+            goal.filter(|(held, _)| *held == filled(tree, to))
+                .map(|(_, points)| points.clone())
+                .unwrap_or_default()
+        };
+        let shut_there = |body: Id, at: Vec3| {
+            let room = room_of(around, body);
+            shut.iter().any(|p| {
+                on_plan(*p, at) <= i128::from(skills::route::AT_SPOT)
+                    || (around.clear)(tree, *p, at, room.radius)
+                        && (along(*p, at, ADMIT_STEP).into_iter())
+                            .all(|q| !cut_by(room, q).unwrap_or(true))
+            })
+        };
         // #8145: whether the part would be too low over `body` at `at`, though over a usual head.
-        let under = |body: Id, at: Vec3| {
+        let low = |body: Id, at: Vec3| {
             let room = room_of(around, body);
             let usual = Room {
                 high: sim::ground::BODY_HIGH,
@@ -5511,6 +5569,10 @@ impl Assembly {
                 w.record.site_boxes();
             }
             cut_by(room, at).unwrap_or(true) && !cut_by(usual, at).unwrap_or(false)
+        };
+        let under = |body: Id, at: Vec3| match low(body, at) {
+            true => Some(Unfit::Low),
+            false => shut_there(body, at).then_some(Unfit::Shut),
         };
         type Way = Result<Vec3, Option<replica::kinds::sizes::Size>>;
         let retake = |c: &Carrier, base: Vec3| -> R<Way> {
@@ -5574,6 +5636,7 @@ impl Assembly {
                 at,
             )
             .is_ok_and(|inside| !inside)
+                && !shut_there(body, at)
         };
         let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         // A set-in swings its part no further than a feed does. A build's crew that holds it further round finds no place
@@ -5615,6 +5678,18 @@ impl Assembly {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
+        // One who would be shut in where a straight set-in leaves it: the crew looks for another place to put it from.
+        let straight = straight.and_then(|walks| {
+            let ends = |c: &Carrier| {
+                let walk = walks.iter().find(|w| w.body == c.body);
+                walk.map_or(c.feet, |w| w.to)
+            };
+            let shut = rest.iter().find(|c| shut_there(c.body, ends(c)));
+            match shut {
+                Some(c) => Err(Unfit::Shut.refusal(c.body)),
+                None => Ok(walks),
+            }
+        });
         // #8511: a part goes into a place of an assembly on a way clear of installed material: the straight set-in is
         // swept as a feed's legs are (`feed.clear`), and one that is blocked is not taken (a resting part is fed
         // instead, below).
@@ -5973,7 +6048,7 @@ impl Assembly {
                         // carries the crew there and asks again): the feed's is for a part with no such place.
                         let mut just_fed = None;
                         let near = match r.name {
-                            "part.grip-out-of-reach" | "part.out-of-reach" => {
+                            "part.grip-out-of-reach" | "part.out-of-reach" | CUTS_OFF => {
                                 let clear =
                                     |a, b| (feed.clear)(&*tree, (a, node.1), (b, node.1)).is_ok();
                                 match look(
@@ -6078,7 +6153,10 @@ impl Assembly {
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
             (Err(mut r), None)
-                if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
+                if matches!(
+                    r.name,
+                    "part.grip-out-of-reach" | "part.out-of-reach" | CUTS_OFF
+                ) =>
             {
                 if let Some(p) = look(&*tree, 0, false, &|a, b| {
                     feed.is_none_or(|f| (f.clear)(&*tree, (a, node.1), (b, node.1)).is_ok())
@@ -8029,6 +8107,40 @@ impl Assembly {
             tested,
         };
         self.stalls.turned_back(activity, now, why, stood);
+    }
+
+    /// The seating of crew `activity`'s part is refused at its commit for `body`, who stands at `at` and would have had
+    /// no way out from there (#11474): the refusal that says so. For one of its own carriers the crew's next put ends
+    /// nobody there. What it searched for ends too: that answer may be the same way.
+    pub(crate) fn would_shut_in(
+        &mut self,
+        tree: &Tree,
+        activity: Id,
+        (body, at): (Id, Option<Vec3>),
+    ) -> Option<Refusal> {
+        let s = self.committing.get(&activity)?;
+        let refusal = shuts_in(body, &show(s.part));
+        let goal = s.target.to;
+        if let (true, Some(at), Some(slot)) = (s.carries(body), at, goal.slot) {
+            self.learn_shut_in(tree, activity, (goal.node, slot), at);
+        }
+        let tested = Some(Tested::Body(body));
+        Some(self.keep_stated(activity, Stated { refusal, tested }))
+    }
+
+    fn learn_shut_in(&mut self, tree: &Tree, activity: Id, (plan, slot): (Id, u64), at: Vec3) {
+        let held = filled(tree, plan);
+        let known = self.shut_in.entry((plan, slot)).or_default();
+        if known.0 != held {
+            *known = (held, Vec::new());
+        }
+        known.1.push(at);
+        if known.1.len() > SHUT_IN_KEPT {
+            known.1.remove(0);
+        }
+        self.searches.remove(&activity);
+        self.feeds.remove(&activity);
+        self.kept.remove(&activity);
     }
 
     /// Why crew `activity`'s last put was turned back, and where the body it names stood then, once its time is up: it
@@ -10173,7 +10285,10 @@ mod tests {
         // #8145: for bodies whose heads are higher than the part goes in, the walker stops at the first of its steps
         // clear of it, its hold in reach all the way. Where it could not hold on from there, the feed is refused by name.
         let under =
-            |room: i64| move |_: Id, p: Vec3| p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
+            |room: i64| move |_: Id, p: Vec3| {
+                let below = p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
+                below.then_some(Unfit::Low)
+            };
         let short = fed_stating(&(), &crew, from, to, &feed, &under(290_000), &mut None);
         let short = short.expect("fed to a taller crew");
         assert_eq!(short.walks.len(), 1);
