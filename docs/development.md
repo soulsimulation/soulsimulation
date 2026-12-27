@@ -140,7 +140,7 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 ```sh
 worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
 worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own weather again
+worldd addon --dir <run>/world --clear                         # the engine's own again: weather and pace
 ```
 
 It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:

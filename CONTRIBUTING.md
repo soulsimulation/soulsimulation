@@ -62,9 +62,9 @@ your own first. Handed in and accepted, it is part of the official sources, and 
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
 `v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of them,
-or `paces.json` with some walks and the pace of each. `worldd addon --check v2/addons/<name>` says at home what the first
-step will say. No recording is needed: a rule only chooses among weathers and paces the page already draws. Four steps
-follow:
+or `paces.json` with some walks and the pace of each, one of the two and never both. `worldd addon --check
+v2/addons/<name>` says at home what the first step will say. No recording is needed: a rule only chooses among weathers and
+paces the page already draws. Four steps follow:
 
 1. **A program looks.** Only its own folder changed; it says whether the add-on is new or one that is there already. The
    module, built again from `rule.rs` alone, is the same byte for byte. A world takes it: it imports nothing, so it has no

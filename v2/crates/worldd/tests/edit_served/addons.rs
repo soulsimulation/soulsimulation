@@ -199,6 +199,11 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     assert_eq!(until_written(&w.dir, 1), std::slice::from_ref(&on));
     drop(s);
 
+    // A word that is no question clears nothing.
+    let wished = std::fs::read_to_string(&meta).unwrap();
+    let e = addon(&w.dir, &["--clear", "paces"]).unwrap_err();
+    assert!(e.contains("--clear paces: no rule is called so"), "{e}");
+    assert_eq!(std::fs::read_to_string(&meta).unwrap(), wished);
     // The one for paces cleared by itself: the weather's stays.
     let line = addon(&w.dir, &["--clear", "pace"]).unwrap();
     assert_eq!(line, "pace: the core's own, from the next start");

@@ -479,8 +479,12 @@ fn set(args: &[String]) -> R<String> {
             Ok(format!("{}: {name}, from the next start", question.word()))
         }
         ([], true, false) => {
-            let one =
-                (Question::ALL.into_iter()).find(|q| arg("--clear").is_some_and(|a| a == q.word()));
+            // A word after it that is no question clears nothing, least of all everything.
+            let word = arg("--clear").filter(|a| !a.starts_with("--"));
+            let one = word.and_then(|w| Question::ALL.into_iter().find(|q| q.word() == w));
+            if let (Some(word), None) = (word, one) {
+                return Err(format!("--clear {word}: no rule is called so; {usage}"));
+            }
             // With none named, each it has a wish for, and the weather in any case.
             let has = |q: &Question| {
                 *q == Question::Weather
