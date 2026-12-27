@@ -32,7 +32,10 @@ fn offered(tag: &str, plan: usize, souls: u64, asked: &[usize]) -> Offered {
     // A Soul has its body with its first act: each steps to a place of its own, beside the site.
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     for (k, h) in hands.iter_mut().enumerate() {
-        let (dx, dz) = (4_000 + 1_000 * (k as i64 % 4), 5_000 + 1_000 * (k as i64 / 4));
+        let (dx, dz) = (
+            4_000 + 1_000 * (k as i64 % 4),
+            5_000 + 1_000 * (k as i64 / 4),
+        );
         h.walk_to(w.ground, v3((x - dx) * 1000, 0, (z - dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "a step beside the site: {got:?}");
