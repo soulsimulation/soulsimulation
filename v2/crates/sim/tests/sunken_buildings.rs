@@ -60,7 +60,8 @@ fn level_to(foot: i32) -> impl Fn(i32, i32) -> i32 {
 struct House {
     /// The upper floor over the foot, mm.
     up: i64,
-    /// Where the wall over the front door begins over the foot, mm, and how far it reaches along x.
+    /// Where the wall over the front door begins over the foot, mm, and how far it reaches along x: none where it
+    /// would begin no lower than the storey above.
     head: (i64, [i64; 2]),
     /// How far a porch reaches before the front door, mm from the middle: 0 for none.
     porch: i64,
@@ -85,7 +86,6 @@ fn world(foot: i64, h: House, land: &Land) -> String {
     let mut solids = vec![
         format!("[-2550,2890,1950,110,0,0,{wall}]"),
         format!("[2550,2890,1950,110,0,0,{wall}]"),
-        format!("[{},2890,{},110,0,{head},{wall}]", (x0 + x1) / 2, (x1 - x0) / 2),
         format!("[0,-2890,4500,110,0,0,{}]", 2 * wall),
         format!("[-4390,0,110,2780,0,0,{wall}]"),
         format!("[4390,0,110,2780,0,0,{wall}]"),
@@ -93,6 +93,10 @@ fn world(foot: i64, h: House, land: &Land) -> String {
         format!("[-3585,2890,915,110,0,{wall},{}]", 2 * wall),
         format!("[-2170,2890,500,110,0,{},{}]", wall + 2_200, 2 * wall),
     ];
+    if head < wall {
+        let (middle, half) = ((x0 + x1) / 2, (x1 - x0) / 2);
+        solids.push(format!("[{middle},2890,{half},110,0,{head},{wall}]"));
+    }
     let floor = |l: i64, y: i64, [z0, z1]: [i64; 2], x: i64| {
         format!(r#"{{"level":{l},"y":{y},"polygon":[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]}}"#)
     };
@@ -175,19 +179,24 @@ fn enter(houses: &[(&str, House)], feet: &[i64]) {
     let mut shut = Vec::new();
     for &foot in feet {
         for (what, h) in houses {
-            if let Err(e) = walked(foot, *h, &level_to(foot as i32), YARD, To::Inside) {
-                shut.push(format!("{what}, its foot at {foot} mm: {e}"));
+            for up in [2_900, 3_100] {
+                let h = House { up, ..*h };
+                if let Err(e) = walked(foot, h, &level_to(foot as i32), YARD, To::Inside) {
+                    shut.push(format!("{what}, its foot at {foot} mm, its upper floor {up} mm over it: {e}"));
+                }
             }
         }
     }
     assert!(shut.is_empty(), "nobody gets in:\n{}", shut.join("\n"));
 }
 
-fn houses() -> [(&'static str, House); 5] {
+fn houses() -> [(&'static str, House); 6] {
     let porch = House { porch: 4_600, ..PLAIN };
     let balcony = House { balcony: true, ..porch };
+    let open = House { head: (i64::MAX, [0, 0]), ..PLAIN };
     [
         ("a plain house", PLAIN),
+        ("only the storey above over the door", open),
         ("a porch", porch),
         ("a balcony over the porch", balcony),
         ("a balcony with rails over the porch", House { rails: true, ..balcony }),
