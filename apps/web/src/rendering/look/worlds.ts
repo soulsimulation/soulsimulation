@@ -7,7 +7,7 @@ import { tiered } from './tiered.ts';
 export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   'verdelis-eden-1': {
     on: true,
-    phone: ['detail', 'subjects', 'glass'],
+    phone: ['detail', 'subjects', 'glass', 'ground'], // of the ground: what is tended, a hair nearer, #11399
 
     // what the look applies to: one line per subject (groups/subjects.ts)
     subjects: {
