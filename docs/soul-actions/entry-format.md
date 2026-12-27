@@ -1449,7 +1449,11 @@ not prove visible contact.
   thing (its place is the body's already) and is not refused by another run holding the thing whole. So every member's
   part runs at once and a form that changes the thing (the bread passed) is not kept waiting; so is the `steer` of the
   bicycle, canoe, motorboat, narrowboat, rowing boat and sailboat when steered from a seat, which no longer holds the
-  whole vehicle. A body in no place of the thing, or a form with an effect, reserves the thing as before.
+  whole vehicle. A form with an effect reserves the thing as before. Done by a body in no place of the thing, a form of
+  walks, waits and moves with no effect (a push of a swing, a game on one side of a net) reserves only the points it
+  walks to or reaches for (#11315): others sit down there, use the thing and change it meanwhile. Another act that goes to
+  one of those points is refused `thing-reserved`, and so is one that would take the thing away, set a field the first
+  one's needs read, or fill a place they need free.
 - **turn** (souls#7921) says when it is the role's turn, in a game whose sides take turns: a state field of this entry
   and a value of it, the shape of a part's `while` (`{"field": "turn", "is": "dark"}`), or, for an enum field one of
   whose values is the role's own name, the field alone (`{"field": "turn"}`: white's turn while `turn` is `white`).
