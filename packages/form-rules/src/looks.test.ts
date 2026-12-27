@@ -94,3 +94,10 @@ test('a world time past 2^53 microseconds is read as a big integer', () => {
 test('a timed field passes the page hook as its three numbers, untouched', () => {
   assert.deepEqual(declaredState({ level: { value: 0, per_s: 16, set_us: 5000000 } }, { level: 'permille' }), { level: { value: 0, per_s: 16, set_us: 5000000 } });
 });
+
+test('a row that turns a part whole times goes on turning beyond its range; any other stops at its ends', () => {
+  const turned = (to: [number, number], minute: number) => looks({ table: [{ part: 'hand', field: 'minute', do: 'rotate', axis: 'z', range: [0, 3600], to }], state: { minute } }).hand!.rotate_mdeg![2];
+  assert.deepEqual([0, 900, 3600, 4500, 36_900, -900].map((m) => turned([0, -360_000], m)), [0, -90_000, 0, -90_000, -90_000, -270_000]);
+  assert.deepEqual([4500, -900].map((m) => turned([0, 720_000], m)), [180_000, 540_000]);
+  assert.deepEqual([4500, -900].map((m) => turned([0, -90_000], m)), [-90_000, 0]);
+});

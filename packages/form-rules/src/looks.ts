@@ -207,7 +207,10 @@ function amountOf(row: LookRow, state: Record<string, Value>, input: LooksInput)
   if (row.at) return row.at[String(v)];
   if (!isInt(v) || !row.range || !row.to) return undefined;
   const [lo, hi] = row.range, [a, b] = row.to;
-  const t = clamp(v, lo, hi) - lo;
+  // a row that turns a part whole times goes on turning beyond its range (a clock's hand by the time, a wheel by the way
+  // it has rolled): its two ends are one place, so nothing jumps
+  const round = row.do === 'rotate' && a !== b && (Number(b) - Number(a)) % 360_000 === 0;
+  const t = round ? (((v - lo) % (hi - lo)) + (hi - lo)) % (hi - lo) : clamp(v, lo, hi) - lo;
   if (typeof a === 'string' || typeof b === 'string') return t * 2 < hi - lo ? a : b;
   return lerp(a, b, t, hi - lo);
 }

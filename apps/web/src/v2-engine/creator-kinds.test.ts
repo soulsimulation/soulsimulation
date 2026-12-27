@@ -522,6 +522,17 @@ test('#10528: every kind that can be taken by its one grip is drawn in its own s
   assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740992' } })!.state.water, 9007199254740992);
 });
 
+test('a value that changes with time goes to the picture as its three numbers, and is sent once', () => {
+  const entry = { format: 'souls-entry/1', kind: 'mine:clock', owner: 'thing', text: { card: 'A clock.' }, geometry: { bounds_mm: [1000, 1000, 200] }, state: { minute: { n: 28, type: 'timed', unit: 'mdeg', default: { value: 0, per_s: 6000, set_us: 0 } } },
+    looks: { shape: { shapes: [{ kind: 'box', at: [0, 500, 0], size: [1000, 1000, 100] }, { kind: 'box', at: [0, 700, 80], size: [40, 400, 20], role: 'needle', pivot: [0, 500, 80] }] }, table: [{ part: 'needle', field: 'minute', do: 'rotate', axis: 'z', range: [0, 360000], to: [0, -360000] }] } };
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 1, model: { entities: new Map<string, Record<string, unknown>>(), defs: new Map<string, unknown>(), resolvedDef: () => undefined } };
+  const root = { id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null }, held = { value: 5, per_s: 6000, set_us: 1_798_000_000_000_000 };
+  k.apply([root, { id: 'kk', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null, defines: 'mine:clock@aa', entry: new TextEncoder().encode(JSON.stringify(entry)) }, { id: 'aa11.1', kind: 'mine:clock@aa', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null, fields: { 28: held } }] as never, []);
+  const sent: Record<string, unknown>[] = [], next = () => { const d = k.next(layer as never, 2); for (const e of (d?.diff.upserts ?? []) as unknown as Record<string, unknown>[]) { sent.push(e); layer.model.entities.set(e.id as string, e); } for (const x of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(x.ref, x); };
+  next(); next(); next();
+  assert.equal(sent.length, 1); assert.deepEqual((sent[0].state as Record<string, unknown>).minute, held);
+});
+
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {
   const { readFileSync } = await import('node:fs');
   const { followedText } = await import('./followed-text.ts');
