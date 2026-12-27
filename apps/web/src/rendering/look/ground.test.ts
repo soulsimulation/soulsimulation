@@ -6,7 +6,7 @@ import { EARTH_IS, landColour, landColours, likeLand, ofEarth } from './ground/e
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
-import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
+import { CLASSES, hash, shadeMaterial, STEP, stoneGeometry, stoneMaterial, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
@@ -15,15 +15,16 @@ import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type F
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { dressing } from './first-load.ts';
-import { dress, findGround, ground, laidOn, overPicture, undress } from './groups/ground.ts';
+import { dress, findGround, laidByHand, ground, laidOn, overPicture, undress } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import './groups/bounce.ts';
 import { chooseSubjects } from './groups/reflections.ts';
-import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
-import { resolveLook } from './record.ts';
+import { lookFrames, lookPatches, type LookFrameContext, type LookPatchContext, type LookShader } from './registry.ts';
+import { entryFor, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
+import { GroundDetail, LAYER } from './ground/detail.ts';
 
 const mesh = (name: string, material: THREE.Material = new THREE.MeshStandardMaterial()) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };
 
@@ -65,6 +66,12 @@ void test('ground is what the record names; glass, bodies that walk and its own 
   assert.deepEqual(found.ground, [plain]); assert.deepEqual(found.standing.map((t) => [t.object.name, t.plant]), [['wall', false], ['fern', true]]);
 });
 
+void test('a stone path beside pale ground tiles has the colour of a land and is no earth all the same: people laid it', () => {
+  const tile = new THREE.Color('#dbd4c2'), of = (name: string) => mesh(name, new THREE.MeshStandardMaterial({ color: '#bdb5a5', roughness: 0.95 })); // roads.mesh.ts: stone flags
+  for (const name of ['road beacon-walk', 'plaza court', 'bridge b1']) { assert.ok(ofEarth(of(name), [tile]), 'by its colour it would be'); assert.ok(laidByHand(of(name)), name); }
+  for (const name of ['mesh mound', 'broadway home', '']) assert.equal(laidByHand(of(name)), false, name);
+});
+
 void test('a mound in the colour of the land is told as earth, by no name; a slab, wood, clay, brick, skin and glass are not', () => {
   const land = new THREE.Color('#a57747'), grey = new THREE.Color('#5c6066'), painted = (...colours: string[]) => { const g = new THREE.SphereGeometry(1, 24, 16), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) new THREE.Color(colours[Math.floor(i / n * colours.length)]).toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
   const kind = (over: object = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, ...over }), made = (g: THREE.BufferGeometry, m = kind()) => new THREE.Mesh(g, m);
@@ -96,6 +103,21 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);
   for (const name of Object.keys(groundUniforms)) assert.ok(shader.fragmentShader.includes(name), name);
   assert.equal(patch.patch!({ vertexShader: '', fragmentShader: 'void main() {}', uniforms: {} } as unknown as LookShader, {} as LookPatchContext), false);
+});
+
+void test('on a phone tended ground, laid over the land at the very same height, is drawn a hair nearer, and nothing else of the ground changes', () => {
+  // two sheets that share a material, as the world's painted grounds do
+  const own = new THREE.MeshStandardMaterial(), scene = new THREE.Scene(), sheet = (name: string) => { const m = mesh(name, own); scene.add(m); return m; }, soil = sheet('lawn garden-soil'), sand = sheet('lawn regolith-5'), land = sheet('entity-terrain 0,0');
+  const frame = lookFrames().find((f) => f.id === 'ground')!, world = WORLD_LOOKS['verdelis-eden-1'], record = resolveLook('phone', entryFor('phone', world)), rises = (what: () => void) => { const before = dressing.count; what(); return dressing.count - before; };
+  const ctx = { scene, record, tier: 'phone', changed: true, renderer: {} } as unknown as LookFrameContext, height = soil.position.y;
+  let early: (() => void) | void; assert.equal(rises(() => { early = frame.beforeLink!(ctx); }), 1, 'before the first picture');
+  const worn = soil.material as THREE.MeshStandardMaterial; assert.notEqual(worn, own); assert.deepEqual([worn.polygonOffset, worn.polygonOffsetFactor, worn.polygonOffsetUnits], [true, -1, -4]);
+  assert.deepEqual([sand.material, land.material, own.polygonOffset, soil.position.y], [own, own, false, height]); assert.equal(scene.children.length, 3, 'no stones, no gathered sand');
+  assert.equal(lookPatches().find((p) => p.id === 'ground')!.applies(worn, soil, record, 'phone'), false, 'no sand is drawn on it');
+  const undo = frame.start!(ctx) as () => void; assert.equal(rises(() => frame.frame!(ctx)), 0, 'it has it already');
+  const later = sheet('lawn garden-soil'); frame.frame!(ctx); assert.equal(later.material, worn, 'laid while the page is open');
+  assert.equal(rises(() => frame.frame!({ ...ctx, record: resolveLook('phone') })), 1); assert.deepEqual([soil.material, later.material], [own, own], 'a world that names none');
+  frame.frame!(ctx); assert.notEqual(soil.material, own); undo(); early!(); assert.deepEqual([soil.material, later.material], [own, own], 'the look goes off');
 });
 
 /** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
@@ -340,4 +362,30 @@ void test('what the worker hands over is each in memory of its own, so all of it
   for (const ask of [{ plain: { cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0] } as PlainAsk }, { side: { heights: new Float32Array(64).fill(20), step: 40, rows: 12, seed: 17 } }] as FarAsk[]) {
     const out = whole(farShape(ask)), give = farBuffers(out); assert.equal(new Set(give).size, give.length); assert.ok(structuredClone(out, { transfer: give as ArrayBuffer[] })); assert.ok(give.every((b) => b.byteLength === 0), 'handed over, not copied');
   }
+});
+
+test('the classes of stones share one program, and their shades one: how far they reach is a value', () => {
+  for (const [make, lib] of [[stoneMaterial, THREE.ShaderLib.standard], [shadeMaterial, THREE.ShaderLib.shadow]] as const) {
+    const all = CLASSES.map(({ reach }) => { const m = make(reach), shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} as Record<string, THREE.IUniform> }; m.onBeforeCompile(shader as never, null as never); return { text: shader.vertexShader + shader.fragmentShader, key: m.customProgramCacheKey(), reach, value: (shader.uniforms.uStoneReach.value as THREE.Vector2).toArray() }; });
+    assert.equal(new Set(all.map((x) => x.text)).size, 1); assert.equal(new Set(all.map((x) => x.key)).size, 1); assert.ok(all[0].text.includes('smoothstep( uStoneReach.x, uStoneReach.y'));
+    for (const { reach, value } of all) assert.deepEqual(value, [+(reach * 0.72).toFixed(2), +reach.toFixed(2)]);
+  }
+  const eye = { value: new THREE.Vector4() }, keys = [stoneMaterial(CLASSES[0].reach), stoneMaterial(0), stoneMaterial(0, { eye, fine: true }), stoneMaterial(0, { eye, fine: false })].map((m) => m.customProgramCacheKey()); assert.equal(new Set(keys).size, 4);
+});
+
+/** What GroundDetail draws, one after another, on a card that can draw to 32-bit numbers or not. */
+function tilesDrawn(exact: boolean) {
+  const seen: { text: string; layer: number; to: THREE.RenderTarget; into: number; once: boolean }[] = []; let to: THREE.RenderTarget | null = null, into = 0;
+  const renderer = { extensions: { has: (name: string) => name !== 'EXT_color_buffer_float' || exact }, shadowMap: {}, info: {}, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {},
+    setRenderTarget: (t: THREE.RenderTarget | null, layer = 0) => { to = t; into = layer; },
+    render: (scene: THREE.Scene) => { const m = (scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial; seen.push({ text: m.fragmentShader, layer: m.uniforms.uLayer.value as number, to: to!, into, once: 'AT_ONCE' in m.defines }); } } as unknown as THREE.WebGLRenderer;
+  const tiles = new GroundDetail(16, 1); assert.equal(tiles.draw(renderer), true); const { length } = seen; assert.equal(tiles.draw(renderer), true); assert.equal(seen.length, length, 'once'); return { seen, tiles };
+}
+void test('the tiles of the ground: heights once, then the slope from them, layer by layer; a card without 32-bit targets takes the way in one program', () => {
+  const { seen, tiles } = tilesDrawn(true), slopes = seen[1].text, relief = seen[0].text; assert.equal(seen.length, 11);
+  for (let i = 0; i < LAYER.soft; i++) { const [a, b] = seen.slice(2 * i, 2 * i + 2); assert.deepEqual([a.text === relief, a.layer, b.text === slopes, b.layer, b.into], [true, i, true, i, i]); assert.ok(a.to !== tiles.target && (a.to.texture.type === THREE.FloatType) && b.to === tiles.target); }
+  assert.deepEqual([seen[10].text === relief, seen[10].layer, seen[10].into, seen[10].to === tiles.target], [true, LAYER.soft, LAYER.soft, true]);
+  const main = relief.slice(relief.indexOf('#else')); assert.equal(main.split('relief( at').length - 1, 1, 'a driver works each relief out once'); assert.ok(!slopes.includes('fbm(') && slopes.includes('& ( textureSize( uRelief, 0 ) - 1 )'), 'and the tile closes at its edge');
+  assert.ok(!/\( p % n/.test(relief) && relief.includes('( p + 8 * n ) % n'), 'no % of a number below zero: GLSL leaves open what that is');
+  const old = tilesDrawn(false); assert.deepEqual(old.seen.map((d) => [d.layer, d.into, d.once, d.to === old.tiles.target]), [0, 1, 2, 3, 4, 5].map((i) => [i, i, true, true]));
 });

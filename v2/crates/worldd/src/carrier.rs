@@ -40,7 +40,7 @@ use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, place_at};
-use replica::schedule::{F_COURSE, F_STEER};
+use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use replica::sky::as_int;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -228,7 +228,8 @@ pub fn act(
             format!("{} is not seated in {}", show(body), show(punt)),
         ));
     }
-    // #10182: one that goes from stop to stop is nobody's to steer: it stands at its next stop, and every one gets off there.
+    // #10182: one that goes from stop to stop is nobody's to steer, whoever drives it (#10926): it stands at its next stop, and
+    // every one gets off there.
     if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
         let when = slots.leavable(punt, now).err().map_or_else(
             || format!("{} stands at a stop: rise to get off", show(punt)),
@@ -236,7 +237,7 @@ pub fn act(
         );
         return Err(refusal(
             "on-its-course",
-            format!("it goes from stop to stop by itself; {when}"),
+            format!("it goes from stop to stop on its own way, wherever it is asked to; {when}"),
         ));
     }
     let steering = fields.get(&F_STEER).and_then(Steer::read);
@@ -497,6 +498,10 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
     while let Some(h) = stack.pop() {
         stack.extend(live.children(h).unwrap_or(&[]).iter().copied());
         let Some(n) = live.node(h) else { continue };
+        // #10108: the courses of its seats as an earlier start wrote them. Its entry may be another since, with none.
+        if n.fields().contains_key(&F_SEAT_COURSES) {
+            slots.runs_written(n.id());
+        }
         let Some(course) = n.fields().get(&F_COURSE).and_then(Course::read) else {
             continue;
         };
@@ -505,6 +510,7 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
             let stops = crate::lines::stops_of(live, &c);
             let home = n.place().map_or(Vec3::ZERO, |p| p.position);
             slots.calls(n.id(), &course, home, stops, 0)?;
+            slots.stays(n.id(), c.alone.is_some());
             continue;
         }
         // One somebody drives over the ground is the engine's to go on with ([`crate::engine::driven`]).

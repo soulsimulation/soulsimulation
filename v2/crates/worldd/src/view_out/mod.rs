@@ -82,6 +82,7 @@
 //! Not here: serving (V2), history (V3), snapshot chunks for a reader that joins late, and drawing the words (W4).
 
 mod backup;
+mod early;
 mod grounds;
 #[cfg(test)]
 mod tests;
@@ -182,7 +183,7 @@ pub mod io {
         pub(super) static KILL_SYNC_AT: Cell<u64> = const { Cell::new(0) };
         /// A staged kill has come: a dead process removes nothing.
         pub(super) static KILLED: Cell<bool> = const { Cell::new(false) };
-        /// While true, a sync on this thread waits: a disk that answers when the test says so.
+        /// While true, a sync on this thread, or on one beside it, waits: a disk that answers when the test says so.
         pub(super) static HELD: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
             const { std::cell::RefCell::new(None) };
     }
@@ -244,6 +245,42 @@ pub mod io {
     }
     /// A file's sync, counted, and a wait of the stream's own unless inside a [`stage`]; timed when the profile is on.
     pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
+        counted(f, std::fs::File::sync_all)
+    }
+    /// The sync of one of many files, counted as [`sync`]: they are all on the disk once [`flush`] has been asked after
+    /// the last of them. On a Mac this one hands the file to the drive, which may still hold it in its own memory; each
+    /// `sync_all` there makes the drive write out all it holds, whoever's it is. Elsewhere it is `sync_all`.
+    pub(super) fn sync_one(f: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            counted(f, |f| rustix::fs::fsync(f).map_err(Into::into))
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            sync(f)
+        }
+    }
+    /// What `files`, each synced by [`sync_one`], left with a drive is on it for good: on a Mac, asked once for each drive
+    /// they are on (`fcntl(2)`, `F_FULLFSYNC`: what was synced to the same device before is kept too once it returns).
+    pub(super) fn flush(files: &[&std::fs::File]) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mut drives = std::collections::BTreeSet::new();
+            for f in files {
+                if drives.insert(f.metadata()?.dev()) {
+                    f.sync_all()?;
+                }
+            }
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = files;
+        Ok(())
+    }
+    fn counted(
+        f: &std::fs::File,
+        sync: impl Fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         #[cfg(test)]
         if let Some(held) = HELD.with_borrow(Clone::clone) {
             while held.load(std::sync::atomic::Ordering::Acquire) {
@@ -260,14 +297,14 @@ pub mod io {
         }
         let here = HERE.get();
         if here == 0 {
-            return f.sync_all();
+            return sync(f);
         }
         COUNTS[1].fetch_add(1, Relaxed);
         if here == 1 && STAGED.get() == 0 {
             COUNTS[2].fetch_add(1, Relaxed);
         }
         let t = super::prof::on().then(std::time::Instant::now);
-        let done = f.sync_all();
+        let done = sync(f);
         if let Some(t) = t {
             SYNC_NS.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
         }
@@ -1740,6 +1777,18 @@ fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeS
     state.timers.retain(|_, t| !ids.contains(&t.node));
 }
 
+/// Whether an entry is what a creator's own intent did, or their undo or redo ([`replica::edit::reverses`]: its cause is
+/// the edit it takes back), not what followed from it.
+fn by_a_creator(e: &Effect) -> bool {
+    matches!(
+        (e.envelope.cause, e.envelope.actor),
+        (
+            replica::effects::Cause::Intent(_),
+            replica::effects::Actor::Creator(_)
+        )
+    ) || replica::edit::reverses(e).is_some()
+}
+
 /// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
 fn unname(fields: &mut BTreeMap<u64, Value>, hidden: &impl Fn(Id) -> bool) {
     if fields.values().any(|v| replica::unnamed::names(v, hidden)) {
@@ -1885,6 +1934,13 @@ pub struct PublicWriter<S> {
     gone: std::collections::BTreeSet<Id>,
     /// Those of `gone` that were in a closed container: a field that names one is as it was written from then (#9226).
     gone_hidden: std::collections::BTreeSet<Id>,
+    /// The nodes the open cut's creators' edits changed, made or took out, and whether the newest record held such an
+    /// edit ([`early`]).
+    edited: std::collections::BTreeSet<Id>,
+    edit_came: bool,
+    /// Whether the open cut's edits were told early: what a later one takes back is then told too.
+    told_early: bool,
+    early: early::Early,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -2231,9 +2287,13 @@ fn beside<'scope, T: Send + 'scope>(
     #[cfg(test)]
     let panics = tests::PANICS.take();
     let kind = self::io::kind();
+    #[cfg(test)]
+    let held = self::io::HELD.with_borrow(Clone::clone);
     match std::thread::Builder::new().spawn_scoped(s, move || {
         #[cfg(test)]
         assert!(!panics, "a step a test makes panic");
+        #[cfg(test)]
+        self::io::HELD.set(held);
         self::io::set_kind(kind);
         write()
     }) {
@@ -2375,8 +2435,9 @@ impl<'a> Group<'a> {
         self.last = Some(Self::written(path, bytes, None, taking)?);
         Ok(())
     }
-    /// Every file of `groups` synced, on threads beside this one: one wait. A thread a file up to [`SYNC_THREADS`]; past
-    /// it each takes the next when it is done, most often one the disk wrote with the last.
+    /// Every file of `groups` synced, on threads beside this one. A thread a file up to [`SYNC_THREADS`]: one wait; past
+    /// it each takes the next when it is done, most often one the disk wrote with the last. On a Mac the drive is then
+    /// asked once, for all of them, to write out what it still holds ([`io::flush`]).
     fn sync(groups: &mut [Group<'_>]) -> R<()> {
         let files: Vec<&fs::File> = groups
             .iter()
@@ -2395,18 +2456,19 @@ impl<'a> Group<'a> {
                     .map(|_| {
                         beside(s, move || {
                             while let Some(f) = rest.get(next.fetch_add(1, Ordering::Relaxed)) {
-                                self::io::sync(f).map_err(io)?;
+                                self::io::sync_one(f).map_err(io)?;
                             }
                             Ok(())
                         })
                     })
                     .collect();
-                let mut done = self::io::sync(first).map_err(io);
+                let mut done = self::io::sync_one(first).map_err(io);
                 for h in others {
                     done = done.and(h.join("a file's sync panicked"));
                 }
                 done
-            })
+            })?;
+            self::io::flush(&files).map_err(io)
         })?;
         for p in groups
             .iter_mut()
@@ -2480,8 +2542,13 @@ const TOGETHER: usize = 16;
 /// Bytes past which a step is large: a new generation's seed and baseline (tens of MB in a big world), never a usual
 /// part. A part is not written together with a large step after it: it would be named only once that is on the disk.
 const LARGE: u64 = 1 << 20;
-/// The most threads that sync files beside the part writer's own ([`Group::sync`]).
-const SYNC_THREADS: usize = 31;
+/// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, half the files that
+/// [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time, and
+/// only then what it is asked for after: with 31 a full group waited for a slow disk four times over, now twice (#10970).
+/// Not more: the worlds of a machine share its disk, so all are behind at the same moment, and they share one limit of
+/// threads, so what one world takes, the others don't have. A fixed number, since a world that asked how many are free
+/// would be told the same as all the others at that moment. Where a thread cannot be had, the files wait in turn.
+const SYNC_THREADS: usize = 63;
 
 /// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
 /// thread ([`PublicWriter::write_beside`]), those that wait together ([`Disk::together`]), or here, at once, when there is
@@ -3369,6 +3436,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let player = PublicPlayer::start(header.stored(), &baseline)?;
         let prefix = format!("stream-recovery/{}/", id_of(header));
         let dir = root.join(stream::dir(header, &key));
+        let early = early::Early::new(&dir);
         let mut w = Self {
             store,
             prefix,
@@ -3421,6 +3489,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             moved: std::collections::BTreeSet::new(),
             gone: std::collections::BTreeSet::new(),
             gone_hidden: std::collections::BTreeSet::new(),
+            edited: std::collections::BTreeSet::new(),
+            edit_came: false,
+            told_early: false,
+            early,
             whole_cuts: 0,
             refs: None,
             held: None,
@@ -3953,7 +4025,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         let words = if let Some(store) = &self.text {
             refs.into_iter()
                 .filter_map(|r| {
-                    let w = store.read(r, &[]).ok()?;
+                    // #11111: else the words of the file the world was opened from.
+                    let given = || crate::views::names::given_words(self.names.as_ref()?, r);
+                    let w = store.read(r, &[]).ok().or_else(given)?;
                     written.insert(r);
                     Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
                 })
@@ -4935,7 +5009,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         self.inside = Inside::new(&self.closed_kinds);
         self.inside.seed(self.canonical.tree());
-        self.grounds = Grounds::named(self.player.state());
+        self.grounds = Grounds::named(&self.header, self.player.state());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)
@@ -5383,9 +5457,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             // rows; links made or ended only theirs; a leave whose arrive is in the same cut only the rows of what it
             // moved (#4192); a remove only the rows of what it took out.
             for e in &part.effects {
+                // A creator's own edit (their weather, a thing placed, moved, changed or taken away), told early.
+                let edit = by_a_creator(e);
                 match &e.body {
                     Body::Changes(cs) => {
                         for c in cs {
+                            if edit {
+                                self.note_edit(&c.change);
+                            }
                             match &c.change {
                                 replica::effects::Change::Motion(h) => {
                                     self.touched.insert(h.node);
@@ -5553,6 +5632,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         {
             self.flush()?;
         }
+        // Cut by now, the edit is in that part and nothing of it is left to tell.
+        if std::mem::take(&mut self.edit_came) && !self.edited.is_empty() {
+            self.tell_early();
+        }
         Ok(())
     }
     /// Keeps a public entry for the next cut; one of a part a restart replays is dropped, as the part's end clears it
@@ -5579,6 +5662,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.moved.clear();
         self.gone.clear();
         self.gone_hidden.clear();
+        self.edited.clear();
+        self.told_early = false;
     }
     /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
     /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
@@ -5618,6 +5703,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 while let Some(h) = todo.pop() {
                     if let Some(n) = tree.node(h) {
                         gone.insert(n.id());
+                        if by_a_creator(e) {
+                            self.edited.insert(n.id());
+                        }
                     }
                     self.links
                         .extend(tree.links_of(h).unwrap_or(&[]).iter().map(|e| e.link));
@@ -5637,6 +5725,22 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.gone.extend(gone);
         waiting
     }
+    /// Notes what a creator's edit changed ([`early`]); what it took out, with all that went with it, was noted before the
+    /// part applied ([`PublicWriter::note_removed`]). A body's motion is no edit.
+    fn note_edit(&mut self, change: &replica::effects::Change) {
+        use replica::effects::Change;
+        match change {
+            Change::Create { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. }
+            | Change::Reparent { node, .. } => {
+                self.edited.insert(*node);
+            }
+            Change::Remove { .. } => {}
+            Change::Motion(_) | Change::Link { .. } | Change::Unlink { .. } => return,
+        }
+        self.edit_came = true;
+    }
     /// After a part applied: the links that waited for a node it made ([`PublicWriter::note_removed`]) are noted
     /// when the part also took that node out, so the cut publishes them gone.
     fn note_landed(&mut self, waiting: Vec<(Id, Vec<Id>)>) {
@@ -5645,6 +5749,96 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.links.extend(links);
             }
         }
+    }
+    /// The rows of the nodes `ids` as the public state holds them now, in the open cut: for a cut by rows, and for what is
+    /// told of an edit before its part ([`early`]). One that is not public, or is hidden in a closed container (#3948), is
+    /// not among them. A node a remove took out: its row gone; one the cut made and took out was never public. Any other
+    /// not live here (sent away, or moved under one taken out before it went) is left to the whole cut: false beside them.
+    #[allow(clippy::type_complexity)]
+    fn public_rows(
+        &self,
+        tree: &replica::tree::Tree,
+        ids: &std::collections::BTreeSet<Id>,
+    ) -> R<(Vec<(Id, Option<Value>)>, bool)> {
+        let mut sure = true;
+        let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
+        let rows =
+            ids.iter()
+                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
+                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
+                        .then(|| {
+                            if self.unnames {
+                                unname(&mut n.fields, &|id| self.hidden(tree, id));
+                            }
+                            if self.keeps {
+                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
+                            }
+                            (*id, Some(n.to_value()))
+                        }),
+                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
+                    None => {
+                        sure = false;
+                        None
+                    }
+                })
+                .collect();
+        Ok((rows, sure))
+    }
+    /// What the creators' edits of the open cut changed, as its part will say it, written beside the pointer at once for
+    /// their own open pages ([`early`]). None when the cut would not be sure of it by rows, or it is large, or anything
+    /// refuses: the page then waits for the part.
+    fn tell_early(&mut self) {
+        if self.replaying || self.anew.is_some() || self.migration_cut.is_some() || self.fresh {
+            return;
+        }
+        let began = trace::on().then(trace::now_ms);
+        let bytes = self.early_bytes();
+        if let Some(began) = began {
+            eprintln!(
+                "stream-trace early {:?} bytes for part {} in {} ms",
+                bytes.as_ref().map(|b| b.as_ref().map(Vec::len)),
+                self.player.next(),
+                trace::now_ms() - began
+            );
+        }
+        if let Ok(Some(bytes)) = bytes {
+            self.early.write(bytes);
+            self.told_early = true;
+        }
+    }
+    fn early_bytes(&self) -> R<Option<Vec<u8>>> {
+        let tree = self.canonical.tree();
+        let mut left = early::MOST;
+        let small = self.edited.iter().all(|id| {
+            tree.handle(*id)
+                .and_then(|h| tree.node(h))
+                .is_none_or(|n| n.fields().values().all(|v| early::fits(v, &mut left)))
+        });
+        if !small {
+            return Ok(None);
+        }
+        let (rows, sure) = self.public_rows(tree, &self.edited)?;
+        if !sure {
+            return Ok(None);
+        }
+        let delta = self
+            .player
+            .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
+        let Some(delta @ Value::Map(_)) = delta else {
+            return Ok(None);
+        };
+        // Nothing public in it: an edit of what nobody but its creator sees. After one that was told, that all is as the
+        // last part left it again (an undo at once) is told.
+        if !self.told_early && !matches!(&delta, Value::Map(m) if m.contains_key(&2)) {
+            return Ok(None);
+        }
+        let bytes = wire(Value::Map(BTreeMap::from([
+            (1, Value::Uint(1)),
+            (2, Value::Bytes(self.baseline_id().0.to_vec())),
+            (3, Value::Uint(self.player.next())),
+            (4, delta),
+        ])))?;
+        Ok((bytes.len() <= early::MOST).then_some(bytes))
     }
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
     /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
@@ -5713,32 +5907,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                     );
                 }
             }
-            // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
-            // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
             ids.extend(&self.gone);
             ids.extend(self.name_one_turned(tree));
-            let mut sure = true;
-            let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
-            let rows = ids
-                .iter()
-                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
-                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
-                        .then(|| {
-                            if self.unnames {
-                                unname(&mut n.fields, &|id| self.hidden(tree, id));
-                            }
-                            if self.keeps {
-                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
-                            }
-                            (*id, Some(n.to_value()))
-                        }),
-                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
-                    None => {
-                        sure = false;
-                        None
-                    }
-                })
-                .collect();
+            let (rows, mut sure) = self.public_rows(tree, &ids)?;
             // A node taken out while a public flight is open is left to the whole cut: a flight's link to it, or a
             // flying node framed by it, is in rows (keys 4, 8 and 9) this cut does not hold. No flying node, no flight.
             sure &= self.gone.is_empty()
@@ -6166,6 +6337,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         });
         files.durable = self.cursor;
         self.sheets(self.generation_dir(), None)?;
+        self.named.handed(); // #11186: it waits from here until its pointer is named
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);
@@ -6304,6 +6476,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
     }
     pub fn idle(&mut self, real: i64) -> R<()> {
+        self.early.let_go();
         self.quiet_now(real).map(|_| ())
     }
     /// #6893: every record before world time `to` has been pushed; idle cuts and quiet time stay at or before it.

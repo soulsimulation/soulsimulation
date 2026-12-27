@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:white_screen",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A plain white wall that films are thrown on, held by posts behind it.",
+    "cinema": "cinema",
+    "movie_screen": "movie screen",
+    "film_screen": "film screen",
+    "projection_wall": "projection wall",
+    "cinema_screen": "cinema screen"
+  },
+  "card": { "text": "card", "category": "cinema", "synonyms": ["movie_screen", "film_screen", "projection_wall", "cinema_screen"] }
+}

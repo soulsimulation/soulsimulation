@@ -167,21 +167,29 @@ pub(super) fn install_presets<const N: usize>(w: &Seeded, roster: [&str; N]) -> 
           {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
           {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}},
           {{"preset":"wide","hash":"{}","size":"medium","height":1750,"hover":0}},
-          {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}}
+          {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}},
+          {{"preset":"short","hash":"{}","size":"standard","height":1690,"hover":0}},
+          {{"preset":"shorter","hash":"{}","size":"standard","height":1570,"hover":0}},
+          {{"preset":"shortest","hash":"{}","size":"standard","height":1500,"hover":0}},
+          {{"preset":"taller","hash":"{}","size":"standard","height":2100,"hover":0}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
         "63".repeat(32),
         "64".repeat(32),
         "65".repeat(32),
-        "66".repeat(32)
+        "66".repeat(32),
+        "67".repeat(32),
+        "68".repeat(32),
+        "69".repeat(32),
+        "6a".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
     let path = w.dir.join("world.json");
     let mut world = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
-    assert_eq!(rows.len(), 5);
+    assert!(rows.len() >= 5);
     assert_eq!(rows[4].arr().unwrap().len(), 3);
     for (i, (row, preset)) in rows[..N].iter_mut().zip(roster).enumerate() {
         let J::Arr(row) = row else { panic!("Soul row") };

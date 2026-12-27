@@ -46,6 +46,8 @@ impl ClockEnd {
                         .map(|l| format!(" at {}:{}", l.file(), l.line()));
                     *WORDS.lock().unwrap_or_else(|p| p.into_inner()) =
                         format!("{said}{}", at.unwrap_or_default()).replace('\n', " ");
+                    // What the clock said before stands before what its panic says (#6395).
+                    crate::said::flush(crate::said::EXIT_WITHIN);
                 }
                 before(info);
             }));
@@ -105,5 +107,44 @@ mod tests {
             "{said}"
         );
         assert_eq!(after, Some(said));
+    }
+
+    /// #6395: what a clock said before its panic stands before the panic's own words, though nothing read its log until
+    /// then.
+    #[test]
+    fn i6395_what_the_clock_said_stands_before_its_panic() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "WORLDD_6395_PANIC";
+        const NAME: &str = "clock_end::tests::i6395_what_the_clock_said_stands_before_its_panic";
+        let line = |k: usize| format!("line {k} of what a clock said while nothing was read");
+        const SAID: usize = 3_000;
+        if std::env::var_os(CHILD).is_some() {
+            let clock = std::thread::spawn(move || {
+                sim::commit::mark_clock_thread();
+                let _guard = ClockEnd::default().guard();
+                (0..SAID).for_each(|k| eprintln!("{}", line(k)));
+                std::println!("\nall said");
+                panic!("the clock's own fault");
+            });
+            assert!(clock.join().is_err());
+            return;
+        }
+        let mut c = Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the child runs");
+        let mut out = BufReader::new(c.stdout.take().expect("its stdout")).lines();
+        assert!(out.by_ref().map_while(Result::ok).any(|l| l == "all said"));
+        let mut err = String::new();
+        let mut from = c.stderr.take().expect("its stderr");
+        from.read_to_string(&mut err).expect("its stderr reads");
+        assert!(c.wait().expect("it ends").success());
+        let (before, _) = err.split_once("the clock's own fault").expect("the panic");
+        let told = before.lines().filter(|l| l.starts_with("line "));
+        assert!(told.eq((0..SAID).map(line)), "all of it, in order, before");
     }
 }

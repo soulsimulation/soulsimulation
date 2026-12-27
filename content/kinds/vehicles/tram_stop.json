@@ -45,11 +45,13 @@
           "h": 40,
           "tint": "roof"
         },
-        {"kind": "box", "at": [850, 1400, -1400], "size": [60, 2300, 60], "round": 0, "tint": "frame"},
-        {"kind": "box", "at": [850, 1400, 1400], "size": [60, 2300, 60], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [850, 1380, -1400], "size": [60, 2360, 60], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [850, 1380, 1400], "size": [60, 2360, 60], "round": 0, "tint": "frame"},
         {"kind": "box", "at": [600, 660, 0], "size": [380, 50, 2000], "round": 0, "tint": "bench"},
         {"kind": "cyl", "at": [300, 1500, 2400], "r": 50, "h": 2600, "segments": 6, "tint": "frame"},
-        {"kind": "box", "at": [300, 2400, 2400], "size": [440, 440, 20], "round": 0, "tint": "sign"}
+        {"kind": "box", "at": [300, 2400, 2400], "size": [440, 440, 20], "round": 0, "tint": "sign"},
+        {"kind": "box", "at": [600, 420, -800], "size": [300, 440, 50], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [600, 420, 800], "size": [300, 440, 50], "round": 0, "tint": "frame"}
       ],
       "round": 20,
       "palette": {
@@ -65,12 +67,14 @@
   },
   "text": {
     "card": "A stop with a shelter and a bench: what calls here stands beside it.",
+    "bus_shelter": "bus shelter",
+    "waiting_place": "waiting place",
     "getting_around": "transport",
     "stop": "stop",
     "bus_stop": "bus stop",
     "tram_stop": "tram stop",
     "howto_sit": "Sit on the bench and wait; the bus says when it stands here next."
   },
-  "card": {"text": "card", "category": "getting_around", "synonyms": ["stop", "bus_stop", "tram_stop"]},
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["stop", "bus_stop", "tram_stop", "bus_shelter", "waiting_place"]},
   "howtos": {"sit": {"text": "howto_sit", "steps": [{"form": "sit"}]}}
 }

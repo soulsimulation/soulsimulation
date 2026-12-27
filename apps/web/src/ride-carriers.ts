@@ -22,10 +22,12 @@ export function carrierIdOf(e: {id: string; name?: unknown}, taken: (id: string)
   const name = String(e.name ?? '');
   return ID.test(name) && !taken(name) ? name : `ride-${e.id.toLowerCase()}`;
 }
-/** Ids of the recorded entities that are native carriers (their state carries `carrier`). */
+/** Whether a recorded entity is a native carrier (its state carries `carrier`): a bicycle is, the loaf that goes along in its basket is not (#11015). */
+export const isRecordedCarrier = (r: unknown): boolean => !!r && typeof r === 'object' && !!(r as {carrier?: unknown}).carrier;
+/** Ids of the recorded entities that are. */
 export function recordedCarriers(records: Record<string, unknown> | undefined): string[] {
   const out: string[] = [];
-  for (const [id, r] of Object.entries(records ?? {})) if (r && typeof r === 'object' && (r as {carrier?: unknown}).carrier) out.push(id);
+  for (const [id, r] of Object.entries(records ?? {})) if (isRecordedCarrier(r)) out.push(id);
   return out.sort();
 }
 /** This frame's pose of each carrier id present in it (ids already framed by another source skipped). */

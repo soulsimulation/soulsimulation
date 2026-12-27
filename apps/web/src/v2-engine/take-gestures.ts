@@ -4,24 +4,29 @@
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
+import type { WorldSample } from './takes.ts';
 import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
  *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
- *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none.
+ *  #10933: after them the ids kept for a world's own movements, which `gestureOf` finds by their full name. */
 const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
-export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
+export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries([...DRAWN.map(([move, d]) => [move, d.activity!]), ...[...OWN_ONCE, ...OWN_LOOPS].map((id) => [id, id])]);
 /** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
-export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
+const SEATED = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
+export const SEATED_GESTURES: ReadonlySet<string> = SEATED;
+keepOwn(SEATED, (d) => d.seated);
 /** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */
 const HOLDS: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.hold).map(([m]) => m));
 /** 0.134 T3: looped activities (a drawing's `loop`) a dance on the beat repeats, one record a cycle, the next on the next
  *  whole beat after each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops
  *  to idle between cycles; the last one, when the member leaves, plays on that much past its end. */
-export const LOOPS: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]));
+export const LOOPS: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]), ...OWN_LOOPS]);
 /** Activities of moves that touch another body (a drawing's `pair`): the director frames both. */
 export const PAIRED: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.pair).map(([m]) => GESTURES[m]));
 /** How long a looped cycle is drawn past its end: a beat and a little (beats are about half a second), µs. */
@@ -34,14 +39,19 @@ export const LOOP_HOLD = 700_000;
 /** #8129: a move with a phase between its contact and its last (a slide, a turn, a tug) gives its press a `second` point:
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number] };
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean };
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
+  /** #11263: two who greet each other: when the world has them touch, begin to let go and be done (as planned: `end` may be cut), world µs, and where the hands
+   *  meet, world metres `[x, y, z]` (bridge.ts `handsMeet`; none in a hug, and while the page has not placed them both). */
+  meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
-  slot?: number };
+  slot?: number;
+  /** #11242: the reach is one of a give, from hand to hand: the thing comes from no surface and goes onto none. */
+  given?: true };
 
-export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
+export const isConsume = (name: string): boolean => commonMove(name) === 'consume';
 
 /** Replace late move endings without mutating a record already published in a take. */
 export function recordConsume(history: readonly ConsumeMove[] | undefined, move: MoveRec): ConsumeMove[] {
@@ -64,17 +74,22 @@ export function consumeAt(history: readonly ConsumeMove[] | undefined, t: number
   return out;
 }
 
-/** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike. */
+/** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike; a world's own by its full name. */
 export function gestureOf(move: string): string | null {
-  const name = move.slice(move.indexOf(':') + 1).split('@')[0];
-  return GESTURES[name] ?? null;
+  const name = commonMove(move);
+  return name === null ? ownActivity(move) : GESTURES[name] ?? null;
 }
 
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
  *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
  *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
- *  the seat over [S, C]; a rise glides it off over [C, L]. */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number };
+ *  the seat over [S, C]; a rise glides it off over [C, L]. #11264: `by`: the
+ *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264);
+ *  `faces`: the way that place lies, rad, for any place one lies down in, known as early (#11366). */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; by?: [number, number, number]; goes?: WorldSample; faces?: number;
+  /** #11367: a place climbed into by holds: the world's own start of the move, and from when to when the body is between the top hold and the
+   *  place, and where it is drawn then, world mm. */
+  climbed?: { said: number; drawn: { from: number; to: number; p: [number, number, number] }[] } };
 /** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
  *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;
@@ -84,7 +99,7 @@ const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie
 
 /** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
 export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string; land?: { at: number } }): SeatMove | null {
-  const kind = SEAT_MOVES[move.name.slice(move.name.indexOf(':') + 1).split('@')[0]], contact = move.ends[0], end = move.ends[move.ends.length - 1];
+  const kind = SEAT_MOVES[commonMove(move.name) ?? ''], contact = move.ends[0], end = move.ends[move.ends.length - 1];
   if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
   return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}), ...(move.land && move.land.at >= contact ? { land: move.land.at } : {}) };
 }
@@ -96,6 +111,8 @@ export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
   if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
   if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
   if (m.land !== undefined) same.land = m.land;
+  if (m.by) same.by = m.by;
+  if (m.climbed) same.climbed = m.climbed;
 }
 /** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
 export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
@@ -108,26 +125,36 @@ export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void 
  *  walked at the world's pace, as any walk is. While world time is inside one, the body is carried, not walking. */
 export function glideOf(m: SeatMove): [number, number] | null {
   if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, Math.min(riseLand(m), m.contact + Math.round(RISE_LEAN * 1e6))];
-  if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
+  if (m.cut !== undefined && m.cut <= m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
   return m.contact > m.start ? [m.start, m.contact] : null;
 }
 const TICK = 50_000;
+
+/** #11060: a creator's movement whose hand goes to a point of the thing, as a press: from its key before the point, there as the
+ *  world has its contact, resting until its last key there, and back at the next one. */
+function ownPress(move: { start: number; ends: readonly number[] }, activity: string | null, hands: readonly string[]): FormPress | undefined {
+  const to = activity === null ? undefined : ownDrawing(activity)?.touch;
+  if (!to || move.ends.length < 2) return undefined;
+  const us = move.ends[move.ends.length - 1] - move.start, [start, there, second, end] = to.at.map((k) => move.start + Math.round(k * us / 1000));
+  return { hand: (hands.length === 1 ? hands[0] === 'souls:hand-left' : to.hand === 0) ? 'left' : 'right', start, contact: move.ends[0], ...(second > there ? { second } : {}), end, rests: true };
+}
 
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
 export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
   const juggle = juggleFrom(move);
   if (juggle) return juggle;
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
-  const hold = HOLDS.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]);
+  const hold = HOLDS.has(commonMove(move.name) ?? '');
   if (!(activity || hold) || !(last > move.start)) return null;
   const end = activity && LOOPS.has(activity) ? last + LOOP_HOLD : last;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
   const press: FormPress | undefined = activity === 'operate' && hands.length === 1 && move.ends.length >= 2 && move.ends[0] > move.start && last > move.ends[0]
-    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], ...(secondOf(move.ends) ? { second: secondOf(move.ends) } : {}), end: last } : undefined;
+    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], ...(secondOf(move.ends) ? { second: secondOf(move.ends) } : {}), end: last } : ownPress(move, activity, hands);
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
-  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const meets: Gesture['meets'] = activity && PAIRED.has(activity) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
+  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(meets ? { meets } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
 /** #8364: a take or a put has no move of its own: the world hands the thing into the hand, or out of it, in one tick. The
@@ -138,8 +165,8 @@ export const REACH_IN = 400_000, REACH_HOLD = 300_000, REACH_OUT = 500_000;
 export const REACH = 'reach';
 /** The reach of a take or a put at world time `at` (µs), the hand's palm to `touch` (world mm `[x, z, y]`, the takes'
  *  units) on the body's hand slot `slot` (its hand is named from the body's hands, takes.ts). */
-export function reachAt(at: number, touch: [number, number, number], slot: number | null): Gesture {
-  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}) };
+export function reachAt(at: number, touch: [number, number, number], slot: number | null, given = false): Gesture {
+  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
 }
 /** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
  *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
@@ -204,7 +231,7 @@ const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d])
  *  pose of its own, carrying the juggle; null for any other move. */
 export function juggleFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[] }): Gesture | null {
   const last = move.ends[move.ends.length - 1];
-  if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
+  if (!TOSSES.has(commonMove(move.name) ?? '') || !move.target || !(last > move.start)) return null;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
   const hand = hands.length === 1 && hands[0] === 'souls:hand-left' ? 'left' : 'right';
   return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };
@@ -252,13 +279,15 @@ export function cut(gestures: Gesture[], at: number, run?: string): void {
 }
 
 /** #8653: for each hand, where the world had the thing it last took (or put) rest, world metres, and when, world µs: a
- *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR. */
+ *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR.
+ *  #11242: and, `given`, the hands whose reach at `t` is one of a give, from its start to its end, each with the world's moment of it. */
 export function takenAt(gestures: readonly Gesture[] | undefined, t: number): TakenAt | null {
   let out: TakenAt | null = null;
   for (const g of gestures ?? []) if (g.activity === REACH && g.hand && g.touch && g.start + REACH_IN <= t && t < g.start + REACH_IN + TAKEN_FOR) (out ??= {})[g.hand] = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000, g.start + REACH_IN];
+  for (const g of gestures ?? []) if (g.given && g.hand && g.start <= t && t < g.end) ((out ??= {}).given ??= {})[g.hand] = g.start + REACH_IN;
   return out;
 }
-export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number] };
+export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number]; given?: { left?: number; right?: number } };
 /** How long the page goes by that place, µs: a body's gestures are kept a little over a minute (bridge.ts). */
 export const TAKEN_FOR = 60_000_000;
 
@@ -304,7 +333,7 @@ export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): 
   }
   return overlap ? out : null;
 }
-export type Reaches = { [hand in keyof TakenAt]: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
+export type Reaches = { [hand in 'left' | 'right']?: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
 /** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
 const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 

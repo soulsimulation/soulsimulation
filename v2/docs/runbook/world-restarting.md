@@ -20,9 +20,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   process ends at once, exit 88, `clock-panicked`, the panic's words its last line. The auditor's fault lines (`worldd: audit: Fault { … }`) are
   printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
-  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
-  stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more
-  nodes>)` when there were more (souls#7956). Timers a checkpoint carried on nodes since gone are cleared once as
+  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A pass
+  has one line for each fault name, the first found, ending `(N <name> this pass; also on <two more nodes>)` when there
+  were more (souls#7956). A line that says what the pass before said is not printed again: a fault that stands is in the
+  journal once after a start, and again when it changes (#11380). Timers a checkpoint carried on nodes since gone are cleared once as
   the world starts, one line each: `worldd: timer-orphan-cleared: timer <id> on <node>, a node not in the zone, …`.
 - **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
   stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
@@ -34,7 +35,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   from (`last_ground`: the squares of the open ground cut again and the buildings read again). An edit whose change
   cannot be cut alone has the whole open ground built again, seconds at Eden's size: `whole` counts them and says
   why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building
-  that cannot be read alone, buildings that share steps with more than 64 others), and the journal has a line for
+  that cannot be read alone), and the journal has a line for
   each (`worldd: edit-check.ground-whole: …: <why>`). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
@@ -45,6 +46,11 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   any exit. If it keeps coming back, check the disk (free space, read-only mount, errors) and the text store's
   folder. A record over the size limit (`record-size`) also exits 87: read the journal line for the reason before
   blaming the disk.
+- **No thread to be had** (`threads.none`). When the machine gives a world no thread more, the world goes on: work that
+  is shared out is done by the threads it has, and a connection that gets none is closed, said once, and made again by
+  its gateway (`threads: connections are served again; <n> were closed`). A world that gets none as it starts asks for
+  10 s, then ends with `threads.none: the machine gave no thread for …` and is started again as after any exit. Compare
+  `TasksCurrent` with `TasksMax`, of the unit and of its slice.
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
@@ -58,6 +64,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **A world turned to tiles in blocks, or back** (#10197). `health.json` has `"tiles":{"into":"…","state":"…","said":"…"}`
+  in a world whose operator ever asked for it: `into` `blocks` or `one-piece`; `asked`, `begun`, `turning`, `turned` or `refused`, and why. Only an operator's
+  command starts it: [the runbook](deploy-and-roll-back.md#a-worlds-tiles-in-blocks).
 - **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
   for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
   with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
@@ -163,7 +172,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
-  a part one after another; on a disk shared with other writers that put the stream minutes behind). When that is slower than the world makes records (a disk busy under other
+  a part one after another; on a disk shared with other writers that put the stream minutes behind). Parts that have
+  queued behind a slow disk are written together, up to sixteen steps, in two waits at most (until late December 2026 one
+  for each 32 files, so four; on a Mac each file besides made the drive write out all it held). When that is slower than
+  the world makes records (a disk busy under other
   writers, a recovery that takes minutes, a degraded stream), viewers see the world late, and the records wait for
   the stream: up to 64 MiB of them and one record more in memory, the rest in the log on the disk, where every record already is and
   which the compactor keeps until the stream has published it. The stream reads them from there, in order, once it
@@ -172,7 +184,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   stays above 0 is a stream behind the world. `"stream_behind_ms":<ms>` is how far: the wall time now less the one at
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
-  its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
+  its step). `"stream_pause":{"now_ms":<ms>,"longest_ms":<ms>}` is how long nothing has been written though something
+  waits, now and at the longest, from 5 s on; the log says each such pause and its end in one line. `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
   "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
   thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
   generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;
@@ -323,7 +336,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   put the slice and the limits on a machine live, restarting nothing: `sudo bash v2/tools/ops/memory-bounds.sh apply`
   (it backs up what it replaces and prints the undo, `memory-bounds.sh undo <backup>`); `memory-bounds.sh check` reads
   the effective values back from systemd and the cgroup files. `start_within_s` is how long `deploy` waits for the world to
-  serve (30 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
+  serve (120 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
   `worldd@<Eden>.service.d/40-memory.conf` and `30-start-timeout.conf` can be removed (`systemctl daemon-reload`
   after): `limits.conf` carries Eden's 4 GB (it sorts after `40-memory.conf`, so it already wins), and worldd's start-up progress replaces the raised start timeout.
   There is never a `CPUQuota`: it throttles the clock and slows world time. `MemoryHigh` stays `infinity`: below the

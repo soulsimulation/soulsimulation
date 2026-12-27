@@ -836,22 +836,23 @@ impl<S: Store + Send + 'static, C: Clock + 'static> Shipper<S, C> {
     /// Runs the shipper on its own thread: it is sent each record once on the disk, looks every [`POLL`], and ships
     /// what is left when the sender is dropped. Whatever is sent and has not landed is in memory ([`Shipper::run`]
     /// bounds it).
-    pub fn spawn(self) -> (Sender<Item>, Mark, JoinHandle<R<Uploads>>) {
+    pub fn spawn(self) -> R<(Sender<Item>, Mark, JoinHandle<R<Uploads>>)> {
         let (tx, rx): (Sender<Item>, Receiver<Item>) = channel();
         let mark = self.mark();
-        (tx, mark, self.on_a_thread(rx, usize::MAX))
+        Ok((tx, mark, self.on_a_thread(rx, usize::MAX)?))
     }
 
     /// Runs the shipper on its own thread on the records `from` gives. It holds no more of them than the next piece
     /// needs ([`SEAL_BYTES`] and one record), so what waits beyond that is bounded by `from` (#10474).
-    pub fn run(self, from: impl Records) -> JoinHandle<R<Uploads>> {
+    pub fn run(self, from: impl Records) -> R<JoinHandle<R<Uploads>>> {
         self.on_a_thread(from, SEAL_BYTES)
     }
 
     /// A failed upload is kept and tried again at the next poll; the last failure is on [`Mark::error`]. The handle
-    /// gives back what it wrote, or the refusal that stopped it.
-    fn on_a_thread(mut self, mut from: impl Records, most: usize) -> JoinHandle<R<Uploads>> {
-        std::thread::spawn(move || {
+    /// gives back what it wrote, or the refusal that stopped it. Refused itself when the machine gives it no thread
+    /// ([`sim::threads::at_start`]).
+    fn on_a_thread(mut self, mut from: impl Records, most: usize) -> R<JoinHandle<R<Uploads>>> {
+        sim::threads::at_start("shipper", move || {
             // R18: a test's forced panic on this thread, after the claim (`tests/serve.rs`); a debug build's only.
             #[cfg(debug_assertions)]
             if std::env::var_os("WORLDD_TEST_PANIC_SHIPPER").is_some() {
@@ -865,6 +866,10 @@ impl<S: Store + Send + 'static, C: Clock + 'static> Shipper<S, C> {
             }
             self.flush()?;
             Ok(self.mark.uploads())
+        })
+        .map_err(|detail| Refusal {
+            name: "ship-thread",
+            detail,
         })
     }
 }

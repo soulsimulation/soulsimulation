@@ -87,6 +87,7 @@
 //! revision when roles or places change, walking a member to its role's place. Offers, accepted, declined or lapsed,
 //! are [`offer`] (E8); standing consent is a rule in the Soul's own client (R9), never here.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::activity::{
@@ -97,8 +98,9 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
+use replica::kinds::newer;
 use replica::kinds::sizes::Size;
-use replica::moves::{Effector, Move};
+use replica::moves::Move;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::{Micros, Timeline};
 use replica::tree::{Rules, Tree};
@@ -107,7 +109,8 @@ use replica::world_model::{Audience, End, plain, show};
 use replica::bodies::SkillShape;
 
 use crate::controller::{Controller, Driver};
-use crate::moves::{Instance, Moves, Reach};
+use crate::moves::{Instance, Moves, Reach, made_at, named, touches};
+use crate::slots::hands;
 use crate::structure::Structure;
 use crate::timers::{DueList, Timer};
 
@@ -117,6 +120,9 @@ pub mod places;
 pub mod seating;
 
 type R<T> = Result<T, Refusal>;
+
+/// #11180: by activity kind, each role that has a word this version of the world doesn't know, and the word.
+pub type Newer = BTreeMap<Name, BTreeMap<Name, String>>;
 
 /// One more effect in an activity's part (B10): its node, its audience and its changes.
 type Bound = (Id, Audience, Vec<Change>);
@@ -242,6 +248,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 place: r.clone(),
                 claims: Vec::new(),
                 mv: None,
+                then: Vec::new(),
                 stands: Vec::new(),
                 shape: None,
                 within: None,
@@ -573,8 +580,12 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
+    resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
     ending: BTreeSet<Id>,
+    /// #10932: how many of its roles' movements in order an activity has made, once it has made one and goes on.
+    step: BTreeMap<Id, usize>,
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
     /// members stand on (None: they stand where they are); and each member's stand, its index in its role.
     placing: BTreeMap<Id, BTreeSet<Id>>,
@@ -596,6 +607,8 @@ pub struct Activities {
     /// ([`Activities::crew_again`]), so it is never behind it.
     apart: BTreeSet<Name>,
     crews: BTreeMap<Id, Vec<Member>>,
+    /// #11180: by activity kind, the roles nobody can take here ([`Activities::set_newer`]).
+    newer: Newer,
     /// #10060: the bodies of each crew that carries with other ends than the first two who joined, front, back, then
     /// the rest ([`Activities::carry_as`]). None for a crew that carries as it joined.
     ends: BTreeMap<Id, Vec<Id>>,
@@ -607,6 +620,8 @@ pub struct Activities {
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
     to_face: Vec<Id>,
     unplaced: Vec<(Id, Id)>,
+    /// #11243: who turns for a give since written ([`Activities::gives_written`]). Read once, by the same.
+    gave: Vec<Turn>,
     /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
     /// once by [`Activities::take_unrestored`].
     unrestored: Vec<(Id, Name, Refusal)>,
@@ -784,7 +799,9 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            resumed: false,
             ending: BTreeSet::new(),
+            step: BTreeMap::new(),
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
             frames: BTreeMap::new(),
@@ -793,11 +810,13 @@ impl Activities {
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
             apart: BTreeSet::new(),
+            newer: Newer::new(),
             crews: BTreeMap::new(),
             ends: BTreeMap::new(),
             worked: BTreeSet::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
+            gave: Vec::new(),
             unrestored: Vec::new(),
             withdrawn: BTreeSet::new(),
             unreadable: BTreeSet::new(),
@@ -888,6 +907,42 @@ impl Activities {
         self.recrew();
     }
 
+    /// #11180: the roles that have a word this version of the world doesn't know, as the records it holds say them
+    /// (`replica::kinds::newer`). Nobody takes one, whoever is in it stays and leaves as ever.
+    pub fn set_newer(&mut self, roles: Newer) {
+        self.newer = roles;
+    }
+
+    /// What [`Activities::set_newer`] said last.
+    pub fn newer(&self) -> &Newer {
+        &self.newer
+    }
+
+    /// The roles of `kind` an accept or a join by [`ANY`] never takes: those apart from the crew, which are taken by
+    /// name only, and those nobody can take.
+    fn by_name_only(&self, kind: &Name) -> Cow<'_, BTreeSet<Name>> {
+        match self.newer.get(kind) {
+            None => Cow::Borrowed(&self.apart),
+            Some(roles) => Cow::Owned(self.apart.iter().chain(roles.keys()).cloned().collect()),
+        }
+    }
+
+    /// `newer-version` when `role` of `kind` is one nobody can take.
+    fn readable(&self, kind: &Name, role: &Name) -> R<()> {
+        match self.newer.get(kind).and_then(|roles| roles.get(role)) {
+            None => Ok(()),
+            Some(word) => refuse(newer::REFUSED, newer::says(role.as_str(), word)),
+        }
+    }
+
+    /// Why nobody more can join by [`ANY`] an activity of `kind` with room: `newer-version`, when it has a role nobody
+    /// can take, else `full`.
+    fn no_role(&self, kind: &Name, full: Refusal) -> Refusal {
+        let first = self.newer.get(kind).and_then(|roles| roles.keys().next());
+        let unread = first.and_then(|role| self.readable(kind, role).err());
+        unread.unwrap_or(full)
+    }
+
     /// The kinds, by plain name, whose members the world gives their work on an assembly, as its entries state them. One
     /// made under an assembly's plan keeps as long as somebody is in it ([`Activities::kept_open`]).
     pub fn set_worked(&mut self, kinds: BTreeSet<String>) {
@@ -922,12 +977,11 @@ impl Activities {
         let kind = self.kinds.get(&l.kind)?;
         let contact = |who| {
             let member = l.node.members.iter().find(|m| m.body == who)?;
-            let name = kind.role(&member.role)?.mv.as_ref()?;
-            let mv = library.iter().find(|m| &m.name == name)?;
-            if mv.effector == Effector::Aim {
-                return None;
-            }
-            l.move_target(kind, who)
+            let role = kind.role(&member.role)?;
+            let of = |n: &Name| library.iter().find(|m| m.name == *n);
+            let mut all = role.moves().filter_map(of);
+            let near = all.any(|m| touches(m, role.listed()));
+            near.then(|| l.move_target(kind, who)).flatten()
         };
         let partner = contact(body)?;
         (partner != body && contact(partner) == Some(body)).then_some(partner)
@@ -1448,7 +1502,14 @@ impl Activities {
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
-        let role = &Self::place_in(&self.kinds[&l.kind], &self.apart, activity, l, place)?;
+        let k = &self.kinds[&l.kind];
+        let role = &match Self::place_in(k, &self.by_name_only(&l.kind), activity, l, place) {
+            Err(r) if place.as_str() == ANY && l.node.members.len() < k.most => {
+                return Err(self.no_role(&l.kind, r));
+            }
+            role => role?,
+        };
+        self.readable(&l.kind, role)?;
         let link = minted(mint)?;
         let mut node = l.node.clone();
         let me = Member {
@@ -1641,7 +1702,7 @@ impl Activities {
             .filter(|l| !self.past_expiry(activity, l, now))?;
         let kind = self.kinds.get(&l.kind)?;
         let opener = l.node.members.first()?.body;
-        let role = Self::place_in(kind, &self.apart, activity, l, place).ok()?;
+        let role = Self::place_in(kind, &self.by_name_only(&l.kind), activity, l, place).ok()?;
         let within = kind
             .role(&role)?
             .within
@@ -2218,6 +2279,7 @@ impl Activities {
             .retain(|_, a| *a != activity || withdrawn.contains_key(a));
         self.beats.remove(&activity);
         self.ending.remove(&activity);
+        self.step.remove(&activity);
         self.begun.retain(|a| *a != activity);
         self.holding.retain(|_, a| *a != activity);
         self.talking.retain(|_, a| *a != activity);
@@ -2653,18 +2715,31 @@ impl Activities {
             .collect()
     }
 
+    /// Whether a member's taking of its place has ended with it left where it stands, since [`Activities::turns`] was
+    /// last read (#11347): its activity's moves may begin now.
+    pub fn any_left(&self) -> bool {
+        !self.unplaced.is_empty()
+    }
+
+    /// Whether the restart brought back an activity whose moves go on the beat, read once (#11349): no move is stored
+    /// ([`Activities::restore`]), so its members begin again with the next [`Activities::begin_moves`].
+    pub fn resumed(&mut self) -> bool {
+        std::mem::take(&mut self.resumed)
+    }
+
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
     /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
     /// different ways) and a group of three or more faces its middle. A member of an activity with places that is left
     /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
     /// stands say (0.135 G3). A member whose role says `turns: false` (#6373: hands on a load) is never turned.
+    /// The two of a give turn to each other once it is written (#11243), but one at something else.
     pub fn turns(&mut self) -> Vec<Turn> {
         let to_face = std::mem::take(&mut self.to_face);
         let unplaced = std::mem::take(&mut self.unplaced);
         let bodies = |l: &Live| -> Vec<Id> { l.node.members.iter().map(|m| m.body).collect() };
         let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.gave);
         for a in &to_face {
             let Some(l) = self.live.get(a).filter(|_| seen.insert(*a)) else {
                 continue;
@@ -2744,21 +2819,25 @@ impl Activities {
                 continue;
             }
             let audience = l.audience;
-            let aims: Vec<(Member, Option<Id>, Name)> = l
+            // #10932: roles with several movements make one at a time, all members the same one of their lists.
+            let step = self.step.get(&activity).copied().unwrap_or(0);
+            let aims: Vec<(Member, Option<Id>, Name, bool)> = l
                 .node
                 .members
                 .iter()
                 .filter_map(|m| {
-                    let mv = kind.role(&m.role)?.mv.clone()?;
-                    Some((m.clone(), l.move_target(kind, m.body), mv))
+                    let role = kind.role(&m.role)?;
+                    let mv = role.moves().nth(step)?.clone();
+                    let at = l.move_target(kind, m.body);
+                    Some((m.clone(), at, mv, role.listed()))
                 })
                 .collect();
             // A touch whose moves all end by themselves ends with them ([`Activities::finish`]); one that holds (T2's
             // hands) lasts until a member leaves.
             let mut held_any = false;
-            let touches = !aims.is_empty();
-            for (m, other, mv) in aims {
-                let Some(found) = library.iter().find(|x| x.name == mv) else {
+            let any = !aims.is_empty() || step > 0;
+            for (m, other, mv, listed) in aims {
+                let Some(found) = named(library, tree, &mv) else {
                     refused.push((
                         m.body,
                         Refusal {
@@ -2771,6 +2850,17 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
+                let target = made_at(&found, listed, m.body, target);
+                let found = &*found;
+                let kept = match hands::empty_for(tree, &self.rules, c, m.body, found) {
+                    Ok(kept) => kept,
+                    Err(r) => {
+                        refused.push((m.body, r));
+                        continue;
+                    }
+                };
+                let written = hands::as_written(tree, c, m.body, found, &kept);
+                let found = written.as_ref().unwrap_or(found);
                 // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
                 // declared hand or an empty one, as a form's move is.
                 let empty: Vec<Name> = c
@@ -2808,7 +2898,7 @@ impl Activities {
                     refused.push((m.body, r));
                 }
             }
-            if touches && !held_any {
+            if any && !held_any {
                 self.ending.insert(activity);
             }
         }
@@ -2861,9 +2951,18 @@ impl Activities {
                 if let Some(l) = self.live.get_mut(&activity) {
                     l.moves.remove(&m.body);
                 }
-                let found = library.iter().find(|x| x.name == mv);
-                let aimed = match found {
-                    Some(f) => self.aim(c, moves, due, mint, geo, m.body, f, target, start),
+                let aimed = match named(library, tree, &mv) {
+                    Some(f) => {
+                        let target = made_at(&f, false, m.body, target);
+                        let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
+                        empty.and_then(|empty| {
+                            let written = hands::as_written(tree, c, m.body, &f, &empty);
+                            let mv = written.as_ref().unwrap_or(&f);
+                            self.aim_with_empty(
+                                c, moves, due, mint, geo, m.body, mv, target, start, &empty,
+                            )
+                        })
+                    }
                     None => refuse("move-unknown", mv.as_str()),
                 };
                 let n = match aimed {
@@ -2919,6 +3018,19 @@ impl Activities {
         let mut refused = Vec::new();
         for activity in done {
             self.ending.remove(&activity);
+            // #10932: a movement of a list is left to make: it begins for all, now that each has ended the one before.
+            let step = (self.step.get(&activity)).map_or(1, |s| s.saturating_add(1));
+            if let Some(l) = self.live.get_mut(&activity) {
+                let kind = &self.kinds[&l.kind];
+                let more =
+                    |m: &Member| (kind.role(&m.role)).is_some_and(|r| r.moves().count() > step);
+                if l.node.state == State::Started && l.node.members.iter().any(more) {
+                    l.moves.clear();
+                    self.step.insert(activity, step);
+                    self.begun.push(activity);
+                    continue;
+                }
+            }
             let members = self
                 .live
                 .get(&activity)
@@ -2936,6 +3048,11 @@ impl Activities {
             }
         }
         refused
+    }
+
+    /// Whether an activity whose roles name several movements is to begin its next one (#10932).
+    pub fn goes_on(&self) -> bool {
+        self.begun.iter().any(|a| self.step.contains_key(a))
     }
 
     /// Whether a touch that ends with its moves is waiting for them to end.
@@ -3190,10 +3307,14 @@ impl Activities {
         // is over and the next hold between them starts.
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
+        // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
                 && (kind.follows.is_some()
+                    || l.node.state == State::Started
+                        && l.node.members.len() == 2
+                        && kind.roles.iter().any(|r| r.listed())
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;
@@ -3281,6 +3402,7 @@ impl Activities {
             self.live.remove(&activity);
             self.member_scopes.remove(&activity);
             self.beats.remove(&activity);
+            self.step.remove(&activity);
         }
         self.crew_again(activity);
         // #7773: one that joins it again takes its claims as any joiner.
@@ -3793,6 +3915,8 @@ impl Activities {
                 // the engine plays as one); the first tick ends it.
                 if !kind.beat && kind.roles.iter().any(|r| r.mv.is_some()) {
                     a.ending.insert(*id);
+                    // (nor does a list go on: none of it is left)
+                    a.step.insert(*id, usize::MAX);
                 }
                 let mut failed = None;
                 for m in &node.members {
@@ -3854,6 +3978,7 @@ impl Activities {
                 },
             );
         }
+        a.resumed = !a.dancing().is_empty();
         Ok(a)
     }
 

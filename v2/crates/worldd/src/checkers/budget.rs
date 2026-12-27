@@ -26,7 +26,6 @@ use sim::frozen::Publisher;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
 use std::time::Duration;
 
 /// The allowance's refill: 20 ms of checking a second, in ns.
@@ -271,20 +270,18 @@ pub fn start(
             Arc::clone(&publisher),
             Arc::clone(&rules),
         );
-        thread::Builder::new()
-            .name(format!("checker-{i}"))
-            .spawn(move || {
-                while let Some(mut w) = turns.next() {
-                    // #8822: a copy the clock pinned is read as the plain pool reads it.
-                    let copy = match (w.act.pinned.take(), w.act.recheck) {
-                        (Some(super::Pinned(copy)), _) => copy,
-                        (None, Some(v)) => publisher.wait_for(v, super::RECHECK_WAIT),
-                        (None, None) => publisher.latest(),
-                    };
-                    turns.serve(w, &*copy, &rules);
-                }
-            })
-            .unwrap_or_else(|e| panic!("a checker thread starts: {e}"));
+        sim::threads::at_start(&format!("checker-{i}"), move || {
+            while let Some(mut w) = turns.next() {
+                // #8822: a copy the clock pinned is read as the plain pool reads it.
+                let copy = match (w.act.pinned.take(), w.act.recheck) {
+                    (Some(super::Pinned(copy)), _) => copy,
+                    (None, Some(v)) => publisher.wait_for(v, super::RECHECK_WAIT),
+                    (None, None) => publisher.latest(),
+                };
+                turns.serve(w, &*copy, &rules);
+            }
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
     }
     (turns, answers)
 }

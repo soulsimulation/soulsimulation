@@ -5,6 +5,7 @@
 #![deny(clippy::float_arithmetic)]
 
 pub mod activity;
+pub mod addons;
 pub mod apply;
 pub mod arrange;
 pub mod arrival;
@@ -30,10 +31,13 @@ pub mod intents;
 pub mod kinds;
 pub mod move_check;
 pub mod moves;
+pub mod operator;
+pub mod paces;
 pub mod pose;
 pub mod query;
 pub mod read;
 pub mod refusals;
+pub mod road;
 pub mod roam;
 pub mod rules;
 pub mod schedule;
@@ -51,6 +55,7 @@ pub mod unnamed;
 pub mod views;
 pub mod walk;
 pub mod who_may;
+pub mod wind_down;
 // R1's bindings import wasm-bindgen's glue, so the checker (T10, no imports) leaves them out.
 #[cfg(all(target_arch = "wasm32", not(feature = "checker")))]
 mod wasm;

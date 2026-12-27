@@ -1,0 +1,18 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:drinks_fridge",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [700, 2000, 720]},
+  "looks": { "model": "look:drinks_fridge" },
+  "text": {
+    "card": "A shop's fridge with cold drinks behind its glass door.",
+    "appliance": "appliance",
+    "fridge": "fridge",
+    "refrigerator": "refrigerator",
+    "cold_drinks": "cold drinks",
+    "soda_cooler": "soda cooler"
+  },
+  "card": { "text": "card", "category": "appliance", "synonyms": ["fridge", "refrigerator", "cold_drinks", "soda_cooler"] }
+}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {WorldRtsCamera,farLimit,clickPivotPose,CLICK_PIVOT_DELAY_MS,LOOK_BLEND_SECONDS,NEAR_LIMIT} from '../src/WorldRtsCamera.ts';
+import {WorldRtsCamera,farLimit,NEAR_LIMIT} from '../src/WorldRtsCamera.ts';
 import {liftHorizon,BROADCAST_HORIZON_LIFT} from '../src/broadcast-horizon.ts';
 import {MANUAL_FAR_LIMIT} from '../src/WorldNavigation.ts';
 import {CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
@@ -21,7 +21,7 @@ function rig(opts:{mode?:'manual'|'broadcast'|'follow';extent?:readonly [number,
     extent:()=>opts.extent===undefined?[-200,-200,200,200]:opts.extent,home:()=>{homes++;}});
   const fire=(type:string,fields:Record<string,unknown>={},surface:EventTarget=canvas)=>{const e=new Event(type,{cancelable:true});Object.assign(e,{clientX:800,clientY:450,deltaY:0,deltaMode:0,ctrlKey:false,code:'',key:'',button:0,pointerId:1,...fields});surface.dispatchEvent(e);return e;};
   const pitch=()=>{const d=camera.getWorldDirection(new THREE.Vector3());return Math.asin(d.y)*180/Math.PI;};
-  const settle=(n=40)=>{for(let i=0;i<n;i++){rts.update(1/60);camera.lookAt(controls.target);}};
+  const settle=(n=40)=>{for(let i=0;i<n;i++){rts.update(1/60);camera.lookAt(controls.target);rts.afterControls();}};  // LiveWorld's order
   return {canvas,camera,controls,rts,fire,pitch,settle,win,homes:()=>homes,takeovers:()=>takeovers,mode:()=>mode};
 }
 
@@ -67,39 +67,27 @@ test('C1 far limit follows the map size, between 320 m and MANUAL_FAR_LIMIT', ()
   assert.equal(farLimit([-256,-256,256,256]),640);assert.equal(farLimit([-900,-900,900,900]),MANUAL_FAR_LIMIT);
 });
 
-// Test ID kept from main; the assertions are the B1 design (the pivot is the clicked point, the eye never moves).
-test('CAMERA-PIVOT math: the pivot becomes the clicked point; the eye keeps its offset (no turn, no jump)', () => {
-  const eye=new THREE.Vector3(0,31,70);
-  for(const point of [new THREE.Vector3(40,0,-25),new THREE.Vector3(-120,3.5,60),new THREE.Vector3(5,12,5)]){
-    const to=clickPivotPose(eye,point);
-    assert.deepEqual(to.pivot.toArray(),point.toArray());assert.deepEqual(to.eye.toArray(),eye.toArray(),'the eye is bit-identical');
-  }
-});
-
-// Test ID kept from main; the assertions are the B1 design (pivot = clicked point, eye unmoved, 0.3 s re-aim).
-test('CAMERA-PIVOT click: after the double-click window the camera glides so the clicked point is the pivot', async () => {
+// #10949: the pressed point is the pivot at once, and the eye and the view stay (before: 0.3 s after the click the view turned onto it).
+test('CAMERA-PIVOT press: the pressed point is the pivot at once; the eye does not move and the view does not turn', () => {
   const f=rig();const frame=(dt=1/60)=>{f.rts.update(dt);f.camera.lookAt(f.controls.target);f.rts.afterControls();f.camera.updateMatrixWorld();};
   try{
-    for(const [x,y] of [[400,700],[1200,620]] as const){
-      const eye=f.camera.position.clone(),from=f.rts.pivot.clone(),ray=new THREE.Raycaster();
-      ray.setFromCamera(new THREE.Vector2(x/1600*2-1,-(y/900)*2+1),f.camera);const expected=ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3())!;
-      f.rts.clickPivot({clientX:x,clientY:y,pointerType:'mouse'});frame();
-      assert.ok(f.rts.pivot.distanceTo(from)<1e-9,'nothing happens inside the double-click window');
-      await new Promise(r=>setTimeout(r,CLICK_PIVOT_DELAY_MS+30));
-      assert.ok(f.rts.pivot.distanceTo(expected)<.02,`pivot ${f.rts.pivot.toArray()} is the clicked point`);
-      frame(LOOK_BLEND_SECONDS/2);assert.ok(Math.abs(f.rts.headLook.yaw)+Math.abs(f.rts.headLook.pitch)>0,'re-aiming, not snapped');
-      for(let i=0;i<30;i++)frame();
-      assert.deepEqual(f.camera.position.toArray(),eye.toArray(),'the eye never moves');
-      const centre=new THREE.Raycaster();centre.setFromCamera(new THREE.Vector2(0,0),f.camera);assert.ok(centre.ray.distanceToPoint(f.rts.pivot)<1e-6,'the view re-aimed onto the pivot');
+    for(const [x,y] of [[400,700],[1200,620],[820,330]] as const){
+      const eye=f.camera.position.clone(),view=f.camera.quaternion.clone(),ray=new THREE.Raycaster(),ndc=new THREE.Vector2(x/1600*2-1,-(y/900)*2+1);
+      ray.setFromCamera(ndc,f.camera);const expected=ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3())!;
+      f.fire('pointerdown',{clientX:x,clientY:y,pointerType:'mouse'});
+      assert.ok(f.rts.pivot.distanceTo(expected)<.02,`pivot ${f.rts.pivot.toArray()} is the pressed point`);assert.deepEqual(f.controls.target.toArray(),f.rts.pivot.toArray());
+      f.rts.clickPivot({clientX:x,clientY:y,pointerType:'mouse'});for(let i=0;i<60;i++)frame();
+      assert.deepEqual(f.camera.position.toArray(),eye.toArray(),'the eye is bit-identical');assert.ok(f.camera.quaternion.angleTo(view)<1e-6,'the view does not turn');
+      ray.setFromCamera(ndc,f.camera);assert.ok(ray.ray.distanceToPoint(f.rts.pivot)<1e-4,'the pivot stays under the mouse');
     }
   }finally{f.rts.dispose();}
 });
 
-test('CAMERA-PIVOT: Follow and Broadcast ignore a click', async () => {
+test('CAMERA-PIVOT: Follow and Broadcast ignore a click', () => {
   for(const mode of ['follow','broadcast'] as const){
     const f=rig({mode});try{
       const eye=f.camera.position.clone(),t=f.controls.target.clone();
-      f.rts.clickPivot({clientX:400,clientY:700,pointerType:'mouse'});await new Promise(r=>setTimeout(r,CLICK_PIVOT_DELAY_MS+30));f.settle(30);
+      for(const type of ['pointerdown','pointerup'])f.fire(type,{clientX:400,clientY:700,pointerType:'mouse'});f.rts.clickPivot({clientX:400,clientY:700,pointerType:'mouse'});f.settle(30);
       assert.ok(f.controls.target.distanceTo(t)<1e-9&&f.camera.position.distanceTo(eye)<1e-9,mode);assert.equal(f.mode(),mode);
     }finally{f.rts.dispose();}
   }

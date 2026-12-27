@@ -12,7 +12,9 @@
 //!   rising past the one announced, so a day of 23 or 25 hours writes one, and a fall back across midnight none.
 //! - **The weather** is what a creator set until its end (G5); otherwise a kind per two-hour slot of local time, drawn
 //!   from the world's seed by (day, slot), with today's regimes and weights (`edge/eyes/sight.ts`) as whole numbers and
-//!   its rule that a shower lasts one slot. The kind's levels of cloud, rain and wind are whole numbers.
+//!   its rule that a shower lasts one slot. The kind's levels of cloud, rain and wind are whole numbers. A world may have
+//!   a rule of its own for the kinds ([`Rule`], #10895): asked for a day, it names that day's twelve, or fails, and the
+//!   table answers for that day. A rule is no part of the settings: the world's host sets it at each start.
 //!
 //! The running tick writes the entries (`worldd::answers`, #3369). Not here: seasons, sun and shade, warmth, weather that
 //! changes movement.
@@ -27,6 +29,8 @@ use replica::time::{Micros, TimeRefusal};
 
 const HOUR_US: i64 = 3_600_000_000;
 const SLOT_US: i64 = 2 * HOUR_US;
+/// How many slots of weather a day has.
+pub const SLOTS: usize = (DAY_US / SLOT_US) as usize;
 /// Edges looked through for a change before a timer is set anyway (its fire then writes no event).
 const MOST_EDGES: usize = 10_000;
 
@@ -95,6 +99,67 @@ fn pick(weights: &[u64], draw: u64) -> usize {
 
 fn wet(k: usize) -> bool {
     k == 2 || k == 5
+}
+
+/// The local day a world's own rule is asked for: its number since 1 Jan 1970, its weekday (1 Monday to 7 Sunday), its
+/// date, and the world's weather seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub day: i64,
+    pub weekday: i64,
+    pub date: [i64; 3],
+    pub seed: u64,
+}
+
+/// A rule's answer for a day: its kinds by slot, each a place in the table's six (clear, cloudy, rain, wind, fog, storm);
+/// none, when it leaves the day to the table; or why it failed.
+pub type Kinds = Result<Option<[u8; SLOTS]>, String>;
+
+/// A world's own rule for its weather (#10895): the same answer for the same day, whenever it is asked.
+pub type Rule = Box<dyn Fn(&Asked) -> Kinds + Send>;
+
+/// `said`, or why it is no answer: a kind the table does not have.
+pub fn checked(said: Kinds) -> Kinds {
+    let kinds = said?;
+    match (kinds.iter().flatten()).find(|k| usize::from(**k) >= KINDS.len()) {
+        Some(k) => Err(format!(
+            "{k} is no kind of weather: 0 to {}",
+            KINDS.len() - 1
+        )),
+        None => Ok(kinds),
+    }
+}
+
+/// A rule and what it answered for the day last asked for and the two after it.
+struct Ruled {
+    rule: Rule,
+    days: BTreeMap<i64, Kinds>,
+}
+
+impl Ruled {
+    /// How many days a change of weather asks for: its own and the next, which the search for the next change ends in
+    /// ([`SLOTS`] slots on), and one more for a zone that skips a date.
+    const DAYS: i64 = 3;
+
+    /// Asks for `day` and those after it, each once however often the weather changes in it.
+    fn ask(&mut self, day: i64, seed: u64) -> Vec<Option<[u8; SLOTS]>> {
+        self.days.retain(|d, _| (day..day + Self::DAYS).contains(d));
+        let rule = &self.rule;
+        (day..day + Self::DAYS)
+            .map(|day| {
+                let said = self.days.entry(day).or_insert_with(|| {
+                    let (date, weekday) = sky::civil_from_days(day);
+                    checked(rule(&Asked {
+                        day,
+                        weekday,
+                        date,
+                        seed,
+                    }))
+                });
+                said.as_ref().ok().copied().flatten()
+            })
+            .collect()
+    }
 }
 
 /// The world's settings: its calendar, its light table, its weather seed and the end of a creator's weather.
@@ -219,10 +284,11 @@ impl Config {
 
     /// The first world time after `now` at which `changed(value(local))` holds, where `edge(l)` is the next local
     /// time after `l` at which the value may change. Local time rises inside each offset's span and may jump at the
-    /// next, so each span is walked edge by edge and its end checked on its own.
+    /// next, so each span is walked edge by edge and its end checked on its own. After `most` edges with none, the last.
     fn next_change(
         &self,
         now: Micros,
+        most: usize,
         value: impl Fn(Micros) -> usize,
         changed: impl Fn(usize) -> bool,
         edge: impl Fn(Micros) -> Micros,
@@ -230,7 +296,7 @@ impl Config {
         let line = self.cal.line()?;
         let mut t = now;
         let mut at = now;
-        for _ in 0..MOST_EDGES {
+        for _ in 0..most {
             let (o, end) = self.cal.segment(t);
             let l = line.y_at(t)? + o;
             at = line.x_of(edge(l) - o)?;
@@ -297,6 +363,7 @@ pub struct Daylight {
     pub cfg: Config,
     pub world: Id,
     pub runs: u64,
+    rule: Option<Ruled>,
 }
 
 impl Daylight {
@@ -305,7 +372,22 @@ impl Daylight {
             cfg,
             world,
             runs: 0,
+            rule: None,
         }
+    }
+
+    /// The world's own rule for its weather from the next fire on; none, the table alone.
+    pub fn set_rule(&mut self, rule: Option<Rule>) {
+        self.rule = rule.map(|rule| Ruled {
+            rule,
+            days: BTreeMap::new(),
+        });
+    }
+
+    /// The local day the world's own rule last answered for and why it failed, if it did; `None` before its first answer.
+    pub fn ruled(&self) -> Option<(i64, Option<&str>)> {
+        let (day, said) = self.rule.as_ref()?.days.first_key_value()?;
+        Some((*day, said.as_ref().err().map(String::as_str)))
     }
 
     fn write(
@@ -346,6 +428,7 @@ impl Daylight {
         let new = &c.table[i].1;
         let next = c.next_change(
             t,
+            MOST_EDGES,
             |l| c.light(l),
             |j| c.table[j].1 != *new,
             |l| c.light_edge(l),
@@ -373,6 +456,7 @@ impl Daylight {
             .max(day);
         let next = c.next_change(
             t,
+            MOST_EDGES,
             |l| usize::from(l.div_euclid(DAY_US) > shown),
             |v| v == 1,
             |l| (l.div_euclid(DAY_US) + 1) * DAY_US,
@@ -394,9 +478,15 @@ impl Daylight {
         ))
     }
 
-    fn weather(&self, t: Micros, now: Option<&Name>) -> Result<Write, TimeRefusal> {
-        let c = &self.cfg;
-        if let Some(until) = c.until.filter(|&u| u > t) {
+    fn weather(&mut self, t: Micros, now: Option<&Name>) -> Result<Write, TimeRefusal> {
+        let local = self.cfg.cal.local(t)?;
+        let day = local.div_euclid(DAY_US);
+        let ruled = match &mut self.rule {
+            Some(r) => r.ask(day, self.cfg.seed),
+            None => Vec::new(),
+        };
+        // A creator's weather goes before both; the rule was asked all the same, so its host knows how it does.
+        if let Some(until) = self.cfg.until.filter(|&u| u > t) {
             return Ok(self.write(
                 sky::T_WEATHER,
                 sky::EV_WEATHER,
@@ -405,10 +495,20 @@ impl Daylight {
                 (sky::F_WEATHER_NEXT, until),
             ));
         }
-        let k = c.weather(c.cal.local(t)?);
+        let c = &self.cfg;
+        // A day the rule does not answer for is the table's, the slot before its first one too.
+        let weather = |l: Micros| {
+            let (ahead, slot) = (l.div_euclid(DAY_US) - day, l.rem_euclid(DAY_US) / SLOT_US);
+            let own = usize::try_from(ahead).ok().and_then(|d| *ruled.get(d)?);
+            own.map_or_else(|| c.weather(l), |kinds| usize::from(kinds[slot as usize]))
+        };
+        let k = weather(local);
+        // A rule is not searched past the next day: one that never changes the weather is asked again once a day.
+        let most = if ruled.is_empty() { MOST_EDGES } else { SLOTS };
         let next = c.next_change(
             t,
-            |l| c.weather(l),
+            most,
+            weather,
             |j| j != k,
             |l| (l.div_euclid(SLOT_US) + 1) * SLOT_US,
         )?;

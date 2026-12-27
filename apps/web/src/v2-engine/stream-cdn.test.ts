@@ -2,7 +2,7 @@
 //   node --test apps/web/src/v2-engine/stream-cdn.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STREAM_CDN, streamReadUrl } from './stream-cdn.ts';
+import { nearHost, STREAM_CDN, streamReadUrl } from './stream-cdn.ts';
 
 const S = '/s/w/abc-abc-0/views/abc/abc-0/0/abc-0/1/everyone/';
 
@@ -32,4 +32,9 @@ test('?ask=pointer goes to the reader as the hash, which no request carries (#80
 
 test('only a /s/ path is ever put on the CDN', () => {
   assert.equal(streamReadUrl('/w/eden/v2/bodies/', { v2StreamOrigin: STREAM_CDN }, ''), '/w/eden/v2/bodies/');
+});
+
+test('the past is read near the viewer on the same terms as the stream', () => {
+  assert.equal(nearHost({ v2StreamOrigin: STREAM_CDN }, ''), STREAM_CDN);
+  for (const [config, search] of [[undefined, ''], [{ v2StreamOrigin: 'https://evil.example' }, ''], [{ v2StreamOrigin: STREAM_CDN }, '?streamcdn=0']] as const) assert.equal(nearHost(config, search), null);
 });

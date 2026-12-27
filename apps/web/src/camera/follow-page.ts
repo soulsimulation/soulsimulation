@@ -74,8 +74,10 @@ export type FollowFrame = {
    *  filmed alone, by where it is and where it walks. */
   past?: boolean;
 };
-/** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). */
-export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'>;
+/** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). `nearby`:
+ *  every body drawn, when `entities` leaves some out (Broadcast: those that are nobody's). They are only kept from in
+ *  front of the subject; no subject, partner or company is made of them. Follow never has it: its `entities` are all. */
+export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'> & { nearby?: FollowFrame['entities'] };
 
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
@@ -245,14 +247,15 @@ export class NewFollow {
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
-    this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
+    // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
+    const gather = () => { if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; } };
+    this.planner = new FollowPlanner(this.space, Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       try {
-        // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
-        if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
+        gather();
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, this.interior, seed);
+    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), this.interior, seed);
     // (C21: Broadcast makes a second one; the readout stays Follow's)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;
@@ -323,9 +326,9 @@ export class NewFollow {
     this.space.own = this.own;
     // #7906: the other bodies standing near, company included, so the camera frames the Soul with no one in front of
     // it (a ride is framed whole, its riders aboard it)
-    const others: Vec3[] = [];
-    if (kind !== 'ride') for (const id in f.entities) {
-      const e = f.entities[id];
+    const others: Vec3[] = [], drawn = f.nearby ?? f.entities;
+    if (kind !== 'ride') for (const id in drawn) {
+      const e = drawn[id];
       if (id === f.id || !e || !nodeFor(w, id) || Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]) > OTHERS_NEAR) continue;
       others.push([e.p[0], e.p[1], e.p[2]]);
     }

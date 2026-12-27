@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:annex_portico",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A stone porch of six columns before an entrance.",
+    "building": "building",
+    "columns": "columns",
+    "pillars": "pillars",
+    "porch": "porch",
+    "colonnade": "colonnade"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["columns", "pillars", "porch", "colonnade"] }
+}

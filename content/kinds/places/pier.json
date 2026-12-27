@@ -7,7 +7,12 @@
       20000,
       2000,
       4000
-    ]
+    ],
+    "deck": {
+      "width_mm": 2400,
+      "over_water_mm": 700,
+      "platform_mm": 5000
+    }
   },
   "looks": {
     "model": "look:pier",
@@ -188,6 +193,156 @@
             60
           ],
           "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -9900,
+            1245,
+            -1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -6200,
+            1245,
+            -1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -2500,
+            1245,
+            -1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            1200,
+            1245,
+            -1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            4900,
+            1245,
+            -1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -9900,
+            1245,
+            1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -6200,
+            1245,
+            1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -2500,
+            1245,
+            1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            1200,
+            1245,
+            1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
+        },
+        {
+          "kind": "box",
+          "at": [
+            4900,
+            1245,
+            1150
+          ],
+          "size": [
+            60,
+            850,
+            60
+          ],
+          "round": 0,
+          "tint": "post"
         }
       ],
       "round": 10,
@@ -204,6 +359,8 @@
   },
   "text": {
     "card": "A pier on posts out over the water, with rails and a platform at the end.",
+    "wharf": "wharf",
+    "landing_stage": "landing stage",
     "water": "water",
     "jetty": "jetty",
     "dock": "dock",
@@ -215,7 +372,9 @@
     "synonyms": [
       "jetty",
       "dock",
-      "harbour"
+      "harbour",
+      "wharf",
+      "landing_stage"
     ]
   }
 }

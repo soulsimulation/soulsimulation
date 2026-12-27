@@ -7,9 +7,11 @@ export const makeReader = (replica: string) => {
   if (typeof __SIM_V2_REPLICA_SERVED__ === 'undefined' || __SIM_V2_REPLICA_SERVED__) worker.postMessage({ replica });
   return worker;
 };
-/** R2: the history worker (history-worker.ts), given the same served replica. */
-export const makeHistoryReader = (replica: string) => {
+/** R2: the history worker (history-worker.ts), given the same served replica, and the host it reads the past's minutes from first
+ *  (`near`: stream-cdn.ts `nearHost`; null: the page's own alone). */
+export const makeHistoryReader = (replica: string, near: string | null) => {
   const worker = new Worker(new URL('./history-worker.ts', import.meta.url), { type: 'module' });
   if (typeof __SIM_V2_REPLICA_SERVED__ === 'undefined' || __SIM_V2_REPLICA_SERVED__) worker.postMessage({ replica });
+  if (near) worker.postMessage({ near });
   return worker;
 };

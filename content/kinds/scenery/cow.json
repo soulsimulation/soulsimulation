@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:cow",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": { "model": "look:cow" },
+  "text": {
+    "card": "A cow in a field.",
+    "animal": "animal",
+    "cattle": "cattle",
+    "livestock": "livestock"
+  },
+  "card": { "text": "card", "category": "animal", "synonyms": ["cattle", "livestock"] }
+}

@@ -35,7 +35,7 @@ pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
 }
 
 /// Micrometres as metres to the centimetre.
-fn metres(v: i64) -> String {
+pub(crate) fn metres(v: i64) -> String {
     let sign = if v < 0 { "-" } else { "" };
     let a = v.unsigned_abs();
     format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
@@ -114,7 +114,7 @@ pub(crate) fn on_floor(
 /// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
 /// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
 /// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
-fn entry_of<'a>(
+pub(crate) fn entry_of<'a>(
     tree: &Tree,
     entries: &'a Json,
     kind: &str,
@@ -173,6 +173,73 @@ pub(crate) fn held_of(tree: &Tree, entries: &Json, (thing, slot): (Id, u64)) -> 
         stand: s.stand,
     };
     Some(Held { given, faces })
+}
+
+/// Whether the form `form` of an entry puts whoever asks for it into the place `slot`, which it names itself.
+fn puts_into(form: &Json, slot: &str) -> bool {
+    let puts = |e: &Json| {
+        let is = |k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+        is("change", "reparent") && is("what", "actor") && is("into", slot)
+    };
+    let effects = form.get("effects").and_then(Json::arr);
+    effects.unwrap_or(&[]).iter().any(puts)
+}
+
+/// The place of `thing` that its form `form` names itself and puts whoever asks for it into, where the world gives nobody
+/// that place unasked: who asks for this form asks for the place.
+pub(crate) fn named_by(tree: &Tree, entries: &Json, thing: Id, form: &str) -> Option<u64> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let form = entry.get("forms")?.get(form)?;
+    let mut own = (1u64..).zip(entry.get("slots")?.obj()?);
+    let by_name = |s: &Json| matches!(s.get("by_name"), Some(Json::Bool(true)));
+    own.find(|(_, (slot, s))| by_name(s) && puts_into(form, slot))
+        .map(|(n, _)| n)
+}
+
+/// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
+/// that puts whoever asks for it there, else by its name.
+fn ask_for(entry: &Json, slot: &str) -> String {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let form = forms.iter().find(|(_, f)| puts_into(f, slot));
+    match form {
+        Some((form, _)) => format!("{slot} is free, and the act {form} takes it"),
+        None => format!("{slot} is free, asked for by that name"),
+    }
+}
+
+/// Place `place` of `thing` as [`ask_for`] says it, by the entry it reads its places from.
+pub(crate) fn asked_by(tree: &Tree, entries: &Json, thing: Id, place: u64) -> Option<String> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let own = entry.get("slots")?.obj()?;
+    let (slot, _) = own.get(usize::try_from(place).ok()?.checked_sub(1)?)?;
+    Some(ask_for(&entry, slot))
+}
+
+/// Tells the slots which places of `things` the world chooses for nobody (#10926): those whose entry says `by_name`, each
+/// with how it is asked for.
+pub(crate) fn set_by_name(
+    slots: &mut Slots,
+    tree: &Tree,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) {
+    for thing in things {
+        let entry = (tree.handle(thing).and_then(|h| tree.node(h)))
+            .and_then(|n| entry_of(tree, entries, n.kind().as_str(), n.fields()));
+        let own = entry
+            .as_deref()
+            .and_then(|e| Some((e, e.get("slots")?.obj()?)));
+        let Some((entry, own)) = own else { continue };
+        let named = (1u64..)
+            .zip(own)
+            .filter(|(_, (_, s))| matches!(s.get("by_name"), Some(Json::Bool(true))));
+        let all: Vec<_> = named
+            .map(|(place, (slot, _))| (place, ask_for(entry, slot)))
+            .collect();
+        slots.set_by_name(thing, all);
+    }
 }
 
 /// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
@@ -311,6 +378,24 @@ fn declared(
         places.push((place, slot.board));
     }
     (places, own, holds)
+}
+
+/// The places of `thing` as it stands in `tree` ([`declared`]), each with its slot's boarding reach; none for one not
+/// there or with none.
+pub(crate) fn places_of(
+    tree: &Tree,
+    ground: Option<Id>,
+    thing: Id,
+    entries: &Json,
+) -> Vec<(PlaceAt, i64)> {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return Vec::new();
+    };
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields);
+    entry.map_or_else(Vec::new, |entry| {
+        declared(tree, ground, thing, kind, fields, entry.as_ref()).0
+    })
 }
 
 /// Whether `thing` rests under a floor in `tree` (`true`) or is carried (`false`): it, or a node between it and the floor
@@ -957,7 +1042,9 @@ impl Projection {
             match op {
                 Op::Place { name, .. } => edited.push(committed.names[name]),
                 Op::Move { node, .. } | Op::Remove { node } => edited.push(id(node)),
-                Op::Set { node, field, .. } | Op::Rows { node, field, .. } => {
+                Op::Set { node, field, .. }
+                | Op::Rows { node, field, .. }
+                | Op::RowsOut { node, field, .. } => {
                     if PLACES_BY.contains(field) {
                         set.insert(id(node));
                     }
@@ -1215,24 +1302,13 @@ impl Projection {
         Ok(())
     }
 
-    /// Finds each place's stand point on the very ground the edit's commit installs, off the clock ([`Projection::stand`]);
-    /// with the actor's `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since
-    /// what it brings back stood there. A private town shares the prepared geometry; it never advances the checker's
-    /// committed town, `before`. With no map worker, this preview is built here. `entry`: the world's
-    /// ([`sim::walk::town::Town::entry`]), which the checker's town does not know. `awaited`: whether its asker still waits
-    /// for it, asked place by place ([`ended`]).
-    pub fn stands_after(
-        &mut self,
+    /// The ground the edit's commit installs, off the clock: a private town that shares the prepared geometry and never
+    /// advances the checker's committed one, `before`. With no map worker, it is built here.
+    pub fn ground_after(
         before: &sim::walk::town::Town,
         part: &replica::effects::Part,
         maps: Option<&sim::walk::town::Rebuilt>,
-        entry: Option<(Id, Vec3)>,
-        reach: Option<i64>,
-        awaited: &dyn Fn() -> bool,
-    ) -> Result<(), Refused> {
-        if self.0.iter().all(|d| d.1.is_empty()) {
-            return Ok(());
-        }
+    ) -> Result<sim::walk::town::Town, Refused> {
         let bad = |detail| Refused {
             op: None,
             name: "edit.map-unchecked",
@@ -1252,11 +1328,51 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
+        Ok(after)
+    }
+
+    /// Finds each place's stand point on the very ground the edit's commit installs ([`Projection::ground_after`]), off
+    /// the clock ([`Projection::stands_on`]).
+    pub fn stands_after(
+        &mut self,
+        before: &sim::walk::town::Town,
+        part: &replica::effects::Part,
+        maps: Option<&sim::walk::town::Rebuilt>,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
+        let mut after = Self::ground_after(before, part, maps)?;
+        self.stands_on(&mut after, entry, reach, awaited)
+    }
+
+    /// [`Projection::stands_after`] on `after`, that ground made already ([`Projection::stand`]); with the actor's
+    /// `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since what it brings
+    /// back stood there. `entry`: the world's ([`sim::walk::town::Town::entry`]), which the checker's town does not know.
+    /// `awaited`: whether its asker still waits for it, asked place by place ([`ended`]).
+    pub fn stands_on(
+        &mut self,
+        after: &mut sim::walk::town::Town,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
         if let Some(reach) = reach {
             self.passages(&after.view(), reach)?;
         }
         after.enter(entry);
         self.stand(&after.view(), true, awaited)
+    }
+
+    /// Whether the edit registers no place again: then none has a stand point to find.
+    pub fn no_places(&self) -> bool {
+        self.0.iter().all(|d| d.1.is_empty())
     }
 
     /// Each place taken from where a start has it taken from on the ground of `view` ([`crate::places::file`]): its stand
@@ -1471,7 +1587,7 @@ pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'sta
 }
 
 /// A kind's name in words: `eden:chess_table@3` as `chess table`.
-fn kind_in_words(kind: &str) -> String {
+pub(crate) fn kind_in_words(kind: &str) -> String {
     let kind = plain(kind);
     kind.rsplit(':').next().unwrap_or(kind).replace('_', " ")
 }

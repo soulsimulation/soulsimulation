@@ -563,10 +563,7 @@ fn map_after(
         Fresh::Whole(a) => (a.0.clone(), &[][..]),
         Fresh::Squares(squares, _, bs) => {
             let mut m = before.clone();
-            let cut = squares
-                .iter()
-                .map(|(sq, p, _, wet)| (*sq, p.clone(), wet.clone()))
-                .collect();
+            let cut = squares.iter().map(|s| (s.at, s.map.clone())).collect();
             m.replace_squares(g, v(g), cut, &link_of)?;
             (m, &bs[..])
         }
@@ -611,6 +608,8 @@ impl Sides {
 #[derive(Default)]
 struct Unlisted {
     new: Vec<Solid>,
+    /// The thing of each of `new`, in its order (#11342).
+    of: Vec<Id>,
     listed: BTreeMap<Id, BTreeSet<u64>>,
     frames: BTreeMap<Id, Option<crate::ground::scene::Xform>>,
 }
@@ -682,10 +681,11 @@ fn filled_near(
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
         return (out, near, Unlisted::default());
     };
-    let mut new: Vec<Solid> = Vec::new();
-    // Under a ground the change names only for its tiles, only what it names can have a box it did not (#8464, as
-    // `overlaps` reads it, #8463): each of those is compared with itself before, not with every box the ground holds,
-    // which on Eden took about 110 ms a land edit. A box it places exactly on an identical box another thing already
+    let (mut new, mut of): (Vec<Solid>, Vec<Id>) = Default::default();
+    // Under a ground the change names only for its tiles, or as the end of a doorway it takes away or makes (#10130),
+    // only what it names can have a box it did not (#8464, as `overlaps` reads it, #8463): each of those is compared
+    // with itself before, not with every box the ground holds, which on Eden took about 110 ms a land edit and 300 ms
+    // an edit of a few things with doorways. A box it places exactly on an identical box another thing already
     // has counts as new here, where compared with the ground's every box it does not: the guard can only refuse
     // more, never let through what that would refuse.
     let mut ids = crate::ground::changed(before, part);
@@ -715,6 +715,7 @@ fn filled_near(
             .map(key)
             .collect();
         new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
+        of.resize(new.len(), id);
     }
     if new.is_empty() {
         return (out, near, Unlisted::default());
@@ -784,6 +785,7 @@ fn filled_near(
     // `frames` holds every floor a thing stands on: each place's patch was read above, near the boxes or not.
     let unlisted = Unlisted {
         new,
+        of,
         listed,
         frames,
     };
@@ -913,6 +915,26 @@ impl Guard {
         subtree(before, thing, &mut self.along);
     }
 
+    /// What the change newly stands, box by box in the open ground's frame, each with its thing, and where every thing
+    /// stood before the change: its floor or the open ground, and its origin there, µm (#11342). None in a zone with no
+    /// open ground.
+    #[allow(clippy::type_complexity)]
+    pub fn stands(
+        &self,
+    ) -> Option<(
+        impl Iterator<Item = (Id, &Solid)> + '_,
+        &BTreeMap<Id, (Id, Vec3)>,
+    )> {
+        let s = self.sides.as_ref()?;
+        let new = s.unlisted.of.iter().copied().zip(&s.unlisted.new);
+        Some((new, &s.places))
+    }
+
+    /// The nodes the change moves, removes or sets, each moved or removed one's subtree whole.
+    pub fn touched(&self) -> &BTreeSet<Id> {
+        &self.touched
+    }
+
     /// The things near the boxes the change newly stands (#8544, [`FREE_NEAR`]), whose free places' stand points the
     /// commit judges with [`Guard::stand_blocked`]. Empty in a zone with no open ground, or for a change that stands no
     /// new box.
@@ -931,6 +953,15 @@ impl Guard {
             return Some(BURIES);
         };
         (s.before.out(b, has) && !s.after.out(a, has)).then_some(CUTS_OFF)
+    }
+
+    /// Whether a body with abilities `has` standing at `at` on `floor`'s frame has a way out after the change, as a body is
+    /// judged. None where the change leaves no ground to stand on, and for every point in a zone with no open ground.
+    /// Lookups only.
+    pub fn out_after(&self, floor: Id, at: Vec3, has: Mask) -> Option<bool> {
+        let s = self.sides.as_ref()?;
+        let spot = s.after.map.spot_near(floor, at, AT_EDGE)?;
+        Some(s.after.out(spot, has))
     }
 
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see

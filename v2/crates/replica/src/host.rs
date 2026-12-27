@@ -67,8 +67,11 @@ pub struct Near {
 pub const F_CROSSING: u64 = 40;
 /// A field a walker sets on its own body while it waits for a link taken in turns (N8): `[link id, distance µm]`.
 pub const F_WAITING: u64 = 41;
-/// A field the world shows on a link taken in turns, read with `Host::read(link)`: always 1 (T9b A3).
+/// A field the world shows on a link taken in turns, read with `Host::read(link)`: 1 (T9b A3), or [`STEP_TURNS`].
 pub const F_TURNS: u64 = 42;
+/// [`F_TURNS`] of a step between two floors (#10258): on a deck of short pieces the ends of two lie together, so those
+/// who wait keep out of both.
+pub const STEP_TURNS: u64 = 2;
 /// A field the world shows on a link taken in turns: the body its owner lets in now, if any (T9b A3).
 pub const F_GRANTED: u64 = 43;
 /// A field the world sets on a walker's body for N10's shoulder turn, while no other body pushes it (T9c): the ids of

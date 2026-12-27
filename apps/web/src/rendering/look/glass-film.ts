@@ -64,16 +64,33 @@ const own = new WeakMap<Worn, THREE.Texture | null>();
 /** Every map set here so far: a material copied from one that wears a film brings it along, and it is not the copy's own. */
 const given = new WeakSet<THREE.Texture>();
 
+/* The page's fill lights bodies from one side so that they can be read; it stands for no sun or moon and throws no shadow. A
+ * smooth pane showed it as one all the same, hard and white in the night. So what a pane mirrors of the lights without a
+ * shadow, which come after those with one, is taken out again. Where nothing throws a shadow the sun is one of them: all stay. */
+const NO_FILL = /* glsl */`
+	#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS
+	ReflectedLight filmFill = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		#if UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS
+		getDirectionalLightInfo( directionalLights[ i ], directLight );
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, filmFill );
+		#endif
+	}
+	#pragma unroll_loop_end
+	filmSpark = max( filmSpark - filmFill.directSpecular, vec3( 0.0 ) );
+	#endif`;
 /* What is mirrored, and light the body gives off, are not thinned by its transparency. The frame is blended after the
  * tone curve and display encoding, so they cannot simply be added to what is behind: they take their share of the cover
  * instead, as bright as they will be shown, which is right around middle greys and never burns out a bright sky. Colour
  * stays unmultiplied until three's own last chunk, so the tone curve, fog and later patches see an ordinary colour. */
-const BODY = /* glsl */`{
+const BODY = (group: 'glass' | 'orbs') => /* glsl */`{
+	vec3 filmSpark = reflectedLight.directSpecular;${group === 'glass' ? NO_FILL : ''}
 	float filmCos = clamp( abs( dot( normal, geometryViewDir ) ), 0.0, 1.0 );
 	float filmRim = pow( 1.0 - filmCos, uGlassFilm.z );
 	float filmAlpha = clamp( diffuseColor.a * mix( uGlassFilm.x, uGlassFilm.y, filmRim ), 0.0, 1.0 );
 	vec3 filmThrough = max( outgoingLight - reflectedLight.directSpecular - reflectedLight.indirectSpecular - totalEmissiveRadiance, vec3( 0.0 ) ) * filmAlpha;
-	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * mix( uGlassMirror.w, uGlassMirror.x, filmRim );
+	vec3 filmMirror = filmSpark + reflectedLight.indirectSpecular * mix( uGlassMirror.w, uGlassMirror.x, filmRim );
 	if ( uGlassMirror.y > 0.0 ) { // a soap film: thicker at the foot, and the path through it longer at the rim
 		float filmThick = 2.1 - 0.9 * dot( normal, viewMatrix[ 1 ].xyz ) + 0.2 * sin( 5.0 * dot( normal, viewMatrix[ 0 ].xyz ) );
 		vec3 filmHue = 0.5 + 0.5 * cos( 6.2831853 * ( filmThick * ( 0.55 + 0.9 * filmCos ) + vec3( 0.0, 0.33, 0.67 ) ) );
@@ -135,7 +152,7 @@ export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values
     applies: (material, object, record) => isFilm(group, material, object, record) && !except(material, object, record),
     patch: (shader) => shader.fragmentShader.includes('#include <lights_fragment_begin>')
       && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;\nuniform float uGlassTight, uGlassCore;')
-      && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
+      && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY(group)),
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;
       material.premultipliedAlpha = true;

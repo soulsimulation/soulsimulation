@@ -221,6 +221,7 @@ pub fn refused(actor: Actor, sequence: u64, reason: &str, now: Value) -> Vec<u8>
         detail: None,
         stand: None,
         next: None,
+        said: None,
     })
 }
 
@@ -245,6 +246,7 @@ fn refuse(
         detail: None,
         stand: None,
         next: None,
+        said: None,
     };
     let Some(at) = Cursor::from_value(&now) else {
         return Some(own_answer(answer));
@@ -564,8 +566,10 @@ async fn serve(
         ok = ok && send(&mut socket, times::finish(frame)).await;
     }
 
-    let mut inbox_changes = gw.inbox.get().map(|inbox| inbox.changes());
-    if let Some(inbox) = gw.inbox.get()
+    // An operator of the site has no inbox here.
+    let inbox = gw.inbox.get().filter(|_| !replica::operator::acts(actor));
+    let mut inbox_changes = inbox.map(|inbox| inbox.changes());
+    if let Some(inbox) = inbox
         && let Some(t) = &token
     {
         if inbox.register(&gw, grant, t.hash()).is_ok() {
@@ -616,6 +620,12 @@ async fn serve(
                         }
                         if token.as_ref().and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t)).is_none() {
                             let _=send(&mut socket,control(token::REFUSED)).await;break;
+                        }
+                        // An operator has no messages, prayers or status of its own, and reads nobody's.
+                        if replica::operator::acts(actor) {
+                            let said = format!(r#"{{"refused":"{}"}}"#, crate::operator::EDITS_ONLY);
+                            ok = send_agent(&mut socket, Message::Text(said.into()), &behind, &mut let_go).await;
+                            continue;
                         }
                         if !gw.replaced(grant,attached.session) && let Some(inbox) = gw.inbox.get() {
                             if inbox.ack(&gw,grant,t.as_str()) { continue; }
@@ -1028,6 +1038,10 @@ fn take_intent(
         )
         .map(|a| (a, true));
     }
+    if !crate::operator::may_send(actor, &intent) {
+        let reason = crate::operator::EDITS_ONLY;
+        return refuse(gw, grant, actor, intent.sequence, reason).map(|a| (a, true));
+    }
     // I2: a kind definition naming an uploaded model this world does not hold as allowed never reaches the world
     if let Some(reason) = crate::uploads::edit_refusal(gw, &intent) {
         return refuse(gw, grant, actor, intent.sequence, reason).map(|a| (a, true));
@@ -1085,6 +1099,7 @@ fn take_intent(
                 detail: Some(SLOW_DOWN_WORDS.to_owned()),
                 stand: None,
                 next: None,
+                said: None,
             });
             Some((answer, false))
         }

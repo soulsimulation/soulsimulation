@@ -39,25 +39,42 @@ export function changed(a: Heights, tiles: GroundChange): Heights {
 }
 const after = (a: Heights, steps: readonly GroundStep[]): Heights => changed(a, steps.flatMap((s) => s.tiles));
 
+const TILES = 25, fieldsOf = (n: Map<number, unknown>) => n.get(6) as Map<number, unknown> | undefined;
+const groundNode = (nodes: Map<number, unknown>[]) => nodes.find((n) => /:ground$/.test(String(n.get(2)).split('@')[0]) && Array.isArray(fieldsOf(n)?.get(TILES)));
+const tilesIn = (rows: unknown): NonNullable<GroundField['tiles']> => (rows as unknown[][]).map((t) => [Number(t[0]), Number(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+/** What a history says of the open ground at a time: all of it, or (`some`) only the tiles that changed then. */
+export type GroundSaid = { at: number; ground: GroundField; some?: true };
 /** The open ground among a bundle's nodes at a time in it (fields 24, 25); not a large world's, which names files of its own. */
-export function groundIn(nodes: Map<number, unknown>[], at: number): { at: number; ground: GroundField }[] {
-  const f = nodes.map((n) => (/:ground$/.test(String(n.get(2)).split('@')[0]) ? (n.get(6) as Map<number, unknown> | undefined) : undefined)).find((f) => Array.isArray(f?.get(25)));
-  return f ? [{ at, ground: { tileSize: Number(f.get(24)), tiles: (f.get(25) as unknown[][]).map((t) => [Number(t[0]), Number(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]) } }] : [];
+export function groundIn(nodes: Map<number, unknown>[], at: number): GroundSaid[] {
+  const n = groundNode(nodes), f = n && fieldsOf(n);
+  return f ? [{ at, ground: { tileSize: Number(f.get(24)), tiles: tilesIn(f.get(TILES)) } }] : [];
+}
+/** All that a bundle's `historyTimeline` says of the open ground, in time order. It gives a large ground whole at the start, and
+ *  where it was dug only the tiles that changed (`4: [[id, field, [row, …]], …]` of a moment). */
+export function groundsOf(timeline: Map<number, unknown>): GroundSaid[] {
+  const said: GroundSaid[] = []; let of = '', tileSize: number | undefined;
+  const whole = (nodes: Map<number, unknown>[], at: number) => { for (const g of groundIn(nodes, at)) { said.push(g); tileSize = g.ground.tileSize; of = String(groundNode(nodes)!.get(1)); } };
+  whole(timeline.get(2) as Map<number, unknown>[], Number(timeline.get(1)));
+  for (const t of timeline.get(3) as Map<number, unknown>[]) {
+    const at = Number(t.get(1)); whole(t.get(2) as Map<number, unknown>[], at);
+    for (const [id, field, rows] of (t.get(4) as unknown[][] | undefined) ?? []) if (Number(field) === TILES && String(id) === of) said.push({ at, ground: { tileSize, tiles: tilesIn(rows) }, some: true });
+  }
+  return said;
 }
 /** The history worker's half: what a bundle's ground differs in from the last one it sent. The world names its ground again
  *  whenever something is put on it, and every bundle holds it whole, so most of the time there is nothing to send. */
 export class GroundSender {
   private last: Map<string, Uint8Array> | null = null;
-  news(grounds: readonly { at: number; ground: GroundField }[]): GroundNews | undefined {
+  news(grounds: readonly GroundSaid[]): GroundNews | undefined {
     const steps: GroundStep[] = [], whole = !this.last;
-    for (const { at, ground } of grounds) {
+    for (const { at, ground, some } of grounds) {
       const last = (this.last ??= new Map()), tiles: GroundChange = [], has = new Set<string>();
       for (const [tx, tz, bytes] of ownTiles(ground)) {
         const k = tileKey(tx, tz); has.add(k);
         if (same(last.get(k), bytes)) continue;
         last.set(k, bytes.slice()); tiles.push([k, heightsOf(bytes)]); // a copy: `bytes` is a view of the whole bundle
       }
-      for (const k of [...last.keys()]) if (!has.has(k)) { last.delete(k); tiles.push([k, null]); }
+      if (!some) for (const k of [...last.keys()]) if (!has.has(k)) { last.delete(k); tiles.push([k, null]); }
       steps.push({ at, tiles });
     }
     return steps.length ? { ...(whole ? { whole: true as const } : {}), steps } : undefined;

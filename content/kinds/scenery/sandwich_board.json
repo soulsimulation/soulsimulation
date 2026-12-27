@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:sandwich_board",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [600, 900, 509]},
+  "looks": { "model": "look:sandwich_board" },
+  "text": {
+    "card": "A folding board that stands before a shop and says what it has.",
+    "sign": "sign",
+    "menu_board": "menu board",
+    "pavement_sign": "pavement sign",
+    "chalkboard_sign": "chalkboard sign"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["menu_board", "pavement_sign", "chalkboard_sign"] }
+}

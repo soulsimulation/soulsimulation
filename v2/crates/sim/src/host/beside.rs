@@ -192,7 +192,7 @@ pub(super) fn step(
         Some((first, others)) if !others.is_empty() => std::thread::scope(|sc| {
             let handles: Vec<_> = others
                 .iter_mut()
-                .map(|s| sc.spawn(move || work(s)))
+                .filter_map(|s| crate::threads::helper(sc, move || work(s)))
                 .collect();
             let mut all = vec![work(first)];
             for h in handles {

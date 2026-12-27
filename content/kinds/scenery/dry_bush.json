@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:dry_bush",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A low dry bush, more twigs than leaves.",
+    "plant": "plant",
+    "bush": "bush",
+    "shrub": "shrub",
+    "scrub": "scrub",
+    "brush": "brush"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["bush", "shrub", "scrub", "brush"] }
+}

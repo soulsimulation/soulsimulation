@@ -41,9 +41,10 @@
   "looks": { "model": "look:window" },
   "text": {
     "card": "A window in a wall: open it, or close it.",
+    "pane": "pane",
     "already_open": "The window is already open.",
     "already_closed": "The window is already closed.",
     "window": "window"
   },
-  "card": { "text": "card", "category": "window" }
+  "card": { "text": "card", "synonyms": ["pane"], "category": "window" }
 }

@@ -786,10 +786,11 @@ pub fn carry_past(
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
             // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
-            // begun this tick too (#6719, #7664: its line is one track); and whoever goes the same way is a body's room
-            // ahead (#10258).
+            // begun this tick too (#6719, #7664: its line is one track); whoever goes the same way is a body's room
+            // ahead (#10258); and none being carried over another link lands there first.
             Ok(Some(t))
                 if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
+                    && !controller.landing_met(body, &t, LANDING_ROOM)
                     && !controller.oncoming(body, &t)
                     && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
@@ -807,8 +808,9 @@ pub fn carry_past(
                 }
                 r
             }
-            // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
-            // link the other way (#6719) or beside it (#10258): it stands and asks again.
+            // A shut door being opened, a body standing where it would land (#4215) or on its way there over another
+            // link, or one being carried across the link the other way (#6719) or beside it (#10258): it stands and
+            // asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
@@ -2214,12 +2216,17 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` holds another body now, as the world last said ([`Runner::holding_each_other`]).
+    pub fn holds_another(&self, body: Id) -> bool {
+        self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+    }
+
     /// Whether other bodies hold `body` where it is now, as the world last said: in a crew ([`Runner::crews`]), holding
     /// another body ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]). Being a member of an
     /// activity is not enough (#9248): a listener or a player whose own walk ends inside another's room steps out of it.
     pub fn held_to_others(&self, body: Id) -> bool {
         self.in_crew(body)
-            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+            || self.holds_another(body)
             || self.carried.iter().any(|l| l.carriers.contains(&body))
     }
 

@@ -199,6 +199,8 @@
   },
   "text": {
     "card": "A hand coffee grinder with six bean portions; its drawer holds three ground.",
+    "bean_grinder": "bean grinder",
+    "coffee_mill": "coffee mill",
     "kitchen": "kitchen",
     "coffee": "coffee",
     "grinder": "grinder",
@@ -212,7 +214,9 @@
     "category": "kitchen",
     "synonyms": [
       "coffee",
-      "grinder"
+      "grinder",
+      "bean_grinder",
+      "coffee_mill"
     ]
   }
 }
