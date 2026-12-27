@@ -71,6 +71,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `painted-grounds-20261225.json` | painted grounds cut on the land's 2 m squares (#10581, #10676): `core-beach-strip@1` and `core-shore@1` have more triangles at 24 sizes, 9 of them over the budget for the first time; no revision changed |
 | `library-drawings-20261226.json` | the mended library drawings (#11220): 11 revisions with new hashes, their known overruns named again; two have 12 and 60 triangles more in the construction view |
 | `library-hammock-20261226.json` | the hammock's cloth and ropes hang as a part of their own (#11225): 12 draws instead of 11 under construction and in one random sample |
+| `library-parts-20261226.json` | 33 library drawings with the parts their entries move or show (#11005): known overruns named again, one draw more in five construction views, the drinking fountain's water over the triangle budget in two samples, and the shop counter's 6 draws |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.
