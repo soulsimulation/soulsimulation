@@ -660,6 +660,9 @@ is put down by the world beside the stand point of the next stop riders get off 
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
 vehicle or a ride, not both.
+A creator's own kind may hold the section too, without `line`, and carries people by the same rules: a carousel, a big wheel, a
+swing or a cable car of their own, a balloon. It is checked when it is defined, and each fault is refused `kind.invalid` by its
+path, with what to write there. Without the section a round of seats is a bench: it goes nowhere.
 
 A ride whose stops lie apart in the world has a `line` ([#10182](https://github.com/soulsimulation/soulsimulation/issues/10182))
 in place of `stops` and `start`: the whole thing goes from stop to stop with its riders, a bus as well as a train or a
