@@ -27,6 +27,19 @@ struct Town {
     walks: RefCell<BTreeMap<Id, ([i64; 2], Micros)>>,
     held: Vec<Id>,
     now: RefCell<Micros>,
+    /// Ground others work on (#11441): the middle of a circle and its radius.
+    site: RefCell<Option<([i64; 2], i64)>>,
+    /// No way leads off it.
+    shut: bool,
+    /// How often a way off it was looked for.
+    looked: RefCell<Vec<Micros>>,
+}
+
+impl Town {
+    fn on_site(&self, p: [i64; 2]) -> bool {
+        let site = *self.site.borrow();
+        site.is_some_and(|(m, r)| d2(p, m) < i128::from(r) * i128::from(r))
+    }
 }
 
 impl Ground for Town {
@@ -42,8 +55,19 @@ impl Ground for Town {
     fn aboard(&self, _: Id) -> bool {
         false
     }
-    fn clear(&self, _: [i64; 2], _: bool) -> bool {
-        true
+    fn clear(&self, p: [i64; 2], lying: bool) -> bool {
+        !(lying && self.on_site(p))
+    }
+    fn kept(&self, body: Id) -> bool {
+        self.at(body).is_some_and(|p| self.on_site(p))
+    }
+    fn leads(&self, _: Id, _: [i64; 2]) -> bool {
+        let now = *self.now.borrow();
+        let mut looked = self.looked.borrow_mut();
+        if looked.last() != Some(&now) {
+            looked.push(now);
+        }
+        !self.shut
     }
     fn outdoors(&self, p: [i64; 2]) -> bool {
         p[0].abs() > 20 * M || p[1].abs() > 20 * M
@@ -343,4 +367,69 @@ fn choices_are_the_same_every_run_and_spots_keep_apart() {
             );
         }
     }
+}
+
+/// Its walk out comes before any leg, so it is where it was put.
+const NO_LEGS: Knobs = Knobs {
+    zombie: S / 2,
+    leg_min: 5 * S,
+    leg_max: 6 * S,
+    ..SHORT
+};
+
+/// #11441: a body whose time to sleep comes on ground others work on walks off it and lies down beside it, never on it.
+#[test]
+fn i11441_nobody_lies_down_on_ground_others_work_on() {
+    let (b, t) = (soul(41), Town::default());
+    let middle = [40 * M, 0];
+    t.at.borrow_mut().insert(b, middle);
+    *t.site.borrow_mut() = Some((middle, 30 * M));
+    let mut w = WindDown::new(NO_LEGS);
+    w.add(b, 0);
+    let (words, records) = run(&mut w, &t, 0, 120 * S);
+    assert_eq!(words, ["awake", "idle", "zombie", "asleep"]);
+    let at = t.at(b).unwrap();
+    assert!(!t.on_site(at) && t.outdoors(at), "{at:?}");
+    assert_eq!(w.state(b).unwrap().spot, Some(at));
+    assert_eq!(records.last().map(read_phase), Some(Phase::Asleep));
+}
+
+/// #11441: with no way off that ground it stays standing past its bound, over a restart too. It looks again `leg_min`
+/// later (and once at the restart), not at every step; and once the ground is free it lies down where it stands.
+#[test]
+fn i11441_with_no_way_off_it_stays_standing_and_lies_down_once_the_ground_is_free() {
+    let b = soul(42);
+    let t = Town {
+        shut: true,
+        ..Town::default()
+    };
+    let middle = [40 * M, 0];
+    t.at.borrow_mut().insert(b, middle);
+    *t.site.borrow_mut() = Some((middle, 30 * M));
+    let mut w = WindDown::new(NO_LEGS);
+    w.add(b, 0);
+    let (words, records) = run(&mut w, &t, 0, 120 * S);
+    assert_eq!(words, ["awake", "idle", "zombie"]);
+    let zombie = |r: &&Effect| read_phase(r) == Phase::Zombie;
+    assert_eq!(records.iter().filter(zombie).count(), 1, "said once");
+    // Started again from its records: it stands as before.
+    let mut again = WindDown::new(NO_LEGS);
+    again.resume(&records, |_| None, [b], 121 * S);
+    let (words, more) = run(&mut again, &t, 121 * S, 240 * S);
+    assert_eq!(words, ["zombie"]);
+    assert!(more.is_empty(), "{more:?}");
+    let looked = t.looked.borrow().clone();
+    assert!(looked.len() > 2, "{looked:?}");
+    assert!(
+        looked
+            .windows(2)
+            .all(|p| p[1] - p[0] >= NO_LEGS.leg_min || p[1] == 121 * S),
+        "{looked:?}"
+    );
+    // The build is over.
+    *t.site.borrow_mut() = None;
+    again.look_again(240 * S);
+    let (words, _) = run(&mut again, &t, 240 * S, 250 * S);
+    assert_eq!(words.last(), Some(&"asleep"));
+    assert_eq!(t.at(b), Some(middle), "where it stood");
 }

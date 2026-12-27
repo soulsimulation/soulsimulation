@@ -655,7 +655,9 @@ nearest open ground with 3 m of open ground round it, 3 m from another Soul's sp
 go on that tick (`awake`) and runs. Each move goes through `Bodies::start` like any move intent (N7's walk, B3's rise)
 and is written as the world's record (cause and actor the world, event `souls:idle|zombie|asleep|awake` with the rule's
 state); a restart rebuilds the rule from those records. Choices come from a hash of the body's id, never the world's
-random source. It never moves a body something else holds (an open act, an order, a carry). A sleeping body is on no
+random source. It never moves a body something else holds (an open act, an order, a carry). Nor does it lay anybody down on
+ground a joined build works on (#11441, `sim::slots::worked`): the body walks off that first, also past its bound, and with
+no way off it stays standing and looks again every `leg_min`, or 10 s after that ground changed. A sleeping body is on no
 due list. BUILDSAFE judges it as any body on the ground, so an edit cannot bury it. `WORLDD_WIND_DOWN=wander,zombie,
 leg_min,leg_max,bound` (seconds) shortens the clocks in a test world. The page's Soul card reads its word from the
 records. The body says it too (#10989): field 171 (`replica::wind_down::F_AWAKE`), `[state, since]`, 0 awake, 1 idle, 2
