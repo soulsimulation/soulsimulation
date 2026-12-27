@@ -48,6 +48,9 @@ const NEAR = 34;
 /** The heart reaches at least and at most this far round its middle (m). */
 const LEAST = 9, MOST = 55;
 const BEARINGS = 24, UPS = [18, 25, 33] as const, FAR = [1, 1.35, 1.8] as const;
+/** Upright the camera stands back until so much of the heart is in the picture, but no farther than so many times the
+ *  distance it has across: a phone is as high as a computer's window, and what is far off gets small on it. */
+const ENOUGH = .8, BACK = 1.3, STEP = 1.12, WINDOW = 16 / 9;
 /** The camera looks at most this far down (°), so the horizon stands in the upper part of the picture (half of it is 22.5°). */
 const DOWN = 17;
 /** What is judged stands within this of the heart (m), and is no more than so many things. */
@@ -140,7 +143,7 @@ export function heartOf(stands: readonly Stand[], arrival: HeartIn['arrival'] = 
 export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged[] {
   if (!h) return [];
   const woods = i.woods ?? [], grown = (x: number, z: number) => { let v = 0; for (const w of woods) if (w.high > v && inside(w, x, z)) v = w.high; return v; };
-  const aspect = i.aspect > 0 ? i.aspect : 1, half = Math.tan(22.5 * DEG), wide = half * aspect, g = i.ground(h.x, h.z) ?? 0;
+  const half = Math.tan(22.5 * DEG), g = i.ground(h.x, h.z) ?? 0;
   // (what is near enough to be in the picture; of very many the largest)
   const large = (s: Stand) => (s.a + s.b) * (s.y1 - s.y0);
   let near = inOrder(i.stands.filter(s => (s.weight >= LIGHTEST || s.weight === 0) && Math.hypot(s.x - h.x, s.z - h.z) < REACH));
@@ -167,12 +170,14 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged
     return rises[k] = v;
   };
   // one view, judged on a grid so many cells high, by so many of the things
-  const judge = (up: number, far: number, b: number, rows: number, n: number): Judged | null => {
+  // the picture's shape, and how far off the heart is about as wide as it (upright, where it would be a speck, less)
+  let aspect = 1, wide = half, base = 14; const shape = (a: number) => { aspect = a; wide = half * a; base = Math.max(14, Math.min(a < 1 ? 62 : 110, Math.max(h.r / wide, tall * 1.5, h.r * 1.1))); };
+  const judge = (up: number, far: number, b: number, rows: number, n: number, coarse = false): Judged | null => {
     const cols = Math.max(Math.round(rows / 2), Math.min(Math.round(rows * 5 / 3), Math.round(rows * aspect))), cells = cols * rows, depth = new Float32Array(cells).fill(Infinity), owner = new Int32Array(cells).fill(-1);
     // (from the south-west first, the side worlds were always first seen from: of equals the earlier stays)
     const bearing = Math.atan2(1.1, -.9) + b * 2 * Math.PI / BEARINGS, cb = Math.cos(bearing), sb = Math.sin(bearing);
     // the heart across the picture; upright, where it would be a speck, its middle; and the tallest of it under the top edge
-    const across = h.r / wide, dist = far * Math.max(14, Math.min(aspect < 1 ? 62 : 110, Math.max(across, tall * 1.5, h.r * 1.1))), flat = dist * Math.cos(up * DEG);
+    const dist = far * base, flat = dist * Math.cos(up * DEG);
     const ex = h.x + cb * flat, ez = h.z + sb * flat, ground = i.ground(ex, ez); if (ground === null) return null;
     let low = ground + 5 + grown(ex, ez); for (const s of near) if (Math.hypot(ex - s.x, ez - s.z) < Math.hypot(s.a, s.b) + 5) low = Math.max(low, s.y1 + 4);
     const ey = Math.max(g + 1.5 + dist * Math.sin(up * DEG), low), steep = Math.atan2(ey - g - 1.5, flat), pitch = Math.min(steep * .85, DOWN * DEG);
@@ -205,7 +210,7 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged
       const v = ((j + .5) / rows * 2 - 1) * half, drop = sp - v * cp; if (drop <= .01) continue; // (the sky)
       const t = (ey - g) / drop, u = ((q + .5) / cols * 2 - 1) * wide, f = cp + v * sp; if (t > 900) continue;
       const x = ex + (fx * f + rx * u) * t, z = ez + (fz * f + rz * u) * t;
-      if (pool(x, z)) { if (t * Math.hypot(f, u) > dist * Math.cos(pitch) + h.r) lake++; else water++; } else if (!held.has(at(x, z))) bare++;
+      if (coarse ? pool(Math.floor(x / 24) * 24 + 12, Math.floor(z / 24) * 24 + 12) : pool(x, z)) { if (t * Math.hypot(f, u) > dist * Math.cos(pitch) + h.r) lake++; else water++; } else if (!held.has(at(x, z))) bare++;
     }
     let heart = 0; for (let k = 0; k < n; k++) if (mine[k]) heart += mine[k] * Math.min(1, seen[k] / Math.max(1, whole[k])) / all;
     // (lit windows and lamps in it, day and night alike: of two views as good, the one that is no dark picture at night)
@@ -222,10 +227,23 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged
   };
   // (all of them roughly, then the best of them closely)
   type Rough = Judged & { far: number };
-  const best = (l: Rough[]) => l.sort((a, b) => b.score - a.score || a.bearing - b.bearing || a.up - b.up || a.far - b.far), rough: Rough[] = [], close: Rough[] = [];
-  for (const up of UPS) for (const far of FAR) for (let b = 0; b < BEARINGS; b++) { const v = judge(up, far, b, 12, Math.min(near.length, 90)); if (v) rough.push({ ...v, far }); }
-  for (const c of best(rough).slice(0, i.all ? undefined : CLOSELY)) { const v = judge(c.up, c.far, c.bearing, 24, near.length); if (v) close.push({ ...v, far: c.far }); }
-  return best(close);
+  const best = (l: Rough[]) => l.sort((a, b) => b.score - a.score || a.bearing - b.bearing || a.up - b.up || a.far - b.far);
+  // (coarse: water, the dearest to ask for, is asked for every 24 m in the rough round)
+  const from = (fars: readonly number[], closely?: number, coarse = false): Rough[] => {
+    const rough: Rough[] = [], close: Rough[] = [];
+    for (const up of UPS) for (const far of fars) for (let b = 0; b < BEARINGS; b++) { const v = judge(up, far, b, 12, Math.min(near.length, 90), coarse); if (v) rough.push({ ...v, far }); }
+    for (const c of best(rough).slice(0, closely)) { const v = judge(c.up, c.far, c.bearing, 24, near.length); if (v) close.push({ ...v, far: c.far }); }
+    return best(close);
+  };
+  const own = i.aspect > 0 ? i.aspect : 1, closely = i.all ? undefined : CLOSELY; shape(own);
+  let views = from(FAR, closely);
+  if (aspect < 1 && views.length && views[0].heart < ENOUGH) {
+    shape(WINDOW); const across = from(FAR, 4, true)[0], most = across ? across.far * base * BACK : 0; shape(own);
+    // (at the farthest first: mostly that is not enough yet, and it is the answer)
+    const at = (far: number) => { const back = from([far], closely, true); return back.length && back[0].heart > views[0].heart ? back : null; }, last = most / base, end = last > views[0].far + .01 ? at(last) : null;
+    if (end) { let found = end; if (end[0].heart > ENOUGH) for (let far = views[0].far * STEP; far < last - .01; far *= STEP) { const back = at(far); if (back && back[0].heart >= ENOUGH) { found = back; break; } } views = found; }
+  }
+  return views;
 }
 /** The view a world opens on, or null: next to nothing is built there. */
 export const heartView = (i: HeartIn): HeartView | null => heartViews(i)[0]?.view ?? null;
