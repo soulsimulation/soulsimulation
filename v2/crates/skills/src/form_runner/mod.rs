@@ -1202,7 +1202,7 @@ fn outcome(entry: &Value, o: &Value, args: &Args) -> Result<Outcome, Refusal> {
             "draw.outcomes: a weight is a whole number from 0 or {\"field\": name}",
         );
     };
-    let sets = list(o, "set").iter().map(|s| {
+    let sets = list(o, "set").iter().map(|s| -> Result<_, Refusal> {
         let name = set_field(s, args)?;
         let to = s.get("to").unwrap_or(&Value::Null);
         Ok((field_n(entry, name)?, set_to(entry, name, to, args)?))

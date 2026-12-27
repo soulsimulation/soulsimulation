@@ -1007,7 +1007,7 @@ function roams(entry, err) {
 
 /** What may begin a reaction and what one may do: one closed list with the engine and the check gate's own check of the
  *  released kinds (packages/form-rules/src/reactions.ts, which also finds reactions that would set each other off). */
-export const REACTIONS = JSON.parse(readFileSync(new URL('../../packages/form-rules/src/reactions.json', import.meta.url), 'utf8'));
+export const REACTIONS = JSON.parse(readFileSync(new URL('../../content/reactions.json', import.meta.url), 'utf8'));
 /** Section 28, `reactions` (SA-F15, #2853; #11548): what the thing begins by itself, each `{"when", "needs"?, "do"}`. The
  *  world does one as an act of its own (`who: "world"`) of the reaction's name, so its needs and its changes are checked
  *  as such an act's. It changes its own thing and nothing else, as `replica::kinds::reactions` reads it. */

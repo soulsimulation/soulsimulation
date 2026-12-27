@@ -2,8 +2,12 @@
 //! shared cases `packages/form-rules/cases/react/check/refused.json`, which the entry check answers too.
 use super::*;
 
-const CASES: &str =
-    include_str!("../../../../../packages/form-rules/cases/react/check/refused.json");
+/// A shared file of cases under `packages/form-rules/cases`.
+fn cases(file: &str) -> Json {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let at = root.join("packages/form-rules/cases").join(file);
+    parse(&std::fs::read_to_string(at).expect(file)).expect(file)
+}
 
 fn entry(reactions: &str) -> Json {
     let e = format!(
@@ -22,9 +26,7 @@ fn entry(reactions: &str) -> Json {
 
 /// `packages/form-rules/cases/words/reactions.json` under `key`: the entry check answers it too.
 fn words_of(key: &str) -> Json {
-    const WORDS: &str = include_str!("../../../../../packages/form-rules/cases/words/reactions.json");
-    let all = parse(WORDS).expect("the shared words");
-    all.get(key).expect(key).clone()
+    cases("words/reactions.json").get(key).expect(key).clone()
 }
 
 /// The shared entry with these reactions.
@@ -132,7 +134,7 @@ fn i11548_a_reaction_is_refused_where_its_word_stands_with_what_is_known_there()
 /// The shared cases' rings, each named from any of its reactions on.
 #[test]
 fn i11548_the_rings_of_the_shared_cases_are_found_and_named() {
-    let cases = parse(CASES).expect("the cases");
+    let cases = cases("react/check/refused.json");
     let mut rings = 0;
     for case in list(&cases, "cases") {
         let kinds: Vec<(&str, &Json)> = list(case, "kinds")

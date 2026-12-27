@@ -3,24 +3,22 @@
 //! the same world run again draws the same. What it wrote is in the log: a restart and a replay read it and draw nothing.
 
 use replica::ids::Id;
+use replica::roam::mix;
 use replica::time::Micros;
 
-use crate::host::splitmix;
+/// What a draw is mixed with, that it is no other thing's of the same numbers.
+const DRAW: u64 = 0x6472_6177;
 
 /// A whole number below `n` (above zero), each as likely as any other, for the draw named `key` at `at`.
 pub(super) fn below(key: Id, at: Micros, n: u64) -> u64 {
     let scope = u128::from_be_bytes(key.scope().0);
-    let parts = [
-        (scope >> 64) as u64,
-        scope as u64,
-        key.counter(),
-        at.unsigned_abs(),
-    ];
-    let mut r = parts.into_iter().fold(0, |r, p| splitmix(r ^ p));
+    let seed = (scope >> 64) as u64 ^ scope as u64;
+    let counter = key.counter().cast_signed();
     // The numbers past the last whole round of `n` would favour the first ones: such a one is drawn again.
     let rounds = u64::MAX - u64::MAX % n;
+    let mut r = mix(seed, counter, at, DRAW);
     while r >= rounds {
-        r = splitmix(r);
+        r = mix(r, counter, at, DRAW);
     }
     r % n
 }

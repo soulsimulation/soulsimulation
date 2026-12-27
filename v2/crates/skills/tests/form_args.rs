@@ -370,10 +370,8 @@ fn i11548_a_timers_wait_is_given_with_the_act() {
     .expect("an entry");
     let wound = |a: &[(&str, Arg)]| bind_effects_args(&e, "wind", &args(a));
     let day = 86_400_000_000;
-    let Ok([Effect::Timer { after, .. }]) = wound(&[("wait", Arg::Int(day))]).as_deref() else {
-        panic!("not wound")
-    };
-    assert_eq!(*after, day);
+    let set = wound(&[("wait", Arg::Int(day))]).expect("wound");
+    assert!(matches!(set[..], [Effect::Timer { after, .. }] if after == day));
     for (given, name) in [
         (vec![], "arg-missing"),
         (vec![("wait", Arg::Int(0))], "arg-malformed"),

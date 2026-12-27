@@ -96,7 +96,7 @@ test('#11548: a rule waits for what it needs, once its cause is in, and may set 
 });
 
 test('the closed lists are the engine\'s, in one file, and every rule of every kind uses only them', () => {
-  const lists = JSON.parse(readFileSync(join(PACKAGE, 'src/reactions.json'), 'utf8'));
+  const lists = JSON.parse(readFileSync(join(PACKAGE, '../../content/reactions.json'), 'utf8'));
   assert.deepEqual(TRIGGERS, ['changed', 'linked_changed', 'near_changed', 'support_changed', 'rested', 'left', 'body_entered', 'body_left', 'gestured', 'due', 'world']);
   assert.deepEqual(REACTION_EFFECTS, ['set', 'add', 'rate', 'timer']);
   for (const on of lists.world_runs) assert.ok(TRIGGERS.includes(on), on);

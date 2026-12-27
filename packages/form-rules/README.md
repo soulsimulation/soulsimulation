@@ -295,8 +295,8 @@ case. Its three examples, a private workbench, a chess move and a lecture speech
 
 A kind may carry `reactions`: named rules, each `{"when": <trigger>, "do": [<effect>, ...]}`, that answer what
 happens to a thing, or to a thing linked to it, with no Soul acting. The trigger and the effects come from two closed
-lists in [`src/reactions.json`](src/reactions.json), the one file shared with the engine, which runs those of `world_runs`
-([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548); [the entry
+lists in [`content/reactions.json`](../../content/reactions.json), the one file shared with the engine, which runs those
+of `world_runs` ([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548); [the entry
 format](../../docs/soul-actions/entry-format.md), "Things that begin something by themselves", says what a creator writes).
 
 - **Triggers** (`when.on`): `changed` (a `field` of this thing), `linked_changed` (a `field` of a thing at the other

@@ -1,8 +1,8 @@
 //! A thing that begins something by itself: an entry's `reactions` section (Soul Actions SA-F15, #2853), each
 //! `{"when", "needs", "do"}`: what begins it, what must be so of the thing then, and the changes it makes.
 //!
-//! - **One list.** What may begin one and what one may do is `packages/form-rules/src/reactions.json`, the same file
-//!   the entry check reads. Its `world_runs` are the triggers a world runs.
+//! - **One list.** What may begin one and what one may do is `content/reactions.json`, the same file the entry
+//!   check reads. Its `world_runs` are the triggers a world runs.
 //! - **One way to act.** The world does a reaction as an act of its own: [`read_in`] gives the entry an act of the
 //!   reaction's name, `who: "world"`, `starts: "timer"`, with its needs and its changes. So needs, refusals and the log
 //!   are an act's, and one begun is still to come after a restart (`worldd::reacts` watches, and sets that timer). The
@@ -23,7 +23,7 @@ use crate::world_model::plain;
 
 use super::defined::TIMER_LEAST_US;
 
-const LISTS: &str = include_str!("../../../../../packages/form-rules/src/reactions.json");
+const LISTS: &str = include_str!("../../../../../content/reactions.json");
 /// The section's name.
 pub const SECTION: &str = "reactions";
 

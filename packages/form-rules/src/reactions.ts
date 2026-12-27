@@ -15,7 +15,7 @@
 // write true or false, and compares them as 1 and 0), and an event's name is the rule's kind's namespace before it.
 // No float decides anything; nothing here imports more than the rules and the lists.
 
-import LISTS from './reactions.json' with { type: 'json' };
+import LISTS from '../../../content/reactions.json' with { type: 'json' };
 import { apply, parentOf, type Change, type Done, type Event, type State } from './effects.ts';
 import { decide, valueAt, type Entry, type Need, type Node } from './rules.ts';
 

@@ -65,7 +65,7 @@ use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step, Weight};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Outcome, Place, Step, Weight};
 
 use crate::compare::{Boxes, Pairs};
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
@@ -1205,15 +1205,16 @@ impl Cx<'_> {
             )]),
             // One of its outcomes, by weight (#2785): what it sets, all in one part, also when that is nothing.
             Bound::Draw { outcomes } => {
-                let weighs = |w: &Weight| match w {
-                    Weight::Is(n) => Ok(*n),
-                    Weight::Held(field) => {
-                        let l = self.limit(self.node, *field)?;
-                        let has = self.view.amount(self.node, *field).unwrap_or(l.default);
-                        Ok(u64::try_from(has).unwrap_or(0))
-                    }
+                let weighs = |o: &Outcome| -> R<u64> {
+                    let field = match o.weight {
+                        Weight::Is(n) => return Ok(n),
+                        Weight::Held(field) => field,
+                    };
+                    let l = self.limit(self.node, field)?;
+                    let has = self.view.amount(self.node, field).unwrap_or(l.default);
+                    Ok(u64::try_from(has).unwrap_or(0))
                 };
-                let weights = (outcomes.iter().map(|o| weighs(&o.weight))).collect::<R<Vec<_>>>()?;
+                let weights = outcomes.iter().map(weighs).collect::<R<Vec<_>>>()?;
                 let total = weights.iter().fold(0u64, |t, w| t.saturating_add(*w));
                 if total == 0 {
                     return refuse("nothing-to-draw", "none of its outcomes weighs anything now");
