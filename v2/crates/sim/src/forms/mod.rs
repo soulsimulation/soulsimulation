@@ -109,6 +109,7 @@
 pub mod ahead;
 pub mod amounts;
 mod links;
+mod posture;
 mod recount;
 pub mod stock;
 pub mod touch;
@@ -596,6 +597,12 @@ struct Long {
     limits: Limits,
 }
 
+/// Whether form `form` of `entry` is a long form (F11): it has `stages`.
+pub fn staged(entry: &replica::rules::json::Value, form: &str) -> bool {
+    let f = entry.get("forms").and_then(|fs| fs.get(form));
+    f.is_some_and(|f| f.get("stages").is_some())
+}
+
 /// Binds form `form` of `entry` as a long form (F11): `None` when it has no `stages`. Each stage binds as a form of its
 /// own would ([`form_runner::bind`], [`form_runner::bind_effects`]), all or none. Refused: `form-unknown`,
 /// `form-has-no-stages`, `stage-field-unknown` (the form's `stage` names no `int` field of the kind),
@@ -603,6 +610,15 @@ struct Long {
 pub fn bind_stages(
     entry: &replica::rules::json::Value,
     form: &str,
+) -> Result<Option<Stages>, Refusal> {
+    bind_stages_with(entry, form, &form_runner::Args::new())
+}
+
+/// [`bind_stages`] with the act's arguments `args`, bound in each stage as in an act's own steps and effects (#11112).
+pub fn bind_stages_with(
+    entry: &replica::rules::json::Value,
+    form: &str,
+    args: &form_runner::Args,
 ) -> Result<Option<Stages>, Refusal> {
     use replica::rules::json::Value as J;
     let refuse = |name, detail: &str| {
@@ -636,16 +652,15 @@ pub fn bind_stages(
     let list = list
         .iter()
         .map(|stage| {
-            // The stage as a form of its own, with the kind's points and state.
+            // The stage as a form of its own, with what the act takes and the kind's points and state.
+            let mut own = stage.obj().unwrap_or(&[]).to_vec();
+            own.extend(f.get("takes").map(|t| ("takes".to_owned(), t.clone())));
             let one = J::Obj(vec![
                 ("points".into(), part("points")),
                 ("state".into(), part("state")),
-                (
-                    "forms".into(),
-                    J::Obj(vec![(form.to_owned(), stage.clone())]),
-                ),
+                ("forms".into(), J::Obj(vec![(form.to_owned(), J::Obj(own))])),
             ]);
-            let effects = form_runner::bind_effects(&one, form)?;
+            let effects = form_runner::bind_effects_args(&one, form, args)?;
             // A stage commits its sets with the stage field in one entry; F4's amounts, takes and puts are not
             // carried in stages.
             if let Some(e) = effects
@@ -658,7 +673,7 @@ pub fn bind_stages(
                 });
             }
             Ok(Stage {
-                steps: form_runner::bind(&one, form)?,
+                steps: form_runner::bind_with(&one, form, args)?,
                 effects,
             })
         })
@@ -3289,8 +3304,15 @@ impl Forms {
         now: Micros,
     ) -> Result<Asked, Refusal> {
         // A long form (F11) binds as its stages; any other as its steps and effects.
-        let bound = match bind_stages(entry, form)? {
-            Some(stages) => Err(stages),
+        let bound = match bind_stages_with(entry, form, args)? {
+            Some(mut stages) => {
+                if let Some(t) = toward {
+                    for stage in &mut stages.list {
+                        crate::reach::approach_argument(&mut stage.steps, t);
+                    }
+                }
+                Err(stages)
+            }
             None => {
                 let mut steps = form_runner::bind_with(entry, form, args)?;
                 if let Some(t) = toward {

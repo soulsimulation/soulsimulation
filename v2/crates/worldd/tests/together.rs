@@ -955,6 +955,11 @@ fn serve_built(
     }));
     let world =
         answers::start(world_of(souls), rules, store.clone(), cfg).expect("the world starts");
+    at_its_socket(tag, store, world)
+}
+
+/// `world`, started on `store`'s log, answering at a socket of its own.
+fn at_its_socket(tag: &str, store: Mem, world: answers::World) -> Run {
     let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -3042,6 +3047,47 @@ fn t8_3_an_activity_with_nobody_connected_ends() {
     let who: BTreeSet<Id> = gones(&run).iter().map(|g| g.1).collect();
     println!("t8.3: gone {who:?}; the activity's node removed");
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]));
+    run.stop();
+}
+
+/// #10926: what a world's loading takes counts for nobody away. Two in a group whose clients went with the world: it
+/// loads for 5 s, longer than the 3 s after which one is gone, and then runs the ticks it owes back to back. Both are
+/// back a second after it has loaded, and nobody is taken out, then or later.
+#[test]
+fn i10926_what_loading_takes_counts_for_nobody_away() {
+    const AFTER: Micros = 3_000_000;
+    let store = Mem::with(Vec::new());
+    let run = serve_gone("load-before", store.clone(), false, AFTER);
+    let mut c: Vec<Client> = (1..=2).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let group = c[0].act("activity:propose", Some(ground()), &kind);
+    let group = run.created(&group.expect("proposed"));
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(group), &[]).expect("joined");
+    }
+    drop(gw);
+    assert!(until(&run, |run| logged(&run.store).1.len() > 1), "it went");
+    run.stop();
+
+    let (mut cfg, rules) = config(false, AFTER);
+    let (has, loaded) = std::sync::mpsc::channel();
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        std::thread::sleep(Duration::from_secs(5));
+        let made = bodies_of(false, placed, 4);
+        has.send(()).unwrap();
+        made
+    }));
+    let world = answers::start(world_of(4), rules, store.clone(), cfg).expect("again");
+    let run = at_its_socket("load-after", store, world);
+    loaded.recv_timeout(Duration::from_secs(60)).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    std::thread::sleep(Duration::from_secs(4));
+    let gone: Vec<Id> = gones(&run).iter().map(|g| g.1).collect();
+    assert!(gone.is_empty(), "back in time: {gone:?}");
     run.stop();
 }
 

@@ -2706,7 +2706,7 @@ fn crews_effects(parts: &[PartChecked]) -> impl Iterator<Item = &Effect> {
 struct Again {
     /// The edit as it was sent, with its reserved ids and where they end. Shared with the checker's thread, which works on
     /// a copy of its own. None for an undo or a redo: what it was found from comes back with its check.
-    edit: Option<(Arc<Edit>, Minter, u64)>,
+    edit: Option<(Arc<Sent>, Minter, u64)>,
     /// How often it was looked at again whole, and how often only the bodies about it were placed again.
     whole: u32,
     placed: u32,
@@ -2931,8 +2931,22 @@ impl CheckJob {
     }
 }
 
+/// An edit as it was sent, and what it says stands here already of the file it brings in (#11065).
+struct Sent {
+    edit: Edit,
+    stood: Option<edit::Stood>,
+}
+
+impl std::ops::Deref for Sent {
+    type Target = Edit;
+
+    fn deref(&self) -> &Edit {
+        &self.edit
+    }
+}
+
 enum CheckJob {
-    Edit(Id, Arc<Edit>, Minter, u64),
+    Edit(Id, Arc<Sent>, Minter, u64),
     /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
     Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
@@ -3240,7 +3254,7 @@ fn reserve_edit(
 enum Taken {
     Form(Act),
     Move(Asked),
-    Edit(Edit),
+    Edit(Sent),
     /// An undo (false) or a redo (true), and the `first` of the edit it means when it names one.
     Undo(bool, Option<u64>),
     Engine(engine::Act),
@@ -3928,6 +3942,48 @@ fn has_words(v: &Value) -> bool {
 /// `edit.stale`, which its sender may try again, never checked on older bodies. Lockstep has no such bound: its
 /// checker waits for the snapshot however long the tick takes, so the same inputs write the same log (S10c).
 const FRESH_WAIT: Duration = Duration::from_millis(100);
+
+/// The body the log has for `soul`, and its `souls:body-of` link.
+fn body_in_log(tree: &replica::tree::Tree, soul: Id) -> Option<(Id, Id)> {
+    tree.links_at(soul)
+        .iter()
+        .filter(|e| tree.ty(e).as_str() == BODY_OF)
+        .find_map(|e| {
+            let (_, [body, _], _, _) = tree.link(e.link)?;
+            tree.handle(body)?;
+            Some((body, e.link))
+        })
+}
+
+/// Takes back the body the log has for `soul`, after a restart: whether it has one.
+fn takes_back(life: &mut Life, tree: &replica::tree::Tree, soul: Id) -> bool {
+    let Some((body, link)) = body_in_log(tree, soul) else {
+        return false;
+    };
+    life.adopt(soul, body, link);
+    true
+}
+
+/// Whether `body` is alone in a crew and holds the part that crew is on where it stands: nobody waits for it there.
+fn holds_alone(tree: &replica::tree::Tree, body: Id) -> bool {
+    let members = |end: Id| {
+        tree.links_at(end)
+            .iter()
+            .filter(|e| tree.ty(e).as_str() == replica::activity::MEMBER)
+            .map(|e| e.other)
+    };
+    members(body).any(|crew| {
+        let part = tree
+            .handle(crew)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        let holders = part.and_then(|part| {
+            let holds = engine::holds_on(tree, crew);
+            sim::activity::carry::grips::holders_of(holds.as_ref(), part)
+        });
+        members(crew).all(|m| m == body) && holders.is_some_and(|h| h.contains(&body))
+    })
+}
 
 /// The body an intent drives: the Soul's own, or the one a creator names.
 fn body_of(intent: &Intent) -> Result<Id, &'static str> {
@@ -5384,9 +5440,13 @@ impl Clock {
                     (true, Ok(edit::wire::Asked::RedoOf(f))) => Ok(Taken::Undo(true, Some(f))),
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
-                            Some(e) => {
+                            Some(edit) => {
                                 named_step = step;
-                                Ok(Taken::Edit(e))
+                                let stood = edit::wire::stood(&intent.parameters);
+                                Ok(Taken::Edit(Sent {
+                                    edit,
+                                    stood: stood.unwrap_or_default(),
+                                }))
                             }
                             None => Err("intent.not-an-edit"),
                         }
@@ -5808,7 +5868,7 @@ impl Clock {
         &mut self,
         job: CheckJob,
         id: Id,
-        edit: Option<(Arc<Edit>, Minter, u64)>,
+        edit: Option<(Arc<Sent>, Minter, u64)>,
         (actor, sequence): (Actor, u64),
     ) {
         if self.asks_in_turn(job, false) {
@@ -8439,23 +8499,7 @@ impl Clock {
         if l.life.body_of(soul).is_some() {
             return None;
         }
-        let tree = self.replica.tree();
-        let found = tree
-            .links_at(soul)
-            .iter()
-            .filter(|e| tree.ty(e).as_str() == BODY_OF)
-            .find_map(|e| {
-                let (_, [body, _], _, _) = tree.link(e.link)?;
-                tree.handle(body)?;
-                Some((body, e.link))
-            });
-        match found {
-            Some((body, link)) => {
-                l.life.adopt(soul, body, link);
-                None
-            }
-            None => Some(soul),
-        }
+        (!takes_back(&mut l.life, self.replica.tree(), soul)).then_some(soul)
     }
 
     /// #3784: each embodied Soul's wind-down word, compared with what the gateways were last told; only a change is
@@ -10609,6 +10653,7 @@ impl Clock {
         let orders = std::mem::take(&mut b.orders.log);
         let mut wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
+        let stepped = b.stepped();
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
@@ -10645,6 +10690,15 @@ impl Clock {
         if !wind.is_empty() {
             skills::wind_down::say(&mut wind, self.replica.tree());
             self.write_own(wind, "the wind-down");
+        }
+        // #11000: whoever walks sits, kneels or lies no more, before this tick's acts are decided and land.
+        let tree = self.replica.tree();
+        let stood = self.forms.forms.stood_by_step(tree, &stepped, now);
+        if !stood.is_empty() && self.try_own(stood.clone()).is_err() {
+            // One the world refuses takes no other's with it.
+            for one in stood {
+                self.write_own(vec![one], "a posture ended by a step");
+            }
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
         // due a tick after its wait's bound.
@@ -14218,6 +14272,9 @@ impl Clock {
     }
 
     fn take_presence(&mut self, now: Micros) {
+        // #10926: the newest tick due, as `opened` has it: what loading took and the ticks owed are over by then.
+        let newest = self.newest_due.map_or(now, |due| due.max(now));
+        self.away.begins(now, newest);
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
@@ -14237,14 +14294,41 @@ impl Clock {
         if told {
             e.kept_retain(|soul| away.since(soul));
         }
-        // Due now, and those holding a part alone whose crew changed since (still away since then).
+        // Due to leave now, and those holding a part alone whose crew changed since (still away since then).
+        let tree = self.replica.tree();
+        let mut leaving = self.away.leaving(now);
+        // #10926: after a restart one who is left alone at a part it holds has the whole time again: nobody waits for it.
+        leaving.retain(|&(soul, _)| {
+            let body = self.life.as_ref().map_or(Some(soul), |l| {
+                let log = || body_in_log(tree, soul).map(|b| b.0);
+                l.life.body_of(soul).or_else(log)
+            });
+            let holds = !self.away.is_gone(soul, now) && body.is_some_and(|b| holds_alone(tree, b));
+            if holds {
+                self.away.leaves_with_place(soul);
+            }
+            !holds
+        });
+        let changed = e.kept_changed();
+        leaving.extend(&changed);
+        if !leaving.is_empty() {
+            for soul in e.gone(tree, &mut b.runner.controller, &leaving, now) {
+                self.away.leaves_again(soul, now);
+            }
+        }
+        // And those whose place is another's to take by now.
         let mut gone = self.away.gone(now);
-        gone.extend(e.kept_changed());
+        gone.extend(changed.iter().filter(|g| self.away.is_gone(g.0, now)));
         if gone.is_empty() {
             return;
         }
-        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
-            self.away.again(soul, now);
+        // One who has not been back since the world started has its body in the log only.
+        if let Some(l) = self.life.as_mut() {
+            for &(soul, _) in &gone {
+                if l.life.body_of(soul).is_none() {
+                    takes_back(&mut l.life, tree, soul);
+                }
+            }
         }
         // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
         // or held standing in a standing slot a form handed it into (a speaker at its lectern), stands up; the form's
@@ -14256,6 +14340,16 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            // #10926: one who drives what goes from stop to stop keeps their place until that stands at a stop, and is then
+            // stood up beside it, so that another can drive. Asked again until they are off.
+            if let Some(body) = body
+                && let Some(idle) = e.wheel_idle(&b.slots, body)
+            {
+                if idle {
+                    started.extend(b.stand_away(self.replica.tree(), body));
+                }
+                self.away.again(soul, now);
+            }
             // #9143: one who has gone holds no place in a line for a role: those behind it move up.
             if let Some(body) = body {
                 crate::orders::gone(b, body, now);
@@ -15400,8 +15494,8 @@ pub fn start<S: Storage + 'static>(
     // World time starts as real time, µs from the Unix epoch (rate one); tick n starts at n ticks from it. The logged
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
-    // #5378: whose clients are away, rebuilt as the checkpoint carried it and each presence word logged after it, at
-    // its tick: a restart frees each Soul on the same time as the run before it would have.
+    // #5378: whose clients are away and since when, rebuilt as the checkpoint carried it and each presence word logged
+    // after it, at its tick. The time it was down and loaded is taken off at the first tick (#10926, `Away::begins`).
     let mut away_state = crate::away::Away::after(cfg.gone_after);
     if let Some(a) = &carried_away
         && away_state.carried(a).is_none()
@@ -16578,7 +16672,8 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
         let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
             continue;
         };
-        if !defined::is_definition(kind.as_str()) {
+        // One defined by its pin alone has no record: its rules are the release's (#11113).
+        if !defined::is_definition(kind.as_str()) || b.is_empty() {
             continue;
         }
         let no = |detail: String| Refused {
@@ -16607,6 +16702,9 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
                 skills::form_runner::bind(&d.entry, form)
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
                 skills::form_runner::bind_effects(&d.entry, form)
+                    .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
+                // #11112: and each of its stages.
+                sim::forms::bind_stages(&d.entry, form)
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
             }
         }
@@ -16933,8 +17031,10 @@ fn edit_checker(
                 // The creator whose test is told when this job's result is on the clock's queue ([`tests::sent`]).
                 #[cfg(test)]
                 let sent_for = world.as_ref().map(|w| w.creator);
-                let (id, e, reserved, reserved_end) = match job {
-                    CheckJob::Edit(id, e, reserved, end) => (id, Edit::clone(&e), reserved, end),
+                let (id, (e, stood), reserved, reserved_end) = match job {
+                    CheckJob::Edit(id, e, reserved, end) => {
+                        (id, (e.edit.clone(), e.stood.clone()), reserved, end)
+                    }
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
                         let (id, actor, redo, would) = *job;
@@ -17539,7 +17639,15 @@ fn edit_checker(
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
+                                    // A thing laid along a line that is walked has its floor in the same edit (#11070).
+                                    crate::decks::with_decks(
+                                        &mut e,
+                                        &copy,
+                                        world,
+                                        (&entries, ground),
+                                    )?;
                                     let checked = edit::check(e, &copy, world)?;
+                                    let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
                                     Ok(checked)
                                 })
@@ -18289,14 +18397,14 @@ mod tests {
         let mut persisted = batch(boot.clone(), boot.clone(), boot.clone());
         persisted.ops = vec![place(1, live.clone(), Ref::Node(root), Some(1))];
         assert_eq!(extra(&persisted), 1);
-        for n in 2..edit::OPS_MOST as u64 {
+        for n in 2..edit::OPS_WITH_PARTS_MOST as u64 {
             persisted
                 .ops
                 .push(place(n, live.clone(), Ref::Node(root), Some(n)));
         }
         assert_eq!(extra(&persisted), 1);
         persisted.ops.push(place(
-            edit::OPS_MOST as u64,
+            edit::OPS_WITH_PARTS_MOST as u64,
             live.clone(),
             Ref::Node(root),
             Some(1),
@@ -21430,14 +21538,19 @@ mod tests {
     }
 
     fn an_edit(id: Id) -> CheckJob {
-        let e = Edit {
+        let edit = Edit {
             claim: None,
             intent: id,
             actor: Actor::Creator(id),
             planned: 0,
             ops: Vec::new(),
         };
-        CheckJob::Edit(id, Arc::new(e), Minter::new(id.scope()), 0)
+        CheckJob::Edit(
+            id,
+            Arc::new(Sent { edit, stood: None }),
+            Minter::new(id.scope()),
+            0,
+        )
     }
 
     fn in_line(job: CheckJob, ends: bool) -> InLine {
