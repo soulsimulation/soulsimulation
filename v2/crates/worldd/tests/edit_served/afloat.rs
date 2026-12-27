@@ -146,7 +146,10 @@ impl Pond {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let on = t.children(t.handle(self.w.ground).unwrap()).unwrap();
-        on.iter().filter_map(|&h| t.node(h)).map(|n| n.id()).collect()
+        on.iter()
+            .filter_map(|&h| t.node(h))
+            .map(|n| n.id())
+            .collect()
     }
 
     /// The pond, as the place it is on the ground.
@@ -175,7 +178,11 @@ impl Pond {
     fn at(&self, thing: Id) -> Vec3 {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
-        t.node(t.handle(thing).unwrap()).unwrap().place().unwrap().position
+        t.node(t.handle(thing).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .position
     }
 
     fn moved(&self, thing: Id, to: [i64; 3]) {
@@ -253,11 +260,19 @@ fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
     assert_eq!(up(wreck), mm(BED + 300), "a wreck stays as it was given");
     let was = y.at(wreck);
     y.moved(wreck, [30_000, BED + 150, -90_000]);
-    assert_eq!(up(wreck), mm(BED + 150), "and where it is moved to on purpose");
+    assert_eq!(
+        up(wreck),
+        mm(BED + 150),
+        "and where it is moved to on purpose"
+    );
     y.undo();
     assert_eq!(y.at(wreck), was, "taken back: exactly as it was given");
     let hung = y.put(&[y.placing(&boat, [40_000, 2_000, -90_000])]);
-    assert_eq!(up(hung), mm(2_000), "one that hangs over the water stays there");
+    assert_eq!(
+        up(hung),
+        mm(2_000),
+        "one that hangs over the water stays there"
+    );
 
     // The water sinks under it by 300 mm: it stays where it is, and by a distance it hangs as far over the land.
     let was = y.at(rowing);
@@ -270,7 +285,11 @@ fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
     }]);
     assert_eq!(y.at(rowing), was, "the water's level moves no boat");
     y.moved(rowing, [-20_000, LEVEL - BED, -110_000]);
-    assert_eq!(up(rowing), mm(300), "300 mm over the land, as over the water");
+    assert_eq!(
+        up(rowing),
+        mm(300),
+        "300 mm over the land, as over the water"
+    );
     y.undo();
     y.undo();
     assert_eq!(y.at(rowing), was, "both taken back");

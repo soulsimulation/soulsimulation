@@ -452,9 +452,9 @@ pub fn float_as_kinds(
         if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
             return floats(entry);
         }
-        *made.entry(kind.to_owned()).or_insert_with(|| {
-            defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry))
-        })
+        *made
+            .entry(kind.to_owned())
+            .or_insert_with(|| defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry)))
     };
     // The ground is read once, and only for an edit that places or moves what floats.
     let mut land = None;
@@ -490,7 +490,10 @@ pub fn float_as_kinds(
         };
         let afloat = |p: Vec3| Afloat {
             y: p.y,
-            ground: terrain.as_ref().and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0),
+            ground: terrain
+                .as_ref()
+                .and_then(|t| t.height_at(p.x, p.z))
+                .unwrap_or(0),
             level: level_at(waters, terrain.as_ref(), p.x, p.z),
         };
         let to = at.position;
