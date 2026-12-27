@@ -1,21 +1,26 @@
-// #11303: a backpack is off while its body lies on its back: it stands upright on the ground at their feet, and is on their back again
-// once they are up. The pack is part of the look only (the world knows of none), so where it stands is a listed stand-in
+// #11303: a backpack is off while its body lies on its back: it stands upright on the ground beside them, where they got in and get up, within
+// an arm's reach of who sits on the edge there; the near hand sets it down and takes it up again. The pack is part of the look only (the world knows of none), so where it stands is a listed stand-in
 // (docs/architecture/camera-and-page.md). It hangs on a bone of its own (apps/web/src/humanoid/compose.ts), so it costs no draw.
 import * as THREE from 'three';
 
 export const PACK_BONE = 'Pack';
-/** What the bone carries: the middle of the pack's sides and its bottom, and the chest's bind pose, both in the bind pose's own frame. */
-export type PackRest = { at: [number, number, number]; bind: number[] };
-/** Where it stands: this far from the middle of who lies in something raised, or on the ground, towards their feet and to their one side (past the
- *  end of what a cloth hangs by), m. How long it takes off and on, s, and how long after somebody begins to get up it goes back, s: they turn until then. The way, as parts of it:
- *  until OFF back off them to ARM (m), from ROUND to ACROSS round them and out, then down; lifted by LIFT, m. */
-const FEET_OFF = 1.3, SIDE_OFF = 0.55, FEET_OFF_GROUND = 1.2, TAKES = 1.1, TAKES_ON = 1.1, ON_AFTER = 0.85, OFF = 0.25, ROUND = 0.12, ACROSS = 0.7, ARM = 0.5, LIFT = 0.15;
-/** How far off it is (0 on the back, 1 on the ground), and when that was; `up`: since when they no longer lie, s. */
-export type PackOff = { k: number; t: number; lies: boolean; spot?: Spot; up?: number };
-/** `y`: the ground they came from; `by`: where they got in from, which side of them (1 or -1). */
-type Spot = { x: number; y: number; z: number; feet: number; raised: boolean; by?: 1 | -1 };
-/** Which side of a body that lies at `p` with its feet towards `feet` the point `from` is on. */
-export const sideFrom = (p: readonly number[], feet: number, from: readonly number[]): 1 | -1 => (from[2] - p[2]) * Math.cos(feet) - (from[0] - p[0]) * Math.sin(feet) < 0 ? -1 : 1;
+/** What the bone carries: the middle of the pack's sides and its bottom, how tall it is, and the chest's bind pose, both in the bind pose's own frame. */
+export type PackRest = { at: [number, number, number]; tall: number; bind: number[] };
+/** Where it stands, m: BESIDE where they sit down on the edge, towards their head, for their legs come in over the other side (of a place climbed into past the
+ *  holds, and BEFORE them, where one stands); on the ground OUT to the side they came from, the same way. Of who was found lying in something raised, with nobody having seen from
+ *  which side they got in: past the foot of it (FEET_OFF, SIDE_OFF), until they get up. How long it takes off and on, s, and how long after somebody begins to get up it goes back
+ *  (from something raised, from the ground), s: they sit on the edge by then. The way, as parts of it: until OFF back off them to ARM (m), from ROUND to ACROSS
+ *  round them, from DOWN on also down; lifted by LIFT, m. The hand is on it from HAND on, and takes TOUCH s to get there and to let go. */
+const BESIDE = 0.48, BEFORE = 0.32, OUT = 0.62, FEET_OFF = 1.3, SIDE_OFF = 0.55, TAKES = 0.8, TAKES_ON = 0.75, ON_AFTER = 0.7, ON_AFTER_GROUND = 0.85, OFF = 0.25, ROUND = 0.1, ACROSS = 0.75, DOWN = 0.4, ARM = 0.5, LIFT = 0.1, HAND = 0.3, TOUCH = 0.2;
+/** How far off it is (0 on the back, 1 on the ground), and when that was; `up`: since when they no longer lie, s; `hand`: how far the near hand is on it; `stood`: where they last were on their feet. */
+export type PackOff = { k: number; t: number; lies: boolean; spot?: Spot; up?: number; hand?: number; stood?: readonly number[] };
+/** Who lies at x, z with their feet towards `feet`; `y`: the ground they came from; `at`: where the pack stands, m along them towards the feet and to their side (as `besideThem`). */
+type Spot = { x: number; y: number; z: number; feet: number; raised: boolean; at?: readonly [number, number] };
+/** Where the pack stands of a body that lies at `p` with its feet towards `feet` and got in over `by` (`high`: the top hold of what it climbed). */
+export function besideThem(p: readonly number[], feet: number, by: readonly number[], high = false): readonly [number, number] {
+  const x = by[0] - p[0], z = by[2] - p[2], c = Math.cos(feet), s = Math.sin(feet), along = x * c + z * s, side = z * c - x * s;
+  return [along + BESIDE * (high && along > 0 ? 1 : -1), side + (high ? BEFORE * Math.sign(side) : 0)];
+}
 
 type Worn = { a: THREE.Vector3; one: THREE.Vector3; qa: THREE.Quaternion; k: number };
 const smooth = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
@@ -29,14 +34,19 @@ export function packOf(root: THREE.Object3D): THREE.Object3D | null {
 }
 
 /** How far off it is at `t` (s), from how far it was: `lies`: where they lie on their back now, `since` for so long; null: they got up that long ago,
- *  and `climbs`: are still on their way down by holds, with no hand free for it.
+ *  over `out` (as `besideThem` has it), and `climbs`: are still on their way down by holds, with no hand free for it; `p`: where they are now.
  *  Of one just seen, or after a jump in time, it is where it belongs. */
-export function packOff(was: PackOff | undefined, t: number, lies: Spot | null, since: number, climbs = false): PackOff {
-  const spot = lies ? { ...lies, by: lies.by ?? (was?.lies ? was.spot?.by : undefined) } : was?.spot;
+export function packOff(was: PackOff | undefined, t: number, lies: Spot | null, since: number, climbs = false, p?: readonly number[], out?: readonly [number, number]): PackOff {
+  const dt = was ? t - was.t : -1, seen = dt >= 0 && dt <= 0.5, stood = lies ? seen ? was!.stood : undefined : p && [...p];
+  let spot = lies ? { ...lies } : was?.spot;
+  // on the ground nobody says from which side they come: it is the one they last stood on
+  if (lies && !lies.at) spot!.at = !lies.raised && stood && Math.hypot(stood[0] - lies.x, stood[2] - lies.z) > 0.1 ? [BESIDE * -0.8, OUT * (besideThem([lies.x, 0, lies.z], lies.feet, stood)[1] < 0 ? -1 : 1)] : was?.lies && was.spot?.at ? was.spot.at : lies.raised ? undefined : [BESIDE * -0.8, OUT];
+  if (!lies && out && spot && !spot.at) spot = { ...spot, at: out }; // (found lying: now it is seen on which side they get up)
   const up = lies ? undefined : was?.lies ? t - Math.min(since, Math.max(0, t - was.t)) : was?.up; // since when they no longer lie: whatever they do next (walk off, turn) does not begin it anew
-  const to = lies ? 1 : was && was.k > 0 && ((up === undefined ? since : t - up) < ON_AFTER || climbs) ? was.k : 0, dt = was ? t - was.t : -1;
-  if (dt < 0 || dt > 0.5) return { k: lies ? smooth(since / TAKES) >= 1 ? 1 : since / TAKES : 0, t, lies: !!lies, spot };
-  return { k: was!.k + Math.min(Math.abs(to - was!.k), dt / (lies ? TAKES : TAKES_ON)) * Math.sign(to - was!.k), t, lies: !!lies, spot, up };
+  const after = up === undefined ? since : t - up, wait = spot?.raised ? ON_AFTER : ON_AFTER_GROUND, to = lies ? 1 : was && was.k > 0 && (after < wait || climbs) ? was.k : 0;
+  if (!seen) return { k: lies ? smooth(since / TAKES) >= 1 ? 1 : since / TAKES : 0, t, lies: !!lies, spot, stood };
+  const k = was!.k + Math.min(Math.abs(to - was!.k), dt / (lies ? TAKES : TAKES_ON)) * Math.sign(to - was!.k), holds = !climbs && k > HAND && (lies ? k < 1 : after > wait - TOUCH) ? 1 : 0, hand = was!.hand ?? 0;
+  return { k, t, lies: !!lies, spot, up, hand: hand + Math.min(Math.abs(holds - hand), dt / TOUCH) * Math.sign(holds - hand), stood };
 }
 
 /** The shorter way round by `way`, or the other one where the shorter goes right past `not`, PAST from both its ends: over
@@ -61,24 +71,29 @@ function turned(keep: { turn?: Turn }, u: number): void {
 export function placePack(pack: THREE.Object3D, { k, lies, spot }: PackOff, ground: (x: number, z: number, y: number) => number): void {
   if (k <= 0 || !spot) { pack.userData.off = 0; pack.userData.way = pack.userData.worn = pack.userData.turn = undefined; pack.position.set(0, 0, 0); pack.quaternion.identity(); pack.scale.set(1, 1, 1); pack.updateMatrixWorld(true); return; }
   const rest = pack.userData.rest as PackRest, chest = pack.parent!; bind.fromArray(rest.bind);
-  worn.copy(chest.matrixWorld).multiply(inv.copy(bind).invert()).decompose(a, qa, s); const size = s.y, { x: px, z: pz, feet } = spot, off = spot.raised ? FEET_OFF : FEET_OFF_GROUND, side = spot.raised ? SIDE_OFF * (spot.by ?? 1) : 0;
-  // its straps to the side: towards them or away they would reach into what they lie in, or into what it hangs by
-  qb.setFromAxisAngle(UP, -feet);
+  worn.copy(chest.matrixWorld).multiply(inv.copy(bind).invert()).decompose(a, qa, s); const size = s.y, { x: px, z: pz, feet } = spot, [off, side] = spot.at ?? [FEET_OFF, SIDE_OFF];
+  // its straps away from them: the other way they would reach into what they lie in
+  qb.setFromAxisAngle(UP, side < 0 ? Math.PI - feet : -feet);
   pack.userData.off = k;
   const x = px + Math.cos(feet) * off - Math.sin(feet) * side, z = pz + Math.sin(feet) * off + Math.cos(feet) * side;
-  // the pack's own middle goes round who takes it off, however they turn: back off them, round them at arm's length and out, over the edge of
-  // what they lie in, and then down; the way round it began with is kept
+  // the pack's own middle goes round who takes it off, however they turn: back off them, round them at arm's length and down
+  // beside them; the way round it began with is kept
   // (taken off, it goes from where it was let go of, as they turn and lie back; put on, to where their back is now)
   a.set(...rest.at).applyMatrix4(worn); b.set(x, ground(x, z, spot.y), z); one.setFromMatrixPosition(chest.matrixWorld);
   if (lies) { const w = (pack.userData.worn ??= { a: a.clone(), one: one.clone(), qa: qa.clone(), k }) as Worn; a.copy(w.a); one.copy(w.one); qa.copy(w.qa); w.k = k; }
   // (given up before it stood there: from the way it was on, to where their back is by then)
   else { const w = pack.userData.worn as Worn | undefined; if (w && w.k < 1) { const u = 1 - smooth(k / w.k); a.lerpVectors(w.a, a, u); one.lerpVectors(w.one, one, u); qa.slerpQuaternions(w.qa, qa, u); } }
   const r0 = Math.hypot(a.x - one.x, a.z - one.z), r1 = Math.hypot(b.x - one.x, b.z - one.z), from = Math.atan2(a.z - one.z, a.x - one.x), way = Math.atan2(b.z - one.z, b.x - one.x) - from, last = pack.userData.way as number | undefined;
-  const round = last === undefined ? roundBy(way, spot.by ? Math.atan2(pz - one.z, px - one.x) - from : undefined) : way + 2 * Math.PI * Math.round((last - way) / (2 * Math.PI)); pack.userData.way = k > ROUND && k < ACROSS ? round : undefined; // (chosen as it begins to go round: before, they may still turn)
+  const round = last === undefined ? roundBy(way, spot.at ? Math.atan2(pz - one.z, px - one.x) - from : undefined) : way + 2 * Math.PI * Math.round((last - way) / (2 * Math.PI)); pack.userData.way = k > ROUND && k < ACROSS ? round : undefined; // (chosen as it begins to go round: before, they may still turn)
   const r = r0 + (ARM - r0) * smooth(k / OFF) + (r1 - ARM) * smooth((k - ROUND) / (ACROSS - ROUND)), th = from + round * smooth((k - ROUND) / (ACROSS - ROUND));
-  c.set(one.x + r * Math.cos(th), a.y + (b.y - a.y) * smooth((k - ACROSS) / (1 - ACROSS)) + LIFT * Math.sin(Math.PI * k), one.z + r * Math.sin(th));
+  c.set(one.x + r * Math.cos(th), a.y + (b.y - a.y) * smooth((k - DOWN) / (1 - DOWN)) + LIFT * Math.sin(Math.PI * k), one.z + r * Math.sin(th));
   turned(pack.userData as { turn?: Turn }, smooth((k - ROUND) / (1 - ROUND))); stood.compose(one.set(0, 0, 0), qa, s.setScalar(size)); one.set(...rest.at).applyMatrix4(stood); stood.setPosition(c.sub(one));
   stood.multiply(bind); inv.copy(chest.matrixWorld).invert().multiply(stood).decompose(pack.position, pack.quaternion, pack.scale); pack.updateMatrixWorld(true);
+}
+
+/** The top of the pack where it is now, world m: where a hand takes it. */
+export function packTop(pack: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+  const rest = pack.userData.rest as PackRest; return out.set(rest.at[0], rest.at[1] + rest.tall, rest.at[2]).applyMatrix4(worn.copy(pack.matrixWorld).multiply(inv.fromArray(rest.bind).invert()));
 }
 
 /** After a body was moved with what it lies in: a pack that is off goes by `whole`, the move of the whole thing (null: it stays), as `before` (its world matrix then) has it. */

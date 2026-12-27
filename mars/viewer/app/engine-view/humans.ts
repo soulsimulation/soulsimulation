@@ -53,7 +53,7 @@ import { ASLEEP_DOWN, ASLEEP_UP, BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS,
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
-import { PACK_BONE, packOf, packOff, placePack, sideFrom, type PackOff } from './pack.ts';
+import { PACK_BONE, packOf, packOff, placePack, packTop, besideThem, type PackOff } from './pack.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
@@ -2567,8 +2567,13 @@ export class HumanViews {
     const pack = packOf(v.rig.model); // #11303: off while they lie on their back
     if (pack) {
       const g = v.layGlide, p = g?.place.p ?? v.cur.p, feet = g?.lies ?? v.cur.yaw; // on the way in: where they will lie
-      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, by: g && sideFrom(p, feet, g.by) } : null;
-      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined); placePack(pack, v.packOff, groundUnder);
+      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at: g && besideThem(p, feet, g.by, g.high) } : null;
+      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, v.cur.p, !lies && g ? besideThem(p, feet, g.by, g.high) : undefined); placePack(pack, v.packOff, groundUnder);
+      // the near hand sets it down and takes it up, if it has nothing else to do
+      if (v.packOff.hand && freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
+        const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), i = far[0] <= far[1] ? 0 : 1, arm = v.arms[i];
+        armTo(arm, top, smooth(v.packOff.hand) * contact(far[i], armLen(arm)), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
+      }
     }
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
