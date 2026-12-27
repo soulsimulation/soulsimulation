@@ -1126,7 +1126,8 @@ export class FollowPlanner {
       this.faceless = mine >= 1 || from || !m.length || s.moving || s.kind === 'ride' || s.roam ? null : this.faceless ?? t;
       if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
         const c0 = s.centre, l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, n: this.facesFrom(s, eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]), this.aspect, true) })).filter((c) => c.n >= mine + 1).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
-        const to = l.length ? this.confirmed(t, s, l) : null;
+        // (#11329: as in `faced`: not for a place that hides one of them, where this one shows them all)
+        const to = l.length ? this.confirmed(t, s, l, undefined, false, this.dullAt([eye[0], eye[1], eye[2]])?.fair !== false) : null;
         if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.faceless = null; return; }
       }
     } else { this.sees = 0; this.faceless = null; }
