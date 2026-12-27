@@ -3341,30 +3341,6 @@ impl Engine {
                     self.hand_up_plans.found_none();
                     let mut work =
                         self.take_stations(&tree, b, site, &kind, (&members, &free), now);
-                    // #9142: what those who come first find no way to hand down is asked for with others of them in their
-                    // stead, as what goes up is.
-                    if work.is_err()
-                        && let Some((all, orders)) = self.other_orders(b, plan, &free, now)
-                    {
-                        let mut other = None;
-                        for order in orders {
-                            if self.hand_up_plans.waits() {
-                                break;
-                            }
-                            let order: Vec<_> = order.into_iter().map(|k| free[k]).collect();
-                            let found =
-                                self.take_stations(&tree, b, site, &kind, (&members, &order), now);
-                            if found.is_ok() {
-                                other = Some((found, order));
-                                break;
-                            }
-                        }
-                        match other {
-                            Some(other) => (work, free) = other,
-                            None if self.hand_up_plans.waits() => {}
-                            None => self.hand_up_plans.no_other(plan, all, now),
-                        }
-                    }
                     // #9142: a part handed down is taken by those who stand on the build's floors already, as one handed
                     // up is.
                     let below = |work: &Work| {
@@ -3591,8 +3567,31 @@ impl Engine {
                     // No order of them has any of the work there is.
                     let mut nobody = false;
                     let mut next = work(&free);
-                    if let Some((all, orders)) = self.other_orders(b, plan, &free, now) {
+                    // #9142: a part that those who come first find no way to hand up, or one that takes more than they are,
+                    // is asked for with others of them in their stead: who fits where it is raised, and who above, is not
+                    // alike for a wide or a tall one.
+                    // Of those who may go up, the narrowest and then the lowest first, but who reaches less than most
+                    // after all others.
+                    let of = |m: &&Member| {
+                        let short = hand_up::is_short(b, m.body);
+                        (short, hand_up::frame_of(c, m.body))
+                    };
+                    let all: Vec<hand_up::Asks> = free.iter().map(of).collect();
+                    if self.hand_up_plans.found_none()
+                        && self.hand_up_plans.asks_others(plan, &all, now)
+                    {
                         let mut other = None;
+                        let mut orders = hand_up::orders(&all);
+                        // Others for a place that some had no way to: the least first, and who is shorter than most last.
+                        if self.hand_up_plans.for_others() {
+                            orders.sort_by_key(|order| {
+                                let mut two: Vec<_> =
+                                    order.iter().take(2).map(|k| all[*k]).collect();
+                                two.sort_unstable();
+                                two.reverse();
+                                two
+                            });
+                        }
                         for order in orders {
                             if self.hand_up_plans.waits() {
                                 break;
@@ -6655,40 +6654,6 @@ impl Engine {
             return Self::select_candidate(&ready, |slot, yields| pick(true, slot, yields));
         }
         next
-    }
-
-    /// #9142: the orders to ask `free` in for a part that those who come first find no way to hand up or down, or that
-    /// takes more than they are, each as places in it; and how each of them comes in line. Who fits where it is raised,
-    /// and who above, is not alike for a wide, a tall or a short one. None where no such part was asked for, or where no
-    /// order was better a moment ago.
-    fn other_orders(
-        &self,
-        b: &crate::bodies::Bodies,
-        plan: Id,
-        free: &[&Member],
-        now: Micros,
-    ) -> Option<(Vec<hand_up::Asks>, Vec<Vec<usize>>)> {
-        // Of those who may go up, the narrowest and then the lowest first, but who reaches less than most after all others.
-        let of = |m: &&Member| {
-            let short = hand_up::is_short(b, m.body);
-            (short, hand_up::frame_of(&b.runner.controller, m.body))
-        };
-        let all: Vec<hand_up::Asks> = free.iter().map(of).collect();
-        let asks = self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, &all, now);
-        if !asks {
-            return None;
-        }
-        let mut orders = hand_up::orders(&all);
-        // Others for a place that some had no way to: the least first, and who is shorter than most last.
-        if self.hand_up_plans.for_others() {
-            orders.sort_by_key(|order| {
-                let mut two: Vec<_> = order.iter().take(2).map(|k| all[*k]).collect();
-                two.sort_unstable();
-                two.reverse();
-                two
-            });
-        }
-        Some((all, orders))
     }
 
     /// #7793, a take-apart's next part and where its crew stands to take it: the last filled place that keeps no
