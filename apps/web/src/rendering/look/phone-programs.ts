@@ -42,14 +42,7 @@ export class PhonePrograms {
   /** So many bodies a frame may build. One, or the picture stands still for a moment; where the card waits for them (`dressMs`) more behind it,
    *  nobody sees that: twelve Souls held it for a quarter of a second. */
   get bodies(): number { return this.dressMs && this.behindCard ? 4 : 1; }
-  /** The page took its view from the director, at `now`. */
-  viewed(now: number) { this.viewAt = this.behindCard ? now : null; }
-  /** Does the view stay as it is? Behind the card the first one does: nobody sees another, and it would have to be waited for from the
-   *  beginning. The director's clock stands still meanwhile (`stood`, ms in all), or the next cut came right after the card. */
-  stays(now: number): boolean {
-    if (this.viewAt === null) return false; this.stood += now - this.viewAt; this.viewAt = this.behindCard ? now : null; return this.viewAt !== null;
-  }
-  stood = 0; private viewAt: number | null = null; private whole = 0; private dressed = false;
+  private whole = 0; private dressed = false;
   /** Before a frame is drawn. True: do not draw it, the graphics card is still at the last programs and the card covers the page. */
   before(): boolean {
     if (!this.on) return false; this.first.frame(); if (this.jumped()) this.first.cut(); if (this.first.rest()) return true;

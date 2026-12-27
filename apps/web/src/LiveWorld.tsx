@@ -1418,7 +1418,6 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // P7 lever D: an early arrival stays on the near world it drew until the rest is built (a cut to a Soul before that
       // showed hollow ground); #10979: once the page draws live, Broadcast films that picture meanwhile (hints.first), and nothing else; nor behind
       // the card (staysOnArrival; the advanced view, which has no speech over the world, has none)
-      // #11010: on a computer the view chosen first behind the card stays until the card goes: a cut would bring a second picture to wait for
       // P7f: nor before it knows whether Souls live here (a world without them stays on its arrival view; the welcome decides)
       // phone arrival: nor, in a world with Souls, until its first live frame and no Soul marked by a stand-in (1.5 s at
       // most; 20 s in all): the arrival view holds, then cuts to a Soul drawn as itself, with no town tour between (its
@@ -1428,10 +1427,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
       const opening = { filling: entityLayer.filling, picture: !!firstPicture, live: liveAt !== null, past: !!past.current, card: !arrivalCardDone && !!context.current.publishSpeechAnchors };
       broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
-      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && staysOnArrival(opening)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current) && !(!past.current && phonePrograms?.stays(now))) {
-        const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, (now - (phonePrograms?.stood ?? 0)) / 1000, step,visualObstructionRoots());
+      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && staysOnArrival(opening)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
+        const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
-          phonePrograms?.viewed(now);
           camera.position.fromArray(shot.pose.position);
           controls.target.fromArray(shot.pose.target);
           logicalFov = shot.pose.fov;
