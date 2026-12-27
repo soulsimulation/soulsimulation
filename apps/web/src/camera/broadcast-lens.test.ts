@@ -2,6 +2,7 @@
 // used to follow the Soul's distance, so the world bent round a Soul the camera came near to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { bodyPoints } from '../broadcast-empty.ts';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
@@ -367,4 +368,34 @@ test('Broadcast\'s choice of a place goes through the drawn scene once, and on a
     assert.deepEqual([gone, out], [1, 0], 'one pass, every look in it');
     if (slow) { assert.equal(short, 1, `${short} looks close to the lens`); assert.ok(Math.hypot(pose.eye[0], pose.eye[2]) < 30, `it films from ${pose.eye}`); } else assert.ok(short > 1);
   }
+});
+
+/** How near a line passes to the head of a Soul standing at `p` (m). */
+const past = (l: readonly number[], p: Vec3): number => { const d = [l[3] - l[0], l[4] - l[1], l[5] - l[2]], q = [p[0] - l[0], p[1] + 1.5 - l[1], p[2] - l[2]], u = Math.max(0, Math.min(1, (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2 || 1))); return Math.hypot(q[0] - d[0] * u, q[1] - d[1] * u, q[2] - d[2] * u); };
+
+test('a Soul that no place shows is no reason to cut or to set off again; a picture still covered after such a cut asks the next one twenty seconds later', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const hidden of [true, false]) for (const n of [2, 3]) {
+    // (`hidden`: the last Soul is seen from nowhere; else each place looks good and none is)
+    const souls = ([[-1.2, 0, 0], [1.2, 0, 0], [0, 0, 1.8]] as Vec3[]).slice(0, n), last = souls[n - 1], cuts: number[] = [], dt = 1 / 30; let view = { eye: [4, 1.6, 4] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, fast = 0;
+    const planner = new FollowPlanner(new SpaceMap(), (_ax, _ay, _az, x, y, z) => !hidden || Math.hypot(x - last[0], y - 1.5, z - last[2]) > 0.6);
+    for (let i = 0; i < 60 * 30; i++) {
+      const t = i * dt, bad = t > 1, pose = planner.update(t, dt, { kind: 'group', members: souls.map((p, k) => ({ id: `${k}`, p, future: [], facing: 0 })), direct: true, same: true, lens: 45, first: { p: souls[0], share: 0.42, ...(bad ? { bad } : {}) } }, view);
+      if (pose.cut && i) cuts.push(t); else if (i > 5 * 30 && Math.hypot(pose.eye[0] - view.eye[0], pose.eye[2] - view.eye[2]) > 0.6 * dt) fast += dt;
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    assert.ok(fast < 0.1, `${n} Souls: over 0.6 m/s for ${fast.toFixed(1)} s`);
+    if (hidden) assert.deepEqual(cuts, [], `${n} Souls`); else assert.ok(cuts.length > 0 && cuts.every((c, i) => !i || c - cuts[i - 1] >= 20), `${n} Souls: cuts at ${cuts.map((c) => c.toFixed(1))}`);
+  }
+});
+
+test('a Soul whose head is hidden from everywhere by what is right about it is filmed from where nothing else hides it', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  // (the second Soul's head is in a crown of 0.4 m; from all but one side something farther off hides it, too; six places are looked at, so a side near the camera's)
+  for (const side of [0, 1]) {
+    const b: Vec3 = [0.8, 0, 0], sees = (...l: number[]) => past(l, b) > 0.4 && (past(l, b) > 0.6 || Math.cos(Math.atan2(l[2] - b[2], l[0] - b[0]) - side * Math.PI / 2) > 0.5);
+    const e = new FollowPlanner(new SpaceMap(), sees).update(0, 1 / 30, { kind: 'group', members: [{ id: 'a', p: [-0.8, 0, 0], future: [], facing: 0 }, { id: 'b', p: b, future: [], facing: 0 }], direct: true, lens: 45 }, { eye: [40, 1.6, -40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }).eye, k = 1 - 0.5 / Math.hypot(b[0] - e[0], 1.5 - e[1], b[2] - e[2]);
+    assert.ok(sees(...e, e[0] + (b[0] - e[0]) * k, e[1] + (1.5 - e[1]) * k, e[2] + (b[2] - e[2]) * k), `open side ${side}: from ${e.map((x) => x.toFixed(1))}`);
+  }
+  const [p] = bodyPoints([0, 0, 0], 1.75, [0, 1.61, 5], 0.5); assert.ok(Math.abs(Math.hypot(p[0], p[1] - 1.61, p[2] - 5) - 4.5) < 0.01, 'half a metre nearer to the lens');
 });

@@ -61,6 +61,9 @@ export const EMPTY = {
    *  round thing close to the lens, a tree's crown, turns nearly all of itself aside or up. What is no higher than `foot`
    *  (m) over the feet of the lowest Soul filmed is the ground they stand on. */
   across: 1 / 3, foot: .3, flat: .05, left: .5,
+  /** #11329: what hides another Soul than the first counts only farther than this (m) from it: what stands right about its
+   *  head (a crown it stands under) hides it from every place. */
+  about: .5,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
   /** #7991: a shot of Souls left for a reason about the camera's place (`cover`, `near`, `hidden`, `wall`; not `none`,
@@ -71,11 +74,14 @@ export const EMPTY = {
 export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
 
 /** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
- *  its middle and a shoulder's width to either side across the line of sight. */
-export function bodyPoints(p: readonly number[], height: number, eye: readonly number[]): [number, number, number][] {
+ *  its middle and a shoulder's width to either side across the line of sight, each `short` m nearer to the lens. */
+export function bodyPoints(p: readonly number[], height: number, eye: readonly number[], short = 0): [number, number, number][] {
   const dx = p[0] - eye[0], dz = p[2] - eye[2], d = Math.hypot(dx, dz) || 1, sx = -dz / d * .2, sz = dx / d * .2;
   const out: [number, number, number][] = [];
-  for (const k of [.92, .7, .5]) for (const s of [-1, 0, 1]) out.push([p[0] + s * sx, p[1] + height * k, p[2] + s * sz]);
+  for (const k of [.92, .7, .5]) for (const s of [-1, 0, 1]) {
+    const q: [number, number, number] = [p[0] + s * sx, p[1] + height * k, p[2] + s * sz], far = Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]), u = short && far > 1e-6 ? Math.min(1, short / far) : 0;
+    out.push([q[0] + (eye[0] - q[0]) * u, q[1] + (eye[1] - q[1]) * u, q[2] + (eye[2] - q[2]) * u]);
+  }
   return out;
 }
 
