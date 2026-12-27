@@ -108,6 +108,7 @@ fn a_pace_is_a_part_of_the_worlds_own_within_what_a_walk_may_have() {
     use sim::gaits::{JOG, RUN, WALK, WALK_LEAST};
     assert_eq!(at(WALK.speed, 150), WALK.speed * 3 / 2);
     assert_eq!(at(WALK.speed, 50), WALK_LEAST);
+    assert_eq!(at(WALK_LEAST, 50), WALK_LEAST, "nothing goes slower");
     assert_eq!(at(RUN.speed, 200), RUN.speed, "nothing goes faster");
     assert_eq!(at(JOG.speed, 200), RUN.speed);
 

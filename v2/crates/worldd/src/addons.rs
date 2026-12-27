@@ -634,9 +634,17 @@ pub fn check(dir: &Path) -> R<Tried> {
 
 fn as_handed_in(dir: &Path) -> R<Tried> {
     let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let question = match dir.join("paces.json").exists() {
-        true => Question::Pace,
-        false => Question::Weather,
+    // A link that leads nowhere is there too.
+    let there = |test: &str| dir.join(test).symlink_metadata().is_ok();
+    let question = match (there("days.json"), there("paces.json")) {
+        (true, true) => {
+            return Err(
+                "days.json and paces.json: an add-on answers one question, so it has one of them"
+                    .to_owned(),
+            );
+        }
+        (false, true) => Question::Pace,
+        (_, false) => Question::Weather,
     };
     let module = format!("{}.wasm", folder.replace('-', "_"));
     let mut tried = checked(&dir.join(module), question)?;

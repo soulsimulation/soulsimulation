@@ -298,5 +298,12 @@ fn a_folder_for_paces_that_is_not_right_is_told_why() {
         println!("{e}");
         assert!(e.contains(why) && !e.contains(char::is_control), "{e:?}");
     }
+    let long = format!("[{{\"pace\": 150}}{}]", " ".repeat(64 << 10));
+    let e = said(&right, &long).unwrap_err();
+    assert!(e.contains("paces.json: more than 65536 bytes"), "{e:?}");
+    // The weather's test beside it: a folder that would answer two questions, also when a change adds only the second.
+    std::fs::write(home.join("days.json"), "{\"2027-03-04\": null}").unwrap();
+    let e = said(&right, walk).unwrap_err();
+    assert!(e.contains("an add-on answers one question"), "{e:?}");
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }

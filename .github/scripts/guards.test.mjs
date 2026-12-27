@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addedLines, addonOf, checkAddon, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, rawChanges, readAllowlist, scrubLine } from './guards.mjs';
+import { addedLines, addonOf, checkAddon, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, rawChanges, readAllowlist, scrubLine, sniffModule } from './guards.mjs';
 
 test('path guard flags databases, state files, env files and unlisted media', () => {
   const allow = readAllowlist('# comment\napps/web/pwa/icon-192.png\n');
@@ -25,6 +27,15 @@ test("path guard passes an add-on's own module, and no other module (#10896)", (
   // Not a module, whatever it is called; and one the engine's own code names.
   assert.deepEqual(check([good], () => false), [good]);
   assert.match(checkPaths([good], new Set(), () => true, () => true, name => [`${name}.rs`])[0], /^v2\/addons\/late-fog\/late_fog\.wasm: an add-on's module that late-fog\.rs names/);
+});
+
+test('a module is one by its first bytes and has at most 1 MiB (#10896)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'guards-module-')), file = join(dir, 'late_fog.wasm');
+  const is = (head, length) => { writeFileSync(file, Buffer.concat([Buffer.from(head, 'latin1'), Buffer.alloc(length - head.length)])); return sniffModule(file); };
+  const head = '\0asm\x01\0\0\0';
+  try {
+    assert.deepEqual([is(head, 1 << 20), is(head, (1 << 20) + 1), is('\x7fELF\x01\0\0\0', 100)], [true, false, false]);
+  } finally { rmSync(dir, { recursive: true }); }
 });
 
 test('an add-on handed in changes its own folder and nothing else (#10896)', () => {
@@ -54,8 +65,23 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
   // One for paces has `paces.json` in its place, and never both; a change may not turn the one into the other.
   const paced = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/paces.json', 'v2/addons/late-fog/late_fog.wasm');
   assert.deepEqual(checkAddon(paced), { name: 'late-fog', isNew: true, problems: [] });
-  assert.match(checkAddon([...own, paced[1]]).problems.join(), /^v2\/addons\/late-fog\/paces\.json: an add-on is/);
-  assert.match(checkAddon([{ ...own[1], mode: '000000' }, paced[1]]).problems.join(), /^v2\/addons\/late-fog\/days\.json: an add-on is/);
+  for (const [changes, why] of [
+    [[...own, paced[1]], /late-fog\/paces\.json: an add-on is/],
+    [[{ ...own[1], mode: '000000' }, paced[1]], /late-fog\/days\.json: an add-on is/],
+    [[{ ...paced[1], mode: '000000' }, own[1]], /late-fog\/paces\.json: an add-on is/],
+    [[{ ...paced[1], mode: '000000' }], /late-fog\/paces\.json: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/other.wasm')], /other\.wasm: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/pace.json')], /pace\.json: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/deep/paces.json')], /deep\/paces\.json: an add-on is/],
+    [[paced[0], { ...paced[1], mode: '120000' }, paced[2]], /paces\.json: a link \(mode 120000\)/],
+    [[...paced, ...plain('v2/crates/sim/src/gaits/mod.rs')], /gaits\/mod\.rs: outside the add-on's own folder/],
+    [[...paced, ...plain('v2/addons/early-fog/paces.json')], /one add-on at a time/],
+  ]) {
+    const { problems } = checkAddon(changes);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0], why);
+  }
   const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
   assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });

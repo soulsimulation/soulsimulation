@@ -78,7 +78,7 @@ function sniffBinary(file) {
 }
 
 /** Whether `file` is a WebAssembly module of at most 1 MiB, the most a world takes. */
-function sniffModule(file) {
+export function sniffModule(file) {
   try {
     const bytes = readFileSync(resolve(ROOT, file));
     return bytes.length <= 1 << 20 && bytes.subarray(0, 8).equals(Buffer.from('\0asm\x01\0\0\0', 'latin1'));

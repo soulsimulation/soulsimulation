@@ -169,7 +169,8 @@ fn a_crew_with_its_load_is_not_asked_for() {
     past_a_wall(ruled((&facts, &entries), 2, own), &slots);
 }
 
-/// One that never ends, one that crashes, two whose answers no pace is, one that is no module, and one whose file is gone.
+/// One that never ends, one that crashes, three whose answers no pace is, one that is no module, and one whose file is
+/// gone.
 #[test]
 fn a_rule_that_fails_is_a_walk_at_the_worlds_own_pace() {
     let (facts, entries, _) = walled_yard();
@@ -189,6 +190,7 @@ fn a_rule_that_fails_is_a_walk_at_the_worlds_own_pace() {
         ("crashes", module([0; 12], &[0x00])),
         ("too-fast", always(201)),
         ("too-slow", always(49)),
+        ("backwards", always(-100)),
         ("text", b"no module".to_vec()),
     ] {
         assert_eq!(walk(rules(of, CLEAR, Some(&bytes))), own, "{of}");
