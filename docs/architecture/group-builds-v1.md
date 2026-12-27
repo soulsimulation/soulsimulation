@@ -54,13 +54,17 @@ walkers' `souls:make-way` with where to step (#11082). They answer that they sta
 to answer: an agent has to be woken, to think and to act. The first thing their agent does meanwhile gives them the minute
 once more; after that only the answer or going does. One who is idle and still there then is led off by the world, and
 `souls:step-aside` says why: 1.5 m at most where such ground is clear, up to 8 m where it is not, and up to 12 m to get past
-the whole site of a build that goes up. Nobody is moved who holds something by a claim or with others (a load, a rope, a
-hand), sits, lies, moves or is at other work: the
-world waits for the end of that. What one only has in its hand goes with it. A question that nobody has needed an answer to for three minutes lapses, and they are
+the whole site of a build that goes up. One who sits or lies on the ground there gets up and walks. Whoever is at something, or
+holds something by a claim or with others (a load, a rope, a hand), has three minutes for that and is asked once more, with
+field 9: to finish it, or to let go. A minute after that with no answer, an act of its own that nobody else has a part in ends
+as its own stop would end it, and it is led off. Nobody is taken from what it holds or from others: the build says that it
+was asked twice, and does what it does for one who stays. Nobody who is asleep or on its way is asked twice or led. What one
+only has in its hand goes with it. A question that nobody has needed an answer to for three minutes lapses, and they are
 asked anew. 10 s after the asking, or as soon as they say
 that they stay, the build does without that ground: it takes another part first, sets the part in hand down where its crew
 stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build
-that goes up as well. A part held over somebody who keeps that place is carried aside by all who hold it and set down
+that goes up as well. It tries a place that one who stays keeps less and less often, after 1, 2, 4 minutes and so on, 30 at
+most, and once all that is left waits for them it says how much stands and that the rest can go in only once they go. A part held over somebody who keeps that place is carried aside by all who hold it and set down
 there, never onto anybody, and they take another. A part that is handed down only
 from where they stay stays with what bears it (`member.part-blocked`); the floors that it does not lie over still come out.
 Whoever is up on what is taken down is asked to come down, and where to. One who does not answer walks down there after
