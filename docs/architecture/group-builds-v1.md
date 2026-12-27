@@ -65,7 +65,8 @@ that they stay, the build does without that ground: it takes another part first,
 stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build
 that goes up as well. It tries a place that one who stays keeps less and less often, after 1, 2, 4 minutes and so on, 30 at
 most, and once all that is left waits for them it says how much stands and that the rest can go in only once they go. A part held over somebody who keeps that place is carried aside by all who hold it and set down
-there, never onto anybody, and they take another. A part that is handed down only
+there, never onto anybody, and they take another. A crew's way is searched round one who stays as round one who holds
+something. A part that is handed down only
 from where they stay stays with what bears it (`member.part-blocked`); the floors that it does not lie over still come out.
 Whoever is up on what is taken down is asked to come down, and where to. One who does not answer walks down there after
 the same minute, as on an order of its own. Whatever its agent does but speak ends that walk, on a ladder at the nearer
@@ -91,6 +92,8 @@ that is refused keeps the part held and is the wait until it is safe. A put that
 counted with the others. Another cause starts its own time again, but all of them together last at most 60 s from when
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
+Of a part that is handed up, a spot it could not go in from is not tried twice while those above stand where they did:
+the crew goes on to the next one.
 
 No build stands without a word (#11082). One that has got nothing done for 60 s, and has no other words for it, says
 `member.nothing-done` on the same field: which part is held, by whom, and what it is seen to wait for. A part in or out,
