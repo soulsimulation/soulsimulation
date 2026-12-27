@@ -216,6 +216,17 @@ test('a wide turn that comes while the picture still turns from the one before: 
   assert.ok(marked > 15, `${marked} cuts`);
 });
 
+test('outdoors a Soul that passes close to the camera, with no new beat: no cut comes of it', () => {
+  for (const [fps, speed] of [[60, 1.4], [60, 4], [30, 1.4], [30, 4], [10, 1.4]]) for (const near of [.8, 1.5]) {
+    const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beat = {}; let on: Vec3 = [0, 1, 0], shown = 45, cuts = 0;
+    for (let i = 0; i < 8 * fps; i++) {
+      const p: Vec3 = [-6 + Math.max(0, i / fps - 2) * speed, 0, near], out = lens.apply({ t: i / fps, pose: { eye, look: [p[0], 1, p[2]], fov: 45, cut: i === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+      if (i && out.cut) cuts++; on = out.look; shown = out.fov;
+    }
+    assert.equal(cuts, 0, `${fps} pictures a second, ${near} m off, ${speed} m/s`);
+  }
+});
+
 test('in a room a Soul that runs past close to the camera, with no new beat: the picture does not swing after it', () => {
   const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beat = {}; let on: Vec3 = [0.9, 1, -2.4], shown = 45, most = 0, wish = 0, was: Vec3 | null = null;
   // (it stands for three seconds, and runs; once it is past, the picture turns to it gently)
