@@ -1,4 +1,4 @@
-//! TRIAL, never merged: what a drive's search costs on a template's ground.
+//! PRIVATE probe, never committed to main: what a drive's search costs on a template's ground.
 //! drive-probe <facts.json> <kinds dir> <rounds> <near m> <bodies about> <x,z,yaw:x,z> ...
 //! Each case alone, `rounds` times; then all of them at once by turns, as the way thread takes them.
 #![allow(clippy::disallowed_methods)]
@@ -42,6 +42,27 @@ fn main() {
     let (world, ground) = (im.nodes["world"], im.nodes["ground"]);
     let header = import_eden::header(world, &im.rules).unwrap();
     let next = im.tree.to_state().next;
+    let g = im.tree.handle(ground).unwrap();
+    let mm = |v: &replica::encode::Value| match v {
+        replica::encode::Value::Uint(n) => Some(*n as i64 * 1000),
+        replica::encode::Value::Nint(n) => Some(-(*n as i64) * 1000 - 1000),
+        _ => None,
+    };
+    let roads: std::sync::Arc<[sim::courses::driven::Road]> = if std::env::var_os("NOROADS").is_some() { Default::default() } else {
+        im.tree.children(g).unwrap_or(&[]).iter().filter_map(|&h| {
+            let n = im.tree.node(h)?;
+            let says = replica::road::read(n.fields().get(&replica::road::F_ROAD)?).ok()??;
+            let replica::encode::Value::Array(rows) = n.fields().get(&sim::ground::scene::F_LINE)? else { return None };
+            let x = sim::ground::scene::xform_to(&im.tree, h, g).ok()?;
+            let line = rows.iter().map(|r| {
+                let replica::encode::Value::Array(r) = r else { return None };
+                let p = x.point(Vec3::new(mm(r.first()?)?, 0, mm(r.get(1)?)?)).ok()?;
+                Some([p.x, p.z])
+            }).collect::<Option<Vec<_>>>()?;
+            Some(sim::courses::driven::Road { line, wide: n.fields().get(&sim::ground::scene::F_LINE_WIDTH).and_then(mm).unwrap_or(0), both: says.both, left: says.left })
+        }).collect::<Vec<_>>().into()
+    };
+    println!("{} roads", roads.len());
     let mut town = sim::walk::town::Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).unwrap();
     town.set_entry(Vec3::ZERO);
     let (surface, tops) = town.open_ground().unwrap();
@@ -74,7 +95,7 @@ fn main() {
         }
     }
     let new = |from: Pose, to: [i64; 2]| {
-        let g = Ground { surface: surface.clone(), tops: tops.clone(), own: vec![], near: vec![], about: about.clone(), from: Some((from.at, car.reach() + 1_000_000)), roads: Default::default() };
+        let g = Ground { surface: surface.clone(), tops: tops.clone(), own: vec![], near: vec![], about: about.clone(), from: Some((from.at, car.reach() + 1_000_000)), roads: roads.clone() };
         let s = Search::new(g, car.clone(), from, to).asks_room();
         if near > 0.0 { s.near(um(near), Vec::new().into()) } else { s }
     };
