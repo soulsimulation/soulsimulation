@@ -55,3 +55,10 @@ test('Eden\'s cover kinds say so, and each palette an area is laid in has one ki
     playa: ['eden:sand_patch'], rock: ['eden:gravel_patch'], sand: ['eden:sand_patch'], snow: ['eden:snow_patch'],
   });
 });
+
+test('#11240: a place, whose shape is the land\'s, may say that it has no walk boxes; a thing may not', () => {
+  const none = (file) => { const e = load(file); return errorsOf({...e, geometry: {...e.geometry, solids_mm: []}}); };
+  for (const kind of ['hill', 'mountain']) assert.deepEqual(errorsOf(load(`content/kinds/places/${kind}.json`)), []);
+  assert.deepEqual(none('content/kinds/places/hill.json'), []);
+  assert.deepEqual(none('content/kinds/storage/shop_shelving.json'), ['geometry.solids_mm']);
+});

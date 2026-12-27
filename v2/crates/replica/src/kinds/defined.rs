@@ -784,7 +784,11 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
         ));
     }
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
-        own_solids(v)?;
+        // A place may say it has none (#11240): a hill is the land's own shape.
+        let none = v.arr().is_some_and(<[Json]>::is_empty);
+        if !(none && entry.get("owner").and_then(Json::str) == Some("place")) {
+            own_solids(v)?;
+        }
     }
     activity_checked(&entry, held.then_some(&newer))?;
     timed_checked(&entry)?;
@@ -2350,6 +2354,20 @@ mod tests {
                 "geometry": {{"bounds_mm": [1219, 2438, 76], "solids_mm": {solids_mm}}}}}"#
         );
         read(text.as_bytes(), &|_| false)
+    }
+
+    /// #11240: a place, whose shape is the land's, may say that it has no box; a thing is asked for its boxes.
+    #[test]
+    fn i11240_a_place_alone_may_say_it_has_no_boxes() {
+        let of = |owner: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:mound", "owner": "{owner}",
+                    "geometry": {{"bounds_mm": [9000, 2000, 9000], "solids_mm": []}}}}"#
+            );
+            read(text.as_bytes(), &|_| false).map(|d| solids_of(&d.entry))
+        };
+        assert_eq!(of("place").expect("a place"), None);
+        assert_eq!(of("thing").expect_err("refused").0, "kind.invalid");
     }
 
     /// A creator's kind whose one form has `effects`, as sent.
