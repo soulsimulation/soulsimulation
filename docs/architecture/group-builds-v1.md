@@ -65,8 +65,9 @@ that they stay, the build does without that ground: it takes another part first,
 stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build
 that goes up as well. It tries a place that one who stays keeps less and less often, after 1, 2, 4 minutes and so on, 30 at
 most, and once all that is left waits for them it says how much stands and that the rest can go in only once they go. A part held over somebody who keeps that place is carried aside by all who hold it and set down
-there, never onto anybody, and they take another. A crew's way is searched round one who stays as round one who holds
-something. A part that is handed down only
+there, never onto anybody, and they take another. A crew's way is searched round everybody who won't move:
+who stays, who is busy or holds something or somebody's hand, who sleeps or lies there, with the room of their whole
+length, and who sits on something. A part that is handed down only
 from where they stay stays with what bears it (`member.part-blocked`); the floors that it does not lie over still come out.
 Whoever is up on what is taken down is asked to come down, and where to. One who does not answer walks down there after
 the same minute, as on an order of its own. Whatever its agent does but speak ends that walk, on a ladder at the nearer
@@ -114,7 +115,8 @@ A crew of two whose set-down is refused because somebody stands where the part w
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
 nobody who stands on the way. Where there is such ground, it lies clear of the build's places and loose parts, and of
-where the next part is laid down to be raised. So does a crew that waits while one of its carriers shuts the way of
+where the next part is laid down to be raised. A place with nothing beneath it is tried first: on another part it lies
+too high to be stepped over, and shuts off its own ends from whoever is to take it up again. So does a crew that waits while one of its carriers shuts the way of
 somebody who is not of the build and has come no nearer for some seconds. The build says that it is carried aside and
 because of whom. The place is passed over until that body has moved or a minute has gone, and then the build takes the
 part up again by itself. One lift is carried aside at most four times, a way that is given up counted too. After that,

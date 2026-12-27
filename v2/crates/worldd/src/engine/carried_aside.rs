@@ -7,7 +7,8 @@
 //!   may stand on, nobody is in the way of the part or of its holders, nobody stands where it comes down, and it rests
 //!   there by the ordinary set-down's own plan. First where it lies clear of the assembly's places, of the loose parts
 //!   they take ([`Engine::loose_ways`]) and of where the next of them is laid down to be raised ([`Engine::lays`]), for
-//!   it would shut their way there; then bare ground before a place on other things.
+//!   it would shut their way there; then bare ground before a place on other things, where it lies too high to be
+//!   stepped over and shuts off its own ends.
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
 //! - **When.** A crew stopped on its way goes aside once it has held its part there for [`GOES_BY`] more.
@@ -430,6 +431,22 @@ impl Engine {
         of().unwrap_or_default()
     }
 
+    /// The outlines of the things that lie loose on the ground of the carry `k` about `at`, `about` µm off or a little
+    /// more, but for its own part.
+    fn lie_there(&self, tree: &Tree, k: &Carry, at: Vec3, about: i64) -> Vec<Quad> {
+        let Some(g) = tree.handle(k.ground) else {
+            return Vec::new();
+        };
+        let near = tree.children(g).unwrap_or(&[]).iter().filter(|h| {
+            let n = tree.node(**h).filter(|n| n.id() != k.board);
+            let place = n.and_then(|n| n.place());
+            place.is_some_and(|p| apart(p.position, at) <= 2 * about)
+        });
+        let boxes = near.filter_map(|h| sim::ground::scene::solids_under(tree, *h, g).ok());
+        let lying = boxes.flatten().filter(|s| s.lying);
+        lying.map(|s| s.ring).collect()
+    }
+
     /// The nearest place aside for `crew` and its part (the module's notes), none of them near one of `went`, and how
     /// far off it is, µm.
     fn place_aside(
@@ -500,11 +517,17 @@ impl Engine {
         let mut ways = ROUND;
         ways.sort_by_key(|w| std::cmp::Reverse(apart(over(front, over_by(*w, RING)), middle)));
         let rings = (1..=FAR / RING).flat_map(|ring| ways.map(|w| over_by(w, ring * RING)));
-        let mut rings: Vec<_> = rings.map(|by| (shuts(by), by)).collect();
-        rings.sort_by_key(|r| r.0);
+        // Whether the part would come down on another: it lies high there, and nobody gets to its ends to take it up again.
+        let others = self.lie_there(tree, k, front, about);
+        let on_another = |by: [i64; 2]| {
+            let lands = moved(&here, by);
+            (others.iter()).any(|o| sim::activity::carry::overlap(&lands, o))
+        };
+        let mut rings: Vec<_> = rings.map(|by| (shuts(by), on_another(by), by)).collect();
+        rings.sort_by_key(|r| (r.0 == 2, r.1, r.0));
         // Not all plans go to the first of them, so that some are left for the nearest of the others.
         let (mut planned, mut other) = (0, None);
-        for (shut, by) in rings {
+        for (shut, _, by) in rings {
             let (to, back_to) = (over(front, by), over(back, by));
             let lands = moved(&here, by);
             let barred = |(id, at): &(Id, Vec3)| {
