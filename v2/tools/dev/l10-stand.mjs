@@ -1,7 +1,7 @@
 // Trial, never merged (#11410): a raised path (120 mm) and a mat under one who stands, walks, sits and lies; undone, laid again, and the world started again in the middle of the lift.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [client, port, out] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)); mkdirSync(out, { recursive: true });
 let wrong = 0; const must = (what, good, seen) => { if (!good) wrong++; console.log(`${good ? 'ok   ' : 'WRONG'} ${what}: ${JSON.stringify(seen)}`); };
@@ -37,4 +37,7 @@ if (w.ok) await lay('undo', ['undo']); console.log('     ', 'back', short(soul('
 const from = at(), t0 = Date.now(); const again = god(...walkway); p.kill('SIGUSR1'); console.log('     ', 'laid', again.ok, again.code, `${Date.now() - t0} ms`); for (let k = 0; k < 300 && !/^restarted worldd/m.test(said); k++) await sleep(200);
 await sleep(5000); const then = at(); must('started again in the middle, they stand on the new top', /restarted worldd/.test(said) && Math.round((then[1] - from[1]) * 1000) === 120 && Math.hypot(then[0] - from[0], then[2] - from[2]) < 0.002, [from, then]);
 console.log('     ', 'and walks on', short(soul('walk', `${X + 8},${Z + 6}`, '--wait')), at());
+// The world never took somebody on their way up for a sunk body.
+const logs = spawnSync('find', [dir, join(dir, '..'), '-maxdepth', '4', '-name', 'worldd.log'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean), sunk = logs.flatMap((l) => readFileSync(l, 'utf8').split('\n').filter((x) => x.includes('body-sunk')));
+must('nobody was called sunk', logs.length > 0 && sunk.length === 0, [new Set(logs).size, sunk.slice(0, 4)]);
 console.log(wrong ? `\n${wrong} wrong` : '\nall as it should be'); p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); process.exit(wrong ? 1 : 0);
