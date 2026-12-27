@@ -17717,6 +17717,10 @@ fn edit_checker(
                                 &p,
                                 &physical,
                                 &souls,
+                                &|body| {
+                                    let mut there = snapshot.movers.iter();
+                                    there.any(|b| b.moved.id == body && b.free_on_its_feet())
+                                },
                                 reserved.clone(),
                             )?;
                             stages.end(measures::EDIT_PLACES);
