@@ -128,9 +128,8 @@ fn a_hill_and_a_mountain_set_down_at_a_point_close_no_ground() {
         let fields = placed(own, BTreeMap::new());
         assert_eq!(fields.get(&F_SOLIDS), None, "{own}");
         // Nor does a start give it one.
-        let none = Some(Value::Array(Vec::new()));
         let own = json::parse(own).unwrap();
-        assert_eq!(sim::ground::scene::solids_for_entry(&own), Ok(none));
+        assert_eq!(sim::ground::scene::solids_for_entry(&own), Ok(None));
     }
 }
 
