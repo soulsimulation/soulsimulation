@@ -5828,6 +5828,9 @@ impl Assembly {
                                 .add((part, (to, slot)), feed.apart, from.0),
                             _ => Vec::new(),
                         };
+                        if brought && !feed.apart.is_empty() {
+                            eprintln!("L7REF {} {:?} slot {slot:?} from {from:?} end {end:?} why {} {} not from {not_from:?} apart {:?}", now / 1000, show(activity), why.name, why.detail, feed.apart.iter().map(|a| (a.feet, a.reach, a.more, a.spare)).collect::<Vec<_>>());
+                        }
                         let feeds = &mut self.feeds;
                         let pair_waiting = brought
                             && feeds
@@ -5859,6 +5862,7 @@ impl Assembly {
                                         &*tree, &judged, ask, feed, &under, first, &mut swept,
                                     );
                                     tried.more.set(swept * (FEED_JUDGED + 1));
+                                    if room.is_some() { eprintln!("L7SPOT {} {p:?} {room:?}", now / 1000); }
                                     if room == Some(false) && first {
                                         tried.blocked_walk.set(Some(p));
                                     }
