@@ -201,7 +201,7 @@ fixtures.push(
     description: 'Aluminium bleachers (6 × 2.6 m, 1.5 m high): three stepped benches for 18 spectators, with a back rail; line a pitch, a court or a parade route with them.',
     ranges: { sx: [0.5, 3], sy: [0.8, 1.2], sz: [0.8, 1.2] },
     shapes: [...[0, 1, 2].flatMap((k) => [box([0, 0.45 + k * 0.45, 0.85 - k * 0.8], [6.0, 0.05, 0.32], 'bench'), box([0, 0.2 + k * 0.45, 1.05 - k * 0.8], [6.0, 0.04, 0.4], 'step')]),
-      ...[-2.95, -1, 1, 2.95].flatMap((x) => [limb([x, 0.04, 1.2], [x, 1.4, -0.9], 0.04, 'iron', { kind: 'cyl', seg: 4 }), box([x, 0.75, -0.9], [0.06, 1.5, 0.06], 'iron')]), box([0, 1.85, -1.1], [6.0, 0.05, 0.05], 'iron')],
+      ...[-2.95, -1, 1, 2.95].flatMap((x) => [limb([x, 0.04, 1.2], [x, 1.4, -0.9], 0.04, 'iron', { kind: 'cyl', seg: 4 }), box([x, 0.75, -0.9], [0.06, 1.5, 0.06], 'iron'), limb([x, 1.45, -0.9], [x, 1.85, -1.1], 0.025, 'iron', { kind: 'cyl', seg: 4 })]), box([0, 1.85, -1.1], [6.0, 0.05, 0.05], 'iron')],
     palette: { bench: '#c9ccd0', step: '#9aa0a4', iron: '#5a5f62' },
     slots: [0, 1, 2].flatMap((k) => [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map((x, i) => seat(`seat-${k + 1}-${i + 1}`, [x, 0.5 + k * 0.45, 0.85 - k * 0.8], 0, 0.28))), components: { seat: {} } }),  // SEATDEF: height = over the bench's own footboard (0.22 m lower)
   vocabDef({ category: 'public.monument', tags: ['public', 'cemetery'], name: 'gravestone', synonyms: ['headstone', 'tombstone', 'grave', 'grave marker', 'tomb', 'burial stone'],
@@ -267,7 +267,7 @@ fixtures.push(
   vocabDef({ category: 'furniture.kitchen', tags: ['furniture', 'laundry'], name: 'washing-machine', synonyms: ['washer', 'laundry machine', 'tumble dryer', 'dryer', 'washer dryer'],
     description: 'A front-loading washing machine (0.6 × 0.85 × 0.6 m) with a round glass door and a dial; switch it on and the drum spins. For kitchens, bathrooms, laundrettes and hotels.',
     actuators: [['power', { default: false }]], label: 'the washing machine', ranges: { sx: [0.9, 1.1], sy: [0.9, 1.1], sz: [0.9, 1.1] },
-    shapes: [cbox([0, 0.43, 0], [0.6, 0.85, 0.6], 'body'), cyl([0, 0.42, 0.3], 0.2, 0.03, 'chrome', { seg: 12, pitch: PI / 2 }), ...withRole('blade', [0, 0.42, 0.31], [cyl([0, 0.42, 0.31], 0.16, 0.01, 'glass', { seg: 10, pitch: PI / 2 }), box([0, 0.42, 0.317], [0.24, 0.03, 0.005], 'clothes')]),
+    shapes: [cbox([0, 0.43, 0], [0.6, 0.85, 0.6], 'body'), cyl([0, 0.42, 0.297], 0.2, 0.03, 'chrome', { seg: 12, pitch: PI / 2 }), ...withRole('blade', [0, 0.42, 0.31], [cyl([0, 0.42, 0.31], 0.16, 0.01, 'glass', { seg: 10, pitch: PI / 2 }), box([0, 0.42, 0.317], [0.24, 0.03, 0.005], 'clothes')]),
       box([0, 0.78, 0.301], [0.56, 0.1, 0.005], 'panel'), cyl([0.18, 0.78, 0.305], 0.035, 0.02, 'chrome', { seg: 8, pitch: PI / 2 })],
     palette: { body: '#f2f2ee', chrome: C.chrome, glass: '#3b4b55', clothes: '#c46a43', panel: '#d8dcdc' }, slots: [surface('top', [0, 0.86, 0], 3), stand('front', [0, 0, 0.6], PI)], components: { spin: { axis: 'z', rpm: 40, role: 'blade' }, surface: { height: 0.86 } } }),
 );
