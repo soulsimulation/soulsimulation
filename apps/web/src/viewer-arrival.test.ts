@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BYTES_SHARE, FIRST_FRAME, STARTED, WORLD_DATA, arrivalFraction, heldLabel, reasonDelayMs, statusMessages } from './viewer-arrival.ts';
 import { ARRIVAL_AT_MS, ARRIVAL_CATCH_MS, ARRIVAL_NOW_MS, ARRIVAL_SPAN_MS, ARRIVAL_STALE_MS, ArrivalLag, arrivalCatching } from './arrival-catching.ts';
-import { STREAM_CATCHING, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_RELOADING } from './v2-engine/stream-health.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_RELOADING, STREAM_WAITING } from './v2-engine/stream-health.ts';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
 
 const bytes = (loaded: number, total: number, known = true) => ({ loaded, total, known });
@@ -57,6 +57,8 @@ test('#4691: a reader catching up replaces a showing "not available" at once; ot
   // a catch-up with nothing showing still waits its 4 s: a short one never flashes, a long one shows
   assert.deepEqual(run([[1000, STREAM_CATCHING], [3000, null]]), [[0, null]]);
   assert.deepEqual(run([[1000, STREAM_CATCHING], [9000, null]]), [[0, null], [5000, STREAM_CATCHING], [9000, null]]);
+  // #11186: that the page waits is said after a second, and gives way at once to that it catches up
+  assert.deepEqual(run([[1000, STREAM_WAITING], [4000, STREAM_CATCHING], [9000, null]]), [[0, null], [2000, STREAM_WAITING], [4000, STREAM_CATCHING], [9000, null]]);
   assert.equal(reasonDelayMs(STREAM_NOTICE, null, true), 0);
   assert.equal(reasonDelayMs('Reconnecting; displaying the last recorded frame.', STREAM_NOTICE, false), 4000);
 });
@@ -70,7 +72,7 @@ test('#8082: with the stream notice showing, the status row reads as one message
   // nothing drawn yet: "View unavailable" beside the notice said the same thing twice
   assert.deepEqual(row('View unavailable', STREAM_NOTICE), [STREAM_NOTICE]);
   // the stream's other notices are the one message too
-  for (const n of [STREAM_CATCHING, STREAM_RELOADING, STREAM_OUT_OF_STEP]) assert.deepEqual(row(heldLabel(n), n), [n]);
+  for (const n of [STREAM_CATCHING, STREAM_RELOADING, STREAM_OUT_OF_STEP, STREAM_WAITING]) assert.deepEqual(row(heldLabel(n), n), [n]);
   // no notice: the pill alone; another reason keeps its pill; a lost connection's pill speaks alone, as before
   assert.deepEqual(row('Live', null), ['Live']);
   const gap = 'No recording covers that moment; displaying the nearest recorded frame.';
