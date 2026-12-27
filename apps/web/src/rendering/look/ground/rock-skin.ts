@@ -59,7 +59,7 @@ vec3 stoneFromSand = vec3( 0.0 );
   vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = 1.0, face = inverseTransformDirection( normal, viewMatrix ).y; vec4 rise = stoneSkin( p, px ); float skin = rise.x;
   vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx ); float det = dot( sx, r1 ), size = length( sx ) / max( 1e-5, length( dFdx( vStoneOwn ) ) );
   vec2 dh = vec2( dot( rise.yzw, dFdx( vStoneOwn ) ), dot( rise.yzw, dFdy( vStoneOwn ) ) ) * 0.075 * size * near; vec3 grad = sign( det ) * ( dh.x * r1 + dh.y * r2 );
-  vec3 leant = abs( det ) * normal - grad; if ( dot( leant, leant ) > 0.0 ) normal = normalize( leant ); // seen edge on there is nothing to lean
+  vec3 bent = abs( det ) * normal - grad; if ( dot( bent, bent ) > 0.0 ) normal = normalize( bent ); // seen edge on there is nothing to lean
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
   float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, 0.15 );
   vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
