@@ -128,6 +128,7 @@ function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentS
   const put = (a: string, b: string) => { if (!shader.fragmentShader.includes(a)) throw new Error(`water: no ${a.slice(0, 40)}`); shader.fragmentShader = shader.fragmentShader.replace(a, b); };
   put('#include <common>', `#include <common>
 uniform float uCalm; uniform vec3 uShallow; uniform vec4 uWithout;
+#define CALM_UP normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)   // not vNormal: the far land's sea is a face that looks down, drawn from both sides in one pass, and there it mirrored the whole sky
 float calmRough = 0.0, calmWet = 0.0, calmShore = 1.0, calmLine = 0.0, calmIn = 1.0, calmFoam = 0.0, calmGlint = 1.0;
 float calmHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
 vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = calmHash(i), b = calmHash(i + vec2(1, 0)), c = calmHash(i + vec2(0, 1)), d = calmHash(i + vec2(1, 1));
@@ -157,7 +158,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
 #if NUM_DIR_LIGHTS > 1
 void calmDirect(const in IncidentLight l, const in vec3 at, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial m, inout ReflectedLight back) {
-  vec3 was = back.directSpecular; RE_Direct_Physical(l, at, n, v, cn, m, back); vec3 up = normalize(vNormal);
+  vec3 was = back.directSpecular; RE_Direct_Physical(l, at, n, v, cn, m, back); vec3 up = CALM_UP;
   // a high sun looked down at: ripples of 9 degrees throw it up at one spot by the viewer's feet, torn white streaks on still water. A low sun's path stays
   back.directSpecular = mix(was, back.directSpecular, calmGlint * (1.0 - 0.9 * uCalm * smoothstep(0.45, 0.7, dot(l.direction, up)) * smoothstep(0.3, 0.55, dot(v, up)))); if (uCalm > 0.0 && dot(l.direction, directionalLights[NUM_DIR_LIGHTS - 1].direction) > 0.99999) back.directSpecular = was; }
 #undef RE_Direct
@@ -170,7 +171,7 @@ void calmDirect(const in IncidentLight l, const in vec3 at, const in vec3 n, con
   // the sky lies on it: seen flat it is nearly all sky, from above hardly any. The sky by the horizon has the colour of the scene's
   // haze, whatever the hour; a ruffled patch turns to the darker sky higher up, so wind shows as lanes
   put('#include <fog_fragment>', `#ifdef USE_FOG
-  { float low = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0) + 0.02 + 0.05 * calmRough, sky = (0.02 + 0.9 * pow(1.0 - min(low, 1.0), 5.0)) * uCalm * calmShore;   // wet sand shines too, but less
+  { float low = max(dot(CALM_UP, normalize(vViewPosition)), 0.0) + 0.02 + 0.05 * calmRough, sky = (0.02 + 0.9 * pow(1.0 - min(low, 1.0), 5.0)) * uCalm * calmShore;   // wet sand shines too, but less
     vec3 sun = reflectedLight.directSpecular; sun *= mix(0.55, 1.2, calmRough) / (1.0 + mix(1.4, 2.4, smoothstep(0.04, 0.2, low)) * max(sun.r, max(sun.g, sun.b)));   // the sun's path stays on it, broken by smooth water
     gl_FragColor.rgb = mix(gl_FragColor.rgb, min(fogColor * mix(vec3(1.0), vec3(0.66, 0.8, 0.93), smoothstep(0.03, 0.5, low)) + sun, 1.0), sky); gl_FragColor.a = mix(gl_FragColor.a, 1.0, sky); }
 #endif
