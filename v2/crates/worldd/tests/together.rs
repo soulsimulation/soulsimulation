@@ -1017,6 +1017,39 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     (cfg, rules)
 }
 
+/// Every entry `store` holds, in order, also once its world has stopped.
+fn entries_in(store: &Mem) -> Vec<Effect> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .flat_map(|r| Part::read(&r).unwrap().effects)
+        .collect()
+}
+
+/// Who moves in `activity` and from when, for every move `store` holds.
+fn starts_in(store: &Mem, activity: Id) -> Vec<(Id, Micros)> {
+    entries_in(store)
+        .into_iter()
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:form-move"
+                && read_id(&ev.fields[&1]).ok() == Some(activity)
+        })
+        .map(|ev| {
+            let Value::Map(r) = &ev.fields[&3] else {
+                panic!("a move record")
+            };
+            let Some(Value::Uint(start)) = r.get(&7) else {
+                panic!("a start after the world began")
+            };
+            (read_id(&ev.fields[&2]).unwrap(), *start as Micros)
+        })
+        .collect()
+}
+
 impl Run {
     fn client(&self, n: u64) -> Client {
         let s = UnixStream::connect(&self.path).unwrap();
@@ -1026,14 +1059,7 @@ impl Run {
 
     /// Every logged entry, in order.
     fn entries(&self) -> Vec<Effect> {
-        let log = self.store.0.lock().unwrap().bytes.clone();
-        recover(&log)
-            .unwrap()
-            .records
-            .into_iter()
-            .filter(|r| !sim::recorder::is_input(r))
-            .flat_map(|r| Part::read(&r).unwrap().effects)
-            .collect()
+        entries_in(&self.store)
     }
 
     /// The activity node the entries numbered `seq` created.
@@ -1141,23 +1167,7 @@ impl Run {
 
     /// Each dance move written for viewers in `activity`, in order: its body and the start in its record.
     fn starts(&self, activity: Id) -> Vec<(Id, Micros)> {
-        self.entries()
-            .into_iter()
-            .flat_map(|e| e.events.into_iter().flatten())
-            .filter(|ev| {
-                ev.name.as_str() == "souls:form-move"
-                    && read_id(&ev.fields[&1]).ok() == Some(activity)
-            })
-            .map(|ev| {
-                let Value::Map(r) = &ev.fields[&3] else {
-                    panic!("a move record")
-                };
-                let Some(Value::Uint(start)) = r.get(&7) else {
-                    panic!("a start after the world began")
-                };
-                (read_id(&ev.fields[&2]).unwrap(), *start as Micros)
-            })
-            .collect()
+        starts_in(&self.store, activity)
     }
 
     /// The world time of the effect numbered `seq`.
@@ -3904,11 +3914,12 @@ fn two_dance_on_after_a_restart_without_an_order() {
     let dance = run.created(&a.offer(DANCE, 2).expect("offered"));
     b.act("activity:accept", Some(dance), &[]).expect("accepted");
     std::thread::sleep(Duration::from_millis(3_000));
-    let before = run.starts(dance);
-    assert!(before.len() >= 2, "both dance: {before:?}");
     let Run { world, store, path } = run;
     world.stop();
     let _ = std::fs::remove_file(&path);
+    // Counted once the world has stopped: every move after these is the new world's.
+    let before = starts_in(&store, dance);
+    assert!(before.len() >= 2, "both dance: {before:?}");
     let run = serve_on("dance-restart-2", store);
     let mut after = Vec::new();
     for tenth in 1..=100 {
