@@ -2729,6 +2729,66 @@ fn a_soul_boards_the_lakes_rowing_boat_from_its_jetty_and_gets_off_onto_it() {
     );
 }
 
+/// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four that lie at a pier.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i11181_edens_boats_at_a_pier_lie_within_a_step_of_it() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let names: BTreeMap<Id, String> = im.nodes.iter().map(|(n, i)| (*i, n.clone())).collect();
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        im.nodes["ground"],
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(replica::pose::Vec3::ZERO);
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let view = town.view();
+    // The nearest place of each thing: its gap where that is wider than a step.
+    let mut gaps: BTreeMap<Id, Option<sim::slots::Apart>> = BTreeMap::new();
+    for p in &places {
+        let own = worldd::places::footprint(&town.tree, p.thing, p.floor);
+        let gap = sim::slots::apart(&view, p, &own);
+        let nearest = gaps.entry(p.thing).or_insert(gap);
+        if nearest.is_some_and(|n| gap.is_none_or(|g| g.gap < n.gap)) {
+            *nearest = gap;
+        }
+    }
+    for (thing, gap) in &gaps {
+        let node = town.tree.node(town.tree.handle(*thing).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
+        let at = node.place().unwrap().position;
+        if let Some(g) = gap {
+            println!(
+                "far to board: {} {entry} at ({:.2}, {:.2}) m: {:.2} m; beside it ({:.2}, {:.2}) m",
+                names[thing],
+                at.x as f64 / 1e6,
+                at.z as f64 / 1e6,
+                g.gap as f64 / 1e6,
+                (at.x + g.by[0]) as f64 / 1e6,
+                (at.z + g.by[1]) as f64 / 1e6
+            );
+        }
+    }
+    for boat in [
+        "land-west-lake-rowboat",
+        "harbour-motorboat",
+        "harbour-rowing-boat-1",
+        "harbour-rowing-boat-2",
+    ] {
+        let thing = im.nodes[facts_id_or(&facts_path(), boat).as_str()];
+        assert_eq!(gaps.get(&thing), Some(&None), "{boat} lies within a step");
+    }
+}
+
 /// #7260: the harbour's motorboat (at (6.1, 169.5) m) lies beside the west pier's end platform (its edge at x 7.5 m),
 /// and its stand point is on the water beyond the hull: its seats' `board_mm`
 /// lets the world find the platform to board from. Born on the pier, a Soul takes the helm (`ride`), rises, and is set
