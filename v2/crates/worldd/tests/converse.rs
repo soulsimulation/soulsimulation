@@ -15,11 +15,15 @@
 //!   it, and both leave.
 //! - #8719: in a conversation and in an activity of another kind, a member's line said aloud to a named Soul outside it
 //!   reaches that Soul within the say's reach and no other outsider, read from the view tier the world serves.
+//! - #11282: a line is handed to the view tier only once it is on the world's disk; and a world put back to an older
+//!   state gives another line the number and the moment of one said before.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use import_eden::Import;
@@ -39,7 +43,7 @@ use replica::speech::{Heard, SAID, Said, heard};
 use replica::tree::Rules as TreeRules;
 use replica::world_model::{Audience, Kind};
 use sim::links::Doors;
-use sim::log::{Mem, recover};
+use sim::log::{Mem, Storage, recover};
 use sim::text::Store;
 use sim::walk::town::Town;
 use worldd::answers::{self, Config};
@@ -279,6 +283,43 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     Ok(b)
 }
 
+/// The bytes of `soul`'s intent numbered `sequence`.
+fn intent(
+    soul: Id,
+    sequence: u64,
+    verb: &str,
+    target: Option<Id>,
+    p: &[(u64, Value)],
+) -> Vec<u8> {
+    let i = Intent {
+        actor: Actor::Soul(soul),
+        verb: name(verb),
+        target: target.map(Target::Node),
+        parameters: p.iter().cloned().collect(),
+        sequence,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: answers::now() + 60_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+
+/// The words of a turn, as its intent's first parameter.
+fn turn(words: &str) -> (u64, Value) {
+    let words = Value::Bytes(words.as_bytes().to_vec());
+    (1, Value::Map([(23, words)].into()))
+}
+
 /// A scripted Soul on the world's socket: its stream, its id and its last sequence.
 struct Client(UnixStream, Id, u64);
 
@@ -291,27 +332,7 @@ impl Client {
         p: &[(u64, Value)],
     ) -> Result<Vec<u64>, String> {
         self.2 += 1;
-        let i = Intent {
-            actor: Actor::Soul(self.1),
-            verb: name(verb),
-            target: target.map(Target::Node),
-            parameters: p.iter().cloned().collect(),
-            sequence: self.2,
-            basis: Version {
-                lineage: LINEAGE,
-                zone: Id::new(LINEAGE, 0).unwrap(),
-                epoch: 1,
-                sequence: 0,
-            }
-            .to_value(),
-            expiry: answers::now() + 60_000_000,
-            resources: Vec::new(),
-            fallbacks: Vec::new(),
-            replaces: None,
-            body: None,
-            reflex: false,
-        };
-        let bytes = encode(&i.to_value()).unwrap();
+        let bytes = intent(self.1, self.2, verb, target, p);
         self.0
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
@@ -344,11 +365,7 @@ impl Client {
 
     /// A turn: a `say` into the conversation (private, E26a), or out loud (public).
     fn say(&mut self, into: Option<Id>, words: &str) -> Result<Vec<u64>, String> {
-        let w = Value::Map(BTreeMap::from([(
-            23,
-            Value::Bytes(words.as_bytes().to_vec()),
-        )]));
-        self.act("test:say", into, &[(1, w)])
+        self.act("test:say", into, &[turn(words)])
     }
 }
 
@@ -366,16 +383,27 @@ fn serve_on(tag: &str, store: Mem, text: Arc<Store>) -> Run {
 
 /// [`serve_on`], each committed tick handed to the view tier `served` when given.
 fn serve_viewed(tag: &str, store: Mem, text: Arc<Store>, served: Option<Feed>) -> Run {
+    serve_stored(tag, store.clone(), store, text, |cfg| cfg.served = served)
+}
+
+/// [`serve_on`], its log written through `disk` to `store`, its config changed by `set`.
+fn serve_stored(
+    tag: &str,
+    disk: impl Storage + 'static,
+    store: Mem,
+    text: Arc<Store>,
+    set: impl FnOnce(&mut Config),
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
     cfg.engine = Some((tree_rules(), vec![conversation(), supper()]));
     cfg.text = Some(Arc::clone(&text));
-    cfg.served = served;
+    set(&mut cfg);
     let rules = Rules {
         kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(world(), rules, disk, cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("e26-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -792,6 +820,28 @@ fn view_frame(s: &mut UnixStream) -> BTreeMap<u64, Value> {
     }
 }
 
+/// Subscribes Soul `n` on the view tier's socket to what its body meets, as the gateway does.
+fn follow(view: &mut UnixStream, n: u64) {
+    let follow = Value::Map([(2, soul(n).to_value())].into());
+    let request = [
+        (1, Value::Array(vec![follow])),
+        (2, Value::Uint(3)),
+        (3, Value::Uint(64_000)),
+    ];
+    let f = encode(&Value::Map(
+        [
+            (1, Value::Uint(n)),
+            (2, Value::Map(request.into())),
+            (3, Value::Array(vec![soul(n).to_value()])),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    view.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+        .unwrap();
+    view.write_all(&f).unwrap();
+}
+
 /// #8719: two Souls in an activity of `kind`, three outside it: the third 2 m and the fourth 3 m from the first, the
 /// fifth 8 m. Every line goes in as an intent on the world's socket, and what each Soul hears is read from the view
 /// tier's socket, each following its own body as the gateway subscribes it.
@@ -807,24 +857,7 @@ fn said_to_by_name(tag: &str, kind: &ActivityKind) {
         .unwrap();
     std::thread::spawn(move || served::serve(&feed, 1, ours));
     for n in 1..=SOULS {
-        let follow = Value::Map([(2, soul(n).to_value())].into());
-        let request = [
-            (1, Value::Array(vec![follow])),
-            (2, Value::Uint(3)),
-            (3, Value::Uint(64_000)),
-        ];
-        let f = encode(&Value::Map(
-            [
-                (1, Value::Uint(n)),
-                (2, Value::Map(request.into())),
-                (3, Value::Array(vec![soul(n).to_value()])),
-            ]
-            .into(),
-        ))
-        .unwrap();
-        view.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
-            .unwrap();
-        view.write_all(&f).unwrap();
+        follow(&mut view, n);
     }
     // Each subscription's first frame says it is held, so no line is said before all are.
     let mut held = BTreeSet::new();
@@ -908,4 +941,173 @@ fn i8719_a_line_to_a_named_soul_reaches_it_from_a_conversation() {
 #[test]
 fn i8719_a_line_to_a_named_soul_reaches_it_from_another_activity() {
     said_to_by_name("8719s", &supper());
+}
+
+/// A disk that stops answering once it is given the record of a line, until the test opens it.
+#[derive(Clone, Default)]
+struct StopsAtALine {
+    disk: Mem,
+    shut: Arc<(Mutex<bool>, Condvar)>,
+}
+impl StopsAtALine {
+    /// Waits until it has been given a line.
+    fn given(&self) {
+        let shut = self.shut.0.lock().unwrap();
+        let wait = Duration::from_secs(20);
+        let given = self.shut.1.wait_timeout_while(shut, wait, |shut| !*shut);
+        assert!(!given.unwrap().1.timed_out(), "the line's record comes");
+    }
+    fn open(&self) {
+        *self.shut.0.lock().unwrap() = false;
+        self.shut.1.notify_all();
+    }
+}
+impl Storage for StopsAtALine {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), replica::effects::Refusal> {
+        if bytes.windows(SAID.len()).any(|w| w == SAID.as_bytes()) {
+            *self.shut.0.lock().unwrap() = true;
+            self.shut.1.notify_all();
+        }
+        self.disk.append(bytes)
+    }
+    fn sync(&mut self) -> Result<(), replica::effects::Refusal> {
+        let shut = self.shut.0.lock().unwrap();
+        drop(self.shut.1.wait_while(shut, |shut| *shut).unwrap());
+        self.disk.sync()
+    }
+    fn read(&mut self) -> Result<Vec<u8>, replica::effects::Refusal> {
+        self.disk.read()
+    }
+    fn truncate(&mut self, len: u64) -> Result<(), replica::effects::Refusal> {
+        self.disk.truncate(len)
+    }
+}
+
+/// The next line the view tier sends within `wait`.
+fn next_line(view: &mut UnixStream, wait: Duration) -> Option<String> {
+    loop {
+        view.set_read_timeout(Some(wait)).unwrap();
+        let mut len = [0u8; 4];
+        if let Err(e) = view.read_exact(&mut len) {
+            use std::io::ErrorKind::{TimedOut, WouldBlock};
+            assert!(matches!(e.kind(), TimedOut | WouldBlock), "{e}");
+            return None;
+        }
+        let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+        view.read_exact(&mut f).expect("a view frame");
+        let Value::Map(m) = decode(&f).expect("a view frame").value else {
+            panic!("a view frame")
+        };
+        if let Some(Value::Bytes(item)) = m.get(&2)
+            && let Some(words) = heard(item).unwrap().and_then(|h| h.words)
+        {
+            return Some(String::from_utf8(words).unwrap());
+        }
+    }
+}
+
+/// #11282: a line is handed to the view tier, which the gateway keeps an away Soul's words from, only once its record is
+/// on the world's disk. So a start from that disk, a restart's or a release's, goes on after every number the gateway
+/// knows, and gives none of them to another line.
+#[test]
+fn i11282_a_line_is_handed_on_only_once_it_is_on_the_disk() {
+    const LINE: &str = "on the disk first";
+    let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
+    let mut hub = Hub::with_words(Arc::clone(&text));
+    hub.seed(world().tree());
+    let feed = served::start_with(hub).unwrap();
+    let disk = StopsAtALine::default();
+    let store = disk.disk.clone();
+    let run = serve_stored("11282-disk", disk.clone(), store, text, |cfg| {
+        cfg.served = Some(feed.clone());
+    });
+    let (ours, mut view) = UnixStream::pair().unwrap();
+    view.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    std::thread::spawn(move || served::serve(&feed, 1, ours));
+    follow(&mut view, 2);
+    assert!(!view_frame(&mut view).contains_key(&3), "subscribed");
+
+    let mut a = run.client(1, 0);
+    let says = std::thread::spawn(move || a.say(None, LINE));
+    disk.given();
+    let early = next_line(&mut view, Duration::from_millis(500));
+    let answered = says.is_finished();
+    disk.open();
+    assert_eq!(early, None, "handed on before it is on the disk");
+    assert!(!answered, "nor is it answered before");
+    let then = next_line(&mut view, Duration::from_secs(20));
+    assert_eq!(then.as_deref(), Some(LINE), "handed on once it is");
+    says.join().unwrap().expect("said");
+    run.stop();
+}
+
+/// A clock that stands where the test has set it, µs.
+struct Set(Arc<AtomicI64>);
+impl sim::clock::Clock for Set {
+    fn now(&mut self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn sleep_until(&mut self, t: i64) {
+        while self.now() < t {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// #11282: a world put back to an older state counts on from there, and one that starts runs the ticks it owes, each at
+/// its own past time. So a line it takes in one of them can have the number and the very moment of another line of the
+/// same speaker, said before the world went back: by those alone nobody can tell the two apart. The gateway tells them
+/// apart by what they say (gatewayd's `i11282_a_line_with_the_number_and_the_moment_of_another_is_kept`).
+#[test]
+fn i11282_a_world_put_back_gives_another_line_an_old_ones_number_and_moment() {
+    const TICK: i64 = 50_000;
+    const SECOND: i64 = 1_000_000;
+    let from = answers::now();
+    let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
+    // A world that starts on `log` as the clock shows `starts` takes `line` in its tick at `at`, once the clock shows
+    // `then`: the log it leaves, and the line's entry.
+    let says = |log: Vec<u8>, starts: i64, (at, then): (i64, i64), sequence: u64, line: &str| {
+        let clock = Arc::new(AtomicI64::new(starts));
+        let (store, set) = (Mem::with(log), Box::new(Set(clock.clone())));
+        let run = serve_stored("11282-back", store.clone(), store, text.clone(), |cfg| {
+            cfg.clock = Some(set);
+        });
+        let (reply, answer) = channel();
+        let tick = at / TICK;
+        let bytes = intent(soul(1), sequence, "test:say", None, &[turn(line)]);
+        let events = &run.world.events;
+        events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        // The world has the line before the clock goes on to its tick.
+        let (done, stands) = channel();
+        events
+            .send(answers::Event::RunTo { tick: 0, done })
+            .unwrap();
+        let stands = stands.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(stands.tick < tick, "{stands:?}");
+        clock.store(then, Ordering::SeqCst);
+        answer
+            .recv_timeout(Duration::from_secs(20))
+            .expect("an answer");
+        let is_said =
+            |e: &Effect| (e.events.iter().flatten()).any(|ev| ev.name.as_str() == SAID);
+        let entry = run.entries().into_iter().rfind(is_said).expect("said");
+        let words = run.said().pop().unwrap().1.words;
+        assert_eq!(text.read(words, &[soul(2)]).unwrap(), line.as_bytes());
+        let store = run.stop().0;
+        let log = store.0.lock().unwrap().bytes.clone();
+        (log, entry.envelope)
+    };
+    let second = |n: i64| from + n * SECOND;
+    let (older, _) = says(vec![], from, (second(1), second(2)), 1, "good morning");
+    let when = (second(4), second(5));
+    let (_, old) = says(older.clone(), second(3), when, 2, "before it went back");
+    // Put back: the same older log. Its clock shows ten seconds more before it runs the ticks it owes.
+    let late = (second(4), second(15));
+    let (_, new) = says(older, second(3), late, 2, "after it went back");
+    let known = |e: &Envelope| (e.sequence, e.node, e.at);
+    assert_eq!(known(&new), known(&old), "its number, speaker and moment");
+    assert!(new.at <= second(4), "a past moment");
 }
