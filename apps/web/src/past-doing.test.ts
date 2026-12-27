@@ -161,3 +161,22 @@ test('a crew for one part of a build names the build it is for (field 158); noth
   assert.equal(rec([[158, id(7)]]).partOf, undefined, 'no crew');
   assert.equal(rec([[4, [row]], [158, 'x']]).partOf, undefined, 'not an id');
 });
+
+test('#10989: a look back says who was a zombie or asleep then, as its body\'s record of then has it', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const at = (n: number, windDown?: object) => nodes(false).filter((x) => x.id === `b.${n}`).map((x) => ({ ...x, ...(windDown ? { windDown } : {}) }));
+  const asleep = { at: T0 - 100 * S, word: 'asleep' }, zombie = { at: T0 + 3 * S, word: 'zombie' }, awake = { at: T0 + 6 * S, word: 'awake' };
+  const rest = nodes(false).filter((x) => !['b.1', 'b.3'].includes(x.id));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: END, next: null, nodes: [...rest, ...at(1, asleep), ...at(3)], samples: [], carryChanges: [],
+      timeline: { from: T0, transitions: [{ at: zombie.at, nodes: at(3, zombie), removed: [], samples: [] }, { at: awake.at, nodes: at(1, awake), removed: [], samples: [] }] } } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }, undefined, new CarriedParts({ apply: () => {} })), from = T0 / TICK_US;
+  const chunks = await h.chunks(from, from + (END - 2 * S) / TICK_US, 20), ids = new Set(chunks.flatMap((c) => Object.keys((c.take as { tracks: object }).tracks)));
+  const says = (b: string, t: number) => pastDoing(h, { id: `s_${b}`, entityId: [...ids].find((e) => e.startsWith(`v2_${b}`))! }, 'idle', from + t / DT, DT);
+  assert.deepEqual([1, 5, 7].map((t) => says('b_1', t)), ['Asleep', 'Asleep', 'Standing around'], 'asleep since before the bundle, awake at 6 s');
+  assert.deepEqual([1, 5, 7].map((t) => says('b_3', t)), ['Standing around', 'Zombie', 'Zombie'], 'a zombie from 3 s on');
+  assert.equal(says('b_2', 5), 'Standing around', 'its record says nothing');
+  h.stop();
+});

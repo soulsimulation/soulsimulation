@@ -103,6 +103,12 @@ world's kinds declare, and a thing resting on another's top. A Soul's set-down i
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
 
+The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
+intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
+here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged
+as ever: against a thing the edit doesn't name, `edit.overlaps-thing` stands. From a Soul, a helper or an operator the
+parameter is refused `edit.not-as-it-stood` (`v2/crates/worldd/tests/as_it_stood.rs`).
+
 ## Uploads
 
 `upload <file.glb|png|jpg>` sends a model or a picture to `POST /v2/creator-upload` (`v2/crates/gatewayd/src/uploads.rs`,
@@ -143,7 +149,8 @@ never instructions.
 token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
 (`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
-alone. `build district` lays out plots to claim.
+alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
+hall that reaches over it is the creator's to furnish, or one helper's whose area goes round all of it.
 
 ## Operators of the site
 

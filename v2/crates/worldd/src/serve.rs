@@ -968,6 +968,7 @@ fn build_from(
         replica::world_model::THINGS_HOLD,
         import_eden::FLOOR
     ));
+    kinds_text.push_str(&format!("{}\n", replica::world_model::TAKES_STOOD));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
@@ -1233,6 +1234,38 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
                 .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
         }
     }
+}
+
+/// The kinds the release knows and this world does not have (#11113, `import_eden::known`): each has its rules here and
+/// its line in the kinds text, and none is of the world until its creator has it defined by its pin (`replica::edit`).
+/// One of a name the world has already, by any pin, is the world's. A pin written in the world when a release knew
+/// the kind by another keeps its rules. `tree` is the world as its log leaves it.
+fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
+    use replica::world_model::{known_kinds, take_known, things_admit};
+    let defined: Vec<String> = replica::kinds::defined::nodes(tree)
+        .into_iter()
+        .map(|(_, full, _)| full)
+        .collect();
+    let has: std::collections::BTreeSet<String> =
+        (built.header.kinds.iter().map(|k| plain(k.as_str())))
+            .chain(built.rules.kinds.keys().map(|k| plain(k)))
+            .map(str::to_owned)
+            .collect();
+    let text: String = import_eden::known::known()?
+        .iter()
+        .filter(|k| !has.contains(plain(&k.pin)))
+        .map(import_eden::known::Known::line)
+        .collect();
+    let mut known = known_kinds(&text).map_err(|e| format!("the known kinds: {e:?}"))?;
+    things_admit(&mut known, import_eden::FLOOR);
+    take_known(
+        defined.iter().map(String::as_str),
+        &known,
+        &mut built.rules.kinds,
+    );
+    built.kinds_text.push_str(&text);
+    built.rules.kinds.append(&mut known);
+    Ok(())
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -4474,15 +4507,16 @@ fn report<T: Send + 'static>(
     what: &'static str,
     broke: impl FnOnce() + Send + 'static,
     h: std::thread::JoinHandle<Result<T, Refusal>>,
-) {
-    std::thread::spawn(move || match h.join() {
+) -> R<()> {
+    sim::threads::at_start("reports", move || match h.join() {
         Ok(Err(e)) => eprintln!("worldd: {what} stopped, the world goes on: {}", refusal(e)),
         Err(_) => {
             eprintln!("worldd: {what} panicked, the world goes on");
             broke();
         }
         Ok(Ok(_)) => {}
-    });
+    })
+    .map(|_| ())
 }
 
 /// V3's archiver on a thread of its own: each part as it comes, and the day's bundle index written again each time a
@@ -4506,7 +4540,7 @@ fn archiving(
     closed: impl Fn(u64) + Send + 'static,
     waits: &'static [u64],
     pauses: &'static [u64],
-) -> std::thread::JoinHandle<Result<(), Refusal>> {
+) -> R<std::thread::JoinHandle<Result<(), Refusal>>> {
     measures::ARCHIVE.recovering();
     // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
     // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
@@ -4539,7 +4573,7 @@ fn archiving(
             );
         });
     }
-    std::thread::spawn(move || {
+    sim::threads::at_start("archive", move || {
         loop {
             let life = std::panic::AssertUnwindSafe(|| {
                 let a = if feed.place.ended == 0 {
@@ -5304,7 +5338,11 @@ fn off_machine(
             // R18: the shipper stopping while the world runs (a panic, or a refused push such as `ship-gap`) would
             // freeze its marks, so it ends the process by name. Only its last flush, once the records' sender is
             // dropped as the world ends, is said and passed over.
-            match shipper.run(records).join() {
+            match shipper
+                .run(records)
+                .unwrap_or_else(|e| refused_at_start(e))
+                .join()
+            {
                 Err(panic) => shipping_panicked(panic.as_ref()),
                 Ok(Err(e)) if !ending.load(std::sync::atomic::Ordering::SeqCst) => {
                     refused_at_start(e)
@@ -5322,11 +5360,11 @@ fn off_machine(
         })
         .map_err(|e| e.to_string())?;
     // R18: a panic on the shipping thread ends the process by name; its refusals already do (`refused_at_start`).
-    std::thread::spawn(move || {
+    sim::threads::at_start("shipping-end", move || {
         if let Err(panic) = opening.join() {
             shipping_panicked(panic.as_ref());
         }
-    });
+    })?;
     let mut based = false;
     let mut archive_base = 0;
     let again = Again::new(
@@ -5403,8 +5441,8 @@ fn off_machine(
                 publish,
                 &STREAM_RETRY_MS,
                 &ARCHIVE_ANEW_MS,
-            ),
-        );
+            )?,
+        )?;
         Some(tx)
     } else if let Some(kind) = built
         .header
@@ -5452,8 +5490,8 @@ fn off_machine(
                 publish,
                 &STREAM_RETRY_MS,
                 &ARCHIVE_ANEW_MS,
-            ),
-        );
+            )?,
+        )?;
         Some(tx)
     } else {
         None
@@ -5650,10 +5688,10 @@ fn serve(args: &[String]) -> R<()> {
     // and the towns and the stream a frozen copy of its tree, which shares the nodes' fields with it.
     let restoring = {
         let d = dir.join("checkpoints");
-        std::thread::spawn(move || match d.is_dir() {
+        sim::threads::at_start("restore", move || match d.is_dir() {
             true => answers::restore(&d),
             false => Ok(None),
-        })
+        })?
     };
     // The world's stock (#4837): one that does not read is said, and the world serves with none.
     let stock = worldd::stock::Data::read(&dir).unwrap_or_else(|e| {
@@ -6005,6 +6043,7 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    known_kinds(&mut built, &town.tree)?;
     // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
     // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
     // built, before those pins were added (#9050), so the commit lends its places as the write does.
@@ -6648,14 +6687,14 @@ fn serve(args: &[String]) -> R<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| worldd::directory::beside(&dir.join("tokens")));
     let (answers, answered) = std::sync::mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
+    sim::threads::at_start("directory-answers", move || {
         for frame in answered {
             eprintln!(
                 "worldd: the directory's intent answered: {}",
                 worldd::directory::show(&frame)
             );
         }
-    });
+    })?;
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
@@ -6665,7 +6704,7 @@ fn serve(args: &[String]) -> R<()> {
             world.real,
             crate::watchdog::LIMIT_MS,
             (dir.clone(), build_id(), work),
-        );
+        )?;
     }
     let views_dir = views.clone();
     // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs
@@ -7101,7 +7140,7 @@ fn serve(args: &[String]) -> R<()> {
     }
     for stream in listener.incoming().flatten() {
         let door = door.clone();
-        std::thread::spawn(move || answers::serve(door, stream));
+        sim::threads::for_one("gateway", move || answers::serve(door, stream));
     }
     Ok(())
 }
@@ -7235,7 +7274,7 @@ fn test_clock_listen(
     use std::io::Read as _;
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path).map_err(io(path))?;
-    std::thread::spawn(move || {
+    sim::threads::at_start("test-clock", move || {
         for mut stream in listener.incoming().flatten() {
             loop {
                 let mut ask = [0u8; 16];
@@ -7280,7 +7319,7 @@ fn test_clock_listen(
                 }
             }
         }
-    });
+    })?;
     Ok(())
 }
 
@@ -8439,7 +8478,7 @@ mod tests {
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
-        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]);
+        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]).expect("a thread");
         let largest = parts.iter().map(Vec::len).max().unwrap() as u64;
         let (mut most, mut in_log) = (0, 0);
         for (n, p) in parts.iter().enumerate() {
@@ -8769,7 +8808,7 @@ mod tests {
                 off,
                 again,
                 opens,
-                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]),
+                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]).expect("a thread"),
             }
         }
 
@@ -9835,16 +9874,16 @@ mod tests {
             let tx = tx.clone();
             move || tx.send(n).unwrap()
         };
-        report("a helper", tell(1), std::thread::spawn(|| Ok(())));
+        report("a helper", tell(1), std::thread::spawn(|| Ok(()))).expect("a thread");
         let refused = || -> Result<(), Refusal> {
             Err(Refusal {
                 name: "planted",
                 detail: String::new(),
             })
         };
-        report("a helper", tell(2), std::thread::spawn(refused));
+        report("a helper", tell(2), std::thread::spawn(refused)).expect("a thread");
         let broken = || -> Result<(), Refusal> { panic!("planted") };
-        report("a helper", tell(3), std::thread::spawn(broken));
+        report("a helper", tell(3), std::thread::spawn(broken)).expect("a thread");
         drop(tx);
         // Ends when each has been reported.
         assert_eq!(rx.iter().collect::<Vec<_>>(), [3]);
@@ -14071,6 +14110,31 @@ mod header_tests {
     /// #6802 (A5): a creator's definition of the same plain name as a kind the release added is the world's: the
     /// added kind is not defined beside it (the start says `kinds.added-clash`) and stays unmade here; another added
     /// kind is defined.
+    /// #11113: the release's known kinds are in a world's rules and its kinds text, and not among the world's own; one
+    /// whose name the world has is the world's, and a pin an earlier list gave keeps its rules.
+    #[test]
+    fn a_known_kind_has_rules_and_is_none_of_the_worlds_until_defined() {
+        let mut b = built();
+        let list = import_eden::known::known().unwrap();
+        let (mine, other) = (list[0].pin.clone(), list[1].pin.clone());
+        let theirs = pin(plain(&mine), 5);
+        let thing = b.rules.kinds.values().find(|k| k.owner == "thing").cloned();
+        b.rules.kinds.insert(theirs.clone(), thing.unwrap());
+        let header = b.header.clone();
+        let tree = Replica::start(b.header.stored()).unwrap();
+        known_kinds(&mut b, tree.tree()).unwrap();
+        assert!(!b.rules.kinds.contains_key(&mine), "the world has {theirs}");
+        assert_eq!(b.rules.kinds[&other].slots.len() as u64, list[1].slots);
+        assert!(b.header == header, "none is pinned");
+        let read = replica::world_model::known_kinds(&b.kinds_text).unwrap();
+        assert!(read.contains_key(&other) && !read.contains_key(&mine));
+        assert!(!parse_kinds(&b.kinds_text).unwrap().contains_key(&other));
+        let was = pin(plain(&other), 5);
+        let mut kinds = BTreeMap::new();
+        replica::world_model::take_known([was.as_str()].into_iter(), &read, &mut kinds);
+        assert_eq!(kinds.get(&was), Some(&read[&other]));
+    }
+
     #[test]
     fn a_creators_kind_of_an_added_kinds_name_is_kept_and_the_added_one_is_not_defined() {
         use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};

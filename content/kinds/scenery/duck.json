@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:duck" },
   "text": {
     "card": "A duck on the water.",
     "animal": "animal",

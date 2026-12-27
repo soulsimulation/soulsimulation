@@ -199,6 +199,7 @@ pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> 
             },
             None => refuse(400, "request"),
         },
+        "/v1/pair/operator/retire-list" => super::souls::retire_list::answer(app, p, &b),
         _ => refuse(404, "not-found"),
     })
 }
