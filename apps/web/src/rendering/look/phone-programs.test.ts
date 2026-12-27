@@ -36,7 +36,7 @@ function world() {
 const framesOf = (p: PhonePrograms, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => () => { if (p.before()) return false; renderer.render(scene, camera); p.after(); return true; };
 
 void test('behind the card no draw waits for a program; the card waits for the first whole picture, and goes with it', () => {
-  const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera), draw = renderer.renderBufferDirect;
+  const { seen, renderer } = canvas(), draw = renderer.renderBufferDirect, { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera);
   assert.equal(p.waiting, false, 'before its start the card waits for nothing here'); assert.equal(p.start(), true);
   for (let i = 0; i < 4; i++) frame(); assert.ok(seen.linked >= 3, 'all asked for'); assert.deepEqual([seen.held, seen.drawn, p.waiting], [0, 0, true]);
   seen.ready = true; let n = 0; while (p.waiting && n < 12) { frame(); n++; } assert.ok(n < 6, `${n} frames`); assert.equal(seen.held, 0, 'nobody ever waited');
