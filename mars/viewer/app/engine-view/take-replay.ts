@@ -90,17 +90,23 @@ const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   }
   return out.left||out.right?out:undefined;
 };
+/** #11242: by hand, how long ago (s; less than 0: how soon) the moment is of the give it reaches for (v2 take-gestures.ts `takenAt`). */
+const givenOf=(value:unknown,timeUs:number):Pick<SampledHuman,'given'>=>{
+  const by=(value as {given?:Record<string,unknown>}|null|undefined)?.given,given:NonNullable<SampledHuman['given']>={};
+  for(const hand of ['left','right'] as const){const at=by?.[hand];if(typeof at==='number'&&Number.isFinite(at))given[hand]=(timeUs-at)/1e6;}
+  return given.left!==undefined||given.right!==undefined?{given}:{};
+};
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
 /** What a wave's arm comes down in by itself (humans.ts `waveReturn`); anything else takes it over from where it is. */
 const wavesOn=(activity:string)=>activity==='idle'||activity==='sit'||activity==='wave'||GAIT_ACTS.has(activity);
-const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'loopHand'|'moveHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
+const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'loopHand'|'moveHand'|'handAt'|'otherAt'|'takenAt'|'given'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
   const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
   // #8653: `takenAt` is [x, y, z, world µs of the take]; the renderer gets its age. #9685: so is `reaches`, with the start of the hand's reach
   const takenAt=byHand(state.takenAt,timeUs),reaches=byHand(state.reaches,timeUs);
   // #9788: what it goes down for, [hand, m ahead, m to its right, m up, world µs of the moment, s it has for it, s of those it stands, world µs it leaves]
   const lows=Array.isArray(state.lows)?(state.lows as ['left'|'right',number,number,number,number,number,number,number?][]).map(([hand,f,lat,up,at,has,stood,off])=>({hand,f,lat,up,has,stood,t:(timeUs-at)/1e6,...(off===undefined?{}:{off:(off-at)/1e6})})):undefined;
-  const handAt={...(state.loopHand==='left'||state.loopHand==='right'?{loopHand:state.loopHand as 'left'|'right'}:{}),...(state.moveHand==='left'||state.moveHand==='right'?{moveHand:state.moveHand as 'left'|'right'}:{}),...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
+  const handAt={...(state.loopHand==='left'||state.loopHand==='right'?{loopHand:state.loopHand as 'left'|'right'}:{}),...(state.moveHand==='left'||state.moveHand==='right'?{moveHand:state.moveHand as 'left'|'right'}:{}),...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...givenOf(state.takenAt,timeUs),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
   return state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand,...handAt}:handAt;
 };
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */

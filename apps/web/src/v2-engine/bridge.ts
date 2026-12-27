@@ -91,7 +91,7 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   carryChanges?: CarryChange[] };
 /** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
-type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number] };
+type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** The world's time by its newest word, however far the page has played. */
   worldTo?: number;
@@ -705,8 +705,8 @@ export class V2Bridge {
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
       const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
-      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos });
+      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot), ...(meet ? { given: true } : {}) });
+      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos, ...(meet ? { given: true } : {}) });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
@@ -740,7 +740,7 @@ export class V2Bridge {
       const t = this.tracks.get(h.body);
       const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at, h.slot));
       if (!t || !touch) continue;
-      const g = reachAt(h.at, touch, h.slot);
+      const g = reachAt(h.at, touch, h.slot, h.given);
       addGesture(t.gestures, g);
       for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from) && !this.assumed.has(from)) this.stale.add(from);
     }

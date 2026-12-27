@@ -47,7 +47,9 @@ export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; end
    *  meet, world metres `[x, y, z]` (bridge.ts `handsMeet`; none in a hug, and while the page has not placed them both). */
   meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
-  slot?: number };
+  slot?: number;
+  /** #11242: the reach is one of a give, from hand to hand: the thing comes from no surface and goes onto none. */
+  given?: true };
 
 export const isConsume = (name: string): boolean => commonMove(name) === 'consume';
 
@@ -159,8 +161,8 @@ export const REACH_IN = 400_000, REACH_HOLD = 300_000, REACH_OUT = 500_000;
 export const REACH = 'reach';
 /** The reach of a take or a put at world time `at` (µs), the hand's palm to `touch` (world mm `[x, z, y]`, the takes'
  *  units) on the body's hand slot `slot` (its hand is named from the body's hands, takes.ts). */
-export function reachAt(at: number, touch: [number, number, number], slot: number | null): Gesture {
-  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}) };
+export function reachAt(at: number, touch: [number, number, number], slot: number | null, given = false): Gesture {
+  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
 }
 /** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
  *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
@@ -273,13 +275,15 @@ export function cut(gestures: Gesture[], at: number, run?: string): void {
 }
 
 /** #8653: for each hand, where the world had the thing it last took (or put) rest, world metres, and when, world µs: a
- *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR. */
+ *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR.
+ *  #11242: and, `given`, the hands whose reach at `t` is one of a give, from its start to its end, each with the world's moment of it. */
 export function takenAt(gestures: readonly Gesture[] | undefined, t: number): TakenAt | null {
   let out: TakenAt | null = null;
   for (const g of gestures ?? []) if (g.activity === REACH && g.hand && g.touch && g.start + REACH_IN <= t && t < g.start + REACH_IN + TAKEN_FOR) (out ??= {})[g.hand] = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000, g.start + REACH_IN];
+  for (const g of gestures ?? []) if (g.given && g.hand && g.start <= t && t < g.end) ((out ??= {}).given ??= {})[g.hand] = g.start + REACH_IN;
   return out;
 }
-export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number] };
+export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number]; given?: { left?: number; right?: number } };
 /** How long the page goes by that place, µs: a body's gestures are kept a little over a minute (bridge.ts). */
 export const TAKEN_FOR = 60_000_000;
 
@@ -325,7 +329,7 @@ export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): 
   }
   return overlap ? out : null;
 }
-export type Reaches = { [hand in keyof TakenAt]: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
+export type Reaches = { [hand in 'left' | 'right']?: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
 /** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
 const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 
