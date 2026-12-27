@@ -24,10 +24,10 @@ use replica::ids::{Id, Minter};
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
 use replica::kinds::ways::{Border, Deck};
-use replica::pose::{Quat, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{NodeRef, Tree};
+use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::{Audience, plain};
 use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
@@ -59,6 +59,13 @@ fn stands(entry: &Json) -> Result<Option<Border>, String> {
 /// Whether an entry's things open and shut, as a gate does: its state has an `open`.
 fn opens(entry: &Json) -> Result<Option<()>, String> {
     Ok(entry.get("state").and_then(|s| s.get("open")).map(|_| ()))
+}
+
+/// Whether an entry's things have a place for a body: a bed, a bench.
+fn seats(entry: &Json) -> Result<Option<()>, String> {
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let body = |s: &Json| s.get("admits").and_then(Json::str) == Some("body");
+    Ok(slots.iter().any(|(_, s)| body(s)).then_some(()))
 }
 
 /// What the entry of a node's kind says, as `read` reads it ([`Deck::read`], [`stands`]): one of the world's own
@@ -454,10 +461,11 @@ const GIVEN_MOST: usize = 20_000;
 /// What a start gives the things laid along a line before their kind stood up along it (#11141), written at `now`: their
 /// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
 /// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul
-/// would be, the nearest of these things stays as it was, walked through, until a start that finds nobody there; and so
-/// does one a gate or a door stands in, until it has an opening. Each that does is marked ([`Given`]), which its creator is
-/// told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never
-/// holds up a start. A start's maps are cut from the same answer before its clock runs, `now` 0: that says nothing.
+/// would be, the nearest of these things stays as it was, walked through, until a start that finds nobody there. One a gate
+/// stands in ([`gates`]), or that would shut in a house's door or a place to sit or lie ([`homes`]), stays so until it has
+/// an opening. Each that does is marked ([`Given`]), which its creator is told by, and said by its name in the world's
+/// log, never by a Soul's; and so is what cannot be looked at, which never holds up a start. A start's maps are cut from
+/// the same answer before its clock runs, `now` 0: that says nothing.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
@@ -490,31 +498,57 @@ pub fn stand_up(
 }
 
 /// The things a start gives boxes, with those, and the ones left open, each with its mark: somebody is in it
-/// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]).
+/// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]), or somebody's home ([`sim::borders::HOME`]).
 type Given = (Vec<(Id, Value)>, BTreeMap<Id, u64>);
 
-/// How far from a thing's line the middle of a gate or a door still stands in it, mm: a chest beside a fence, or a gate
-/// between the ends of two, is further off.
+/// How far from a thing's line the middle of a gate still stands in it, mm: a chest beside a fence, or a gate between the
+/// ends of two, is further off.
 const IN_IT: i64 = 200;
 
-/// The gates and doors of the open ground, and where each stands on the plan, mm: what opens and shuts on the ground
-/// itself, and what stands in the doorway of a building.
+/// The things on the open ground itself that open and shut, and where each stands on the plan, mm.
 fn gates(tree: &Tree, ground: Id, entries: &Json) -> Vec<(Id, [i64; 2])> {
-    let Some(top) = tree.handle(ground) else {
-        return Vec::new();
-    };
+    let kids = tree.handle(ground).and_then(|h| tree.children(h));
     let opens = of_kinds(entries, tree, opens);
-    let kids = |h| tree.children(h).unwrap_or(&[]).iter().copied();
-    let (mut out, mut left) = (Vec::new(), Vec::from_iter(kids(top)));
+    let one = |h: &Handle| {
+        let n = tree.node(*h)?;
+        let at = n.place()?.position;
+        opens(&n).map(|()| (n.id(), [at.x / 1000, at.z / 1000]))
+    };
+    kids.unwrap_or(&[]).iter().filter_map(one).collect()
+}
+
+/// Somebody in each doorway with a door and in each thing with a place to sit or lie, by the door's and the thing's own
+/// id: whom a start asks for besides the Souls there, since who lives there may be out.
+fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
+    let seats = of_kinds(entries, tree, seats);
+    let mut out = Vec::new();
+    let mut left = vec![tree.root()];
     while let Some(h) = left.pop() {
-        left.extend(kids(h));
+        left.extend(tree.children(h).unwrap_or(&[]));
         let Some(n) = tree.node(h) else { continue };
-        let gate = || n.parent() == Some(ground) && opens(&n).is_some();
-        if (n.fields().contains_key(&F_OPEN_DOOR_LINK) || gate())
-            && let Ok(x) = xform_to(tree, h, top)
-        {
-            out.push((n.id(), [x.pos.x / 1000, x.pos.z / 1000]));
+        let doorway = n.fields().get(&F_OPEN_DOOR_LINK);
+        let crossing = doorway.and_then(|v| replica::effects::read_id(v).ok());
+        if crossing.is_none() && seats(&n).is_none() {
+            continue;
         }
+        let frame = Frame {
+            node: n.id(),
+            slot: crossing.is_none().then_some(0),
+        };
+        out.push(Who {
+            soul: n.id(),
+            body: n.id(),
+            pose: Pose {
+                frame,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            has: sim::walk::water::WALKER,
+            crossing,
+            rise: None,
+            held_at: None,
+        });
     }
     out
 }
@@ -563,13 +597,19 @@ fn given_boxes(
     if !rest.is_empty() {
         open.push(more(rest.len()));
     }
-    let mut by_size: BTreeMap<Size, Vec<Who>> = BTreeMap::new();
+    // Those at home are asked for as a body of the usual size: whether they are shut in, not what fills their place.
+    let homes = match given.is_empty() {
+        true => Vec::new(),
+        false => homes(tree, entries),
+    };
+    let home: BTreeSet<Id> = homes.iter().map(|w| w.soul).collect();
+    let mut by_size: BTreeMap<Size, Vec<Who>> = BTreeMap::from([(Size::Standard, homes)]);
     for w in bodies {
         let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
         by_size.entry(size).or_default().push(w.clone());
     }
     for _ in 0..LOOKS {
-        if given.is_empty() || bodies.is_empty() {
+        if given.is_empty() || by_size.values().all(Vec::is_empty) {
             return Ok((given, left));
         }
         let mut effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
@@ -583,26 +623,44 @@ fn given_boxes(
             let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
             shut.extend(guard.judge(bodies));
         }
+        shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
         if shut.is_empty() {
             return Ok((given, left));
         }
-        let mut out = BTreeSet::new();
+        // The nearest to each, with why: one with somebody's home in it and a Soul stays open for the home.
+        let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
         for s in shut {
             let of = tree.handle(ground).zip(tree.handle(s.node));
             let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
             let at = at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000]);
             let far = |id: Id| sim::borders::how_far(tree, id, at).unwrap_or(i64::MAX);
-            out.extend(given.iter().map(|g| g.0).min_by_key(|id| (far(*id), *id)));
+            let near = given.iter().map(|g| g.0);
+            if let Some(id) = near.min_by_key(|id| (far(*id), *id)) {
+                let why = out.entry(id).or_default();
+                *why = why.or(home.contains(&s.soul).then_some(s.soul));
+            }
         }
-        given.retain(|(id, _)| !out.contains(id));
-        open.extend(out.iter().map(|&id| {
-            format!(
-                "{} was laid before its kind stood in the way, and somebody is in it: it stays open until a start that \
-                 finds nobody there",
+        given.retain(|(id, _)| !out.contains_key(id));
+        for (id, at_home) in out {
+            let (mark, why) = match at_home {
+                Some(what) => (
+                    sim::borders::HOME,
+                    format!(
+                        "{} would be shut in: it stays open until a start that finds an opening made in it",
+                        called(tree, what)
+                    ),
+                ),
+                None => (
+                    sim::borders::OPEN,
+                    "somebody is in it: it stays open until a start that finds nobody there".into(),
+                ),
+            };
+            open.push(format!(
+                "{} was laid before its kind stood in the way, and {why}",
                 called(tree, id)
-            )
-        }));
-        left.extend(out.into_iter().map(|id| (id, sim::borders::OPEN)));
+            ));
+            left.insert(id, mark);
+        }
     }
     open.push(more(given.len()));
     Ok((Vec::new(), left))

@@ -317,10 +317,50 @@ fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
     }
 }
 
-/// A house's door in one is a way in as a gate is; one laid beside the door is not in it.
+/// What a start does with the things laid without boxes: which get them, and the mark of each that stays open.
+fn starts(w: &W, bodies: &[Who]) -> (Vec<Id>, BTreeMap<Id, u64>, Vec<String>) {
+    let (world, sizes) = ((w.live.tree(), w.live.header()), BTreeMap::new());
+    let mut said = Vec::new();
+    let (given, left) = given_boxes(world, &w.entries, (bodies, &sizes), &mut said).unwrap();
+    (given.into_iter().map(|g| g.0).collect(), left, said)
+}
+
+/// Who lives in a closed ring and is out when the world starts comes home: a ring with a bed in it stays open until it
+/// has an opening, though nobody is in it, and one with nothing in it does not.
 #[test]
-fn a_start_leaves_one_open_that_a_houses_door_stands_in() {
+fn a_start_shuts_nobodys_bed_in_while_its_soul_is_out() {
     let mut w = W::new();
+    let text = br#"{"format":"souls-entry/1","kind":"way:bed","owner":"thing","points":{"foot":{"role":"stand","at_mm":[0,0,850]}},"slots":{"rest":{"admits":"body","posture":"lie","most":1,"at_mm":[0,500,0],"stand":"foot"}},"geometry":{"bounds_mm":[2000,500,900]}}"#;
+    let kind = w.define_as(text.to_vec());
+    let old = |w: &mut W, dx: i64| {
+        let lay = w.lay(&w.hedged, &RING.map(|[x, z]| [x + dx, z]));
+        w.edit_with(vec![lay], false).unwrap()[&1]
+    };
+    let (home, bare) = (old(&mut w, 0), old(&mut w, 30_000));
+    let mut bed = w.place((1, w.ground), &kind, BTreeMap::new());
+    if let Op::Place { at, .. } = &mut bed {
+        at.position = Vec3::new(MIDDLE[0] * 1000, 0, MIDDLE[1] * 1000);
+    }
+    w.edit(vec![bed]).expect("a bed");
+    let outside = [stands_at(&w, OUTSIDE)];
+    for bodies in [&outside[..], &[]] {
+        let (given, left, said) = starts(&w, bodies);
+        assert_eq!((given, left), (vec![bare], BTreeMap::from([(home, 4)])));
+        assert!(said.len() == 1 && said[0].contains("the bed "), "{said:?}");
+    }
+    // Somebody in it besides: it stays open for the bed, which does not walk out.
+    let within = [stands_at(&w, [-62_500, 62_500])];
+    assert_eq!(starts(&w, &within).1, BTreeMap::from([(home, 4)]));
+    w.set(home, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
+    let (given, left, _) = starts(&w, &outside);
+    assert_eq!((given, left), (vec![home, bare], BTreeMap::new()));
+}
+
+/// A house's door is a way home: one laid through it stays open, and so does a ring round the house; one laid beside the
+/// house does not.
+#[test]
+fn a_start_shuts_no_houses_door() {
+    let w = W::new();
     let tree = w.live.tree();
     let ground = tree.handle(w.ground).unwrap();
     let doors = tree.to_state().nodes.into_keys().filter_map(|id| {
@@ -330,18 +370,22 @@ fn a_start_leaves_one_open_that_a_houses_door_stands_in() {
     });
     let at = doors.map(|x| x.pos).next().expect("a house with a door");
     let [x, z] = [at.x / 1000, at.z / 1000];
-    let laid = |w: &mut W, off: i64| {
-        let points = [[x - 3_000, z + off], [x + 3_000, z + off]];
+    let round = [[-15_000, -15_000], [15_000, -15_000], [15_000, 15_000]];
+    let round = [round[0], round[1], round[2], [-15_000, 15_000], round[0]];
+    let (through, clear) = ([[-3_000, 0], [3_000, 0]], &RING[..2]);
+    for (points, stays) in [
+        (through.map(|[a, b]| [x + a, z + b]).to_vec(), true),
+        (round.map(|[a, b]| [x + a, z + b]).to_vec(), true),
+        (clear.to_vec(), false),
+    ] {
+        let mut w = W::new();
         let lay = w.lay(&w.hedged, &points);
-        w.edit_with(vec![lay], false).unwrap()[&1]
-    };
-    let (through, beside) = (laid(&mut w, 0), laid(&mut w, 9_000));
-    let (world, sizes) = ((w.live.tree(), w.live.header()), BTreeMap::new());
-    let (mut open, nobody): (_, &[Who]) = (Vec::new(), &[]);
-    let given = given_boxes(world, &w.entries, (nobody, &sizes), &mut open).unwrap();
-    let ids: Vec<Id> = given.0.iter().map(|g| g.0).collect();
-    assert_eq!((ids, open.len()), (vec![beside], 1), "{open:?}");
-    assert_eq!(given.1, BTreeMap::from([(through, 3)]));
+        let id = w.edit_with(vec![lay], false).unwrap()[&1];
+        let (given, left, said) = starts(&w, &[]);
+        let marked = BTreeMap::from_iter(stays.then_some((id, 4)));
+        assert_eq!((given.is_empty(), left), (stays, marked), "{points:?}");
+        assert_eq!(said.len(), usize::from(stays), "{said:?}");
+    }
 }
 
 /// A start judges each body at its own size, as an edit does: beside a row, or outside a ring, a giant is in the way of

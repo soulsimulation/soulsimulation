@@ -262,9 +262,13 @@ pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
 /// [`F_LAID`] of one that a world's start left without boxes, since somebody was in it: the mark its creator is told by.
 pub const OPEN: u64 = 2;
 
-/// [`F_LAID`] of one that a world's start left without boxes, since a gate or a door stands in it and it says no
-/// opening: that is somebody's way in, and nobody could say an opening before [`F_OPENINGS`].
+/// [`F_LAID`] of one that a world's start left without boxes, since a gate stands in it and it says no opening:
+/// that is somebody's way in, and nobody could say an opening before [`F_OPENINGS`].
 pub const GATED: u64 = 3;
+
+/// [`F_LAID`] of one that a world's start left without boxes, since a house's door or a place to sit or lie would be shut
+/// in by it: whoever lives there and is out could not come home.
+pub const HOME: u64 = 4;
 
 /// Whether node `id` says an opening.
 pub fn opened(tree: &Tree, id: Id) -> bool {
