@@ -15,6 +15,7 @@ import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-cata
 import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
+import { floats, movedTo, restsAt } from '../v2-engine/on-water.ts';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
 import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
 import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
@@ -132,7 +133,15 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     /** Where a thing would stand under the pointer: on the floor of the room the camera is in, else on the ground. */
     const spotAt = (x: number, y: number): { at: THREE.Vector3; yaw: number; room?: string } | null => {
       const g = groundAt(x, y), nodes = boxes && buildNodes(), f = nodes ? boxes!.floorUnder(nodes, ray.ray.origin, ray.ray.direction) : null; // (groundAt has aimed the ray)
-      return f ?? (g && { at: g, yaw: 0 });
+      return f ?? (g && { at: afloat(g), yaw: 0 });
+    };
+    /** #11249: where the pointer meets the water, for the kind to be placed or the thing dragged when it floats (on-water.ts); else `g`, the ground there. */
+    const afloat = (g: THREE.Vector3): THREE.Vector3 => {
+      const nodes = buildNodes(), { mode: m, kind: k, selected: s, entries: list } = live.current, kind = m === 'place' ? k : s && nodes?.get(s)?.kind;
+      if (!nodes || !kind || !floats(nodes, kind, list)) return g;
+      const level = restsAt(nodes, { x: g.x, z: g.z, ground: g.y }); if (level === g.y) return g;
+      const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -level), new THREE.Vector3()) ?? g, ground = heightAt(p.x, p.z);
+      return ground === null ? g : p.setY(restsAt(nodes, { x: p.x, z: p.z, ground }));
     };
     /** The ground's height at (x, z), or null off it. */
     const heightAt = (x: number, z: number) => { ray.set(new THREE.Vector3(x, 1000, z), down); return ray.intersectObjects(terrain(), false)[0]?.point.y ?? null; };
@@ -167,7 +176,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     const landing = (id: string, x: number, z: number): [number, number, number] | null => {
       const p = buildNodes() && placedAt(buildNodes()!, id); if (!p) return null;
       if (boxes && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
-      const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z);
+      const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z), nodes = buildNodes()!;
+      if (h0 !== null && h1 !== null && floats(nodes, nodes.get(id)!.kind, live.current.entries)) return [x, movedTo(nodes, p[1], { x: p[0], z: p[2], ground: h0 }, { x, z, ground: h1 }), z];
       return [x, h0 !== null && h1 !== null ? p[1] + h1 - h0 : p[1], z];
     };
     const move = (id: string, to: [number, number, number] | null) => {
@@ -218,7 +228,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       // a place is ringed at its middle, where new Souls named to it arrive
       const mid = n && nodes && isPlace(nodes, n) ? placeMiddle(n) : null;
       const p = mid ? [mid[0], 0, mid[1]] as const : id && nodes ? placedAt(nodes, id) : null;
-      ring.visible = !!p; if (p) ring.position.set(p[0], (heightAt(p[0], p[2]) ?? p[1]) + 0.05, p[2]);
+      const h = p && heightAt(p[0], p[2]); // a thing that stands higher than the ground is ringed where it stands: a boat on its water, a chair upstairs
+      ring.visible = !!p; if (p) ring.position.set(p[0], (mid ? h ?? p[1] : Math.max(p[1], h ?? p[1])) + 0.05, p[2]);
     }, 100);
     /** Whether the selected node is a thing (a place is not dragged, moved or removed here). */
     const thingSelected = () => { const s = live.current.selected, n = s ? buildNodes()?.get(s) : undefined; return !!n && isThing(n); };
