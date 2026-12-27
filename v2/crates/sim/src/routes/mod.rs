@@ -81,10 +81,9 @@ use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
 use replica::effects::Refusal;
-use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
@@ -2868,15 +2867,9 @@ impl Map {
         }
         if let Some(d) = link.door
             && has & HANDS == 0
+            && door_shut(tree, d)
         {
-            let shut = tree
-                .handle(d)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
-                return Some("door-needs-hands");
-            }
+            return Some("door-needs-hands");
         }
         None
     }
@@ -3139,13 +3132,16 @@ impl Map {
                 searched: 0,
             }
         });
-        // On one piece, the line inside it, unless a shore this body may cross leaves it: across a pond may be shorter
-        // than round it.
+        // On one piece, the line inside it, unless a shore this body may cross leaves it, or a doorway of the open ground
+        // leads from one side of something to its other side (a gate, #11141): across a pond may be shorter than round it,
+        // and through a fence than round its end.
         let shore = cross
-            && has & (WADE | SWIM) != 0
             && self.pieces[from.piece as usize].portals.iter().any(|&p| {
                 let l = self.portals[p as usize].link;
-                l != NONE && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                l != NONE
+                    && (has & (WADE | SWIM) != 0
+                        && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                        || self.leads_back(l))
             });
         let direct = match direct {
             Some(d) if !shore => return Ok(d),
@@ -3340,6 +3336,24 @@ impl Map {
         } else {
             middles()
         }
+    }
+
+    /// Whether link `l`'s two ends both lie on the open ground, the one ground cut into squares: a gate's (#11141).
+    fn leads_back(&self, l: u32) -> bool {
+        self.links[l as usize].ends.iter().all(|end| {
+            end.first().is_some_and(|&p| {
+                let q = self.portals[p as usize].pieces[0];
+                self.pieces[q as usize].at.square.is_some()
+            })
+        })
+    }
+
+    /// Which of its two ends `r` goes into each link by, in the order of its hops.
+    pub fn entered(&self, r: &Route) -> Vec<usize> {
+        let links = r.crossed.windows(2).filter(|w| w[1].1 & LINK != 0);
+        links
+            .map(|w| usize::from(self.portals[w[0].0 as usize].side))
+            .collect()
     }
 
     /// [`Map::walked_in`] with the map's own scratch.

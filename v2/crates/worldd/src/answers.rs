@@ -11641,6 +11641,12 @@ impl Clock {
         if let Some(e) = self.engine.as_mut() {
             e.gives_written();
         }
+        // #11331: what acts begun before the start still reserve, each in a part of its own as below.
+        for e in self.forms.freed(self.replica.tree(), now) {
+            if let Err(r) = self.commit_forms(vec![e]) {
+                eprintln!("worldd: a reservation from before the start was not freed: {r}");
+            }
+        }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self
             .engine
@@ -15730,7 +15736,9 @@ pub fn start<S: Storage + 'static>(
             )
             .with_loads(&engine_entries)
             .with_laid(&cfg.laid);
-            let mut effects = engine.starting_geometry(world.tree(), body_start)?;
+            let catalogue = cfg.wear.as_ref().map(|w| &w.catalogue);
+            let at = (world.tree(), &engine_header, body_start);
+            let mut effects = crate::decks::at_start(&engine, at, catalogue)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }
@@ -17647,6 +17655,15 @@ fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
+                                    // And what it puts on a deck is the deck's (#11484).
+                                    if let Some(ground) = ground {
+                                        crate::on_decks::with_things_on_decks(
+                                            &mut e,
+                                            &entries,
+                                            copy.tree(),
+                                            ground,
+                                        );
+                                    }
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;

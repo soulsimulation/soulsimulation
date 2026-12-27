@@ -955,6 +955,15 @@ impl Guard {
         (s.before.out(b, has) && !s.after.out(a, has)).then_some(CUTS_OFF)
     }
 
+    /// Whether a body with abilities `has` standing at `at` on `floor`'s frame has a way out after the change, as a body is
+    /// judged. None where the change leaves no ground to stand on, and for every point in a zone with no open ground.
+    /// Lookups only.
+    pub fn out_after(&self, floor: Id, at: Vec3, has: Mask) -> Option<bool> {
+        let s = self.sides.as_ref()?;
+        let spot = s.after.map.spot_near(floor, at, AT_EDGE)?;
+        Some(s.after.out(spot, has))
+    }
+
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see
     /// the module's notes). Empty: the change is safe for them.
     pub fn judge(&self, bodies: &[Who]) -> Vec<Unsafe> {

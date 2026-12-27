@@ -14,7 +14,7 @@ export type AsleepBody = {
   ground: (x: number, z: number) => number;
   /** Its height as a share of 1.75 m. */
   tall: number;
-  /** Its bones as the figure is made: the pose is built from these, so it is the same over any frame. */
+  /** Its bones as the figure is made: the pose is built from these, so it is the same over any frame (how its limbs are turned about themselves alone is the clip's). */
   made: ReadonlyMap<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
 };
 /** What it sits on; its left (1) and right (-1) leg before that; all its limbs before that. */
@@ -22,10 +22,12 @@ export type AsleepPart = 'seat' | 1 | -1 | 'limbs';
 const V = () => new THREE.Vector3();
 const S = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
 /** Seconds: from when on, while it still sits down, it curls up, and for how long; and how long it takes to come out of it. */
-const FROM = ASLEEP_DOWN * .6, CURL = 1.3, OUT = .6;
+const FROM = ASLEEP_DOWN * .5, CURL = 1.3, OUT = .6;
 
 /** How far behind the point where it stood it sits, m; how high its hip joints are then, about; and how each part of its back is bent then: hips, belly, chest, head. */
-const SITS = .3, HIPS = .1, BEND = [-.05, .38, .44, .62];
+const SITS = .32, HIPS = .1, BEND = [-.05, .06, .12, 1.05];
+/** How far under its shoulders its knees come up at least, m, at 1.75 m; how far its toes point outward, per metre forward. */
+const UNDER = .07, TOES = .12;
 /** How far the weight of a body 1.75 m tall presses its seat into the ground, m: of the figure as made only the seam between its legs would touch it. */
 const PRESSED = .03;
 
@@ -54,32 +56,54 @@ function curl(b: AsleepBody, id: string, seconds: number, weight: number, need: 
   const { spine, legs, arms } = b;
   const bones = [spine.body, spine.hips, spine.abdomen, spine.torso, spine.head, ...arms.flatMap((a) => [a.shoulder, a.upper, a.lower, a.hand]), ...legs.flatMap((l) => [l.upper, l.lower, l.foot])].filter((o): o is THREE.Object3D => !!o);
   const was = bones.map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() }));
+  b.holder.updateMatrixWorld(true); const had = legs.map((l) => ankleLocal(l));
   for (const o of bones) { const m = b.made.get(o); if (m) { o.position.copy(m.p); o.quaternion.copy(m.q); } }
   b.holder.updateMatrixWorld(true);
   const at = (o: THREE.Object3D) => o.getWorldPosition(V());
   const ankles = legs.map((l) => ankleLocal(l)), front = V().set(1, 0, 0).applyQuaternion(b.facing), left = V().crossVectors(UP, front);
   const own = share(id, 2), breath = Math.sin((seconds / 4.6 + share(id, 3)) * 2 * Math.PI);
+  // as it is made it stands with one hip before the other: asleep it sits square, its back turned no further than it was
+  const across = at(legs[0].upper).sub(at(legs[1].upper)).setY(0).multiplyScalar(legs[0].side), askew = Math.atan2(V().crossVectors(across, left).y, across.dot(left));
+  turn(spine.body, UP, askew); turn(spine.hips ?? spine.abdomen, UP, -askew); b.holder.updateMatrixWorld(true);
   // the back round, the head down: turns about the body's cross axis, along the chain (a positive one leans it forward)
-  [spine.hips, spine.abdomen, spine.torso, spine.head].forEach((o, i) => { if (o) turn(o, left, BEND[i] + (i === 1 ? -.03 : i === 2 ? .045 : 0) * breath); });
-  b.holder.updateMatrixWorld(true);
+  const back = [spine.hips, spine.abdomen, spine.torso, spine.head], lean = (by: (i: number) => number) => { back.forEach((o, i) => { if (o) turn(o, left, by(i)); }); b.holder.updateMatrixWorld(true); };
+  lean((i) => BEND[i]);
+  // its knees come up before it to a little below its shoulders, never beside or behind them (they stay there as it breathes)
+  const high = (at(arms[0].upper).y + at(arms[1].upper).y - at(legs[0].upper).y - at(legs[1].upper).y) / 2 - (UNDER + .03 * own) * b.tall;
+  lean((i) => (i === 1 ? -.03 : i === 2 ? .045 : 0) * breath);
   const seat = at(legs[0].upper).add(at(legs[1].upper)).multiplyScalar(.5), goes = b.holder.position.clone().addScaledVector(front, -SITS).sub(seat).setY(0);
   goes.y = b.ground(seat.x + goes.x, seat.z + goes.z) + HIPS - seat.y;
   place(spine.body, at(spine.body).add(goes));
+  // its limbs go into the pose from where the clip has them, not from how they are made: the way between the two poses is then short, and none swings
+  // round behind it as it curls up or wakes
+  const fromClip = (limb: (THREE.Object3D | undefined)[]) => { for (const w of was) if (limb.includes(w.o)) { w.o.position.copy(w.p); w.o.quaternion.copy(w.q); } b.holder.updateMatrixWorld(true); };
+  fromClip(legs.flatMap((l) => [l.upper, l.lower]));
   // the feet flat on the ground before it, each by its `lift` higher, the knees up
   const stand = (lift: number[]) => { b.holder.updateMatrixWorld(true); legs.forEach((leg, i) => {
-    const hip = at(leg.upper), knee = at(leg.lower), long = hip.distanceTo(knee) + knee.distanceTo(leg.lower.localToWorld(ankles[i].clone())), out = leg.side > 0 ? 1 : -1;
-    const goal = hip.addScaledVector(front, long * (.5 + .08 * own)).addScaledVector(left, out * .02); goal.y = b.ground(goal.x, goal.z) + b.ankle + lift[i];
-    legTo(leg, ankles[i], goal, UP.clone().addScaledVector(front, .1), .995); setWorldQuat(leg.foot, b.facing.clone().multiply(b.flat[i]));
+    const hip = at(leg.upper), knee = at(leg.lower), thigh = hip.distanceTo(knee), shin = knee.distanceTo(leg.lower.localToWorld(ankles[i].clone())), out = leg.side > 0 ? 1 : -1;
+    const along = (long: number, up: number) => Math.sqrt(Math.max(.1 * long * long, long * long - up * up));
+    const goal = hip.clone().addScaledVector(front, along(thigh, high) + along(shin, hip.y + high - b.ground(hip.x, hip.z) - b.ankle)).addScaledVector(left, -out * .02); goal.y = b.ground(goal.x, goal.z) + b.ankle + lift[i];
+    legTo(leg, ankles[i], goal, UP, .995);
+    const foot = b.facing.clone().multiply(b.flat[i]), toe = V().set(0, 1, 0).applyQuaternion(foot).setY(0), to = front.clone().addScaledVector(left, out * TOES);
+    setWorldQuat(leg.foot, foot.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(V().crossVectors(toe, to).y, toe.dot(to)))));
   }); b.holder.updateMatrixWorld(true); };
   // the seat goes down to the ground with the legs as they are then (they pull its cloth along), and the soles onto it
   const flat = legs.map(() => 0); stand(flat); const down = need('seat') - pressed(b); if (Number.isFinite(down)) { place(spine.body, at(spine.body).addScaledVector(UP, down)); stand(flat); }
   stand(legs.map((leg) => { const by = need(leg.side > 0 ? 1 : -1); return Number.isFinite(by) ? by : 0; }));
-  const knees = legs.map((x) => at(x.lower)), middle = knees[0].clone().add(knees[1]).multiplyScalar(.5);
+  // its forearms over its knees, one on the other, the head on them
+  fromClip(arms.flatMap((a) => [a.shoulder, a.upper, a.lower, a.hand]));
+  const over = at(legs[0].lower).add(at(legs[1].lower)).multiplyScalar(.5).addScaledVector(UP, .08 * b.tall).addScaledVector(front, .07 * b.tall);
   for (const arm of arms) {
-    const out = arm.side > 0 ? 1 : -1;
-    armTo(arm, middle.clone().addScaledVector(UP, -.15).addScaledVector(front, .1).addScaledVector(left, -out * .06), 1, .97, b.holder, left.clone().multiplyScalar(out).addScaledVector(UP, -.4));
+    const out = left.clone().multiplyScalar(arm.side > 0 ? 1 : -1);
+    armTo(arm, over.clone().addScaledVector(out, -.12 * b.tall), 1, .97, b.holder, out.clone().addScaledVector(UP, -.3));
   }
   b.holder.updateMatrixWorld(true); rise(Math.max(0, need('limbs')));
-  if (weight < 1) for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+  if (weight < 1) {
+    for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+    b.holder.updateMatrixWorld(true);
+    // a foot is no part of its shin's chain: between the two poses each goes its own way, so the leg reaches for its foot, the knee where it bends by
+    // itself; as far from the shin's end as the two poses have it (a clip's own feet are up to 6 cm off), so that nothing twitches as this begins or ends
+    legs.forEach((leg, i) => { const goal = at(leg.foot), hip = at(leg.upper); legTo(leg, had[i].lerp(ankles[i], weight), goal, at(leg.lower).sub(hip.add(goal).multiplyScalar(.5)), .9999); });
+  }
   b.holder.updateMatrixWorld(true);
 }

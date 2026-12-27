@@ -34,6 +34,8 @@ import { flatObb, isJoist, isPlywood, memberTop, sheetSupports } from './deck.ts
 import { isBeam } from './rules.ts';
 import { beamWalkways, climbLinks, offWalkway, walkwayAtExit } from './frame.ts';
 import { deckAt, deckOver } from './framemove.ts';
+import { PRONE_ACTIVITY, PRONE_BACK, T } from './hold-points.ts';
+export { PRONE_ACTIVITY, PRONE_BACK, T };
 import { BODY_MODEL, postureGap, postureTop, proneAt, proneFrame, pronePoints, proneReachGap, restHands, sideOf, type Hand, type Posture, type ProneFrame } from '../body/model.ts';
 
 // ---- rules (metres, seconds) ----
@@ -53,7 +55,6 @@ export const LEVER_SIDE = HUMAN_PROFILE.radius + 0.03;
 export const HAND_SPREAD = 0.15; // each hand this far either side of a grip point, along the gripped edge
 export const BODY_GAP = HUMAN_PROFILE.radius + 0.02; // a load in someone's body band stays this far from them
 export const RECEIVER_SEP = 0.6; // m between receivers
-export const T = { crouch: 0.6, lift: 0.6, reachDown: 0.6, take: 0.4, stand: 0.4, setDown: 0.5, lieDown: 0.8, pushUp: 0.8, kneelUp: 0.6 } as const;
 export const SPEED = { carry: 0.6, raise: 0.5, slide: 0.4 } as const;
 export const FORK_LIFT_OFF = 0.03; // receivers lift the load this far off the forks before feeding it in
 export const STEP = 0.05; // m: sampling of every planned motion
@@ -89,12 +90,8 @@ export const POSTURE: Record<string, Posture> = {
 export const REACH_DOWN_PRONE = BODY_MODEL.prone.reachDown;
 /** … and at the hand-off at most this far beyond the deck's outline (0.45). */
 export const PRONE_EDGE_REACH = BODY_MODEL.prone.edgeReach;
-/** A prone receiver's station S (their pose.p) is this far behind the deck lip, facing out over it. */
-export const PRONE_BACK = BODY_MODEL.prone.back;
 /** Standing receivers' hands go no lower than this above their feet (upright band bottom − arm: 0.60). */
 export const STAND_REACH = PZ.upright.lo - BODY_MODEL.armLength;
-/** Activities a prone receiver publishes, in order (then stand_with_load, lay, set_down as a kneeling one). */
-export const PRONE_ACTIVITY = { lieDown: 'lie-down', wait: 'prone-wait', reach: 'prone-reach', pushUp: 'push-up', kneelUp: 'kneel-up' } as const;
 /** The free hand reaches the deck by this fraction of push_up (then pushes); it goes back to the load over kneel_up. */
 export const PUSH_HAND_K = 0.7;
 export const HANDUP_SLOT_PREFIX = 'handup-';

@@ -9,10 +9,10 @@ use replica::effects::{Body, Change};
 use replica::ids::{Id, Minter};
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
-use replica::tree::Tree;
+use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::edit::Planned;
-use sim::ground::scene::FLOOR;
+use sim::ground::scene::{F_SURFACES, FLOOR};
 use sim::slots::{PlaceAt, Slots};
 
 /// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
@@ -91,6 +91,48 @@ fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     }
 }
 
+/// What the open ground holds and stands on a deck of one of `changed`, a floor or a thing that has one, before or after
+/// the change (`trees`), with all it holds: its places are on that deck, though the deck is not above it in the tree
+/// ([`sim::ground::stands`], #11484).
+pub(crate) fn on_decks_of(
+    trees: [&Tree; 2],
+    ground: Option<Id>,
+    changed: &BTreeSet<Id>,
+) -> BTreeSet<Id> {
+    let mut out = BTreeSet::new();
+    let Some(ground) = ground else { return out };
+    let is_floor = |tree: &Tree, h: Handle| {
+        let n = tree.node(h);
+        n.is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
+    };
+    for tree in trees {
+        let Some(g) = tree.handle(ground) else {
+            continue;
+        };
+        let mut decks = BTreeSet::new();
+        for h in changed.iter().filter_map(|id| tree.handle(*id)) {
+            let kids = tree.children(h).unwrap_or(&[]).iter();
+            let floors = kids.chain([&h]).filter(|f| is_floor(tree, **f));
+            decks.extend(floors.filter_map(|f| Some(tree.node(*f)?.id())));
+        }
+        if decks.is_empty() {
+            continue;
+        }
+        for c in tree.children(g).unwrap_or(&[]) {
+            let Some(thing) = tree.node(*c).map(|n| n.id()) else {
+                continue;
+            };
+            let on = sim::ground::stands::deck_under(tree, ground, thing);
+            if on.is_some_and(|d| decks.contains(&d.floor)) {
+                subtree(tree, thing, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// Point `at` of node `node`'s frame carried up `tree` to the floor or the open ground it is over, with the turn there, as
+/// [`sim::walk::town::View::on_floor`] reads it from a town: a deck's floor for what the ground holds and stands on it.
 pub(crate) fn on_floor(
     tree: &Tree,
     ground: Option<Id>,
@@ -98,14 +140,19 @@ pub(crate) fn on_floor(
     mut at: Vec3,
 ) -> Option<(Id, Vec3, Quat)> {
     let mut turn = Quat::IDENTITY;
+    let mut below = None;
     for _ in 0..64 {
         let n = tree.node(tree.handle(node)?)?;
         if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
-            return Some((node, at, turn));
+            let on_deck = below
+                .and_then(|thing| sim::ground::stands::deck_under(tree, ground?, thing))
+                .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
+            return on_deck.or(Some((node, at, turn)));
         }
         let p = n.place()?;
         at = p.position.plus(p.orientation.rotate(at).ok()?).ok()?;
         turn = p.orientation.then(turn).ok()?;
+        below = Some(node);
         node = n.parent()?;
     }
     None
@@ -114,7 +161,7 @@ pub(crate) fn on_floor(
 /// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
 /// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
 /// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
-fn entry_of<'a>(
+pub(crate) fn entry_of<'a>(
     tree: &Tree,
     entries: &'a Json,
     kind: &str,
@@ -459,6 +506,12 @@ pub fn follow(
     let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
+    }
+    // And what stands on a deck of one of them, though the ground holds it (#11484).
+    let of = |floor: Id| tree.node(tree.handle(floor)?)?.parent();
+    let on_moved = |p: &&PlaceAt| of(p.floor).is_some_and(|thing| moved.contains(&thing));
+    if !moved.is_empty() {
+        all.extend(slots.every_place().filter(on_moved).map(|p| p.thing));
     }
     let mut boxes = crate::places::Boxes::default();
     let done = read_where_they_rest(slots, town, c, tree, entries, (all, filed), &mut boxes);
@@ -1045,7 +1098,7 @@ impl Projection {
                 Op::Set { node, field, .. }
                 | Op::Rows { node, field, .. }
                 | Op::RowsOut { node, field, .. } => {
-                    if PLACES_BY.contains(field) {
+                    if PLACES_BY.contains(field) || *field == F_SURFACES {
                         set.insert(id(node));
                     }
                 }
@@ -1084,7 +1137,7 @@ impl Projection {
                 | Change::Remove { node }
                 | Change::Reparent { node, .. } => edited.push(*node),
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
-                    if PLACES_BY.contains(field) =>
+                    if PLACES_BY.contains(field) || *field == F_SURFACES =>
                 {
                     set.insert(*node);
                 }
@@ -1129,6 +1182,9 @@ impl Projection {
             (!found.0.is_empty()).then_some((by, found))
         };
         let others = |id: &Id| gives(copy.tree(), *id) != gives(preview.tree(), *id);
+        let changed = edited.iter().chain(&set).copied().collect();
+        let on_them = on_decks_of([copy.tree(), preview.tree()], ground, &changed);
+        affected.extend(on_them.into_iter().filter(others));
         affected.extend(set.into_iter().filter(others));
         let mut above = BTreeSet::new();
         for id in edited {

@@ -49,6 +49,8 @@ export type Dims = {
    */
   lieHip: number;
   chestDepth: number;
+  /** #11292: the trunk as it is made and dressed, for whoever holds this body (hug-pose.ts). */
+  trunk?: import('./hug-pose.ts').Trunk;
   /** Surface of the left foot relative to its ankle (f, up; standing, a sample of skinned vertices): how low it reaches when pitched. */
   foot: [number, number][];
 };

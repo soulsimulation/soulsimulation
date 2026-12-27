@@ -171,7 +171,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
-  a part one after another; on a disk shared with other writers that put the stream minutes behind). When that is slower than the world makes records (a disk busy under other
+  a part one after another; on a disk shared with other writers that put the stream minutes behind). Parts that have
+  queued behind a slow disk are written together, up to sixteen steps, in two waits at most (until late December 2026 one
+  for each 32 files, so four; on a Mac each file besides made the drive write out all it held). When that is slower than
+  the world makes records (a disk busy under other
   writers, a recovery that takes minutes, a degraded stream), viewers see the world late, and the records wait for
   the stream: up to 64 MiB of them and one record more in memory, the rest in the log on the disk, where every record already is and
   which the compactor keeps until the stream has published it. The stream reads them from there, in order, once it
@@ -180,7 +183,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   stays above 0 is a stream behind the world. `"stream_behind_ms":<ms>` is how far: the wall time now less the one at
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
-  its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
+  its step). `"stream_pause":{"now_ms":<ms>,"longest_ms":<ms>}` is how long nothing has been written though something
+  waits, now and at the longest, from 5 s on; the log says each such pause and its end in one line. `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
   "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
   thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
   generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;

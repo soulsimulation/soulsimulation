@@ -6,6 +6,7 @@ import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
 import { hangRoles } from './hanging.ts';
+import { bindBoatWater } from './motion.ts';
 import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
@@ -61,8 +62,8 @@ export function meshFor(def: StoredDef): MeshBuilder | undefined {
  *  laid on the thing's outline when it has one (#6895).
  *  An instance with a look is never merged into the plain instances' InstancedMesh. */
 const wrapped = new WeakMap<MeshBuilder, MeshBuilder>();
-/** #11134: what hangs in it is taken in hand (hanging.ts); a picture of another moment is not the thing's own. */
-const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) hangRoles(o, ctx.entity.id); return o; };
+/** #11134: what hangs in it is taken in hand (hanging.ts), and a boat learns its water (#11297); a picture of another moment is not the thing's own. */
+const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) { hangRoles(o, ctx.entity.id); bindBoatWater(ctx.def, ctx.model); } return o; };
 function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);

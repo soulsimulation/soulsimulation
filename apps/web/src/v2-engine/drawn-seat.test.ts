@@ -32,7 +32,7 @@ type Move = { name: string; start: number; contact: number; cut?: number };
 /** The layer that draws the thing, with nothing in it but the thing: the page's own `drawnMoveAt`. */
 function layerOf(obj: THREE.Object3D, whole: THREE.Matrix4 | null) {
   const v = () => new THREE.Vector3(), m = () => new THREE.Matrix4();
-  return Object.assign(Object.create(WorldEntityLayer.prototype) as object, { carriers: new Map([['e_thing', whole]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
+  return Object.assign(Object.create(WorldEntityLayer.prototype) as object, { past: new Map(), carriers: new Map([['e_thing', whole]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
 }
 const lib = new MaterialLib();
 /** The see-saw as built, its plank down at the end of the first place. */

@@ -47,6 +47,7 @@ import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
+import {ropeSwing,swinging} from './gen-mesh/struck-swing.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
 import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
@@ -584,6 +585,7 @@ export class WorldEntityLayer {
       for(const o of leaf.parts)o.rotation.y=angle;d.obj.updateMatrixWorld(true);
       this.stats.leafWrites++;
     }
+    this.swingRopes(tick*dt*1e6);
     // entry 42: this runs after update(), which saw last frame's moving containers: a drawer whose hand just let go shows
     // what is in it where it is now (shut: hidden; open: at its place), never one frame back at the open place
     for(const [id,box] of this.keptIn){
@@ -597,6 +599,21 @@ export class WorldEntityLayer {
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
+  /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
+   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). Looking back, a
+   *  thing whose state was another then is drawn by a picture of then (`past`), today's own hidden: the one that is shown swings. */
+  private swingRopes(now:number){
+    const swung=new Set<THREE.Object3D>(),rope=(o:THREE.Object3D)=>o.getObjectByName('role:rope'); // rung again while it swings, it swings by both
+    for(const s of swinging(now)){
+      let near:Drawn|null=null,best=1,hangs:THREE.Object3D|undefined;const far=(p:THREE.Vector3)=>Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);
+      for(const{made}of this.past.values()){const o=made?.object,m=o?.visible?far(o.position):1,r=m<best&&rope(o!);if(r){best=m;hangs=r;}}
+      if(hangs)best-=.01; // today's own hangs hidden at the same place
+      for(const d of this.drawn.values()){const m=far(d.to.p);if(m>=best||d.removing)continue;const r=rope(d.obj);if(r){best=m;near=d;hangs=r;}}
+      if(!hangs)continue;
+      if(near){if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);}
+      hangs.rotation.x=(swung.has(hangs)?hangs.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(hangs);this.tugged.add(hangs);
+    }
+  }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
@@ -1192,9 +1209,10 @@ export class WorldEntityLayer {
   /** #8444: the move for a body seated at `seat` (world metres) in thing `id`: the thing's own drawn move, then that of
    *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
    *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
-   *  carries what sits on it. Null when neither moves. */
+   *  carries what sits on it. Null when neither moves. #11206: looking back, that is the picture of the thing as it was then
+   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now. */
   drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
-    const whole = this.carriers.get(id) ?? null, obj = this.drawn.get(id)?.obj;
+    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, obj = then?.pose && then.made ? then.made.object : this.drawn.get(id)?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
     if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
