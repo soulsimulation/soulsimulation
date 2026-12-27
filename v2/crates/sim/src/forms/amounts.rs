@@ -1217,19 +1217,25 @@ impl Cx<'_> {
                 let weights = outcomes.iter().map(weighs).collect::<R<Vec<_>>>()?;
                 let total = weights.iter().fold(0u64, |t, w| t.saturating_add(*w));
                 if total == 0 {
-                    return refuse("nothing-to-draw", "none of its outcomes weighs anything now");
+                    return refuse(
+                        "nothing-to-draw",
+                        "none of its outcomes weighs anything now",
+                    );
                 }
                 let r = super::chance::below(mint(m)?, self.now, total);
                 let drawn = super::chance::pick(&weights, r).and_then(|i| outcomes.get(i));
-                let sets = drawn.into_iter().flat_map(|o| &o.sets).map(|(field, to)| ChangeRec {
-                    change: Change::Set {
-                        node: self.node,
-                        field: *field,
-                        to: to.clone(),
-                        by: None,
-                    },
-                    rest: Rest::new(),
-                });
+                let sets = drawn
+                    .into_iter()
+                    .flat_map(|o| &o.sets)
+                    .map(|(field, to)| ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: to.clone(),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    });
                 Ok(vec![(
                     self.node,
                     Audience::Everyone,

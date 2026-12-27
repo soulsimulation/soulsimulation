@@ -347,9 +347,7 @@ fn act_of(name: &str, r: &Json, entry: &Json) -> Result<Json, String> {
         ));
     }
     let Some(all) = r.obj() else {
-        return Err(format!(
-            "{at}: an object: {{\"when\", \"needs\", \"do\"}}"
-        ));
+        return Err(format!("{at}: an object: {{\"when\", \"needs\", \"do\"}}"));
     };
     let odd = |(k, _): &&(String, Json)| !["when", "needs", "do"].contains(&k.as_str());
     if let Some((k, _)) = all.iter().find(odd) {
@@ -425,7 +423,9 @@ fn effect_of(e: &Json, at: &str, name: &str, entry: &Json) -> Result<Json, Strin
     }
     let made = |change: &str, keep: &[&str], more: Option<(String, Json)>| {
         let mut out = vec![("change".to_owned(), Json::s(change))];
-        let kept = keep.iter().filter_map(|k| Some(((*k).to_owned(), e.get(k)?.clone())));
+        let kept = keep
+            .iter()
+            .filter_map(|k| Some(((*k).to_owned(), e.get(k)?.clone())));
         out.extend(kept.chain(more));
         out.push(("event".to_owned(), Json::s(event)));
         Ok(Json::Obj(out))
@@ -526,7 +526,11 @@ fn writes(entry: &Json, does: &[Json], seen: &mut BTreeSet<String>, out: &mut Ve
 impl Rule<'_> {
     /// Whether write `(field, to, across)` of this one begins `other`.
     fn begins(&self, (field, to, across): &Write, other: &Rule<'_>) -> bool {
-        let Some(on) = other.on.as_ref().filter(|on| on.field.as_ref() == Some(field)) else {
+        let Some(on) = other
+            .on
+            .as_ref()
+            .filter(|on| on.field.as_ref() == Some(field))
+        else {
             return false;
         };
         let sees = match &on.on {
@@ -627,7 +631,8 @@ pub fn ring(all: &[(&str, &Json)], new: &str) -> Option<Vec<String>> {
             }
         }
         if let Some(path) = found {
-            let said = |i: &usize| format!("{}/{}", rules[every[*i].0].kind, rules[every[*i].0].name);
+            let said =
+                |i: &usize| format!("{}/{}", rules[every[*i].0].kind, rules[every[*i].0].name);
             let last = path.last().map(said);
             return Some(last.into_iter().chain(path.iter().map(said)).collect());
         }

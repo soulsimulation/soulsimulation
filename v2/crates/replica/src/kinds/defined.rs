@@ -85,9 +85,29 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
 const SECTIONS: [&str; 23] = [
-    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams", "moves", "reactions",
+    "from",
+    "format",
+    "kind",
+    "owner",
+    "state",
+    "links",
+    "points",
+    "slots",
+    "children",
+    "geometry",
+    "motion",
+    "loose",
+    "forms",
+    "roles",
+    "looks",
+    "text",
+    "card",
+    "howtos",
+    "ground",
+    "crew",
+    "roams",
+    "moves",
+    "reactions",
 ];
 /// What is said of a `vehicle` section, also where a file brings the record along.
 const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
@@ -816,7 +836,14 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             .iter()
             .filter(|(k, _)| {
                 ![
-                    "forms", "roles", "looks", "text", "card", "ground", "moves", "reactions",
+                    "forms",
+                    "roles",
+                    "looks",
+                    "text",
+                    "card",
+                    "ground",
+                    "moves",
+                    "reactions",
                 ]
                 .contains(&k.as_str())
             })
@@ -1676,7 +1703,10 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 11] = [
         ],
     ),
     ("remove", &["what", "what.arg", "what.held"]),
-    ("timer", &["form", "after_us", "after_us.arg", "keep_pending"]),
+    (
+        "timer",
+        &["form", "after_us", "after_us.arg", "keep_pending"],
+    ),
     ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",

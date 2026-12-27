@@ -68,7 +68,10 @@ fn i11548_each_reaction_is_an_act_of_the_worlds() {
           {{"change": "timer", "form": "cools", "after_us": 4000000}}, {{"change": "rate", "field": "heat", "per_s": 3}}]}}"#
     ));
     read_in(&mut e, None).expect("read");
-    let form = e.get("forms").and_then(|f| f.get("wakes")).expect("its act");
+    let form = e
+        .get("forms")
+        .and_then(|f| f.get("wakes"))
+        .expect("its act");
     let want = r#"{"who":"world","starts":"timer","needs":[{"need":"state","field":"lit","is":false}],"steps":[],"effects":[{"change":"set","field":"lit","to":true,"event":"wakes"},{"change":"add","field":"step","by":1,"event":"counted"},{"change":"timer","form":"cools","after_us":4000000,"event":"wakes"},{"change":"set","field":"heat","rate":3,"event":"wakes"}]}"#;
     assert_eq!(form.to_json(), parse(want).unwrap().to_json());
     let r = of(&e).remove(0);
@@ -85,7 +88,9 @@ fn i11548_what_the_entry_check_takes_is_taken() {
     assert_eq!(of(&e).len(), rows.len());
     let on = |r: &Json| text(r.get("when")?, "on").map(str::to_owned);
     let begins: BTreeSet<String> = rows.iter().filter_map(|(_, r)| on(r)).collect();
-    let runs = words(list(lists(), "world_runs")).into_iter().map(str::to_owned);
+    let runs = words(list(lists(), "world_runs"))
+        .into_iter()
+        .map(str::to_owned);
     assert_eq!(begins, runs.collect());
 }
 
@@ -99,14 +104,26 @@ fn i11548_what_begins_one_and_at_which_value() {
     };
     let dusk = on(r#"{"on": "world", "field": "light", "is": "dusk"}"#);
     assert_eq!(dusk.on, On::World);
-    let text = |s: &str| held(Some(&Value::Text(crate::encode::Name::new(s).unwrap())), None);
+    let text = |s: &str| {
+        held(
+            Some(&Value::Text(crate::encode::Name::new(s).unwrap())),
+            None,
+        )
+    };
     assert!(dusk.takes(&text("souls:dusk")) && !dusk.takes(&text("souls:night")));
     let off = on(r#"{"on": "changed", "field": "lit", "not": true}"#);
-    assert!(off.takes(&held(Some(&Value::Uint(0)), None)) && !off.takes(&held(Some(&Value::Uint(1)), None)));
-    assert!(off.takes(&held(None, Some(&Json::Bool(false)))), "its default");
+    assert!(
+        off.takes(&held(Some(&Value::Uint(0)), None))
+            && !off.takes(&held(Some(&Value::Uint(1)), None))
+    );
+    assert!(
+        off.takes(&held(None, Some(&Json::Bool(false)))),
+        "its default"
+    );
     let many = on(r#"{"on": "body_entered", "within_mm": 6000, "at_least": 5}"#);
     assert_eq!(many.on, On::Comes(6_000, Some(5)));
-    let near = on(r#"{"on": "near_changed", "kind": "yard:bell@12", "field": "rings", "within_mm": 900}"#);
+    let near =
+        on(r#"{"on": "near_changed", "kind": "yard:bell@12", "field": "rings", "within_mm": 900}"#);
     assert_eq!(near.on, On::Near("yard:bell".into(), 900));
     let bow = on(r#"{"on": "gestured", "gesture": "souls:bow", "within_mm": 900}"#);
     assert_eq!(bow.on, On::Gesture("bow".into(), 900));
@@ -122,9 +139,17 @@ fn i11548_a_reaction_is_refused_where_its_word_stands_with_what_is_known_there()
     for row in words.arr().expect("a list") {
         let said = |k: &str| text(row, k).unwrap_or("");
         let part = |k: &str| row.get(k).map(|v| (k.to_owned(), v.clone()));
-        let why = refused(["when", "needs", "do"].into_iter().filter_map(part).collect());
+        let why = refused(
+            ["when", "needs", "do"]
+                .into_iter()
+                .filter_map(part)
+                .collect(),
+        );
         let at = format!("reactions.wakes.{}: ", said("at"));
-        assert!(why.starts_with(&at) && why.contains(said("says")), "{why}, not {at}");
+        assert!(
+            why.starts_with(&at) && why.contains(said("says")),
+            "{why}, not {at}"
+        );
     }
     let mut taken = entry(&format!(r#""pour": {{"when": {NEAR}, "do": [{LIT}]}}"#));
     let why = read_in(&mut taken, None).expect_err("a name twice");
@@ -180,9 +205,17 @@ fn i11548_what_ends_by_itself_is_no_ring() {
     };
     let ring_of = of(&flips(LIT)).expect("a ring");
     assert_eq!(ring_of.len(), 3, "{ring_of:?}");
-    assert_eq!(of(&flips(r#"{"change": "timer", "form": "cools", "after_us": 1000000}"#)), None);
+    assert_eq!(
+        of(&flips(
+            r#"{"change": "timer", "form": "cools", "after_us": 1000000}"#
+        )),
+        None
+    );
     let e = entry(&flips(LIT));
     let (name, why) = no_ring(&[("yard:urn@12", &e)], "yard:urn@12").expect_err("refused");
     assert_eq!(name, "kind.effects");
-    assert!(why.contains("yard:urn's o") && why.contains("; next: "), "{why}");
+    assert!(
+        why.contains("yard:urn's o") && why.contains("; next: "),
+        "{why}"
+    );
 }

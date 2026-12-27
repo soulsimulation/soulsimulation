@@ -59,7 +59,10 @@ fn value(w: &Laid, node: Id, n: u64) -> i64 {
     let r = w.now();
     let t = r.tree();
     let has = t.handle(node).and_then(|h| t.node(h)).expect("the thing");
-    has.fields().get(&n).and_then(replica::sky::as_int).unwrap_or(0)
+    has.fields()
+        .get(&n)
+        .and_then(replica::sky::as_int)
+        .unwrap_or(0)
 }
 
 /// Each value the log has written to field `n` of `node`, in order.
@@ -73,9 +76,9 @@ fn written(w: &Laid, node: Id, n: u64) -> Vec<i64> {
             _ => Vec::new(),
         })
         .filter_map(|c| match c.change {
-            Change::Set { node: x, field, to, .. } if x == node && field == n => {
-                replica::sky::as_int(&to)
-            }
+            Change::Set {
+                node: x, field, to, ..
+            } if x == node && field == n => replica::sky::as_int(&to),
             _ => None,
         })
         .collect()
@@ -185,7 +188,12 @@ fn i11548_a_gate_opens_to_three_bells_in_their_order() {
     let kinds = kinds_with(std::iter::once(gate).chain(BELLS.map(bell)).collect());
     let bells = (0..3).map(|i| {
         let dx = 1_500_000 * (i64::try_from(i).unwrap() - 1);
-        create(at(i), BELLS[usize::try_from(i).unwrap()], ground(), spot(dx, 3_500_000))
+        create(
+            at(i),
+            BELLS[usize::try_from(i).unwrap()],
+            ground(),
+            spot(dx, 3_500_000),
+        )
     });
     let made = laid_out(false, &[], bells.collect());
     let played = |rung: &[u64]| {
@@ -193,7 +201,8 @@ fn i11548_a_gate_opens_to_three_bells_in_their_order() {
         let mut w = served(&made, &store, &kinds);
         let (mut t, mut steps) = (10, Vec::new());
         for i in rung {
-            w.one(t, t + 10, w1(), "test:ring", at(*i), none()).expect("rung");
+            w.one(t, t + 10, w1(), "test:ring", at(*i), none())
+                .expect("rung");
             t += 11;
             steps.push(value(&w, pegs(), N));
         }
@@ -203,12 +212,20 @@ fn i11548_a_gate_opens_to_three_bells_in_their_order() {
         (steps, open, version)
     };
     let right = played(&[0, 1, 2]);
-    assert_eq!((&right.0[..], right.1), (&[1, 2, 3][..], 1), "in their order");
+    assert_eq!(
+        (&right.0[..], right.1),
+        (&[1, 2, 3][..], 1),
+        "in their order"
+    );
     assert_eq!(played(&[0, 1, 2]), right, "the same acts, the same world");
     let wrong = played(&[1, 0, 2, 0, 0, 1, 1, 2]);
     assert_eq!((&wrong.0[..], wrong.1), (&[0, 1, 0, 1, 1, 2, 0, 0][..], 0));
     let at_last = played(&[2, 0, 1, 2, 1]);
-    assert_eq!((&at_last.0[..], at_last.1), (&[0, 1, 2, 3, 3][..], 1), "and it stays open");
+    assert_eq!(
+        (&at_last.0[..], at_last.1),
+        (&[0, 1, 2, 3, 3][..], 1),
+        "and it stays open"
+    );
 }
 
 /// A thing answers the one it is tied to, however far that stands, and no other of its kind; also after a restart.
@@ -237,7 +254,8 @@ fn i11548_a_thing_answers_the_one_it_is_tied_to() {
     let (made, store) = (laid_out(false, &[], more), Mem::with(Vec::new()));
     let mut w = served(&made, &store, &kinds);
     let nods = |w: &mut Laid, t: i64, bell: Id| {
-        w.one(t, t + 10, w1(), "test:ring", bell, none()).expect("rung");
+        w.one(t, t + 10, w1(), "test:ring", bell, none())
+            .expect("rung");
         value(w, pegs(), N)
     };
     assert_eq!(nods(&mut w, 10, other), 0, "another bell, near");
@@ -267,7 +285,8 @@ fn i11548_a_statue_answers_a_wave_made_near_it() {
     assert_eq!(does(120, w1(), "test:wave"), 1);
     assert_eq!(does(230, w2(), "test:wave"), 2);
     walks(&mut w, w1(), 340, 8, spot(-100_000, -2_000_000));
-    w.one(510, 610, w1(), "test:wave", w1(), none()).expect("waved");
+    w.one(510, 610, w1(), "test:wave", w1(), none())
+        .expect("waved");
     assert_eq!(value(&w, pegs(), N), 2, "7 m off");
     w.run.stop();
 }
@@ -433,5 +452,7 @@ fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
     assert_eq!(due(&made, &same).0.len(), 0, "dusk already");
     let (still, idle) = due(&made, &[]);
     assert_eq!(still.len(), 0);
-    println!("#11548 {LAMPS} lamps: taken up in {first:?}, begun at dusk in {all:?}, a still tick {idle:?}");
+    println!(
+        "#11548 {LAMPS} lamps: taken up in {first:?}, begun at dusk in {all:?}, a still tick {idle:?}"
+    );
 }

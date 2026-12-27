@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::effects::{
-    Actor, Body as Rec, Cause, Change, Effect, Envelope, Event, Rest, TimerRec, TransferRec, read_id,
+    Actor, Body as Rec, Cause, Change, Effect, Envelope, Event, Rest, TimerRec, TransferRec,
+    read_id,
 };
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
@@ -489,7 +490,10 @@ impl Reacts {
         rules(id, &|_, on| *on == On::Changed);
         if let Some((all, at)) = near.zip(near.and_then(|_| w.place(id, Vec3::ZERO))) {
             let round = self.cells.get(&[cell(at.x), cell(at.z)]).into_iter();
-            for who in round.flatten().filter(|who| **who != id && all.contains(who)) {
+            for who in round
+                .flatten()
+                .filter(|who| **who != id && all.contains(who))
+            {
                 rules(*who, &|t, on| match (on, t.spot) {
                     (On::Near(of, mm), Some(s)) => of == kind && s.near(None, at, mm * 1_000),
                     _ => false,
@@ -633,7 +637,10 @@ impl Reacts {
                 for s in self.bodies.values_mut() {
                     s.moved |= w.within(s.floor, node);
                 }
-                let all = self.things.iter().filter(|(_, t)| t.known.reach().is_some());
+                let all = self
+                    .things
+                    .iter()
+                    .filter(|(_, t)| t.known.reach().is_some());
                 let with = all.filter(|(id, _)| w.within(**id, node));
                 with.map(|(id, _)| *id).collect()
             }
@@ -651,7 +658,10 @@ impl Reacts {
         let round = self.cells.get(&[cell(at.x), cell(at.z)]).into_iter();
         for thing in round.flatten().filter(|id| self.gestures.contains(id)) {
             // One made at somebody or something else is not for this thing.
-            let Some(t) = self.things.get(thing).filter(|_| g.at.is_none_or(|at| at == *thing))
+            let Some(t) = self
+                .things
+                .get(thing)
+                .filter(|_| g.at.is_none_or(|at| at == *thing))
             else {
                 continue;
             };
@@ -846,13 +856,7 @@ impl Reacts {
     }
 
     /// The timers of the hours that the things `who` wait for: each at the next of them.
-    fn set_hours(
-        &self,
-        w: &Now<'_>,
-        who: BTreeSet<Id>,
-        mint: &mut Minter,
-        out: &mut Vec<Effect>,
-    ) {
+    fn set_hours(&self, w: &Now<'_>, who: BTreeSet<Id>, mint: &mut Minter, out: &mut Vec<Effect>) {
         for id in who {
             let Some((t, n)) = self.things.get(&id).zip(w.node(id)) else {
                 continue;
