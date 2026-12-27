@@ -716,36 +716,46 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     );
 }
 
-/// A raised path no higher than a step is laid where somebody stands on the open ground, wherever its joints come (#11410):
-/// neither the rule about who an edit buries nor the walkers' ground is against it. One that humps higher there is refused.
+/// A platform no higher than a step is placed where somebody stands on the open ground (#11410): neither the rule about who
+/// an edit buries nor the walkers' ground is against it. A deck is a floor of its own however low it lies ([`F_LAID`]), so
+/// who stands on the ground under it would have to change floors: it is refused, as is a platform higher than a step.
 #[test]
-fn a_low_one_is_laid_under_who_stands_on_the_ground() {
+fn a_low_platform_is_placed_under_who_stands_and_a_deck_is_not() {
     let mut w = W::new();
-    let low = w.define("boards", Some(r#""deck":{"width_mm":2000}"#));
-    let humped = w.humped.clone();
-    let mut wrong = Vec::new();
-    for (kind, taken) in [(&low, true), (&humped, false)] {
-        for off in [0, 1, 250, 500] {
-            let x = -60_000 + off;
-            let who = borders::stands_at(&w, [-60_000, 56_000]);
-            let (source, there) = w.somebody_at(w.ground, who.pose.position);
-            let lay = w.lay(kind, &[[x - 5_000, 56_000], [x + 5_000, 56_000]]);
-            let by = (w.world.creator, None);
-            let planned = w.planned(vec![lay], by, true).expect("nothing else is against it");
-            let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
-            let buried = sim::edit::commit(&mut live, &mut ids, &planned, &[who], 7);
-            let buried = buried.err().map(|r| (r.name, r.detail));
-            let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
-            let maps = PreparedMaps::prepare_classes(
-                &w.live, &planned, None, ids, &[], &source, &sizes, &there,
-            );
-            let maps = maps.err().map(|r| (r.name, r.detail));
-            if (buried.is_none() && maps.is_none()) != taken {
-                wrong.push((taken, off, buried, maps));
-            }
+    let platform = |w: &mut W, high: i64| {
+        let text = format!(
+            r#"{{"format":"souls-entry/1","kind":"way:stage{high}","owner":"thing","geometry":{{"bounds_mm":[4000,900,4000],"solids_mm":[[1900,1900,50,50,0,0,900]],"floors":[{{"top_mm":{high},"size_mm":[4000,4000]}}]}}}}"#
+        );
+        let bytes = defined::read(text.as_bytes(), &|_| false).expect("a platform");
+        w.define_as(bytes.bytes)
+    };
+    let kinds = [120, sim::ground::STEP, sim::ground::STEP + 1].map(|high| platform(&mut w, high));
+    let deck = w.define("boards", Some(r#""deck":{"width_mm":2000}"#));
+    let who = borders::stands_at(&w, [-60_000, 56_000]);
+    let (source, there) = w.somebody_at(w.ground, who.pose.position);
+    let mut said = Vec::new();
+    for kind in kinds.iter().chain([&deck]) {
+        let mut put = w.place((1, w.ground), kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut put {
+            at.position = who.pose.position;
         }
+        if *kind == deck {
+            put = w.lay(kind, &[[-65_000, 56_000], [-55_000, 56_000]]);
+        }
+        let planned = w.planned(vec![put], (w.world.creator, None), true);
+        let planned = planned.expect("nothing else is against it");
+        let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
+        let buried = sim::edit::commit(&mut live, &mut ids, &planned, &[who], 7);
+        let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
+        let maps = PreparedMaps::prepare_classes(
+            &w.live, &planned, None, ids, &[], &source, &sizes, &there,
+        );
+        said.push([buried.err().map(|r| r.name), maps.err().map(|r| r.name)]);
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(said[..2], [[None, None], [None, None]], "{said:?}");
+    for refused in &said[2..] {
+        assert!(refused.iter().any(|r| r.is_some()), "{said:?}");
+    }
 }
 
 /// A kind defined in the same edit that lays one gets its floor there and then.
