@@ -247,7 +247,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const whole = make.kind === 'gen' && !boxed && !ours && m[1] !== 'eden' && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
   if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
   const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours as Record<string, string>, (make.args as Json).looks_table) : null;
-  if (shine && shine.gain > 1) make.args = { ...make.args, glow_gain: shine.gain };
+  if (shine && shine.gain > 1) make.args = { ...(make.args as Json), glow_gain: shine.gain };
   const lights = shine?.lights ?? (upload ? saidLights(obj(entry.looks)!.lights) : []);
   if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   // The layer caches definitions by ref. A late world appearance can replace a build's board

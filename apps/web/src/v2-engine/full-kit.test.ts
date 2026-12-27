@@ -89,3 +89,13 @@ test('an uploaded model lights the ground as its record says; what is malformed 
   assert.equal(looked(undefined as never, { looks: { model } }).def.components.lights, undefined);
   assert.deepEqual(saidLights(Array.from({ length: 20 }, () => ({ at: [0, 0, 0], reach_mm: 90000 }))).map((l) => l.range), Array(8).fill(14));
 });
+test('at night what gives light is the brightest thing there, whatever its paint: dark, middle or pale', () => {
+  const NIGHT = 1.65, linear = (c: string) => new THREE.Color(c), top = (c: THREE.Color) => Math.max(c.r, c.g, c.b);
+  for (const color of ['#29503a', '#2f4164', '#84743e', '#6d8fd0', '#e8e2c0']) {
+    const d = looked({ shapes: [{ kind: 'sphere', at: [0, 1000, 0], r: 300, color, glow: 1000 }] }), [light] = d.def.components.lights as { color: string }[];
+    const glow = (meshes(args(d))[0].material as THREE.MeshStandardMaterial).emissiveIntensity * NIGHT * top(linear(color));
+    assert.ok(glow > 0.3, `${color} shines ${glow.toFixed(2)}`);
+    // the palest grass it can fall on gives back a third of it
+    assert.ok(glow > top(linear(light.color)) / 3, `${color}: ${glow.toFixed(2)} against its light ${light.color}`);
+  }
+});
