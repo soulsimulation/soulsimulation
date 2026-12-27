@@ -519,16 +519,25 @@ fn born(dir: &Path, n: u64, lineage: Scope) -> (Client, Id) {
     born_on(dir, n, lineage, None)
 }
 
-/// `soul` gets on `ride`, asking again a second later for as long as its seats are away: a merry-go-round stands for half
-/// a minute and then goes round for as long (#11280).
+/// `soul` gets on `ride`. Told that its seats are away, it waits as long as it is told and asks again: a merry-go-round
+/// stands for half a minute and then goes round for as long (#11280). Any other refusal fails.
 fn gets_on(soul: &mut Client, ride: Id, clock: &Mutex<Clock>) {
     let from = clock.lock().unwrap().at();
-    while let Err(r) = soul.act("eden:board", Some(ride), BTreeMap::new()) {
+    while let Err((r, said)) = soul.act_said("eden:board", Some(ride), BTreeMap::new()) {
         let now = clock.lock().unwrap().at();
-        println!("#11280 not aboard yet at {now}: {r}");
-        assert!(now - from < 180_000_000, "aboard {ride:?}: {r}");
-        clock.lock().unwrap().run_to(now + 1_000_000);
+        println!("#11280 not aboard yet at {now}: {r}: {said}");
+        assert_eq!(r, "boarding-frame-away", "aboard {ride:?}: {said}");
+        assert!(now - from < 180_000_000, "aboard {ride:?}: {said}");
+        let s = away_for(&said).unwrap_or_else(|| panic!("no seconds in: {said}"));
+        clock.lock().unwrap().run_to(now + s * 1_000_000);
     }
+}
+
+/// In how many seconds a ride that is away is back, from the refusal's words: "in 30 s".
+fn away_for(said: &str) -> Option<i64> {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let at = |w: &[&str]| w[0] == "in" && w[2].trim_end_matches(';') == "s";
+    words.windows(3).find(|w| at(w))?[1].parse().ok()
 }
 
 /// [`born`], in a world on `clock` when there is one.
@@ -1032,11 +1041,14 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     let had = last_rows(&dir)[&waits];
     let no = third.act_said("eden:board", Some(things["carousel"]), BTreeMap::new());
     println!("#11280 asked while it turns: {no:?}");
-    match no {
-        Err((_, said)) if said.contains(" s") => {}
-        other => faults.push(format!(
-            "boarding while it turns: {other:?}, not when it stands"
-        )),
+    let away = |no: &Result<Vec<u64>, (String, String)>| match no {
+        Err((r, said)) if r == "boarding-frame-away" => away_for(said),
+        _ => None,
+    };
+    if away(&no).is_none() {
+        faults.push(format!(
+            "boarding while it turns: {no:?}, not when it stands"
+        ));
     }
     if last_rows(&dir)[&waits] != had {
         faults.push("the asker was moved by a ring that turns".to_owned());
@@ -1081,11 +1093,13 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         [CABLE[0] + mountain[0], CABLE[1] + mountain[2]],
     ));
 
-    // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
-    // there (a Soul in a seat is held by it and takes nothing).
-    until("the carousel's stop", &|at| {
-        speed(turns, at) == Vec3::ZERO && left(turns, at).is_some_and(|(_, l)| l >= 27)
-    });
+    // A third Soul asks for the carousel as it turns, waits for as long as it is told, and boards it then (#11280), past
+    // what was left at its gate; a fourth picks that bowl up there (a Soul in a seat is held by it and takes nothing).
+    until("the carousel's turn", &|at| speed(turns, at) != Vec3::ZERO);
+    let no = third.act_said("eden:board", Some(things["carousel"]), BTreeMap::new());
+    let s = away(&no).unwrap_or_else(|| panic!("not told when it stands: {no:?}"));
+    let then = now() + s * S;
+    clock.lock().unwrap().run_to(then);
     let aboard = third.act("eden:board", Some(things["carousel"]), BTreeMap::new());
     println!("#8849 a third Soul boards past the bowl: {aboard:?}");
     if let Err(r) = aboard {

@@ -866,7 +866,7 @@ mod tests {
             "#11280: a lap of {period} µs, {longest} µs of it standing, {most} millidegrees between"
         );
         assert!(longest <= 30_000_000, "it stands {longest} µs");
-        assert!(most >= 350_000, "it goes {most} millidegrees round");
+        assert!(most >= 700_000, "it goes {most} millidegrees round");
         assert!(
             3 * (period - longest) >= period,
             "{longest} of {period} µs standing"
