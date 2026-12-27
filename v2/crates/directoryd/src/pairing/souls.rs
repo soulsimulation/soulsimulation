@@ -23,6 +23,8 @@
 //!   ([`Pairing::note_look`]), and the Souls file says `look <grant> <params hex>` for each unretired Soul with one, so
 //!   the world births its body wearing it. Only the params travel: never a picture.
 
+pub mod retire_list;
+
 use super::{Choice, Pairing, is_creator_grant, is_name, is_soul_grant};
 use replica::encode::to_hex;
 use replica::ids::sha256;
@@ -779,10 +781,24 @@ impl Pairing {
 
     /// The owner of the unretired Soul `grant`, if it is `account`'s; refused by name otherwise.
     fn owned(&self, account: &str, grant: &str) -> Result<(), &'static str> {
-        match self.soul_of(grant)? {
+        Self::owned_in(&self.db.lock().expect("the store"), account, grant)
+    }
+
+    /// [`Pairing::owned`] read in `db`, which the caller holds: what it then writes is of the owner read here.
+    fn owned_in(db: &rusqlite::Connection, account: &str, grant: &str) -> Result<(), &'static str> {
+        let row: Option<(String, bool)> = store(
+            db.query_row(
+                "SELECT s.account, p.retired_at IS NOT NULL FROM paired_souls_v1 s
+                   LEFT JOIN soul_profiles_v1 p ON p.grant_text = s.grant_text WHERE s.grant_text = ?1",
+                params![grant],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional(),
+        )?;
+        match row {
             None => Err("unknown-soul"),
             Some((owner, _)) if owner != account || !is_soul_grant(grant) => Err("not-yours"),
-            Some(_) if self.retired(grant)? => Err("soul-retired"),
+            Some((_, true)) => Err("soul-retired"),
             Some(_) => Ok(()),
         }
     }
@@ -1165,8 +1181,24 @@ impl Pairing {
         grants: &[String],
         now: u64,
     ) -> Result<(), &'static str> {
+        self.retire_checked(account, grants, now, |_| Ok(true))
+            .map(|_| ())
+    }
+
+    /// [`Pairing::retire_many`] once `may`, asked in the same transaction, says so; whether it did. What `may` writes
+    /// there stands or falls with the retire. Nothing is written when it says no.
+    fn retire_checked(
+        &self,
+        account: &str,
+        grants: &[String],
+        now: u64,
+        may: impl FnOnce(&rusqlite::Connection) -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
         let mut db = self.db.lock().expect("the store");
         let tx = store(db.transaction())?;
+        if !may(&tx)? {
+            return Ok(false);
+        }
         let mut worlds = std::collections::BTreeSet::new();
         for grant in grants {
             worlds.extend(Self::retire_row(&tx, account, grant, now)?);
@@ -1178,7 +1210,7 @@ impl Pairing {
         })?;
         drop(db);
         let _ = self.flush_worlds(&worlds, true);
-        Ok(())
+        Ok(true)
     }
 
     /// The store's half of a retire: the token's hash and world tokens go, the profile is marked retired. The worlds
