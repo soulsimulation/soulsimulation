@@ -1,9 +1,10 @@
 //! Things that begin something by themselves (#2853): a kind's `reactions` (`replica::kinds::reactions`), watched here.
 //!
 //! After each tick's commits [`Reacts::due`] looks at what they changed: a field of the thing itself, of one tied to it or
-//! of one near it, the world's light and weather; and at who walked: somebody came near, the last one left. Where a
-//! reaction begins and its needs hold, the timer of its act is set, due in the next tick, and the forms do the act as
-//! any other of the world's (`Acts::timer_fired`). So one begun is in the log and is still to come after a restart.
+//! of one near it, the world's light and weather; and at the bodies: somebody came near, made a gesture there, the last
+//! one left. Where a reaction begins and its needs hold, the timer of its act is set, due in the next tick, and the forms
+//! do the act as any other of the world's (`Acts::timer_fired`). So one begun is in the log and is still to come after a
+//! restart.
 //!
 //! - **It costs where it happens.** A world without such things looks at nothing. Else only the fields that something
 //!   looks at and the bodies that moved are read, each against the things round it (`cells`).
@@ -17,11 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::effects::{
-    Actor, Body as Rec, Cause, Change, Effect, Envelope, Event, Rest, TimerRec, TransferRec,
+    Actor, Body as Rec, Cause, Change, Effect, Envelope, Event, Rest, TimerRec, TransferRec, read_id,
 };
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
-use replica::kinds::reactions::{self, On, Reaction};
+use replica::kinds::reactions::{self, NEAR_MOST, On, Reaction};
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use replica::sky::{self, Calendar, DAY_US};
@@ -40,8 +41,6 @@ const TICK: Micros = 50_000;
 const CHAIN_MOST: u8 = 8;
 /// How many times one that counts may be still to come on one thing.
 const PENDING_MOST: usize = 16;
-/// How many things of a world look at who is near; one past them looks at nobody.
-const NEAR_MOST: usize = 1_000;
 /// The side of a cell of the plan, µm.
 const CELL: i64 = 10_000_000;
 /// How far somebody who walks goes before they are looked at again, µm; whoever stops is at once.
@@ -53,6 +52,8 @@ const LEVELS: [i64; 2] = [10_000_000, 2_000_000];
 /// The local day's hours, and one, µs.
 const HOURS: i64 = 24;
 const HOUR: i64 = DAY_US / HOURS;
+/// What a move of somebody's writes as it begins and as it ends (`sim::forms`, `sim::activity`).
+const MOVED: &str = "souls:form-move";
 /// What of the world's own node a reaction may look at.
 const SKY: [(u64, &str); 2] = [(sky::F_LIGHT, "light"), (sky::F_WEATHER, "weather")];
 
@@ -132,13 +133,18 @@ impl Known {
         })
     }
 
-    /// How near its rules look for somebody, µm, each once.
-    fn rings(&self) -> BTreeSet<i64> {
-        let near = self.rules.iter().filter_map(|r| match r.of.on {
+    /// How near its rules look for who comes and goes, µm, each once.
+    fn rings(&self) -> impl Iterator<Item = i64> {
+        self.rules.iter().filter_map(|r| match r.of.on {
             On::Comes(mm, _) | On::Leaves(mm) => Some(mm * 1_000),
             _ => None,
-        });
-        near.collect()
+        })
+    }
+
+    /// How far round it its rules look at anything, µm; none for one that looks at nothing near it.
+    fn reach(&self) -> Option<i64> {
+        let mm = self.rules.iter().filter_map(|r| r.of.on.near_mm());
+        mm.max().map(|mm| mm * 1_000)
     }
 
     fn at_hours(&self) -> impl Iterator<Item = &Rule> {
@@ -153,11 +159,20 @@ fn effects<'a>(entry: &'a Json, form: &str) -> &'a [Json] {
     form.and_then(|f| f.get("effects")?.arr()).unwrap_or(&[])
 }
 
-/// Where a thing that looks at what is near stands: its floor, and where in the world, µm.
-#[derive(Clone, Copy, PartialEq)]
+/// Where a thing that looks at what is near it stands: its floor, where in the world, and how far it looks, µm.
+#[derive(Clone, Copy)]
 struct Spot {
     floor: Id,
     at: Vec3,
+    reach: i64,
+}
+
+impl Spot {
+    /// Whether one at `at`, on `floor` when it stands on one, is within `r` of it.
+    fn near(&self, floor: Option<Id>, at: Vec3, r: i64) -> bool {
+        let level = LEVELS[usize::from(floor.is_some_and(|f| f != self.floor))];
+        within(self.at, at, r) && (self.at.y - at.y).abs() <= level
+    }
 }
 
 /// A thing whose kind has reactions.
@@ -175,7 +190,9 @@ struct Stood {
     at: Vec3,
     /// The things it is near.
     near: BTreeSet<Id>,
+    /// When it was last there; and whether what it stands on was moved since.
     turn: u64,
+    moved: bool,
 }
 
 /// One reaction that is to begin: rule `rule` of `thing`, for `cause`, with `chain` before it.
@@ -208,8 +225,22 @@ impl<'a> Now<'a> {
         x.point(p).ok()
     }
 
-    /// Where thing `id` stands, for one that nobody holds.
-    fn spot(&self, id: Id) -> Option<Spot> {
+    /// Where body `id` is met: its floor, where on it, and where in the world.
+    fn met(&self, id: Id) -> Option<(Id, Vec3, Vec3)> {
+        let c = &self.bodies?.runner.controller;
+        let (floor, mut on) = sim::host::met(c, c.body(id)?)?;
+        let on = on.next()?;
+        Some((floor, on, self.place(floor, on)?))
+    }
+
+    /// Whether `id` is `node` or stands in or on it.
+    fn within(&self, id: Id, node: Id) -> bool {
+        let up = |at: &Id| self.node(*at)?.parent();
+        std::iter::successors(Some(id), up).any(|at| at == node)
+    }
+
+    /// Where thing `id`, which looks `reach` far, stands, for one that nobody holds.
+    fn spot(&self, id: Id, reach: i64) -> Option<Spot> {
         let mut up = self.node(id)?.parent();
         let floor = match self.bodies {
             Some(b) => floor_of(self.tree, &b.town, up?),
@@ -222,7 +253,7 @@ impl<'a> Now<'a> {
             up = self.node(on)?.parent();
         }
         let at = self.place(id, Vec3::ZERO)?;
-        Some(Spot { floor, at })
+        Some(Spot { floor, at, reach })
     }
 
     /// When the hour that `r` begins at comes next, by the world's own clock.
@@ -245,10 +276,10 @@ fn cell(at: i64) -> i64 {
     at.div_euclid(CELL)
 }
 
-/// The cells a ring of `r` round `at` touches.
-fn cells(at: Vec3, r: i64) -> impl Iterator<Item = [i64; 2]> {
-    let of = move |at: i64| cell(at - r - OUT)..=cell(at + r + OUT);
-    of(at.x).flat_map(move |x| of(at.z).map(move |z| [x, z]))
+/// The cells that one who stands at `s` looks at.
+fn cells(s: Spot) -> impl Iterator<Item = [i64; 2]> {
+    let of = move |at: i64| cell(at - s.reach - OUT)..=cell(at + s.reach + OUT);
+    of(s.at.x).flat_map(move |x| of(s.at.z).map(move |z| [x, z]))
 }
 
 /// Whether `a` and `b` are within `r` of each other on the plan.
@@ -265,14 +296,15 @@ pub struct Reacts {
     /// Each kind's, by the entry a thing is read by and its own kind.
     kinds: BTreeMap<String, Arc<Known>>,
     things: BTreeMap<Id, Thing>,
-    /// Who looks at the things of a kind near them.
+    /// Who looks at the things of a kind near them, and who at gestures.
     lookers: BTreeMap<String, BTreeSet<Id>>,
+    gestures: BTreeSet<Id>,
     /// Who looks at what is tied to them, and who at the world.
     tied: BTreeSet<Id>,
     world: BTreeSet<Id>,
     /// What each field somebody looks at last held.
     seen: BTreeMap<(Id, String), Json>,
-    /// Who looks at who is near, by the cells they look at; how many; and those that came to stand where they do.
+    /// Who looks at what is near, by the cells they look at; how many; and those that came to stand where they do.
     cells: BTreeMap<[i64; 2], BTreeSet<Id>>,
     watching: usize,
     fresh: BTreeSet<Id>,
@@ -369,31 +401,28 @@ impl Reacts {
                 On::World => {
                     self.world.insert(id);
                 }
+                On::Gesture(..) => {
+                    self.gestures.insert(id);
+                }
                 _ => {}
             }
         }
         if was.is_none() && known.at_hours().next().is_some() {
             hours.insert(id);
         }
-        let rings = known.rings();
-        let looks = |r: &Rule| matches!(r.of.on, On::Near(..));
-        let near = !rings.is_empty() || known.rules.iter().any(looks);
-        let spot = near.then(|| w.spot(id)).flatten();
-        let mut here: BTreeMap<i64, BTreeSet<Id>> =
-            rings.into_iter().map(|r| (r, BTreeSet::new())).collect();
-        if let (Some(spot), Some(r)) = (spot, here.keys().next_back().copied()) {
-            if self.watching < NEAR_MOST {
-                self.watching += 1;
-                self.fresh.insert(id);
-                let round = cells(spot.at, r);
-                round.for_each(|c| {
-                    self.cells.entry(c).or_default().insert(id);
-                });
-                here.extend(was.into_iter().flat_map(|t| t.here));
-            } else {
-                eprintln!("worldd: over {NEAR_MOST} things look at who is near: one looks at none");
-                here.clear();
+        let mut here: BTreeMap<_, _> = known.rings().map(|r| (r, BTreeSet::new())).collect();
+        let mut spot = known.reach().and_then(|r| w.spot(id, r));
+        if spot.is_some() && self.watching >= NEAR_MOST {
+            eprintln!("worldd: over {NEAR_MOST} things look at what is near: one looks at nothing");
+            spot = None;
+        }
+        if let Some(s) = spot {
+            self.watching += 1;
+            self.fresh.insert(id);
+            for c in cells(s) {
+                self.cells.entry(c).or_default().insert(id);
             }
+            here.extend(was.into_iter().flat_map(|t| t.here));
         }
         self.things.insert(id, Thing { known, spot, here });
     }
@@ -402,14 +431,15 @@ impl Reacts {
         let t = self.things.remove(&id)?;
         self.tied.remove(&id);
         self.world.remove(&id);
+        self.gestures.remove(&id);
         self.fresh.remove(&id);
         self.lookers.retain(|_, who| {
             who.remove(&id);
             !who.is_empty()
         });
-        if let (Some(spot), Some(r)) = (t.spot, t.here.keys().next_back()) {
+        if let Some(spot) = t.spot {
             self.watching -= 1;
-            for c in cells(spot.at, *r) {
+            for c in cells(spot) {
                 if let Some(who) = self.cells.get_mut(&c) {
                     who.remove(&id);
                     if who.is_empty() {
@@ -436,7 +466,8 @@ impl Reacts {
         let Some(n) = w.node(id) else {
             return out;
         };
-        let near = self.lookers.get(plain(n.kind().as_str()));
+        let kind = plain(n.kind().as_str());
+        let near = self.lookers.get(kind);
         let ties = match self.tied.is_empty() {
             true => &[][..],
             false => w.tree.links_at(id),
@@ -456,16 +487,14 @@ impl Reacts {
             }
         };
         rules(id, &|_, on| *on == On::Changed);
-        let at = near.and_then(|_| w.place(id, Vec3::ZERO));
-        for who in near.into_iter().flatten().filter(|who| **who != id) {
-            rules(*who, &|t, on| match (on, t.spot, at) {
-                (On::Near(kind, mm), Some(s), Some(at)) => {
-                    kind == plain(n.kind().as_str())
-                        && within(s.at, at, mm * 1_000)
-                        && (s.at.y - at.y).abs() <= LEVELS[0]
-                }
-                _ => false,
-            });
+        if let Some((all, at)) = near.zip(near.and_then(|_| w.place(id, Vec3::ZERO))) {
+            let round = self.cells.get(&[cell(at.x), cell(at.z)]).into_iter();
+            for who in round.flatten().filter(|who| **who != id && all.contains(who)) {
+                rules(*who, &|t, on| match (on, t.spot) {
+                    (On::Near(of, mm), Some(s)) => of == kind && s.near(None, at, mm * 1_000),
+                    _ => false,
+                });
+            }
         }
         for tie in ties {
             let ty = w.tree.ty(tie).as_str();
@@ -534,6 +563,11 @@ impl Reacts {
             return;
         }
         let cause = Cause::Effect(e.envelope.sequence);
+        if !self.gestures.is_empty() {
+            for g in e.events.iter().flatten().filter_map(Gesture::of) {
+                self.gesture(w, &g, cause, begun);
+            }
+        }
         if let Rec::Transfer(TransferRec::Leave { node, .. }) = &e.body
             && self.things.contains_key(node)
         {
@@ -580,14 +614,61 @@ impl Reacts {
                         self.remember(w, *id);
                     }
                 }
-                Change::Reparent { node, .. } if self.things.contains_key(node) => {
-                    self.take_up(w, *node, hours);
-                }
-                Change::Motion(m) if self.things.contains_key(&m.node) => {
-                    self.take_up(w, m.node, hours);
-                }
+                Change::Reparent { node, .. } => self.moved(w, *node, hours),
+                Change::Motion(m) => self.moved(w, m.node, hours),
                 _ => {}
             }
+        }
+    }
+
+    /// `node` stands or moves elsewhere from now on, and with it all that is in it or on it.
+    fn moved(&mut self, w: &Now<'_>, node: Id, hours: &mut BTreeSet<Id>) {
+        if self.watching == 0 && !self.things.contains_key(&node) {
+            return;
+        }
+        let bare = |h| w.tree.children(h).is_none_or(<[_]>::is_empty);
+        let with: Vec<Id> = match w.tree.handle(node).is_none_or(bare) {
+            true => self.things.get(&node).map(|_| node).into_iter().collect(),
+            false => {
+                for s in self.bodies.values_mut() {
+                    s.moved |= w.within(s.floor, node);
+                }
+                let all = self.things.iter().filter(|(_, t)| t.known.reach().is_some());
+                let with = all.filter(|(id, _)| w.within(**id, node));
+                with.map(|(id, _)| *id).collect()
+            }
+        };
+        for id in with {
+            self.take_up(w, id, hours);
+        }
+    }
+
+    /// Gesture `g`, which begins now, for `cause`: what looks at it near the one who makes it.
+    fn gesture(&self, w: &Now<'_>, g: &Gesture, cause: Cause, begun: &mut Vec<Begun>) {
+        let Some((floor, _, at)) = w.met(g.body) else {
+            return;
+        };
+        let round = self.cells.get(&[cell(at.x), cell(at.z)]).into_iter();
+        for thing in round.flatten().filter(|id| self.gestures.contains(id)) {
+            // One made at somebody or something else is not for this thing.
+            let Some(t) = self.things.get(thing).filter(|_| g.at.is_none_or(|at| at == *thing))
+            else {
+                continue;
+            };
+            let sees = |on: &On| match (on, t.spot) {
+                (On::Gesture(name, mm), Some(s)) => {
+                    *name == g.name && s.near(Some(floor), at, mm * 1_000)
+                }
+                _ => false,
+            };
+            let rules = t.known.rules.iter().enumerate();
+            let rules = rules.filter(|(_, rule)| sees(&rule.of.on));
+            begun.extend(rules.map(|(rule, _)| Begun {
+                thing: *thing,
+                rule,
+                cause,
+                chain: 0,
+            }));
         }
     }
 
@@ -644,30 +725,23 @@ impl Reacts {
         let Some(b) = w.bodies else {
             return;
         };
-        for thing in fresh {
-            let Some(t) = self.things.get_mut(&thing) else {
-                continue;
-            };
-            for (id, s) in &mut self.bodies {
-                match t.passes(thing, *id, Some((s.floor, s.at)), first, begun) {
-                    true => s.near.insert(thing),
-                    false => s.near.remove(&thing),
-                };
-            }
-        }
         self.turn += 1;
         let turn = self.turn;
         let c = &b.runner.controller;
         let mut moved = Vec::new();
         for m in c.bodies().chain(c.resting()) {
+            let known = self.bodies.get_mut(&m.id);
             let met = sim::host::met(c, m).and_then(|(floor, mut p)| Some((floor, p.next()?)));
+            // (one that sits down or rises is where it was)
             let Some((floor, on)) = met else {
+                known.into_iter().for_each(|s| s.turn = turn);
                 continue;
             };
-            if let Some(s) = self.bodies.get_mut(&m.id) {
+            if let Some(s) = known {
                 s.turn = turn;
                 let step = if m.linear == Vec3::ZERO { 0 } else { STEP };
-                if s.floor == floor && within(s.on, on, step) && (s.on.y - on.y).abs() <= step {
+                let there = within(s.on, on, step) && (s.on.y - on.y).abs() <= step;
+                if s.floor == floor && there && !s.moved {
                     continue;
                 }
             }
@@ -691,8 +765,21 @@ impl Reacts {
                 at,
                 near,
                 turn,
+                moved: false,
             };
             self.bodies.insert(id, stood);
+        }
+        // (a thing that came to stand where it does has those near it who stand still)
+        for thing in fresh {
+            let Some(t) = self.things.get_mut(&thing) else {
+                continue;
+            };
+            for (id, s) in &mut self.bodies {
+                match t.passes(thing, *id, Some((s.floor, s.at)), first, begun) {
+                    true => s.near.insert(thing),
+                    false => s.near.remove(&thing),
+                };
+            }
         }
         let things = &mut self.things;
         self.bodies.retain(|id, s| {
@@ -820,10 +907,8 @@ impl Thing {
         for (r, here) in &mut self.here {
             let was = here.contains(&id);
             let far = if was { *r + OUT } else { *r };
-            let is = self.spot.zip(body).is_some_and(|(s, (floor, at))| {
-                let level = LEVELS[usize::from(s.floor != floor)];
-                within(s.at, at, far) && (s.at.y - at.y).abs() <= level
-            });
+            let is = self.spot.zip(body);
+            let is = is.is_some_and(|(s, (floor, at))| s.near(Some(floor), at, far));
             near |= is;
             if is && !was {
                 here.insert(id);
@@ -863,6 +948,32 @@ fn leaves(thing: Id, known: &Known, r: i64) -> impl Iterator<Item = Begun> {
         cause: Cause::World,
         chain: 0,
     })
+}
+
+/// A gesture somebody began: who, which one, and at what, when at something.
+struct Gesture {
+    body: Id,
+    name: String,
+    at: Option<Id>,
+}
+
+impl Gesture {
+    /// Reads one from the event a move writes as it begins (`souls:form-move`); it is written again as the move ends.
+    fn of(e: &Event) -> Option<Gesture> {
+        let Some(Value::Map(m)) = e.fields.get(&3).filter(|_| e.name.as_str() == MOVED) else {
+            return None;
+        };
+        let Some(Value::Bytes(name)) = m.get(&2).filter(|_| !m.contains_key(&9)) else {
+            return None;
+        };
+        let id = |n: u64| read_id(m.get(&n)?).ok();
+        let body = id(1)?;
+        Some(Gesture {
+            body,
+            name: reactions::gesture(std::str::from_utf8(name).ok()?),
+            at: id(5).filter(|at| *at != body),
+        })
+    }
 }
 
 /// The changes effect `e` made.

@@ -73,8 +73,38 @@ pub enum On {
     Comes(i64, Option<usize>),
     /// The last of those this near has gone, mm.
     Leaves(i64),
+    /// Somebody this near, mm, begins this gesture ([`gesture`]), at the thing or at nothing.
+    Gesture(String, i64),
     /// The world's light, its weather or its hour is.
     World,
+}
+
+impl On {
+    /// How far round the thing it looks, mm.
+    pub fn near_mm(&self) -> Option<i64> {
+        match self {
+            On::Near(_, mm) | On::Comes(mm, _) | On::Leaves(mm) | On::Gesture(_, mm) => Some(*mm),
+            On::Changed | On::Linked(_) | On::World => None,
+        }
+    }
+}
+
+/// How a gesture is compared: the library's by its own word (`wave`), a kind's own by the kind's plain name and its
+/// (`mine:band/bow`).
+pub fn gesture(name: &str) -> String {
+    let bare = name.strip_prefix("souls:").unwrap_or(name);
+    match bare.split_once('/') {
+        Some((kind, own)) => format!("{}/{own}", plain(kind)),
+        None => plain(bare).to_owned(),
+    }
+}
+
+/// How many things of a world may look at what is near them.
+pub const NEAR_MOST: usize = 1_000;
+
+/// Whether a thing of this kind looks at what is near it.
+pub fn looks_near(entry: &Json) -> bool {
+    of(entry).iter().any(|r| r.on.near_mm().is_some())
 }
 
 /// One reaction of a kind's.
@@ -237,6 +267,12 @@ fn when(name: &str, w: &Json, entry: &Json) -> Result<Reaction, String> {
             On::Comes(ranged(w, "within_mm", &at)?, least)
         }
         "body_left" => On::Leaves(ranged(w, "within_mm", &at)?),
+        "gestured" => {
+            let made = text(w, "gesture").filter(|g| !g.is_empty()).map(gesture);
+            let made =
+                made.ok_or_else(|| format!("{at}.gesture: the move somebody makes, as \"wave\""))?;
+            On::Gesture(made, ranged(w, "within_mm", &at)?)
+        }
         "near_changed" => {
             let kind = text(w, "kind").filter(|k| k.contains(':')).map(plain);
             let kind = kind.ok_or_else(|| format!("{at}.kind: a kind, \"namespace:name\""))?;
@@ -492,7 +528,7 @@ impl Rule<'_> {
             On::Changed => *across || self.kind == other.kind,
             On::Linked(_) => true,
             On::Near(kind, _) => *across || plain(self.kind) == kind,
-            On::Comes(..) | On::Leaves(_) | On::World => false,
+            On::Comes(..) | On::Leaves(_) | On::Gesture(..) | On::World => false,
         };
         sees && to.as_ref().is_none_or(|v| on.takes(v))
     }
