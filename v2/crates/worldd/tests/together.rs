@@ -1035,8 +1035,7 @@ fn starts_in(store: &Mem, activity: Id) -> Vec<(Id, Micros)> {
         .into_iter()
         .flat_map(|e| e.events.into_iter().flatten())
         .filter(|ev| {
-            ev.name.as_str() == "souls:form-move"
-                && read_id(&ev.fields[&1]).ok() == Some(activity)
+            ev.name.as_str() == "souls:form-move" && read_id(&ev.fields[&1]).ok() == Some(activity)
         })
         .map(|ev| {
             let Value::Map(r) = &ev.fields[&3] else {
@@ -3912,7 +3911,8 @@ fn two_dance_on_after_a_restart_without_an_order() {
     let run = serve("dance-restart");
     let (mut a, mut b) = (run.client(1), run.client(2));
     let dance = run.created(&a.offer(DANCE, 2).expect("offered"));
-    b.act("activity:accept", Some(dance), &[]).expect("accepted");
+    b.act("activity:accept", Some(dance), &[])
+        .expect("accepted");
     std::thread::sleep(Duration::from_millis(3_000));
     let Run { world, store, path } = run;
     world.stop();
@@ -3931,7 +3931,12 @@ fn two_dance_on_after_a_restart_without_an_order() {
         }
     }
     let who: BTreeSet<Id> = after.iter().map(|s| s.0).collect();
-    println!("dance: {} starts before, {} after; {} left", before.len(), after.len(), run.lefts());
+    println!(
+        "dance: {} starts before, {} after; {} left",
+        before.len(),
+        after.len(),
+        run.lefts()
+    );
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
     run.stop();
 }
