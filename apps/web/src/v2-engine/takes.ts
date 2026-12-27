@@ -14,7 +14,8 @@ import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-vi
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import { holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
+import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { standsAfter, holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
 
 import { DT, TICK_US } from './tick.ts';
 export { DT, TICK_US };
@@ -660,7 +661,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
     const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs, frame.drawnTo), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
-    const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US, arriving, carry.ended);
+    const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US, arriving, b.holdClimbs ? [...carry.ended, ...standsAfter(b.holdClimbs)] : carry.ended);
     const lows = lowsOf(b, fromTick * TICK_US, endUs, frame.drawnTo); let lowKey = 'null';
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
@@ -742,7 +743,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #8013: on the holds, and up the line holding on once climbed: the climb's activity, never its place's posture
       const onHolds = onLineAt(b.holdClimbs, t);
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
-      const move = holdLine ? null : seatOf(b, seatMoveRec(b.seatMoves, t)), nextMove = JSON.stringify(move);
+      const own = seatMoveRec(b.seatMoves, t), move = holdLine && !own?.climbed ? null : seatOf(b, own), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
       const span = gestureSpanRec(b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
@@ -915,21 +916,22 @@ function hungIn(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Hangs | null
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
  *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
-function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number; by?: SeatMove['by'] } | null {
+function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number; by?: SeatMove['by']; climbed?: true } | null {
   let m: SeatMove | undefined;
   for (const x of moves ?? []) { if (x.start > t) break; m = x; }
   if (!m) return null;
-  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}), ...(m.by ? { by: m.by } : {}) };
+  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}), ...(m.by ? { by: m.by } : {}), ...(m.climbed ? { climbed: true as const } : {}) };
 }
 
 /** #11149: a sit's, a lie's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
  *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`); `heading`: which way one lies there, radians. Pure. */
-function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number; heading?: number }) | null {
+function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves' | 'holdClimbs'>, m: M | null): (M & { line?: HoldLineTake; in?: string; at?: [number, number, number]; up?: number; heading?: number }) | null {
   if (!m) return null;
   const { start, kind } = m, own = b.seatMoves!.find((x) => x.start === start && x.kind === kind)!, s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, own);
   // ended at the very moment of its contact: refused into the place, and it glides back; unless the world has the body in it
   if (m.kind !== 'rise' && m.cut === m.contact && s && s !== own.goes) { const { cut: _, ...rest } = m; m = rest as M; }
-  return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q, ...(m.by && s.seat.heading !== undefined ? { heading: s.seat.heading } : {}) } : m;
+  const line = m.climbed && m.kind === 'lie' ? holdLineAt(b.holdClimbs, m.start) : null; // (how it stood on the top hold)
+  return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q, ...(m.by && s.seat.heading !== undefined ? { heading: s.seat.heading } : {}), ...(line ? { line } : {}) } : m;
 }
 
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
