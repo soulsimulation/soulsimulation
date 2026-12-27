@@ -29,12 +29,14 @@ function plain<T extends object>(p: T): T {
   for (const k of ['seatOrigin', 'clipOrigin', 'heldArmOrigin']) { const from = o[k] as { sample?: object; history?: { sample: object }[] } | undefined; if (from) o[k] = { ...from, ...(from.sample ? { sample: plain(from.sample) } : {}), ...(from.history ? { history: from.history.map((h) => ({ ...h, sample: plain(h.sample) })) } : {}) }; }
   return o as T;
 }
+const BODY = 'souls:humanoid@1', APPLE = 'fixture:apple@1', family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+const APPLE_ENTRY = new TextEncoder().encode(JSON.stringify({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }));
 type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true };
-/** Every picture, 60 a second, of a body of which the world says this at these seconds. */
-function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][], seconds: number, phase: number, each: (s: number, activity: string, views: HumanViews, id: string) => void) {
+/** Every picture, 60 a second, of a body of which the world says this at these seconds; `holds`: the hand it has a thing in. */
+function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][], seconds: number, phase: number, holds: number | undefined, each: (s: number, activity: string, views: HumanViews, id: string) => void) {
   const b = new V2Bridge({ rulesVersion: 'on-the-ground/1' }), rot = [Q, 0, 0, 0]; const kept = new Map<number, { take: Take }>(); let posture = 'souls:stand', windDown: object | undefined, walks = Infinity, stops = Infinity; const along = (t: number) => Math.max(0, Math.round((Math.min(t, stops) - walks) * 1.3));
-  const body = () => ({ id: 'b.7', kind: 'souls:body@1', soul: 'fixture-soul', parent: 'w.0', slot: null, pos: [stops < Infinity ? along(stops) : 0, 0, 0], rot, at: stops < Infinity ? stops : T0, fields: { 28: posture }, ...(windDown ? { windDown } : {}) });
-  b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null }, body()], removed: [] } } as never);
+  const body = () => ({ id: 'b.7', kind: BODY, soul: 'fixture-soul', parent: 'w.0', slot: null, pos: [stops < Infinity ? along(stops) : 0, 0, 0], rot, at: stops < Infinity ? stops : T0, fields: { 28: posture }, ...(windDown ? { windDown } : {}) });
+  b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, family }, body(), ...(holds ? [{ id: 'k.1', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, defines: APPLE, entry: APPLE_ENTRY }, { id: 'c.1', kind: APPLE, parent: 'b.7', slot: holds, pos: [0, 0, 0], rot, at: T0 }] : [])], removed: [] } } as never);
   for (let n = 0; n < seconds * 2 + 8; n++) {
     const from = T0 + n * PART, moves: object[] = [], samples: unknown[] = []; let told = false;
     for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); }
@@ -44,6 +46,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][],
   }
   const chunks = [...kept.values()].sort((x, y) => x.take.startTick - y.take.startTick), takes = chunks.map((c) => c.take), gait = new RecordedGaitContinuity(), walked = chunks.map((c) => gait.offsets(chunks as never, c as never)), people = new TakePeople(takes[0]), views = (people as unknown as { humans: HumanViews }).humans;
   const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(plain), ...more); people.setTemplates([tpl]);
+  if (holds) views.setHeldPictureFactory(() => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .1, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, 0, 0], bounds: { min: [-.04, -.05, -.04], max: [.04, .05, .04] }, dispose() { object.geometry.dispose(); } } as never; });
   try {
     for (let k = 0; k < seconds * 60; k++) {
       const tick = T0 / 50_000 + k / 3, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks); if (!take) continue; // before the first window
@@ -64,9 +67,9 @@ const feet = (views: HumanViews, id: string) => { const body = views.bodyObject(
   return { apart, low }; }); };
 const lowest = (views: HumanViews, id: string) => { let y = Infinity; const p = new THREE.Vector3(); views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && !m.userData.bodyDraw) for (let i = 0; i < m.geometry.attributes.position.count; i += 2) y = Math.min(y, m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld).y); }); return y; };
 
-/** What the world says, for how many seconds, and how far into its idle turns the body is (s; an arm is up at 5).
+/** What the world says, for how many seconds, how far into its idle turns the body is (s; an arm is up at 5), and the hand that holds a thing (1 left, 2 right).
  *  A walk less than a quarter of a second ahead takes the arm out of its turn at once, as for every act: the one case without that turn. */
-const WAYS: [string, [number, Says][], number, number[]?][] = [
+const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
   ['it sits, nods and gets up', [[2, { posture: 'souls:sit' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 13],
   ['it sits, falls asleep, wakes and walks off', [[2, { posture: 'souls:sit' }], [6, { word: 'asleep' }], [11, { word: 'awake' }], [14, { walks: true, posture: 'souls:stand' }]], 17],
   ['it stands up again at once', [[2, { posture: 'souls:sit' }], [2.5, { posture: 'souls:stand' }]], 6],
@@ -86,6 +89,10 @@ const WAYS: [string, [number, Says][], number, number[]?][] = [
   ['it falls asleep as it lies, and wakes', [[2, { posture: 'souls:lie' }], [6, { word: 'asleep' }], [8, { word: 'awake' }]], 10],
   ['it sits, lies down, sits up again', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10],
   ['it walks up and lies down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:lie' }]], 7],
+  // (#11275: the hand that holds goes over into sitting, a gesture, lying and the walk like the other: it went 24 to 27 cm in one picture)
+  ['it sits, nods and gets up with a thing in the left hand', [[2, { posture: 'souls:sit' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 13, undefined, 1],
+  ['it is told to go while it sits with a thing in the left hand', [[2, { posture: 'souls:sit' }], [5, { walks: true, posture: 'souls:stand' }]], 8, undefined, 1],
+  ['it sits, lies down, sits up again with a thing in the right hand', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10, undefined, 2],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
@@ -97,10 +104,10 @@ test('#11275, #11290: sitting or lying down on the ground, a gesture there, fall
   try {
     for (const name of Object.keys(CHARACTER_WIRE).filter((x) => MOST || x !== 'punk') as (keyof typeof CHARACTER_WIRE)[]) { // (that one is the casual figure in other clothes)
       const tpl = await template(name);
-      for (const [what, says, seconds, turns = MOST ? [2.5, 5, 17.5] : [5]] of WAYS) await t.test(`${name}: ${what}`, () => {
+      for (const [what, says, seconds, turns = MOST ? [2.5, 5, 17.5] : [5], holds] of WAYS) await t.test(`${name}: ${what}`, () => {
         for (const phase of turns) {
           let last = new Map<string, THREE.Vector3>(), act = '', most = 0, down = false, since = 0; const far: string[] = [], hips = new Map<string, number>();
-          play(tpl, says, seconds, phase, (s, activity, views, id) => {
+          play(tpl, says, seconds, phase, holds, (s, activity, views, id) => {
             const now = bones(views, id), x = views.bodyObject(id)!.position.x;
             for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > (n.startsWith('Foot') ? ONE_FRAME_FOOT : ONE_FRAME)) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
             if (down || /^(get-down|sleep)$/.test(activity)) { down = true; const at = feet(views, id), still = activity === act && s - since > 1;
