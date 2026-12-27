@@ -1,0 +1,32 @@
+# Trial, never merged: a table of joined builds.
+name: trial l26 mend-rack
+on: { push: { branches: [trial/l26-mend-rack] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-mend-rack, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_single 6 beam_1_high_l:-5012,1481,90000 beam_1_high_r:5495,4647,330000 beam_1_low_l:-6234,-1403,240000 beam_1_low_r:1053,6141,255000 frame_1:2729,3153,30000 frame_2:-3294,5871,195000 joist_1_1:7424,-5331,300000 joist_1_2:684,-5293,225000 joist_1_3:4672,7292,15000 joist_1_4:-7844,-6208,210000 joist_1_5:1209,-4452,60000 sheet_1_1:4733,-414,30000 sheet_1_2:6219,-3440,0
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:-4757,-3708,225000 beam_1_high_r:-3315,7757,15000 beam_1_low_l:-4630,3377,255000 beam_1_low_r:-4806,-1886,255000 frame_1:-7606,4100,300000 frame_2:1574,-6028,165000 joist_1_1:2255,-3602,135000 joist_1_2:441,5497,285000 joist_1_3:-2631,-2995,150000 joist_1_4:-5047,4494,150000 joist_1_5:7778,-2151,60000 sheet_1_1:6235,7686,315000 sheet_1_2:6833,2735,165000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 6 beam_1_high_l:-5352,786,135000 beam_1_high_r:-3268,7348,60000 beam_1_low_l:4302,3748,270000 beam_1_low_r:-979,4634,75000 frame_1:7911,2157,45000 frame_2:4778,5456,15000 joist_1_1:-6032,7989,270000 joist_1_2:-3469,-1611,210000 joist_1_3:-6205,-4441,90000 joist_1_4:3329,-5462,270000 joist_1_5:1070,-7450,150000 sheet_1_1:-18,-4241,105000 sheet_1_2:6864,-2448,180000
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          ROWS
+
+          cd v2; export PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=1 "parts_anywhere::a_" > one.log 2>&1 || true
+          cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > table.log 2>&1 || true
+          grep -a "^ROW" table.log | sort -t' ' -k2n; echo "== ONE"; grep -avE "^start-up|^walk points" one.log | cut -c1-600 | tail -250; echo "== TABLE"; grep -avE "^start-up|^walk points" table.log | cut -c1-600 | tail -6000
