@@ -141,12 +141,12 @@ fn holder_meets((v, own): (Vec3, i64), (p, r): ([i64; 2], i64), by: [i64; 2]) ->
 
 impl Engine {
     /// The lift `crew` holds its part by.
-    fn lift_of(&self, crew: Id) -> Option<(Id, Micros)> {
+    pub(super) fn lift_of(&self, crew: Id) -> Option<(Id, Micros)> {
         let k = self.carries.get(&crew)?;
         Some((k.board, k.track.first()?.0))
     }
 
-    /// One pass of `crew` on its way aside. None when it has none.
+    /// One pass of `crew` on its way aside, or while it lets one of its build stand back (#11485). None when it has neither.
     pub(super) fn goes_aside(
         &mut self,
         tree: &Tree,
@@ -155,6 +155,9 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Option<Step> {
+        if let Some(said) = self.lets_them_back(tree, crew, now) {
+            return Some(Step::Waits(said));
+        }
         let mut a = self.asides.remove(&crew)?;
         if self.lift_of(crew) != Some(a.lift) {
             return None;
