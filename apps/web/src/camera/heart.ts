@@ -96,10 +96,10 @@ const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z 
 
 /** Where the most is built, or null: next to nothing is (a lamp, a few posts: from above, an empty meadow). */
 export function heartOf(stands: readonly Stand[]): Heart | null {
-  const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (built.reduce((a, s) => a + s.weight, 0) < LITTLE) return null;
-  const cells = new Map<string, Stand[]>(), key = (x: number, z: number) => `${Math.floor(x / (2 * NEAR))},${Math.floor(z / (2 * NEAR))}`;
+  const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (!built.length) return null;
+  const cells = new Map<string, Stand[]>(), cell = (x: number) => Math.floor(x / (2 * NEAR)), key = (x: number, z: number) => `${cell(x)},${cell(z)}`;
   for (const s of built) { const k = key(s.x, s.z), l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); }
-  const about = (x: number, z: number) => { const l: Stand[] = []; for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const c = cells.get(key(x + i * 2 * NEAR, z + j * 2 * NEAR)); if (c) l.push(...c); } return l; };
+  const about = (x: number, z: number) => { const l: Stand[] = []; for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const c = cells.get(`${cell(x) + i},${cell(z) + j}`); if (c) l.push(...c); } return l; };
   const share = (x: number, z: number, px: number, pz: number) => Math.exp(-((px - x) ** 2 + (pz - z) ** 2) / (2 * NEAR * NEAR));
   let best: Stand | null = null, most = 0;
   for (const s of built) {
@@ -107,6 +107,7 @@ export function heartOf(stands: readonly Stand[]): Heart | null {
     for (const o of about(x, z)) n += o.weight * share(x, z, o.x, o.z);
     if (n > most * (1 + 1e-9)) { most = n; best = s; }
   }
+  if (most < LITTLE) return null;
   // (its middle: that of what stands about it, looked for from there a few times)
   let x = best!.x, z = best!.z;
   for (let k = 0; k < 4; k++) { let a = 0, b = 0, w = 0; for (const o of about(x, z)) { const v = o.weight * share(x, z, o.x, o.z) ** 2; a += v * o.x; b += v * o.z; w += v; } x = a / w; z = b / w; }
