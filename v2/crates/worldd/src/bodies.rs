@@ -5452,6 +5452,27 @@ mod map_tests {
         });
     }
 
+    /// #11243: the turn to who gives one something takes nobody's legs from what has them: one who stands free turns, one
+    /// asleep on the ground keeps its facing.
+    #[test]
+    fn i11243_one_asleep_on_the_ground_is_not_turned() {
+        prepared(|bodies, body, _| {
+            let toward = |z| {
+                let to = Vec3::new(0, 0, z);
+                sim::controller::facing_toward(Vec3::ZERO, to).unwrap()
+            };
+            let (south, north) = (toward(1_000_000), toward(-1_000_000));
+            assert_ne!(south, north);
+            turn_free(&mut bodies.runner.controller, body, south);
+            let facing = |b: &Bodies| b.runner.controller.input(body).unwrap().facing;
+            assert_eq!(facing(bodies), south, "it stands free");
+            bodies.lie_ground(body);
+            assert!(bodies.sleeping.contains_key(&body), "it lies asleep");
+            turn_free(&mut bodies.runner.controller, body, north);
+            assert_eq!(facing(bodies), south, "asleep it keeps its facing");
+        });
+    }
+
     fn begins_an_act(bodies: &mut Bodies, body: Id) {
         let wave = SkillShape {
             name: Name::new("souls:wave").unwrap(),

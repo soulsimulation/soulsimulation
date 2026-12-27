@@ -62,12 +62,12 @@
       "takes": {
         "log": {
           "type": "thing",
-          "select": { "of": "things", "kind": "eden:firewood_log", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 }
+          "select": { "of": "things", "kind": "eden:firewood_log", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
       "needs": [
         { "need": "state", "field": "fuel", "at_most": 5, "says": "fuel_full" },
-        { "need": "hand", "holds": "eden:firewood_log" }
+        { "need": "held_by_actor", "thing": { "arg": "log" } }
       ],
       "steps": [{ "step": "walk_to", "point": "stand" }],
       "effects": [

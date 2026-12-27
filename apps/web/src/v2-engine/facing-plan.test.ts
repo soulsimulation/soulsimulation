@@ -21,8 +21,10 @@ function past(seed: number, seconds: number): Past {
     else if (what < .82) { const to = r() * 6; out.turns.push({ at: at + Math.floor(r() * 4e5), from: way, to }); at += 500_000; if (r() < .5) put(); }
     else if (what < .91) { const front = r() * 6; out.standing.push({ at, heading: front, from: way }); at += Math.floor(r() * 2e6) + TICK_US; put(); out.standing.push({ at, heading: null, from: front }); }
     else {
-      const start = at, contact = at + 700_000, seat = { height: 450, lie: false, heading: r() * 6 };
-      if (r() < .8) out.moves.push({ kind: 'sit', start, contact, end: contact + 300_000 });
+      // #11366: or it lies down, the way the page thought or another; or that is broken off before its contact
+      const lie = r() < .5, start = at + (r() < .5 ? 0 : Math.floor(r() * 4e4)), contact = at + 700_000, seat = { height: 450, lie, heading: r() * 6 }, faces = lie ? { faces: r() < .6 ? seat.heading : r() * 6 } : {};
+      if (lie && r() < .4) { const cut = start + Math.floor(r() * 6e5); out.moves.push({ kind: 'lie', start, contact, end: contact + 600_000, cut, ...faces }); put(); at = cut + 50_000; put(); at += Math.floor(r() * 2e6) + TICK_US; put(); continue; }
+      if (r() < .8) out.moves.push({ kind: lie ? 'lie' : 'sit', start, contact, end: contact + 300_000, ...faces });
       at = contact; x += .4; put(seat); at += Math.floor(r() * 3e6) + 400_000; put(seat);
       const rise: SeatMove = { kind: 'rise', start: at, contact: at + 600_000, end: at + 900_000, land: at + 1_200_000 }; if (r() < .8) out.moves.push(rise);
       at += 700_000; put(seat); at += 500_000; z += .5; put();

@@ -14,6 +14,7 @@ import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
 import { local as localStore, session as tabStore } from '../browser-storage.ts';
 import { notifyAccountChanged, watchAccountChanges } from '../account-refresh.ts';
+import { loadAlone } from '../quietly.ts';
 export { OWNED_CHANGED_EVENT } from '../account-refresh.ts';
 
 /** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
@@ -714,7 +715,7 @@ export function useV2AccountState(world: string | null = v2WorldName()): V2Accou
         const souls = accountSoulsOf(body, world, soulIdOf);
         setState({ session: s, world, status: 'ready', souls }); keepAccountSouls(world, s, souls);
         // Names/portraits are display data; the directory still authorizes every write.
-        void import('./portrait-keeper.ts').then(k => {
+        void loadAlone(() => import('./portrait-keeper.ts')).then(k => {
           if (live && pageSession() === s) return k.keepPortraits(k.keptPortraits(body, soulIdOf),
             async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }, s))?.ok === true);
         });
