@@ -1583,6 +1583,8 @@ struct Skipped {
     /// #9142: the parts its crews had no way there with. Another like them may lie where there is one: empty where it is
     /// passed over for any part.
     no_way: std::collections::BTreeSet<Id>,
+    /// #11082: each of those with what lay in its way: once that is in a place of the plan, it is brought there again.
+    amid: Vec<(Id, Id)>,
     /// #11082: whether the body named said that it stays there: with nothing changed, it is tried again more and more seldom.
     stays: bool,
 }
@@ -8106,12 +8108,15 @@ impl Assembly {
         let when = (now, named.is_empty());
         // Those brought there before for the same count too: each is tried once, not in turns for good.
         let before = self.no_way(place.0, place.1).cloned().unwrap_or_default();
+        let mut amid = (self.skipped.get(&place)).map_or_else(Vec::new, |s| s.amid.clone());
+        amid.extend(tried.iter().flat_map(|p| watch.iter().map(|w| (*p, w.0))));
         let said = self.skip_until(tree, place, reason, joins, None, when, (named, watch));
         if let Some(part) = tried
             && let Some(s) = self.skipped.get_mut(&place)
         {
             s.no_way = before;
             s.no_way.insert(part);
+            s.amid = amid;
         }
         said
     }
@@ -8186,6 +8191,7 @@ impl Assembly {
                 lifted: false,
                 stepped: false,
                 no_way: std::collections::BTreeSet::new(),
+                amid: Vec::new(),
                 stays: false,
             },
         );
@@ -8257,6 +8263,7 @@ impl Assembly {
                 .chain(&about.ours)
                 .copied()
                 .collect(),
+            amid: Vec::new(),
             about: Some(about),
             lifted: false,
             stepped: false,
@@ -8520,7 +8527,14 @@ impl Assembly {
             });
             // What is named is one of them there, and counts as they do.
             let named = thing && !s.lifted && s.also.is_empty();
-            let moved = gone || also || named || off.is_some_and(|b| !member(b));
+            // #11082: of two like parts, each in the other's way, one went into another place: the other goes in here.
+            let in_place = |t: Id| rested(tree, t).is_some_and(|r| r.0 == Some(plan) && r.1.is_some());
+            let free = s.amid.iter().filter(|(_, t)| in_place(*t));
+            let free: std::collections::BTreeSet<Id> = free.map(|(part, _)| *part).collect();
+            s.no_way.retain(|p| !free.contains(p));
+            s.amid.retain(|(p, _)| !free.contains(p));
+            let free = !free.is_empty() && s.no_way.is_empty();
+            let moved = gone || also || named || free || off.is_some_and(|b| !member(b));
             s.stepped = stepped;
             if stepped {
                 s.again.get_or_insert(now + TRIED_AGAIN_AFTER);
@@ -8867,6 +8881,39 @@ mod tests {
             assert!(!open(&mut w.asm, &w.tree), "nothing has moved");
             assert_eq!((shut(&w.asm, first), shut(&w.asm, other)), (true, true));
         }
+    }
+
+    /// #11082: two like parts, each brought once to a place where the other lay in its way. One then goes into another
+    /// place of the plan: the place is open to the one that is left, which nobody else may be there to bring.
+    #[test]
+    fn i11082_of_two_parts_in_each_others_way_the_one_left_is_brought_again() {
+        let world = |rests| {
+            let at = Vec3::new(8_000_000, 0, 3_000_000);
+            PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], rests)
+        };
+        // The same things: in the second the other one is in a place of the plan.
+        let (mut w, then) = (world(Rests::Floor), world(Rests::Slot));
+        let (plan, slot, first, other) = (w.holders[0], 1, w.bodies[1], w.stranger);
+        assert_eq!((plan, other), (then.holders[0], then.stranger));
+        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+        for (brought, lies) in [(first, other), (other, first)] {
+            let reason = Stated {
+                refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
+                tested: Some(Tested::AtRest {
+                    thing: Some(lies),
+                    loose: true,
+                }),
+            };
+            let watch = vec![(lies, rested(&w.tree, lies))];
+            let lies = (&[lies][..], watch, Some(brought));
+            (w.asm).skip_lying(&w.tree, (plan, slot), reason, joins.clone(), lies, 0);
+        }
+        let mut shut = |tree: &Tree| {
+            (w.asm).retry_skipped(tree, plan, &joins, &|_| None, TRIED_AGAIN_AFTER);
+            [first, other].map(|part| w.asm.skipped_with(plan, slot, part).is_some())
+        };
+        assert_eq!(shut(&w.tree), [true, true], "each was brought");
+        assert_eq!(shut(&then.tree), [false, true], "the one left goes in");
     }
 
     #[test]
