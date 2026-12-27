@@ -2058,6 +2058,12 @@ impl Forms {
 
     /// The intent of `body`'s run in progress, if it has one (#6482: whether the run is still the one an intent
     /// started).
+    /// Whether an act on `node` that is going on sets its field `field` when it is done (#11383).
+    pub fn will_set(&self, node: Id, field: u64) -> bool {
+        let sets = |r: &FormRun| sets_of(&r.effects).iter().any(|(k, _)| *k == field);
+        self.runs.values().any(|r| r.node == node && sets(r))
+    }
+
     pub fn run_intent(&self, body: Id) -> Option<Id> {
         let run = self.by_body.get(&body)?;
         self.runs.get(run).map(|fr| fr.intent.id)
