@@ -168,6 +168,8 @@ const RESERVED: &[Reserved] = &[
     r(173, "sim::decks::F_LAID", On::Thing),
     // #11141: the openings of a thing laid along a line that stands in the way along it.
     r(172, "sim::borders::F_OPENINGS", On::Thing),
+    // #11383: the mark of a door that stands open only for those walking through it.
+    r(174, "sim::links::F_IN_PASSING", On::Thing),
 ];
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
