@@ -3167,6 +3167,12 @@ impl Bodies {
                 out.push((id, Err(r)));
                 continue;
             }
+            if let Ask::Lie { thing } = &ask
+                && let Err(r) = self.slots.may_lie(a.body, *thing, None)
+            {
+                out.push((id, Err(r)));
+                continue;
+            }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
                 // (#8794), not told the place is taken; nor where the one left is a place taken by name only (#10926).
@@ -4432,6 +4438,8 @@ struct WindGround<'a> {
 /// How near another body a spot may be, µm: room to stand, and room to lie down.
 const ROOM: i64 = 800_000;
 const ROOM_LYING: i64 = 1_500_000;
+/// How far a spot is from ground others work on, µm (#11441): the largest class of body fits, and a walk may end short.
+const KEPT_OFF: i64 = 1_600_000;
 /// How far from where the log had it a restart looks for a clear point, µm.
 const RESTART_SEARCH: i64 = 5_000_000;
 
@@ -4443,6 +4451,13 @@ impl Ground for WindGround<'_> {
         }
         if p.frame.node == self.b.town.ground {
             return Some([p.position.x, p.position.z]);
+        }
+        // Up on what others work on: beside that, for its way off it.
+        let up = |w: &&sim::slots::worked::Worked| {
+            w.floor == self.b.town.ground && w.up.contains(&p.frame.node)
+        };
+        if let Some(w) = self.b.slots.worked().iter().find(up) {
+            return Some(w.middle);
         }
         // On a building's floor: where that is on the open ground.
         let place = self
@@ -4490,12 +4505,38 @@ impl Ground for WindGround<'_> {
     fn clear(&self, p: [i64; 2], lying: bool) -> bool {
         let room = if lying { ROOM_LYING } else { ROOM };
         self.outdoors(p)
+            && !(lying && self.b.slots.worked_at((self.b.town.ground, p), KEPT_OFF))
             && self.b.runner.controller.bodies().all(|m| {
                 let q = m.pose.position;
                 m.pose.frame.node != self.b.town.ground
                     || (i128::from(q.x - p[0])).pow(2) + (i128::from(q.z - p[1])).pow(2)
                         >= i128::from(room).pow(2)
             })
+    }
+
+    fn kept(&self, body: Id) -> bool {
+        !self.b.slots.worked().is_empty()
+            && crate::engine::join_place(&self.b.runner.controller, &self.b.slots, body)
+                .is_some_and(|at| self.b.slots.worked_at(at, self.b.radius(body)))
+    }
+
+    fn leads(&self, body: Id, [x, z]: [i64; 2]) -> bool {
+        let ground = self.b.town.ground;
+        let to = |m: &sim::mover::Body| {
+            let s = self.b.town.surfaces_for(self.b.size(body))?.get(&ground)?;
+            let at = Vec3::new(x, 0, z);
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let to = s
+                .place(body, frame, at, replica::pose::Quat::IDENTITY)
+                .ok()?;
+            // From another floor its walk finds the way down, or ends short.
+            Some(m.pose.frame.node != ground || self.b.town.may_walk_to(m, to.pose.position))
+        };
+        let m = self.b.runner.controller.body(body);
+        m.and_then(to).unwrap_or(false)
     }
 
     fn outdoors(&self, p: [i64; 2]) -> bool {
@@ -4543,6 +4584,31 @@ fn asleep_shape() -> SkillShape {
 }
 
 impl Bodies {
+    /// Who sleeps, as a site reads it (#11441): whoever the wind-down put to sleep, and whoever lies in a place of a thing.
+    pub fn sleepers(&self) -> impl Iterator<Item = Id> + '_ {
+        self.runner
+            .controller
+            .ids()
+            .filter(|b| self.asleep(*b) || self.slots.stance(*b) == Some(Stance::Lie))
+    }
+
+    /// The grounds that are worked on are `grounds` from `now` (#11441): nobody lies down on them, and whoever found no
+    /// way off one looks again.
+    pub fn work_on(&mut self, grounds: Vec<sim::slots::worked::Worked>, now: Micros) {
+        self.slots.work_on(grounds);
+        self.wind.look_again(now);
+    }
+
+    fn size(&self, body: Id) -> replica::kinds::sizes::Size {
+        let build = self.runner.controller.build(body);
+        build.map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+    }
+
+    /// `body`'s radius, µm.
+    fn radius(&self, body: Id) -> i64 {
+        self.size(body).radius_mm() * 1000
+    }
+
     /// The wind-down's moves due at body time `at` (B16): each through the moves every intent takes (a rise, N7's
     /// walk to a point on the open ground), or a lie where the body stands; each written as the world's record.
     /// Nothing is read when nothing is due: a sleeping body costs no tick time.
