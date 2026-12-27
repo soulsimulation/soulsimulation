@@ -87,10 +87,10 @@ pub(super) fn quoted(name: &str, words: &str) -> String {
 /// The acts a rule is tried with before it is taken: each of four by each of [`pace::souls`].
 pub(super) fn tried() -> impl Iterator<Item = Asked> {
     let acts = [
-        ("take", "eden:apple", 1),
-        ("sit", "eden:chair", 0),
-        ("accept", "eden:cup", 1),
-        ("wave", "eden:humanoid", 0),
+        ("take", "own:thing", 1),
+        ("sit", "own:place", 0),
+        ("accept", "own:thing", 1),
+        ("wave", "own:body", 0),
     ];
     (acts.into_iter().cycle())
         .zip(pace::souls())
