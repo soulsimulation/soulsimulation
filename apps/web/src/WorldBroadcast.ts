@@ -725,6 +725,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
+      if (this.over && !this.stage.arriving) this.stage.arriving = 'choosing'; // (#11377: from its first picture on, or that one sets a lens of its own)
       const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, shown: view?.fov, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (this.overview && out && out !== 'reject' && 'round' in out) { this.stage.refuse(); out = film(); }

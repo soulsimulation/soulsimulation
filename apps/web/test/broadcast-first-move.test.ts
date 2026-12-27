@@ -160,6 +160,13 @@ test('it arrives at the whole group: every head well inside the picture, with th
     const off = Math.max(...[.3, .4, .5, .6, .7, .75, .8, .85, .9, .95, 1].filter(x => !fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], x))), 0);
     all++; if (n < NEAR.back) assert.ok(off < .85, `${aspect} ${scale} ${k} ${far}: ${n}, ${off}, lens ${d.fov}`); else most++;
   }
+  // (a wide from 22 m off, as a real page had it: nobody is a few pixels tall)
+  for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M'] as const) for (let k = 0; k < 24; k++) {
+    const b = k * Math.PI / 12, m = { t: 0, pose: { eye: [Math.cos(b) * 21, 7.7, Math.sin(b) * 21], look: [0, 1, 0], fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still' } } as unknown as MoveIn;
+    const l = new Lens(), n = l.nearer(m, m.ask!), e = l.stand(m, n); let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: e } });
+    const tall = 1.75 / (2 * apart(e, [fire[0][0], .9, fire[0][2]]) * Math.tan(22.5 * Math.PI / 180));
+    assert.ok(tall > (aspect > 1 ? .22 : .15), `${aspect} ${scale} ${k}: a Soul fills ${tall.toFixed(2)} of the height`); assert.ok(fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], .85)), `${aspect} ${scale} ${k}: heads`); assert.ok(Math.abs(d.fov - 45) < .01);
+  }
   assert.ok(nearer > 20 && most < all / 10, `${all}: ${nearer} nearer, ${back} further back, ${most} as far as it goes`);
 });
 
@@ -189,6 +196,7 @@ test('the real planner: on the way it cuts nowhere and keeps the lens; it arrive
       const p = out.pose; if (t > 3 && t < 29.9) { assert.ok(!p.cut, `${what}: a cut at ${t.toFixed(1)}`); assert.ok(Math.abs(p.fov - 45) < .01, `${what}: lens ${p.fov} at ${t.toFixed(1)}`); assert.equal(out.beat.kind, 'scene', what); beat ||= String((out.beat as unknown as Beat).why); assert.equal((out.beat as unknown as Beat).why, beat, `${what} at ${t.toFixed(1)}`);
         assert.ok(apart(p.eye, last!.eye) < .2, `${what}: a jump at ${t.toFixed(1)}`); }
       if (t > 14.9 && t < 29.9 && aspect > 1) for (const [id, q] of Object.entries(at)) assert.ok(onScreen(p.eye, p.look, p.fov, aspect, [q[0], q[1] + 1.7, q[2]], .85), `${what}: ${id} at the edge at ${t.toFixed(1)}`);
+      if (t > 14.9 && t < 29.9 && aspect > 1) { const tall = 1.75 / (2 * apart(p.eye, [at.a[0], .9, at.a[2]]) * Math.tan(p.fov * Math.PI / 360)); assert.ok(tall > .22 && tall < .6, `${what}: a Soul fills ${tall.toFixed(2)} of the height at ${t.toFixed(1)}`); }
       last = { eye: [...p.eye] as unknown as V3, look: [...p.look] as unknown as V3 }; if (p.cut) cutAt = t; eye = p.eye as V3; look = p.look as V3;
     }
   }
@@ -205,4 +213,10 @@ test('a first scene too far from the overview: no travel over the land, a cut to
   // (carried off while the camera is on its way)
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' } }, f = await film(await page(souls), 0, 16, t => { if (t > 6) souls.a.p = [900, 0, 0]; });
   assert.ok(f.some(q => q.shot === 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(apart(f.at(-1)!.pose.target, [900, 1, 0]) < 3);
+});
+
+test('the planner is told that it only prepares an arrival from the first picture it films, and until the camera is there', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { arriving?: unknown; shot(...a: unknown[]): unknown } }).stage, film0 = stage.shot.bind(stage), told: unknown[] = [];
+  stage.shot = (...a) => { if (told.at(-1) !== (stage.arriving || false)) told.push(stage.arriving || false); return film0(...a); };
+  await film(p, 0, 20); assert.deepEqual(told, ['choosing', 'going', false]);
 });

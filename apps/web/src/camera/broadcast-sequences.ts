@@ -527,8 +527,9 @@ function apart(e: Vec3, a: Vec3, b: Vec3): number {
   return Math.acos(Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1))) / D;
 }
 
-/** #11377 (`Lens.nearer`): how far from the middle of the picture a head may be (1: its edge), and how far back the camera goes for it. */
-export const NEAR = { inside: 0.8, back: 1.4 } as const;
+/** #11377 (`Lens.nearer`): how far from the middle of the picture a head may be (1: its edge), how far back the camera goes for it, and the
+ *  share of the picture's height the shot's first Soul fills at least where every head allows it. */
+export const NEAR = { inside: 0.8, back: 1.4, fills: 0.3 } as const;
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): on a cut the lens is set
  *  so the shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and an
@@ -604,10 +605,10 @@ export class Lens extends Moves {
     return [c[0] + (e[0] - c[0]) * k, c[1] + (e[1] - c[1]) * k, c[2] + (e[2] - c[2]) * k];
   }
   /** #11377: how much nearer (a share of its distance) the camera must stand for the lens on screen to show what the lens a cut
-   *  would set shows. No nearer than 2.5 m, nor than keeps the head of every Soul of the shot well in the picture, for which it
+   *  would set shows, and its Souls at a good size, whatever scale is asked. No nearer than 2.5 m, nor than keeps the head of every Soul of the shot well in the picture, for which it
    *  stands up to `NEAR.back` of its distance. */
   nearer(m: MoveIn, a: Ask): number {
-    const look = this.centre(m, a) ?? m.pose.look, half = (deg: number) => Math.tan((deg * D) / 2), k = half(this.right(m, a, look)) / half(m.shown || m.pose.fov), d = Math.hypot(m.pose.eye[0] - look[0], m.pose.eye[1] - look[1], m.pose.eye[2] - look[2]);
+    const look = this.centre(m, a) ?? m.pose.look, half = (deg: number) => Math.tan((deg * D) / 2), k = half(Math.min(this.right(m, a, look), this.fill(m, NEAR.fills, look) * m.pose.fov)) / half(m.shown || m.pose.fov), d = Math.hypot(m.pose.eye[0] - look[0], m.pose.eye[1] - look[1], m.pose.eye[2] - look[2]);
     let at = k > 0 ? Math.min(1, Math.max(k, 2.5 / d)) : 1;
     const heads = () => { const eye = this.stand(m, at); return m.souls.every((p) => onScreen(eye, look, m.shown || m.pose.fov, m.aspect, [p[0], p[1] + 1.7, p[2]], NEAR.inside)); };
     while (at < NEAR.back && !heads()) at = Math.min(NEAR.back, at + 0.025);
