@@ -47,7 +47,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use replica::effects::{
@@ -618,6 +618,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
+        | Bound::Offer { .. }
         | Bound::Here => Vec::new(),
         Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
@@ -1666,6 +1667,11 @@ impl Cx<'_> {
                 Audience::Everyone,
                 Body::Changes(Vec::new()),
             )]),
+            // The world makes the give itself (`Forms::emit`, #10932): here it is only asked whether there is one to make.
+            Bound::Offer { kind, to, .. } => self.offered(kind, to).map(|_| {
+                let nothing = Body::Changes(Vec::new());
+                vec![(self.node, Audience::Everyone, nothing)]
+            }),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",
@@ -1678,6 +1684,55 @@ impl Cx<'_> {
                 )]),
             },
         }
+    }
+
+    /// What an `offer` of kind `kind` to the holders of role link `to` offers, and whom it asks (#10932): the first thing
+    /// of the kind in the body's hands that everybody sees and no other run has in use, and every holder of that role
+    /// but the body itself. `not-held`, `offer-not-for-all` (each it holds is shown to some alone), `offer-to-nobody`.
+    pub fn offered(&self, kind: &Name, to: &Name) -> R<(Id, BTreeSet<Id>)> {
+        let mut held: Vec<Id> = self.view.held_by(self.body);
+        held.retain(|t| {
+            let of = self.view.kind(*t);
+            of.is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                && !self.reserved.iter().any(|r| self.view.within(*r, *t))
+        });
+        if held.is_empty() {
+            return refuse(
+                "not-held",
+                format!(
+                    "{} holds no {}; next: take one in hand, then ask again",
+                    show(self.body),
+                    plain(kind.as_str())
+                ),
+            );
+        }
+        let Some(thing) = (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
+        else {
+            return refuse(
+                "offer-not-for-all",
+                format!(
+                    "the {} {} holds is not shown to everybody; next: give it yourself",
+                    plain(kind.as_str()),
+                    show(self.body)
+                ),
+            );
+        };
+        let mut asked: BTreeSet<Id> =
+            super::links::holders(&self.view, self.node, std::slice::from_ref(to))
+                .into_iter()
+                .collect();
+        asked.remove(&self.body);
+        if asked.is_empty() {
+            return refuse(
+                "offer-to-nobody",
+                format!(
+                    "nobody else holds {} at {}; next: wait until somebody joins there, or keep it",
+                    to.as_str(),
+                    show(self.node)
+                ),
+            );
+        }
+        Ok((thing, asked))
     }
 
     /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body

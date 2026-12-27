@@ -15,7 +15,7 @@ use replica::world_model::Audience;
 
 use super::{BOOK, CHAIR, PAIR, World, crew, family, header, n, part, rules, world};
 use crate::activity::Activities;
-use crate::activity::offer::GIVEN;
+use crate::activity::offer::{ASK_AGAIN, GIVEN};
 use crate::slots::hands::{hands, transfer};
 
 impl World {
@@ -553,4 +553,91 @@ fn i11243_one_who_is_at_something_is_not_turned() {
     w.take(2, offer, 3_000).expect("accepted");
     w.acts.gives_written(|_| false);
     assert_eq!(turning(&mut w), [(vec![two[1]], two)]);
+}
+
+/// #10932: whom a step of an activity may ask for its actor. Not one with whom a give is open, whichever of the two asked;
+/// not one who said no to that giver, or let its give lapse, for a minute after; another giver may ask it all the same,
+/// and a Soul's own give is never held back.
+#[test]
+fn i10932_a_step_leaves_alone_whoever_did_not_want_the_last_one() {
+    let mut w = world(3, 62);
+    let [a, b, c] = [0, 1, 2].map(|k| w.bodies[k]);
+    let may = |w: &World, giver: Id, at: Micros| {
+        w.acts.may_be_handed(giver, BTreeSet::from([a, b, c]), at)
+    };
+    let book = w.hold(0, 0);
+    let theirs = w.hold(1, 0);
+    assert_eq!(may(&w, a, 1_000), BTreeSet::from([b, c]), "never itself");
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    assert_eq!(may(&w, a, 2_000), BTreeSet::from([c]), "one is open");
+    assert_eq!(may(&w, b, 2_000), BTreeSet::from([c]), "nor the other way");
+    assert_eq!(may(&w, c, 2_000), BTreeSet::from([a, b]));
+
+    let ask = w.ask(1, 3_000);
+    w.acts
+        .decline(&mut w.tree, &mut w.due, ask, b, offer)
+        .expect("declined");
+    let again = 3_000 + ASK_AGAIN;
+    assert_eq!(may(&w, a, again - 1), BTreeSet::from([c]), "it said no");
+    assert_eq!(may(&w, b, 4_000), BTreeSet::from([a, c]), "it may ask");
+    assert_eq!(may(&w, c, 4_000), BTreeSet::from([a, b]), "another may");
+    assert_eq!(may(&w, a, again), BTreeSet::from([b, c]), "a minute on");
+
+    // A Soul's own give, within the minute; nobody answers it.
+    w.give(0, 1, book, 5_000).expect("its own give is made");
+    w.lapse_until(1_000_000_000);
+    assert_eq!(w.held_by(book).0, Some(a), "the giver's all along");
+    assert_eq!(w.held_by(theirs).0, Some(b));
+    let lapsed = (w.acts.stream.iter())
+        .filter_map(|e| Some((e.envelope.at, e.events.as_ref()?.first()?.name.clone())))
+        .find(|(_, n)| n.as_str() == replica::activity::OFFER_LAPSED)
+        .expect("lapsed")
+        .0;
+    let until = lapsed + ASK_AGAIN;
+    assert_eq!(may(&w, a, until - 1), BTreeSet::from([c]), "it let it lie");
+    assert_eq!(may(&w, a, until), BTreeSet::from([b, c]));
+}
+
+/// #10932: a give whose entries are refused where they are written was told to nobody, so there is none; one that was
+/// written stays, whatever its act writes later.
+#[test]
+fn i10932_a_give_that_was_not_written_is_none() {
+    let mut w = world(2, 63);
+    let book = w.hold(0, 0);
+    let before = w.tree.frozen();
+    let next = w.acts.next;
+    let gives = |w: &mut World, at: Micros| {
+        let ask = w.ask(0, at);
+        let (body, asked) = (w.bodies[0], BTreeSet::from([w.bodies[1]]));
+        let offer = w.acts.offer(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.due,
+            ask,
+            body,
+            &n(PAIR),
+            &n("test:first"),
+            w.root,
+            asked,
+            Some(book),
+        );
+        (ask.intent, offer.expect("offered"))
+    };
+    let (act, offer) = gives(&mut w, 1_000);
+    w.tree = before;
+    w.acts.next = next;
+    w.acts.give_unwritten(&mut w.due, act).expect("forgotten");
+    assert_eq!(
+        w.take(1, offer, 2_000).expect_err("there is none").name,
+        "offer-missing"
+    );
+    assert!(w.due.fire(1_000_000_000).is_none(), "nor does it lapse");
+    let to = BTreeSet::from([w.bodies[1]]);
+    assert_eq!(w.acts.may_be_handed(w.bodies[0], to.clone(), 2_000), to);
+
+    let (act, offer) = gives(&mut w, 3_000);
+    w.acts.gives_written(|_| false);
+    w.acts.give_unwritten(&mut w.due, act).expect("kept");
+    assert_eq!(w.take(1, offer, 4_000).expect("accepted"), offer);
+    assert_eq!(w.held_by(book).0, Some(w.bodies[1]));
 }
