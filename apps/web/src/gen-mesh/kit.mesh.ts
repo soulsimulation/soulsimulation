@@ -195,10 +195,11 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     if (k.startsWith('water')) return rippleMaterial(matForBase(k)); // W2: fountain water ripples
     return matForBase(k);
   };
+  const gain = typeof ctx.args?.glow_gain === 'number' ? ctx.args.glow_gain : 1; // a creator's glow of a dark paint shines stronger (v2-engine/own-lights.ts)
   const matForBase = (k: string): THREE.Material => {
     if (args.v !== 2) return k === 'glass' ? ctx.materials.get('glass', undefined, { vertexColors: true }) : k === 'water' ? ctx.materials.get('water', undefined, { vertexColors: true }) : k === 'glow' ? ctx.materials.get('emissive', undefined, { vertexColors: true, glow: 0.8 }) : ctx.materials.get('paint', undefined, { vertexColors: true });
     const [kind, level] = k.split(':');
-    return ctx.materials.get(kind as KitShape['material'], undefined, { vertexColors: true, glow: [0, 0.2, 0.4, 0.65, 1][Number(level)], vertexGlow: true, ...(kind === 'metal' ? { finish: 'kit-metal' as const } : {}), surface: kitClassSurface(k, surfaces) });
+    return ctx.materials.get(kind as KitShape['material'], undefined, { vertexColors: true, glow: [0, 0.2, 0.4, 0.65, 1][Number(level)] * gain, vertexGlow: true, ...(kind === 'metal' ? { finish: 'kit-metal' as const } : {}), surface: kitClassSurface(k, surfaces) });
   };
   for (const [k, geos] of byClass) { const mesh = new THREE.Mesh(merge(geos), matFor(k)); mesh.castShadow = args.v === 2 ? !k.startsWith('glass:') && !k.startsWith('water:') : /^solid( trunk| foliage)?$/.test(k); mesh.receiveShadow = true; mesh.name = `kit:${k}`; const sway = / (trunk|foliage)$/.exec(k)?.[1]; if (sway) mesh.userData.edenWindMode = sway === 'trunk' ? 'trunk' : 'crown'; root.add(mesh); }
   // XP8 hook: faces (text, this world's images, seeded glass/mosaic) sit on their shapes; role faces follow the pivot below.

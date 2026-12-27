@@ -246,7 +246,8 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
   const whole = make.kind === 'gen' && !boxed && !ours && m[1] !== 'eden' && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
   if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
-  const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours, (make.args as Json).looks_table) : null;
+  const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours as Record<string, string>, (make.args as Json).looks_table) : null;
+  if (shine && shine.gain > 1) make.args = { ...make.args, glow_gain: shine.gain };
   const lights = shine?.lights ?? (upload ? saidLights(obj(entry.looks)!.lights) : []);
   if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   // The layer caches definitions by ref. A late world appearance can replace a build's board
@@ -270,7 +271,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
-    ...(shine ? { shine: shine.parts } : {}), ...(cover ? { cover } : {}),
+    ...(shine?.lights.length ? { shine: shine.parts } : {}), ...(cover ? { cover } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }

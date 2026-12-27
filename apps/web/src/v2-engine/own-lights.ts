@@ -7,7 +7,7 @@ import { declaredState, looks } from '../../../../packages/form-rules/src/looks.
 
 type Shape = Record<string, unknown> & { at?: unknown };
 type Light = { color: string; range: number; at: [number, number, number] };
-export type OwnLights = { lights: Light[]; /** The parts that shine: each its role, or null for a fixed one that always does. */ parts: (string | null)[] };
+export type OwnLights = { /** How much stronger its glow is drawn than its paint alone would (kit.mesh.ts `glow_gain`): 1, 2 or 4. */ gain: number; lights: Light[]; /** The parts that shine: each its role, or null for a fixed one that always does. */ parts: (string | null)[] };
 
 /** As many lights as a def may name. */
 const MOST = 8;
@@ -45,16 +45,21 @@ const bright = (rgb: readonly number[]) => (Math.max(...rgb) / 255) ** 2.2;
 
 export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<string, string>> = {}, table: unknown = null): OwnLights | null {
   const burns = new Set((Array.isArray(table) ? (table as LookRow[]) : []).filter((r) => r?.do === 'flame').map((r) => r.part));
-  const found: { at: [number, number, number]; rgb: number[]; side: number; weight: number; part: string | null }[] = [];
+  const found: { at: [number, number, number]; rgb: number[]; side: number; weight: number; fire: boolean; part: string | null }[] = [];
   for (const s of shapes as readonly Shape[]) {
-    const fire = typeof s.role === 'string' && burns.has(s.role), at = nums(s.at);
-    const glow = typeof s.glow === 'number' ? s.glow : fire || s.material === 'emissive' ? 1 : 0;
+    const fire = s.role === 'flame' || (typeof s.role === 'string' && burns.has(s.role)), at = nums(s.at);
+    const glow = fire ? 1 : typeof s.glow === 'number' ? s.glow : s.material === 'emissive' ? 1 : 0;
     if (glow <= 0 || at.length !== 3 || s.when !== undefined) continue;
     const named = typeof s.tint === 'string' ? palette[s.tint] : undefined, own = typeof s.color === 'string' ? s.color : undefined;
     const c = fire ? FIRE : [named, own].find((x) => x && HEX.test(x)) ?? '#ffe9c4';
     const rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), side = area(s), weight = side * glow * bright(rgb);
-    if (weight > 0) found.push({ at: shiningAt(s, at), rgb, side, weight, part: typeof s.role === 'string' ? s.role : null });
+    if (weight > 0) found.push({ at: shiningAt(s, at), rgb, side, weight, fire, part: typeof s.role === 'string' ? s.role : null });
   }
+  if (!found.length) return null;
+  // what lights the grass is the brightest thing there: a glow of a dark paint shines stronger, in three steps (each is a
+  // material of its own)
+  const lit = found.filter((f) => !f.fire), much = lit.reduce((n, f) => n + f.side, 0), pale = much ? lit.reduce((n, f) => n + f.side * bright(f.rgb), 0) / much : 1;
+  const gain = pale < 0.2 ? 4 : pale < 0.45 ? 2 : 1;
   found.sort((a, b) => b.weight - a.weight);
   const reach = (weight: number) => Math.min(FURTHEST, 13 * Math.sqrt(Math.sqrt(weight)));
   // the strongest first; what shines in about the same colour within a good part of a light's own reach adds to it and makes
@@ -75,7 +80,7 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
     const heart = [0, 1, 2].map((i) => mean((f) => f.at[i])), off = (f: (typeof found)[number]) => Math.hypot(...f.at.map((x, i) => x - heart[i])), at = of.reduce((a, f) => (off(f) < off(a) ? f : a)).at;
     return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: at.map((x) => Math.round(x * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
   }).sort((a, b) => b.range - a.range).slice(0, MOST);
-  return lights.length ? { lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] } : null;
+  return { gain, lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] };
 }
 
 /** Whether any of the parts that shine does in this state, as the kind's looks table draws them. */
