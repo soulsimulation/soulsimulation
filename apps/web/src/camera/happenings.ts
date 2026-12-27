@@ -14,7 +14,7 @@
 //   h.next(t, within)              // what is known, or fairly guessed, to end or begin after t, within so long; soonest first
 //   h.announced(t)                 // who is asked to what, who is on the way to what
 //   h.of(body, t)                  // what goes on at t that this body takes part in
-import type { NodeRec } from '../v2-engine/source/source.ts';
+import { USES, type NodeRec } from '../v2-engine/source/source.ts';
 import { isTalk, type Told } from '../v2-engine/source/told-record.ts';
 
 const S = 1_000_000;
@@ -116,7 +116,7 @@ export class Happenings {
       here.add(n.id);
       if (n.crewMembers && !isTalk(n.kind)) crews.add(n.id);
       if (n.slot !== null && n.slot !== undefined) seated.set(n.id, n.parent ?? null);
-      if (n.soul || plain(n.kind) === 'body') for (const [type, other] of n.links ?? []) if (type.split('@')[0] === 'souls:reserves') uses.set(n.id, other);
+      if (n.soul || plain(n.kind) === 'body') for (const [type, other] of n.links ?? []) if (USES.has(type.split('@')[0])) uses.set(n.id, other);
     }
     if (!s.told?.all) for (const h of this.all.values()) {
       const held = h.what === 'activity' ? crews.has(h.id) : h.what === 'act' ? uses.get(h.who[0]) === h.target && h.target !== null : h.what === 'seat' ? seated.has(h.who[0]) && (h.target === null || seated.get(h.who[0]) === h.target) : h.what !== 'walk' && h.what !== 'move' && here.has(h.who[0]);
