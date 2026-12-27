@@ -226,7 +226,7 @@ export class V2Bridge {
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -538,7 +538,10 @@ export class V2Bridge {
       // A placed body with no motion yet stands where its record has it.
       else if (n.parent) this.sample(n.id, n.parent, n.slot, n.at ?? 0, n.pos);
       // #11275: its own posture changes without a step: dated by when it is seen, not by its last motion
-      const own = this.tracks.get(n.id), as = own && groundPosture(n.slot, n.fields && (thingState(n)?.posture ?? n.fields[28]));
+      // (what a place held it in stays on its record until it has got up from there: on no ground meanwhile)
+      const own = this.tracks.get(n.id), says = n.fields && (thingState(n)?.posture ?? n.fields[28]);
+      if (own && (n.slot !== null || own.placed !== says)) own.placed = n.slot !== null ? says : undefined;
+      const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
