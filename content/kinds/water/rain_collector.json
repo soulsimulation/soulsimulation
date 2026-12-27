@@ -60,10 +60,10 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "into": { "type": "thing", "select": { "of": "things", "kind": "eden:pitcher", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "into": { "type": "thing", "select": { "of": "things", "kind": "eden:pitcher", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
-        { "need": "hand", "holds": "eden:pitcher" },
+        { "need": "held_by_actor", "thing": { "arg": "into" } },
         { "need": "state", "field": "water", "at_least": 1 }
       ],
       "steps": [

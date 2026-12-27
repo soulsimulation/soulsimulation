@@ -376,6 +376,7 @@
       "takes": {
         "spot": {
           "type": "thing",
+          "default": "me",
           "select": {
             "of": "things",
             "in": "here",
@@ -415,6 +416,7 @@
       "takes": {
         "spot": {
           "type": "thing",
+          "default": "me",
           "select": {
             "of": "things",
             "in": "here",
@@ -454,6 +456,7 @@
       "takes": {
         "spot": {
           "type": "thing",
+          "default": "me",
           "select": {
             "of": "things",
             "in": "here",
