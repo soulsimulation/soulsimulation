@@ -487,7 +487,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   // until it is handed in, or broken off, the way it goes to lie is the drawing's. Broken off, it turns to where the world has it, or back
   for (const native of turns) {
     const m = moves.find(m => m.faces !== undefined && native.at > m.start && native.at <= Math.min(m.cut ?? Infinity, m.contact + TICK_US));
-    const at = !m ? native.at : m.cut !== undefined && m.cut < m.contact ? m.cut + 1 : -Infinity; if (at > after) events.push({ at, native });
+    const at = !m ? native.at : neverIn(m, sitSeat(samples, m)) ? m.cut! + 1 : -Infinity; if (at > after) events.push({ at, native });
   }
   // #9637: the turn a walk to a thing ends with, begun over its last steps; they turn it no more, nor does the world's record of it
   for (const { turn, stop } of arriving) if (turn && turn.at > after) events.push({ at: turn.at, native: turn, until: stop });
@@ -507,7 +507,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
     // into another, it turns on from there
     const to = m.faces ?? seat?.seat?.heading; if (to === undefined || seat?.seat?.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: to });
-    if ((!seat || seat === m.goes) && m.cut !== undefined && m.cut <= m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
+    if (neverIn(m, seat)) { if (m.cut! > after) events.push({ at: m.cut!, back: true }); continue; }
     if (seat) sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
@@ -834,6 +834,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   };
 }
 
+/** Whether `m` ended before the world had the body in its place, or at that very moment: refused into it. `seat`: `sitSeat` of it. */
+const neverIn = (m: SeatMove, seat: WorldSample | null) => (!seat || seat === m.goes) && m.cut !== undefined && m.cut <= m.contact;
 /** P5d: a recorded sit's seat, the body's first seated sample from its start to a tick after its contact. */
 function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
   for (let i = firstFrom(s, m.start); i < s.length; i++) {
