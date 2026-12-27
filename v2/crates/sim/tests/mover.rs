@@ -774,6 +774,36 @@ fn level_chord_counts_a_top_on_a_top() {
     assert!(level_chord(&s, &stands(850_000), to(1_150_000, 300_000)));
 }
 
+/// #11089: a body on the last µm of a path, a low box or a deck stands on it, at each edge and corner, walks level along
+/// each, and 1 µm off it stands on what is there. At the edges of a quay's greatest x and z it stood on the sea floor.
+#[test]
+fn a_body_on_the_last_of_a_top_stands_on_the_top() {
+    [30_000, 300_000, 6_000_000].map(stands_to_the_last);
+}
+
+fn stands_to_the_last(y: i64) {
+    let (lo, hi) = (500_000, 1_500_000);
+    let ring = vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+    let deck = sim::ground::scene::Surface { y, ring };
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&[deck]));
+    let stands = |x, z| chord_body(&s, Vec3::new(x, 0, z));
+    for (a, b) in [
+        ([lo, lo], [hi, lo]),
+        ([hi, lo], [hi, hi]),
+        ([hi, hi], [lo, hi]),
+        ([lo, hi], [lo, lo]),
+    ] {
+        let on = stands(a[0], a[1]);
+        assert_eq!(on.pose.position.y, y, "at {a:?}");
+        let along = Vec3::new(b[0], y, b[1]);
+        assert!(level_chord(&s, &on, along), "along {a:?} to {b:?}");
+        let middle = [0, 1].map(|k| (a[k] + b[k]) / 2);
+        let out = [0, 1].map(|k| middle[k] + (middle[k] - 1_000_000).signum());
+        assert_eq!(stands(middle[0], middle[1]).pose.position.y, y, "{middle:?}");
+        assert_eq!(stands(out[0], out[1]).pose.position.y, 0, "{out:?}");
+    }
+}
+
 /// #8710: a cover bears on a level chord only where its bounds hold the point, as in the height read. A chord that
 /// leaves a wide triangle by a slanted edge has an exact crossing with a large denominator. Tested against the ring
 /// of a low cover that lies beside the chord's line but well beyond its end, that arithmetic left what an i128
