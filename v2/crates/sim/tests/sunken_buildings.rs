@@ -98,7 +98,9 @@ fn world(foot: i64, h: House, land: &Land) -> String {
         solids.push(format!("[{middle},2890,{half},110,0,{head},{wall}]"));
     }
     let floor = |l: i64, y: i64, [z0, z1]: [i64; 2], x: i64| {
-        format!(r#"{{"level":{l},"y":{y},"polygon":[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]}}"#)
+        format!(
+            r#"{{"level":{l},"y":{y},"polygon":[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]}}"#
+        )
     };
     let inside = [-2_780, 2_780];
     let mut floors = vec![floor(0, 100, inside, 4_280), floor(1, up, inside, 4_280)];
@@ -158,18 +160,27 @@ fn walked(foot: i64, h: House, land: &Land, from: [i64; 2], to: To) -> Result<()
     let im = import_eden::load(&world(foot, h, land)).expect("the house loads");
     let (mut t, nodes) = common::town_of(im, b"souls/sunken-buildings/1");
     let lower: Id = {
-        let kids = t.tree.children(t.tree.handle(nodes["house"]).unwrap()).unwrap();
+        let kids = t
+            .tree
+            .children(t.tree.handle(nodes["house"]).unwrap())
+            .unwrap();
         let mut floors = kids.iter().filter_map(|&c| t.tree.node(c));
         let floor = floors.find(|n| plain(n.kind().as_str()) == FLOOR);
         floor.expect("a floor").id()
     };
-    let me = stand(&t, id(1), nodes["ground"], Vec3::new(from[0] * 1_000, 0, from[1] * 1_000));
+    let me = stand(
+        &t,
+        id(1),
+        nodes["ground"],
+        Vec3::new(from[0] * 1_000, 0, from[1] * 1_000),
+    );
     let (node, at) = match to {
         To::Inside => (lower, Vec3::new(1_000_000, 100_000, 0)),
         To::Outside([x, z]) => (nodes["ground"], Vec3::new(x * 1_000, 0, z * 1_000)),
     };
     let went = walk(&mut Runner::new(50_000), &mut t, me, 1_400_000, node, at);
-    went.map(|_| ()).map_err(|e| format!("{}: {}", e.name, e.detail))
+    went.map(|_| ())
+        .map_err(|e| format!("{}: {}", e.name, e.detail))
 }
 
 const YARD: [i64; 2] = [0, 14_000];
@@ -182,7 +193,9 @@ fn enter(houses: &[(&str, House)], feet: &[i64]) {
             for up in [2_900, 3_100] {
                 let h = House { up, ..*h };
                 if let Err(e) = walked(foot, h, &level_to(foot as i32), YARD, To::Inside) {
-                    shut.push(format!("{what}, its foot at {foot} mm, its upper floor {up} mm over it: {e}"));
+                    shut.push(format!(
+                        "{what}, its foot at {foot} mm, its upper floor {up} mm over it: {e}"
+                    ));
                 }
             }
         }
@@ -191,22 +204,46 @@ fn enter(houses: &[(&str, House)], feet: &[i64]) {
 }
 
 fn houses() -> [(&'static str, House); 6] {
-    let porch = House { porch: 4_600, ..PLAIN };
-    let balcony = House { balcony: true, ..porch };
-    let open = House { head: (i64::MAX, [0, 0]), ..PLAIN };
+    let porch = House {
+        porch: 4_600,
+        ..PLAIN
+    };
+    let balcony = House {
+        balcony: true,
+        ..porch
+    };
+    let open = House {
+        head: (i64::MAX, [0, 0]),
+        ..PLAIN
+    };
     [
         ("a plain house", PLAIN),
         ("only the storey above over the door", open),
         ("a porch", porch),
         ("a balcony over the porch", balcony),
-        ("a balcony with rails over the porch", House { rails: true, ..balcony }),
-        ("a balcony with rails and no porch", House { rails: true, balcony: true, ..PLAIN }),
+        (
+            "a balcony with rails over the porch",
+            House {
+                rails: true,
+                ..balcony
+            },
+        ),
+        (
+            "a balcony with rails and no porch",
+            House {
+                rails: true,
+                balcony: true,
+                ..PLAIN
+            },
+        ),
     ]
 }
 
 #[test]
 fn i11408_a_house_in_a_hollow_is_entered() {
-    let feet = [0, -200, -290, -310, -500, -1_000, -1_081, -1_099, -1_114, -1_190, -1_210, -2_000, -4_300];
+    let feet = [
+        0, -200, -290, -310, -500, -1_000, -1_081, -1_099, -1_114, -1_190, -1_210, -2_000, -4_300,
+    ];
     enter(&houses(), &feet);
 }
 
@@ -251,11 +288,28 @@ fn i11408_a_beam_over_a_door_on_a_slope_leaves_the_room_there_is_at_the_door() {
 fn i11408_the_way_under_a_balcony_is_as_open_in_a_hollow_as_on_level_ground() {
     for foot in [-2_000, -1_200, -1_100, -500, 0, 1_100] {
         let under = |up: i64| {
-            let h = House { up, balcony: true, ..PLAIN };
-            walked(foot, h, &level_to(foot as i32), YARD, To::Outside([3_000, 3_900]))
+            let h = House {
+                up,
+                balcony: true,
+                ..PLAIN
+            };
+            walked(
+                foot,
+                h,
+                &level_to(foot as i32),
+                YARD,
+                To::Outside([3_000, 3_900]),
+            )
         };
-        assert_eq!(under(2_900), Ok(()), "under a balcony 2.9 m up, foot {foot}");
-        assert!(under(1_700).is_err(), "under a balcony 1.7 m up, foot {foot}");
+        assert_eq!(
+            under(2_900),
+            Ok(()),
+            "under a balcony 2.9 m up, foot {foot}"
+        );
+        assert!(
+            under(1_700).is_err(),
+            "under a balcony 1.7 m up, foot {foot}"
+        );
     }
 }
 
@@ -263,9 +317,24 @@ fn i11408_the_way_under_a_balcony_is_as_open_in_a_hollow_as_on_level_ground() {
 /// from the shore, and its balcony is over the deck, not over the bed.
 #[test]
 fn i11408_a_house_on_a_pier_over_a_deep_bed_is_read_as_before() {
-    let bed = |x: i32, z: i32| if x.abs() < 12 && z.abs() < 12 { -3_000 } else { 0 };
-    let pier = House { porch: 14_000, balcony: true, rails: true, ..PLAIN };
+    let bed = |x: i32, z: i32| {
+        if x.abs() < 12 && z.abs() < 12 {
+            -3_000
+        } else {
+            0
+        }
+    };
+    let pier = House {
+        porch: 14_000,
+        balcony: true,
+        rails: true,
+        ..PLAIN
+    };
     assert_eq!(walked(0, pier, &bed, [0, 20_000], To::Inside), Ok(()));
-    let low = House { up: 1_700, head: (1_600, [-600, 600]), ..pier };
+    let low = House {
+        up: 1_700,
+        head: (1_600, [-600, 600]),
+        ..pier
+    };
     assert!(walked(0, low, &bed, [0, 20_000], To::Inside).is_err());
 }
