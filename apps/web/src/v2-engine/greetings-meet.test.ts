@@ -358,3 +358,15 @@ test('#11350: who greets from a seat takes the arm round their own trunk, on whi
     assert.ok(jump < 0.16, `the elbow goes ${(jump * 100).toFixed(0)} cm in one picture`);
   });
 });
+
+test('#11350: the hand that greets from a seat sets out from the lap and comes back there, never through or under the thigh', async (t) => {
+  for (const move of Object.keys(MET)) for (const [dressed, what] of [[undefined, 'two as they come'], [[14, 18], 'the tallest on the seat'], [[18, 14], 'the smallest on the seat']] as const) for (const aside of [0, 90, -90]) await t.test(`${move}, ${what}, ${aside}° to the left`, async () => {
+    const ends = await phases(move), low: { s: number; y: number }[] = [];
+    film({ move, ends, seated: true, aside, gap: 0.69, ...(dressed ? { dressed: [...dressed] as [number, number] } : {}) }, -0.3, ends.at(-1)! + 0.7, 30, (humans, who, s) => {
+      const arm = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(who[1])!.arms[humans.bones()[who[1]].arms.findIndex((a) => a.side === 'right')];
+      low.push({ s, y: Math.min(...[arm.hand, arm.fingers[5], arm.fingers[7]].map((o) => o.getWorldPosition(new THREE.Vector3()).y)) });
+    });
+    const worst = low.reduce((a, b) => b.y < a.y ? b : a), under = low[0].y - worst.y;
+    assert.ok(under < 0.03, `${worst.s.toFixed(2)} s in, the hand is ${(under * 100).toFixed(0)} cm lower than in the lap`);
+  });
+});
