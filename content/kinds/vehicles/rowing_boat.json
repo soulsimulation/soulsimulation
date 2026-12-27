@@ -14,7 +14,7 @@
     "bow": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,900],"yaw_mdeg":180000,"stand":"landing","board_mm":4000},
     "stern": {"admits":"body","posture":"sit","most":1,"at_mm":[0,390,-600],"stand":"landing","board_mm":4000}
   },
-  "geometry": {"bounds_mm":[2339,1030,3200]},
+  "geometry": {"bounds_mm":[2339,1030,3200],"solids_mm":[[0,0,650,1600,0,0,500]]},
   "forms": {
     "ride": {
       "who": "anyone",
@@ -56,10 +56,10 @@
         {"kind":"extrude","at":[0,355,-600],"polygon":[[-480,-105],[480,-105],[520,105],[-520,105]],"h":10,"tint":"seat"},
         {"kind":"extrude","at":[0,355,100],"polygon":[[-530,-105],[530,-105],[530,105],[-530,105]],"h":10,"tint":"seat"},
         {"kind":"extrude","at":[0,355,900],"polygon":[[-460,-105],[460,-105],[375,105],[-375,105]],"h":10,"tint":"seat"},
-        {"kind":"cyl","at":[786,463,301],"r":20,"h":1620,"segments":5,"collide":true,"tint":"oar","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
+        {"kind":"cyl","at":[786,463,301],"r":20,"h":1620,"segments":5,"tint":"oar","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
         {"kind":"cyl","at":[425,623,-407],"r":25,"h":160,"segments":5,"tint":"seat","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
         {"kind":"box","at":[1057,341,833],"size":[20,440,140],"round":0,"tint":"oar","pitch":78541,"yaw":-153000,"role":"lever","pivot":[612,540,-40]},
-        {"kind":"cyl","at":[-786,463,301],"r":20,"h":1620,"segments":5,"collide":true,"tint":"oar","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]},
+        {"kind":"cyl","at":[-786,463,301],"r":20,"h":1620,"segments":5,"tint":"oar","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]},
         {"kind":"cyl","at":[-425,623,-407],"r":25,"h":160,"segments":5,"tint":"seat","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]},
         {"kind":"box","at":[-1057,341,833],"size":[20,440,140],"round":0,"tint":"oar","pitch":78541,"yaw":153000,"role":"lever","pivot":[-612,540,-40]}
       ],

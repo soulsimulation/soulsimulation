@@ -17,12 +17,12 @@ export type Drawn = { clear(p: readonly number[], radius: number): boolean; open
 
 export const FIRST_MOVE = {
   /** Its length by the distance, seconds; and the distances (m) of the two. */
-  seconds: [8, 14] as const, metres: [30, 170] as const,
-  /** Farther than this (m) from the overview to the scene's picture there is no travelling: it would be a flight over the land. */
-  farthest: 250,
+  seconds: [8, 15] as const, metres: [30, 170] as const,
+  /** A scene farther than this (m) from what the overview looks at is not in its picture's town: no travelling, it would be a flight over the land. */
+  farthest: 200,
   /** The most it may turn (degrees a second), and move for each metre to what it looks at (a second): a longer move is taken
-   *  for them, and past `most` times them there is no move. */
-  turn: 14, pace: .5, most: 1.5,
+   *  for them, and past `most` times them there is no move; nor one that is anywhere faster than `fastest` (m a second). */
+  turn: 14, pace: .5, most: 1.5, fastest: 45,
   /** The parts of the time in which it sets off and arrives. */
   off: .25, on: .35,
   /** How much slower it goes the nearer it is (the power of the distance to what it looks at). */
@@ -144,7 +144,7 @@ export function wayBy(from: Look, to: Look, bow: Bow): { way: Way; m: Measures }
     let way = new Way(from, to, bow, undefined, by), m = measure(way, COARSE);
     const slow = Math.max(m.turn / turn, m.pace / pace);
     if (slow > 1 && way.seconds < longest) { way = new Way(from, to, bow, Math.min(longest, way.seconds * slow), by); m = measure(way, COARSE); }
-    if (Math.max(m.turn / turn, m.pace / pace) > most || m.swing > 25) continue;
+    if (Math.max(m.turn / turn, m.pace / pace) > most || m.swing > 25 || m.speed > FIRST_MOVE.fastest) continue;
     if (m.turn <= turn * 1.1) return { way, m };
     if (!last || m.turn < last.m.turn * .9) last = { way, m };
   }
@@ -248,7 +248,7 @@ export type OpenerIn = {
 };
 /** `over`: the overview; `move`; `scene`: the scene's own picture from here on; `cut`: the picture stands, and the next one is a cut to
  *  the same scene (`kept`) or to whatever is chosen. */
-const tooFar = (from: Look, to: Look) => len(sub(to.position, from.position)) > FIRST_MOVE.farthest;
+const tooFar = (from: Look, to: Look) => Math.hypot(to.target[0] - from.target[0], to.target[2] - from.target[2]) > FIRST_MOVE.farthest;
 export type Opened = { on: 'over' | 'move' | 'scene' | 'cut'; pose: Look; kept?: boolean; refuse?: string };
 export class Opener {
   move: FirstMove | null = null; why = '';

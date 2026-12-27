@@ -22,20 +22,20 @@ const over: Look = { position: [80, 60, 80], target: [0, 3, 0], fov: 45 };
 const scene = (at: readonly number[], from: readonly number[]): Look => ({ position: [at[0] + from[0], at[1] + 2, at[2] + from[1]], target: [at[0], at[1] + 1, at[2]], fov: 45 });
 const found = (a: Look, b: Look, drawn = air, bodies: V3[] = []) => { const s = new Search(a, b, bodies); s.go(drawn, () => false); return s.found; };
 
-test('a move sets off and arrives softly, within its speed and turn, in 8 to 14 s by the distance, at the scene\'s own picture and with the overview\'s lens', () => {
+test('a move sets off and arrives softly, within its speed and turn, in 8 to 15 s by the distance, at the scene\'s own picture and with the overview\'s lens', () => {
   let short = 0, long = 0;
   for (const [a, b] of [[over, scene([0, 0, 0], [6, 5])], [over, scene([30, 0, -20], [5, 6])], [{ position: [30, 18, 5], target: [0, 2, 0], fov: 45 } as Look, scene([4, 0, 0], [6, 0])], [{ position: [200, 110, 60], target: [0, 0, 0], fov: 45 } as Look, scene([-20, 0, 10], [6, 3])]] as const) {
     const f = found(a, b)!; assert.ok(f, 'a way'); const m = new FirstMove(f), seen: Look[] = [m.picture(0, a, b)];
     while (!m.arrived) seen.push(m.picture(1 / 30, a, b));
     assert.ok(apart(seen[0].position, a.position) < 1e-6 && turned(seen[0], a) < 1e-4, 'from the overview as it stands'); const end = seen.at(-1)!;
     assert.ok(apart(end.position, b.position) < 1e-6 && apart(end.target, b.target) < 1e-6, 'to the scene as it stands');
-    assert.ok(f.m.seconds >= 8 && f.m.seconds <= 14); short = short || f.m.seconds; long = f.m.seconds;
+    assert.ok(f.m.seconds >= 8 && f.m.seconds <= 15); short = short || f.m.seconds; long = f.m.seconds;
     const speeds = seen.slice(1).map((q, i) => apart(q.position, seen[i].position) * 30), top = Math.max(...speeds);
     assert.ok(speeds[3] < top * .1 && speeds.at(-3)! < top * .1, 'softly');
     for (let i = 1; i < speeds.length; i++) assert.ok(Math.abs(speeds[i] - speeds[i - 1]) < top * .06, 'no hop in its speed');
     assert.ok(seen.every(q => q.fov === 45)); for (let i = 1; i < seen.length; i++) assert.ok(turned(seen[i], seen[i - 1]) * 30 <= FIRST_MOVE.turn * FIRST_MOVE.most + .1);
   }
-  assert.ok(long > short || long === 14);
+  assert.ok(long > short || long === 15);
 });
 
 test('the goal is in the picture before half way and stays there, near the middle; the horizon goes for a moment at most', () => {
@@ -102,10 +102,21 @@ test('behind the card only the overview is filmed, however long it is up; the st
   const f = await film(p, 25, 45), off = f.find(q => q.shot === 'first-move')!.t - 25; assert.ok(off >= OPENS.stands && off < OPENS.stands + .8, `it stands ${off} s after the card`); assert.deepEqual(cuts(f), []);
 });
 
+test('the standing counts from when the arrival\'s light is off the world, not from when it begins to go; a light that never goes is not waited for', async () => {
+  const g = globalThis as { document?: unknown }, was = g.document; let lit = true; g.document = { querySelector: () => lit ? {} : null };
+  try {
+    for (const goes of [3, Infinity]) {
+      const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), choice = () => (p.inner as unknown as { choice: unknown }).choice; lit = true;
+      const f = await film(p, 0, 26, t => { lit = t < goes; if (t < Math.min(goes, 8) - .1) assert.equal(choice(), null, 'nothing is filmed behind the light'); }), off = f.find(q => q.shot === 'first-move')!.t - Math.min(goes, 8);
+      assert.ok(off >= OPENS.stands && off < OPENS.stands + .8, `it stands ${off} s after the light`); assert.deepEqual(cuts(f), []);
+    }
+  } finally { if (was === undefined) delete g.document; else g.document = was; }
+});
+
 test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }); assert.equal(p.b.opensOnOverview, true, 'said before its first picture'); const f = await film(p, 0, 70); assert.equal(p.b.opensOnOverview, false);
   assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== OVER && q.shot !== 'first-move')!;
-  assert.ok(off >= OPENS.stands && off < OPENS.stands + .5, `it stands ${off} s`); assert.ok(first.t - off >= 8 && first.t - off <= 14.2);
+  assert.ok(off >= OPENS.stands && off < OPENS.stands + .5, `it stands ${off} s`); assert.ok(first.t - off >= 8 && first.t - off <= 15.2);
   assert.ok(apart(first.pose.position, [6, 2, 6]) < 1e-6, 'the scene\'s own picture'); assert.ok(f.filter(q => q.t <= first.t).every(q => q.pose.fov === 45));
   const c = cuts(f); assert.ok(!c.length || c[0] >= first.t + 6, `no cut before it, nor for a while: ${c}`); assert.ok(f.filter(q => q.t > first.t).every(q => q.shot !== 'first-move' && q.shot !== OVER), 'no second time');
   p.b.reset(); assert.ok((await film(p, 70, 90)).every(q => q.shot !== 'first-move' && q.shot !== OVER), 'nor after the camera was elsewhere');
@@ -151,6 +162,8 @@ test('a group that is known only when the camera has set off waits: the shot it 
   for (let t = .1; t < 14; t += .1) { p.next(t, c, g, t, 0); assert.equal(p.beat!.kind, 'soul'); } assert.ok((p.beat as unknown as { until: number }).until > 14 + 2, 'its length is still before it');
 });
 
+/** How tall a Soul is that sits (m), as at a fire. */
+const SITS = 1.25;
 test('it arrives at the whole group: every head well inside the picture, with the overview\'s lens, on a computer and on a phone', () => {
   const fire: V3[] = [[-1.6, 0, 0], [1.6, 0, .4], [.2, 0, 1.7]]; let nearer = 0, back = 0, all = 0, most = 0;
   for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M', 'C'] as const) for (let k = 0; k < 24; k++) for (const [far, up, aim] of [[7, 2.2, 0], [9, 3, .5], [5, 1.8, -.6], [12, 4, 0]]) {
@@ -159,6 +172,16 @@ test('it arrives at the whole group: every head well inside the picture, with th
     let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: l.stand(m, n) } });
     const off = Math.max(...[.3, .4, .5, .6, .7, .75, .8, .85, .9, .95, 1].filter(x => !fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], x))), 0);
     all++; if (n < NEAR.back) assert.ok(off < .85, `${aspect} ${scale} ${k} ${far}: ${n}, ${off}, lens ${d.fov}`); else most++;
+  }
+  // (a wide from 22 m off, as a real page had it: nobody is a few pixels tall)
+  for (const aspect of [16 / 9, 390 / 844]) for (const scale of ['W', 'M'] as const) for (let k = 0; k < 24; k++) {
+    const b = k * Math.PI / 12, m = { t: 0, pose: { eye: [Math.cos(b) * 21, 7.7, Math.sin(b) * 21], look: [0, 1, 0], fov: 45, cut: false }, aspect, beat: {}, kind: 'scene', wide: scale === 'W', souls: fire, shown: 45, ask: { scale, move: 'still' } } as unknown as MoveIn;
+    const l = new Lens(), n = l.nearer(m, m.ask!), e = l.stand(m, n); let d = l.apply(m); for (let t = 0; t < 5; t += 1 / 30) d = l.apply({ ...m, t, pose: { ...m.pose, eye: e } });
+    const tall = SITS / (2 * apart(e, [fire[0][0], .7, fire[0][2]]) * Math.tan(22.5 * Math.PI / 180));
+    if (aspect > 1) assert.ok(tall >= .2, `${scale} ${k}: a sitting Soul fills ${tall.toFixed(2)} of the height`);
+    else { // (upright: as large as every head allows: a little nearer, and one is out)
+      let q = l.apply(m); const at = l.stand(m, n - .06); for (let t = 5; t < 10; t += 1 / 30) q = l.apply({ ...m, t, pose: { ...m.pose, eye: at } }); assert.ok(tall >= .2 || !fire.every(p => onScreen(q.eye, q.look, q.fov, aspect, [p[0], p[1] + 1.7, p[2]], NEAR.inside)), `phone ${scale} ${k}: ${tall.toFixed(2)}, and there is room`); }
+     assert.ok(fire.every(p => onScreen(d.eye, d.look, d.fov, aspect, [p[0], p[1] + 1.7, p[2]], .85)), `${aspect} ${scale} ${k}: heads`); assert.ok(Math.abs(d.fov - 45) < .01);
   }
   assert.ok(nearer > 20 && most < all / 10, `${all}: ${nearer} nearer, ${back} further back, ${most} as far as it goes`);
 });
@@ -189,20 +212,27 @@ test('the real planner: on the way it cuts nowhere and keeps the lens; it arrive
       const p = out.pose; if (t > 3 && t < 29.9) { assert.ok(!p.cut, `${what}: a cut at ${t.toFixed(1)}`); assert.ok(Math.abs(p.fov - 45) < .01, `${what}: lens ${p.fov} at ${t.toFixed(1)}`); assert.equal(out.beat.kind, 'scene', what); beat ||= String((out.beat as unknown as Beat).why); assert.equal((out.beat as unknown as Beat).why, beat, `${what} at ${t.toFixed(1)}`);
         assert.ok(apart(p.eye, last!.eye) < .2, `${what}: a jump at ${t.toFixed(1)}`); }
       if (t > 14.9 && t < 29.9 && aspect > 1) for (const [id, q] of Object.entries(at)) assert.ok(onScreen(p.eye, p.look, p.fov, aspect, [q[0], q[1] + 1.7, q[2]], .85), `${what}: ${id} at the edge at ${t.toFixed(1)}`);
+      if (t > 14.9 && t < 29.9 && aspect > 1) { const tall = SITS / (2 * apart(p.eye, [at.a[0], .7, at.a[2]]) * Math.tan(p.fov * Math.PI / 360)); assert.ok(tall >= .2 && tall < .5, `${what}: a Soul fills ${tall.toFixed(2)} of the height at ${t.toFixed(1)}`); }
       last = { eye: [...p.eye] as unknown as V3, look: [...p.look] as unknown as V3 }; if (p.cut) cutAt = t; eye = p.eye as V3; look = p.look as V3;
     }
   }
 });
 
 test('a first scene too far from the overview: no travel over the land, a cut to that scene; near enough, it travels', async () => {
-  // (the overview's eye is at 80, 60, 80; the stand-in stage films a Soul from 6 m beside it)
-  for (const [x, goes] of [[1800, false], [-260, false], [-60, true]] as const) {
-    const f = await film(await page({ a: { p: [x, 0, 0], activity: 'dance' } }), 0, 24), c = cuts(f), far = apart(f.at(-1)!.pose.position, [80, 60, 80]);
-    assert.ok(far > FIRST_MOVE.farthest !== goes, `${x}: ${far} m`); assert.ok(apart(f.at(-1)!.pose.target, [x, 1, 0]) < 3, `${x}: it is filmed`);
+  // (the overview looks at 0, 3, 0 from 80, 60, 80; the stand-in stage films a Soul from 6 m beside it)
+  for (const [x, goes] of [[1800, false], [-215, false], [-185, true], [-60, true]] as const) {
+    const f = await film(await page({ a: { p: [x, 0, 0], activity: 'dance' } }), 0, 24), c = cuts(f);
+    assert.ok(apart(f.at(-1)!.pose.target, [x, 1, 0]) < 3, `${x}: it is filmed`);
     assert.equal(f.some(q => q.shot === 'first-move'), goes, `${x} m`);
     if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.stands && c[0] < OPENS.stands + 1, `${x}: cut at ${c[0]}`); }
   }
   // (carried off while the camera is on its way)
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' } }, f = await film(await page(souls), 0, 16, t => { if (t > 6) souls.a.p = [900, 0, 0]; });
   assert.ok(f.some(q => q.shot === 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(apart(f.at(-1)!.pose.target, [900, 1, 0]) < 3);
+});
+
+test('the planner is told that it only prepares an arrival from the first picture it films, and until the camera is there', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { arriving?: unknown; shot(...a: unknown[]): unknown } }).stage, film0 = stage.shot.bind(stage), told: unknown[] = [];
+  stage.shot = (...a) => { if (told.at(-1) !== (stage.arriving || false)) told.push(stage.arriving || false); return film0(...a); };
+  await film(p, 0, 20); assert.deepEqual(told, ['choosing', 'going', false]);
 });

@@ -289,10 +289,13 @@ export class WorldBroadcast {
   /** Since when the whole world is on screen: built, and the page's card really gone (null: not yet). The move's code comes meanwhile. */
   private uncovered(now: number): number | null {
     if (!this.asked) { this.asked = true; void this.firstModule().then(m => { this.opener = new m.Opener(); }).catch((e: unknown) => broadcastLog('first-move-failed', errorText(e))); }
-    if (this.seen === null && this.built !== null && typeof this.overview?.since === 'number' && (this.cardAt < Infinity || cardGone(CARD_AT_MOST))) this.seen = Math.max(this.overview.since, this.built, Math.min(now, this.cardAt));
+    if (this.seen === null && this.built !== null && typeof this.overview?.since === 'number' && (this.cardAt < Infinity || cardGone(CARD_AT_MOST))) {
+      // (the card is marked as done when its light begins to go: that light is over the world for seconds more)
+      this.ready ??= now; if (now - this.ready < LIGHT_AT_MOST && covered()) this.lit = now; else this.seen = Math.max(this.overview.since, this.built, this.lit, Math.min(now, this.cardAt));
+    }
     return this.seen;
   }
-  private seen: number | null = null;
+  private seen: number | null = null; private lit = -Infinity; private ready: number | null = null;
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
   private leaving = false; private stays = -Infinity; private chosen = false; private placed = 0; private travels: ReadonlySet<string> = new Set();
   /** Where the move goes when nobody is awake: one of the world's places, as it is shown. */
@@ -725,6 +728,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
+      if (this.over && !this.stage.arriving) this.stage.arriving = 'choosing'; // (#11377: from its first picture on, or that one sets a lens of its own)
       const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, shown: view?.fov, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (this.overview && out && out !== 'reject' && 'round' in out) { this.stage.refuse(); out = film(); }
@@ -854,6 +858,9 @@ export class WorldBroadcast {
 type Shot = { pose: CameraPose; shot: string; planned?: PlannedMark; held?: true; round?: true; asShown?: true } | null;
 /** #11377: a page that never says its card is gone is taken to have none after so long (ms). */
 const CARD_AT_MOST = 90_000;
+/** #11377: whether the arrival's light, the first paint's or a phone's poster is still over the world; and how long that is waited for (s). */
+const LIGHT_AT_MOST = 8;
+const covered = () => typeof document !== 'undefined' && !!document.querySelector?.('.viewer-arrival, #boot-arrival, .early-world-poster');
 /** #11377: how long (s) at least a scene in which something goes on stands after the camera has come to it. */
 const STAYS = 15;
 const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
