@@ -58,12 +58,13 @@ fn kept_at(by: i64) -> Kept {
         under: Some(under),
         lay: false,
         said: Calls::default(),
-        put: Vec3::ZERO,
+        put: (Vec3::ZERO, Quat::IDENTITY),
         others: Vec::new(),
         hauls: Vec::new(),
         wrote: None,
         draws: Vec::new(),
         rest: Micros::MIN,
+        turning: Micros::MIN,
     }
 }
 
@@ -369,7 +370,8 @@ fn coupled(at: i64) -> Under {
             top: 2 * M,
             doors: Vec::new(),
         };
-        Behind::new(&of, 6 * M, own, b.stations.clone(), Vec3::ZERO).unwrap()
+        let put = (Vec3::ZERO, Quat::IDENTITY);
+        Behind::new(&of, 6 * M, own, b.stations.clone(), put).unwrap()
     });
     let behind: Vec<Behind> = behind.collect();
     assert_eq!(behind.len(), 2, "both are coupled");
