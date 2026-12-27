@@ -54,6 +54,7 @@ import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEA
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
+import { PACK_BONE, packOf, packOff, placePack, type PackOff } from './pack.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
@@ -295,6 +296,8 @@ type View = {
   stairResiduals?:{along:number;lift:number}[][];
   /** Sitting-surface height of the occupied seat (m). */
   seat: number;
+  /** #11303: how far their backpack is off. */
+  packOff?: PackOff;
   /** Lying on a bench (bench press, sit-ups on a bench): the bench top height from the spot's seatHeight; 0 = the ground. */
   bench?: number;
   /** Nearest campfire (centre x, z and ring radius) for `warm`. */
@@ -2467,6 +2470,11 @@ export class HumanViews {
     if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined);});
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
+    const pack = packOf(v.rig.model); // #11303: off while they lie on their back
+    if (pack) {
+      const lies = postureKind(v.activity, v.base) === 'back' ? { x: v.cur.p[0], z: v.cur.p[2], feet: v.cur.yaw, raised: !!v.bench } : null;
+      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity); placePack(pack, v.packOff, (x, z) => groundUnder(x, z, v.cur.p[1]));
+    }
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
@@ -3286,13 +3294,14 @@ function measure(v: View) {
 }
 
 /** Body part of a skinned vertex, by the bone that weighs most on it (rig bone names, rig.ts). */
-export type BodyPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot';
+export type BodyPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot' | 'pack';
 function partOf(bone: string): BodyPart {
   if (/^(Wrist|Thumb|Index|Middle|Ring|Pinky)/.test(bone)) return 'hand';
   if (/^(Shoulder|UpperArm|LowerArm)/.test(bone)) return 'arm';
   if (/^(Neck|Head)/.test(bone)) return 'head';
   if (/^(UpperLeg|LowerLeg)/.test(bone)) return 'leg';
   if (/^(Foot|Toe)/.test(bone)) return 'foot';
+  if (bone === PACK_BONE) return 'pack';
   return 'torso';
 }
 
