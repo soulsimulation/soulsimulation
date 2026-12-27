@@ -145,7 +145,8 @@ then. Without the word a thing is drawn along its line and walked through.
 "open"` names a state of the thing, a `bool` that begins as `false`: whether it stands open. Placed on the open ground
 it is a doorway there, as wide as its `bounds_mm` (0.8 to 20 m), by the same edit: open, it lets everybody through; shut,
 only a body with hands, which walks through as through a house's shut door; its two posts stand in the way, open or shut.
-A walk through leaves its state as it is. It goes where the gate is moved to and away with it. Set in what has a `border`, or that laid over it, it gets its opening there in the same edit, as
+A walk through opens it and shuts it again behind the last one, as a house's door ("In passing", below the parts that
+move). It goes where the gate is moved to and away with it. Set in what has a `border`, or that laid over it, it gets its opening there in the same edit, as
 wide as the gate, unless one is there; the opening stays when the gate goes. A gate placed before its kind had the word
 gets its doorway at the world's next start, and what it stands in its opening; one with a Soul in its way does at a
 start that finds nobody there. In a house, or in another thing, it is a thing with a box, open or shut.
@@ -549,6 +550,8 @@ can touch; each may step at most the move's reach to its place, so a pair farthe
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
+So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
+moves run.
 In place of `move`, a role may name `moves`, 2 to 8 in order ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `"moves": ["wave", "clap", "bow"]`, common ones and the
 kind's own. All members make their first at one moment, and each next one when the one before has ended for all; whoever
 has a shorter list waits, and one refused a movement (its hands are full) goes on with the next. After the last the
@@ -1154,6 +1157,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   is `from` and `to`. Only a form that `starts: act` may state one. One that states none, and that no `select`
   chooses, must be given: `arg-missing` names it. A world of 0.197 or before reads the entry, passes over `default`
   and asks for the argument as it did.
+  A `thing` may state one value, `"default": "me"`: left out, it is the body of who acts, so a `sit_down` with no `spot`
+  is done where the Soul is (#11272). A `select` may stand beside it, for a world of 0.201 or before: that one passes
+  over `me` and picks by the `select`. Any other thing is chosen by a `select` alone.
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
@@ -1990,5 +1996,18 @@ The same holds whatever turns the part. It is checked again as the effects land,
 included, and for a timer's world form, which has no body of its own. A creator's edit that sets the field while a
 Soul stands in the swing is refused `edit.in-the-swing`, naming the Soul (BUILDSAFE: refused, not repaired). The page
 draws the turn over its looks row's `over_us` after the field changes. Until then a walk sent to end in the swing is
-refused `in-the-swing`, with the time to walk there again. The places offered to stand clear are places the body can
-stand on and walk to, so by a door in a wall they are on the body's own side of it.
+refused `in-the-swing`, with the time to walk there again, when the body would be there before the turn is over; from
+farther off it sets out. The places offered to stand clear are places the body can stand on and walk to, so by a door in
+a wall they are on the body's own side of it.
+
+**In passing** ([#11383](https://github.com/soulsimulation/soulsimulation/issues/11383), `v2/crates/worldd/src/passing.rs`).
+A door that stands in a doorway, and a gate that is one (`geometry.doorway`), opens for whoever walks through. The world
+sets the field that opens it so early that the leaf is drawn open before the body comes where it sweeps, and sets it back
+0.7 s after nobody is in it, in its sweep or on the way to it. Whoever sets out right beside it stands until it is drawn
+open. One that a form or an edit opened stays open. An act on one that stands open in passing is answered as on a shut one when it
+needs it shut (told to open it, a Soul may walk through it on the way): opened so, it stays open. One that needs it open
+finds it open until that act is done. The entry has the last word: where the forms that set the field are
+not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (`locked` on a door, a `holder`
+as it would shut), the world leaves it as it is, and the walk goes through all the same. It opens through no other body
+that stands or sits in its
+swing: after a second whoever walks goes through it shut, and so does everybody behind, until that one has gone.

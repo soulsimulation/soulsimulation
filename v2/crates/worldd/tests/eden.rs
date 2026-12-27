@@ -6600,10 +6600,11 @@ fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() 
         "rides",
         im.nodes["world"].scope(),
     );
-    // A ride away from its stop refuses by name: asked again until it is back.
+    // A ride away from its stop refuses by name: asked again until it is back. A carousel is away for its two rounds,
+    // 32 s, and refuses for as long before as the climb onto a horse takes, 5 s: 37 s in all. 90 asks last 45 s and more.
     let mut at_stop = |verb: &str, ride: Option<Id>| {
         let mut said = soul.act(verb, ride, BTreeMap::new());
-        for _ in 0..60 {
+        for _ in 0..90 {
             if said != Err("boarding-frame-away".to_owned()) {
                 break;
             }

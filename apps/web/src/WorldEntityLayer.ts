@@ -86,6 +86,7 @@ import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
 import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
 import { landBeyond } from './land-beyond.ts';
+import { loadAlone } from './quietly.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -143,7 +144,7 @@ const squareOf = (tile: string) => tile.split(',').map((v) => Math.floor(Number(
 const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
-export async function loadFarGround() { return farGround ??= await import('./FarGround.ts').catch(() => null); }
+export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
 export class WorldEntityLayer {
@@ -1373,6 +1374,7 @@ export class WorldEntityLayer {
       if (this.lain.has(id) && (this.held.has(id) || this.overrides.has(id) || this.nativeTransports.has(id))) this.left(id);
       if (d.frozen) this.thaw(d);
       const past = (nowMs - d.t0) / 1000 / d.dur, t = d.glides ? Math.min(1, Math.max(0, past)) : easeOut(past);
+      const drawnAt = d.motion ? this.drawnAt.copy(d.obj.position) : null;
       d.obj.position.lerpVectors(d.from.p, d.to.p, t);
       // entry 44: a mug being drunk from or rinsed follows the drawn hand (its figure's cup pose), not the recorded item pose:
       // the engine's mug is the same timeline resolved on a 1.75 m body, the drawn one on this rig's own lips
@@ -1407,10 +1409,14 @@ export class WorldEntityLayer {
       const boat = native && d.motion && isBoat(d.motion.def) && !d.removing ? letGo(this.afloat, id, Math.abs(native.q[1]) + Math.abs(native.q[3]) < 1e-3 && atWater(d.obj, native.p, nowMs / 1000), native.p[1], dt) : null, afloat = !!boat?.k;
       if (!boat && this.afloat.size) this.afloat.delete(id);
       const restYaw = afloat ? 2 * Math.atan2(native!.q[2], native!.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
+      // #11469: out of view it skips frames, and stays where its motion had it last. Drawn at its resting place in those, it
+      // flashed there, before whoever looked at that place. Asked before a carrier's matrix is set to where it rests.
+      const moves = (!native || afloat) && !!d.motion && t >= 1 && !inHand && shown && moving, skips = moves && !!view && !ride && !afloat && !this.motionInView(d, view, d.k! + frame);
       const carrying = this.carriers.has(id) && (!native || afloat); if (boat && !afloat && this.carriers.get(id)) this.carriers.set(id, null);
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
       if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, afloat ? this.restTurn.copy(d.obj.quaternion) : this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
-      if ((!native || afloat) && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || afloat || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: boat ? boat.y : ride ? ride.y : d.to.p.y, yaw: restYaw });
+      if (skips) d.obj.position.copy(drawnAt!);
+      else if (moves) animate(d.obj, d.motion!.entity, d.motion!.def, nowMs / 1000, { y: boat ? boat.y : ride ? ride.y : d.to.p.y, yaw: restYaw });
       if (afloat && boat && (boat.k < 1 || boat.y !== native!.p[1])) { const drawn = this.givenTurn.copy(d.obj.quaternion), k = boat.k, p = d.obj.position, [x, y, z] = native!.p, q = native!.q; p.set(x + (p.x - x) * k, y + (p.y - boat.y) * k, z + (p.z - z) * k); d.obj.quaternion.set(q[1], q[2], q[3], q[0]).slerp(drawn, k); }
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z;
         const o = this.setOff.get(id); if (o) { o.t ||= nowMs; const u = (nowMs - o.t) / Math.max(2000, 1000 * Math.hypot(o.x, o.z)), k = 1 - u * u * (3 - 2 * u); if (u >= 1) this.setOff.delete(id); else { d.obj.position.x += o.x * k; d.obj.position.z += o.z * k; d.obj.rotation.y = restYaw + o.yaw * k + (d.obj.rotation.y - restYaw) * (1 - k); /* its animation's own swing comes in as the glide goes out */ } } }
@@ -1751,6 +1757,7 @@ export class WorldEntityLayer {
   private hostState = new Map<Drawn, { far: boolean; cut: number } | null>();
   private culled: THREE.Object3D[] = [];
   private frustum = new THREE.Frustum();
+  private readonly drawnAt = new THREE.Vector3();
   /** P1 phones: when set (the phone tier), things inside a building further than `interiorRange` metres from this point
    *  are not drawn (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
   interiorFrom: THREE.Vector3 | null = null;
@@ -2149,7 +2156,7 @@ export class WorldEntityLayer {
     this.followWaters(); this.followForm(us !== null);
     if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
-    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; loadAlone(() => import('./ground-maker.ts')).then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   /** The bounds taken last, the ground that is waited for, and whether the page looks back (`followForm`). */
   private boxTaken: number[] | null = null;
