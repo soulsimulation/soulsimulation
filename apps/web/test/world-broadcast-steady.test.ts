@@ -14,16 +14,16 @@ async function open(stays: boolean, clear = false, every = 8, lenses: [number, n
   const stage: FakeStage = { answer: 'shot', calls: 0 }, b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
   for (const [id, x] of [['ann', 0], ['bob', 1.5], ['cid', 60]] as const) { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity: 'idle', state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; }
   clock = 0; b.hints = () => ({ soulEntity: () => null, eden: false, past: false }); await loaded();
-  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0, glide: [number, number, number] | null = null; const cuts: number[] = [], moves: number[] = [], at: number[] = [], eyes: V[] = [], fovs: number[] = [];
+  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0, glide: [number, number, number] | null = null, aim: [number, number] | null = null, flip: [number, boolean] | null = null; const looks: V[] = []; const cuts: number[] = [], moves: number[] = [], at: number[] = [], eyes: V[] = [], fovs: number[] = [];
   const inner = b as unknown as { picker: object; framing: { cut: boolean; souls: string[] } | null; stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean }; souls: string[]; lead: string } }; rendered: { reach(): number; clear(): boolean } };
   inner.rendered.reach = () => 1e9; inner.rendered.clear = () => clear; // (nothing stands in the way of a look; a way round is free, or none is)
   inner.picker = { openingShown: false, choose: () => ({ kind: 'subjects', key: 'k:' + on, label: 'talk', score: 1, focus: on, members: on === 'ann' ? ['ann', 'bob'] : [on], phase: 'talk', twoShot: false, since: 0, ...(stays ? { stays: true } : {}) }),
     reject() {}, remember() {}, noteCut: () => told.push(t), noteMove: () => moves.push(t), noteFresh() {}, restViews() {}, reset() {} };
   const shot = inner.stage.shot.bind(inner.stage);
   inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= every; if (s.pose.cut) { was = who; cutAt = t; deg = deg === half ? -half : half; }
-    s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; (s as { move?: string | null }).move = move; s.pose.look = [x, 1.4, 0]; const k = deg === half ? 0 : 1, far = near[k] + (glide ? glide[2] * Math.max(0, Math.min(t, glide[1]) - glide[0]) : 0); s.pose.eye = [x + far * Math.cos(deg * Math.PI / 180), 1.6, far * Math.sin(deg * Math.PI / 180)]; (s.pose as { fov?: number }).fov = lenses[k]; return s; };
-  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); at.push(t); fovs.push(s.pose.fov); } } };
-  return { spoils: (is: () => boolean) => Object.defineProperty(inner.stage, 'spoilt', { get: is, set() {} }), glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+    s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; (s as { move?: string | null }).move = move; s.pose.look = [x, 1.4, aim && t >= aim[0] ? aim[1] : 0]; const k = deg === half ? 0 : 1, far = near[k] + (glide ? glide[2] * Math.max(0, Math.min(t, glide[1]) - glide[0]) : 0); s.pose.eye = [x + far * Math.cos(deg * Math.PI / 180), 1.6, far * Math.sin(deg * Math.PI / 180)]; (s.pose as { fov?: number }).fov = lenses[k]; if (flip && t >= flip[0]) { s.pose.eye[0] = 1.5 - s.pose.eye[0]; if (t - flip[0] < .05) s.pose.cut = true; } return s; };
+  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; if (flip?.[1] && t >= flip[0] - .5) for (const id of ['ann', 'bob']) frame[id].yaw = Math.PI; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); looks.push([...s.pose.target] as V); at.push(t); fovs.push(s.pose.fov); } } };
+  return { looks, aims: (from: number, z: number) => { aim = [from, z]; }, flips: (from: number, turn: boolean) => { flip = [from, turn]; }, spoils: (is: () => boolean) => Object.defineProperty(inner.stage, 'spoilt', { get: is, set() {} }), glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
 }
 const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
 
@@ -82,4 +82,18 @@ test('#11329: a held picture that is covered is left for the planner\'s next, no
   const first = async (is: (t: number) => boolean) => { const w = await open(true, false, 4); w.spoils(() => is(w.now())); w.play(40); return gaps(w.cuts); };
   const covered = await first(() => true), clear = await first(() => false);
   assert.ok(covered.length >= 3 && covered.every((g) => g >= 5.95 && g < 10), covered.map((g) => g.toFixed(1)).join()); assert.ok(clear.length >= 1 && clear.every((g) => g >= 15), clear.map((g) => g.toFixed(1)).join());
+});
+/** The most the aim turns between two pictures with no cut (degrees). */
+const swerves = (w: { cuts: number[]; at: number[]; eyes: V[]; looks: V[] }) => Math.max(...w.eyes.slice(1).map((e, i) => { if (w.cuts.some((c) => Math.abs(c - w.at[i + 1]) < .001)) return 0;
+  const u = w.looks[i].map((x, k) => x - w.eyes[i][k]), v = w.looks[i + 1].map((x, k) => x - e[k]); return Math.acos(Math.min(1, u.reduce((o, x, k) => o + x * v[k], 0) / (Math.hypot(...u) * Math.hypot(...v)))) * 180 / Math.PI; }));
+test('#11298: the aim never jumps without a cut: a small difference is faded, a large one is a cut, not within 6 s of the last', async () => {
+  // (as in the film of 26 Dec: the planner is 3.5 degrees further on when a slowed move ends)
+  for (const z of [.6, 1.2]) for (const from of [.3, 1, 4, 9]) { const w = await open(true, true, 100); w.aims(from, z); w.glides(from - .2, from, .5); w.play(20); assert.ok(swerves(w) <= 1.55, `${z} m at ${from} s: ${swerves(w).toFixed(1)} degrees`); assert.equal(w.cuts.length, 1); }
+  const far = await open(true, true, 100); far.aims(3, 6); far.glides(2.9, 3.1, .5); far.play(20); assert.ok(swerves(far) <= 1.55, `${swerves(far).toFixed(1)} degrees`); assert.ok(gaps(far.cuts).every((g) => g >= 5.95), far.cuts.join());
+  const w = await open(true, true, 100); w.aims(1, 1.2); w.glides(.9, 1, .5); w.play(5); assert.ok(Math.abs(w.looks.at(-1)![2] - 1.2) < .05, 'and it gets there');
+});
+test('#11346: a held picture of backs gives way to one of the same talk with faces, after 6 s; one with faces has its time', async () => {
+  const backs = await open(true, false, 100); backs.flips(8, true); backs.play(14); assert.equal(backs.cuts.length, 2, backs.cuts.join()); assert.ok(backs.cuts[1] >= 8.9 && backs.cuts[1] < 9.6, backs.cuts.join());
+  const soon = await open(true, false, 100); soon.flips(3, true); soon.play(14); assert.ok(gaps(soon.cuts).length >= 1 && gaps(soon.cuts)[0] >= 5.95 && gaps(soon.cuts)[0] < 7.2, soon.cuts.join());
+  const faces = await open(true, false, 100); faces.flips(8, false); faces.play(14); assert.equal(faces.cuts.length, 1, faces.cuts.join());
 });

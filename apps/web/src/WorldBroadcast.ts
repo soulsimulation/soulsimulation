@@ -38,10 +38,15 @@ const BAD = { large: 1.15, small: .12, lasts: 1, other: 1.35 };
  *  to `most`; and the picture goes to another place by itself only so far (`way`, m:
  *  at most `most` in the hold's time for it), farther is a cut. */
 const STAYS = { soul: .3, glide: .1, most: .5, way: .8 }, WALKS = /^(walk|jog|run)/;
+/** #11298: with no cut the aim turns by no more than `turn` degrees from one picture to the next (`pace` degrees a second in a slow one), unless it was turning so
+ *  already: what is over is faded away over `fade` seconds; over `cut` degrees it is a cut, or waits until one may be. */
+const AIM = { turn: 1, pace: 30, fade: 1.5, cut: 20 };
+/** #11346: a face is seen within 75 degrees of the camera, a back from over 105 (cosines); a better picture of the same talk has been there so long (s). */
+const FACES = { seen: Math.cos(75 * Math.PI / 180), back: Math.cos(105 * Math.PI / 180), lasts: 1 };
 /** What hides a head from a place is looked up again after this long (s), or once the place is so far from the last (m). */
 const LOOKS = .25, MOVED = .7;
 /** What the calm hold keeps of the choice of a director that stays. */
-type Steady = { id: string; choice: SubjectChoice; begun?: number; /** It began with a cut. */ cutIn?: boolean; eye?: [number, number, number]; /** The planner's move on screen, slowed: where the camera is, and where the move has got to. */ run?: { id: string; eye: number[]; goal: CameraPose; live: boolean }; /** Where the hold goes by itself. */ to?: CameraPose; went?: { id: string; p: number[]; v: number; fast: boolean } };
+type Steady = { id: string; choice: SubjectChoice; begun?: number; /** It began with a cut. */ cutIn?: boolean; eye?: [number, number, number]; /** The planner's move on screen, slowed: where the camera is, and where the move has got to. */ run?: { id: string; eye: number[]; goal: CameraPose; live: boolean }; /** Where the hold goes by itself. */ to?: CameraPose; /** Since when the planner has a picture with more faces. */ faces?: number; went?: { id: string; p: number[]; v: number; fast: boolean } };
 /** #10665: how long a frame may look for places worth showing. */
 const LOOK_MS = 3;
 
@@ -245,6 +250,13 @@ const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownR
 /** The camera's cost per frame is kept for this many frames; with `?camera-log=1` (the reel) a five-minute take whole. */
 const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-log') === '1' ? 20_000 : 600;
 
+const smooth = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+/** How far the look turns between two pictures (degrees). */
+function turned(e: readonly number[], a: readonly number[], f: readonly number[], b: readonly number[]): number {
+  const u = [0, 1, 2].map(i => a[i] - e[i]), v = [0, 1, 2].map(i => b[i] - f[i]);
+  return Math.acos(Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1))) * 180 / Math.PI;
+}
+
 /** A presentation-only camera over the same public take frame the viewer draws.
  * Recorded activities nominate shots; selection/private intention never does.
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
@@ -313,6 +325,8 @@ export class WorldBroadcast {
   /** #10945: the calm hold of a staying director's picture (scene-hold.ts): the choice held; whose framing it last saw, and
    *  whether the picture was its own. */
   private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false; private steady: Steady | null = null;
+  /** The picture shown last while a director stays, how far the aim turned to it (degrees), and what is left of a jump. */
+  private aim: { eye: [number, number, number]; target: [number, number, number]; turn: number; off: { by: [number, number, number]; at: number } | null; now: number } | null = null;
   /** #11216: the lens belongs to the shot, also while a picture is held: the one on screen, the planner's, how large the
    *  shot's first Soul was when it began, and since when it has been far too large or small. */
   private lens: { fov: number; asked: number; fills: number; badAt: number | null } | null = null; private lensView: HeldView | null = null; private spaced = false;
@@ -783,7 +797,7 @@ export class WorldBroadcast {
     if (on.run) { const run = on.run; run.live = !calm || run.live && run.id === asked.id; if (run.live) run.goal = copy(view);
       const g = run.goal.position, far = away(g, run.eye), k = Math.min(1, (calm ? Math.min(STAYS.most, far / .5 + .05) : pace + .8) * dt / Math.max(1e-6, far));
       run.eye = run.eye.map((x, i) => x + (g[i] - x) * k);
-      if (away(g, run.eye) < .02 && (!run.live || !glide)) { over = !run.live; on.run = undefined; } else view = { ...run.goal, position: run.eye as unknown as CameraPose['position'] }; }
+      if (away(g, run.eye) < .003 && (!run.live || !glide)) { over = !run.live; on.run = undefined; } else view = { ...run.goal, position: run.eye as unknown as CameraPose['position'] }; }
     // (while the hold goes to another place by itself, that place stands)
     else if (on.to) { if (calm && this.steadied && !this.hold.still) view = on.to; else { over = away(on.to.position, eye) > .05; on.to = undefined; } }
     const arrives = now - on.begun < ARRIVES && !glides && (now - on.begun < 1 || pace > .4 && !on.cutIn || asked.souls.length < 2 && choice.members.length > 1);
@@ -821,6 +835,12 @@ export class WorldBroadcast {
       if (lens.badAt !== null && now - lens.badAt >= BAD.lasts && age >= MIN_CUT && !poor(next) || age >= (quiet ? HOLD.quiet : HOLD.least) && Math.max(now_ / next, next / now_) >= BAD.other) this.hold.lose();
     }
     if (this.spaced && now - this.cutClock >= MIN_CUT && !blind) this.hold.lose();
+    // (#11346: the picture held shows no face, or a back in front, and the planner has one of the same Souls with more faces: it gives way)
+    const faces = (v: CameraPose) => { let seen = 0, near = Infinity, back = false; for (const x of choice.members) { const s = frame[x]; if (!s || !inFrame(v, aspect, [s.p[0], s.p[1] + (s.activity === 'sit' ? 1.35 : 1.75) * .92, s.p[2]])) continue;
+      const dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2], n = Math.max(.01, Math.hypot(dx, dz)), c = (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / n; if (c >= FACES.seen) seen++; if (n < near) { near = n; back = c < FACES.back; } } return { seen, back }; };
+    const held = this.steadied && !fresh && this.lensView && choice.members.length > 1 && !blind && !glide ? faces(this.lensView as unknown as CameraPose) : null, next = held && (held.back || !held.seen) ? faces(view) : null;
+    on.faces = next && !next.back && next.seen > held!.seen ? on.faces ?? now : undefined;
+    if (on.faces !== undefined && now - on.faces >= FACES.lasts && now - this.cutClock >= MIN_CUT) this.hold.lose();
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : on.run ? null : over || asked.id !== this.holdOn[1] || stay && !arrives && glide && !on.to ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: WALKS.test(e.activity ?? ''), fast, quiet,
@@ -831,6 +851,19 @@ export class WorldBroadcast {
       way: path => { if (!fits || stay && path.reduce((n, p, i) => i ? n + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) : 0, 0) > STAYS.way) return false; ready(); const all = heads();
         return path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
           && (!i || this.rendered.reach([...path[i - 1]], [...p]) >= Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) - .05))); } });
+    // (no jump of the aim without a cut, whoever made the picture)
+    const last = this.aim, k = last?.off && !out.cut ? 1 - smooth((now - last.off.at) / AIM.fade) : 0, by = (a: readonly number[], b: readonly number[], n: number) => [0, 1, 2].map(i => a[i] + b[i] * n) as [number, number, number];
+    let eye1 = out.view.position, target = k > 0 ? by(out.view.target, last!.off!.by, k) : out.view.target, off = k > 0 ? last!.off : null, turn = 0;
+    if (last && !out.cut && now - last.now < .25) {
+      turn = turned(last.eye, last.target, eye1, target);
+      if (turn > Math.max(AIM.turn, AIM.pace * dt) && turn > 2 * last.turn) {
+        if (turn <= AIM.cut) { off = { by: by(last.target, out.view.target, -1), at: now }; target = [...last.target]; }
+        else if (now - this.cutClock >= MIN_CUT) { out.cut = true; target = out.view.target; off = null; }
+        else { eye1 = [...last.eye]; target = [...last.target]; }
+        turn = 0;
+      }
+    }
+    this.aim = { eye: [...eye1], target: [...target], turn, off, now }; out.view = { ...out.view, position: eye1, target };
     this.holdOn = [on.id, asked.id]; this.steadied = out.own; if (out.cut) this.spaced = false; if (out.own && !this.hold.still) on.to ??= copy(view);
     // (the lens on screen: a cut brings the planner's; else it stands, or goes with the planner's where that is the one on screen, coming into a room)
     if (!lens || out.cut) this.lens = { fov: out.view.fov, asked: view.fov, fills: size(out.view), badAt: null };
