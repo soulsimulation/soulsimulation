@@ -411,14 +411,22 @@ pub fn command(args: &[String]) -> R<String> {
                 None => format!("{account} is an operator already; nothing was changed"),
             })
         }
-        (["take", account], Some(by), None, (None, None, None)) => take(&store, account, &by, now())
-            .map(|t| match t {
+        (["take", account], Some(by), None, (None, None, None)) => {
+            take(&store, account, &by, now()).map(|t| match t {
                 Some(_) => format!("{account} is no operator any more, in {called}"),
                 None => format!("{account} is no operator; nothing was changed"),
-            }),
+            })
+        }
         (["approve", request], Some(by), None, (Some(account), Some(computer), Some(pairing))) => {
             let mut pairs = ByHand::open(&pairing)?;
-            approve(&store, &mut pairs, request, (&account, &computer), &by, now())
+            approve(
+                &store,
+                &mut pairs,
+                request,
+                (&account, &computer),
+                &by,
+                now(),
+            )
         }
         (["end", request], Some(by), None, (None, None, Some(pairing))) => {
             end(&store, &mut ByHand::open(&pairing)?, request, &by, now())
@@ -523,7 +531,10 @@ mod tests {
         use std::io::{Read, Write};
         let mut head = bearer.map_or(String::new(), |b| format!("authorization: Bearer {b}\r\n"));
         if forwarded {
-            head.push_str("x-forwarded-for: 203.0.113.9\r\n");
+            // Each from an address of its own: the limit on requests counts by address, for all tests together.
+            static FROM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+            let from = FROM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            head.push_str(&format!("x-forwarded-for: 203.0.113.{from}\r\n"));
         }
         let body = body.to_string();
         let mut s = std::net::TcpStream::connect(at).unwrap();
@@ -802,12 +813,27 @@ mod tests {
         }
         fn approve(&self, request: &str, account: &str, computer: &str) -> R<String> {
             self.run(&[
-                "approve", request, "--account", account, "--computer", computer, "--by",
-                "the owner", "--pairing", &self.pairs,
+                "approve",
+                request,
+                "--account",
+                account,
+                "--computer",
+                computer,
+                "--by",
+                "the owner",
+                "--pairing",
+                &self.pairs,
             ])
         }
         fn end(&self, request: &str) -> R<String> {
-            self.run(&["end", request, "--by", "the owner", "--pairing", &self.pairs])
+            self.run(&[
+                "end",
+                request,
+                "--by",
+                "the owner",
+                "--pairing",
+                &self.pairs,
+            ])
         }
         /// A computer asks to be connected; the request's id and the secret it polls with.
         fn connect(&self, device: &str, as_operator: bool) -> (String, String) {
@@ -815,18 +841,18 @@ mod tests {
             let b = json!({"agentLabel": "an agent", "pollSecret": secret, "operator": as_operator,
                 "device": {"id": format!("dev_{device:0<32}"), "name": format!("computer {device}")},
                 "idempotencyKey": crate::accounts::b64url(&super::super::random::<16>())});
-            let (_, v) = ask(&self.served.at, "/v1/agent/account/login", None, false, b);
+            let (_, v) = ask(&self.served.at, "/v1/agent/account/login", None, true, b);
             (v["request"]["id"].as_str().unwrap().to_owned(), secret)
         }
         fn poll(&self, (id, secret): &(String, String)) -> Value {
             let b = json!({"requestId": id, "pollSecret": secret});
             let path = "/v1/agent/account/requests/poll";
-            ask(&self.served.at, path, None, false, b).1
+            ask(&self.served.at, path, None, true, b).1
         }
         fn page_approves(&self, id: &str, as_operator: bool) {
             let b = json!({"confirm": true, "test_person": "Ada", "operator": as_operator});
             let path = format!("/v1/account/requests/{id}/approve");
-            let (status, v) = ask(&self.served.at, &path, None, false, b);
+            let (status, v) = ask(&self.served.at, &path, None, true, b);
             assert_eq!(status, 200, "{v}");
         }
         /// What the directory answers a program that acts as an operator with this token.
@@ -870,7 +896,10 @@ mod tests {
         let other = site.connect("b", true);
         assert_eq!(site.poll(&asked)["token"], Value::Null);
         let said = site.approve(&asked.0, &site.ada, "computer a").unwrap();
-        assert!(said.contains("computer a") && said.contains("an agent"), "{said}");
+        assert!(
+            said.contains("computer a") && said.contains("an agent"),
+            "{said}"
+        );
         assert!(!said.contains(&asked.1), "no secret is said");
         let last = site.log().pop().unwrap();
         for (k, v) in [
@@ -889,7 +918,10 @@ mod tests {
         // Nobody else gained anything: the other request waits, the ordinary connection is one still and no more.
         assert_eq!(site.poll(&other)["request"]["status"], "pending");
         let path = "/v1/agent/account";
-        assert_eq!(ask(&site.served.at, path, Some(&own_token), false, json!({})).0, 200);
+        assert_eq!(
+            ask(&site.served.at, path, Some(&own_token), false, json!({})).0,
+            200
+        );
         assert_eq!(site.acts(&own_token).1["refused"], "account.not-operator");
         // Used up: a second time is refused, and writes nothing.
         let (log, rows) = (site.log(), site.rows());
@@ -938,19 +970,41 @@ mod tests {
         ] {
             let e = site.approve(request, account, computer).unwrap_err();
             assert_eq!(e.name, name, "{request} {account} {computer}: {}", e.detail);
-            assert_eq!((site.log(), site.rows()), (log.clone(), rows.clone()), "{name}");
+            assert_eq!(
+                (site.log(), site.rows()),
+                (log.clone(), rows.clone()),
+                "{name}"
+            );
         }
         // The refusal of another computer says which one it is, before anything is approved.
         let e = site.approve(&waits, ada, "computer a").unwrap_err();
-        assert!(e.detail.contains("\"computer b\"") && e.detail.contains("code "), "{}", e.detail);
+        assert!(
+            e.detail.contains("\"computer b\"") && e.detail.contains("code "),
+            "{}",
+            e.detail
+        );
         // Without who says so, for which account or from which computer; more than one; a store that is not there.
         let gone = site.served.root.join("no-such-store");
         let gone = gone.to_str().unwrap();
         let pairs = site.pairs.as_str();
-        let all = ["--account", ada, "--computer", "computer b", "--by", "x", "--pairing", pairs];
+        let all = [
+            "--account",
+            ada,
+            "--computer",
+            "computer b",
+            "--by",
+            "x",
+            "--pairing",
+            pairs,
+        ];
         for left_out in [0, 2, 4, 6] {
             let mut words = vec!["approve", waits.as_str()];
-            words.extend(all.iter().enumerate().filter(|(i, _)| i / 2 != left_out / 2).map(|(_, w)| w));
+            words.extend(
+                all.iter()
+                    .enumerate()
+                    .filter(|(i, _)| i / 2 != left_out / 2)
+                    .map(|(_, w)| w),
+            );
             assert_eq!(site.run(&words).unwrap_err().name, "usage", "{words:?}");
         }
         let mut two = vec!["approve", waits.as_str(), old.as_str()];
@@ -964,13 +1018,21 @@ mod tests {
         // No request over HTTP does it, from this machine or from outside.
         for path in ["/approve", "/end", "/connection", "/connection/approve"] {
             for forwarded in [false, true] {
-                let body = json!({"request": waits, "account": ada, "computer": "computer b", "by": "x"});
+                let body =
+                    json!({"request": waits, "account": ada, "computer": "computer b", "by": "x"});
                 let path = format!("/v1/account/operator{path}");
-                assert_ne!(ask(&site.served.at, &path, None, forwarded, body).0, 200, "{path}");
+                assert_ne!(
+                    ask(&site.served.at, &path, None, forwarded, body).0,
+                    200,
+                    "{path}"
+                );
             }
         }
         assert_eq!((site.log(), site.rows()), (log, rows));
-        assert!(site.approve(&waits, ada, "computer b").is_ok(), "the one that waits still can be");
+        assert!(
+            site.approve(&waits, ada, "computer b").is_ok(),
+            "the one that waits still can be"
+        );
     }
 
     #[test]
@@ -980,7 +1042,10 @@ mod tests {
         assert!(site.end(&waits.0).unwrap().contains("request is refused"));
         assert_eq!(site.poll(&waits)["request"]["ended"], "refused");
         let last = site.log().pop().unwrap();
-        assert_eq!((&last["did"], &last["request"]), (&json!("connection-ended"), &json!(waits.0)));
+        assert_eq!(
+            (&last["did"], &last["request"]),
+            (&json!("connection-ended"), &json!(waits.0))
+        );
 
         let conn = site.connect("a", true);
         site.approve(&conn.0, &site.ada, "computer a").unwrap();
@@ -1009,7 +1074,11 @@ mod tests {
             ("aq_unknown", "request-unknown"),
         ] {
             assert_eq!(site.end(request).unwrap_err().name, name, "{request}");
-            assert_eq!((site.log(), site.rows()), (log.clone(), rows.clone()), "{name}");
+            assert_eq!(
+                (site.log(), site.rows()),
+                (log.clone(), rows.clone()),
+                "{name}"
+            );
         }
         assert!(rows.iter().any(|r| r.contains("replaced")), "{rows:?}");
     }
@@ -1051,7 +1120,11 @@ mod tests {
         let e = approve(&Meanwhile(&s, &page), &mut pairs, &conn, who, "x", now()).unwrap_err();
         assert_eq!(e.name, HALF[0], "{}", e.detail);
         assert_eq!(read(&s).unwrap().log.len(), 2);
-        let made = site.rows().iter().filter(|r| r.starts_with("[\"ag_")).count();
+        let made = site
+            .rows()
+            .iter()
+            .filter(|r| r.starts_with("[\"ag_"))
+            .count();
         assert_eq!(made, 2, "the page's one connection and its role");
     }
 
@@ -1059,7 +1132,9 @@ mod tests {
     #[test]
     fn the_command_and_the_running_directory_write_the_same_store() {
         let site = Site::new();
-        let ours: Vec<_> = (0..8).map(|n| site.connect(&format!("a{n}"), true).0).collect();
+        let ours: Vec<_> = (0..8)
+            .map(|n| site.connect(&format!("a{n}"), true).0)
+            .collect();
         std::thread::scope(|threads| {
             threads.spawn(|| {
                 for n in 0..40 {
@@ -1068,10 +1143,15 @@ mod tests {
                 }
             });
             for (n, request) in ours.iter().enumerate() {
-                site.approve(request, &site.ada, &format!("computer a{n}")).unwrap();
+                site.approve(request, &site.ada, &format!("computer a{n}"))
+                    .unwrap();
             }
         });
-        let made = site.rows().iter().filter(|r| r.contains("\"ready\"")).count();
+        let made = site
+            .rows()
+            .iter()
+            .filter(|r| r.contains("\"ready\""))
+            .count();
         assert_eq!(made, 48);
     }
 }

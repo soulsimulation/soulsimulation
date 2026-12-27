@@ -174,7 +174,10 @@ impl ByHand {
     fn request(&self, request: &str) -> R<Request> {
         let r = request_in(&self.0, request).or_else(|e| match e {
             "not-found" => refuse("request-unknown", request),
-            e => refuse(e, "the pairing store did not answer: is --pairing the directory's own?"),
+            e => refuse(
+                e,
+                "the pairing store did not answer: is --pairing the directory's own?",
+            ),
         })?;
         if !r.operator {
             return refuse(
