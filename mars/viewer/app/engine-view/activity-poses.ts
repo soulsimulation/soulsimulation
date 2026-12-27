@@ -177,6 +177,8 @@ export type ActivityFrame = {
   rest?: [boolean, boolean];
   /** #11263: [left, right]: a hand that has a goal is on its way to where it meets another's. humans.ts puts it there. */
   meet?: [Meet | null, Meet | null];
+  /** #11312: [left, right]: how far that hand is a closed fist, 0–1, over its `curl`. */
+  fist?: [number, number];
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
   /** Torso lean (rad, + forward) and side lean (rad, + to the right). */
@@ -227,7 +229,7 @@ export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' |
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
   return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
-    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}) };
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}), ...(f.fist ? { fist: swap(f.fist) } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
@@ -424,7 +426,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'high-five': { const k = greets();
       paired(k, [mid - 0.015, -MH, 1.7 - SH + MEET], { off: [-0.015, 0, 0], fingers: [0.1, 0, 1], faces: [1, 0, 0] }); f.curl = [0, 0]; f.look = -0.15 * k; return f; }
     case 'fist-bump': { const k = greets(); // #8129: the knuckles meet, the thumbs up: the wrists stay unturned
-      paired(k, [mid - 0.085, -MH, 1.15 - SH + MEET], { off: [-0.085, 0, 0], fingers: [1, 0, 0], faces: [0, -1, 0] }); f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
+      paired(k, [mid - 0.085, -MH, 1.15 - SH + MEET], { off: [-0.085, 0, 0], fingers: [1, 0, 0], faces: [0, -1, 0] }); f.curl = [0.6, 0]; f.fist = [0, S(Math.min(1, k / 0.6))]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
     case 'hug': { f.pairedContact = true; const k = greets(), sway = Math.sin(since * 1.6) * 0.05 * k, how = opts.hug;
       // #11292: each bends to the other until they touch, and holds them where their back is
       if (how) { const on = (h: Hug['hands'][number], s: -1 | 1): Meet => ({ k, off: [h.at[0], s * h.at[1], h.at[2]], fingers: [h.fingers[0], s * h.fingers[1], h.fingers[2]], faces: [h.faces[0], s * h.faces[1], h.faces[2]], elbow: [h.elbow[0], s * h.elbow[1], h.elbow[2]], round: 0.24 });

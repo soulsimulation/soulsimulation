@@ -667,7 +667,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // in the world does not. A fixed slot front alone does not establish target-directed arm depiction.
       const g = walking && !reaching ? null : gestureNow(b.gestures, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
       const op = other ? positionAt(other.samples, t) : null;
-      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !seatHere ? [g.toward[0], g.toward[1]] : null;
+      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !g.hold && !seatHere ? [g.toward[0], g.toward[1]] : null;
       const ordinary = aim && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1 ? Math.atan2(aim[1] - p[2], aim[0] - p[0]) : heading;
       // #4932: in a thing that was driven, whatever way they turn in the seat turns with it, until they have left it
       const under = seatAt(b.samples, t), by = under && !under.ride && under.heading !== undefined ? under.turns?.(t) ?? null : null;
