@@ -27,6 +27,7 @@ const PARTS = {
   'core-open-bus': { file: 'vehicles/open_bus', add: [29] },
   'core-open-car': { file: 'vehicles/open_car', add: [33, 34] },
   'core-string-lights': { file: 'lights/string_lights', at: [2, 3, 4, 5, 6, 7, 8, 9] },
+  'core-toilet': { file: 'washing/toilet', add: [5] },
   'core-windmill': { file: 'places/windmill', add: [8, 10, 12, 14] }, // its own spars stay: the ground under it is levelled by its width
 };
 
