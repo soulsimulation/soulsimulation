@@ -144,7 +144,7 @@ impl Leaf {
             let build = c.build(m.id).unwrap_or(sim::slots::STANDARD_BUILD);
             let (radius, tall) = (build.size.radius_mm() * 1000, build.height_mm * 1000);
             // Where it is, half way through the turn and as it ends.
-            [0, 1, 2].iter().any(|half| {
+            [0i64, 1, 2].into_iter().any(|half| {
                 let gone = |v: i64| v.saturating_mul(self.over) / 1_000_000 * half / 2;
                 let there = Vec3::new(p.x + gone(m.linear.x), p.y, p.z + gone(m.linear.z));
                 s.holds(tree, on, there, radius, tall)
@@ -303,7 +303,7 @@ impl Passing {
             let over = self.leaves.get(door).and_then(Option::as_ref).map_or(0, |l| l.over);
             let since = self.waits.get(door);
             let long = since.is_some_and(|s| now - s >= over + PATIENCE);
-            if let Some(from) = if long { Some(now) } else { from } {
+            if let Some(from) = from.filter(|_| !long).or(long.then_some(now)) {
                 ready.insert(*door, from);
             }
         }

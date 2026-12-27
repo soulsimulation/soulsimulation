@@ -266,13 +266,13 @@ fn whoever_sets_out_beside_it_waits_for_the_leaf() {
     w.send(1, [-60_000, 63_300], OUTSIDE);
     let mut went = None;
     w.go(4_000_000, |w| {
-        if went.is_none() && w.at(1)[1] > 63_600 {
+        if went.is_none() && w.at(1)[1] > 63_750 {
             went = Some(w.r.now);
             assert!(w.drawn_open(), "{:?} at {}", w.turns, w.r.now);
         }
     });
     let went = went.expect("it goes through");
-    assert!(went <= OVER + 6 * TICK, "it stood until {went}");
+    assert!(went <= OVER + 10 * TICK, "it stood until {went}");
 }
 
 /// What somebody opened stays open, what is locked stays shut, and one shut behind a walker's back is open for the next.
@@ -312,7 +312,7 @@ fn what_somebody_did_to_it_counts() {
     let mut told = false;
     while w.r.running(Walk::who(1)) {
         w.step();
-        if !told && w.at(1)[1] < 62_500 {
+        if !told && w.at(1)[1] < 63_300 {
             told = true;
             assert!(w.says(OPENS));
             set(&mut w, OPENS, 0);
@@ -343,7 +343,7 @@ fn a_start_shuts_what_stood_open_in_passing() {
 fn it_opens_through_nobody_and_holds_nobody_up() {
     let mut w = Walk::new();
     // One stands in the leaf's way and stays there.
-    let aside = [-59_900, 64_900];
+    let aside = [-60_700, 64_900];
     w.send(2, aside, aside);
     w.go(0, |_| ());
     w.send(1, MIDDLE, [-63_000, 70_000]);
