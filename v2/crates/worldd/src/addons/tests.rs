@@ -63,13 +63,18 @@ fn the_state_says_used_skipped_and_what_is_asked_for_next() {
         (&None, Some((&copied, 1)), left_off),
         (&rain, Some((&copied, 1)), &added),
     ] {
-        assert_eq!(stands(wish, told), want);
+        assert_eq!(stands(Question::Weather, wish, told), want);
     }
 }
 
 #[test]
 fn a_wish_is_a_rule_none_or_nothing() {
-    let of = |addons: &str| wished(&json::parse(&format!("{{{addons}}}")).unwrap());
+    let of = |addons: &str| {
+        wished(
+            &json::parse(&format!("{{{addons}}}")).unwrap(),
+            Question::Weather,
+        )
+    };
     let rain = named("rain");
     let asked = format!(
         r#""addons":{{"weather":{{"name":"rain","module":"{}"}}}}"#,

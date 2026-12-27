@@ -260,7 +260,11 @@ fn walk_most(walk: i64) -> Micros {
 /// ([`Bodies::paces`], #8641), the rest the runner's own. A run's act is given their sum as its deadline
 /// (`sim::forms::span`).
 pub fn limits(bodies: Option<&Bodies>) -> Limits {
-    let speed = bodies.map_or(crate::bodies::WALK, |b| b.paces().walk());
+    limits_at(bodies.map_or(crate::bodies::WALK, |b| b.paces().walk()))
+}
+
+/// [`limits`] of a run whose walks go at `speed`, µm a second.
+fn limits_at(speed: i64) -> Limits {
     Limits {
         walk: walk_most(speed),
         speed,
@@ -5209,7 +5213,7 @@ pub(crate) fn world_at(tree: &Tree, node: Id) -> Option<Vec3> {
 /// [`world_at`] at world time `now` when given (#9049): each node on a course of its own on the way up (a punt rowed
 /// out, a balloon aloft) where its course has it then ([`replica::schedule::course::place_at`]), not where it was
 /// placed.
-fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
+pub(crate) fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
     let n = tree.node(tree.handle(node)?)?;
     let at = n
         .place()
@@ -9255,7 +9259,17 @@ impl Acts {
                 on_spot = at.is_some();
                 to_stand = at.map(|at| (key, on, name, at));
             }
-            let limits = limits(bodies.as_deref());
+            // #11543: a rule of the world's own says how fast this Soul goes to the thing, asked as its act starts.
+            let limits = match bodies.as_deref_mut() {
+                Some(b) if by_soul && b.pace_rule.is_some() => {
+                    let act = (intent.id, body);
+                    if !self.forms.known(intent.id) {
+                        b.ask_pace(tree, act, None, now);
+                    }
+                    limits_at(b.pace(act, None))
+                }
+                b => limits(b.as_deref()),
+            };
             let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
                 if !picked && hatched.is_none() && all.is_empty() {
                     return forms.commit(

@@ -2478,10 +2478,10 @@ struct Clock {
     point_put: bool,
     /// The paces this start was asked to go at, until the root has them ([`Clock::put_paces`]).
     paces_asked: Option<sim::gaits::Paces>,
-    /// The rule of its own the weather goes by, and what its host was told of it ([`crate::addons`], #10895).
-    addon: Option<crate::addons::On>,
-    /// The rule this start sets in its place, until the root has it ([`Clock::put_addon`]).
-    addon_next: Option<Option<(replica::addons::Named, daylight::Rule)>>,
+    /// What the host was told of the rules of its own the world goes by ([`crate::addons`], #10895).
+    addon: crate::addons::On,
+    /// The rules this start sets, until the root has them ([`Clock::put_addon`]).
+    addon_next: crate::addons::Sets,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -10185,24 +10185,34 @@ impl Clock {
         self.write_own(vec![set], "the world's paces");
     }
 
-    /// Step 1 at a start's first tick, after the sky has caught up: the rule of its own the weather goes by from now on, on
-    /// the world's root ([`replica::addons::F_ADDONS`], #10895), when it is not the one the root names; the weather is
-    /// then asked again at once. A world never given a rule writes none.
+    /// Step 1 at a start's first tick, after the sky has caught up: the rules of its own the world goes by from now on, on
+    /// its root ([`replica::addons::F_ADDONS`], #10895), where they are not those the root names; the weather is then asked
+    /// again at once. A world never given a rule writes none.
     fn put_addon(&mut self, now: Micros) {
-        let Some(next) = self.addon_next.take() else {
+        use replica::addons::{F_ADDONS, Question, read, value};
+        let crate::addons::Sets { weather, pace } = std::mem::take(&mut self.addon_next);
+        if weather.is_none() && pace.is_none() {
             return;
-        };
+        }
         let tree = self.replica.tree();
-        let Some(world) = tree.node(tree.root()).map(|root| root.id()) else {
+        let Some(root) = tree.node(tree.root()) else {
             return;
         };
-        let (named, rule) = next.unzip();
+        let mut held = read(root.fields()).unwrap_or_default();
+        let (weather, pace) = (weather.map(Option::unzip), pace.map(Option::unzip));
+        if let Some((named, _)) = &weather {
+            held.set(Question::Weather, named.clone(), now);
+        }
+        if let Some((named, _)) = &pace {
+            held.set(Question::Pace, named.clone(), now);
+        }
+        let world = root.id();
         let set = Effect {
             envelope: Clock::own(world, now),
             body: Body::Changes(recs_of(vec![Change::Set {
                 node: world,
-                field: replica::addons::F_ADDONS,
-                to: replica::addons::value(named.as_ref(), now),
+                field: F_ADDONS,
+                to: value(&held),
                 by: None,
             }])),
             events: None,
@@ -10210,23 +10220,44 @@ impl Clock {
         };
         // The root is what holds: a rule it does not name does not run.
         if let Err(r) = self.try_own(vec![set]) {
-            eprintln!("worldd: add-on: the world keeps the rule it had: {r}");
+            eprintln!("worldd: add-on: the world keeps the rules it had: {r}");
             return;
         }
-        let Some(h) = self.sky.as_mut() else { return };
-        h.daylight.set_rule(rule);
-        let cal = &h.daylight.cfg.cal;
-        self.addon = named.map(|named| crate::addons::On::new(named, now, Some(cal)));
-        self.weather_at(now, now);
-        self.fire_sky(now);
+        let cal = self.sky.as_ref().map(|h| h.daylight.cfg.cal.clone());
+        if let Some((named, rule)) = pace {
+            self.addon.set(Question::Pace, named, now, cal.as_ref());
+            let unloaded = rule.as_ref().and_then(|r| r.unloaded());
+            self.addon.tell(Question::Pace, None, unloaded);
+            if let Some(b) = self.bodies.as_mut() {
+                b.pace_rule = rule;
+            }
+        }
+        if let Some((named, rule)) = weather
+            && let Some(h) = self.sky.as_mut()
+        {
+            h.daylight.set_rule(rule);
+            self.addon.set(Question::Weather, named, now, cal.as_ref());
+            self.weather_at(now, now);
+            self.fire_sky(now);
+        }
     }
 
     /// After the sky's timers: how the world's own rule did for the day it was last asked for, when that has changed.
     fn tell_addon(&mut self) {
-        if let (Some(on), Some(h)) = (&mut self.addon, &self.sky)
+        if let Some(h) = &self.sky
             && let Some((day, failed)) = h.daylight.ruled()
         {
-            on.tell(Some(day), failed);
+            (self.addon).tell(replica::addons::Question::Weather, Some(day), failed);
+        }
+    }
+
+    /// After walks were asked of the world's own rule for paces (#11543): why it failed for one, if it did.
+    fn tell_pace(&mut self, b: &crate::bodies::Bodies, now: Micros) {
+        if let Some(why) = b.pace_rule.as_ref().and_then(|r| r.failed()) {
+            let cal = self.sky.as_ref().map(|h| &h.daylight.cfg.cal);
+            let day = cal.and_then(|c| c.local(now).ok());
+            let day = day.map(|l| l.div_euclid(sky::DAY_US));
+            (self.addon).tell(replica::addons::Question::Pace, day, Some(&why));
         }
     }
 
@@ -13181,6 +13212,19 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             e.tell_laden(&mut b);
         }
+        // #11543: a rule of the world's own says how fast each of them goes, asked once, as its act starts.
+        if b.pace_rule.is_some() {
+            for (id, a) in &asks {
+                let gait = std::iter::once(&a.ask)
+                    .chain(&a.fallbacks)
+                    .find_map(|k| match k {
+                        replica::move_check::Ask::Walk { gait, .. } => Some(*gait),
+                        _ => None,
+                    });
+                b.ask_pace(self.replica.tree(), (*id, a.body), gait.flatten(), now);
+            }
+            self.tell_pace(&b, now);
+        }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
         let gaits: BTreeMap<Id, i64> = asks
@@ -13189,7 +13233,9 @@ impl Clock {
                 std::iter::once(&a.ask)
                     .chain(&a.fallbacks)
                     .filter_map(|k| match k {
-                        replica::move_check::Ask::Walk { gait, .. } => Some(b.pace(a.body, *gait)),
+                        replica::move_check::Ask::Walk { gait, .. } => {
+                            Some(b.pace((*id, a.body), *gait))
+                        }
                         _ => None,
                     })
                     .min()
@@ -13323,7 +13369,7 @@ impl Clock {
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {
-                let speed = (gaits.get(&id).copied()).unwrap_or_else(|| b.pace(body, None));
+                let speed = (gaits.get(&id).copied()).unwrap_or_else(|| b.pace((id, body), None));
                 self.walks.insert(id, acts::Walk::new(body, id, speed));
                 walked.push((body, id));
             }
@@ -15971,11 +16017,12 @@ pub fn start<S: Storage + 'static>(
         })
         .map_err(io)?;
     let mut sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
-    // The rule of its own its root names stands until this start's first tick, for the weather of the time in between.
+    // The rules of its own its root names stand until this start's first tick, for the weather of the time in between and the
+    // walks taken up again.
     let cal = sky.as_ref().map(|h| &h.daylight.cfg.cal);
     let own = crate::addons::open(cfg.addons.take(), world.tree(), cal);
     if let Some(h) = &mut sky {
-        h.daylight.set_rule(own.held);
+        h.daylight.set_rule(own.weather);
     }
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
@@ -16161,7 +16208,7 @@ pub fn start<S: Storage + 'static>(
         point_put: false,
         paces_asked: cfg.paces,
         addon: own.on,
-        addon_next: own.next,
+        addon_next: own.sets,
         tick_us,
         text,
         put_off: BTreeMap::new(),
@@ -16254,6 +16301,7 @@ pub fn start<S: Storage + 'static>(
                             println!("worldd: its own paces: {}", crate::paces::said(&paces));
                         }
                         b.set_paces(paces);
+                        b.pace_rule = own.pace;
                         // #8844: a body seated in a place its thing lists no point for is where the engine's entries
                         // put it, as they are at each tick: a kind a creator re-places is read at once.
                         b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
