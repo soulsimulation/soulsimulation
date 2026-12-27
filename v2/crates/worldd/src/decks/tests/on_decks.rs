@@ -64,8 +64,12 @@ fn what_the_ground_holds_on_a_deck_is_come_to_on_the_deck() {
     let bridge = w.edit(vec![w.lay(&w.humped, &ACROSS)]).expect("laid")[&1];
     let floor = w.floors(bridge)[0];
     let top = w.over(bridge, ACROSS);
-    let put = |y: i64| w.put(1, &seated, w.ground, Vec3::new(top.x, top.y + y, top.z));
-    let (on_it, in_it, sunk) = (put(0), put(200_000), put(-150_000));
+    // Each beside the other, by the deck's top there.
+    let put = |x: i64, y: i64| {
+        let top = w.over(bridge, [[-60_000 + x, 60_000]; 2]);
+        w.put(1, &seated, w.ground, Vec3::new(top.x, top.y + y, top.z))
+    };
+    let (on_it, in_it, sunk) = (put(0, 0), put(2_500, 400_000), put(-2_500, -150_000));
     let on_it = w.edit(vec![on_it]).expect("put on it")[&1];
     assert_eq!(w.come_to(on_it), (floor, true), "on the deck");
     // As it was looked for before: on the bed of the stream.
