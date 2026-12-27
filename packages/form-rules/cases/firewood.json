@@ -235,14 +235,14 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "not_holding_kind",
+        "reason": "not_held",
         "need": 1,
         "detail": {
-          "kind": "eden:firewood_log"
+          "thing": "w1"
         },
         "fix": {
           "step": "take",
-          "kind": "eden:firewood_log"
+          "thing": "w1"
         }
       }
     },

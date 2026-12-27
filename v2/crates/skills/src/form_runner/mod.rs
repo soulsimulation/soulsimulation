@@ -1353,14 +1353,17 @@ pub fn args_in(
 }
 
 /// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
-/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
-pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is. A
+/// thing that states to be who acts is `body` (#11272).
+pub fn fill_stated(entry: &Value, form: &str, body: Id, args: &mut Args) {
     let takes = entry
         .get("forms")
         .and_then(|f| f.get(form)?.get("takes")?.obj())
         .unwrap_or(&[]);
     for (k, take) in takes {
+        let thing = take.get("type").and_then(Value::str) == Some("thing");
         let stated = match replica::rules::stated_value(take) {
+            Some(_) if thing => Some(Arg::Node(body)),
             Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
             Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
             _ => None,

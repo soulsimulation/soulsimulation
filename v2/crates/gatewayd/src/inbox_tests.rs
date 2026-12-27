@@ -1668,6 +1668,11 @@ impl Away {
     }
     /// `text` said to the Soul, whose body is `body`.
     fn say(&self, text: &str, body: Id) {
+        let n = 1 + self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.say_at(text, body, n, crate::socket::unix_us());
+    }
+    /// The same, under the number `n` of the world's log, at the moment `at` (µs).
+    fn say_at(&self, text: &str, body: Id, n: u64, at: i64) {
         let to = Audience::Of(id(1));
         let said = Said {
             words: (self.write)(text),
@@ -1677,8 +1682,8 @@ impl Away {
             length: 500_000,
         };
         let mut speech = entry(said.event(), to);
-        speech.envelope.sequence = 1 + self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        speech.envelope.at = crate::socket::unix_us();
+        speech.envelope.sequence = n;
+        speech.envelope.at = at;
         self.feed.record(
             encode(&Value::Map(BTreeMap::from([
                 (1, Value::Bytes(lineage().to_bytes())),
@@ -1758,6 +1763,30 @@ async fn i10063_a_word_said_to_a_soul_away_for_more_than_a_minute_is_kept_as_tod
     away.rests().await;
     away.named("Nour");
     assert!(away.beat().await > 0, "another name");
+}
+
+/// #11282: a world put back to an older state gives a line the number and the moment of another line of the same speaker,
+/// said before it went back (worldd's `i11282_a_world_put_back_gives_another_line_an_old_ones_number_and_moment`). Both
+/// come whole from the view tier to the kept inbox: it keeps both, each once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i11282_a_line_with_the_number_and_the_moment_of_another_is_kept() {
+    let away = Away::new("i11282-same", 0, vec![public_body(id(2))]).await;
+    away.beat().await;
+    away.hears("are you there?", id(2)).await;
+    // A number this world has sealed (its answers say 1,000): one past that waits until it has.
+    let (n, at) = (500, crate::socket::unix_us());
+    let lines = ["said before it went back", "said as it started"];
+    for line in lines.into_iter().chain(lines) {
+        away.say_at(line, id(2), n, at);
+    }
+    // Lines are kept in their order: with this one, all four have been.
+    away.say("said later", id(2));
+    away.keeps("said later").await;
+    let kept = away.kept();
+    for line in lines {
+        let times = kept.iter().filter(|w| *w == line).count();
+        assert_eq!(times, 1, "{line:?} among {kept:?}");
+    }
 }
 
 /// #10063: the Soul's client is back while the question rests, with another body: the next beat asks, and what is said to
