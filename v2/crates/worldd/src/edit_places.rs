@@ -82,6 +82,11 @@ const PLACES_BY: [u64; 3] = [
     import_eden::F_OUTLINE,
 ];
 
+fn is_floor(tree: &Tree, h: Handle) -> bool {
+    let n = tree.node(h);
+    n.is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
+}
+
 fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let mut next: Vec<_> = tree.handle(id).into_iter().collect();
     while let Some(h) = next.pop() {
@@ -102,10 +107,6 @@ pub(crate) fn on_decks_of(
 ) -> BTreeSet<Id> {
     let mut out = BTreeSet::new();
     let Some(ground) = ground else { return out };
-    let is_floor = |tree: &Tree, h: Handle| {
-        let n = tree.node(h);
-        n.is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
-    };
     for tree in trees {
         let Some(g) = tree.handle(ground) else {
             continue;
@@ -511,10 +512,14 @@ pub fn follow(
     for &node in moved {
         subtree(tree, node, &mut all);
     }
-    // And what stands on a deck of one of them, though the ground holds it (#11484).
+    // And what stands on a deck of one of them, though the ground holds it (#11484). Most have none.
     let of = |floor: Id| tree.node(tree.handle(floor)?)?.parent();
     let on_moved = |p: &&PlaceAt| of(p.floor).is_some_and(|thing| moved.contains(&thing));
-    if !moved.is_empty() {
+    let decked = |id: &Id| {
+        let kids = tree.handle(*id).and_then(|h| tree.children(h));
+        kids.unwrap_or(&[]).iter().any(|f| is_floor(tree, *f))
+    };
+    if moved.iter().any(decked) {
         all.extend(slots.every_place().filter(on_moved).map(|p| p.thing));
     }
     let mut boxes = crate::places::Boxes::default();

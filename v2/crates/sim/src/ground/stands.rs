@@ -89,18 +89,19 @@ pub fn deck_among(
 }
 
 /// Where `h` stands in the frame of the open ground `g`, which holds it. None for what is held or carried by something
-/// else, and for what is laid along a line or over an area: that is the ground's, and its node is not where it lies.
+/// else, for what is laid along a line or over an area: that is the ground's, and its node is not where it lies; and for
+/// what goes on a course, whose node is where it began.
 fn foot_of(tree: &Tree, g: Handle, h: Handle) -> Option<Vec3> {
     let n = tree.node(h)?;
     let laid = |f| n.fields().contains_key(&f);
     let apart = n.parent() != Some(tree.node(g)?.id())
-        || [F_LINE, F_OUTLINE, F_PLACE_OF].into_iter().any(laid)
+        || [F_LINE, F_OUTLINE, F_PLACE_OF, F_COURSE].into_iter().any(laid)
         || carried(tree, h);
     (!apart).then(|| xform_to(tree, h, g).ok())?.map(|x| x.pos)
 }
 
 /// The floors of what the open ground `g` holds, each with its thing.
-pub fn floors_of(tree: &Tree, g: Handle) -> impl Iterator<Item = (Handle, Handle)> + '_ {
+fn floors_of(tree: &Tree, g: Handle) -> impl Iterator<Item = (Handle, Handle)> + '_ {
     let things = tree.children(g).unwrap_or(&[]).iter();
     things.flat_map(|&c| {
         let kids = tree.children(c).unwrap_or(&[]).iter();
@@ -112,7 +113,7 @@ pub fn floors_of(tree: &Tree, g: Handle) -> impl Iterator<Item = (Handle, Handle
 /// The deck whose top a foot at `foot` of the open ground `g`'s frame is on, of `floors`, each with its thing: the
 /// nearest, the first of two as near. The planks are asked first, and the terrain only where there are some: this is
 /// asked for every thing.
-pub fn deck_at(
+fn deck_at(
     tree: &Tree,
     g: Handle,
     foot: Vec3,

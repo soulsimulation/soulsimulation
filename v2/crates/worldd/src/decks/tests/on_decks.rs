@@ -1,9 +1,8 @@
 //! What the ground holds and stands on a deck is come to on the deck (#11484): in a world as it is, with nothing written
-//! for it; and what a creator puts there from now on is the deck's own.
+//! for it.
 
 use super::*;
 use crate::edit_places::{on_decks_of, on_floor};
-use crate::on_decks::with_things_on_decks;
 use replica::schedule::F_COURSE;
 use skills::form_runner::REACH;
 
@@ -132,52 +131,4 @@ fn a_thing_under_a_bridge_or_beside_it_stays_the_grounds() {
     )
     .expect("on a course");
     assert_eq!(w.come_to(over).0, w.ground);
-}
-
-#[test]
-fn what_is_put_on_a_deck_from_now_on_is_the_decks() {
-    let mut w = W::new();
-    w.stream();
-    let seated = w.define_as(SEATED.to_vec());
-    let bridge = w.edit(vec![w.lay(&w.humped, &ACROSS)]).expect("laid")[&1];
-    let (floor, top) = (w.floors(bridge)[0], w.over(bridge, ACROSS));
-    let parents = |w: &W, ops: Vec<Op>| -> Vec<Ref> {
-        let mut e = Edit {
-            claim: None,
-            intent: w.ground,
-            actor: Actor::Creator(w.world.creator),
-            planned: w.live.version(),
-            ops,
-        };
-        with_things_on_decks(&mut e, &w.entries, w.live.tree(), w.ground);
-        let parent = |op: &Op| match op {
-            Op::Place { parent, at, .. } => {
-                assert_eq!(at.orientation, Quat::IDENTITY);
-                Some(*parent)
-            }
-            _ => None,
-        };
-        e.ops.iter().filter_map(parent).collect()
-    };
-    let bank = Vec3::new(-70_000_000, 0, 60_000_000);
-    let on = |name, at| w.put(name, &seated, w.ground, at);
-    let in_it = Op::Place {
-        name: 3,
-        kind: Name::new(&w.plain).unwrap(),
-        parent: Ref::New(1),
-        at: ORIGIN,
-        audience: Audience::Everyone,
-        fields: BTreeMap::new(),
-    };
-    let ops = vec![on(1, top), on(2, bank), in_it];
-    let [deck, ground] = [floor, w.ground].map(Ref::Node);
-    assert_eq!(parents(&w, ops), [deck, ground, Ref::New(1)]);
-    // Not on one that the same edit changes, and not what is laid along a line itself.
-    let width = Op::Set {
-        node: Ref::Node(bridge),
-        field: F_LINE_WIDTH,
-        to: int(4_000),
-    };
-    assert_eq!(parents(&w, vec![on(1, top), width]), [ground]);
-    assert_eq!(parents(&w, vec![w.lay(&w.humped, &ACROSS)]), [ground]);
 }
