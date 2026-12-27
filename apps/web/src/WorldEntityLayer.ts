@@ -1192,9 +1192,10 @@ export class WorldEntityLayer {
   /** #8444: the move for a body seated at `seat` (world metres) in thing `id`: the thing's own drawn move, then that of
    *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
    *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
-   *  carries what sits on it. Null when neither moves. */
+   *  carries what sits on it. Null when neither moves. #11206: looking back, that is the picture of the thing as it was then
+   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now. */
   drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
-    const whole = this.carriers.get(id) ?? null, obj = this.drawn.get(id)?.obj;
+    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, obj = then?.pose && then.made ? then.made.object : this.drawn.get(id)?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
     if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
