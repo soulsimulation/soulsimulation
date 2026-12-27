@@ -305,9 +305,9 @@ export function activityAt(b: Body, t: number): string {
 }
 
 /** #11075, #11275: what a body in no slot does on the ground: it sleeps there, sits or lies, or gets up from it. */
-const groundRest = (b: Body, t: number, seated: boolean) => { if (seated || atSlotAt(b.samples, t)) return null; const r = restAt(b.rests, t); return r === 'sleep' ? r : groundAt(b.onGround, t) ?? r; };
+const groundRest = (b: Body, t: number, seated: boolean) => { if (seated || atSlotAt(b.samples, t)) return null; const r = restAt(b.rests, t), on = groundAt(b.onGround, t); return r === 'sleep' && on !== 'lie-ground' && on !== 'lay-down' ? r : on ?? r; }; // (#11290: who lies there sleeps as it lies)
 /** The posture that is; who gets up is in none. */
-const restPosture = (r: ReturnType<typeof groundRest>) => (r === 'get-up' ? null : r);
+const restPosture = (r: ReturnType<typeof groundRest>) => (r === 'get-up' || r === 'lay-up' ? null : r);
 /** What a body in `posture` is drawn doing: seated, on the ground too, a gesture made for it plays; standing, any; as it sits down there, none. */
 const inPosture = (posture: string | null, gesture: string | null | undefined) => (posture === 'sit' || posture === 'sit-ground' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture);
 

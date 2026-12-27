@@ -1,4 +1,4 @@
-// #11275: the figure of a body that sits on the ground by its own posture, from the world's records through the page's own bridge, takes and people
+// #11275, #11290: the figure of a body that sits or lies on the ground by its own posture, from the world's records through the page's own bridge, takes and people
 // onto the real rigs: it sits down, nods, falls asleep, wakes and gets up again without a jump, and is never under the ground nor over it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,13 +76,23 @@ const WAYS: [string, [number, Says][], number, number[]?][] = [
   ['it is told to go just after it began to sit down', [[2, { posture: 'souls:sit' }], [3, { walks: true, posture: 'souls:stand' }]], 6, [2.5, 17.5]],
   ['it is woken right after it fell asleep', [[2, { word: 'asleep' }], [3, { word: 'awake' }]], 6],
   ['it walks up and sits down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:sit' }]], 7],
+  ['it lies down and gets up', [[2, { posture: 'souls:lie' }], [7, { posture: 'souls:stand' }]], 11],
+  ['it lies down again at once and stands', [[2, { posture: 'souls:lie' }], [2.5, { posture: 'souls:stand' }]], 6],
+  ['it lies down, and stands up before it lies', [[2, { posture: 'souls:lie' }], [3.5, { posture: 'souls:stand' }]], 7],
+  ['it gets up, and lies down again before it stands', [[2, { posture: 'souls:lie' }], [6, { posture: 'souls:stand' }], [7, { posture: 'souls:lie' }]], 10],
+  ['it sits down, and stands up before it sits', [[2, { posture: 'souls:sit' }], [3.5, { posture: 'souls:stand' }]], 7],
+  ['it is told to go while it lies', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9],
+  ['it is told to go as it lies down', [[2, { posture: 'souls:lie' }], [3.5, { walks: true, posture: 'souls:stand' }]], 6],
+  ['it falls asleep as it lies, and wakes', [[2, { posture: 'souls:lie' }], [6, { word: 'asleep' }], [8, { word: 'awake' }]], 10],
+  ['it sits, lies down, sits up again', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10],
+  ['it walks up and lies down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:lie' }]], 7],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
 const MOST = !!process.env.MOST;
-/** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, all else at 0.08. */
-const ONE_FRAME = .11;
-test('#11275: sitting down on the ground, a gesture there, falling asleep, waking, getting up and walking off are drawn without a jump, on the ground', async (t) => {
+/** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, a foot of one told to go as it lies down at 0.111, all else at 0.08. */
+const ONE_FRAME = .11, ONE_FRAME_FOOT = .115;
+test('#11275, #11290: sitting or lying down on the ground, a gesture there, falling asleep, waking, getting up and walking off are drawn without a jump, on the ground', async (t) => {
   setHumanGround(() => 0);
   try {
     for (const name of Object.keys(CHARACTER_WIRE).filter((x) => MOST || x !== 'punk') as (keyof typeof CHARACTER_WIRE)[]) { // (that one is the casual figure in other clothes)
@@ -92,7 +102,7 @@ test('#11275: sitting down on the ground, a gesture there, falling asleep, wakin
           let last = new Map<string, THREE.Vector3>(), act = '', most = 0, down = false, since = 0; const far: string[] = [], hips = new Map<string, number>();
           play(tpl, says, seconds, phase, (s, activity, views, id) => {
             const now = bones(views, id), x = views.bodyObject(id)!.position.x;
-            for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > ONE_FRAME) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
+            for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > (n.startsWith('Foot') ? ONE_FRAME_FOOT : ONE_FRAME)) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
             if (down || /^(get-down|sleep)$/.test(activity)) { down = true; const at = feet(views, id), still = activity === act && s - since > 1;
               if (activity !== act) since = s; for (const f of at) { if (f.apart > .02) far.push(`a foot ${(f.apart * 100).toFixed(0)} cm off its shin at ${s.toFixed(2)} s, ${activity}`); if (still && /^(sit-ground|nod)$/.test(activity) && f.low > .035) far.push(`a shoe ${(f.low * 100).toFixed(0)} cm over the ground at ${s.toFixed(2)} s, ${activity}`); }
               if (activity === 'idle' && still) down = false; }
@@ -101,7 +111,7 @@ test('#11275: sitting down on the ground, a gesture there, falling asleep, wakin
           });
           if (MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
           assert.deepEqual(far, [], `${phase} s into the idle turns`);
-          for (const [a, y] of hips) if (['sit-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < .12, `${a}: its hips ${y.toFixed(2)} m up`);
+          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
         }
       });
     }

@@ -67,7 +67,7 @@ function ownPick(id: string): LibraryPick | undefined {
 }
 
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-down', 'get-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-down', 'get-up', 'lay-down', 'lie-ground', 'lay-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
   ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
 keepOwn(CLIP_BODY, (d) => !!d.clip);
 
@@ -84,6 +84,8 @@ export function libraryPick(c: PickContext): LibraryPick | null {
   if (drawn && !c.ground && c.seated === (drawn.body === 'seat')) return drawn;
   if(a==='rest')return {clip:'Standby_Loop',mode:'loop',body:'stand'};
   if (a === 'lie' || a === 'nap') return { clip: 'LayToIdle', mode: 'hold', body: 'lie' };
+  // #11290: on the open ground: down to it and up again by the clip itself, and lying there as it begins
+  if (a === 'lie-ground') return { clip: 'LayToIdle', mode: 'hold', body: 'stand' };
   if (c.ground) {
     if (a === 'sit-ground' || a === 'idle' || a === 'sit') return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' };
     return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' }; // overlays: hands on top
@@ -100,6 +102,8 @@ export function libraryPick(c: PickContext): LibraryPick | null {
     case 'sleep': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' };
     case 'get-down': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' }; // #11275: onto the ground, to sit there awake
     case 'get-up': return { clip: 'GroundSit_Exit', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
+    case 'lay-down': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_DOWN, reverse: true, body: 'stand' };
+    case 'lay-up': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
     case 'dance': return { clip: 'Dance_Loop', mode: 'loop', body: 'stand' };
     case 'cheer': return { clip: 'Celebration', mode: 'once', fit: 3, body: 'stand' };
     case 'nod': return { clip: 'Yes', mode: 'loop', body: 'stand', rate: 1.6 };

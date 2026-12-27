@@ -9,8 +9,10 @@ import { UP, armTo, ankleLocal, legTo, place, setWorldQuat, turn, type Arm, type
 export const ASLEEP = 'sleep', GETS_UP = 'get-up';
 /** #11275: sitting down on the ground, awake. */
 export const GETS_DOWN = 'get-down';
+/** #11290: lying down on the ground, lying there, getting up from that. */
+export const LIES_DOWN = 'lay-down', LIES = 'lie-ground', LIES_UP = 'lay-up', LAYS: ReadonlySet<string> = new Set([LIES_DOWN, LIES, LIES_UP]);
 /** On the way down to the ground or up from it, or asleep there: by a clip that is played once. */
-export const ONCE_DOWN: ReadonlySet<string> = new Set([ASLEEP, GETS_DOWN, GETS_UP]);
+export const ONCE_DOWN: ReadonlySet<string> = new Set([ASLEEP, GETS_DOWN, GETS_UP, LIES_DOWN, LIES_UP]);
 export type AsleepBody = {
   spine: Spine; legs: Leg[]; arms: Arm[]; holder: THREE.Object3D;
   /** The way it faces, a turn about the vertical; each foot flat on the ground when it faces +x; the ankle's height then. */
@@ -23,7 +25,7 @@ export type AsleepBody = {
   /** Its bones as the figure is made: the pose is built from these, so it is the same over any frame (how its limbs are turned about themselves alone is the clip's). */
   made: ReadonlyMap<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
 };
-/** What it sits on; its left (1) and right (-1) leg before that; all its limbs before that. */
+/** What it sits on (one that lies: all of its trunk); its left (1) and right (-1) leg before that; all its limbs before that. */
 export type AsleepPart = 'seat' | 1 | -1 | 'limbs';
 const V = () => new THREE.Vector3();
 const S = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
@@ -41,7 +43,7 @@ const PRESSED = .03;
 export const asleepWeight = (age: number, up = false) => up ? 1 - S(age / OUT) : S((age - FROM) / CURL);
 
 /** How far the clip it goes down and gets up with is kept on the ground, `age` seconds into it: that clip alone hovers up to 9 cm. */
-export const groundedWeight = (activity: string, age: number) => activity === ASLEEP || activity === GETS_DOWN ? S(age / .3) : activity === GETS_UP ? 1 - S((age - ASLEEP_UP + .3) / .3) : 0;
+export const groundedWeight = (activity: string, age: number) => activity === ASLEEP || activity === GETS_DOWN || activity === LIES_DOWN ? S(age / .3) : activity === GETS_UP || activity === LIES_UP ? 1 - S((age - ASLEEP_UP + .3) / .3) : 0;
 
 /** #11275: how far its soles are held flat on the ground, `age` seconds into it: getting up they let go of it before its seat leaves it, which takes three pictures. */
 export const solesWeight = (activity: string, age: number) => activity === GETS_UP ? 1 - S((age - .1) / .3) : 1;
@@ -50,18 +52,38 @@ export const solesWeight = (activity: string, age: number) => activity === GETS_
 const share = (id: string, salt: number) => { let h = 2166136261 ^ salt; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 4294967296; };
 
 /** Poses the body, and keeps it on the ground by `grounded`, its soles by `soles`. `need`: how far a part of it must rise to rest just on the ground, as it is posed then. */
-export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: number, grounded: number, need: (part: AsleepPart) => number, soles = 1): void {
+export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: number, grounded: number, need: (part: AsleepPart) => number, soles = 1, laid = 0): void {
   const { spine, legs, arms } = b;
   if (legs.length < 2 || arms.length < 2) return;
   const rise = (by: number) => { if (Number.isFinite(by)) for (const o of [spine.body, ...legs.map((x) => x.foot)]) place(o, o.getWorldPosition(V()).addScaledVector(UP, by)); };
   if (weight > 1e-4) curl(b, id, seconds, weight, need, rise);
   // between two poses that both rest on the ground a body floats or sinks: down to it again, less and less towards the clip
   const on = Math.max(grounded, Math.min(1, weight * 4));
-  if (weight >= 1) return;
-  if (on <= 0) return joined(b);
-  b.holder.updateMatrixWorld(true);
-  const seat = need('seat'), up = Math.max(need('limbs'), seat - pressed(b) * weight) * on; rise(up); b.holder.updateMatrixWorld(true);
-  joined(b); shoes(b, S(1 - (up - seat) / LANDS) * on * soles, need);
+  if (weight < 1) {
+    let by = 0;
+    if (on > 0) {
+      b.holder.updateMatrixWorld(true);
+      const seat = need('seat'), up = Math.max(need('limbs'), seat - pressed(b) * weight) * on; rise(up); b.holder.updateMatrixWorld(true);
+      by = S(1 - (up - seat) / LANDS) * on * (1 - laid) * soles;
+    }
+    joined(b); shoes(b, by, need);
+  }
+  if (laid > 1e-4) settle(b, laid, need, rise);
+}
+
+/** #11290: lying, its clip holds its legs in the air, stiff from its head on: it tips about its head until its legs rest on the ground too. */
+function settle(b: AsleepBody, laid: number, need: (part: AsleepPart) => number, rise: (by: number) => void): void {
+  const { spine, legs } = b; if (!spine.head) return;
+  const at = (o: THREE.Object3D) => o.getWorldPosition(V()), whole = [spine.body, ...legs.map((x) => x.foot)];
+  for (let i = 0; i < 3; i++) {
+    const head = at(spine.head), along = at(legs[0].foot).add(at(legs[1].foot)).multiplyScalar(.5).sub(head).setY(0), far = along.length(), gap = -need('limbs');
+    if (far < .3 || !(gap > .002)) break;
+    const by = new THREE.Quaternion().setFromAxisAngle(V().crossVectors(UP, along).normalize(), Math.atan(gap / far) * (i ? 1 : laid));
+    const to = whole.map((o) => ({ o, p: at(o).sub(head).applyQuaternion(by).add(head), q: o.getWorldQuaternion(new THREE.Quaternion()).premultiply(by) }));
+    for (const x of to) { place(x.o, x.p); setWorldQuat(x.o, x.q); }
+    b.holder.updateMatrixWorld(true); rise(Math.max(need('limbs'), need('seat'))); b.holder.updateMatrixWorld(true);
+    if (laid < 1) break;
+  }
 }
 
 /** #11275: a foot hangs on the root, not on its shin, so between two poses the two part, by up to 34 cm as one sits down or gets up: each leg reaches for its foot. */

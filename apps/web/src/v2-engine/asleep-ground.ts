@@ -76,16 +76,16 @@ export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' |
 
 /** #11275: how a body has itself on the ground, from when on, in time order: its own posture (the state `posture` of its entry) while it is in no
  *  slot, by the activity it is drawn with; null: it stands. */
-export type OnGround = { at: number; as: 'sit-ground' | null };
-/** That posture in the words of a body's record; one that lies or kneels has no drawing of its own yet. */
-export const groundPosture = (slot: number | null, posture: unknown): OnGround['as'] => slot !== null || typeof posture !== 'string' ? null : /^(souls:)?sit$/.test(posture) ? 'sit-ground' : null;
-/** How it is on the ground at world time `t`; for as long as it takes, that it sits down there or gets up from it. */
-export function groundAt(on: readonly OnGround[] | undefined, t: number): 'sit-ground' | 'get-down' | 'get-up' | null {
+export type OnGround = { at: number; as: 'sit-ground' | 'lie-ground' | null };
+/** That posture in the words of a body's record (#11290: it lies there too); one that kneels has no drawing of its own yet. */
+export const groundPosture = (slot: number | null, posture: unknown): OnGround['as'] => slot !== null || typeof posture !== 'string' ? null : /^(souls:)?sit$/.test(posture) ? 'sit-ground' : /^(souls:)?lie$/.test(posture) ? 'lie-ground' : null;
+/** How it is on the ground at world time `t`; for as long as it takes, that it sits or lies down there or gets up from it. */
+export function groundAt(on: readonly OnGround[] | undefined, t: number): 'sit-ground' | 'get-down' | 'get-up' | 'lie-ground' | 'lay-down' | 'lay-up' | null {
   let k = (on?.length ?? 0) - 1; while (k >= 0 && on![k].at > t) k--;
   if (k < 0) return null;
   const now = on![k], was = on![k - 1];
-  if (now.as === 'sit-ground' && was?.as === null && t < now.at + SITS_US) return 'get-down';
-  return now.as ?? (was?.as === 'sit-ground' && now.at - was.at >= DOWN_US && t < now.at + UP_US ? 'get-up' : null);
+  if (now.as) return was?.as === null && t < now.at + SITS_US ? now.as === 'sit-ground' ? 'get-down' : 'lay-down' : now.as;
+  return was?.as && now.at - was.at >= DOWN_US && t < now.at + UP_US ? was.as === 'sit-ground' ? 'get-up' : 'lay-up' : null;
 }
 
 /** The kinds nobody sleeps on, by the words of their names. */

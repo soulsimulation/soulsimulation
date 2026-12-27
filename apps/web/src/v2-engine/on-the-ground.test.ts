@@ -1,4 +1,4 @@
-// #11275: a body that sits on the ground by its own posture, in no seat, is drawn so: live, on a page opened later and looking back.
+// #11275, #11290: a body that sits or lies on the ground by its own posture, in no seat, is drawn so: live, on a page opened later and looking back.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,7 +44,7 @@ for (const point of [false, true]) test(`it sits from when the world says so unt
 test('a page opened while it sits there shows it so at once', () => {
   const p = page(as('souls:sit'), {});
   assert.equal(p.at(.05).activity, 'sit-ground', 'and never sitting down'); assert.equal(p.at(6).activity, 'sit-ground'); assert.equal(p.labels.at(-1), 'sitting');
-  for (const posture of ['souls:kneel', 'souls:lie']) assert.equal(page(as(posture), {}).at(3).activity, 'idle', `${posture} has no drawing yet`);
+  assert.equal(page(as('souls:lie'), {}).at(.05).activity, 'lie-ground'); assert.equal(page(as('souls:kneel'), {}).at(3).activity, 'idle', 'kneeling has no drawing yet');
 });
 
 test('a walk, a seat, a ride and a standing place win over it', () => {
@@ -60,6 +60,19 @@ test('one that falls asleep from sitting stays down, and wakes sitting', () => {
   const p = page(as('souls:sit'), { 4: { nodes: [as('souls:sit', says('asleep', T0 + 2_000_000))] }, 12: { nodes: [as('souls:sit', says('awake', T0 + 6_000_000))] } });
   assert.deepEqual([1, 2.5, 5.5, 6.5, 8].map((s) => p.at(s).activity), ['sit-ground', 'sleep', 'sleep', 'sit-ground', 'sit-ground']);
   const yaw = p.at(1).yaw; for (const s of [2.5, 5, 6.5]) assert.equal(p.at(s).yaw, yaw, `at ${s} it faces as it sat`);
+});
+
+for (const point of [false, true]) test(`#11290: it lies when the world says so, sits up, and gets up from either: ${point ? 'looking back' : 'live'}`, () => {
+  const p = page(body, { 2: { nodes: [as('souls:lie')] }, 8: { nodes: [as('souls:sit')] }, 11: { nodes: [as('souls:lie')] }, 14: { nodes: [as('souls:stand')] } }, { point }), late = point ? 0 : .5;
+  const when: [number, string][] = [[.5, 'idle'], [1, 'lay-down'], [2.9, 'lay-down'], [3.1, 'lie-ground'], [4, 'sit-ground'], [5.5, 'lie-ground'], [7, 'lay-up'], [8.6, 'lay-up'], [8.8, 'idle']];
+  for (const [s, does] of [...when, ...[...when].reverse()]) assert.equal(p.at(s + (s === .5 ? 0 : late)).activity, does, `at ${s}`);
+  assert.ok(p.labels.includes('lying down') && p.labels.at(-1) === 'standing');
+});
+
+test('#11290: one that falls asleep as it lies stays as it lies', () => {
+  const says = (word: string, at: number) => ({ windDown: { at, word } });
+  const p = page(as('souls:lie'), { 4: { nodes: [as('souls:lie', says('asleep', T0 + 2_000_000))] }, 12: { nodes: [as('souls:lie', says('awake', T0 + 6_000_000))] } }), yaw = p.at(1).yaw;
+  for (const s of [1, 2.5, 5.5, 6.5, 8]) assert.deepEqual([p.at(s).activity, p.at(s).yaw], ['lie-ground', yaw], `at ${s}`);
 });
 
 /** What is drawn of a body that sits down on a see-saw at 2 s + `by` and gets up from it at 5 s + `by`; its record says "sit" for `late` s more after it
