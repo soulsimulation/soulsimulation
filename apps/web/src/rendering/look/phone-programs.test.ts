@@ -53,7 +53,7 @@ void test('the card stays a moment more for Souls who are still plain markers, s
   let now = 1000; t.mock.method(performance, 'now', () => now);
   for (const dressMs of [0, 1000]) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, { dressMs }), frame = framesOf(p, renderer, scene, camera); assert.equal(p.holds(3), false, 'before its start'); p.start(); assert.equal(p.holds(0), true, 'the picture is not whole');
-    seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false); assert.equal(p.holds(3), dressMs > 0); now += 900; assert.equal(p.holds(1), dressMs > 0); now += 101; assert.equal(p.holds(1), false); assert.equal(p.holds(5), false); p.dispose();
+    seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false); assert.equal(p.holds(3), dressMs > 0); assert.equal(p.bodies, dressMs ? 4 : 1, 'more bodies a frame while the card waits for them'); now += 900; assert.equal(p.holds(1), dressMs > 0); now += 101; assert.equal(p.holds(1), false); assert.equal(p.bodies, 1); assert.equal(p.holds(5), false); p.dispose();
   }
 });
 

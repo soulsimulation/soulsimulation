@@ -1021,7 +1021,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
       const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
-      const rigBudget={remaining:1};  // one shared cap for this animate, including any repeated people updates
+      const rigBudget={remaining:phonePrograms?.bodies??1};  // one shared cap for this animate, including any repeated people updates
       const s = context.current.sim, dt = dtOf(s), liveList = liveChunks();
       let chunks: Chunk[], tick: number;
       const p = past.current;

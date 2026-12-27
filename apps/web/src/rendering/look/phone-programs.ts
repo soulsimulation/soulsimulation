@@ -39,6 +39,9 @@ export class PhonePrograms {
   }
   /** The card is still up for the first picture or for its Souls. */
   private get behindCard(): boolean { return this.on && (this.waiting || !this.dressed && performance.now() - this.whole < this.dressMs); }
+  /** So many bodies a frame may build. One, or the picture stands still for a moment; where the card waits for them (`dressMs`) more behind it,
+   *  nobody sees that: twelve Souls held it for a quarter of a second. */
+  get bodies(): number { return this.dressMs && this.behindCard ? 4 : 1; }
   /** The page took its view from the director, at `now`. */
   viewed(now: number) { this.viewAt = this.behindCard ? now : null; }
   /** Does the view stay as it is? Behind the card the first one does: nobody sees another, and it would have to be waited for from the
