@@ -210,6 +210,14 @@ test('outdoors: somebody steps before one of them and stays: after 3 to 4 s one 
     const rows = w.play(stays ? 12 : 2); if (!stays) { w.put('zed', [60, 60], [61, 60]); rows.push(...w.play(10)); }
     const at = cuts(rows); assert.equal(at.length, stays ? 1 : 0); if (stays) { assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); for (const id of Object.keys(LAWN)) assert.ok(w.sees(w.at(), id), id); } w.close(); }
 });
+test('outdoors: a fourth steps up to the group: in the picture with them already, whole and hidden by nothing, is no cut; else one, to a place that shows all four', async () => {
+  let shown = 0, not = 0; for (let k = 0; k < 24; k++) {
+    const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(15); const a = k * Math.PI / 12; w.put('dee', [30.8 + 1.5 * Math.cos(a), 30.5 + 1.5 * Math.sin(a)], [30.8, 30.5], 'idle');
+    const all = [...Object.keys(LAWN), 'dee'], were = all.every((id) => whole(w, id)), rows = w.play(30), n = cuts(rows).length; were ? shown++ : not++;
+    if (were) assert.equal(n, 0, `at ${k * 15} degrees`); else { assert.equal(n, 1, `at ${k * 15} degrees`); for (const id of all) assert.ok(whole(w, id), `${id} at ${k * 15} degrees`); }
+    w.close(); }
+  assert.ok(shown > 5 && not > 2, `${shown} ${not}`);
+});
 test('outdoors: one of the group goes to work 12 m off: the picture stays by those who are together, and near', async () => {
   const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); w.put('cy', [30.8, 43], [30.8, 60], 'paint'); w.play(12); const p = w.at(); for (const id of ['ada', 'bo']) assert.ok(w.sees(p, id), id); assert.ok(Math.hypot(p[0]! - 30.8, p[2]! - 30) < 7, `${p}`); w.close();
 });

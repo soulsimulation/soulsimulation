@@ -335,15 +335,17 @@ export class SceneStay {
       let room = was?.room ?? first(), ids = within(room);
       let is: Judged = { seen: 0, worth: 0 }, search = !was, back = 1, partly = false;
       if (was) {
-        if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
+        if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, ids, aspect));
+        // (who has come since is judged with them: shown already, they are no reason for another place)
+        const came = ids.filter(id => !was.of.includes(id)).length;
         // (nor do all of them turn their backs to it: seen side on at first, that is worth hardly less)
         const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
         if (backs) { back = BACK; is = { ...is, worth: is.worth - (1 - BACK) * is.seen }; }
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
-        search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
+        search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen + came || now - was.since >= HOLD.turns);
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
-        if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect, true, BACK)); }
+        if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         if (search && !ids.length) { room = first(); ids = within(room); }
       }
       if (search) {
@@ -361,7 +363,10 @@ export class SceneStay {
         const better = !!top && (!was || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen);
         if (better) { on.room = { room, pose: top.pose, turn: { look: top.pose.target as V3, middle: this.middle(top.of), v: null, was: this.middle(top.of), goes: [0, 0, 0] }, since: now, who: who(ids), of: top.of, seen: top.seen, worth: top.worth, judged: now, listed: was?.listed ?? now, badAt: null, all: now }; cut = true; this.b.stage?.leave(); }
         // (nothing better: it stands; while it is worth less than it was, that is asked again when its time is up)
-        else if (!partly) Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
+        else if (!partly) {
+          if (ids.some(id => !was!.of.includes(id))) { const middle = this.middle(ids); was!.of = ids; was!.worth = is.worth; was!.turn = { look: was!.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }; }
+          Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
+        }
       } else if (!was) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${choice.label}:hold`, held: true }; }
     }
     const at = on.room!; if (!cut) this.turnAfter(at, at.of.filter(id => within(at.room).includes(id)), dt); this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
