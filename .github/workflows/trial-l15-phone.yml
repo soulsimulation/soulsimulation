@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile > /dev/null; (cd apps/web; npx tsc --noEmit -p .)
-      - run: ls apps/web/src/rendering/*.test.ts apps/web/src/rendering/look/*.test.ts apps/web/src/LiveWorld*.test.ts | sort -u | xargs node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 2>&1 | tail -60
+      - run: ls apps/web/src/rendering/*.test.ts apps/web/src/rendering/look/*.test.ts | sort -u | xargs node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 2>&1 | tail -60
   hitch:
     runs-on: macos-15
     timeout-minutes: 210

@@ -8,7 +8,7 @@
   for (const k of Object.getOwnPropertyNames(proto)) {
     let f; try { f = proto[k]; } catch { continue; } if (typeof f !== 'function' || k === 'constructor') continue;
     const up = /^(tex|compressedTex|buffer|generateMipmap)/.test(k);
-    proto[k] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t, c = (cur[k] ??= [0, 0, 0, 0]); c[0]++; c[1] += d; if (d > c[3]) c[3] = d; if (up) c[2] += size(a); if (k === 'linkProgram') P.programs++; } };
+    proto[k] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t, c = (cur[k] ??= [0, 0, 0, 0]); c[0]++; c[1] += d; if (d > c[3]) c[3] = d; if (up) c[2] += size(a); if (k === 'linkProgram') { P.programs++; (P.linkedAt ??= []).push(Math.round(t)); } } };
   }
   // every visit is a first one: a number in each program that no visit before had, or the system's own store of finished programs answers
   const salt = (1 + Math.random()).toFixed(12), src = proto.shaderSource, link = proto.linkProgram, ask = proto.getProgramParameter, attach = proto.attachShader, texts = new WeakMap(), made = new WeakMap(); P.blocked = [];
