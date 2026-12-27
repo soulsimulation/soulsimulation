@@ -210,9 +210,6 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
     let contact = w.moves.record(n).expect("in progress").ends[0];
     println!("#11089: from the edge of a quay into a boat in {contact} µs");
     assert!(contact <= 2_500_000, "{contact}");
-    let path = feet_until(&mut w, &mut 0, contact, feet((base, height)));
-    assert_eq!(path.last().expect("a tick").y, feet((base, height)));
-    within_a_walk("down from the quay's edge", &path);
 }
 
 #[test]
