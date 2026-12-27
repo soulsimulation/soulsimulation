@@ -46,6 +46,8 @@ pub(super) struct Crew {
     pub(super) after: Vec<u64>,
     /// Switches of a debug build for its world.
     pub(super) env: Vec<(&'static str, &'static str)>,
+    /// Whether the first one the build sends back leaves it then, on the way.
+    pub(super) sent_leaves: bool,
 }
 
 impl Crew {
@@ -55,6 +57,7 @@ impl Crew {
             from: STARTS[..tall.len()].to_vec(),
             after: vec![0; tall.len()],
             env: Vec::new(),
+            sent_leaves: false,
             tall,
         }
     }
@@ -254,6 +257,7 @@ pub(super) fn goes_up_beside(
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
+    let mut sent_leaves = crew.sent_leaves;
     loop {
         if until.is_some_and(|s| (world_tick(&w) - from) * TICK_US >= s * 1_000_000) {
             until = None;
@@ -340,6 +344,12 @@ pub(super) fn goes_up_beside(
                     .fold(now.clone(), |l, (k, b)| l.replace(&show(*b), &format!("Soul {k}")));
                 eprintln!("{tag}: {s} s says {named:?}");
                 *said.entry(named).or_default() += usize::from(now != ": ");
+                let sent = |b: &Id| now.contains(&format!("Next, {} stands back.", show(*b)));
+                if let Some(k) = bodies.iter().position(sent).filter(|_| sent_leaves) {
+                    let got = hands[k].act("activity:leave", build, BTreeMap::new());
+                    assert_eq!(got.kind, 1, "Soul {k} leaves on its way: {got:?}");
+                    sent_leaves = false;
+                }
                 says = now;
             }
         }
