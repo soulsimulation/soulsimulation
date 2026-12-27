@@ -3278,7 +3278,7 @@ impl Bodies {
                         let ends = goal.as_ref().ok().map(|g| (g.node, g.point()));
                         from.zip(ends).is_none_or(|(p, to)| {
                             let from = (p.frame.node, p.position);
-                            let pace = self.pace(a.body, gait);
+                            let pace = self.pace((id, a.body), gait);
                             crate::swing::there_in(&self.town.tree, from, to, pace, left)
                         })
                     });
