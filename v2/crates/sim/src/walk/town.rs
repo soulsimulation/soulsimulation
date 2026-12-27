@@ -948,8 +948,9 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support, its height by more than a step. A few lookups for each, no rule
-    /// check and no search: the clock places those again who walked on since (#10418).
+    /// class or node has no kept surface, or the placing would change its support, or its height by more than a step
+    /// (#11410). A few lookups for each, no rule check and no search: the clock places those again who walked on since
+    /// (#10418).
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],

@@ -180,6 +180,15 @@ impl RebindTriangle {
             && (0..3).all(|k| orient(self.vertices[k], self.vertices[(k + 1) % 3], p) >= 0)
             && self.off(body, height).is_some_and(within_a_step)
     }
+
+    /// Whether this triangle lies at another height than the body's feet, so that the body would move with it (#11410).
+    pub fn moves(&self, body: &Body) -> bool {
+        match body.pose.support {
+            Support::Surface { height, .. } => self.off(body, height) != Some(0),
+            _ => false,
+        }
+    }
+
     /// How far this triangle is above the body's feet where it stands, µm.
     fn off(&self, body: &Body, height: i64) -> Option<i64> {
         let p = [

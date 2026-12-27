@@ -1239,7 +1239,10 @@ impl Controller {
             if moving {
                 continue;
             }
-            match target.triangle.rebind(&current.moved) {
+            // One who has sat down or taken hold since is not moved with the floor either (#11410).
+            let stays = !current.free_on_its_feet() && target.triangle.moves(&current.moved);
+            let after = target.triangle.rebind(&current.moved);
+            match after.filter(|_| !stays) {
                 Some(after) => out.push((current, after)),
                 None if !target.triangle.contains(&current.moved) => walked = true,
                 None => {
@@ -3133,6 +3136,73 @@ mod class_tests {
             assert_eq!(c.body(id).unwrap().pose.support, build.support(id));
         }
     }
+    /// #11410: a floor that comes out a step higher or lower under one who stands takes them along, a little each tick;
+    /// more than a step, or one who sits, is refused as before.
+    #[test]
+    fn who_stands_goes_a_step_up_or_down_with_the_floor() {
+        const TICK: Micros = 50_000;
+        let step = crate::ground::STEP;
+        let floor = |high: i64| {
+            let (id, _, flat) = fixture();
+            let mut pc = flat.pieces()[0].clone();
+            let up = i32::try_from(high).unwrap();
+            for v in pc.outline.iter_mut().flatten().chain(&mut pc.vertices) {
+                v[1] += up as _;
+            }
+            Surface::new(id, vec![pc])
+        };
+        let (id, family, old) = fixture();
+        let frame = Frame {
+            node: id,
+            slot: None,
+        };
+        let at = Vec3::new(1_000_000, 0, -1_000_000);
+        for (high, sits, taken) in [
+            (0, false, true),
+            (40, false, true),
+            (step, false, true),
+            (-step, false, true),
+            (step + 1, false, false),
+            (-step - 1, false, false),
+            (0, true, true),
+            (40, true, false),
+        ] {
+            let said = format!("{high} mm, sits: {sits}");
+            let moved = old.place(id, frame, at, Quat::IDENTITY).unwrap();
+            let mut c = Controller::new();
+            c.add(family.clone(), moved).unwrap();
+            let new = floor(high);
+            let target = PreparedRebind {
+                before: c.build_basis(id).unwrap(),
+                triangle: new.rebind_triangle(0, moved.tri, 0).unwrap(),
+            };
+            if sits {
+                c.bodies.get_mut(&id).unwrap().input.stance = Stance::Sit;
+            }
+            let ready = c.certify_rebinds(std::slice::from_ref(&target));
+            assert_eq!(ready.is_ok(), taken, "{said}: {ready:?}");
+            let Ok(ready) = ready else { continue };
+            c.commit_rebinds(&ready, || Ok(())).unwrap();
+            // The commit itself moves nobody.
+            assert_eq!(c.body(id).unwrap().pose, moved.pose, "{said}");
+            let floors = BTreeMap::from([(id, new)]);
+            let (mut before, mut ticks) = (0, 0);
+            for n in 1..=20 {
+                let out = c.step(&floors, TICK, n * TICK);
+                assert!(out.refused.is_empty(), "{said}: {:?}", out.refused);
+                let p = c.body(id).unwrap().pose.position;
+                assert_eq!([p.x, p.z], [at.x, at.z], "{said}");
+                let by = (p.y - before).abs();
+                assert!(by <= crate::mover::WITH_FLOOR * TICK / 1_000_000, "{said}");
+                ticks += i64::from(by != 0);
+                before = p.y;
+            }
+            assert_eq!(before, high * 1000, "{said}: on its floor");
+            assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}: at rest");
+            assert_eq!(ticks, (high.abs() + 21) / 22, "{said}");
+        }
+    }
+
     #[test]
     fn current_point_certificate_keeps_motion_and_refuses_changed_admission_atomically() {
         let (id, family, surface) = fixture();
@@ -3247,7 +3317,7 @@ mod class_tests {
             let slot = c.bodies.get_mut(&id).unwrap();
             match change {
                 0 => slot.moved.pose.position.x = 100_000_000,
-                1 => slot.moved.pose.position.y += 1,
+                1 => slot.moved.pose.position.y += crate::ground::STEP * 1000 + 1,
                 2 => slot.build.size = replica::kinds::sizes::Size::Large,
                 3 => slot.moved.pose.frame.slot = Some(1),
                 4 => slot.moved.pose.support = Support::Slot,
