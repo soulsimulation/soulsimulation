@@ -28,8 +28,9 @@ export function watchConsole(page) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e.message ?? e).slice(0, 300)}`));
-  // which address failed, its path only (a console 404 does not say)
-  page.on('response', (r) => { if (r.status() >= 400) { try { errors.push(`${r.status()} ${new URL(r.url()).pathname.slice(0, 160)}`); } catch { /* not a URL */ } } });
+  // which address failed, its path only (a console 404 does not say); a long one keeps its end, which names the part
+  const cut = (path) => (path.length > 160 ? `${path.slice(0, 80)}…${path.slice(-79)}` : path);
+  page.on('response', (r) => { if (r.status() >= 400) { try { errors.push(`${r.status()} ${cut(new URL(r.url()).pathname)}`); } catch { /* not a URL */ } } });
   return { errors, since: (n) => errors.slice(n) };
 }
 

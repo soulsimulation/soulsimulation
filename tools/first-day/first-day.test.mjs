@@ -14,7 +14,7 @@ import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpec
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
+import { watchConsole, thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -108,6 +108,15 @@ test('#11402: a greeting counts over the head, on the Soul\'s own open card or a
   assert.equal(says(at([card], ['s_1']), { before: at([card], ['s_1']) }).ok, false, 'what it said before the ask');
   assert.equal(says({ ...soulAt([0, 0, 0]), speech: [{ soul: 's_1', text: 'Hello!', tick: 7 }] }).ok, false, 'a page that could not be read');
   assert.match(judgePrompt({ ...s7b, images: ['a.png'] }), /open card/);
+});
+
+test('a part of the stream asked for before it is written is named as that in the report, with the end of its address', () => {
+  const heard = {}, w = watchConsole({ on: (what, fn) => { heard[what] = fn; } }), part = `/s/w/x/views/${'a'.repeat(180)}/g/${'b'.repeat(64)}/12`;
+  heard.response({ status: () => 404, url: () => `https://x${part}` });
+  assert.match(w.errors[0], /^404 \/s\/w\/x\/views\/a+…a*\/g\/b+\/12$/);
+  const said = (consoleErrors) => findingsOf([{ id: 'S6', title: 'x', checks: [], consoleErrors }], { repro: () => 'r' }).find((x) => /console error/.test(x.title)).expected;
+  assert.match(said(w.errors), /404 on \/views\/.*still missing after 10 s/);
+  assert.equal(said(['404 /things.json']), 'No console errors.');
 });
 
 test('step checks read movement, nearness, posture, speech and banners from the page state', () => {
