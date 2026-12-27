@@ -123,3 +123,12 @@ test('a large building off by itself is a place of its own: three lamps elsewher
   const lamps = [0, 10, 20].map((x): Stand => ({ x, z: 0, a: .1, b: .1, cos: 1, sin: 0, y0: 0, y1: 4, weight: 1.7, lit: true }));
   assert.ok(at(heartOf([...lamps, house(300, 0, 7, 8)]), 300, 0, 1)); assert.ok(at(heartOf([...dense(0, 0, 9), house(300, 0, 7, 8)]), 13, 13, 8), 'nine houses are more than one hall');
 });
+
+test('upright the camera stands back until most of the heart is in it, but not much farther than a computer\'s', () => {
+  const d = (v: { p: readonly number[]; target: readonly number[] }) => Math.hypot(...v.p.map((q, k) => q - v.target[k])), phone = 390 / 844;
+  const see = (stands: Stand[], aspect: number) => heartViews({ stands, ground: flat, aspect })[0];
+  const town = village(0, 0, 14), a = see(town, phone), across = d(see(town, 16 / 9).view);
+  assert.ok(d(a.view) > 112 && d(a.view) <= 1.3 * across + .1, `a large town: ${d(a.view)} m, ${across} on a computer`);
+  // (a small place is in it already, and nothing takes the camera nearer than it stood)
+  const one = [house(10, 10, 12)], b = see(one, phone); assert.ok(b.heart > .8 && d(b.view) > d(see(one, 16 / 9).view), `one house: ${b.heart}, ${d(b.view)} m`);
+});
