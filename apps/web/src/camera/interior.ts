@@ -358,7 +358,7 @@ export class RoomPlans {
         let near = false;
         for (let k = 0; k < others.length; k += 3) near ||= Math.hypot(x - others[k], z - others[k + 2]) < 0.9 && Math.abs(others[k + 1] - p.y0) < 1;
         if (near) continue;
-        // (over the line of the talk: only where nothing on the camera's side shows the subject)
+        // (#11385: over the line of the talk: only where nothing on the camera's side shows the subject)
         const over = !!line && (z - line.at[1]) * Math.cos(line.along) * line.side < (x - line.at[0]) * Math.sin(line.along) * line.side;
         const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near) ? 0.01 + big.share : 0;
         if (clear && (share || this.large(e, lead, clear).too)) continue;

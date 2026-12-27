@@ -61,7 +61,7 @@ export type SubjectIn = {
    *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
    *  shots. Unset everywhere but there: Follow of one Soul never has it. */
   scene?: SceneIn;
-  /** The talk the subject stands in where the shot is about it alone, not about its scene: only its line and centre are read,
+  /** #11385: the talk the subject stands in where the shot is about it alone, not about its scene: only its line and centre are read,
    *  so the camera keeps its side of them. Unset in Follow. */
   talk?: Pick<SceneIn, 'id' | 'line' | 'at'>;
   /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of

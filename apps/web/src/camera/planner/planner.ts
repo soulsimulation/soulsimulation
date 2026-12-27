@@ -33,7 +33,7 @@
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
+import { type Direct, INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
 import { onScreen } from '../broadcast-moves.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -334,6 +334,13 @@ export class FollowPlanner {
     const e = eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], tmp2);
     return sideAlong(sc.line, this.sceneSide ? this.sceneRef : sc.line, Math.atan2(e[2] - sc.at[1], e[0] - sc.at[0])).side;
   }
+  /** #11385: the line of the talk, and the side of it the camera stands on now (nothing within 3 degrees of it): a room's place is
+   *  taken from there. */
+  private lineNow(): Pick<Direct, 'line'> {
+    const l = this.lineIn, e = this.rig.eye; if (!l || l.line === null) return {};
+    const v = Math.sin(Math.atan2(e[2] - l.at[1], e[0] - l.at[0]) - l.line);
+    return Math.abs(v) < Math.sin(3 * DEG) ? {} : { line: { at: l.at, along: l.line, side: Math.sign(v) } };
+  }
   /** C19: a shot on the far side of the scene's line from the one the camera took. */
   private crosses(s: Subject, shot: Shot): boolean { return !!this.sceneSide && this.sceneSideOf(s, shot) === -this.sceneSide; }
 
@@ -464,8 +471,9 @@ export class FollowPlanner {
     this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
     this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
-    if ((this.sceneIn?.id ?? null) !== this.sceneId) this.sceneId = this.sceneIn?.id ?? null;
+    this.sceneId = this.sceneIn?.id ?? null;
     this.lineIn = this.sceneIn ?? (this.direct ? input.talk ?? null : null);
+    const talks = !!this.lineIn && this.lineIn.id === this.lineId;
     if ((this.lineIn?.id ?? null) !== this.lineId) { this.lineId = this.lineIn?.id ?? null; this.sceneSide = 0; }
     // (the line turns as its members move: the side is read against the way along it the camera took its side)
     if (this.sceneSide && this.lineIn?.line != null) this.sceneRef = sideAlong(this.lineIn.line, this.sceneRef, 0).ref;
@@ -487,7 +495,7 @@ export class FollowPlanner {
     const recut = this.recut = (other || dim || (this.strayed > KEEP.wrong && t - this.cutAt >= KEEP.gap)) && (this.room ? !this.leaving(s) : !this.entering(s, true)), had = this.shot, why = this.reason;
     if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut, ...(this.sceneSide && this.lineIn?.line != null ? { line: { at: this.lineIn.at, along: this.sceneRef, side: this.sceneSide } } : {}) } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut, ...(talks && this.room ? this.lineNow() : {}) } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) { if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;

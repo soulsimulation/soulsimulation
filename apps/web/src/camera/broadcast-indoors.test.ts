@@ -146,6 +146,23 @@ test('two Souls talking are both shown where a place shows both', () => {
   for (const p of souls) assert.ok(onScreen(last.eye, last.look, last.fov, 2, [p[0], 1.6, p[2]]), `${last.eye} to ${p}`);
 });
 
+test('two who talk in a room keep their sides of the picture when a beat goes on from one to the other, and to the scene', () => {
+  const bad: string[] = []; let changes = 0;
+  for (const [w, d] of [[6, 5], [8, 6], [5, 7]]) for (const turn of [0, 40, 90, 140]) {
+    const map = room(w, d), see = drawn([]), planner = new FollowPlanner(map, see, new Interior(map)), dt = 1 / 30, a = (turn * Math.PI) / 180, m: Vec3 = [w / 2 + 0.4, 0, d / 2];
+    const at: Vec3[] = [[m[0] - 0.7 * Math.cos(a), 0, m[2] - 0.7 * Math.sin(a)], [m[0] + 0.7 * Math.cos(a), 0, m[2] + 0.7 * Math.sin(a)]], face = [a, a + Math.PI], talk = { id: 'group:1', line: a, at: [m[0], m[2]] as [number, number] };
+    let view: View = { eye: [-12, 3, 8], look: [-6, 1, 3], fov: 45, aspect: 16 / 9 }, was = 0;
+    for (let i = 0; i < 90 / dt; i++) {
+      const t = i * dt, k = Math.floor(t / 15) % 3, one = (n: number) => ({ id: 'ab'[n], p: at[n], future: [], facing: face[n] });
+      const pose = planner.update(t, dt, k < 2 ? { kind: 'soul', members: [one(k)], direct: true, talk } : { kind: 'group', members: [{ id: 'group:1', p: m, future: [], facing: a + Math.PI / 2 }, one(0), one(1)], direct: true, scene: talk }, view);
+      const v = Math.sin(Math.atan2(pose.eye[2] - m[2], pose.eye[0] - m[0]) - a), side = Math.abs(v) < Math.sin(0.1) ? 0 : Math.sign(v);
+      if (t > 1 && pose.cut) { changes++; if (was * side < 0) bad.push(`${w} by ${d}, line at ${turn}: ${t.toFixed(1)} s`); }
+      was = side; view = { ...view, eye: pose.eye, look: pose.look };
+    }
+  }
+  assert.ok(changes > 12, `${changes} cuts`); assert.deepEqual(bad, []);
+});
+
 test('guard: Follow in the same room is as it was: its corner, its height, its lens', () => {
   const last = film(room(6, 5), drawn([]), () => [[3, 0, 2.5]], 2, { direct: false }).at(-1)!;
   assert.ok(last.eye[1] > 2 && last.fov > 62, `${last.eye} ${last.fov}`);
