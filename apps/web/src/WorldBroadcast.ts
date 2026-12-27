@@ -262,7 +262,7 @@ export class WorldBroadcast {
     const o = this.overview, over = this.over; this.behind = null;
     if (!o || !over) { if (this.opener) this.settled(); return shot; }
     const since = this.uncovered(now); if (since === null) return shot;
-    this.blank = null; if (this.stage) this.stage.arriving = true;
+    this.blank = null;
     const filmed = !!shot && 'planned' in shot, place = filmed ? null : this.placeFor(now), film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
       scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : place, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
@@ -270,7 +270,7 @@ export class WorldBroadcast {
     if (r.refuse) this.chosen = true;
     if (r.refuse && !place) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; } else if (r.refuse) this.placed++;
     (globalThis as unknown as { __soulsFirstMove?: unknown }).__soulsFirstMove = { on: r.on, why: this.opener?.why ?? '', since, t: this.opener?.move?.t ?? 0, m: this.opener?.move?.m ?? null };
-    this.leaving = r.on === 'move';
+    this.leaving = r.on === 'move'; if (this.stage) this.stage.arriving = this.leaving ? 'going' : 'choosing';
     if (r.on === 'scene' || r.on === 'cut') {
       broadcastLog('first-move', `${r.on} ${this.opener?.why ?? ''}`); this.overview = null; this.settled(); this.picker.arrived(now); this.cutClock = now;
       if (r.on === 'scene') return shot;

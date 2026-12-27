@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
+import { Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
@@ -120,4 +121,13 @@ test('the Souls gone on the way, or a scene that can\'t be filmed: a cut, never 
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [30, 0, 0] } }, p = await page(souls);
   const f = await film(p, 0, 15, t => { if (t > 6) delete souls.a; }); assert.equal(cuts(f).length, 1); assert.ok(f.at(-1)!.shot !== 'first-move'); assert.ok(apart(f.at(-1)!.pose.target, [30, 1, 0]) < 1e-6);
   const none = await film(await page({ a: { p: [0, 0, 0] } }, { stage: fakeStage({ answer: null, calls: 0 }) }), 0, OPENS.most - .5); assert.ok(none.every(q => q.shot === OVER));
+});
+
+test('it is on its way to all who are together, not to one of them; the beat runs its length from the arrival', () => {
+  const p = new Sequences(1), c = { key: 'conversation:a', focus: 'a', members: ['a', 'b'], tier: 1 as const }, g = { id: 'group:1', age: Infinity, members: ['a', 'b'], cast: ['a', 'b'] };
+  const at = (t: number, there = true) => { const b = p.next(t, c, there ? g : null, t, 0); assert.ok('kind' in b); if (b.move === 'round') p.refuse(); return p.beat!; };
+  p.hold = 'choosing'; assert.equal(at(0, false).kind, 'soul', 'nobody is known to be together yet'); at(.1); at(.2); assert.equal(at(.3).kind, 'scene');
+  p.hold = 'going'; for (let t = .4; t < 15; t += .1) assert.equal(at(t).kind, 'scene');
+  p.hold = false; const first = at(15), n = SEQUENCES.sequence[0].len[0]; assert.equal(first.kind, 'scene'); assert.ok(first.wide);
+  for (let t = 15; t < 14.9 + n; t += .1) assert.equal((p.next(t, c, g, 15, 0) as Beat).why, first.why, `${t}`);
 });

@@ -215,8 +215,8 @@ export class Sequences {
   /** The running beat, or null. */
   get beat(): Beat | null { return this.cur; }
   /** #11377: the camera is still on its way to the scene: its first beat goes on, and runs its length from the last such call.
-   *  (Souls who stand together become a scene once they have for `age` s: that is taken meanwhile.) */
-  hold = false;
+   *  (While it is still `choosing`, a Soul's own beat gives way to the scene of the group it is in.) */
+  hold: false | 'choosing' | 'going' = false;
   /** #6577: the move round the story has shown its first frame: the beat runs its length from now. */
   begun(t: number): void {
     const c = this.cur;
@@ -240,7 +240,7 @@ export class Sequences {
     this.talk = talk;
     if (this.roundKey !== null && this.roundKey !== choice.key) this.roundKey = null; // (another story: the visit is over)
     const cur = this.cur;
-    if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (cur.kind === 'scene' || !group || choice.members.length < 2 || group.age < SEQUENCES.age)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
+    if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (this.hold === 'going' || cur.kind === 'scene' || !group || choice.members.length < 2)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
     // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
@@ -279,7 +279,7 @@ export class Sequences {
     // path and the planner's are two cameras. A move round cut into, left 0.2 to 4 s later for the closing wide or the
     // establish again, was two cuts under 6 s apart on the reel)
     const cuts = !!cur && want !== cur && (want.lead !== cur.lead || (want.move === 'round') !== (cur.move === 'round'));
-    if (cur && cuts && t - lastCutAt < SEQUENCES.cut && drawn(cur.lead)) return this.shown(cur, t);
+    if (cur && cuts && this.hold !== 'choosing' && t - lastCutAt < SEQUENCES.cut && drawn(cur.lead)) return this.shown(cur, t);
     this.cur = want;
     return this.shown(want, t);
   }

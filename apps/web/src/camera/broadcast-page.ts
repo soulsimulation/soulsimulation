@@ -117,7 +117,7 @@ export class BroadcastStage {
   screened(eye: Vec3): void { if (this.away) return; this.follow.screened(eye); if (this.planned) this.follow.screened(this.planned.eye); }
   /** #11377: the scene is filmed while the camera is still on its way to it (camera/first-move.ts): its beat waits, and the
    *  planner's cuts are nobody's, so the lens on screen (`f.shown`) stays. */
-  arriving = false;
+  arriving: false | 'choosing' | 'going' = false;
   /** How much nearer it stands (a share of the planner's own distance), and since which beat. */
   private near: { beat: Beat | Step; k: number } | null = null;
   /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
@@ -156,7 +156,8 @@ export class BroadcastStage {
       this.groups = this.finder.update(this.t, f.step, groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past));
     }
     const g = [choice.focus, ...choice.members].map((id) => this.finder.of(id)).find((x) => !!x) ?? null;
-    const group = g ? { id: g.id, age: this.t - g.since, cast: g.cast, members: g.members.map((m) => m.id) } : null;
+    // (#11377: those the camera is on its way to are together from the start: it arrives at all of them)
+    const group = g ? { id: g.id, age: this.arriving ? Infinity : this.t - g.since, cast: g.cast, members: g.members.map((m) => m.id) } : null;
     const pose = this.follow.pose;
     this.stuckSince = pose?.reason === 'stuck' ? this.stuckSince ?? now : null;
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
