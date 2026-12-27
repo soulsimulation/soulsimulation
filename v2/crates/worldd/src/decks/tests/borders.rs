@@ -382,7 +382,14 @@ fn a_start_leaves_open_what_shuts_in_and_nothing_else() {
         ];
         let at = |by: &[[i64; 2]]| by.iter().map(|[a, b]| [x + a, z + b]).collect::<Vec<_>>();
         let mut given: Vec<Id> = bits.iter().map(|b| w.old(&at(b))).collect();
-        given.push(w.old(&RING[..2].iter().map(|[x, z]| [x + 30_000, *z]).collect::<Vec<_>>()));
+        given.push(
+            w.old(
+                &RING[..2]
+                    .iter()
+                    .map(|[x, z]| [x + 30_000, *z])
+                    .collect::<Vec<_>>(),
+            ),
+        );
         // The one round [`RING`] stands 3 m outside it.
         let wide = RING.map(|[a, b]| [a + 3_000 * (a - x).signum(), b + 3_000 * (b - z).signum()]);
         let shut: Vec<Id> = [RING, wide][..rings].iter().map(|r| w.old(r)).collect();
@@ -445,7 +452,10 @@ fn a_start_shuts_no_houses_door() {
         (along(half + 100), true),
         (along(half + 600), true),
         (along(half + 1_000), false),
-        (round.map(|[on, out]| at(on * 1000, out * 1000)).to_vec(), true),
+        (
+            round.map(|[on, out]| at(on * 1000, out * 1000)).to_vec(),
+            true,
+        ),
         (RING[..2].to_vec(), false),
     ] {
         let mut w = W::new();

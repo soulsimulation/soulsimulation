@@ -62,8 +62,8 @@ fn opens(entry: &Json) -> Result<Option<()>, String> {
     Ok(entry.get("state").and_then(|s| s.get("open")).map(|_| ()))
 }
 
-/// Whether an entry's things have a place for a body: a bed, a bench.
-fn seats(entry: &Json) -> Result<Option<()>, String> {
+/// Whether an entry's things have a slot that admits a body: a place to sit or lie.
+fn admits_body(entry: &Json) -> Result<Option<()>, String> {
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
     let body = |s: &Json| s.get("admits").and_then(Json::str) == Some("body");
     Ok(slots.iter().any(|(_, s)| body(s)).then_some(()))
@@ -524,7 +524,7 @@ fn gates(tree: &Tree, ground: Id, entries: &Json) -> Vec<(Id, [i64; 2])> {
 /// id: whom a start asks for besides the Souls there, since who lives there may be out. What is laid close before a door
 /// is in its way as it is in a body's, by its own thickness and a body's room, however far its line is.
 fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
-    let seats = of_kinds(entries, tree, seats);
+    let admits_body = of_kinds(entries, tree, admits_body);
     let mut out = Vec::new();
     let mut left = vec![tree.root()];
     while let Some(h) = left.pop() {
@@ -532,7 +532,7 @@ fn homes(tree: &Tree, entries: &Json) -> Vec<Who> {
         let Some(n) = tree.node(h) else { continue };
         let doorway = n.fields().get(&F_OPEN_DOOR_LINK);
         let crossing = doorway.and_then(|v| replica::effects::read_id(v).ok());
-        if crossing.is_none() && seats(&n).is_none() {
+        if crossing.is_none() && admits_body(&n).is_none() {
             continue;
         }
         let frame = Frame {
@@ -676,9 +676,7 @@ fn leave_open(
     if shut.is_empty() {
         return Vec::new();
     }
-    let out = |[x, z]: [i64; 2]| {
-        guard.out_after(ground, Vec3::new(x * 1000, 0, z * 1000), WALKER)
-    };
+    let out = |[x, z]: [i64; 2]| guard.out_after(ground, Vec3::new(x * 1000, 0, z * 1000), WALKER);
     let parts = |(id, boxes): &&(Id, Value)| {
         let off = sim::borders::half_thick(boxes) + size.radius_mm() + sim::ground::CUT_ROOM;
         let differ = |two: [[i64; 2]; 2]| {
