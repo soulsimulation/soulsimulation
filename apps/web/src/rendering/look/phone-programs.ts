@@ -11,23 +11,25 @@ import { FirstPicture, linkRest } from './first-picture.ts';
  *  waits for what is missing, as three does, and the card goes with that picture. */
 export const CARD_WAITS_MS = 3000;
 /** A computer is given more: drawn all at once after three seconds, a town's first picture kept the graphics process busy for 1.4 s more, just after
- *  the card. And its Souls are dressed behind the card, one in a frame, once that picture is there; a phone brings them after it. */
-export const ON_A_COMPUTER = { longest: 8000, through: true, dressMs: 1000 };
+ *  the card. And its Souls are dressed behind the card, one in a frame, once that picture is there; a phone brings them after it.
+ *  The page starts twice where the live connection comes after the world: the time counts from the first one, or the card would stay for 15 s. */
+export const ON_A_COMPUTER = { longest: 8000, through: true, dressMs: 1000, oneClock: true };
 /** The camera cut when it is so far away in the next frame, or looks more than 60° elsewhere: nobody flies like that. */
 const CUT_M = 8, CUT_COS = 0.5;
 
 export class PhonePrograms {
-  private readonly first: FirstPicture; private readonly dressMs: number;
+  private readonly first: FirstPicture; private readonly dressMs: number; private readonly oneClock: boolean;
   private readonly renderer: THREE.WebGLRenderer; private readonly scene: THREE.Scene; private readonly camera: THREE.Camera; private readonly sun: () => THREE.Object3D | null | undefined;
   private on = false; private readonly was = new THREE.Vector3(NaN); private readonly wasTo = new THREE.Vector3(); private readonly to = new THREE.Vector3();
   /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). `longest`, `through`: see FirstPicture; `dressMs`: so long
-   *  at most the card stays after the first whole picture for Souls who are still plain markers. */
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, { longest = CARD_WAITS_MS, through = false, dressMs = 0 } = {}) { this.first = new FirstPicture(longest, through); this.dressMs = dressMs; this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun; }
+   *  at most the card stays after the first whole picture for Souls who are still plain markers. `oneClock`: a second start behind the same card
+   *  does not begin `longest` anew. */
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, { longest = CARD_WAITS_MS, through = false, dressMs = 0, oneClock = false } = {}) { this.first = new FirstPicture(longest, through); this.dressMs = dressMs; this.oneClock = oneClock; this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun; }
 
   /** Behind the card, once the near world stands. True: the frames ask for their programs themselves and nobody need link the scene; the
    *  card waits while `waiting`. False: this browser cannot tell whether a program is ready, link the scene as ever. */
   start(): boolean {
-    if (!this.first.attach(this.renderer) || !this.first.start()) return false;
+    if (!this.first.attach(this.renderer) || !this.first.start(this.oneClock && this.on && !cardGone(Infinity))) return false;
     this.again(false); return this.on = true;
   }
   /** The first picture is not whole yet. */
