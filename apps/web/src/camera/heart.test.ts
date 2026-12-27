@@ -87,3 +87,34 @@ test('what somebody carries, a rug or a wood is no building; a building is, turn
   const got = standsOf(model as unknown as Parameters<typeof standsOf>[0]);
   assert.deepEqual(got.map((s) => [+(s.x).toFixed(3), +(s.z).toFixed(3), +s.a.toFixed(3), +s.b.toFixed(3), s.weight > 0]), [[3, 4, 8, 2, true], [3, 4, 8, 2, false]]);
 });
+
+// (a wide, loose settlement of so many houses, and a small dense one)
+const loose = (x: number, z: number, side: number): Stand[] => Array.from({ length: side * side }, (_, k) => house(x + (k % side) * 38, z + Math.floor(k / side) * 38, 5, 4));
+const dense = (x: number, z: number, n: number): Stand[] => Array.from({ length: n }, (_, k) => house(x + (k % 3) * 13, z + Math.floor(k / 3) * 13, 5, 5));
+const at = (h: { x: number; z: number } | null, x: number, z: number, within: number) => h !== null && Math.hypot(h.x - x, h.z - z) < within;
+
+test('the heart is in the settlement with the most built, not at the densest spot; its lamps count', () => {
+  const village = loose(-1700, 900, 6), camp = dense(0, 0, 9);
+  assert.ok(at(heartOf(camp), 13, 13, 8)); const h = heartOf([...camp, ...village]); assert.ok(at(h, -1605, 995, 140), JSON.stringify(h));
+  const lamp = (x: number, z: number): Stand => ({ x, z, a: .1, b: .1, cos: 1, sin: 0, y0: 0, y1: 4, weight: 1.6, lit: true });
+  const two = [...dense(0, 0, 9), ...dense(600, 0, 9)], lamps = Array.from({ length: 6 }, (_, k) => lamp(600 + k * 5, -12));
+  assert.ok(at(heartOf([...two, ...lamps]), 613, 13, 20)); assert.ok(at(heartOf([...two, ...lamps.map(l => ({ ...l, x: l.x - 600 }))]), 13, 13, 20));
+});
+
+test('where the world itself has people arrive, there is its heart: the smaller settlement, a few houses; not a bare spot', () => {
+  const all = [...loose(-1700, 900, 6), ...dense(0, 0, 9), house(500, 500, 4, 4), house(515, 500, 4, 4)];
+  assert.ok(at(heartOf(all), -1605, 995, 140)); assert.ok(at(heartOf(all, [-20, 10]), 13, 13, 8), 'beside the camp'); assert.ok(at(heartOf(all, [505, 520]), 507, 500, 8), 'two houses');
+  assert.deepEqual(heartOf(all, [3000, 3000]), heartOf(all), 'nothing stands there: as if it said nothing');
+  const v = heartView({ stands: all, ground: flat, arrival: [-20, 10], aspect: 16 / 9 })!; assert.ok(Math.hypot(v.p[0] - 13, v.p[2] - 13) < 200);
+});
+
+test('of two views as good, the one with lit windows in it, by day as by night', () => {
+  const far = (turn: number) => Array.from({ length: 5 }, (_, k) => { const a = turn + (k - 2) * .25; return house(Math.cos(a) * 75, Math.sin(a) * 75, 4, 4); }), heart = dense(-13, -13, 9);
+  const seen = (lit: number) => { const s = [...heart, ...far(0).map(q => ({ ...q, lit: lit === 0 })), ...far(Math.PI).map(q => ({ ...q, lit: lit === 1 }))]; const v = heartView({ stands: s, ground: flat, aspect: 16 / 9 })!; return Math.sign(v.target[0] - v.p[0]); };
+  assert.equal(seen(0), 1, 'the lit ones are behind the heart'); assert.equal(seen(1), -1);
+});
+
+test('a small village is one settlement, also where its houses stand apart', () => {
+  const s = [house(44, 10, 3, 4), house(44, 18, 1, 3), house(50, 10, 1, 3), house(-16, -22, 5, 4), house(8, 38, 5, 4), house(-24, 26, 5, 4)], h = heartOf(s)!;
+  for (const q of s) assert.ok(Math.hypot(q.x - h.x, q.z - h.z) < h.r + 6, `${q.x},${q.z} is in ${JSON.stringify(h)}`);
+});
