@@ -1959,7 +1959,7 @@ pub fn low_box_at_its_highest(entry: &Json) -> Option<Value> {
         _ => None,
     });
     let [w, h, d] = [mm.next()??, mm.next()??, mm.next()??];
-    if h > super::place::FLAT {
+    if h >= super::place::FLAT {
         return None;
     }
     let top = drawn_parts(entry)?.first()?.top.min(h);
@@ -2986,6 +2986,22 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #11397: the box a low thing had before: as high as its highest part. One as high as a block is none, and never had it.
+    #[test]
+    fn the_old_box_of_a_low_thing_is_as_high_as_its_highest_part() {
+        let of = |high: i64| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, {high}, 2000]}}, "looks": {{"shape": {{"shapes": [{{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}}, {{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}}]}}}}}}"#
+            );
+            low_box_at_its_highest(&json::parse(&text).unwrap())
+        };
+        let flat = crate::kinds::place::FLAT;
+        let old = solids("[[0, 0, 500, 1000, 0, 0, 100]]").ok();
+        assert!(old.is_some());
+        assert_eq!(of(flat - 1), old);
+        assert_eq!(of(flat), None);
     }
 
     /// #11395: a low thing is stood on where most of it is drawn, not at the top of a small high part: the shipped

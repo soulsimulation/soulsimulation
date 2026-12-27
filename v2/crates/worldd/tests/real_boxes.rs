@@ -72,11 +72,12 @@ fn posts(off: i64) -> Value {
     ])
 }
 
-/// The shipped sleeping mat, whose pillow is higher than what one lies on, under a name of the test's.
-fn sleeping_mat() -> Json {
+/// A shipped kind, `name` in the folder `of`, under a name of the test's: the sleeping mat, whose pillow is higher than
+/// what one lies on, or the road, whose kerbs are higher than what one walks on.
+fn shipped(of: &str, name: &str) -> Json {
     let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
-    let text = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
-    json::parse(&text.replace("eden:sleeping_mat", "test:sleeping_mat")).unwrap()
+    let text = std::fs::read_to_string(format!("{kinds}{of}/{name}.json")).unwrap();
+    json::parse(&text.replace(&format!("eden:{name}"), &format!("test:{name}"))).unwrap()
 }
 
 /// Its box as it was, as high as its pillow, and as it is now.
@@ -107,7 +108,8 @@ impl World {
             ("test:gate", gate),
             ("test:crate", crate_()),
             ("test:mat", mat()),
-            ("test:sleeping_mat", sleeping_mat()),
+            ("test:sleeping_mat", shipped("rest", "sleeping_mat")),
+            ("test:road", shipped("scenery", "road")),
         ];
         let thing = r#""thing","geometry":{"bounds_mm":[100,100,100]},"motion":{"how":"fixed"}"#;
         for (name, owner) in [
@@ -115,6 +117,7 @@ impl World {
             ("test:crate", thing),
             ("test:mat", thing),
             ("test:sleeping_mat", thing),
+            ("test:road", thing),
             ("test:soul", r#""family""#),
         ] {
             let plain = format!(r#"{{"format":"souls-entry/1","kind":"{name}","owner":{owner}}}"#);
@@ -471,4 +474,22 @@ fn who_is_on_a_mats_old_top_holds_it_back_until_they_are_gone() {
     w.start();
     assert_eq!(w.field(mat, F_SOLIDS), Some(at_the_mattress()));
     assert_eq!(w.at(who), Vec3::ZERO, "in their place on it");
+}
+
+/// A road comes down by 50 mm, no more than what still counts as standing on a top: who stands on the old one holds it back
+/// all the same, or they would be left that far over it.
+#[test]
+fn a_road_comes_down_by_little_and_only_where_nobody_stands_on_it() {
+    let high = |top: i64| rows(&[&[0, 0, 4000, 3000, 0, 0, top]]);
+    for on_it in [false, true] {
+        let mut w = World::new(gate(1900));
+        let road = w.stand("test:road", [0, 0, 0], &[(F_SOLIDS, high(90))]);
+        let at = if on_it { [1000, 90, 500] } else { [6000, 0, 0] };
+        let who = w.stand("test:soul", at, &[]);
+        let stood = w.at(who);
+        w.start();
+        let top = if on_it { 90 } else { 40 };
+        assert_eq!(w.field(road, F_SOLIDS), Some(high(top)), "on it: {on_it}");
+        assert_eq!(w.at(who), stood, "on it: {on_it}");
+    }
 }
