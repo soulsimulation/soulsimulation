@@ -154,7 +154,7 @@ export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: num
 /** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s; how far in front of
  *  the hips the feet stand, m; how much the hips lift as the legs swing, m; LAY_END, how long a change of posture without a height is drawn, s;
  *  and the least height a place has an edge at, m. The world has no record of the edge or of the way over it: a listed stand-in. */
-const LAY_SIT = 0.45, LAY_SWING = 0.65, LAY_FEET = 0.42, LAY_LIFT = 0.08, LAY_HIP = 0.5;
+const LAY_SIT = 0.45, LAY_SWING = 0.65, LAY_FEET = 0.3, LAY_LIFT = 0.08, LAY_HIP = 0.5;
 export const LAY_END = 1.6, LAY_LEAST = 0.15;
 type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
