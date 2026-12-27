@@ -79,7 +79,8 @@ const STOPPED: i64 = 240_000_000 / TICK_US;
 
 /// What came of a build: how many places hold their part, of how many, after how long (seconds of world time), and
 /// what the build said last. Also the longest time between two places filled, what it said most often, how often, and
-/// how often it told each thing by name (`souls:member-waiting`), and how often a load was lifted and let go.
+/// how often it told each thing by name (`souls:member-waiting`), and when first, and how often a load was lifted and let
+/// go.
 #[derive(Debug)]
 pub(super) struct Came {
     pub(super) set: usize,
@@ -89,6 +90,7 @@ pub(super) struct Came {
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
     pub(super) told: BTreeMap<String, usize>,
+    pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
     pub(super) released: usize,
 }
@@ -101,6 +103,8 @@ pub(super) struct Beside<'a> {
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
     pub(super) until: Option<i64>,
+    /// From when the build tells this first, by its name, and for so many seconds, every builder nods on and on.
+    pub(super) nods: Option<(&'a str, i64)>,
     /// The world ends, and is started again, while one of the build's own parts is carried out of another's way. From
     /// there it runs until one place more holds its part, for three minutes of its own time at most.
     pub(super) again: bool,
@@ -263,6 +267,7 @@ pub(super) fn goes_up_beside(
     let mut longest = 0;
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    let mut first: BTreeMap<String, i64> = BTreeMap::new();
     let (mut lifted, mut released) = (0, 0);
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
@@ -316,6 +321,7 @@ pub(super) fn goes_up_beside(
                         && !name.is_empty()
                     {
                         let name = String::from_utf8_lossy(name).into_owned();
+                        first.entry(name.clone()).or_insert(s);
                         *told.entry(name).or_default() += 1;
                     }
                     if ev.name.as_str() == "souls:carry-track" {
@@ -422,6 +428,7 @@ pub(super) fn goes_up_beside(
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
             told: told.clone(),
+            first: first.clone(),
             lifted,
             released,
         };
@@ -439,6 +446,13 @@ pub(super) fn goes_up_beside(
                 );
             }
             return came(says, longest.max(STOPPED * TICK_US / 1_000_000));
+        }
+        let now = (world_tick(&w) - from) * TICK_US / 1_000_000;
+        let nod = |(at, long): (&str, i64)| first.get(at).is_some_and(|since| now - since < long);
+        if beside.nods.is_some_and(nod) {
+            for (h, body) in hands.iter_mut().zip(&bodies).take(tall.len()) {
+                h.send("eden:nod", *body, BTreeMap::new());
+            }
         }
         pass(&w, Duration::from_secs(1));
     }

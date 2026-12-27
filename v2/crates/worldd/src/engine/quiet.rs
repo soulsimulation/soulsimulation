@@ -7,7 +7,7 @@
 //! ground is not that. Holds and places count anew once the number of parts in it changes or it had other words. After [`LONG`] with none of it and no other words, its members and its node say which part is
 //! held and by whom, and what it is seen to wait for.
 //!
-//! It only speaks. Who is moved for a build that gets nothing done is [`super::stands_back`]'s (#11485).
+//! It only speaks. What is done for a build that gets nothing done is [`super::stands_back`]'s and [`super::backs_out`]'s (#11485).
 use super::*;
 
 /// How long a build gets nothing done before it says so, µs of world time.
@@ -62,6 +62,11 @@ impl Still {
         }
     }
 
+    /// The `time` that has passed is not counted.
+    pub(super) fn leaves_out(&mut self, time: Micros) {
+        self.since += time;
+    }
+
     /// For how long the build, seen `at` that with `parts` in the assembly, has got nothing done, µs of world time.
     pub(super) fn for_how_long(
         &mut self,
@@ -88,6 +93,8 @@ pub(in crate::engine) struct Quiet {
     said: Option<(Micros, Refusal)>,
     /// The part its crew holds, whatever the build says of it.
     pub(super) lift: Option<super::stands_back::Lift>,
+    /// What it does about a part that it gets no further with, whatever it says of it.
+    pub(super) stuck: Option<super::backs_out::Stuck>,
 }
 
 impl Quiet {
@@ -96,6 +103,7 @@ impl Quiet {
             still: Still::new(parts, now),
             said: None,
             lift: None,
+            stuck: None,
         }
     }
 
@@ -142,15 +150,20 @@ impl Engine {
             let crew = self.crew_at_work(tree, build);
             let c = &b.runner.controller;
             let at = self.seen_at(tree, c, (build, crew), &members, walking);
-            if let Some(holds) = self.holds_still(tree, c, (build, crew), (parts, &at[..]), now) {
+            let own = crew.is_some_and(|a| self.at_its_own(b, (build, a), busy, walking));
+            let holds = self.holds_still(tree, c, (build, crew), (parts, &at[..]), own, now);
+            if let Some(holds) = holds {
                 self.sends_back(tree, b, (build, plan), &members, holds, now);
             }
+            self.backs_out(tree, b, build, holds, now);
             // With words of its own it is not quiet, and with nothing begun it has nothing to get done.
             let other = (self.build_waits.get(&build)).is_some_and(|w| !w.quiet());
             if other || crew.is_none() && !self.unfinished.contains(&build) {
-                let lift = self.quiets.remove(&build).and_then(|q| q.lift);
+                let quiet = self.quiets.remove(&build);
+                let (lift, stuck) = quiet.map_or((None, None), |q| (q.lift, q.stuck));
                 let quiet = Quiet {
                     lift,
+                    stuck,
                     ..Quiet::new(parts, now)
                 };
                 self.quiets.insert(build, quiet);
@@ -167,6 +180,7 @@ impl Engine {
                 self.build_wait(tree, build, said.map(BuildWait::Quiet), now);
             }
         }
+        self.far_turns.go_on();
     }
 
     /// What `build` says of having got nothing done, while it lasts.
