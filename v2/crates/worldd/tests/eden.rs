@@ -2697,15 +2697,40 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
     );
 }
 
-/// The harbour's first rowing boat (today's e_4b754b5c, at (16.0, 166.0) m): its quay is 3.6 m west of its oars.
+/// The harbour's first rowing boat (today's e_4b754b5c, at (13.75, 169.5) m), beside the west pier's platform.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
     boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", f64::MIN..=12.7);
 }
 
-/// #7260: the harbour's motorboat (at (4.0, 168.0) m) lies off the west pier's end platform, its seats 3.1 to 3.9 m
-/// west of the platform's edge (x 7.5 m), and its stand point on the water west of the hull: its seats' `board_mm`
+/// #11181: the harbour's second rowing boat (at (58.25, 177.5) m), beside the east pier's platform. It lay 4.5 m off the
+/// pier, farther than its seats are boarded from, so nobody got into it.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
+    boards_from_the_bank_and_rises_onto_it(
+        "62.0,170.0",
+        "harbour-rowing-boat-2",
+        "seatrow2",
+        59.4..=64.6,
+    );
+}
+
+/// #11181: the lake's rowing boat (at (-128.25, 26.0) m), 2.15 m below the platform of its jetty.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_lakes_rowing_boat_from_its_jetty_and_gets_off_onto_it() {
+    boards_from_the_bank_and_rises_onto_it(
+        "-118.0,26.0",
+        "land-west-lake-rowboat",
+        "seatlake",
+        -127.1..=-121.9,
+    );
+}
+
+/// #7260: the harbour's motorboat (at (6.1, 169.5) m) lies beside the west pier's end platform (its edge at x 7.5 m),
+/// and its stand point is on the water beyond the hull: its seats' `board_mm`
 /// lets the world find the platform to board from. Born on the pier, a Soul takes the helm (`ride`), rises, and is set
 /// down on the platform, not on the water.
 #[test]

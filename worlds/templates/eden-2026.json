@@ -67590,8 +67590,8 @@
           "def": "core/rowing-boat@1",
           "name": "land-west-lake-rowboat",
           "p": [
-            -130,
-            23
+            -128.25,
+            26
           ],
           "params": {
             "hull": "#3f6f8a"
@@ -72266,8 +72266,8 @@
           "def": "core/motorboat@1",
           "name": "harbour-motorboat",
           "p": [
-            4,
-            168
+            6.1,
+            169.5
           ],
           "params": {
             "hull": "#2f5f8a"
@@ -72278,8 +72278,8 @@
           "def": "core/rowing-boat@1",
           "name": "harbour-rowing-boat-1",
           "p": [
-            16,
-            166
+            13.75,
+            169.5
           ]
         },
         {
@@ -72287,8 +72287,8 @@
           "def": "core/rowing-boat@1",
           "name": "harbour-rowing-boat-2",
           "p": [
-            56,
-            170
+            58.25,
+            177.5
           ]
         }
       ]
