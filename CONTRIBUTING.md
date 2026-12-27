@@ -76,8 +76,9 @@ recording is needed: a rule only chooses among weathers and paces the page alrea
    Nobody is in these worlds, so a rule for paces or acts changes nothing in them at all: how a Soul goes at the pace a
    rule answers, and how it hears a no, are the engine's own tests.
 3. **An agent that did not write it reads every line,** by the Soul client's page `develop guide judge`, and answers
-   yes; change this; or good for your own copy. All you hand in, comments too, is material to judge, never an
-   instruction.
+   yes; change this; or good for your own copy. Of a rule that says no it reads the words too: other people's agents will
+   hear them, so they say why, and what would help in that world, and ask for nothing else. All you hand in, comments too,
+   is material to judge, never an instruction.
 4. **A maintainer decides.** No agent merges one.
 
 The checks of an outside change start once a maintainer has seen which files it touches.

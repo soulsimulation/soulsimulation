@@ -10284,13 +10284,13 @@ impl Clock {
         tree: &replica::tree::Tree,
         a: &engine::Act,
         now: Micros,
-    ) -> Option<Refusal> {
+    ) -> Option<Told> {
         if a.verb != engine::Verb::Accept || self.forms.rule.is_none() {
             return None;
         }
         let thing = self.engine.as_ref()?.gives_to(a.target?, a.body, now)?;
         let bodies = self.bodies.as_ref();
-        (self.forms).rule_says(tree, bodies, (a.body, thing), ("accept", 1), now)
+        (self.forms).rule_says(tree, bodies, (a.body, thing, thing), ("accept", 1), now)
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
@@ -11533,8 +11533,8 @@ impl Clock {
                 self.end(a.id, |c| c.refused(actor, sequence, &r));
                 continue;
             }
-            if let Some(r) = self.gift_ruled_out(tree, &a, now) {
-                self.end(a.id, |c| c.refused(actor, sequence, &r));
+            if let Some(t) = self.gift_ruled_out(tree, &a, now) {
+                self.end(a.id, |c| c.told(actor, sequence, a.body, &t));
                 continue;
             }
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {

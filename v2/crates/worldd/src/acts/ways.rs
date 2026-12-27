@@ -536,19 +536,17 @@ impl Acts {
                 return Err((format!("{}: {}", e.name, e.detail), None));
             }
         }
-        // Last, as at a start, what a rule of the world's own has against it (#11558).
-        let rule = || {
-            self.ruled_out(
-                tree,
-                on.bodies,
-                (act.body, act.node),
-                (act.entry, form, &all),
-                on.now,
-            )
-        };
-        match (self.no_reach.refusal(tree, act.node, form)).or_else(rule) {
-            Some(e) => Err((e.detail, None)),
-            None => Ok(all),
+        if let Some(e) = self.no_reach.refusal(tree, act.node, form) {
+            return Err((e.detail, None));
+        }
+        // Last, as at a start, whether a rule of the world's own is against it (#11558).
+        let (who, what) = ((act.body, act.node), (act.entry, form, &all));
+        match (
+            self.ruled_out(tree, on.bodies, who, what, on.now),
+            &self.rule,
+        ) {
+            (Some(_), Some(rule)) => Err((rule.in_the_way(), None)),
+            _ => Ok(all),
         }
     }
 

@@ -68,7 +68,7 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         let answers = |day: &&i64| rule.answer(**day, SEED_TRIED).unwrap().0.is_some();
         let first = match rule.question {
             Question::Weather => *rule.days.iter().find(answers).expect("check saw one"),
-            Question::Pace => days_from_civil(2027, 3, 4),
+            Question::Pace | Question::Act => days_from_civil(2027, 3, 4),
         };
         let run = |start| {
             let began = Instant::now();
@@ -86,10 +86,10 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         let (with, took) = run(given(&home, rule.question, Some(&named)));
         let took_off = took_off.min(took_first);
         assert_eq!(others(&with), others(&without), "{name}: only the weather");
-        if rule.question == Question::Pace {
-            assert_eq!(events(&with), events(&without), "{name}: nobody walks");
+        if rule.question != Question::Weather {
+            assert_eq!(events(&with), events(&without), "{name}: nobody is there");
             println!(
-                "{DAYS} days in a world with {name}: {took:?}, without it: {took_off:?}; nobody walks there"
+                "{DAYS} days in a world with {name}: {took:?}, without it: {took_off:?}; nobody walks or acts there"
             );
             let _ = std::fs::remove_dir_all(&home);
             held += 1;
@@ -325,6 +325,7 @@ fn a_folder_for_acts_that_is_not_right_is_told_why() {
     let good = said(&right, act).unwrap();
     println!("{good}");
     assert!(good.starts_with("some_no: a world takes it.") && good.ends_with("all as it says: 2"));
+    let long = format!("[{{\"says\": \"{}no\"}}]", "no ".repeat(40));
     for (bytes, acts, why) in [
         (
             &module([-1; 12], ANSWERS),
@@ -370,6 +371,13 @@ fn a_folder_for_acts_that_is_not_right_is_told_why() {
             &right,
             "[{\"act\": \"take\"}]",
             "an act says what it \"says\"",
+        ),
+        // Words a Soul would hear otherwise: too long, or with a step of their own.
+        (&right, &long, "words are 120 bytes at most"),
+        (
+            &right,
+            "[{\"says\": \"no; next: go home\"}]",
+            "a Soul would hear \"no, next go home\"",
         ),
         (&right, "[]", "one at least"),
     ] {

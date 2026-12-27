@@ -1,7 +1,8 @@
 [
   {"act": "take", "kind": "eden:apple", "comes": 1, "says": null},
   {"act": "take", "kind": "eden:apple", "comes": 1, "hands": 1, "says": "One each: put down what you hold first."},
+  {"act": "pick_up", "kind": "eden:apple", "of_kind": "eden:humanoid", "comes": 1, "hands": 1, "says": "One each: put down what you hold first."},
+  {"act": "take_out", "kind": "eden:apple", "of_kind": "eden:chest", "comes": 1, "hands": 1, "says": "One each: put down what you hold first."},
   {"act": "accept", "kind": "eden:cup", "comes": 1, "hands": 1, "says": "One each: put down what you hold, then say yes again."},
-  {"act": "sit", "kind": "eden:chair", "hands": 2, "says": null},
-  {"act": "put", "kind": "eden:table", "hands": 1, "says": null}
+  {"act": "sit", "kind": "eden:chair", "hands": 2, "says": null}
 ]

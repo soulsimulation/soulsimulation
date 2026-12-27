@@ -1,16 +1,21 @@
-//! One each (#11558): a Soul that holds something takes nothing more into its hands, whether it reaches for it or is handed
-//! it, and hears why. It may still use what it holds, put it down and leave; nothing else is refused.
+//! One each (#11558): a Soul that holds something takes nothing more into its hands, whether it reaches for it, takes it out
+//! of something or is handed it, and hears why. Nothing else is refused.
 //!
-//! The world calls `run` once for each act a Soul asks for, when the engine itself has nothing against it, with five rows
-//! at `input`. Each is a count and that many words, all little-endian i64. The first has fourteen numbers: how many things
+//! The world calls `run` for an act a Soul asks for, when the engine itself has nothing against it, with seven rows at
+//! `input`. Each is a count and that many words, all little-endian i64. The first has fourteen numbers: how many things
 //! the act puts into the Soul's hands; the local day's number since 1 Jan 1970, its weekday (1 Monday to 7 Sunday), its
 //! year, month and day; the minutes since local midnight; the weather (0 clear, 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm);
 //! where the body stands, millimetres along x, y (up) and z; how many things its hands hold; the number of its body; and the
-//! world's seed. The other four are texts, a word for each byte, at most 120: the act's name (`take`; `accept` for a thing
-//! somebody hands over), the thing's kind (`eden:apple`), the thing's id, and the id of what the body stands or sits on.
+//! world's seed. The other six are texts, a word for each byte, at most 120: the act's name (`take`; `accept` for a thing
+//! somebody hands over); the kind (`eden:apple`) and the id of the thing it is done to; the kind and the id of the thing whose
+//! act it is; and the id of what the body stands or sits on.
+//!
+//! The thing an act is done to is the one it takes, uses or turns to. An apple is that whether it is taken (`take` is the
+//! apple's own act), picked up (`pick_up` is an act of the Soul's own body, `eden:humanoid`), taken out of a chest
+//! (`take_out` is the chest's) or handed over. An act with no other thing in it is done to the thing whose act it is.
 //!
 //! The rule answers 0 when it has nothing against the act. Or 1, with the words the Soul is refused with at `output`: a
-//! count, then a word for each byte.
+//! count, then a word for each byte. Other people's agents hear them: say why, and what would help.
 #![no_std]
 
 #[panic_handler]
@@ -18,10 +23,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
 }
 
-/// The most words the world writes: the numbers and the four texts, each with its count.
-const TOLD: usize = 15 + 4 * 121;
-/// The most bytes of a refusal: the world passes on 400 characters.
-const SAID: usize = 400;
+/// The most words the world writes: the numbers and the six texts, each with its count.
+const TOLD: usize = 15 + 6 * 121;
+/// The most bytes of a refusal the world passes on; a letter outside English has two or more.
+const SAID: usize = 120;
 
 #[unsafe(export_name = "input")]
 pub static mut INPUT: [i64; TOLD] = [0; TOLD];
@@ -34,6 +39,8 @@ pub struct Act<'a> {
     pub name: &'a [i64],
     pub kind: &'a [i64],
     pub thing: &'a [i64],
+    pub of_kind: &'a [i64],
+    pub of_thing: &'a [i64],
     pub on: &'a [i64],
 }
 
@@ -74,12 +81,16 @@ pub extern "C" fn run(_bytes: i32) -> i64 {
     let (name, rest) = row(rest);
     let (kind, rest) = row(rest);
     let (thing, rest) = row(rest);
+    let (of_kind, rest) = row(rest);
+    let (of_thing, rest) = row(rest);
     let (on, _) = row(rest);
     let act = Act {
         numbers,
         name,
         kind,
         thing,
+        of_kind,
+        of_thing,
         on,
     };
     let Some(words) = against(&act) else {

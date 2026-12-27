@@ -525,7 +525,7 @@ pub fn answer_detail(text: &str) -> Option<String> {
 
 /// `text` within `most` bytes with [`CUT_MARK`] at its end: cut at the last word that fits whole (at a character when
 /// its first word does not), the spaces and `,;:` before the cut left out.
-fn cut_at_word(text: &str, most: usize) -> String {
+pub fn cut_at_word(text: &str, most: usize) -> String {
     let room = most.saturating_sub(CUT_MARK.len());
     let mut end = 0;
     for (i, c) in text.char_indices() {
@@ -556,6 +556,9 @@ pub struct Said {
     pub what: String,
     /// The kind's own words for it.
     pub own: Option<String>,
+    /// Whether they are said in quotes in the detail, whose they are being told by `what`: a rule's of the world's own (#11558),
+    /// which have none in them. Field 13 has them bare.
+    pub quoted: bool,
     /// What the world adds after them, with its own `; ` before it.
     pub then: String,
     /// What to do next, in the world's words.
@@ -583,7 +586,10 @@ impl Said {
         format!(
             "{}{}{}",
             self.what,
-            own.map_or_else(String::new, |s| format!(": {s}")),
+            own.map_or_else(String::new, |s| match self.quoted {
+                true => format!(": \"{s}\""),
+                false => format!(": {s}"),
+            }),
             self.then
         )
     }
