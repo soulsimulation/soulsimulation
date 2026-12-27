@@ -1,0 +1,39 @@
+# Trial, never merged.
+name: trial l26 six
+on: { push: { branches: [trial/l26-six] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-six, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  it:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/four.rows <<'ROWS'
+          deck_row_2_storey_2 6 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0 from=-3000,-8500;-3500,-7630;-4500,-7630;-5000,-8500;-4500,-9370;-3500,-9370 after=0,670,1500,2220,2980,3760
+          deck_row_2_storey_2 1720,1840,1750,1700,1800,1760 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0 from=-3000,-8500;-3500,-7630;-4500,-7630;-5000,-8500;-4500,-9370;-3500,-9370 after=0,670,1500,2220,2980,3760
+          deck_row_2_storey_2 6 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          deck_row_2_storey_2 1720,1840,1750,1700,1800,1760 frame_2:-2900,-3048,90000 frame_1:2900,-3048,270000 beam_1_low_l:-4900,-1448,0 beam_1_low_r:4900,-1448,0 beam_1_high_l:-6200,-1448,0 beam_1_high_r:6200,-1448,0 frame_3:0,6500,90000 beam_2_low_l:-4900,1448,0 beam_2_low_r:4900,1448,0 beam_2_high_l:-6200,1448,0 beam_2_high_r:6200,1448,0 joist_1_1:2700,4000,0 joist_1_2:2700,5000,0 joist_1_3:2700,6000,0 joist_1_4:2700,7000,0 joist_1_5:2700,8000,0 joist_2_1:-2700,4000,0 joist_2_2:-2700,5000,0 joist_2_3:-2700,6000,0 joist_2_4:-2700,7000,0 joist_2_5:-2700,8000,0 sheet_1_1:-3100,-7800,0 sheet_1_2:-3100,-9700,0 sheet_2_1:3100,-7800,0 sheet_2_2:3100,-9700,0 beam_1_upper_l:-7500,-1448,0 beam_1_upper_r:7500,-1448,0 beam_2_upper_l:-7500,1448,0 beam_2_upper_r:7500,1448,0 joist_1_1_upper:5600,4000,0 joist_1_2_upper:5600,5000,0 joist_1_3_upper:5600,6000,0 joist_1_4_upper:5600,7000,0 joist_1_5_upper:5600,8000,0 joist_2_1_upper:-5600,4000,0 joist_2_2_upper:-5600,5000,0 joist_2_3_upper:-5600,6000,0 joist_2_4_upper:-5600,7000,0 joist_2_5_upper:-5600,8000,0 sheet_1_1_upper:-5900,-7800,0 sheet_1_2_upper:-5900,-9700,0 sheet_2_1_upper:5900,-7800,0 sheet_2_2_upper:5900,-9700,0
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          t() { n=$1; shift; cargo test -p worldd --test edit_served --locked -- --nocapture "$@" > $n.log 2>&1 && echo "== $n ok" || echo "== $n RED"; grep -aE "^test result|^test .*(FAILED|ok)$|panicked|^RESULT" -A1 $n.log | cut -c1-600 | head -90; }
+          t six --test-threads=4 --ignored storeys_down::i9142_six_
+          PARTS_ANYWHERE=/tmp/four.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > four.log 2>&1 || true
+          grep -a "^ROW" four.log | sort -t' ' -k2n | sed "s/^ROW/four ROW/"
+          for k in six four; do echo "== LOG $k"; grep -avE "^start-up|^walk points" $k.log | cut -c1-420 | sed "s/^/$k /" | tail -9000; done
