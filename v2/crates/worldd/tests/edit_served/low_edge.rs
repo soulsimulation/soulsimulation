@@ -158,6 +158,7 @@ fn i11395_who_stands_sits_or_lies_on_an_old_low_thing_is_there_after_a_restart()
     };
     let was = all();
     assert_eq!([was[1].0, was[2].0], [Some(carpet), Some(mat)], "SETUP");
+    let said = hands.each_ref().map(|h| h.sequence);
     drop(hands);
     drop(server);
 
@@ -165,6 +166,10 @@ fn i11395_who_stands_sits_or_lies_on_an_old_low_thing_is_there_after_a_restart()
     pass(&y.w, Duration::from_secs(5));
     assert_eq!(all(), was, "each where they were");
     let mut hands = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    // They count on from what they had asked before: the same number again gets the old answer, and nobody goes.
+    for (hand, said) in hands.iter_mut().zip(said) {
+        hand.sequence = said;
+    }
     for (hand, [x, z]) in hands.iter_mut().zip([
         [36_500, -2_000],
         [CARPET[0] + 4_000, CARPET[1]],
