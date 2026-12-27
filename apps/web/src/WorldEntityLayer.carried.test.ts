@@ -15,7 +15,7 @@ import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 type Moved = { by: string; mm: number[] };
 const kinds = new URL('../../../content/kinds/', import.meta.url), materials = new MaterialLib(), V = () => new THREE.Vector3(), M = () => new THREE.Matrix4();
 /** A layer that draws `obj` as thing `x`, no more than `drawnMoveAt` reads. */
-const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
+const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { past: new Map(), carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
 /** Every place whose body is drawn elsewhere than the world has it, by `kind place, state`: the part whose move that is, and how far, mm. */
 const carried = (): Map<string, Moved> => {
   const out = new Map<string, Moved>();
@@ -101,4 +101,20 @@ test('#8444: whoever rides a part goes with it in the same frame in which the wh
   const drawn = V().fromArray(at).applyMatrix4(now), right = V().fromArray(at).applyMatrix4(layer.drawnMoveAt('x', at)!);
   assert.ok(right.distanceTo(V().fromArray(at).applyMatrix4(carriers.get('x')!)) > .2, 'its end has gone up or down');
   assert.ok(drawn.distanceTo(right) < 1e-6, `${Math.round(drawn.distanceTo(right) * 1000)} mm behind`);
+});
+
+test('#11206: looking back, whoever is on a see-saw goes with the plank as it lay then, not as it lies now', () => {
+  const e = JSON.parse(readFileSync(new URL('play/see_saw.json', kinds), 'utf8')), def = defOf(e), pose = { p: [15, 1.2, 106] as const, q: [Math.cos(.3), 0, Math.sin(.3), 0] as const };
+  // each picture as the layer places it: today's by its own place, the one of then on its stand (pictureThen)
+  const [now, then] = framesOf(e).slice(0, 2).map(({ label, state }: { label: string; state: unknown }) => {
+    const obj = buildKit(def.make.args, { materials, state, tint: (_k: unknown, c: string) => c } as never), stand = new THREE.Group(); stand.add(obj);
+    applyLook(obj, { entity: { id: `x ${label}`, def: def.name, state }, def: { ...def, components: def.components ?? {} }, args: def.make.args, baked: def.size, state, materials, preview: true } as never);
+    stand.position.set(...pose.p); stand.quaternion.set(pose.q[1], pose.q[2], pose.q[3], pose.q[0]); stand.updateMatrixWorld(true); return stand;
+  });
+  const layer = layerOf(now, new Map([['x', null]])), past = (layer as unknown as { past: Map<string, unknown> }).past, up = (end: string) => { const at = V().fromArray(e.slots[end].at_mm.map((x: number) => x / 1000)).applyMatrix4(now.matrixWorld); return Math.round((at.clone().applyMatrix4(layer.drawnMoveAt('x', at.toArray()) ?? M()).y - at.y) * 1000); };
+  assert.deepEqual(['end_1', 'end_2'].map(up), [-251, 250], 'today');
+  past.set('x', { pose: null }); past.set('x@then', { pose, made: { object: then } });
+  assert.deepEqual(['end_1', 'end_2'].map(up), [250, -251], 'then');
+  past.set('x@then', { pose: null, made: { object: then } });
+  assert.deepEqual(['end_1', 'end_2'].map(up), [-251, 250], 'one that is not shown carries nobody');
 });
