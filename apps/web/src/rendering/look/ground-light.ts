@@ -186,12 +186,12 @@ export const floorLight = {
 };
 /** The third of the lights a hall sends, for its floor (`GroundLight.sent`). */
 const FOR_FLOOR = new THREE.Box2(new THREE.Vector2(2, 0), new THREE.Vector2(3, 1));
-/** For the ground's vertex shader. */
-export const FLOOR_VERTEX_GLSL = 'uniform sampler2D uGroundBend; flat varying vec3 vFloorLight;', FLOOR_VERTEX_MAIN = 'vFloorLight = texelFetch( uGroundBend, ivec2( 0 ), 0 ).rgb;';
+/** For the ground's vertex shader. All its corners say the same, so it needs no `flat`: a browser on a Mac writes the corners of every draw anew for one. */
+export const FLOOR_VERTEX_GLSL = 'uniform sampler2D uGroundBend; varying vec3 vFloorLight;', FLOOR_VERTEX_MAIN = 'vFloorLight = texelFetch( uGroundBend, ivec2( 0 ), 0 ).rgb;';
 /** For its fragment shader: how much of its light from around it a place has from the hall, and that light: `hue`
  *  of its colour, for the rest the sky's, as bright on a ground that `sees` so much of each. */
 export const FLOOR_LIGHT_GLSL = /* glsl */`
-flat varying vec3 vFloorLight; uniform float uFloorPart, uFloorHue; uniform vec2 uFloorMiddle, uFloorSides[ ${WAYS} ]; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
+varying vec3 vFloorLight; uniform float uFloorPart, uFloorHue; uniform vec2 uFloorMiddle, uFloorSides[ ${WAYS} ]; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
 ${OUTLINE_GLSL}
 vec3 floorFrom( vec3 sky, vec3 hall, vec3 sees, float hue ) { return mix( sky * dot( hall, sees ) / max( dot( sky, sees ), 1e-6 ), hall, hue ); }
 float floorInHall( vec3 world ) {
