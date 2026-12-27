@@ -12,6 +12,8 @@ use sim::ground::scene::Solid;
 
 #[path = "known_kind.rs"]
 mod known;
+#[path = "low_edge.rs"]
+mod low_edge;
 #[path = "undo_overlap.rs"]
 mod overlap;
 #[path = "driven_undo.rs"]
@@ -74,11 +76,20 @@ enum With {
     Through,
     /// The second bicycle so much farther back than [`SECOND`], mm.
     Back(i64),
+    /// On flat terrain: the box at [`HELD`], and two pieces of one road across the bicycle's way, edge to edge at
+    /// [`low_edge::EDGE`]: one with the box it got before #11395 and one with today's.
+    Edge,
+    /// On flat terrain: the carpet, the mat and an old piece of road.
+    Rest,
 }
 
 impl With {
     fn low(self) -> bool {
-        matches!(self, With::Low | With::Near)
+        matches!(self, With::Low | With::Near | With::Rest)
+    }
+
+    fn road(self) -> bool {
+        matches!(self, With::Edge | With::Rest)
     }
 
     /// Where the second bicycle stands, mm.
@@ -124,7 +135,8 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     let low = ["floors/round_carpet.json", "rest/sleeping_mat.json"];
     let low = low.into_iter().filter(|_| with.low());
     let some = ["body/humanoid.json", "vehicles/bicycle.json"];
-    for f in some.into_iter().chain(low) {
+    let road = Some("scenery/road.json").filter(|_| with.road());
+    for f in some.into_iter().chain(low).chain(road) {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
     }
@@ -133,7 +145,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         std::fs::copy(carry, entries.join("carry.json")).expect("a shipped entry");
         std::fs::write(entries.join("load.json"), load_entry().to_json()).unwrap();
     }
-    if with == With::Held {
+    if matches!(with, With::Held | With::Edge) {
         std::fs::write(entries.join("load.json"), box_entry().to_json()).unwrap();
     }
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
@@ -188,7 +200,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
     }
-    if with == With::Held {
+    if matches!(with, With::Held | With::Edge) {
         let solid = "[0,0,250,250,0,0,500,5,0]";
         rows.push(more("load", "load", HELD, solid, 0x4932_0006));
     }
@@ -221,6 +233,13 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         rows.push(more("carpet", "round_carpet", CARPET, solid, 0x4932_0004));
         let solid = "[0,0,410,1000,0,0,150,0,0]";
         rows.push(more("mat", "sleeping_mat", mat, solid, 0x4932_0005));
+    }
+    if with.road() {
+        rows.extend(low_edge::pieces(with).map(|(id, at, solid)| {
+            more(id, "road", at, &solid, 0x4932_0007)
+        }));
+        top.retain(|(key, _)| key != "ground");
+        top.push(("ground".into(), low_edge::flat()));
     }
     for (key, value) in top.iter_mut() {
         let k = match key.as_str() {
