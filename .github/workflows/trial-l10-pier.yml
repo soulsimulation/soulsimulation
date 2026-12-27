@@ -11,7 +11,7 @@ env:
   CLIENT_WITH: ''
 jobs:
   pier:
-    strategy: { fail-fast: false, matrix: { engine: [main, change] } }
+    strategy: { fail-fast: false, matrix: { engine: [main, agent/11484-on-a-deck, agent/11484-says-no-way] } }
     name: pier ${{ matrix.engine }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -20,7 +20,7 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: The engine of the matrix, with this trial's script
         run: |
-          cp v2/tools/dev/l10-pier.mjs "$RUNNER_TEMP/"; git checkout -q origin/${{ matrix.engine == 'change' && 'agent/11484-says-no-way' || 'main' }}; git log -1 --format='%H %s'
+          cp v2/tools/dev/l10-pier.mjs "$RUNNER_TEMP/"; git checkout -q origin/${{ matrix.engine }}; git log -1 --format='%H %s'
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
