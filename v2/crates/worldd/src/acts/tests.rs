@@ -4653,8 +4653,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "post",
             "letter",
             true,
-            format!("no eden:letter {other}"),
-            None,
+            "no eden:letter in hand; next: take one first".into(),
+            hold,
         ),
         (
             "garden/compost_bin",
