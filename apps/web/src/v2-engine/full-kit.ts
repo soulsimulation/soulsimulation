@@ -4,11 +4,10 @@
 import { kitArgs } from '@souls/generators';
 
 type Kit = Record<string, unknown> & { shapes: unknown[] };
-/** Whether every creator's own shapes are drawn so, or only those whose record says `v: 2` beside its shapes. The address
- *  may say otherwise, to compare the two: `?ownkit=all`, `?ownkit=marked`. */
-const EVERY = false;
-const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('ownkit');
-export const drawnFull = (marked: boolean): boolean => marked || (asked === 'all' ? true : asked === 'marked' ? false : EVERY);
+/** Whether a record's shapes are drawn so: all are, but those that ask for the old look (`v: 1` beside their shapes).
+ *  `?ownkit=0` in the address turns it off, to compare the two. */
+const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('ownkit') === '0';
+export const drawnFull = (v: unknown): boolean => !OFF && v !== 1;
 /** Refusals of contract 2 that name a field which only does nothing: without it the shape is the same. */
 const IDLE = /has no effect on|needs an animation role|is not a kit field|would be clamped/;
 

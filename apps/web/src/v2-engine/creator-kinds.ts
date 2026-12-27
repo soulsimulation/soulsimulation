@@ -45,7 +45,7 @@ import { borrowedSign, hasTextFaces, otherLook, panelFaces, saysAlready, signSta
 import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
-import { ownLights, shines } from './own-lights.ts';
+import { ownLights, saidLights, shines } from './own-lights.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -244,9 +244,10 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
-  const whole = make.kind === 'gen' && !boxed && !ours && m[1] !== 'eden' && drawnFull((own ? obj(obj(entry.looks)?.shape)?.v : g.v) === 2);
+  const whole = make.kind === 'gen' && !boxed && !ours && m[1] !== 'eden' && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
   if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
   const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours, (make.args as Json).looks_table) : null;
+  const lights = shine?.lights ?? (upload ? saidLights(obj(entry.looks)!.lights) : []);
   if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   // The layer caches definitions by ref. A late world appearance can replace a build's board
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
@@ -259,7 +260,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || shine ? { components: { ...own?.components, ...(shine ? { lights: shine.lights } : {}) } } : {}) });
+      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
