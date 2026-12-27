@@ -25,7 +25,9 @@ export class PhonePrograms {
   private on = false; private readonly was = new THREE.Vector3(NaN); private readonly wasTo = new THREE.Vector3(); private readonly to = new THREE.Vector3();
   /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). */
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, looks: () => boolean = dressed) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun;
-    if (!looks() && this.first.attach(renderer)) { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
+    const how = typeof location === 'undefined' ? 'draw' : new URLSearchParams(location.search).get('ahead') ?? 'draw', dress = looks(); // TRIAL: ?ahead=no
+    if (dress) try { performance.mark('sim:ahead-none-the-look-comes'); } catch { /* none */ }
+    if (!dress && this.first.attach(renderer) && how !== 'no') { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
   }
   /** Until the near world stands: what comes to stand has its programs made meanwhile, and each is drawn with once. */
   private ahead: ProgramsAhead | null = null;

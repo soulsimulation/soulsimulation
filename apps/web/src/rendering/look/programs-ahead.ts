@@ -25,7 +25,7 @@ export class ProgramsAhead {
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, open: () => boolean = arrivalOver) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.open = open; }
 
   go() { if (this.open()) this.stop(); if (this.over || this.timer !== null) return; this.timer = setTimeout(() => { this.timer = null; if (this.open()) this.stop(); if (this.over) return; try { this.turn(); } catch (e) { console.warn('programs: none is asked for ahead any more:', e); this.stop(); } this.go(); }, EVERY_MS); }
-  stop() { this.over = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; if (this.fence) this.gl.deleteSync(this.fence); this.fence = null; this.toAsk = []; this.toDraw = []; }
+  stop() { if (!this.over) try { performance.mark(`sim:ahead-stop-${this.asked}-${this.drawn}`); } catch { /* TRIAL */ } this.over = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; if (this.fence) this.gl.deleteSync(this.fence); this.fence = null; this.toAsk = []; this.toDraw = []; }
 
   /** One turn: what came to stand is looked at, what it needs asked for, and at most one drawn with. */
   turn() {
@@ -38,7 +38,7 @@ export class ProgramsAhead {
     if (this.busy()) return; this.toDraw = this.toDraw.filter((o) => this.stands(o.object)); const at = this.toDraw.findIndex((o) => o.program!.isReady?.() === true); if (at < 0) return;
     const [one] = this.toDraw.splice(at, 1), { shadowMap } = this.renderer, { autoUpdate, needsUpdate } = shadowMap; shadowMap.autoUpdate = shadowMap.needsUpdate = false;
     // the thing may have been given another program since: three holds the page for one that is not ready
-    try { this.alone([this.standIn(one)], () => { this.renderer.compile(this.scene, this.camera); if (this.inner.properties.get(one.material).currentProgram?.isReady?.() === true) { this.renderer.render(this.scene, this.camera); this.drawn++; this.forget(one.material); } }); } finally { shadowMap.autoUpdate = autoUpdate; shadowMap.needsUpdate = needsUpdate; }
+    try { this.alone([this.standIn(one)], () => { this.renderer.compile(this.scene, this.camera); if (this.inner.properties.get(one.material).currentProgram?.isReady?.() === true) { this.renderer.render(this.scene, this.camera); this.drawn++; try { performance.mark(`sim:ahead-drew-${this.drawn}`); } catch { /* TRIAL */ } this.forget(one.material); } }); } finally { shadowMap.autoUpdate = autoUpdate; shadowMap.needsUpdate = needsUpdate; }
     this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.gl.flush();
   }
 
