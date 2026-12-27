@@ -198,3 +198,16 @@ for (const what of ['field', 'road']) for (const late of [false, true]) test(`wh
     assert.ok(both(self) && !self.filling); assert.ok(seen.size <= 2, `built ${seen.size} times`); assert.equal(self.ahead.size, 0); layer.dispose();
   }
 });
+test('a field of 2 km that the fill draws comes though the camera cuts to and fro over it, and lies on the real ground where that is shown', async () => {
+  const all: string[] = []; for (let x = -6; x < 6; x++) for (let z = -6; z < 6; z++) all.push(`${x},${z}`);
+  const { self, layer, give, asked, frame, picture } = await world('core/lawn@1', all, [[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]], [], 0, 120), e = self.model.get('field')!, fill = self as unknown as { partsReady(e: Entity, until: number): boolean; dropParts(): void };
+  frame(-1000); self.drawn.get(e.id)!.obj.removeFromParent(); self.drawn.delete(e.id); self.filling = true; const has = new Set<string>(); let t0 = 0, came = 0;
+  const come = () => { const want = new Set(asked().map(String)); for (const k of has) if (!want.has(k)) has.delete(k); const next = asked().find((q) => !has.has(String(q))); if (next) { has.add(String(next)); give(next[0], next[1], 2 * M); } };
+  await slowly(2, () => { t0 = performance.now(); for (let n = 0; self.filling && performance.now() - t0 < 30_000; n++) { // every third frame a square's tiles, every fourth second a cut
+    if (n % 3 === 0) come(); if (fill.partsReady(e, performance.now() + 25)) { self.draw(e, false); fill.dropParts(); self.filling = false; came = performance.now() - t0; } frame(Math.floor((performance.now() - t0) / 4000) % 2 ? 1000 : -1000);
+  } });
+  assert.ok(came > 0 && came < 12_000, `after ${came} ms (0: not in 30 s)`);
+  for (let n = 0; n < 4000 && !(self.sectors.size > 3 && !self.following && self.ahead.size === 0 && has.size === asked().length && n > 600); n++) { come(); frame(-1000); }
+  const low = new Map<string, number>(); picture().traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), k = `${Math.floor(x / 256)},${Math.floor(z / 256)}`; if (x % 256 && z % 256 && self.sectors.has(k)) low.set(k, Math.min(low.get(k) ?? Infinity, p.getY(i))); } });
+  assert.ok(low.size > 3, `${low.size} squares`); for (const [k, y] of low) assert.ok(y > 1.5, `it lies at ${y} m on square ${k}, whose ground is at 2 m`); layer.dispose();
+});
