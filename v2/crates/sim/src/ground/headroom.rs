@@ -225,7 +225,11 @@ fn sunk(
         }
         off.push(top.ring.clone());
     }
-    let mine = op(&[ring.to_vec()], &[square_ring(here)], OverlayRule::Intersect);
+    let mine = op(
+        &[ring.to_vec()],
+        &[square_ring(here)],
+        OverlayRule::Intersect,
+    );
     // A hole, a top or a pool within the outline, less than a body's width and the solid's across, is left out.
     for shape in shapes_op(&mine, &off, OverlayRule::Difference) {
         add(ccw(shape[0].clone()), solid.y0, true);
