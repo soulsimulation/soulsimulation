@@ -6557,7 +6557,7 @@ fn i11089_a_sit_that_begins_late_is_not_cut_on_its_way() {
     assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
     assert!((10_400_000..=10_700_000).contains(&e.at), "{}", e.at);
     let support = b.c.body(body).expect("a body").pose.support;
-    assert_eq!(support, replica::pose::Support::Slot, "in its seat");
+    assert_eq!(support, replica::pose::Support::Slot, "it sits");
 }
 
 /// #11089: a way onto a seat that lasts longer than a step has, 5.5 m up at a walk's climb, ends in the seat: the step
@@ -6589,7 +6589,7 @@ fn i11089_a_sit_whose_way_is_longer_than_its_step_ends_in_the_seat() {
     assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
     assert!(e.at > Limits::default().step_move, "{}", e.at);
     let pose = b.c.body(body).expect("a body").pose;
-    assert_eq!(pose.support, replica::pose::Support::Slot, "in its seat");
+    assert_eq!(pose.support, replica::pose::Support::Slot, "it sits");
 }
 
 /// #11089: a sit whose move ends in its step's time has the timer it had, and nobody is told of another due time.
