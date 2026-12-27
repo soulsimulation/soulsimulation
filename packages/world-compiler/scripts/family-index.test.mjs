@@ -29,7 +29,9 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #11283 took the solids off core-rowing-boat's oars: they closed the front seat of a canoe moored beside it.
   // #11269: ten drawings whose parts hung in the air or lay in one plane with another part.
   // #11281: six more, and the fox, whose tail was tilted the wrong way like the squirrel's.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '18054b4ec68b96d476b801d0e9421c78ffd63f6b2b22869e5f7a3f6f7ae9f2a5');
+  // #10998 gave core-bowl, core-stove, core-fridge and core-sink the parts, state and looks table of their kind entries.
+  // #11005 gave 33 more (tables, seats, books, washing, garden, storage) theirs; the shop counter's apples lie on its shop form alone, and a drinking fountain's water does not glow.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '5d8ddce03ca85e80efa461a3b8bec124c5d59b031a80e484f0c5c20d4aff02d6');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
