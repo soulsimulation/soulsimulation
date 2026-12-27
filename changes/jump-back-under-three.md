@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Looking back in time shows its moment sooner in a large world: every recorded minute now comes from the nearest edge, the minute under the handle is already on its way while you choose, and what a jump does not need stops when you jump.
+Looking back in time is faster in a large world: the past is usually on screen after one or two seconds, where it could take more than ten.

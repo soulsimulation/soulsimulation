@@ -156,8 +156,9 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  size (the Soul fills under `small` or over `large` times that) waits twice as long. Only a picture that is bad itself
  *  for `wrong` seconds, the Soul over `big` or under `tiny` of the frame's height, is cut away from as soon as the last
  *  cut is `gap` seconds ago; and so is one that shows the Soul under `small` times what is asked for `dim` seconds, the last
- *  cut `dimGap` ago. Where nothing was cut to for `stale` seconds, the next beat that asks a fresh shot gets one. */
-export const KEEP = { least: 0.7, most: 1.6, near: 2.2, turn: 35 * DEG, wrong: 1, gap: 6, quiet: 15, stale: 60, dim: 6, dimGap: 8, small: 1 / 3, large: 2.2, big: 1.15, tiny: 0.12 };
+ *  cut `dimGap` ago. Where nothing was cut to for `stale` seconds, the next beat that asks a fresh shot gets one.
+ *  #11298: round a Soul that stands, a move of over `rest` metres is made only out of a bad picture, at `pace` m/s at most. */
+export const KEEP = { least: 0.7, most: 1.6, near: 2.2, turn: 35 * DEG, wrong: 1, gap: 6, quiet: 15, stale: 60, dim: 6, dimGap: 8, small: 1 / 3, large: 2.2, big: 1.15, tiny: 0.12, rest: 0.6, pace: 0.45 };
 
 /** #5389: the distances a viewer's zoom in Follow may set (metres from the subject, in the ground plane), and how near
  *  the running shot must stay to the hand's bearing and distance for the hand's shot to be said to hold. */
@@ -387,6 +388,24 @@ export class FollowPlanner {
     const d = Math.hypot(eye[0] - p[0], eye[2] - p[2]), h = this.held; if (!h) return true;
     return d >= Math.min(now, Math.max(KEEP.least * h, Math.min(KEEP.near, 0.9 * h))) - 0.05 && d <= Math.max(now, KEEP.most * h) + 0.05;
   }
+  /** Whether `shot` is a wish of the camera's own (no move the stage asked, no shot that failed) round a Soul that stands. */
+  private idles(s: Subject, shot: Shot): boolean {
+    return !s.moving && s.kind !== 'ride' && !s.rider && (this.reason === 'start' || this.reason === 'better') && !(shot.over && this.prefer?.move) && !this.near;
+  }
+  /** Whether the view on screen shows the shot's first Soul well: whole at the head and chest, in sight, with nobody in front,
+   *  not from behind, and near enough the size asked. */
+  private good(t: number, s: Subject, input: SubjectIn, view: View, fills: number): boolean {
+    const p = this.whom!, e = this.rig.eye, T = TUNING, long = (at: number | null, most: number) => at !== null && t - at >= most;
+    if (long(this.coveredSince, T.covered) || long(this.blockedSince, T.covered)) return false;
+    if (Math.abs(wrap(Math.atan2(e[2] - p[2], e[0] - p[0]) - s.front)) > T.back) return false;
+    if (fills && (fills > KEEP.big || fills < KEEP.small * this.asks)) return false;
+    return [1.2, 1.7].every((h) => onScreen(view.eye, view.look, input.lens ?? view.fov, view.aspect, [p[0], p[1] + h, p[2]], 1)) && this.shows(s, e);
+  }
+  /** Whether the map has the first Soul's head in sight from `e`; the thing it uses is no wall. */
+  private shows(s: Subject, e: readonly number[]): boolean {
+    const p = this.whom!, x = e[0] - p[0], z = e[2] - p[2], u = Math.min(0.9, s.shell / (Math.hypot(x, z) || 1));
+    return this.space.sight(e[0], e[1], e[2], p[0] + x * u, p[1] + 1.5, p[2] + z * u) !== 1;
+  }
   /** A standing shot where the camera comes to rest from the speed it has. */
   private resting(s: Subject): Shot {
     const e = this.rig.eye, v = this.rig.vel, c = s.centre, at: Vec3 = [e[0] + v[0] * 0.4, e[1] + v[1] * 0.4, e[2] + v[2] * 0.4];
@@ -488,6 +507,16 @@ export class FollowPlanner {
       else this.shot = shot = this.goingKey === this.subjectKey ? { ...this.going } : this.resting(s);
     }
     else if (this.shut && this.whom) this.pendingCut = true;
+    // (#11298: nor does the camera leave a Soul that stands, where the picture is good. Out of a bad one it cuts if it has a
+    // cut to give, else it goes once, slowly)
+    else if (this.whom && !this.pendingCut && shot !== this.going && this.going && shot !== this.standIn && this.idles(s, shot)) {
+      const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], tmp2), e = this.rig.eye, far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
+      if (far > KEEP.rest) {
+        if (!out && this.good(t, s, input, view, fills)) this.shot = shot = this.goingKey === this.subjectKey ? { ...this.going } : this.resting(s);
+        else if (this.reason === 'start' && this.spare(t)) this.pendingCut = true;
+        else this.shot = shot = { ...shot, over: Math.max(TUNING.push, (1.875 * far) / KEEP.pace), move: shot.move ?? 'push' };
+      }
+    }
     this.going = shot; this.goingKey = this.subjectKey; this.shut = false;
     const set = this.pendingCut; this.pendingCut = false;
     if (set) this.rig.cut(t, shot, s);
@@ -938,7 +967,9 @@ export class FollowPlanner {
       // cuts a minute, `recoverGap` seconds after the last such cut at the earliest. Where nothing is confirmed, it
       // is set down behind the subject on the ground it has just walked, travelling with it, if the map has that
       // place free and in sight. The log's reason is `recover`.
-      if (t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
+      // (#11298: in Broadcast not so soon after a cut while the shot's first Soul is in sight)
+      const soon = !!this.whom && t - this.cutAt < KEEP.gap && this.shows(s, eye);
+      if (!soon && t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
         const cut = cutTo(() => true);
         const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
         const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);

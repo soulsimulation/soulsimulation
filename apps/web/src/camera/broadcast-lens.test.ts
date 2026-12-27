@@ -6,7 +6,7 @@ import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
-import { headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
+import { bustInView, headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
 import { INTERIOR } from './interior.ts';
 
@@ -188,4 +188,62 @@ test('a scene cut to from the same place, another Soul of it out of the picture,
     }
     assert.ok(cuts[0] > 27.9 && cuts[0] < 28.6 && cuts.filter((c) => c < cuts[0] + 14).length === 1, `${room}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
   }
+});
+
+test('a beat that goes on to another Soul near the first with no cut: the picture turns to it gently, and all the way', () => {
+  for (const scale of ['M', 'C', 'W'] as const) {
+    const lens = new Lens(), first = {}, then = {}, eye: Vec3 = [0, 1.5, 6], b: Vec3 = [1.2, 0, 1], film = (t: number, beat: object, p: Vec3) => lens.apply({ t, pose: { eye, look: [beat === first ? 0 : 1, 1, 1], fov: 45, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, ask: { scale, move: 'still' } });
+    let last = film(0, first, [0, 0, 0]).look, most = 0, all = 0;
+    for (let i = 1; i < 4 * FPS; i++) {
+      const out = film(i / FPS, i < FPS ? first : then, i < FPS ? [0, 0, 0] : b); assert.ok(!out.cut);
+      const a = angle(eye, last, out.look); most = Math.max(most, a); all += a; last = out.look;
+    }
+    assert.ok(all > 5, `${scale}: turned by ${all.toFixed(1)} degrees`); assert.ok(most < 0.6, `${scale}: ${most.toFixed(1)} degrees in one picture`);
+    assert.ok(headInView(eye, last, 45, 16 / 9, b));
+  }
+});
+
+test('a beat that asks another size of the same Soul with no cut, on a phone: the picture stays with it while it walks across', () => {
+  const lens = new Lens(), beats = [{}, {}], eye: Vec3 = [0, 1.5, 5], D = Math.PI / 180; let most = 0;
+  for (let i = 0; i <= 90; i++) {
+    const t = i / 30, x = 1.4 * t, second = t >= 1;
+    const out = lens.apply({ t, pose: { eye: [eye[0] + x, eye[1], eye[2]], look: [x, 1, 0], fov: 45, cut: i === 0 }, aspect: 0.46, beat: beats[+second], kind: 'soul', wide: false, souls: [[x, 0, 0]], cue: false, ask: { scale: second ? 'M' : 'C', move: 'still' } });
+    const a = Math.atan2(out.look[0] - out.eye[0], out.eye[2] - out.look[2]) - Math.atan2(x - out.eye[0], out.eye[2]);
+    if (second) most = Math.max(most, Math.abs(Math.tan(a)) / (Math.tan((out.fov * D) / 2) * 0.46));
+  }
+  assert.ok(most < 0.2, `${most.toFixed(2)} of half the picture off its middle`);
+});
+
+test('round a Soul that stands the camera stands, beat after beat, while the picture is good; from behind him it goes round once and slowly, or cuts', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const [facing, from] of [[0, 'before'], [Math.PI, 'behind']] as const) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30; let view = { eye: [4.6, 1.6, 2] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, last: Vec3 | null = null, way = 0, most = 0, cuts = 0;
+    for (let i = 0; i < 50 * 30; i++) {
+      // (he turns his back after 5 s, or does not; a beat every 4 s, that asks another shot)
+      const t = i * dt, pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: t < 5 ? 0 : facing }], direct: true, same: true, ...(i % 120 === 0 ? { fresh: true } : {}), lens: 45, first: { p: [0, 0, 0], share: 0.42 } }, view);
+      const v = last && !pose.cut ? Math.hypot(...pose.eye.map((x, k) => x - last![k])) : 0; if (t > 1) { way += v; most = Math.max(most, v / dt); if (pose.cut) cuts++; }
+      last = [...pose.eye]; view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    if (from === 'before') assert.ok(way < 1, `the camera went ${way.toFixed(1)} m round a Soul in a good picture`);
+    else assert.ok(cuts + way > 1, 'nothing shows his face');
+    assert.ok(most < 0.6, `${from}: at ${most.toFixed(2)} m/s`);
+  }
+});
+
+test('a shot the drawn scene does not confirm is cut away from six seconds after the last cut, not sooner, while the map has its Soul in sight', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  let shut = false; const planner = new FollowPlanner(new SpaceMap(), () => !shut), dt = 1 / 30, cuts: number[] = []; let view = { eye: [5, 1.6, 3] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 30 * 30; i++) {
+    const t = i * dt, x = t * 1.2, p: Vec3 = [x, 0, 0]; shut = t >= 12; if (i === 12 * 30) planner.noteCut(t);
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p, future: [0.5, x + 0.6, 0, 0, 1, x + 1.2, 0, 0], facing: 0 }], direct: true, same: true, lens: 45, first: { p, share: 0.42 } }, view);
+    if (pose.cut && t > 12) cuts.push(t);
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  assert.ok(planner.stats.changes.recover > 0, JSON.stringify(planner.stats.changes)); assert.ok(cuts[0] >= 17.9, `cuts at ${cuts.map((c) => c.toFixed(1))}`);
+});
+
+test('a Soul with a shoulder out of the picture is not in it', () => {
+  // (the picture ends 1.5 m to the side, from 6 m)
+  const fov = (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI, sees = (x: number) => bustInView([0, 1.4, 6], [0, 1.4, 0], fov, 16 / 9, [x, 0, 0]);
+  assert.deepEqual([0, 1.2, 1.4, 1.6, -1.2, -1.4].map(sees), [true, true, false, false, true, false]);
 });
