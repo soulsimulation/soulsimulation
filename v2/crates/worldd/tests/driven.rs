@@ -814,7 +814,7 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
 }
 
 /// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused by
-/// its own words, and one that names nothing is told so; neither moves it.
+/// its own words, and one that names nothing where nothing is near is told so; neither moves it.
 #[test]
 fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     let place = Place::with("steered-by-its-form", &[CAR]);
@@ -833,7 +833,7 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
         not.is_err_and(|e| e.starts_with("not-permitted: who may: whoever sits in its driver"))
     );
     let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
-    assert!(nowhere.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
+    assert!(nowhere.is_err_and(|e| e.starts_with("thing.none-selected: toward")));
     let start = START.map(|v| v * 1_000);
     assert!(beside(place.ride().now().at, start, 10), "it stands");
     a.done("eden:steer", place.thing, load);
@@ -847,6 +847,9 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
         LOAD.1
     );
     assert!(beside(end, LOAD.1.map(|v| v * 1_000), 8_100), "{end:?}");
+    // Named nothing with something near: it is not driven to whatever is nearest.
+    let nearest = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nearest.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
     drop(served);
     place.end();
 }
