@@ -4,8 +4,9 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:tire_ring" },
   "text": {
-    "card": "A ring of tires set in the ground.",
+    "card": "A ring of tires set in the ground, 112 m by 202 m.",
     "art": "art",
     "tyre_ring": "tyre ring",
     "circle_of_tires": "circle of tires",

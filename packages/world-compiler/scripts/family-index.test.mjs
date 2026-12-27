@@ -22,7 +22,9 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #4932 gave the same three two more: drive and side.
   // #10926 gave core-open-bus a driver's seat at the front, in place of its fourth row, a steering wheel, and headlamps that are lit while it is driven.
   // #11071 set core-bicycle's basket 35 mm back, against the handlebar post: it hung before it.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '0f5b4c5a11ced638b81ac383930d0f8696771ffb4f67191c8d7f197ddee0c466');
+  // #11068 gave core-rowing-boat its kind entry's benches and oars, each oar a lever about its rowlock.
+  // #11071 gave 25 more their kind entries' mended parts (authoring/as-entry.mjs): nothing of them hangs, and they block what they blocked.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'e3f7baa7141a124703ba51d7d4ccc0dfc1f65f7706446c9f83a542358e0472ec');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

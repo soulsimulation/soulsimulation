@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:rail_track" },
   "text": {
     "card": "A length of railway track, rails on sleepers.",
     "rail": "rail",

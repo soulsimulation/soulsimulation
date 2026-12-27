@@ -853,6 +853,10 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
+    // One walked along its line gets its floor from the world (#11070).
+    if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
+        kind.children.insert(super::ways::FLOOR.to_owned());
+    }
     let cover = cover_in(&entry, name)?;
     // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
     let moves = super::own_moves::moves(&entry, &full);
@@ -898,12 +902,14 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
 /// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
-/// act is sent with; #10933, [`super::own_moves::check`]: its own movements within their limits, and every movement it
-/// names one there is). A stored record is read by [`read`] alone, so a
-/// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
+/// act is sent with; [`super::act_words`]: each made of words the world reads, and doing something; #10933,
+/// [`super::own_moves::check`]: its own movements within their limits, and every movement it names one there is). A
+/// stored record is read by [`read`] alone, so a revision kept before keeps its bytes and is still found (`stored`,
+/// [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, Whose::New)?;
     acts_spelled(&d.entry)?;
+    super::act_words::acts_worded(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -2305,7 +2311,7 @@ mod tests {
         let sent = |form: &str, arg: &str| {
             format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
-                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "effects": [],
+                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": 1}}],
                         "takes": {{"{arg}": {{"type": "value", "of": ["low", "high"]}}}}}}}}}}"#
             )
         };
