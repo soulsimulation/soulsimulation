@@ -12244,7 +12244,9 @@ impl Engine {
                 o != k && far > skills::route::AT_SPOT && bars(here, point, at, room)
             })
         };
-        let first = goes.iter().find(|g| !is_shut(g) && g.0 > skills::route::AT_SPOT);
+        let first = goes
+            .iter()
+            .find(|g| !is_shut(g) && g.0 > skills::route::AT_SPOT);
         let (far, k, here, point) = *first.or(goes.first()).ok_or_else(stale)?;
         if far <= skills::route::AT_SPOT {
             return Err(why);
