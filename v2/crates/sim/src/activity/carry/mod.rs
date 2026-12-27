@@ -2398,6 +2398,14 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
     Ok(())
 }
 
+/// Whether a crew may stand with `load` in its hands, the carry's node at `(p, q)`, as [`way`] asks it of the end of a
+/// step.
+pub fn stands_with(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat)) -> R<()> {
+    let u = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
+    let ends = ([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z]);
+    way(fixed, load, ends, ends, &[])
+}
+
 /// The outline on the plan of `load`'s own material with its carry's node at `(p, q)` (its position and turn on its
 /// ground, µm), when it lies level there and is turned only about the vertical (the node's turn, and that turn with
 /// the load's own on it, are both yaws): the rectangle of its length and width as the two turns leave it on its
