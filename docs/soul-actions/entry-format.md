@@ -622,7 +622,9 @@ form asked while it is away is refused `boarding-frame-away` saying in how many 
 when it is home again (below). A ride whose stops differ moves its seats, never the thing (N14, `sim::courses::rides::seat_runs`):
 across and back (`returns` true, a cable car) each seat waits at the stop its `stand` names, then runs to each other stop
 keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
-or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
+or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
+one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
+(#11280). Every other seat waits
 3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
 A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
 seats, never `stops`, which would carry the seats out through its side (#10108).
