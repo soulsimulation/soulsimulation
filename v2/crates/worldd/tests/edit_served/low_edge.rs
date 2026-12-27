@@ -170,6 +170,11 @@ fn i11395_who_stands_sits_or_lies_on_an_old_low_thing_is_there_after_a_restart()
     for (hand, said) in hands.iter_mut().zip(said) {
         hand.sequence = said;
     }
+    for hand in &mut hands[1..] {
+        hand.send_to("eden:rise", None, BTreeMap::new());
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "gets up: {got:?}");
+    }
     for (hand, [x, z]) in hands.iter_mut().zip([
         [36_500, -2_000],
         [CARPET[0] + 4_000, CARPET[1]],
