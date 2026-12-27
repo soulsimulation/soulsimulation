@@ -2806,13 +2806,13 @@ fn a_soul_rows_the_harbour_rowing_boat_out_and_gets_off_at_its_landing() {
     rode.expect("took the oars from the quay");
     out.expect("rowed out: a boat on the water is a carrier");
     let (_, az) = away.expect("the boat's course");
-    assert!(az > 170.0, "out over the harbour, at z {az} m");
+    assert!(az > 173.0, "out over the harbour, at z {az} m");
     assert_eq!(offshore, Err("boarding-frame-away".to_owned()));
     landed.expect("landed");
     off.expect("got off at its landing");
     let (hx, hz) = home.expect("the boat's course");
     assert!(
-        (hx - 16.0).abs() < 0.01 && (hz - 166.0).abs() < 0.01,
+        (hx - 13.75).abs() < 0.01 && (hz - 169.5).abs() < 0.01,
         "back at its mooring: ({hx}, {hz}) m"
     );
     let ground = im.nodes["ground"];

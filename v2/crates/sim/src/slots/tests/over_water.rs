@@ -33,7 +33,7 @@ fn moored(gap: i64) -> World {
     w
 }
 
-fn ask(w: &mut World) -> R<u64> {
+fn ask(w: &mut World) -> Result<u64, replica::effects::Refusal> {
     let m = mv("souls:sit");
     let req = Request {
         body: w.bodies[0],
