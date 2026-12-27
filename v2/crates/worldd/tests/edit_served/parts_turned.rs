@@ -1,6 +1,8 @@
 //! #11488: a joined build's crew brings a part to its place however it lies turned there. It comes turned as the part is
 //! seated, and turns on the way only where the part has room to.
-use super::parts_anywhere::{Beside, Came, Crew, Lies, Plan, SHADE, USUAL, goes_up, goes_up_beside};
+use super::parts_anywhere::{
+    Beside, Came, Crew, Lies, PLANS, Plan, SHADE, USUAL, goes_up, goes_up_beside,
+};
 
 /// A row of three arches with a span between each two, the middle one facing the other way: neither a shade nor a rack.
 const ARCADE: Plan = Plan {
@@ -103,4 +105,42 @@ fn i11488_an_arcades_arches_go_up_from_parts_that_lie_turned() {
     ]);
     let came = goes_up("turned-arcade", ARCADE, &lay, &Crew::of(vec![USUAL; 6]), 3);
     assert!(came.set >= 3, "{came:?}");
+}
+
+/// A beam of the rack lies where its second frame is laid down to be raised. With nothing else to begin, two of the
+/// build take the beam aside, and the build goes on. Before, it stopped there and asked whoever may to move it.
+#[test]
+fn i11488_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
+    let lay = lay(&[
+        ("beam_1_high_l", (-5_012, 1_481, 90_000)),
+        ("beam_1_high_r", (5_495, 4_647, 330_000)),
+        ("beam_1_low_l", (-6_234, -1_403, 240_000)),
+        ("beam_1_low_r", (1_053, 6_141, 255_000)),
+        ("frame_1", (2_729, 3_153, 30_000)),
+        ("frame_2", (-3_294, 5_871, 195_000)),
+        ("joist_1_1", (7_424, -5_331, 300_000)),
+        ("joist_1_2", (684, -5_293, 225_000)),
+        ("joist_1_3", (4_672, 7_292, 15_000)),
+        ("joist_1_4", (-7_844, -6_208, 210_000)),
+        ("joist_1_5", (1_209, -4_452, 60_000)),
+        ("sheet_1_1", (4_733, -414, 30_000)),
+        ("sheet_1_2", (6_219, -3_440, 0)),
+    ]);
+    let came = goes_up("own-way", PLANS[1], &lay, &Crew::of(vec![USUAL; 6]), 13);
+    assert_eq!(came.set, 13, "{came:?}");
+}
+
+/// The same of a plan that is no rack: a rail of the shade lies on either side, right where an arch is laid down.
+#[test]
+fn i11488_a_shade_takes_its_rails_out_of_the_way_of_its_arches() {
+    let lay = lay(&[
+        ("bent_a", (-4_600, -1_500, 0)),
+        ("bent_b", (-4_600, 1_500, 0)),
+        ("rail_l", (0, -2_600, 90_000)),
+        ("rail_r", (0, 2_600, 90_000)),
+        ("cloth", (0, 6_500, 0)),
+    ]);
+    let crew = Crew::of(vec![USUAL; 5]);
+    let came = goes_up("own-way-shade", SHADE, &lay, &crew, usize::MAX);
+    assert_eq!(came.set, came.of, "{came:?}");
 }

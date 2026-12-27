@@ -14,7 +14,7 @@ pub(super) use carried_aside::Aside;
 use carried_aside::Because;
 #[path = "engine/lies_there.rs"]
 mod lies_there;
-pub(super) use lies_there::Lies;
+pub(super) use lies_there::{Lies, OwnWay};
 #[path = "engine/quiet.rs"]
 mod quiet;
 pub(super) use quiet::Quiet;
@@ -2987,6 +2987,11 @@ impl Engine {
         self.hand_ups.retain(|a, _| active(a));
         self.failed.retain(live, now);
         self.fetches.retain(|a| self.activities.started(*a), now);
+        let loose = |part| {
+            let n = live.handle(part).and_then(|h| live.node(h));
+            n.is_some_and(|n| n.slot().is_none())
+        };
+        self.own_way.retain(|a| self.activities.started(*a), loose);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
@@ -5279,8 +5284,14 @@ impl Engine {
             return Err(r);
         }
         *tree = tr;
-        if slot.is_some() {
+        if let Some(slot) = slot {
             self.goals.insert(child, false);
+            // #11488: a part begun for a place that is not ready is only taken aside.
+            let waits = self.asm.as_ref();
+            let waits = waits.and_then(|a| a.structure().waits(tree, plan));
+            if waits.is_some_and(|w| w.get(&slot).is_some_and(|w| !w.is_empty())) {
+                self.own_way.takes(child);
+            }
         }
         self.collect(None);
         Ok(())
@@ -6701,11 +6712,19 @@ impl Engine {
         {
             return Ok(work);
         }
-        let next = Self::select_candidate(&ready, |slot, yields| pick(false, slot, yields));
+        let mut next = Self::select_candidate(&ready, |slot, yields| pick(false, slot, yields));
         if next.is_err() && ready.keys().any(|&slot| asm.stepped(plan, slot)) {
-            return Self::select_candidate(&ready, |slot, yields| pick(true, slot, yields));
+            next = Self::select_candidate(&ready, |slot, yields| pick(true, slot, yields));
         }
-        next
+        // #11488: with nothing else to begin, the build's own part that lies in the way of one of them is taken aside.
+        next.or_else(|why| {
+            let own = self.own_in_the_way(tree, (plan, &ready), &loose, now);
+            let work = own.and_then(|own| {
+                self.takes_aside(tree, c, ground, own, free)
+                    .filter(|(lies, ..)| in_way(own.1, lies.0, lies.1).is_none_or(|w| w.1))
+            });
+            work.map(|(_, work)| work).ok_or(why)
+        })
     }
 
     /// #9142: whether each of the first `carry` of `free` reaches `part` in place `slot` of `plan`, from the ground. Nobody is
@@ -12811,11 +12830,16 @@ impl Engine {
         }
         asm.goal_admits(tree, &self.rules, plan, slot, Some(stock))?;
         let waits = asm.structure().waits(tree, plan).ok_or_else(stale)?;
-        if !waits.get(&slot).is_some_and(Vec::is_empty) {
-            return Err(refusal("member.support-missing", show(stock)));
+        // #11488: or it lies in the way of another of the build and is only taken aside.
+        let ready = waits.get(&slot).is_some_and(Vec::is_empty);
+        if !ready && !self.own_way.has(crew) {
+            return Err(refusal(WAITS_FOR, show(stock)));
         }
         if carry.is_some() && self.working_part(tree, c, crew, now).is_none() {
             return Err(stale());
+        }
+        if carry.is_some() && !ready {
+            return Err(self.lays_clear(tree, b, (parent, crew), stock, now));
         }
         // #9142: what lies on a floor of the build is taken off it and set down first.
         if carry.is_none() && lies_above(tree, stock, (plan, ground)) {
