@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { encode } from 'cborg';
-import { catalogueOf, headerKinds, oneForm, pinnedKinds, searchKinds, turned } from './creator-catalogue.ts';
+import { byUse, catalogueOf, headerKinds, oneForm, pinnedKinds, searchKinds, standing, turned } from './creator-catalogue.ts';
 
 const H = (n: number) => '1220' + String(n).padStart(2, '0').repeat(32);
 const PINNED = [`eden:world@${H(1)}`, `eden:ground@${H(2)}`, `eden:park_bench@${H(3)}`, `eden:armchair@${H(4)}`, `eden:cottage@${H(5)}`,
@@ -61,4 +61,14 @@ test('a turn is the one form the world reads: 90 degrees is the fixtures\' turn,
   for (let i = 0; i < 24; i++) r = turned(r, Math.PI / 12);
   assert.deepEqual(r, [Q, 0, 0, 0]);
   assert.deepEqual(oneForm([-3n, 0n, 0n, 0n]).map(Number), [Q, 0, 0, 0], 'a multiple of a direction is its multiple nearest one');
+});
+
+test('#11506: before anything is typed: placed last, the creator’s own, what stands most often, then by name', () => {
+  const list = ['a:apple', 'a:bench', 'a:chair', 'a:desk', 'yard:mine', 'yard:new'].map((k) => ({ kind: `${k}@12`, name: k.split(':')[1]!, card: '', words: [] }));
+  const node = (id: string, kind: string, parent: string | null, more = {}) => ({ id, kind, parent, ...more });
+  const world = standing([node('1', 'a:desk@12', 'g'), node('2', 'a:desk@12', 'g'), node('3', 'a:chair@12', 'g'), node('4', 'a:apple@12', '1'), node('5', 'a:apple@12', 'g', { slot: 1 }),
+    node('6', 'souls:kind@1', null, { defines: 'yard:mine@12' }), node('7', 'souls:kind@1', null, { defines: 'yard:new@12' }), node('entry:x', 'souls:kind@1', null, { defines: 'a:bench@12' })], 'g');
+  assert.deepEqual(world.own, ['yard:mine@12', 'yard:new@12']); assert.deepEqual([...world.count], [['a:desk@12', 2], ['a:chair@12', 1]]);
+  assert.deepEqual(byUse(list, ['a:bench'], world).map((k) => k.name), ['bench', 'new', 'mine', 'desk', 'chair', 'apple']);
+  assert.deepEqual(byUse(list, [], { own: [], count: new Map() }).map((k) => k.kind), list.map((k) => k.kind));
 });

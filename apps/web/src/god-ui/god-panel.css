@@ -129,7 +129,16 @@
 .gp-build .gp-head { display: flex; align-items: center; gap: 8px; }
 .gp-build .gp-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .gp-build select { max-width: 200px; }
-/* #5006: the world's whole catalogue, searched; the kinds it finds as chips that scroll */
+/* #5006: the world's whole catalogue, searched; the kinds it finds as tiles that scroll: a small picture over the name (#11506) */
 .gp-build input[type=search] { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(0, 0, 0, .2); font: inherit; }
-.gp-build-kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-height: 112px; overflow-y: auto; }
+.gp-build-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 4px; margin-top: 6px; max-height: 176px; overflow-y: auto; overscroll-behavior: contain; }
+.gp-build-kinds > .gp-dim { grid-column: 1 / -1; }
+.gp-btn.gp-kind { position: relative; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; height: 84px; padding: 3px; border-radius: 10px; font-size: 12px; line-height: 1.15; white-space: normal; text-align: center; }
+.gp-kind img { width: 58px; height: 58px; flex: none; pointer-events: none; }
+.gp-kind span { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.gp-kind img + span { font-size: 11px; -webkit-line-clamp: 1; }
+.gp-kind small { font-size: 10px; opacity: .6; }
+/* a phone on its side has little height: one row */
+@media (pointer: coarse) and (max-height: 480px) { .gp-build-kinds { max-height: 88px; } }
+@media (prefers-color-scheme: dark) { .gp-kind img { background: #cfccc2; border-radius: 7px; } }
 @media (prefers-color-scheme: dark) { .gp-build input[type=search] { background: #2a2b28; color: #ebeae3; border-color: rgba(255, 255, 255, .2); } }

@@ -10,8 +10,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
 import type { Asked, Op, V2Creator } from '../v2-engine/creator-socket.ts';
-import { aboutSets, arrivalSet, boxIn, boxOf, buildHeader, buildKinds, buildNodes, isNamedPlace, isPlace, isThing, moveOp, namePlaceOp, namingOf, placeKind, placeMiddle, placeOp, placeUnder, placedAt, removeOp, setBuildClicks, shortKind, thingNear, thingOf, turnOp, unnameSets, type Naming } from '../v2-engine/creator-build.ts';
-import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-catalogue.ts';
+import { aboutSets, arrivalSet, boxIn, boxOf, buildHeader, buildKinds, buildNodes, groundOf, isNamedPlace, isPlace, isThing, moveOp, namePlaceOp, namingOf, placeKind, placeMiddle, placeOp, placeUnder, placedAt, removeOp, setBuildClicks, shortKind, thingNear, thingOf, turnOp, unnameSets, type Naming } from '../v2-engine/creator-build.ts';
+import { byUse, catalogueOf, pinnedKinds, searchKinds, standing } from '../v2-engine/creator-catalogue.ts';
+import { KindTiles, notePlaced, placedLast } from './KindTiles.tsx';
 import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
@@ -76,7 +77,14 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     return () => { gone = true; clearInterval(t); };
   }, [creator]);
   const catalogue = useMemo(() => catalogueOf(pinned ?? [], entries, kinds), [pinned, entries, kinds]);
-  const hits = useMemo(() => searchKinds(catalogue, q), [catalogue, q]);
+  // #11506: before anything is typed, the likeliest first; as it was when Build opened, so nothing moves away under a finger
+  const placedThen = useState(placedLast)[0], stoodThen = useRef<ReadonlyMap<string, number> | null>(null);
+  const usual = useMemo(() => {
+    const n = buildNodes(), now = n ? standing(n.values(), groundOf(n)) : { own: [], count: new Map<string, number>() };
+    if (pinned) stoodThen.current ??= now.count;
+    return byUse(catalogue, placedThen, { own: now.own, count: stoodThen.current ?? now.count });
+  }, [catalogue, pinned, placedThen]);
+  const hits = useMemo(() => (q.trim() ? searchKinds(catalogue, q) : usual), [catalogue, usual, q]);
   // a selected thing that leaves the world (removed, undone) is no longer selected
   // (one just placed is selected before the stream shows it)
   useEffect(() => {
@@ -309,7 +317,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
         const size = boxes?.kindSize(k, live.current.entries);
         placed = { x: e.clientX, y: e.clientY }; over = null;
-        void shown(size ? { at: g.toArray(), yaw: stands.yaw, size } : null, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
+        void shown(size ? { at: g.toArray(), yaw: stands.yaw, size } : null, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { notePlaced(k); setSelected(id); setSpot(null); } });
         return;
       }
       select(e.clientX, e.clientY);
@@ -394,12 +402,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
             value={q} onChange={(e) => { setNote(null); setQ(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) setKind(hits[0].kind); }} />
           <span className="gp-dim" data-build-kind={kind || undefined}>{kind ? <>{shortKind(kind)}: {buildWords().place}</> : 'pick a kind'}</span>
         </div>
-        <div className="gp-build-kinds" role="listbox" aria-label="kinds to place" data-build-kinds={catalogue.length} data-build-hits={hits.length}>
-          {hits.slice(0, SHOWN).map((k) => <button type="button" key={k.kind} role="option" aria-selected={k.kind === kind} data-build-pick={k.kind}
-            className={'gp-btn gp-small' + (k.kind === kind ? ' gp-armed' : '')} title={k.card || k.kind} onClick={() => { setNote(null); setKind(k.kind); }}>{k.name}</button>)}
-          {hits.length > SHOWN && <span className="gp-dim">and {hits.length - SHOWN} more: type to narrow</span>}
-          {catalogue.length > 0 && !hits.length && <span className="gp-dim">No kind matches “{q}”.</span>}
-        </div>
+        <KindTiles kinds={hits.length > SHOWN ? hits.slice(0, SHOWN) : hits} kind={kind} more={Math.max(0, hits.length - SHOWN)} total={catalogue.length} q={q} entries={entries} onPick={(k) => { setNote(null); setKind(k); }} />
       </>
       : sel && nodes && isPlace(nodes, sel)
         ? <div className="gp-row" data-build-selected={selected!} data-build-place="1">

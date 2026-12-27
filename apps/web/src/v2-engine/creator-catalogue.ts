@@ -71,6 +71,25 @@ export function searchKinds(list: readonly CatalogueKind[], q: string): Catalogu
   return scored.sort((a, b) => b[1] - a[1] || a[0].name.length - b[0].name.length || a[0].name.localeCompare(b[0].name)).map(([k]) => k);
 }
 
+type Standing = { id: string; kind: string; parent: string | null; slot?: number | null; defines?: string };
+/** What the finder's order reads of the world: the creator's own kinds (the definitions made in this world, creator-build.ts
+ *  `buildKinds`, the newest last) and how many things of each kind stand on `ground` itself. */
+export function standing(nodes: Iterable<Standing>, ground: string | null): { own: string[]; count: Map<string, number> } {
+  const own: string[] = [], count = new Map<string, number>();
+  for (const n of nodes) {
+    if (plain(n.kind) === 'souls:kind') { if (n.defines && !n.id.startsWith('entry:')) own.push(n.defines); }
+    else if (n.parent === ground && n.slot == null) count.set(n.kind, (count.get(n.kind) ?? 0) + 1);
+  }
+  return { own, count };
+}
+/** #11506: the finder's list before anything is typed: what this creator placed last, then their own kinds, the newest first,
+ *  then what stands most often on the open ground, then the rest by name. */
+export function byUse(list: readonly CatalogueKind[], recent: readonly string[], world: { own: readonly string[]; count: ReadonlyMap<string, number> }): CatalogueKind[] {
+  const last = new Map(recent.map((k, i) => [plain(k), i])), own = new Map(world.own.map((k, i) => [k, -i]));
+  const rank = (k: CatalogueKind): [number, number] => { const l = last.get(plain(k.kind)), o = own.get(k.kind), n = world.count.get(k.kind); return l !== undefined ? [0, l] : o !== undefined ? [1, o] : n ? [2, -n] : [3, 0]; };
+  return list.map((k) => [k, rank(k)] as const).sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1]).map(([k]) => k); // (the list is by name, and a sort keeps it)
+}
+
 // ---- the turn ------------------------------------------------------------------------------------------------------
 
 const UNIT = 1 << 30;
