@@ -2,10 +2,11 @@
 // what its shiny parts mirror. A file of its own, so a page whose world has no such body never loads any of it
 // (WorldMovedBodies.ts asks for it with the first one).
 import type { insidePicture, mirrorPlace } from './rendering/look/groups/reflections.ts';
+import { loadAlone } from './quietly.ts';
 
 /** The spaces with a picture of their own, once that part of the look is here: it is in nobody's first load. */
 let spaces: { insidePicture: typeof insidePicture; mirrorPlace: typeof mirrorPlace } | null = null;
-void import('./rendering/look/groups/reflections.ts').then((m) => { spaces = m; }, () => { /* the scene's own is mirrored */ });
+void loadAlone(() => import('./rendering/look/groups/reflections.ts')).then((m) => { spaces = m; }, () => { /* the scene's own is mirrored */ });
 
 export { laidGround } from './creatures/laid-ground.ts';
 export { loadLook } from './creatures/looks.ts';

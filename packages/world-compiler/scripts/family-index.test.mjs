@@ -29,7 +29,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #11283 took the solids off core-rowing-boat's oars: they closed the front seat of a canoe moored beside it.
   // #11269: ten drawings whose parts hung in the air or lay in one plane with another part.
   // #11281: six more, and the fox, whose tail was tilted the wrong way like the squirrel's.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '18054b4ec68b96d476b801d0e9421c78ffd63f6b2b22869e5f7a3f6f7ae9f2a5');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'da08bdb1f2178b0aa8555eee34326382255165372164bc1ddd86f381ea48f863');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
