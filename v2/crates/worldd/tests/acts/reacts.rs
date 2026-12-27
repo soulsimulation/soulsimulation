@@ -120,10 +120,10 @@ fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_
     assert_eq!(has(&w), (0, 0), "both stand 2.8 m off");
     walks(&mut w, w1(), 11, 5, near);
     assert_eq!(has(&w), (1, 1), "awake");
-    walks(&mut w, w1(), 120, 5, off);
+    walks(&mut w, w1(), 120, 3, off);
     assert_eq!(has(&w), (1, 0), "left, and still running");
     // Back before the 4 s are over, and gone again later.
-    walks(&mut w, w1(), 221, 4, near);
+    walks(&mut w, w1(), 181, 4, near);
     ran_to(&w, 500);
     assert_eq!(has(&w), (1, 1), "somebody is there: it goes on");
     walks(&mut w, w1(), 501, 3, off);
