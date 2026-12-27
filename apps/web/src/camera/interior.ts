@@ -143,7 +143,7 @@ export const INTERIOR = {
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number };
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -796,9 +796,11 @@ export class Interior {
       if (D) {
         const L = I.direct.large;
         this.largeSince = P.large(e, feet, [...D.bodies.flat(), ...s.others], D.lens, D.aspect).too ? this.largeSince ?? t : null;
-        if (this.largeSince !== null && t - this.largeSince > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap && !flight) {
+        if ((D.stray || this.largeSince !== null && t - this.largeSince > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap) && !flight) {
           const other = view('large', D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
           if (other === 'pending') return this.held;
+          // (#11216: the same place once more is no other place: the camera stays, and there is no cut)
+          if (other && Math.hypot(other.shot.anchor![0] - e[0], other.shot.anchor![2] - e[2]) <= I.direct.aside) { this.largeAt = t; this.largeSince = null; return this.held; }
           if (other) { this.set(other, true); this.at = this.largeAt = t; this.largeSince = this.lostSince = null; return this.held; }
         }
       }
