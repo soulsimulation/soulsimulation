@@ -69,7 +69,10 @@ test('of sides that show the heart alike, the one with hills, mountains or water
   const round = heartView({ stands, ground: flat, ranges: [{ from: 330, to: 30, h: 1000, d: 12000, profile: [] }], aspect: 1.6 })!; assert.ok(to(round)[1] < -.75, `a range across north: ${to(round)}`);
 });
 
-test('nothing stands: no view of a heart', () => { assert.equal(heartOf([]), null); assert.equal(heartView({ stands: [], ground: flat, aspect: 1 }), null); });
+test('nothing stands, or next to nothing (a lamp, two posts): no view of a heart; one hut is one', () => {
+  const post = (x: number, z: number, weight: number): Stand => ({ x, z, a: .1, b: .1, cos: 1, sin: 0, y0: 0, y1: 3.4, weight });
+  assert.equal(heartOf([post(40, 40, 1.7)]), null); assert.equal(heartView({ stands: [post(40, 40, 1.7), post(-30, 2, .2), post(5, 90, .2)], ground: flat, aspect: 1 }), null); assert.ok(heartOf([house(40, 40, 2, 3)]));
+  assert.equal(heartOf([]), null); assert.equal(heartView({ stands: [], ground: flat, aspect: 1 }), null); });
 
 test('what somebody carries, a rug or a wood is no building; a building is, turned as it stands', () => {
   const defs: Record<string, { tags?: string[]; components: Record<string, unknown>; size?: { box: [number, number, number] }; make: { kind: string } }> = { house: { components: {}, make: { kind: 'gen' } }, rug: { components: {}, make: { kind: 'gen' } }, tree: { tags: ['plant'], components: {}, make: { kind: 'gen' } } };

@@ -44,7 +44,7 @@ const BEARINGS = 24, UPS = [18, 25, 33] as const, FAR = [1, 1.35, 1.8] as const;
 /** The camera looks at most this far down (°), so the horizon stands in the upper part of the picture (half of it is 22.5°). */
 const DOWN = 17;
 /** What is judged stands within this of the heart (m), and is no more than so many things. */
-const REACH = 170, THINGS = 240, CLOSELY = 14;
+const REACH = 170, THINGS = 240, CLOSELY = 14, LITTLE = 3.5;
 /** Things this light are props: no part of the picture that is judged. */
 const LIGHTEST = 1.4;
 
@@ -94,9 +94,9 @@ const inside = (w: Wood, x: number, z: number) => { if (x < w.box[0] || x > w.bo
 /** The things in one order, whatever order a page got them in: the same world, the same view. */
 const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z - b.z || a.y1 - b.y1 || a.a - b.a || a.b - b.b);
 
-/** Where the most is built, or null: nothing is. */
+/** Where the most is built, or null: next to nothing is (a lamp, a few posts: from above, an empty meadow). */
 export function heartOf(stands: readonly Stand[]): Heart | null {
-  const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (!built.length) return null;
+  const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (built.reduce((a, s) => a + s.weight, 0) < LITTLE) return null;
   const cells = new Map<string, Stand[]>(), key = (x: number, z: number) => `${Math.floor(x / (2 * NEAR))},${Math.floor(z / (2 * NEAR))}`;
   for (const s of built) { const k = key(s.x, s.z), l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); }
   const about = (x: number, z: number) => { const l: Stand[] = []; for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const c = cells.get(key(x + i * 2 * NEAR, z + j * 2 * NEAR)); if (c) l.push(...c); } return l; };
@@ -205,5 +205,5 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands)): Judged[] {
   for (const c of best(rough).slice(0, i.all ? undefined : CLOSELY)) { const v = judge(c.up, c.far, c.bearing, 24, near.length); if (v) close.push({ ...v, far: c.far }); }
   return best(close);
 }
-/** The view a world opens on, or null: nothing is built there. */
+/** The view a world opens on, or null: next to nothing is built there. */
 export const heartView = (i: HeartIn): HeartView | null => heartViews(i)[0]?.view ?? null;
