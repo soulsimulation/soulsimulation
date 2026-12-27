@@ -2,7 +2,8 @@
 //! first, once where they stand, by name, with a place to step to. They have a minute to answer. The first
 //! thing their agent does meanwhile shows that somebody is there, and gives them the minute once more; only the answer or
 //! going gives them longer. One who is idle after it is led there by the world, a step or two, and told why; one who is
-//! at something of its own, once that has ended. Whoever holds something, sits or says that it stays is left alone.
+//! at something of its own, once that has ended. Whoever sits, holds something by a claim or with others (a load, a rope,
+//! a hand), or says that it stays is left alone. What one only has in its hand, a mug say, goes with it.
 //! Meanwhile the build does without that ground, sooner than it would for something that may move by itself, and says
 //! what it goes without. The build's own members are walked by the build ([`Engine::clear_pass`]).
 //!
@@ -913,8 +914,8 @@ impl Engine {
             .or_else(|| to(LED_FAR, &walks, &needs.ways))
     }
 
-    /// Whether `body` stands on `ground` with nothing to do and nothing in its hands, for the world to lead it a step.
-    /// What the ladder asks of one it steps aside comes on top ([`sim::unstick::Ladder::lead_aside`]).
+    /// Whether `body` stands on `ground` with nothing to do and holds nothing ([`sim::unstick::holds`]), for the world to
+    /// lead it. What the ladder asks of one it steps aside comes on top ([`sim::unstick::Ladder::lead_aside`]).
     fn idles(
         &self,
         b: &crate::bodies::Bodies,
@@ -931,6 +932,7 @@ impl Engine {
             && b.moving(body).is_none()
             && !b.asking(body)
             && !b.slots.holding_bodies().any(|id| id == body)
+            && !sim::unstick::holds(r, body)
             && !busy(build, body)
             && !at_work.any(|(_, _, ms)| ms.iter().any(|m| m.body == body))
     }

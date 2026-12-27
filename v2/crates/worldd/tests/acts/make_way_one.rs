@@ -1013,6 +1013,19 @@ fn i9409_a_body_held_off_is_not_stepped_aside_again_and_again_for_one_walker() {
     );
 }
 
+/// #11082: farther than a step or two, or down from above, one is walked off for others' work as on an order of its own. One
+/// who holds something is not, there as little as for a step aside.
+#[test]
+fn i11082_nobody_who_holds_something_is_walked_off() {
+    let mut b = ringed_south(Vec3::new(gap().x, 0, gap().z + 1_400_000));
+    let east = Vec3::new(gap().x + 1_000_000, 0, gap().z);
+    b.runner.holders(BTreeSet::from([still()]));
+    assert!(!b.lead_off(still(), east), "it holds something");
+    b.runner.holders(BTreeSet::new());
+    assert!(b.lead_off(still(), east), "its hands are free");
+    assert!(b.leads_off(still()));
+}
+
 /// #11082: one who was asked aside for others' work is led there by the world, straight and at a walk, and nobody else is:
 /// not one who stays by its own order, not into another's place, and not one who is on its way somewhere.
 #[test]

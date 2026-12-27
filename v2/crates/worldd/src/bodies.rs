@@ -5122,8 +5122,11 @@ impl Bodies {
 
     /// #11082: `body` walks to `to` on the open ground for others' work, as on an order of its own, by the path every walk
     /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
-    /// ([`Bodies::ends_lead`]). Whether it starts.
+    /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside.
     pub fn lead_off(&mut self, body: Id, to: Vec3) -> bool {
+        if sim::unstick::holds(&self.runner, body) {
+            return false;
+        }
         let Ok(id) = self.mint.mint() else {
             return false;
         };

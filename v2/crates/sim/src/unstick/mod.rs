@@ -608,8 +608,9 @@ fn stands_still(
         && !runner.controller.carried(b.id)
 }
 
-/// Whether `body` holds something: by a running claim, or as the world's contacts say (#7756).
-fn holds(runner: &Runner, body: Id) -> bool {
+/// Whether `body` holds something: by a running claim, or as the world's contacts say (#7756). What it only has in its hand,
+/// a mug say, is neither.
+pub fn holds(runner: &Runner, body: Id) -> bool {
     let claims = runner.controller.claims(body);
     runner.holding(body) || claims.is_none_or(|k| !k.running().is_empty())
 }
