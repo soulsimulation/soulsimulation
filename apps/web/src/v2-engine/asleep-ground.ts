@@ -61,6 +61,8 @@ export function sleepsOf(words: readonly WindDown[] | undefined): { from: number
 
 /** How long it is drawn getting up as it wakes, µs: GroundSit_Exit's own time (clip-library.ts). Whoever slept less has not sat down. */
 const UP_US = 1_700_000, DOWN_US = 1_200_000;
+/** #11275: how long it is drawn sitting down on the ground, µs: GroundSit_Enter's own time (clip-library.ts). */
+const SITS_US = 2_000_000;
 /** How it turns for its sleeps: to where there is room as it sits down, and as it stands up back to how the world has it then (takes.ts `Turn`). `heading`: how the world has it at a time. */
 export function turnsFor(rests: readonly Rest[], heading: (t: number) => number): { at: number; from: number; to: number }[] {
   return rests.flatMap((r) => { const h = heading(r.from), f = r.faces; if (!r.sits || f === undefined || f === h) return [];
@@ -70,6 +72,20 @@ export function turnsFor(rests: readonly Rest[], heading: (t: number) => number)
 export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' | 'get-up' | null {
   const r = rests?.filter((x) => x.sits && x.from <= t).at(-1); if (!r) return null;
   return t < r.to ? 'sleep' : t < r.to + UP_US && r.to - r.from >= DOWN_US ? 'get-up' : null;
+}
+
+/** #11275: how a body has itself on the ground, from when on, in time order: its own posture (the state `posture` of its entry) while it is in no
+ *  slot, by the activity it is drawn with; null: it stands. */
+export type OnGround = { at: number; as: 'sit-ground' | null };
+/** That posture in the words of a body's record; one that lies or kneels has no drawing of its own yet. */
+export const groundPosture = (slot: number | null, posture: unknown): OnGround['as'] => slot !== null || typeof posture !== 'string' ? null : /^(souls:)?sit$/.test(posture) ? 'sit-ground' : null;
+/** How it is on the ground at world time `t`; for as long as it takes, that it sits down there or gets up from it. */
+export function groundAt(on: readonly OnGround[] | undefined, t: number): 'sit-ground' | 'get-down' | 'get-up' | null {
+  let k = (on?.length ?? 0) - 1; while (k >= 0 && on![k].at > t) k--;
+  if (k < 0) return null;
+  const now = on![k], was = on![k - 1];
+  if (now.as === 'sit-ground' && was?.as === null && t < now.at + SITS_US) return 'get-down';
+  return now.as ?? (was?.as === 'sit-ground' && now.at - was.at >= DOWN_US && t < now.at + UP_US ? 'get-up' : null);
 }
 
 /** The kinds nobody sleeps on, by the words of their names. */

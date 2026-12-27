@@ -6,6 +6,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // Everything is random access in take time, so scrubbing, pausing, the speed
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
+import { ONCE_DOWN } from './asleep-pose.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
 import {PIANO_FADE,RETURNS,activityFrame} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
@@ -490,7 +491,8 @@ export class TakePeople {
     // activityFrame takes its age from the clock, and the hand was drawn out at the thing again
     // #9684: and how long it had been back from one, for speech that was only coming back to its hands (planLibrary)
     // #9684: and of a clip of the whole body a reach cuts short: it fades from as far as it had come
-    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])){
+    // #11275: and of the clip that takes a body down to the ground or up from it
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])){
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
     // #10503: a move drawn with one arm goes out on the arm that made it
