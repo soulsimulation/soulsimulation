@@ -166,7 +166,7 @@ function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
     m.skeleton.update();
     const at = Array.from({ length: p.count }, (_, i) => {
       let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j;
-      return /hips|spine|abdomen|chest|torso/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
+      return /hips|spine|abdomen|chest|torso|shoulder/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
     });
     for (let i = 0; i < (index?.count ?? p.count); i += 3) { const [a, b, c] = [0, 1, 2].map((k) => at[index ? index.getX(i + k) : i + k]); if (a && b && c) out.push(new THREE.Triangle(a, b, c)); }
   });
@@ -179,7 +179,15 @@ function off(p: THREE.Vector3, faces: readonly THREE.Triangle[]): number {
   return least * sign;
 }
 
-test('#11292: two who hug are close, and each hand lies on the other, whatever they measure and wear on their backs', async (t) => {
+/** How near two lines come to each other, m, to half a centimetre. */
+function nearest([a, b]: Line, [c, d]: Line): number {
+  const on = new THREE.Line3(c, d), q = new THREE.Vector3(); let least = Infinity;
+  for (let i = 0; i <= 24; i++) { const p = a.clone().lerp(b, i / 24); least = Math.min(least, on.closestPointToPoint(p, true, q).distanceTo(p)); }
+  return least;
+}
+type Line = [THREE.Vector3, THREE.Vector3];
+
+test('#11292: two who hug are close, each hand lies on the other and no arm goes through an arm, whatever they measure and wear on their backs', async (t) => {
   const ends = await phases('hug');
   for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'one with a backpack and one without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2]] as const) await t.test(what, () => {
     let seen = 0;
@@ -195,7 +203,13 @@ test('#11292: two who hug are close, and each hand lies on the other, whatever t
         assert.ok(from > -0.02 && from < 0.045, `${i ? 'the second' : 'the first'} one's ${side} palm is ${from.toFixed(3)} m off the other`);
         // no arm goes through a neck
         for (const [a, b] of [[arm.upper, arm.lower], [arm.lower, arm.hand]]) assert.ok(new THREE.Line3(at(a), at(b)).closestPointToPoint(heads[1 - i], true, new THREE.Vector3()).distanceTo(heads[1 - i]) > 0.08, `the ${side} arm goes through the other's neck`);
+        // the fingers lie on the other too, all four to their ends
+        for (const f of [3, 7, 11, 15]) { const tip = off(at(arm.fingers[f]), trunks[1 - i]); assert.ok(Math.abs(tip) < 0.075, `${i ? 'the second' : 'the first'} one's ${side} hand has a finger tip ${tip.toFixed(3)} m off the other`); }
       }));
+      // upper arm, forearm and hand of each arm: an arm goes over the other's or under it, and one's two hands lie side by side
+      const lines = who.map((id) => views.get(id)!.arms.map((a) => [[at(a.upper), at(a.lower)], [at(a.lower), at(a.hand)], [at(a.hand), at(a.fingers[7])]] as Line[]));
+      for (const a of lines[0].flat()) for (const b of lines[1].flat()) assert.ok(nearest(a, b) > 0.07, `an arm goes through the other's: ${nearest(a, b).toFixed(3)} m between their middles`);
+      for (const [one, other] of lines) for (const a of one.slice(1)) for (const b of other.slice(1)) assert.ok(nearest(a, b) > 0.04, `one's own hands are ${nearest(a, b).toFixed(3)} m apart`);
     });
     assert.equal(seen, 1); const far = furthest(fs);
     assert.ok(far.m < 0.09, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
