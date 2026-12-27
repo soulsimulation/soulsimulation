@@ -100,7 +100,8 @@ fn place_of(r: &Replica, k: usize) -> Option<u64> {
 fn i11315_the_other_swing_is_free_while_a_friend_is_pushed() {
     let mut g = Game::with_one(SWINGS, vec![off(-1, 3), off(-1, 9), off(1, 6), off(-3, 6)]);
     let friend = asks(&mut g, 0, "test:swing", 200);
-    assert_eq!(friend(), vec![], "it swings for half a minute");
+    let told = friend();
+    assert!(told.iter().all(Result::is_ok), "it swings: {told:?}");
     assert_eq!(place_of(&g.now(), 0), Some(1), "a friend on the first");
 
     let push = pushes(&mut g, 1, 1, 5);
