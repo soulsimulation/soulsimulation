@@ -77,6 +77,16 @@ impl Points {
         }
     }
 
+    /// The points, in its axes, that the forms of a thing of `kind` with `fields` walk to.
+    pub(crate) fn of_thing(
+        &self,
+        kind: &str,
+        fields: &BTreeMap<u64, replica::encode::Value>,
+    ) -> Vec<Vec3> {
+        let used = self.on(kind, fields);
+        used.points.iter().map(|(_, _, at)| *at).collect()
+    }
+
     /// Those of a thing of `kind` with `fields`: of the entry it is served by, else of its creator's kind's.
     fn on(&self, kind: &str, fields: &BTreeMap<u64, replica::encode::Value>) -> Arc<Used> {
         let served = self.by.get(import_eden::entry_name(kind, fields));
@@ -271,7 +281,7 @@ pub fn of(
 
 /// A thing as it stands in `tree`; none for one on a course that reads, which a start judges
 /// nowhere (one ended is a thing standing where it was put).
-fn still(tree: &Tree, thing: Id) -> Option<replica::tree::NodeRef<'_>> {
+pub(crate) fn still(tree: &Tree, thing: Id) -> Option<replica::tree::NodeRef<'_>> {
     let n = tree.handle(thing).and_then(|h| tree.node(h))?;
     let course = n.fields().get(&replica::schedule::F_COURSE);
     let runs = course.and_then(replica::schedule::course::Course::read);
@@ -533,7 +543,7 @@ fn why(view: &View<'_>, thing: Id, at: Vec3, cut: &Shut) -> Option<&'static str>
 
 /// Places filed as a start files them, with what that reads of a building or a floor kept for the next.
 #[derive(Default)]
-struct Filed {
+pub(crate) struct Filed {
     boxes: crate::places::Boxes,
     floors: crate::places::Floors,
 }
@@ -541,7 +551,7 @@ struct Filed {
 impl Filed {
     /// Whether a walk on `town` reaches the stand point a start gives `place`, and a body is taken from there onto it
     /// ([`crate::places::ground_looked`]: nothing solid between them).
-    fn reached(&mut self, town: &mut Town, mut place: PlaceAt, reach: i64) -> bool {
+    pub(crate) fn reached(&mut self, town: &mut Town, mut place: PlaceAt, reach: i64) -> bool {
         let ground = town.ground;
         let kept = (&mut self.boxes, Some(&mut self.floors));
         let view = town.view();

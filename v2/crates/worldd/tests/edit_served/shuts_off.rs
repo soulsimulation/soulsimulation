@@ -182,3 +182,47 @@ fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
     assert_eq!(said, "", "nothing is shut");
     s.boards("off the shore again", (&mut ada, a), boat);
 }
+
+/// #11484: what an edit puts where nobody can come to it is named at once: a chalkboard in a room whose door a wall shuts.
+/// One put in the open is not, nor the wall, which nobody comes to, and once the way is free the same is not said again.
+#[test]
+fn i11484_what_is_put_where_nobody_comes_is_named() {
+    let (text, chair) = seat_world();
+    let text = with_thing(
+        &text,
+        "board",
+        "chalkboard",
+        [20_000, 25_000],
+        "[0,0,310,300,0,0,863]",
+    );
+    let wall = "[0,0,900,100,0,0,2500]";
+    let text = with_thing(&text, "wall", "white_screen", [-20_000, 25_000], wall);
+    let s = Seats::of("i11484-room", &text, chair, clear_row(&text));
+    let _served = s.serve();
+    let up = s.im.nodes["building/floor-1"];
+    let put = |name: u64, of: &str, [x, z]: [i64; 2]| {
+        let h = s.im.tree.handle(s.im.nodes[of]).unwrap();
+        let n = s.im.tree.node(h).unwrap();
+        let at = Vec3::new(x * 1_000, UP, z * 1_000);
+        let (kind, fields) = (n.kind().clone(), n.fields().clone());
+        place(name, kind, Ref::Node(up), at, on(up), fields)
+    };
+    let (said, wall) = s.says("a wall before the door", &[put(1, "wall", [2_800, 950])]);
+    assert_eq!(said.matches("nobody can come to").count(), 0, "{said}");
+    let both = [put(1, "board", [6_500, 2_500]), put(2, chair, [6_500, 4_800])];
+    let (said, made) = s.says("a board and a chair behind it", &both);
+    assert!(said.starts_with("nobody can come to the "), "{said}");
+    for part in ["the chalkboard at (", " and the ", "; next: put it where"] {
+        assert!(said.contains(part), "{part:?} in {said:?}");
+    }
+    s.removes("the wall taken away", wall[&1]);
+    let node = Ref::Node(made[&1]);
+    let at = Spot {
+        slot: None,
+        position: Vec3::new(6_400_000, UP, 2_500_000),
+        orientation: Quat::IDENTITY,
+        support: on(up),
+    };
+    let (said, _) = s.says("the board moved a little", &[Op::Move { node, at }]);
+    assert_eq!(said, "", "one gets there now");
+}

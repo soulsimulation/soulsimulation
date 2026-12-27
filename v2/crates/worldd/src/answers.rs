@@ -17785,6 +17785,12 @@ fn edit_checker(
                                 let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
                                 t.enter(None);
                                 said = crate::undo::said::and(said, shuts);
+                                // #11484: and what it puts where nobody can come to it.
+                                let mut put = crate::unreached::put_by(&places_part, &after.tree);
+                                put.retain(|id| !hidden(*id));
+                                let none = crate::unreached::of(after, &put, &entries, &mut points);
+                                let none = crate::unreached::said(&none, after);
+                                said = crate::undo::said::and(said, none);
                             }
                             stages.end(measures::EDIT_SHUTS);
                             Ok((

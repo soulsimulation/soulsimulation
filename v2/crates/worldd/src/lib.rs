@@ -70,6 +70,7 @@ mod syncs;
 pub use syncs::{SEAL_EVERY, SealClock};
 pub mod testbodies;
 pub mod undo;
+pub mod unreached;
 pub mod unstick;
 pub mod view_out;
 pub mod views;

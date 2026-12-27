@@ -94,6 +94,24 @@ pub fn deck_at(tree: &Tree, g: Handle, foot: Vec3, of: &dyn Fn(Handle) -> bool) 
     best.map(|(_, deck)| deck)
 }
 
+/// The height, µm of the ground's frame, of the lowest floor that lies over the foot of `thing` and more than a [`STEP`]
+/// higher, where the ground `ground` holds the thing. None where none does.
+pub fn top_over(tree: &Tree, ground: Id, thing: Id) -> Option<i64> {
+    let (g, h) = (tree.handle(ground)?, tree.handle(thing)?);
+    if tree.node(h)?.parent() != Some(ground) {
+        return None;
+    }
+    let foot = xform_to(tree, h, g).ok()?.pos;
+    let others = tree.children(g)?.iter().filter(|c| **c != h);
+    let floors = others.flat_map(|c| tree.children(*c).unwrap_or(&[]).iter());
+    let floors = floors.filter(|f| kind_of(tree, **f) == FLOOR);
+    let tops = floors.filter_map(|f| surfaces_of(tree, *f, &xform_to(tree, *f, g).ok()?).ok());
+    let over = |s: &Surface| {
+        s.y - foot.y > STEP * 1000 && within(&s.ring, [foot.x, foot.z], 0)
+    };
+    tops.flatten().filter(over).map(|s| s.y).min()
+}
+
 /// How far `foot` is off the top of floor `f` it is on, and the floor's move to the ground's frame. None where it is on
 /// none, and for a floor that is walked as the ground.
 fn off_top(tree: &Tree, g: Handle, f: Handle, foot: Vec3) -> Option<(i64, Xform)> {
