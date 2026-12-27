@@ -132,21 +132,36 @@ impl Leaf {
     fn holds(
         &self,
         tree: &Tree,
-        (runner, seated): (&Runner, &Seated),
+        (runner, ground): (&Runner, Id),
         ends: &[(Id, [i64; 2])],
         through: &BTreeSet<Id>,
     ) -> bool {
         let c = &runner.controller;
-        c.bodies().any(|m| {
-            let stands = Some((m.pose.frame.node, m.pose.position));
+        // How far a point of a floor is from the doorway's nearest end there.
+        let off = |(on, p): (Id, Vec3)| {
+            let there = ends.iter().filter(|(f, _)| *f == on);
+            there.map(|(_, e)| len([p.x - e[0], p.z - e[1]])).min()
+        };
+        c.bodies().filter(|m| !through.contains(&m.id)).any(|m| {
             let held = m.pose.frame.slot.is_some();
-            let place = if held { seated.get(&m.id).copied() } else { stands };
-            let Some((on, p)) = place.filter(|_| !through.contains(&m.id)) else {
+            let place = if held {
+                // Only where its thing is near is it looked up where on it the body is: that reads the thing's entry.
+                let thing = m.pose.frame.node;
+                let on_floor =
+                    |at| crate::edit_places::on_floor(tree, Some(ground), thing, at);
+                let near = |(f, p, _)| off((f, p)).is_some_and(|d| d <= 2 * FAR);
+                on_floor(Vec3::ZERO)
+                    .filter(|at| near(*at))
+                    .and_then(|_| seat_of(tree, runner, m.pose))
+                    .and_then(on_floor)
+                    .map(|(f, p, _)| (f, p))
+            } else {
+                Some((m.pose.frame.node, m.pose.position))
+            };
+            let Some((on, p)) = place else {
                 return false;
             };
-            let off = |e: &[i64; 2]| len([p.x - e[0], p.z - e[1]]);
-            let near = ends.iter().filter(|(f, _)| *f == on).map(|(_, e)| off(e));
-            let Some(near) = near.min().filter(|d| *d <= FAR) else {
+            let Some(near) = off((on, p)).filter(|d| *d <= FAR) else {
                 return false;
             };
             let Some(s) = &self.sweeps else {
@@ -165,25 +180,15 @@ impl Leaf {
     }
 }
 
-/// Where each body that is in a place sits or lies: on its thing's floor, not at the place its pose names (#8844).
-type Seated = BTreeMap<Id, (Id, Vec3)>;
-
-fn seated(town: &Town, runner: &Runner) -> Seated {
-    let (tree, now) = (&town.tree, runner.now);
+/// Where on its thing a body in a place sits or lies, in the thing's own axes: not at the place its pose names (#8844).
+/// None on a thing that is away on its course.
+fn seat_of(tree: &Tree, runner: &Runner, pose: Pose) -> Option<Vec3> {
+    if sim::setdown::carried_away(tree, pose.frame, runner.now) {
+        return None;
+    }
     let points = runner.slot_points.as_deref();
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
-    let on_floor = |pose: Pose| {
-        let frame = pose.frame;
-        if frame.slot.is_none() || sim::setdown::carried_away(tree, frame, now) {
-            return None;
-        }
-        let at = sim::setdown::body_on(tree, frame, pose.position, &given, now).ok()?;
-        crate::edit_places::on_floor(tree, Some(town.ground), frame.node, at)
-    };
-    let bodies = runner.controller.bodies();
-    bodies
-        .filter_map(|m| on_floor(m.pose).map(|(floor, p, _)| (m.id, (floor, p))))
-        .collect()
+    sim::setdown::body_on(tree, pose.frame, pose.position, &given, runner.now).ok()
 }
 
 /// How long the way from the origin to `[x, z]` is.
@@ -263,9 +268,9 @@ pub struct Passing {
     leaves: BTreeMap<Id, Option<Leaf>>,
     /// Since when somebody stands at a door.
     waits: BTreeMap<Id, Micros>,
-    /// The doors that somebody waited at for too long, their leaf held, and when somebody was last at them: one goes
-    /// through as they are until the leaf is free.
-    as_they_are: BTreeMap<Id, Micros>,
+    /// The doors that somebody waited at for too long, their leaf held: one goes through as they are until the leaf is
+    /// free.
+    as_they_are: BTreeSet<Id>,
     /// Those that stand open in passing.
     open: BTreeMap<Id, Open>,
     /// From when each door on somebody's way at the last tick may be gone through: whoever came to its doorway's end
@@ -301,7 +306,9 @@ impl Passing {
                 last: now,
                 from: now,
             };
-            for door in self.doorways.ends.keys() {
+            let ends = &self.doorways.ends;
+            self.as_they_are.retain(|d| ends.contains_key(d));
+            for door in ends.keys() {
                 if says(tree, *door, F_IN_PASSING) {
                     self.open.entry(*door).or_insert(opened);
                 }
@@ -356,48 +363,47 @@ impl Passing {
             .crossers()
             .filter_map(|m| self.doorways.by_link.get(&c.carrying(m.id)?).copied())
             .collect();
-        let sit = if wanted.is_empty() && self.open.is_empty() {
-            Seated::new()
-        } else {
-            seated(town, runner)
-        };
+        let bodies = (runner, town.ground);
         let mut out = Vec::new();
         let used = |d: &Id| wanted.contains_key(d) || in_it.contains(d);
-        self.shut((tree, kinds), (runner, &sit), used, now, &mut out);
+        let were: Vec<Id> = self.open.keys().copied().collect();
+        self.shut((tree, kinds), bodies, used, now, &mut out);
+        // Whoever comes to one that has just shut waits for its leaf again.
+        for door in were.iter().filter(|d| !self.open.contains_key(d)) {
+            self.came.remove(door);
+        }
         let mut ready = BTreeMap::new();
         for (door, through) in &wanted {
             let who = (*door, through);
-            let from = self.open_for((tree, kinds, drawn), (runner, &sit), who, now, &mut out);
+            let from = self.open_for((tree, kinds, drawn), bodies, who, now, &mut out);
             if let Some(from) = from {
                 self.as_they_are.remove(door);
                 ready.insert(*door, from);
                 continue;
             }
-            // Its leaf is held: whoever has stood at it so long goes through it as it is, and everybody behind.
+            // Its leaf is held: whoever has stood at it so long goes through it as it is, and so does everybody after.
             let leaf = self.leaves.get(door).and_then(Option::as_ref);
             let over = leaf.map_or(0, |l| l.over);
             let since = self.waits.get(door);
-            let long = since.is_some_and(|s| now - s >= over + PATIENCE);
-            if long || self.as_they_are.contains_key(door) {
-                self.as_they_are.insert(*door, now);
+            if since.is_some_and(|s| now - s >= over + PATIENCE) {
+                self.as_they_are.insert(*door);
+            }
+            if self.as_they_are.contains(door) {
+                ready.insert(*door, now);
             }
         }
-        self.as_they_are
-            .retain(|d, last| in_it.contains(d) || now - *last < PATIENCE);
         // One that stands open is ready for whoever comes, and one that somebody was near at the last tick for whoever
         // stands at it now.
         for (door, open) in &self.open {
             ready.entry(*door).or_insert(open.from);
         }
-        for door in self.as_they_are.keys() {
-            ready.entry(*door).or_insert(now);
-        }
         let mut came = std::mem::replace(&mut self.came, ready.clone());
         came.retain(|d, _| !ready.contains_key(d));
         ready.append(&mut came);
         town.doors.ready = Some(ready);
-        self.leaves
-            .retain(|d, _| ahead.contains(d) || wanted.contains_key(d) || self.open.contains_key(d));
+        self.leaves.retain(|d, _| {
+            ahead.contains(d) || wanted.contains_key(d) || self.open.contains_key(d)
+        });
         out
     }
 
@@ -412,7 +418,7 @@ impl Passing {
     fn shut(
         &mut self,
         (tree, kinds): (&Tree, &Json),
-        bodies: (&Runner, &Seated),
+        bodies: (&Runner, Id),
         used: impl Fn(&Id) -> bool,
         now: Micros,
         out: &mut Vec<Effect>,
@@ -428,8 +434,9 @@ impl Passing {
                 continue;
             }
             let ends = self.doorways.ends.get(&door).map_or(&[][..], Vec::as_slice);
-            let stays =
-                used(&door) || leaf.holds(tree, bodies, ends, &nobody) || !lets(tree, door, leaf, false);
+            let stays = used(&door)
+                || leaf.holds(tree, bodies, ends, &nobody)
+                || !lets(tree, door, leaf, false);
             if stays {
                 open.last = now;
             }
@@ -445,7 +452,7 @@ impl Passing {
     fn open_for(
         &mut self,
         (tree, kinds, drawn): (&Tree, &Json, &[(Swung, Micros)]),
-        bodies: (&Runner, &Seated),
+        bodies: (&Runner, Id),
         (door, through): (Id, &BTreeSet<Id>),
         now: Micros,
         out: &mut Vec<Effect>,

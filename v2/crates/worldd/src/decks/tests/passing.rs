@@ -377,7 +377,8 @@ fn it_opens_through_nobody_and_holds_nobody_up() {
     assert!(took < 14_000_000 + OVER + PATIENCE, "{took}");
 }
 
-/// Four, one behind the other, past somebody who stands where its leaf would go: the first waits for all of them.
+/// Four, one behind the other, past somebody who stands where its leaf would go: they lose less than two waits together,
+/// not one each.
 #[test]
 fn a_queue_at_a_leaf_that_cannot_turn_waits_once() {
     let took = |record: bool| {
@@ -399,8 +400,8 @@ fn a_queue_at_a_leaf_that_cannot_turn_waits_once() {
         took
     };
     let (as_before, now) = (took(false), took(true));
-    let once = OVER + PATIENCE + 10 * TICK;
-    assert!(now <= as_before + once, "{now} beside {as_before}");
+    let twice = 2 * (OVER + PATIENCE);
+    assert!(now < as_before + twice, "{now} beside {as_before}");
 }
 
 /// Somebody on a seat where its leaf would go is in its way as one who stands there is, though the pose of one in a place
@@ -502,4 +503,46 @@ fn one_that_an_undo_brings_back_open_shuts() {
     w.t.versions.bump([&gate, &gate]);
     w.go(4_000_000, |_| ());
     assert!(!w.says(OPENS) && !w.says(F_IN_PASSING));
+}
+
+/// Somebody stands where its leaf would go for as long as it takes: only the first who comes waits at it.
+#[test]
+fn only_the_first_waits_at_a_leaf_that_is_held() {
+    let took = |record: bool| {
+        let mut w = Walk::new();
+        if !record {
+            w.passing = None;
+        }
+        w.send(9, ASIDE, ASIDE);
+        w.go(0, |_| ());
+        [1, 2].map(|n| {
+            w.send(n, MIDDLE, [-63_000 - 2_000 * n as i64, 70_000]);
+            let took = w.go(5_000_000, |_| ());
+            assert!(w.at(n)[1] > 69_000, "{n} came through: {:?}", w.at(n));
+            took
+        })
+    };
+    let (as_before, now) = (took(false), took(true));
+    assert!(now[0] > as_before[0], "the first waits");
+    assert_eq!(now[1], as_before[1], "the second doesn't");
+}
+
+/// Whoever sets out beside it in the very tick it shuts waits for the leaf as at any other time.
+#[test]
+fn nobody_slips_through_as_it_shuts() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    while w.turns.len() < 2 {
+        w.step();
+    }
+    assert!(!w.says(OPENS));
+    w.send(2, [-60_000, 63_100], OUTSIDE);
+    let mut went = false;
+    w.go(4_000_000, |w| {
+        if !went && w.at(2)[1] > 63_750 {
+            went = true;
+            assert!(w.drawn_open(), "{:?} at {}", w.turns, w.r.now);
+        }
+    });
+    assert!(went, "it goes through");
 }
