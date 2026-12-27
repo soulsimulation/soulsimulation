@@ -445,15 +445,19 @@ fn in_effects(v: &Json, at: &str) -> Option<Odd> {
     })
 }
 
-/// The word for which a role is refused that act `f` takes: one of its effects ties somebody to the thing by that role's
-/// link. An act that only leaves a role takes none.
+/// The word for which a role is refused that act `f` takes, or offers a thing to (#10932): one of its effects ties
+/// somebody to the thing by that role's link, or is an `offer` to whoever holds it. An act that only leaves a role does
+/// neither.
 fn takes_a_role(f: &Json, roles: &[(String, Json)]) -> Option<Json> {
     let stages = f.get("stages").and_then(Json::arr).unwrap_or(&[]);
     std::iter::once(f)
         .chain(stages)
         .flat_map(|v| v.get("effects").and_then(Json::arr).unwrap_or(&[]))
-        .filter(|e| e.get("change").and_then(Json::str) == Some("link"))
-        .filter_map(|e| e.get("link").and_then(Json::str))
+        .filter_map(|e| match e.get("change")?.str()? {
+            "link" => e.get("link")?.str(),
+            "offer" => e.get("to")?.get("link")?.str(),
+            _ => None,
+        })
         .find_map(|l| roles.iter().find(|(r, _)| r == l))
         .map(|(_, word)| word.clone())
 }
@@ -592,16 +596,22 @@ mod tests {
         );
         assert_eq!((of_act(&e, "light"), of_act(&e, "play")), (None, None));
 
-        // What a role is handed (#10932) is known; a word of it that isn't is the role's.
+        // What a role is handed (#10932) is known; a word of it that isn't is the role's, and the act's that hands it.
         let handed = |more: &str| {
-            let handed = format!(r#", "handed": {{"kinds": ["yard:cup"], "by": "guest"{more}}}"#);
-            held(&table("", &handed, "")).entry
+            let handed = format!(r#", "handed": {{"kinds": ["yard:jug"], "by": "guest"{more}}}"#);
+            let hands_on = r#", "new": {"who": {"link": "guest"}, "starts": "act",
+                "needs": [{"need": "hand", "holds": "yard:jug"}],
+                "effects": [{"change": "offer", "what": {"held": "yard:jug"}, "to": {"link": "host"}}]}"#;
+            held(&table("", &handed, hands_on)).entry
         };
         assert_eq!(handed("").get(KEY), None);
+        let e = handed(r#", "most": 2"#);
         assert_eq!(
-            roles(&handed(r#", "most": 2"#)),
+            roles(&e),
             [("host".to_owned(), "roles.host.handed.most".to_owned())]
         );
+        assert_eq!(of_act(&e, "new"), Some("roles.host.handed.most"));
+        assert_eq!((of_act(&e, "light"), of_act(&e, "play")), (None, None));
 
         // A line that is no role may be a limit of every role.
         let line =
