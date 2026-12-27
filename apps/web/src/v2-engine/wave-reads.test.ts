@@ -40,7 +40,7 @@ async function endsOf(move: string): Promise<number[]> {
   let at = 0; return ['start_up_us', 'slide_us', 'recovery_us'].filter((k) => phases[k]).map((k) => (at += phases[k]));
 }
 /** One wave by a hand (1 left, 2 right) `begins` µs into the world's record, and what comes at once after it. */
-type Wave = { hand: 1 | 2; begins?: number; next?: string; /** when that goes from one phase to the next, µs */ ends?: number[]; /** another Soul, .55 m ahead, whom it is done to, or who does it too */ other?: true; seated?: true; /** a cup in the other hand */ holds?: true; size?: string };
+type Wave = { hand: 1 | 2; begins?: number; next?: string; /** how long after the wave, µs */ gap?: number; /** when that goes from one phase to the next, µs */ ends?: number[]; /** another Soul, .55 m ahead, whom it is done to, or who does it too */ other?: true; seated?: true; /** a cup in the other hand */ holds?: true; size?: string };
 function takesOf(w: Wave) {
   const b = new V2Bridge({ rulesVersion: 'wave-reads/1' }), rot = [Q, 0, 0, 0] as const, at = AT + (w.begins ?? 0);
   const node = (id: string, parent: string | null, kind: string, extra = {}) => ({ id, parent, kind, pos: [0, 0, 0], slot: null as number | null, rot, at: null, ...extra });
@@ -52,10 +52,10 @@ function takesOf(w: Wave) {
     ...(w.seated ? [node('t.1', 'w.0', SEAT)] : []), node('b.7', w.seated ? 't.1' : 'w.0', BODY, { ...worn, soul: 'fixture-soul', ...(w.seated ? { slot: 1, at: T0 } : {}) }),
     ...(w.other ? [node('b.8', 'w.0', BODY, { pos: [550_000, 0, 0], rot: [0, 0, Q, 0], soul: 'another-soul' })] : []),
     ...(w.holds ? [node('c.1', 'b.7', CUP, { slot: 3 - w.hand })] : [])], removed: [] } } as never);
-  const hand = w.hand === 1 ? 'souls:hand-left' : 'souls:hand-right', ends = (w.ends ?? [600_000, 1_500_000]).map((us) => at + LASTS + us);
+  const hand = w.hand === 1 ? 'souls:hand-left' : 'souls:hand-right', ends = (w.ends ?? [600_000, 1_500_000]).map((us) => at + LASTS + (w.gap ?? 0) + us);
   const moves = [{ body: 'b.7', name: 'souls:wave', start: at, ends: [at + UP, at + LASTS], target: null, run: 'm1', limbs: [hand] },
-    ...(w.next ? [{ body: 'b.7', name: `souls:${w.next}`, start: at + LASTS, ends, target: w.other ? 'b.8' : null, run: 'm2', ...(w.next === 'wave' ? { limbs: [hand] } : {}) }] : []),
-    ...(w.other ? [{ body: 'b.8', name: `souls:${w.next}`, start: at + LASTS, ends, target: 'b.7', run: 'm3' }] : [])];
+    ...(w.next ? [{ body: 'b.7', name: `souls:${w.next}`, start: at + LASTS + (w.gap ?? 0), ends, target: w.other ? 'b.8' : null, run: 'm2', ...(w.next === 'wave' ? { limbs: [hand] } : {}) }] : []),
+    ...(w.other ? [{ body: 'b.8', name: `souls:${w.next}`, start: at + LASTS + (w.gap ?? 0), ends, target: 'b.7', run: 'm3' }] : [])];
   for (let n = 0; n < 24; n++) {
     const from = T0 + n * PART;
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples: [], moves: moves.filter((m) => m.start >= from && m.start < from + PART), runEnds: [], nodes: [], carryChanges: [] } } as never);
@@ -172,6 +172,12 @@ test('#11159: a wave of the library\'s length: the hand is over the head from ha
               const over = f.filter((x) => x.s < LASTS / 1e6 + 0.45), how = `${n + 1}, then ${next} of ${own.at(-1)! / 1e6} s`; // (until it is whole: down on the floor a body goes on by itself)
               assert(farthest(over) < (own === ends ? far : 2 * far), `${how}: ${(farthest(over) * 100).toFixed(1)} cm in one picture`);
               assert(quickest(over) < (own === ends ? ONE_TURN : 2 * ONE_TURN), `${how}: the hand turns by ${quickest(over).toFixed(0)} degrees in one picture`);
+            }
+            // and out of the arm on its way down, a moment after the wave
+            if (own === ends && !FLOOR.includes(next)) for (const gap of [100_000, 300_000]) {
+              const f = play(tpl, { hand: 2, next, ends, other, gap }).filter((x) => x.s < (LASTS + gap) / 1e6 + 0.45), how = `${next}, ${gap / 1e3} ms after the wave`;
+              assert(farthest(f) < far, `${how}: ${(farthest(f) * 100).toFixed(1)} cm in one picture`);
+              assert(quickest(f) < ONE_TURN, `${how}: the hand turns by ${quickest(f).toFixed(0)} degrees in one picture`);
             }
             // two hands meet where they do whichever hand waved before
             if (!FLOOR.includes(next)) for (const hand of [1, 2] as const) {
