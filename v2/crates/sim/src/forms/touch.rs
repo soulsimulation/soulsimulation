@@ -433,6 +433,7 @@ impl Touch {
             | Effect::RemoveHeld { .. }
             | Effect::Timer { .. }
             | Effect::Here
+            | Effect::Offer { .. }
             | Effect::End { .. } => {}
         }
         Some(())
@@ -472,6 +473,18 @@ impl Touch {
     /// The places of its thing the act needs empty and does not take itself, by slot.
     pub fn empty(&self) -> &BTreeSet<u64> {
         &self.empty
+    }
+
+    /// What of its thing an act that only moves there needs to stay as it is until it ends (#11315): the fields its needs
+    /// read and the places they need empty, and the thing itself where it is. Not its links: who else is there comes and
+    /// goes.
+    pub fn rests_on(&self) -> Touch {
+        let field = |p: &&Part| matches!(p, Part::Field(_));
+        Touch {
+            needs: self.needs.iter().filter(field).cloned().collect(),
+            empty: self.empty.clone(),
+            ..Touch::default()
+        }
     }
 
     /// The links the act only adds its actor to: whether by its Soul, and how many its entry lets there be.

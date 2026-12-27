@@ -2163,6 +2163,8 @@ mod entry_limits;
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/hand_on.rs"]
+mod hand_on;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
 #[path = "acts/hands_full.rs"]
@@ -2219,6 +2221,8 @@ mod sloped_ground;
 mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
+#[path = "acts/turns_to_the_giver.rs"]
+mod turns_to_the_giver;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 

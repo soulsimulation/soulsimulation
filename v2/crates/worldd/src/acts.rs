@@ -75,6 +75,7 @@ use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
 use replica::intents::{Intent as WireIntent, Target};
+use replica::kinds::newer;
 use replica::kinds::sizes::Build;
 use replica::moves::{Effector, Move};
 use replica::pose::Vec3;
@@ -3999,6 +4000,8 @@ pub struct Acts {
     /// The world has an off-clock map checker for form effects (#7820).
     pub defer_solids: bool,
     pub forms: Forms,
+    /// What stood reserved as the world started, until its first tick's forms are written ([`Acts::freed`]).
+    left: Vec<(Id, Id)>,
     /// The world's entries by kind (`souls-entry/1`).
     kinds: Arc<Json>,
     /// The closed kinds of those entries, read once.
@@ -6949,6 +6952,7 @@ impl Acts {
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
             turning: Default::default(),
+            left: Vec::new(),
             defer_solids: false,
             forms,
             kinds,
@@ -7639,17 +7643,24 @@ impl Acts {
 
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
     /// started and not ended is ended `restart` now, its ending entry (which frees what it reserved) written with the
-    /// first tick. Its intent is not answered here: the gateway sends it again and it starts afresh from where the
-    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order, and `tree` the world as the
-    /// whole log leaves it.
+    /// first tick, and what a run begun before the log read here reserved is freed then too ([`Acts::freed`]). Its intent is
+    /// not answered here: the gateway sends it again and it starts afresh from where the body stands. `log` is the
+    /// restart's replayed entries of the Souls' acts, in order, and `tree` the world as the whole log leaves it.
     pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
         let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
+        self.left = sim::forms::reserved(tree);
         forms.kinds(&loaded(&self.kinds));
         forms.sizes(&self.kinds);
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
+    }
+
+    /// #11331: the entries at `now` that free what stood reserved at the start ([`Acts::recover`]) and still does, once
+    /// the forms' own endings are written; nothing from the second tick on.
+    pub fn freed(&mut self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        sim::forms::freed(tree, &std::mem::take(&mut self.left), now)
     }
 
     /// The forms whose walk point no body reaches, as the world's start worked them out (#7365): the same fact the
@@ -8150,6 +8161,11 @@ impl Acts {
                 continue;
             };
             let entry: &Json = &entry;
+            // #11180: an act with a word this version doesn't know is refused before anybody walks to it.
+            if let Some(word) = newer::of_act(entry, form) {
+                first.get_or_insert(refusal(newer::REFUSED, newer::says(form, word)));
+                continue;
+            }
             // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
             // name before anything starts. One that writes nothing there (a wave) is done as before.
             if *node != body && writes_on_a_body(tree, *node, entry, form) {

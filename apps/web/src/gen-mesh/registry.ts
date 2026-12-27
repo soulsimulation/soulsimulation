@@ -7,6 +7,7 @@ import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
 import { alike, atRest, fixed } from './at-rest.ts';
 import { hangRoles } from './hanging.ts';
+import { bindBoatWater } from './motion.ts';
 import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
@@ -63,8 +64,8 @@ export function meshFor(def: StoredDef): MeshBuilder | undefined {
  *  An instance with a look is never merged into the plain instances' InstancedMesh, but for a kit whose looks
  *  table draws it as it draws others of its kind: those share theirs, at rest or in the same state (at-rest.ts, #10998). */
 const wrapped = new WeakMap<MeshBuilder, MeshBuilder>();
-/** #11134: what hangs in it is taken in hand (hanging.ts); a picture of another moment is not the thing's own. */
-const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) hangRoles(o, ctx.entity.id); return o; };
+/** #11134: what hangs in it is taken in hand (hanging.ts), and a boat learns its water (#11297); a picture of another moment is not the thing's own. */
+const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) { hangRoles(o, ctx.entity.id); bindBoatWater(ctx.def, ctx.model); } return o; };
 function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);

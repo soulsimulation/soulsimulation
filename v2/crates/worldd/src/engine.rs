@@ -73,6 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
+mod hand_on;
 mod hand_up;
 mod handed;
 mod holder_there;
@@ -91,6 +92,7 @@ mod raise;
 #[cfg(test)]
 mod restored_claims;
 mod route;
+mod standing;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -1673,6 +1675,8 @@ pub struct Stated {
     hand_overs: BTreeMap<String, Vec<Grip>>,
     raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
     unread: BTreeMap<String, Refusal>,
+    /// #11180: by activity kind, the roles nobody can take here ([`crate::activity_kinds::newer_roles`]).
+    newer: sim::activity::Newer,
 }
 
 /// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
@@ -1724,6 +1728,7 @@ impl Stated {
     /// Those entries can change shape between revisions. Never pool their loads.
     pub fn for_tree(entries: &Json, tree: &Tree) -> Self {
         let mut out = Self::read(entries);
+        out.newer = crate::activity_kinds::newer_roles(tree);
         for (_, full, bytes) in replica::kinds::defined::nodes(tree) {
             if entries.get(plain(&full)).is_none()
                 && let Some(d) = replica::kinds::defined::stored(&full, &bytes)
@@ -4315,6 +4320,7 @@ impl Engine {
         self.closed = crate::assembly::closed_kinds(entries);
         // #5434: the roles apart from their activity's crew, as the entries state them.
         self.activities.set_apart(apart_roles(entries));
+        self.activities.set_newer(stated.newer);
         self.activities.set_worked(steps::worked_kinds(entries));
         self.loads = stated.loads;
         self.grips = stated.grips;
@@ -4345,7 +4351,8 @@ impl Engine {
     /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, the
     /// points of the places its entry has beside those a thing lists ([`added_slot_rows`]: a release added them), and what
     /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
-    /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
+    /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already. One that
+    /// somebody put down before its kind's entry listed its boxes gets those ([`standing`], #11384).
     pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         self.resting(tree, now, true)
     }
@@ -4387,6 +4394,7 @@ impl Engine {
         }
         let mut kinds: BTreeMap<&str, Option<KindRest>> = BTreeMap::new();
         let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        let mut outdated = Vec::new();
         let nodes: Vec<_> = without
             .into_iter()
             .filter_map(|(id, h)| Some((id, h, tree.node(h)?)))
@@ -4470,6 +4478,11 @@ impl Engine {
                     sets.push((F_SLOTS, rows));
                 }
             }
+            // #11384: one that was put down before its kind's entry listed its boxes.
+            if start && has_solids {
+                let rows = given.get(&id).or_else(|| fields.get(&F_SLOTS));
+                outdated.extend(self.outdated((id, kind), &rest.entry, fields, rows));
+            }
             if sets.is_empty() {
                 continue;
             }
@@ -4490,6 +4503,12 @@ impl Engine {
             )?);
         }
         if start {
+            let (real, kept) = self.real_boxes(tree, outdated, now)?;
+            // The maps ask at 0, the log at the world's own time: so a start says it once.
+            if let Some(said) = standing::said(real.len(), &kept).filter(|_| now > 0) {
+                println!("{said}");
+            }
+            effects.extend(real);
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
@@ -5308,8 +5327,10 @@ impl Engine {
     /// The things on a course are handed to `slots` with the courses the log left them (#3603).
     pub fn restore(&mut self, live: &Tree, c: &mut Controller, slots: &mut Slots) -> R<()> {
         let kinds = self.kinds.clone();
+        let newer = self.activities.newer().clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        self.activities.set_newer(newer);
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
         self.activities.set_apart(apart_roles(&self.entries));
@@ -5886,8 +5907,10 @@ impl Engine {
                             }
                         }
                     }
-                    for mv in kind.roles.iter().filter_map(|r| r.mv.as_ref()) {
-                        let Some(m) = self.library.iter().find(|m| m.name == *mv) else {
+                    let all = kind.roles.iter();
+                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.listed()))) {
+                        let of = |m: &&Move| m.name == *mv && sim::moves::at_other(m, listed);
+                        let Some(m) = self.library.iter().find(of) else {
                             continue;
                         };
                         if let Some((b, step)) = steps.iter().find(|(_, s)| *s > m.reach) {
@@ -10217,6 +10240,10 @@ impl Engine {
                     .finish(tr, c, &mut self.moves, &mut self.due, &mut self.mint, now)
             {
                 eprintln!("worldd: {} did not leave its touch: {r}", show(body));
+            }
+            // #10932: the next movement of a list begins as the one before it has ended for all.
+            if self.activities.goes_on() {
+                self.begin_moves(tr, c, now);
             }
         }
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
@@ -16962,8 +16989,9 @@ impl Engine {
     }
 
     /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
-    pub fn gives_written(&mut self) {
-        self.activities.gives_written();
+    /// Whoever is `acting` is not turned to the other (#11243).
+    pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
+        self.activities.gives_written(acting);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.

@@ -289,6 +289,16 @@ const gliding = (glides: readonly [number, number][], t: number) => glides.some(
 /** Whether the step between samples at times a and b is a glide's (its middle inside one). */
 const glided = (glides: readonly [number, number][], a: number, b: number) => gliding(glides, (a + b) / 2);
 
+/** #11440: the sleep on open ground a floating body is drawn by at world time t, world µs: it sinks down from `from` and rises again from
+ *  `to`, which is there once it has woken (floaters.ts `asleepShare`). From the same choice that sits those with legs down (asleep-ground.ts). */
+export function floatsDown(b: Body, t: number): { from: number; to?: number } | null {
+  if (b.look?.family !== 'floater') return null;
+  const r = b.rests?.filter((x) => x.sits && x.from <= t).at(-1);
+  return !r || t >= r.to + RISEN_US ? null : { from: r.from, ...(t >= r.to ? { to: r.to } : {}) };
+}
+/** By then it is up again, µs. */
+const RISEN_US = 2_000_000;
+
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
  *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle. */
 export function activityAt(b: Body, t: number): string {
@@ -669,7 +679,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
+    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     // #5563: where the world gives the ladder's rungs and what is on them, they are drawn as every line of holds is; the
     // body turns to the ladder and back the same way in both.
@@ -772,6 +782,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // (INTERP_FIELDS): the tick before a change holds the old value, and the drawn ground point never steps.
       const nowIn = atSlotAt(b.samples, t), nextIn = atSlotAt(b.samples, t + TICK_US);
       if (k < ticks && (nowIn !== inSlot || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSlot', nowIn]); inSlot = nowIn; }
+      const down = floatsDown(b, t), nextDown = JSON.stringify(down);
+      if (k < ticks && nextDown !== (downKey ?? 'null')) { changes.push([k, b.entity, 'floatsDown', down]); downKey = nextDown; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
       if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }
@@ -875,7 +887,9 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   for (const x of b.seatMoves ?? []) { if (x.start > t) break; m = x; }
   // a move stays live to a tick past its contact: the world's hand-over sample (into the seat, or onto the floor) may
   // come a tick after the record's contact, and the drawing must not flicker back for that tick
-  const live = m && t <= m.contact + TICK_US && (m.cut === undefined || t < m.cut);
+  // (#11367: its place may be told a part later still: whoever has lain down lies there until the world says anything else of them)
+  const late = m?.kind === 'lie' && m.goes && t > m.contact && !b.samples.some((x) => x.at > m!.contact && x.at <= t);
+  const live = m && (late || t <= m.contact + TICK_US) && (m.cut === undefined || t < m.cut);
   const seat = seatAt(b.samples, t);
   // a rise out of a bed (a lying slot) keeps today's timing: the early change is for the seat clips (D1b)
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;

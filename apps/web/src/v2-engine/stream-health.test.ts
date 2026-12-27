@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STREAM_CATCHING, STREAM_FIRST_MS, STREAM_NOTICE, STREAM_OUT_OF_STEP, StreamLife, streamNotice, type StreamHealth } from './stream-health.ts';
+import { STREAM_CATCHING, STREAM_FIRST_MS, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_WAITING, STREAM_WAITS_MS, StreamLife, streamNotice, type StreamHealth } from './stream-health.ts';
 
 const base: StreamHealth = { failed: false, error: null, errorAtParts: null, parts: 0, startedAt: 1000, lastPartAt: null, now: 1000 };
 const at = (h: Partial<StreamHealth>) => streamNotice({ ...base, ...h });
@@ -54,4 +54,23 @@ test('25 Nov: an error in a still world is cleared once its pointer moves on, wi
   assert.equal(at({ ...still, lastPartAt: 5900, now: 6100 }), STREAM_NOTICE, 'nothing since the error');
   assert.equal(at({ ...still, lastPartAt: 6250, now: 6300 }), null, 'the pointer moved on after it');
   assert.equal(at({ ...still, lastPartAt: 6250, now: 21_250 }), STREAM_NOTICE, 'and silence still shows after 15 s');
+});
+
+test('#11186: only a page that draws a world that ran says that it waits for it', () => {
+  const level = (at: number) => ({ s: 0.1, at }), life = new StreamLife();
+  // a first load: its picture is there, its first part is long in coming
+  life.see({ parts: 0, newestTo: null, world: 'w' }, 1000);
+  assert.equal(life.wait(9000, level(9000)), null);
+  life.see({ parts: 1, newestTo: 10, world: 'w' }, 9100);
+  assert.equal(life.wait(9100 + STREAM_WAITS_MS - 1, level(14_000)), null);
+  assert.equal(life.wait(9100 + STREAM_WAITS_MS, level(14_000)), 'waits');
+  // it shows the past, or is hidden: no live frame, no words, and none about what it missed when it is back
+  assert.equal(life.wait(20_000, level(14_000)), null);
+  life.see({ parts: 2, newestTo: 20, world: 'w' }, 20_100);
+  assert.equal(life.wait(20_100, { s: 8, at: 20_090 }), null);
+  // a failure still comes first, and so does a stream that has been silent for long
+  assert.equal(at({ parts: 1, lastPartAt: 9100, now: 15_000, wait: 'waits' }), STREAM_WAITING);
+  assert.equal(at({ parts: 1, lastPartAt: 9100, now: 24_100, wait: 'waits' }), STREAM_NOTICE);
+  assert.equal(at({ failed: true, wait: 'waits' }), STREAM_NOTICE);
+  assert.equal(at({ parts: 1, lastPartAt: 9100, now: 9200, wait: 'catches' }), STREAM_CATCHING);
 });

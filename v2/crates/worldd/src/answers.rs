@@ -178,7 +178,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Counted, Tally};
+use sim::audit::{Auditor, Counted, Tally, Unchanged};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -2431,7 +2431,7 @@ struct Clock {
     tally: Tally,
     audit: usize,
     /// The auditor's faults, one counted line a name a pass, to the thread that prints them (#3422).
-    audit_out: SyncSender<Counted>,
+    audit_out: SyncSender<(u64, Counted)>,
     faults: u64,
     checkpoints: Option<Checkpoints>,
     /// Log records written, the input records included.
@@ -3063,8 +3063,9 @@ type Checked = (
     Option<buildsafe::PreparedMaps>,
     crate::edit_places::Projection,
     (Vec<String>, Option<engine::Physical>),
-    // What became of the state values that their fields do not take, in words ([`crate::state_values`]).
-    Option<String>,
+    // What its answer says beside: what became of the state values that their fields do not take
+    // ([`crate::state_values`]), and what the edit shuts off ([`crate::shuts`]).
+    Option<crate::undo::said::Said>,
 );
 
 /// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what is `said` of it beside, when there
@@ -7777,7 +7778,7 @@ impl Clock {
             // entries and no names; nothing is written, installed or kept for an undo.
             if check {
                 let judged = checked.and_then(|prepared| {
-                    let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
+                    let (c, souls, classes, mut reserved, maps, places, (_, update), said) =
                         prepared;
                     let (c, maps) = held.insert((c, maps));
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
@@ -7815,15 +7816,14 @@ impl Clock {
                         }),
                         (None, _) => check(),
                     }
-                    .map(|_| brought)
+                    .map(|_| said)
                 });
                 if let Some(over) = held {
                     spent.push(Box::new(over));
                 }
                 self.steps.remove(&id);
                 match judged {
-                    Ok(brought) => self.end(id, |_| {
-                        let said = values_brought(brought);
+                    Ok(said) => self.end(id, |_| {
                         edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
                     }),
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
@@ -7831,8 +7831,7 @@ impl Clock {
                 continue;
             }
             let committed = checked.and_then(|prepared| {
-                let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
-                    prepared;
+                let (c, souls, classes, mut reserved, maps, places, (_, update), said) = prepared;
                 let (c, maps) = held.insert((c, maps));
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
@@ -7883,17 +7882,16 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places, before, update, brought))
+                done.map(|(c, mine)| (c, mine, places, before, update, said))
             });
             if let Some(over) = held {
                 spent.push(Box::new(over));
             }
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before, update, brought)) => {
+                Ok((c, mine, places, before, update, mut said)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
-                    let mut said = values_brought(brought);
                     if let Some(b) = &mut self.bodies {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
@@ -11390,6 +11388,39 @@ impl Clock {
                 }
             }
         }
+        // #10932: what the steps offered in this tick is each giver's own give, in the order the steps were done, asked
+        // of the same rules as one its client sends. Its entries are its act's: written, or refused, with them.
+        for o in self.forms.forms.take_offered() {
+            let Some(e) = self.engine.as_ref() else {
+                break;
+            };
+            let live = self.replica.tree();
+            let written = e.as_written(live);
+            let tree = written.as_ref().unwrap_or(live);
+            let Some(a) = e.give_of_step(tree, &o, now) else {
+                continue;
+            };
+            let made = match self.hidden_acted(tree, &a, false) {
+                Some(gone) => Err(acts::gone_words(gone)),
+                None => match (self.engine.as_mut(), self.bodies.as_mut()) {
+                    (Some(e), Some(b)) => e
+                        .act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        )
+                        .map(|()| e.give_made(o))
+                        .map_err(|t| t.refusal.to_string()),
+                    _ => continue,
+                },
+            };
+            if let Err(why) = made {
+                eprintln!("worldd: a step's offer was not made: {why}");
+            }
+        }
         acts.append(&mut self.engine_acts);
         for a in acts {
             let Some(o) = self.open.get_mut(&a.id) else {
@@ -11641,7 +11672,13 @@ impl Clock {
         }
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
-            e.gives_written();
+            e.gives_written(|b| self.forms.acting(b));
+        }
+        // #11331: what acts begun before the start still reserve, each in a part of its own as below.
+        for e in self.forms.freed(self.replica.tree(), now) {
+            if let Err(r) = self.commit_forms(vec![e]) {
+                eprintln!("worldd: a reservation from before the start was not freed: {r}");
+            }
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self
@@ -14192,7 +14229,7 @@ impl Clock {
         self.tally.add(&slice.faults);
         if slice.pass_ended {
             for c in self.tally.end() {
-                match self.audit_out.try_send(c) {
+                match self.audit_out.try_send((self.auditor.passes, c)) {
                     Ok(()) => AUDIT.sent(),
                     Err(_) => AUDIT.dropped(),
                 }
@@ -14601,13 +14638,17 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
 
 /// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
 /// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
-/// any line the clock dropped while this thread was behind, how many. A blocked stderr holds this thread, and the
-/// process's stderr lock with it. A write that fails is passed over, so this thread outlives a closed stderr. A drop
-/// happens only while the queue is full, so a line read after it always says it.
-fn print_audit(faults: Receiver<Counted>) {
+/// any line the clock dropped while this thread was behind, how many. A line that says what the pass before said is not
+/// written again ([`Unchanged`], #11380): a fault that stands is written once, and again when it changes. A blocked
+/// stderr holds this thread, and the process's stderr lock with it. A write that fails is passed over, so this thread
+/// outlives a closed stderr. A drop happens only while the queue is full, so a line read after it always says it.
+fn print_audit(faults: Receiver<(u64, Counted)>) {
     let mut said = 0;
-    for f in faults {
-        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+    let mut said_last = Unchanged::default();
+    for (pass, f) in faults {
+        if said_last.news(pass, &f) {
+            let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+        }
         AUDIT.printed();
         let dropped = AUDIT.drops();
         if dropped > said {
@@ -15732,7 +15773,9 @@ pub fn start<S: Storage + 'static>(
             )
             .with_loads(&engine_entries)
             .with_laid(&cfg.laid);
-            let mut effects = engine.starting_geometry(world.tree(), body_start)?;
+            let catalogue = cfg.wear.as_ref().map(|w| &w.catalogue);
+            let at = (world.tree(), &engine_header, body_start);
+            let mut effects = crate::decks::at_start(&engine, at, catalogue)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }
@@ -16858,6 +16901,8 @@ fn edit_checker(
             let seat_reach = crate::moves::library()
                 .map(|l| crate::edit_places::seat_reach(&l))
                 .unwrap_or(replica::moves::REACH_MOST);
+            // #11342: the points the forms of each kind walk to.
+            let mut points = crate::shuts::Points::of(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -17570,7 +17615,8 @@ fn edit_checker(
                     continue;
                 };
                 let own = Ok(Some(world.creator));
-                let who = creator.as_ref().map_or(own, |c| c.admits(e.actor));
+                let actor = e.actor;
+                let who = creator.as_ref().map_or(own, |c| c.admits(actor));
                 // An operator of the site changes what is in the open: the rest is not there for its edit.
                 let mut e = e;
                 let mut unseen = crate::closed::Unseen::default();
@@ -17656,6 +17702,11 @@ fn edit_checker(
                                     crate::made_things::checked(&c.edit, &entries, copy.tree())
                                         .map(|()| c)
                                 })
+                                // No slot is left with more things than it holds (#11380).
+                                .and_then(|c| {
+                                    crate::slot_room::within(&c.edit, &physical, copy.tree())
+                                        .map(|()| c)
+                                })
                                 .map(|c| (basis, update, physical, brought, c))
                         }
                         Ok(None) => Err(Refused {
@@ -17727,15 +17778,19 @@ fn edit_checker(
                                 })
                                 .transpose()?;
                             // #7820 A4: final stand admission on this batch's geometry, including new doorways.
+                            let live = maps.as_ref().and_then(|m| m.live.as_ref());
+                            let mut after = None;
                             if let Some(t) = town.on(&copy, ground, false) {
-                                places.stands_after(
-                                    t,
-                                    &places_part,
-                                    maps.as_ref().and_then(|m| m.live.as_ref()),
-                                    entry,
-                                    Some(seat_reach),
-                                    &awaited,
-                                )?;
+                                let ground = crate::edit_places::Projection::ground_after;
+                                match ground(t, &places_part, live) {
+                                    Ok(t) => {
+                                        let t = after.insert(t);
+                                        places.stands_on(t, entry, Some(seat_reach), &awaited)?;
+                                    }
+                                    // No place needs it, and what the edit shuts off goes unsaid.
+                                    Err(_) if places.no_places() => {}
+                                    Err(e) => return Err(e),
+                                }
                             }
                             stages.end(measures::EDIT_MAPS);
                             if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
@@ -17747,6 +17802,24 @@ fn edit_checker(
                                     live.buildings(),
                                 );
                             }
+                            // #11342: what it shuts off that was open: said, and never refused.
+                            let mut said = values_brought(brought);
+                            if let Some(after) = &mut after
+                                && let Some(t) = town.on(&copy, ground, false)
+                            {
+                                let hidden = |id| {
+                                    replica::operator::acts(actor)
+                                        && closed.hidden_from_all(copy.tree(), id)
+                                };
+                                t.enter_anew(entry);
+                                after.enter_anew(entry);
+                                let guard = p.guard();
+                                let shuts = crate::shuts::of(t, after, &guard, &entries, &mut points);
+                                let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
+                                t.enter(None);
+                                said = crate::undo::said::and(said, shuts);
+                            }
+                            stages.end(measures::EDIT_SHUTS);
                             Ok((
                                 p,
                                 souls,
@@ -17755,7 +17828,7 @@ fn edit_checker(
                                 maps,
                                 places,
                                 (basis, update),
-                                brought,
+                                said,
                             ))
                         })
                 }))

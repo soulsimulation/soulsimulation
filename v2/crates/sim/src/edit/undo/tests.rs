@@ -989,12 +989,14 @@ fn i10422_a_first_borrowed_entry_stays_with_what_came_by_it() {
     use replica::who_may::F_OWNER;
     const F_TITLE: u64 = 4;
     let owner = Id::new(Scope([0x50; 16]), 1).expect("an id").to_value();
+    let opening = Value::Array(vec![Value::Array([4_000, 2_000].map(Value::Uint).to_vec())]);
     w.edit(first_set(cr, F_TITLE, title("A")), None);
     let mut ops = first_set(cr, F_BORROWS, entry.clone());
     for (k, to) in [
         (F_TITLE, title("B")),
         (F_OWNER, owner),
         (hours, Value::Array(Vec::new())),
+        (crate::borders::F_OPENINGS, opening),
         (FIELD, Value::Uint(4)),
         (77, Value::Uint(1)),
     ] {
@@ -1016,6 +1018,8 @@ fn i10422_a_first_borrowed_entry_stays_with_what_came_by_it() {
         assert_eq!(of(F_TITLE), Some(title("A")));
         let none = Some(Value::Uint(0));
         assert_eq!((of(F_OWNER), of(hours)), (none.clone(), none));
+        let no_openings = Some(Value::Array(Vec::new()));
+        assert_eq!(of(crate::borders::F_OPENINGS), no_openings);
         let t = w.live.tree();
         let at = t.node(t.handle(cr).unwrap()).unwrap().place();
         assert_eq!(at.unwrap().position.x, 2, "its place goes back");

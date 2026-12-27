@@ -198,12 +198,25 @@ impl Hist {
 /// neither on time nor late. What a restart still had to publish is counted as late as a viewer got it.
 #[derive(Default)]
 pub struct Named {
+    /// The parts handed to be written ([`crate::stream_pause`]); `late` counts those named.
+    handed: AtomicU64,
     late: Hist,
     over_250: AtomicU64,
     over_500: AtomicU64,
 }
 
 impl Named {
+    /// A part is cut and handed to be written.
+    pub fn handed(&self) {
+        self.handed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The parts handed and those named so far (#11186). Those named are read first: never more than were handed.
+    pub fn handed_and_out(&self) -> (u64, u64) {
+        let out = self.late.count.load(Ordering::Relaxed);
+        (self.handed.load(Ordering::Relaxed), out)
+    }
+
     /// A part whose half second ended at `ended` was named at `named`, µs on one clock. Named before its end (a stop
     /// or a sleep closes the half second it is in), it is on time: 0. Atomics only: nothing here can wait.
     pub fn part(&self, ended: i64, named: i64) {
@@ -520,6 +533,7 @@ impl Measures {
         }
         o.push_str(",\"stream_named\":");
         STREAM_NAMED.json(&mut o);
+        crate::stream_pause::json(&mut o);
         o.push_str(",\"tick_lag\":");
         self.tick_lag.json(&mut o);
         let ([bytes, syncs, waits, parts, part_syncs, part_waits], _) =
@@ -815,21 +829,22 @@ impl LogWaiting {
 
 /// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
 /// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
-/// judged, and the walkers' maps.
-pub const EDIT_STAGES: [&str; 6] = ["basis", "check", "town", "plan", "places", "maps"];
+/// judged, the walkers' maps, and what the edit shuts off (#11342).
+pub const EDIT_STAGES: [&str; 7] = ["basis", "check", "town", "plan", "places", "maps", "shuts"];
 pub const EDIT_BASIS: usize = 0;
 pub const EDIT_CHECK: usize = 1;
 pub const EDIT_TOWN: usize = 2;
 pub const EDIT_PLAN: usize = 3;
 pub const EDIT_PLACES: usize = 4;
 pub const EDIT_MAPS: usize = 5;
+pub const EDIT_SHUTS: usize = 6;
 
 /// One edit's check on the checker's thread: its time by stage (each [`EditStages::end`] closes the stage named, from
 /// the end of the one before; a stage never reached, the edit refused before it, stays 0), and the ground its maps
 /// were prepared from ([`EditStages::ground`]).
 pub struct EditStages {
     at: std::cell::Cell<u64>,
-    us: [std::cell::Cell<u64>; 6],
+    us: [std::cell::Cell<u64>; EDIT_STAGES.len()],
     ground: std::cell::Cell<Option<EditGround>>,
 }
 
@@ -890,7 +905,7 @@ pub struct EditChecks {
     most: AtomicU64,
     refused: AtomicU64,
     checked: AtomicU64,
-    last_us: [AtomicU64; 6],
+    last_us: [AtomicU64; EDIT_STAGES.len()],
     longest_us: AtomicU64,
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
@@ -910,7 +925,7 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     most: AtomicU64::new(0),
     refused: AtomicU64::new(0),
     checked: AtomicU64::new(0),
-    last_us: [const { AtomicU64::new(0) }; 6],
+    last_us: [const { AtomicU64::new(0) }; EDIT_STAGES.len()],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
     towns: AtomicU64::new(0),
@@ -1696,9 +1711,14 @@ impl Backlog {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = (queued, queued_bytes, in_log);
     }
 
+    /// As it was last set: the records queued, their bytes, and those in the log.
+    pub fn now(&self) -> (u64, u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `"queued":n,"queued_bytes":n,"in_log":n`.
     fn fields(&self) -> String {
-        let (q, b, l) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (q, b, l) = self.now();
         format!("\"queued\":{q},\"queued_bytes\":{b},\"in_log\":{l}")
     }
 }
@@ -1755,6 +1775,11 @@ impl Stream {
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
         self.is("behind")
+    }
+
+    /// Whether it serves ([`Stream::serving`]).
+    pub fn serves(&self) -> bool {
+        self.is("serving")
     }
 
     fn is(&self, state: &str) -> bool {
