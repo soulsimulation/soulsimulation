@@ -43,11 +43,13 @@ const facing = (deg: number) => { const a = deg * Math.PI / 360; return [Math.ro
 type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true; /** both sit in something that goes this far a second across the line between them, m */ rides?: number;
   /** they stand side by side and look one way, .58 m apart, and both walk that way at 1.2 m/s between these two times, s */ beside?: { walk: [number, number] } };
 type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[]; /** how far each one's shoulders are turned from the way they were put, degrees */ turned: number[] };
-/** How a hand is held, in the world: where its middle finger points and its palm faces, and how far that finger is bent, degrees. */
-type Held = { points: THREE.Vector3; faces: THREE.Vector3; bent: number };
+/** How a hand is held, in the world: where its middle finger points and its palm faces, how far that finger is bent, degrees,
+ *  how far its tip is to the palm's side, and the thumb's from the middle joints of the first two fingers, m. */
+type Held = { points: THREE.Vector3; faces: THREE.Vector3; bent: number; into: number; thumb: number };
 function heldOf(a: Arm): Held {
   const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), wrist = at(a.hand), knuckle = at(a.fingers[5]), tip = at(a.fingers[7]), hand = knuckle.clone().sub(wrist);
-  return { points: tip.clone().sub(wrist).normalize(), faces: new THREE.Vector3().crossVectors(a.curlAxis!, a.palmLocal).normalize().applyQuaternion(a.hand.getWorldQuaternion(new THREE.Quaternion())), bent: tip.sub(knuckle).angleTo(hand) * 180 / Math.PI };
+  const faces = new THREE.Vector3().crossVectors(a.curlAxis!, a.palmLocal).normalize().applyQuaternion(a.hand.getWorldQuaternion(new THREE.Quaternion())), thumb = at(a.thumb[2]).distanceTo(at(a.fingers[2]).add(at(a.fingers[6])).multiplyScalar(0.5));
+  return { points: tip.clone().sub(wrist).normalize(), faces, into: tip.clone().sub(knuckle).dot(faces), thumb, bent: tip.sub(knuckle).angleTo(hand) * 180 / Math.PI };
 }
 function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'greetings-meet/1' }), ids = ['b.7', 'b.8'], mm = (m: number) => Math.round(m * 1e6);
@@ -172,4 +174,14 @@ test('#11299: two who hold hands stand side by side as the world has them, and s
   // (the one on the left holds with the right hand, the other with the left: palm on palm, half a hand from each centre)
   const inner = (f: Frame) => f.palms[0][1].distanceTo(f.palms[1][0]);
   for (const f of fs.filter((x) => x.s > 1.9)) assert.ok(inner(f) < 0.06, `at ${f.s.toFixed(2)} s the hands are ${inner(f).toFixed(2)} m apart`);
+});
+
+test('#11312: a fist is bumped with a closed hand, and it opens again without a jump', async () => {
+  const ends = await phases('fist_bump'), fs = film({ move: 'fist_bump', ends }, -0.5, ends.at(-1)! + 0.5), rest = near(fs, -0.1);
+  near(fs, ends[0]).held.forEach(({ bent, into, thumb }, who) => {
+    assert.ok(bent > 130 && into > 0.005, `the middle finger is bent by ${bent.toFixed(0)}°, its tip ${(into * 100).toFixed(1)} cm to the palm's side`);
+    assert.ok(thumb < 0.04, `the thumb is ${(thumb * 100).toFixed(1)} cm from the closed fingers`);
+    assert.ok(Math.abs(near(fs, ends.at(-1)!).held[who].bent - rest.held[who].bent) < 15, 'open again at the end');
+  });
+  for (const who of [0, 1]) for (let i = 1; i < fs.length; i++) { const turn = Math.abs(fs[i].held[who].bent - fs[i - 1].held[who].bent); assert.ok(turn < 25, `${fs[i].s.toFixed(2)} s in, the finger turns by ${turn.toFixed(0)}° in one picture`); }
 });

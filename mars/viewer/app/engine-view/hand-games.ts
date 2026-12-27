@@ -163,6 +163,14 @@ function shapeFingers(arm: Arm, s: Shape) {
   }
   void hq;
 }
+/** #11312: `w` (0–1) of the way from how the hand is now to a closed fist: the fingers rolled in, the thumb across them. */
+export function closeFist(arm: Arm, w: number) {
+  if (w <= 0) return;
+  const from = [...arm.fingers, ...arm.thumb].map((o) => ({ o, q: o.quaternion.clone() }));
+  shapeFingers(arm, FIST);
+  if (w < 1) for (const { o, q } of from) o.quaternion.copy(q.slerp(o.quaternion, w));
+  arm.hand.updateMatrixWorld(true);
+}
 const mixShape = (a: Shape, b: Shape, k: number): Shape => ({ fingers: a.fingers.map((x, i) => x + (b.fingers[i] - x) * k) as Shape['fingers'], thumb: a.thumb + (b.thumb - a.thumb) * k, spread: a.spread + (b.spread - a.spread) * k, wrap: (a.wrap ?? 0) + ((b.wrap ?? 0) - (a.wrap ?? 0)) * k });
 /** Total bend (rad) of each finger chain and the thumb, as drawn (diagnostics and the acceptance read-out). */
 function facing(arm: Arm) {
