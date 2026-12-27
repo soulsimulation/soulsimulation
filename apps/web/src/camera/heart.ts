@@ -2,11 +2,11 @@
 // 1. What stands (`standsOf`): a box for each thing as large as a hut or a post, how much it counts for, whether it was
 //    built or has grown. A thing somebody can carry is none of it: the view stays when a chair is moved.
 // 2. The heart (`heartOf`): the spot with the most built within NEAR m of it, lamps counting too, and how far round it
-//    reaches. Never the middle between two places: it is looked for where things stand, not between them. Souls may say
-//    which of two places it is, never the side it is seen from.
+//    reaches. Never the middle between two places: it is looked for where things stand, not between them. Who is about
+//    just now doesn't count: the view stays the same from one visit to the next.
 // 3. The view (`heartView`): BEARINGS sides, a few heights and distances, each drawn as boxes on a small grid and judged by
 //    how much of the heart is to be seen, how full the picture is, water and bare ground, what stands large in front,
-//    what lies behind. The horizon stands in the upper part of every one of them.
+//    what is cut by the edge (much, in a small place), what lies behind (houses, hills, mountains, water). The horizon stands in the upper part of every one of them.
 // Numbers in, numbers out, no clock and no chance: the same world gives the same view, by day and by night.
 
 export type Vec3 = [number, number, number];
@@ -25,7 +25,6 @@ export type HeartIn = {
   ranges?: readonly Range[];
   /** Whether there is water at a point. */
   water?: (x: number, z: number) => boolean;
-  souls?: readonly { x: number; z: number }[];
   /** Judge every one closely (for a look at them; the page needs the best only). */
   all?: boolean;
   /** Width over height, at a 45° vertical field of view. */
@@ -96,7 +95,7 @@ const inside = (w: Wood, x: number, z: number) => { if (x < w.box[0] || x > w.bo
 const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z - b.z || a.y1 - b.y1 || a.a - b.a || a.b - b.b);
 
 /** Where the most is built, or null: nothing is. */
-export function heartOf(stands: readonly Stand[], souls: HeartIn['souls'] = []): Heart | null {
+export function heartOf(stands: readonly Stand[]): Heart | null {
   const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (!built.length) return null;
   const cells = new Map<string, Stand[]>(), key = (x: number, z: number) => `${Math.floor(x / (2 * NEAR))},${Math.floor(z / (2 * NEAR))}`;
   for (const s of built) { const k = key(s.x, s.z), l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); }
@@ -106,7 +105,6 @@ export function heartOf(stands: readonly Stand[], souls: HeartIn['souls'] = []):
   for (const s of built) {
     const x = s.x, z = s.z; let n = 0;
     for (const o of about(x, z)) n += o.weight * share(x, z, o.x, o.z);
-    for (const b of souls) n += 2 * share(x, z, b.x, b.z);
     if (n > most * (1 + 1e-9)) { most = n; best = s; }
   }
   // (its middle: that of what stands about it, looked for from there a few times)
@@ -119,7 +117,7 @@ export function heartOf(stands: readonly Stand[], souls: HeartIn['souls'] = []):
 }
 
 /** Every side, height and distance of the heart that has a clear place for the camera, judged, best first. */
-export function heartViews(i: HeartIn, h = heartOf(i.stands, i.souls)): Judged[] {
+export function heartViews(i: HeartIn, h = heartOf(i.stands)): Judged[] {
   if (!h) return [];
   const woods = i.woods ?? [], grown = (x: number, z: number) => { let v = 0; for (const w of woods) if (w.high > v && inside(w, x, z)) v = w.high; return v; };
   const aspect = i.aspect > 0 ? i.aspect : 1, half = Math.tan(22.5 * DEG), wide = half * aspect, g = i.ground(h.x, h.z) ?? 0;
