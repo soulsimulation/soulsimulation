@@ -1,0 +1,66 @@
+# Trial, never merged: every row of #11082 on one commit, and the engine's own tests on it, on the rule on top of it, and on #11357 alone.
+name: trial l7 all
+on: { push: { branches: [trial/l7-all] } }
+permissions: { contents: read }
+concurrency: { group: trial-l7-all, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        part:
+          - { name: d1, rows: 'i11082_a_row_comes_down_but_for_what_one_who_stays_stands_on i11082_a_row_comes_down_once_one_who_says_nothing_up_on_it_walked_down' }
+          - { name: d2, rows: 'i11082_a_row_comes_down_with_one_up_on_it_who_is_never_still i11082_a_row_comes_down_round_one_under_its_deck_who_stays' }
+          - { name: d3, rows: 'i11082_a_row_comes_down_with_one_at_its_end i11082_a_row_comes_down_with_one_beside_it' }
+          - { name: d4, rows: 'i11082_a_row_comes_down_with_one_under_its_deck i11082_a_row_comes_down_with_one_up_on_it_who_is_asked_down' }
+          - { name: d5, rows: 'i11082_a_row_comes_down_round_one_beside_it_who_stays i9142_six_joins_take_two_bays_of_two_storeys_down i11082_one_who_answers_late_is_not_walked_down' }
+          - { name: d6, rows: 'two_bents long_chest a_shade_comes_down i11082_a_deck_keeps_the_way_down_of_one_up_on_it i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear a_part_that_would_tip' }
+          - { name: d7, rows: 'i9142_six_joins_build_two_bays_of_two_storeys_and_take_them_down' }
+          - { name: u1, rows: '_a_row_goes_up_where_one_who_says_nothing _a_row_goes_up_round_one_who_stays' }
+          - { name: u2, rows: '_a_row_goes_up_where_one_stands_who_goes _a_shade_goes_up' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '69fb4fd3451d1e7e513d47207bca74288fc275cc' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; rc=0
+          for r in ${{ matrix.part.rows }}; do
+            cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored --test-threads=1 "$r" > row.log 2>&1 || rc=1
+            echo "== $r"; grep -aE "^error|^RESULT|^STAYED|^OVER|^LED |^HANDED|^UP |tick [0-9]+ (GOES|LEADS|IN 1 of)|^test |^test result|panicked" -A1 row.log | cut -c1-600 | tail -60
+          done; exit $rc
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        head: [ { name: asked, ref: 69fb4fd3451d1e7e513d47207bca74288fc275cc }, { name: said, ref: 9db0290735ab55df9a9239bea46f7c75e763e1de }, { name: stopped, ref: 738111f7232bba0efbc3b11dfd17b49896607ec1 }, { name: ended, ref: 5e1419bf54185970c17e73c817ad27336489fe8b } ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.head.ref }}' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: cd v2 && cargo fmt --all --check
+      - if: matrix.head.name == 'ended'
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored i9142_six_joins_take_the_lower_storey_of_two_bays_down > row.log 2>&1 || { tail -40 row.log; exit 1; }; grep -aE "^RESULT|^OVER|^test result" row.log | cut -c1-300
+      - run: cd v2 && cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings 2>&1 | tail -4
+      - name: the acts, the fed bodies, the landings, the geometry
+        if: always()
+        run: |
+          cd v2; c=0; cargo test -p worldd --no-fail-fast --test acts --test fed_alignment --test landing_stranger --test ordinary_geometry_commands --test carried_geometry_guard --locked -- --nocapture > part.log 2>&1 || c=$?; { grep -aE "^error|^test result|FAILED|panicked|^#11082" -A2 part.log || true; } | cut -c1-500 | tail -90; exit $c
+      - name: the library
+        if: always()
+        run: |
+          cd v2; c=0; cargo test -p worldd --lib --locked > part.log 2>&1 || c=$?; { grep -aE "^error|^test result|FAILED|panicked|i11082_to_and_fro" -A2 part.log || true; } | cut -c1-500 | tail -90; exit $c
+      - name: sim, whole
+        if: always()
+        run: |
+          cd v2; c=0; cargo test -p sim --no-fail-fast --locked > part.log 2>&1 || c=$?; { grep -aE "^error|^test result: F|FAILED|panicked" -A2 part.log || true; } | cut -c1-500 | tail -90; exit $c
+      - if: always()
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --no-fail-fast --locked -- --test-threads=3 > all.log 2>&1 || { grep -aE "FAILED|panicked" -A3 all.log | cut -c1-500 | head -80; tail -4 all.log; exit 1; }; tail -3 all.log
