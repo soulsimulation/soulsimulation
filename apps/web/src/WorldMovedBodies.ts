@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Ground, Look } from './creatures/looks.ts';
 import type { MovedBody } from './v2-engine/moved-bodies.ts';
 import type { WorldEntityLayer } from './WorldEntityLayer.ts';
+import { loadAlone } from './quietly.ts';
 
 type Creature = ReturnType<Look['make']>;
 /** What the page gives such a body beside its place: a file of its own, fetched with the first one. */
@@ -49,7 +50,7 @@ export class WorldMovedBodies {
   private now = 0;
   private gone = false;
 
-  constructor(load: () => Promise<Page> = () => import('./moved-looks.ts')) { this.group.name = 'moved-bodies'; this.load = load; }
+  constructor(load: () => Promise<Page> = () => loadAlone(() => import('./moved-looks.ts'))) { this.group.name = 'moved-bodies'; this.load = load; }
 
   /** Draws `bodies` as they are at world time `t`, ms. `now`: the viewer's time, ms. */
   update(bodies: readonly MovedBody[], t: number, see: { camera: THREE.Camera; scenery: Scenery | null }, now = performance.now()): void {

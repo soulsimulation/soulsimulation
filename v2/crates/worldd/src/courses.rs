@@ -157,11 +157,34 @@ fn with_punts(facts: &str) -> R<(String, Option<Waters>)> {
 }
 
 /// The open ground's standing and running waters and its terrain (`sim::courses::punts::waters_of`).
-type Waters = (Vec<sim::ground::Water>, Option<sim::ground::Terrain>);
+pub type Waters = (Vec<sim::ground::Water>, Option<sim::ground::Terrain>);
+
+/// Whether a thing of `entry` on the open ground has a course of its own (#11169): a ride that flies a loop from its
+/// stop ([`sim::courses::rides::Ride::loops_aloft`]), or a boat ([`boat_speed`]).
+pub fn has_own(entry: &Json) -> bool {
+    boat_speed(entry).is_some()
+        || sim::courses::rides::Ride::of(entry).is_some_and(|r| r.loops_aloft())
+}
+
+/// The course of its own that a thing of `entry` standing on the open ground at `at` (µm) has there, from world time 0:
+/// the one a world laid out with it there would give it ([`facts`]), for a thing put down since, or found with none. A
+/// ride's loop over the terrain beneath it; a boat's mooring, on the water that floats it, wherever in it `at` lies.
+/// `None` for a kind that has none ([`has_own`]), and for a boat on dry ground.
+pub fn own_at(entry: &Json, at: Vec3, (waters, terrain): &Waters) -> Option<sim::courses::Course> {
+    let terrain = terrain.as_ref();
+    if let Some(speed) = boat_speed(entry) {
+        let level = sim::courses::punts::floats_at(waters, terrain, at.x, at.z)?;
+        let home = Vec3::new(at.x, level, at.z);
+        return sim::courses::punts::once_through(home, &[], 0, speed).ok();
+    }
+    let height = |x, z| terrain.and_then(|g| g.height_at(x, z));
+    let ride = sim::courses::rides::Ride::of(entry)?;
+    sim::courses::rides::course(&ride, at, height, 0)
+}
 
 /// The water speed of a boat's entry, µm a second: its `vehicle` on `deep_water` (`content/kinds/vehicles`: a rowing
 /// boat, a canoe), read from the entry's data, never its kind's name. `None` for anything else.
-fn boat_speed(entry: &Json) -> Option<i64> {
+pub fn boat_speed(entry: &Json) -> Option<i64> {
     let v = entry.get("vehicle")?;
     if v.get("ground").and_then(Json::str) != Some("deep_water") {
         return None;

@@ -41,6 +41,7 @@
 //!   refused `code-guesses` until the window passes.
 
 mod account;
+pub(crate) use account::{ByHand, OPERATOR_DAYS};
 mod authority;
 pub use authority::{PLACED_ENV, record_placed};
 pub mod operator;
