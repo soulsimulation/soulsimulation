@@ -6044,7 +6044,11 @@ fn i11437_a_rail_in_a_hollow_and_what_is_laid_under_it_are_cut_alone_and_equal_t
     let floor = building_kinds(&t).0;
     for (what, y, shut) in [
         ("a deck under the rail", -1_900, true),
-        ("a deck at the rail's height, a floor of its own", -850, true),
+        (
+            "a deck at the rail's height, a floor of its own",
+            -850,
+            true,
+        ),
         ("a deck at level 0 over the rail", 100, false),
     ] {
         let p = platform(&t, &floor, at(0), (2_000, 2_000), y, 910);
