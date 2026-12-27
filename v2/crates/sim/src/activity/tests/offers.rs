@@ -947,7 +947,7 @@ fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
 
 impl World {
     /// Soul `who` joins `activity` in a free place, with no offer to it.
-    fn joins(&mut self, who: usize, activity: Id, at: Micros) {
+    fn comes_in(&mut self, who: usize, activity: Id, at: Micros) {
         let ask = self.ask(who, at);
         let (tree, mint) = (&mut self.tree, &mut self.mint);
         let any = n(replica::activity::ANY);
@@ -971,7 +971,7 @@ fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
         let mut w = world(4, 0xef);
         let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
         let offer = w.offer(0, BTreeSet::from([b1, b3]), 1_000);
-        w.joins(2, offer, 2_000);
+        w.comes_in(2, offer, 2_000);
         let ask = w.ask(2, 2_000);
         w.acts
             .start(&mut w.tree, &mut w.c, ask, offer)
@@ -995,7 +995,7 @@ fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
     let mut w = world(3, 0xef);
     let (b0, b1, b2) = (w.bodies[0], w.bodies[1], w.bodies[2]);
     let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
-    w.joins(2, offer, 2_000);
+    w.comes_in(2, offer, 2_000);
     let ask = w.ask(2, 2_000);
     w.acts
         .start(&mut w.tree, &mut w.c, ask, offer)
