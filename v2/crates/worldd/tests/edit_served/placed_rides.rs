@@ -177,8 +177,21 @@ impl Shore {
         assert_eq!(got.kind, 1, "back: {got:?}");
         self.until(boat, home, true);
         pass(&self.w, Duration::from_secs(3));
-        let got = soul.act("eden:stand", body_of(&self.w, soul.soul), BTreeMap::new());
+        self.gets_off(soul, boat);
+    }
+
+    /// `soul`, aboard `thing`, rises, and is on it no longer.
+    fn gets_off(&self, soul: &mut Hand, thing: Id) {
+        soul.send_to("eden:rise", None, BTreeMap::new());
+        let got = socket_end(&mut soul.s);
         assert_eq!(got.kind, 1, "off it: {got:?}");
+        pass(&self.w, Duration::from_millis(200));
+        let body = body_of(&self.w, soul.soul);
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let aboard = t.children(t.handle(thing).unwrap()).unwrap();
+        let there = |&h: &_| t.node(h).is_some_and(|n| n.id() == body);
+        assert!(!aboard.iter().any(there), "still aboard");
     }
 }
 
@@ -230,8 +243,7 @@ fn a_boat_put_down_in_a_running_world_is_rowed() {
         "{got:?}"
     );
     assert!(got.detail.contains("does not float"), "{got:?}");
-    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
-    assert_eq!(got.kind, 1, "{got:?}");
+    y.gets_off(&mut ada, boat);
 
     // The creator takes that move back; the world is stopped and served again; and it is taken away and brought back.
     let got = member_bay::undo_from(&y.w, &y.socket, y.author, 120);
@@ -284,6 +296,5 @@ fn a_balloon_put_down_in_a_running_world_flies_with_its_rider() {
         pass(&y.w, Duration::from_millis(500));
     }
     pass(&y.w, Duration::from_secs(1));
-    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
-    assert_eq!(got.kind, 1, "off it: {got:?}");
+    y.gets_off(&mut ada, balloon);
 }

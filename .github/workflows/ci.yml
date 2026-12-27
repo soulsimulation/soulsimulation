@@ -46,7 +46,7 @@ jobs:
             lib) cargo clippy --locked -p sim -p worldd -p import-eden --all-targets -- -D warnings 2>&1 | grep -v "Checking\|Compiling" | tail -80
                  [ "${PIPESTATUS[0]}" = 0 ] || exit 1
                  t -p worldd --lib -- edit_places courses carrier places; t -p sim --lib -- courses:: slots::; t -p import-eden;;
-            served) t -p worldd --test edit_served -- placed --test-threads=2 --nocapture; t -p worldd --test edit_served -- i10401 lines:: --test-threads=2;;
+            served) t -p worldd --test edit_served -- placed named_seat --test-threads=2 --nocapture; t -p worldd --test edit_served -- i10401 lines:: --test-threads=2;;
             rides) t -p worldd --test setdown -- --test-threads=3; t -p worldd --test stage_restart -- --test-threads=2; t -p sim --test beside;;
           esac
           exit $rc

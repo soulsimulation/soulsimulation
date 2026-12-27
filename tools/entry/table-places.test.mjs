@@ -22,13 +22,13 @@ const facing = (slot) => { const yaw = (slot.yaw_mdeg ?? 0) / 1000 * Math.PI / 1
 /** A thing's walk boxes as level rectangles, from `solids_mm` (`[cx, cz, hx, hz, yaw_mdeg, y0, y1]`), each a test of
  *  whether point [x, z] is inside it and of whether the step from a to b crosses it. */
 function boxes(e) {
-  return (e.geometry?.solids_mm ?? []).map(([cx, cz, hx, hz, yaw]) => {
+  return (e.geometry?.solids_mm ?? []).map(([cx, cz, hx, hz, yaw, , top]) => {
     const t = (yaw ?? 0) / 1000 * Math.PI / 180, [c, s] = [Math.cos(t), Math.sin(t)];
     const local = ([x, z]) => [(x - cx) * c - (z - cz) * s, (x - cx) * s + (z - cz) * c];
     const inside = (p) => { const [u, v] = local(p); return Math.abs(u) < hx && Math.abs(v) < hz; };
     // the step crosses the box when a point along it is inside (sampled every 10 mm)
     const crossed = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 10); for (let k = 0; k <= n; k++) if (inside([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])) return true; return false; };
-    return {inside, crossed};
+    return {inside, crossed, top};
   });
 }
 
@@ -36,7 +36,8 @@ function boxes(e) {
  *  a box, and the boxes its step onto the seat crosses other than the one it sits on. A thing with no `solids_mm` is
  *  one box its bounds' size, and the world moves a stand point inside it to clear ground when it registers the seat
  *  (worldd's places, C15), so its seats are not read here. Nor is a seat declared above a standing body's reach: nobody
- *  steps onto it where it's declared, a wheel's car comes down to its platform first (sim::courses). */
+ *  steps onto it where it's declared, a wheel's car comes down to its platform first (sim::courses). A box no higher
+ *  than the one it sits on is no way across either: the same deck, or the next stretch of the same bench. */
 function tableSeats() {
   const out = [];
   for (const e of all) {
@@ -47,7 +48,8 @@ function tableSeats() {
       const stand = e.points?.[slot.stand]?.at_mm;
       if (!stand || (slot.at_mm[1] - stand[1]) * 1000 > STANDARD_REACH) continue;
       const seat = [slot.at_mm[0], slot.at_mm[2]], from = [stand[0], stand[2]];
-      out.push({kind: e.kind, name, in: bs.some((b) => b.inside(from)), crosses: bs.filter((b) => !b.inside(seat) && b.crossed(from, seat)).length});
+      const own = Math.max(...bs.filter((b) => b.inside(seat)).map((b) => b.top));
+      out.push({kind: e.kind, name, in: bs.some((b) => b.inside(from)), crosses: bs.filter((b) => b.top > own && b.crossed(from, seat)).length});
     }
   }
   return out;
