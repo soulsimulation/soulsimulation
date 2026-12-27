@@ -40,9 +40,10 @@ if (w.ok) await lay('undo', ['undo']); await go(X, Z);
 const from = at(), t0 = Date.now(), again = god(...stage); p.kill('SIGUSR1'); console.log('     ', 'laid', again.ok, again.code, `${Date.now() - t0} ms`); for (let k = 0; k < 300 && !/^restarted worldd/m.test(said); k++) await sleep(200);
 await sleep(5000); const then = at(); must('started again in the middle, they stand on the new top', /restarted worldd/.test(said) && Math.round((then[1] - from[1]) * 1000) === 120 && Math.hypot(then[0] - from[0], then[2] - from[2]) < 0.002, [from, then]);
 console.log('     ', 'and walks off', short(await go(X + 8, Z + 6)), at());
-// A hill set down by hand closes no ground (#11240): inside its 200 m square, outside of where the Soul stands.
-const hill = await lay('a hill 110 m off', put('eden:hill', X + 110)); must('a hill goes in', hill.ok, [hill.code, hill.detail]);
-const into = await go(X + 30, Z); const there = at(); must('and one walks into its square', Math.hypot(there[0] - X - 30, there[2] - Z) < 1, [there, short(into)]);
+// A hill set down by hand closes no ground (#11240): the Soul stands outside its 200 m square, then walks into it.
+await go(-30, -30); await go(-60, -60); console.log('     ', 'outside', at());
+const hill = await lay('a hill', put('eden:hill', 45, 45)); must('a hill goes in', hill.ok, [hill.code, hill.detail]);
+const into = await go(-20, -20); const there = at(); must('and one walks into its square', Math.hypot(there[0] + 20, there[2] + 20) < 1, [there, short(into)]);
 // The world never took somebody on their way up for a sunk body.
 const logs = spawnSync('find', [dir, join(dir, '..'), '-maxdepth', '4', '-name', 'worldd.log'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean), sunk = logs.flatMap((l) => readFileSync(l, 'utf8').split('\n').filter((x) => x.includes('body-sunk')));
 must('nobody was called sunk', logs.length > 0 && sunk.length === 0, [new Set(logs).size, sunk.slice(0, 4)]);
