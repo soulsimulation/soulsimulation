@@ -440,6 +440,12 @@ test('somebody right by the lens (#11164): in a small room too the camera gets a
     let e0: Vec3 | null = null, u = [0, 0]; const f = besides(10, 8, [5, 0, 4], (t, e, look) => { if (t < 20 || !e) return away; if (!e0) { e0 = [...e]; const n = Math.hypot(look[0] - e[0], look[2] - e[2]); u = [(look[0] - e[0]) / n, (look[2] - e[2]) / n]; } const x = t - 23; return Math.abs(x) > 3 ? away : [e0[0] + u[0] * 1.25 - u[1] * x, 0, e0[2] + u[1] * 1.25 + u[0] * x]; }, 34, facing);
     assert.deepEqual(f.filter((q) => q.cut && q.t > 20).map((q) => q.t), [], `facing ${facing}: no cut for one who walks by`);
   }
+  // (the Soul filmed, 1.5 m from the lens, is in the middle of its picture, head to thighs)
+  for (const facing of [0, 1.5, 3, 4.5]) {
+    const a: Vec3 = [5, 0, 4]; let came = false;
+    const f = besides(10, 8, a, (t, e) => { if (t >= 20 && e && !came) { came = true; const n = Math.hypot(a[0] - e[0], a[2] - e[2]), x = e[0] + 1.5 * (a[0] - e[0]) / n, z = e[2] + 1.5 * (a[2] - e[2]) / n; a[0] = x; a[2] = z; } return away; }, 34, facing);
+    assert.deepEqual(f.filter((q) => q.cut && q.t > 20.2).map((q) => q.t), [], `facing ${facing}: no cut from the Soul filmed`);
+  }
 });
 
 test('a place left because somebody came too near (#11164): not for one where another Soul stands right behind the lead', () => {

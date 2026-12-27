@@ -136,7 +136,7 @@ export const INTERIOR = {
    *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
    *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
    *  everybody than that, so that no cut is made for a step to the side; in a room too small for it, `pass` m from
-   *  everybody. Between `pass` and `near` only one who stays within `rest` m counts, not one who walks by. `behind`: what it costs there that somebody
+   *  everybody. Between `pass` and `near` only another than the lead who stays within `rest` m counts, not one who walks by. `behind`: what it costs there that somebody
    *  stands right before or behind the lead, the two within `apart` of each other as the camera sees them,
    *  or that no lens allowed indoors holds both.
    *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
@@ -816,8 +816,8 @@ export class Interior {
       // Broadcast: a Soul that has come so near the lens that it fills the picture, and stays: another place, at once
       if (D) {
         const L = I.direct.large;
-        const all = [...D.bodies.flat(), ...s.others], beside = P.large(e, feet, all, D.lens, D.aspect).by;
-        // (between `pass` and `near` only one who stays counts, not one who walks by)
+        const all = [...D.bodies.flat(), ...s.others], beside = P.large(e, feet, all.slice(3), D.lens, D.aspect).by;
+        // (between `pass` and `near` only one who stays counts, not one who walks by; nor the lead, whom the picture is centred on)
         if (!beside || !this.nearBy || Math.hypot(beside[0] - this.nearBy[0], beside[2] - this.nearBy[2]) > L.rest) { this.nearBy = beside; this.nearSince = t; }
         this.largeSince = P.large(e, feet, all, D.lens, D.aspect, L.pass).too ? this.largeSince ?? t : null;
         const since = Math.min(this.largeSince ?? Infinity, beside ? this.nearSince : Infinity);
