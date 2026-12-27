@@ -57,6 +57,7 @@ pub use sim::said;
 pub mod seed_parts;
 pub mod setdown;
 pub mod shipping;
+pub mod shuts;
 pub mod slides;
 pub mod stalled;
 pub mod start;
