@@ -442,11 +442,16 @@ pub fn float_as_kinds(
     for op in &edit.ops {
         if let Op::Place { kind, fields, .. } = op
             && defined::is_definition(kind.as_str())
-            && let (Some(full), Some(Value::Bytes(b))) =
-                (defined::named(fields), fields.get(&defined::ENTRY))
+            && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
         {
-            let boat = defined::stored(full, b).is_some_and(|d| floats(&d.entry));
-            made.insert(full.to_owned(), boat);
+            // Its full name may be left to the world, which gives it only when it checks the edit.
+            let d = match defined::named(fields) {
+                Some(full) => defined::stored(full, b),
+                None => defined::read(b, &|_| false).ok().map(Arc::new),
+            };
+            if let Some(d) = d {
+                made.insert(d.full.clone(), floats(&d.entry));
+            }
         }
     }
     let mut known = |kind: &str, fields: &BTreeMap<u64, Value>| {
