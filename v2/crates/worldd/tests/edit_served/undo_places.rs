@@ -561,9 +561,10 @@ fn i11181_a_boat_farther_off_than_a_step_says_where_it_would_lie_right() {
     let name = format!(" {}", replica::world_model::show(boat));
     let (gap, x, z) = told("placed", &got, &name);
     assert_eq!((gap, x, z), first, "the check says what the edit says");
-    // Its side lies 2.6 m from the water's edge, and a body stands up to that edge.
-    assert!((2_300_000..2_900_000).contains(&gap), "{gap}");
-    assert!((8_400_000..8_900_000).contains(&x), "{x}");
+    // Its side lies 2.59 m from the water's edge. On a bare bank a body stands there with its middle, and the gap is
+    // counted from its rim, 0.33 m on.
+    assert!((2_200_000..2_300_000).contains(&gap), "{gap}");
+    assert!((8_880_000..8_980_000).contains(&x), "{x}");
     assert!(z.abs() < 500_000, "{z}");
     s.boards("farther off than a step", (&mut ada, a), boat);
     let node = Ref::Node(boat);
