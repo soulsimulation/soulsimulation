@@ -70,14 +70,16 @@ const WAYS: [string, [number, Says][], number, number[]?][] = [
   ['it walks up and sits down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:sit' }]], 7],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
 ];
+/** MOST=1: every figure, from three points of its idle turns, with the numbers. */
+const MOST = !!process.env.MOST;
 /** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, all else at 0.08. */
 const ONE_FRAME = .11;
 test('#11275: sitting down on the ground, a gesture there, falling asleep, waking, getting up and walking off are drawn without a jump, on the ground', async (t) => {
   setHumanGround(() => 0);
   try {
-    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) {
+    for (const name of Object.keys(CHARACTER_WIRE).filter((x) => MOST || x !== 'punk') as (keyof typeof CHARACTER_WIRE)[]) { // (that one is the casual figure in other clothes)
       const tpl = await template(name);
-      for (const [what, says, seconds, turns = [2.5, 5, 17.5]] of WAYS) await t.test(`${name}: ${what}`, () => {
+      for (const [what, says, seconds, turns = MOST ? [2.5, 5, 17.5] : [5]] of WAYS) await t.test(`${name}: ${what}`, () => {
         for (const phase of turns) {
           let last = new Map<string, THREE.Vector3>(), act = '', most = 0; const far: string[] = [], hips = new Map<string, number>();
           play(tpl, says, seconds, phase, (s, activity, views, id) => {
@@ -86,7 +88,7 @@ test('#11275: sitting down on the ground, a gesture there, falling asleep, wakin
             last = now; act = activity; hips.set(activity, now.get('Body')!.y);
             if (Math.round(s * 60) % 20 === 0) { const y = lowest(views, id); if (y < -.03 || y > (activity === 'walk' ? .07 : .04)) far.push(`${(y * 1000).toFixed(0)} mm over the ground at ${s.toFixed(2)} s, ${activity}`); }
           });
-          if (process.env.MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
+          if (MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
           assert.deepEqual(far, [], `${phase} s into the idle turns`);
           for (const [a, y] of hips) if (['sit-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < .12, `${a}: its hips ${y.toFixed(2)} m up`);
         }
