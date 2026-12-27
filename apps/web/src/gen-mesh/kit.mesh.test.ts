@@ -208,3 +208,11 @@ test('a from/to segment rising and sideways at once is drawn on from→to, not m
   assert.ok(worst < 0.1, `every vertex within the beam's half-diagonal of the from→to line (worst ${worst.toFixed(3)} m)`);
   assert.ok(Math.hypot(lowest.x - from[0], lowest.z - from[2]) < 0.15, 'the low end stands at from');
 });
+
+test('a plant that sways throws its shadow: trunk and foliage of the first kit form, and a small plant whole', () => {
+  const kit = (plant: 'tree' | 'small' | null) => { const program = kitArgs.parse({ shapes: [{ kind: 'cyl', at: [0, 1, 0], r: 0.1, h: 2, tint: 'bark', color: '#5a3d22' }, { kind: 'sphere', at: [0, 2.5, 0], r: 1, tint: 'leaf', color: '#4f7f3a' }, { kind: 'box', at: [0, 0.1, 0], size: [0.4, 0.2, 0.4], tint: 'pot', color: '#884422' }, { kind: 'box', at: [0, 3.8, 0], size: [0.2, 0.2, 0.2], color: '#ffe2a8', glow: 1 }] });
+    const root = buildKit(program, { materials: new MaterialLib(), tint: (_key: string, fallback: string) => fallback, params: {}, plant } as never); return Object.fromEntries(root.children.filter((o) => (o as THREE.Mesh).isMesh).map((o) => [o.name, o.castShadow])); };
+  assert.deepEqual(kit('tree'), { 'kit:solid trunk': true, 'kit:solid foliage': true, 'kit:solid': true, 'kit:glow': false });
+  assert.deepEqual(kit('small'), { 'kit:solid foliage': true, 'kit:glow': false });
+  assert.deepEqual(kit(null), { 'kit:solid': true, 'kit:glow': false });
+});

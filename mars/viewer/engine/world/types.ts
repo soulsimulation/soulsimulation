@@ -49,6 +49,8 @@ export type ComponentPhase =
   | 'installed'; // connected and self-supporting under the assembly rules
 
 export type HumanState = {
+  /** Nobody's body: a world has it as a thing, no Soul lives in it. Drawn as any other; Broadcast films no one in it. */
+  empty?: boolean;
   bodyMotionV1?: import('../bodies/motion.ts').BodyMotionState;
   /** Opt-in stopped-dock boarding and finite boat passenger frame. */
   boatPassenger?: { boatId: string; slotId: string; phase: 'boarding' | 'seated' | 'leaving'; localRoot: Vec3; relativeYaw: number };

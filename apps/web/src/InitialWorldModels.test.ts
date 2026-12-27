@@ -29,3 +29,23 @@ test('failed floater preparation stays isolated and can retry the missing model'
  fail=false;view.add('other',{family:'floater',model:'mycos'});await view.readyInitial(['other']);assert.equal(view.object('other')?.userData.bodyModel,'mycos');
  view.retryInitial(['broken']);await view.readyInitial(['broken']);assert.equal(view.object('broken')?.userData.bodyModel,'verdelis');view.dispose();
 });
+
+test('the first picture opens when a hovering body leaves, changes or has no model file; a file that fails still refuses, until Retry',async()=>{
+ const pending=new Map<string,{resolve:(x:unknown)=>void;reject:(e:Error)=>void}>(),loader={loadAsync:(url:string)=>new Promise((resolve,reject)=>pending.set(url,{resolve,reject}))};
+ const view=new FloaterView(new THREE.Group(),{baseUrl:'/characters/',loader:loader as never}),model=()=>{const scene=new THREE.Group();scene.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial()));return{scene};};
+ const loaded=(name:string)=>pending.get(`/characters/${name}.glb`)!.resolve(model()),turns=()=>new Promise(r=>setImmediate(r)),drawn=(id:string)=>view.object(id)?.userData.bodyModel;
+ // one leaves while its model loads: nobody waits for it, nor does Retry
+ view.add('leaves',{family:'floater',model:'verdelis'});const left=view.readyInitial(['leaves']);view.sync(new Map());loaded('verdelis');await left;
+ view.retryInitial(['leaves']);await view.readyInitial(['leaves']);assert.equal(view.has('leaves'),false);
+ // one is made anew with another body: waited for with its new load
+ view.add('changes',{family:'floater',model:'mycos'});let ready=false;const changed=view.readyInitial(['changes']).then(()=>{ready=true;});
+ view.add('changes',{family:'floater',model:'nyx'});loaded('mycos');await turns();assert.equal(ready,false);loaded('nyx');await changed;assert.equal(drawn('changes'),'nyx');
+ // one with no model file keeps its stand-in
+ view.add('plain',{family:'floater'});await view.readyInitial(['plain']);assert.equal(drawn('plain'),'stand-in');
+ // one made anew whose new file fails refuses, as any other, and Retry loads it again
+ view.add('fails',{family:'floater',model:'ada'});const failed=view.readyInitial(['plain','fails']);view.add('fails',{family:'floater',model:'kalama'});loaded('ada');await turns();pending.get('/characters/kalama.glb')!.reject(Error('fixture missing file'));
+ await assert.rejects(failed,/Required body fails could not be prepared/);view.retryInitial(['fails']);const again=view.readyInitial(['fails']);loaded('kalama');await again;assert.equal(drawn('fails'),'kalama');
+ // one that changes at every load is not waited for without end
+ let n=0;const flips=()=>{const at=n++;view.add('flips',{family:'floater',model:'verdelis',radius:.3+at*.01});if(at<50)void Promise.resolve().then(()=>turns()).then(flips);};flips();
+ await view.readyInitial(['flips']);view.dispose();
+});

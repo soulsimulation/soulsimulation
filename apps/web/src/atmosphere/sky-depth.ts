@@ -13,8 +13,16 @@ const USUAL = 0.99999, LONG = 0.999999, LONG_VIEW_M = 2450;
 export const BEFORE_SKY = 1.5e-6, RANGE_STEP = 4e-7;
 /** Where a long view ends whose land ends at `land` metres. */
 export const viewPast = (land: number): number => land * 1.3;
-export const skyDepth = (viewEnd: number): number => (viewEnd > LONG_VIEW_M ? LONG : USUAL);
+/** A world too large for the usual view of 2,400 m, which every other has: from every height, and with every look. */
+export const longView = (viewEnd: number): boolean => viewEnd > LONG_VIEW_M;
+export const skyDepth = (viewEnd: number): number => (longView(viewEnd) ? LONG : USUAL);
+/** How far a view that ends at `viewEnd` shows things at their own depth: what stands just before the sky (the mountains, the land that
+ *  goes on: gen-mesh/beyond.ts) covers the rest. */
+export const shownTo = (viewEnd: number): number => (longView(viewEnd) ? viewEnd : viewEnd * 0.88);
 export const SKY_DEPTH = { value: USUAL };
+/** Whether the page shows a world that needs a long view. By the page's own view: the small pictures of a place in God Mode are taken by
+ *  cameras that see 3 km and more in any world. */
+export const inLongView = (): boolean => SKY_DEPTH.value === LONG;
 
 /** The page's camera sees to `end` metres, if it doesn't yet, and the sky stands where its view needs it: also back where it
  *  was, when a small world follows a large one in the same page. */

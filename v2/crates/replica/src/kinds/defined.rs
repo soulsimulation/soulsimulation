@@ -41,12 +41,14 @@
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
 //!   one of the import's 1 to 27 (27 names the entry a thing borrows);
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
-//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
+//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates, or one of
+//!   whose own movements another definition names (#10933) (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
 //! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
-//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
+//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring; or, by the world's edit checker, that sets a
+//!   made thing a field its kind has not or a value the field does not take ([`super::state::made`], #11041).
 //!
 //! The record's `forms` are checked by the same entry checker content entries pass (the form runner's, which runs in
 //! the world's edit checker); the client's checker checks the rest.
@@ -81,11 +83,14 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 21] = [
+const SECTIONS: [&str; 22] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams",
+    "roams", "moves",
 ];
+/// What is said of a `vehicle` section, also where a file brings the record along.
+const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
+     stands where it is put; to drive, place a vehicle of the world's library";
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
 
@@ -119,6 +124,8 @@ pub struct Defined {
     /// What the kind is as ground cover, when its record says (`ground`, section 25, #8371), checked as a boot kind's
     /// is ([`crate::world_model::cover_of`]).
     pub cover: Option<crate::world_model::Cover>,
+    /// Its own movements (#10933, `moves`), each named `<full>/<movement>`, as `entry` names them in its steps and roles.
+    pub moves: Vec<crate::moves::Move>,
 }
 
 type Why = (&'static str, String);
@@ -377,8 +384,17 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     "one of required, replaceable, optional",
                 );
             }
-            if v.get("move").is_some() && !name(v.get("move")) {
-                return at(format!("{p}.move"), "a move of content/moves, by name");
+            let of_a_kind = |m: &Json| {
+                m.str()
+                    .is_some_and(|m| super::own_moves::parts(m).is_some())
+            };
+            if v.get("move")
+                .is_some_and(|m| !name(Some(m)) && !of_a_kind(m))
+            {
+                return at(
+                    format!("{p}.move"),
+                    "a movement by its name, or one of another kind by its full name",
+                );
             }
             if let Some(part) = v.get("part") {
                 let pp = format!("{p}.part");
@@ -610,7 +626,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
 }
 
 /// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), after the numbers with a rule of
-/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name.
+/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name, and its movements
+/// ([`super::own_moves::check`]), while it still names its own as it was sent.
 fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Defined, Why> {
     if sent.len() > ENTRY_MOST {
         return Err((
@@ -629,6 +646,10 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         .iter()
         .find(|(k, _)| !SECTIONS.contains(&k.as_str()))
     {
+        // #11169: whoever makes a cart or a boat to drive it is told what is so, and what to do.
+        if key == "vehicle" {
+            return invalid(OWN_VEHICLE);
+        }
         return invalid(format!("a creator's kind has no {key} section"));
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
@@ -728,6 +749,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     // From here on every amount is within its most, so the kind and the entry say the same.
     if new {
         numbers_within(&entry, "", TOP)?;
+        super::own_moves::check(&entry).or_else(invalid)?;
     }
     within_most(&mut entry);
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
@@ -737,7 +759,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                !["forms", "roles", "looks", "text", "card", "ground"].contains(&k.as_str())
+                !["forms", "roles", "looks", "text", "card", "ground", "moves"]
+                    .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
@@ -790,7 +813,14 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
+    // One walked along its line gets its floor from the world (#11070).
+    if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
+        kind.children.insert(super::ways::FLOOR.to_owned());
+    }
     let cover = cover_in(&entry, name)?;
+    // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
+    let moves = super::own_moves::moves(&entry, &full);
+    super::own_moves::resolve(&mut entry, &full);
     Ok(Defined {
         full,
         bytes,
@@ -798,6 +828,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         entry,
         state,
         cover,
+        moves,
     })
 }
 
@@ -827,10 +858,15 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
-/// [`numbers_within`]: no number past the most of its kind). A stored record is read by [`read`] alone, so a
-/// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
+/// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
+/// act is sent with; [`super::act_words`]: each made of words the world reads, and doing something; #10933,
+/// [`super::own_moves::check`]: its own movements within their limits, and every movement it names one there is). A
+/// stored record is read by [`read`] alone, so a revision kept before keeps its bytes and is still found (`stored`,
+/// [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, true)?;
+    acts_spelled(&d.entry)?;
+    super::act_words::acts_worded(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -1020,6 +1056,40 @@ pub const SLOT_PLACES_MOST: usize = 64;
 pub const PLACES_MOST: usize = 256;
 /// The most walk boxes a kind lists (#10391, `geometry.solids_mm`): the library's most is 7.
 pub const SOLIDS_MOST: usize = 64;
+
+/// A form and each argument it takes is asked for by its name, in one word (`fill:<thing> amount=2`): a small letter,
+/// then small letters, digits and `_`, as every kind of the library spells them. A name spelled otherwise is one no act
+/// can be sent with.
+fn acts_spelled(entry: &Json) -> Result<(), Why> {
+    let spelled = |name: &str| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && (name.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let names = |v: Option<&Json>| -> Vec<String> {
+        let all = v.and_then(Json::obj).unwrap_or(&[]).iter();
+        all.map(|(k, _)| k.clone()).collect()
+    };
+    let no = |what: &str, name: &str| {
+        // A long one is shown by its start, so the rule is still in the words however they are cut.
+        let mut shown: String = name.chars().take(40).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
+        invalid(format!(
+            "{what} {shown:?} is no name an act is sent with: a small letter first, then small letters, digits and _"
+        ))
+    };
+    for form in names(entry.get("forms")) {
+        if !spelled(&form) {
+            return no("the form", &form);
+        }
+        let takes = entry.get("forms").and_then(|f| f.get(&form)?.get("takes"));
+        if let Some(arg) = names(takes).iter().find(|a| !spelled(a)) {
+            return no(&format!("{form}'s argument"), arg);
+        }
+    }
+    Ok(())
+}
 
 /// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
 /// of them, and [`SOLIDS_MOST`] boxes.
@@ -1619,6 +1689,9 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
     Ok(())
 }
 
+/// The most full names said for a kind that a `create` names without its hash, or with another's.
+const FITS_SAID: usize = 3;
+
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
 /// ([`effect_words_checked`]), one that the world would refuse each time it ran `kind.effects` (#3697 review): a
 /// `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
@@ -1645,9 +1718,21 @@ pub fn effects_checked(
                 Some("create") => {
                     let made = e.get("kind").and_then(Json::str).unwrap_or("");
                     let Some(k) = kinds.get(made) else {
-                        return no(format!(
-                            "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
-                        ));
+                        // The kinds of that name here, each by the full name to write (#11041).
+                        let fits: Vec<&str> = (kinds.keys().map(String::as_str))
+                            .filter(|k| plain(k) == plain(made))
+                            .take(FITS_SAID)
+                            .collect();
+                        return no(if fits.is_empty() {
+                            format!(
+                                "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
+                            )
+                        } else {
+                            format!(
+                                "{form}: creates {made}: write the full name, {}",
+                                fits.join(" or ")
+                            )
+                        });
                     };
                     let into = e.get("into").and_then(Json::str).unwrap_or("");
                     if matches!(into, "actor_hand" | "here") {
@@ -2174,6 +2259,45 @@ mod tests {
                 "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
                 "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
         )
+    }
+
+    /// A form or an argument no act can be sent with is refused when the kind is defined, by its name; a record stored
+    /// before is read as it was.
+    #[test]
+    fn a_form_or_an_argument_no_act_can_name_is_refused() {
+        let sent = |form: &str, arg: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
+                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": 1}}],
+                        "takes": {{"{arg}": {{"type": "value", "of": ["low", "high"]}}}}}}}}}}"#
+            )
+        };
+        assert!(read_new(sent("light_2", "how").as_bytes(), &|_| false).is_ok());
+        for (form, arg, says) in [
+            ("light it", "how", "the form \"light it\" is no name"),
+            ("Light", "how", "the form \"Light\" is no name"),
+            ("2_light", "how", "the form \"2_light\" is no name"),
+            ("", "how", "the form \"\" is no name"),
+            (
+                "rest by the gate and wait a while until somebody comes",
+                "how",
+                "the form \"rest by the gate and wait a while until …\" is no name",
+            ),
+            (
+                "light",
+                "how much",
+                "light's argument \"how much\" is no name",
+            ),
+            ("light", "how=", "light's argument \"how=\" is no name"),
+        ] {
+            let (name, detail) = read_new(sent(form, arg).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{form} {arg}");
+            assert!(detail.starts_with(says), "{detail}");
+            assert!(
+                read(sent(form, arg).as_bytes(), &|_| false).is_ok(),
+                "a stored one"
+            );
+        }
     }
 
     /// #9535: a word the world does not know in an effect is refused when the kind is defined, with the word, where it
@@ -2931,6 +3055,27 @@ mod tests {
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
+    }
+
+    /// #11169: a thing of one's own to drive is refused in words that say what to do, defined by hand or brought by a
+    /// file; without the section it is taken, and what is no such record is refused as before.
+    #[test]
+    fn a_creators_own_vehicle_is_told_what_to_do() {
+        let cart = |vehicle: &str| {
+            format!(
+                r#"{{"format":"souls-entry/1","kind":"yard:cart","owner":"thing",{vehicle}"geometry":{{"bounds_mm":[900,1000,2000]}}}}"#
+            )
+        };
+        let driven = cart(r#""vehicle":{"drive":"driver","ground":"level"},"#);
+        for read in [read, read_new] {
+            assert_eq!(
+                read(driven.as_bytes(), &|_| false).err(),
+                Some(("kind.invalid", OWN_VEHICLE.to_owned()))
+            );
+            assert!(read(cart("").as_bytes(), &|_| false).is_ok());
+            let bare = read(b"eden:cart@12200000000000aa", &|_| false).unwrap_err();
+            assert!(bare.1.starts_with("not JSON"), "{bare:?}");
+        }
     }
 
     /// souls#7921: a role's `turn` is a state field and its value, as a part's `while`, or an enum field one of whose

@@ -33,6 +33,7 @@
 
 pub mod given;
 pub mod json;
+pub mod known;
 pub mod placed;
 
 use json::Json;
@@ -1518,7 +1519,11 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             kind_name(s(k, "name")?),
             s(k, "hash")?
         );
-        let (fname, kind) = name_kind(&line)?;
+        let (fname, mut kind) = name_kind(&line)?;
+        // A line says a floor only when one of the world's first things of the kind has one, and it is in the kind's
+        // hash. So that a house placed later has its rooms in every world, not only where one stood at the start, every
+        // kind of things may hold a floor, beside its line (`world_model::THINGS_HOLD`).
+        kind.children.insert(FLOOR.to_owned());
         kind_lines.push(line);
         rules.kinds.insert(fname.clone(), kind);
         kinds.insert(r.to_owned(), fname);
@@ -1718,6 +1723,13 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             }
             if let Some(w) = sh.get("width").and_then(Json::int) {
                 fields.insert(F_LINE_WIDTH, i(w));
+            }
+            // #4932: a way that is a road, and how it is driven.
+            if let Some(r) = sh.get("road") {
+                let says = r.arr().iter().map(|n| n.int().map(i));
+                let says = Value::Array(says.collect::<Option<_>>().ok_or("a road's numbers")?);
+                replica::road::read(&says)?;
+                fields.insert(replica::road::F_ROAD, says);
             }
         }
         if let Some(w) = t.get("water") {

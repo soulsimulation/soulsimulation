@@ -74,8 +74,10 @@ export type FollowFrame = {
    *  filmed alone, by where it is and where it walks. */
   past?: boolean;
 };
-/** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). */
-export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'>;
+/** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). `nearby`:
+ *  every body drawn, when `entities` leaves some out (Broadcast: those that are nobody's). They are only kept from in
+ *  front of the subject; no subject, partner or company is made of them. Follow never has it: its `entities` are all. */
+export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'> & { nearby?: FollowFrame['entities'] };
 
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
@@ -323,9 +325,9 @@ export class NewFollow {
     this.space.own = this.own;
     // #7906: the other bodies standing near, company included, so the camera frames the Soul with no one in front of
     // it (a ride is framed whole, its riders aboard it)
-    const others: Vec3[] = [];
-    if (kind !== 'ride') for (const id in f.entities) {
-      const e = f.entities[id];
+    const others: Vec3[] = [], drawn = f.nearby ?? f.entities;
+    if (kind !== 'ride') for (const id in drawn) {
+      const e = drawn[id];
       if (id === f.id || !e || !nodeFor(w, id) || Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]) > OTHERS_NEAR) continue;
       others.push([e.p[0], e.p[1], e.p[2]]);
     }

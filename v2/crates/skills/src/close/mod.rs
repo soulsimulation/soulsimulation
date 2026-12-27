@@ -58,7 +58,8 @@ use std::collections::BTreeMap;
 
 /// Walking pace, µm a second.
 pub const SPEED: i64 = 1_400_000;
-/// The most a follower or a body going near walks at while it closes, µm a second.
+/// The most a follower or a body going near walks at while it closes, µm a second (a follower in a world whose walk is
+/// its own: [`Follow::closing`]).
 pub const FAST: i64 = 2_400_000;
 /// The fastest gait on dry ground (`sim::gaits`' run), µm a second: a follower keeps up with a leader who runs.
 pub const FASTEST: i64 = 4_000_000;
@@ -449,6 +450,9 @@ pub struct Follow {
     /// quarter of that way nearer its place while its leader stood.
     asked: Option<(i64, Micros, i64)>,
     short: u32,
+    /// The most it goes at while it closes up on a leader no faster than that, µm a second: [`FAST`], or its world's
+    /// own ([`Follow::closing`]).
+    closing: i64,
 }
 
 impl Follow {
@@ -475,7 +479,18 @@ impl Follow {
             place: None,
             asked: None,
             short: 0,
+            closing: FAST,
         }
+    }
+
+    /// Closes up at `most` µm a second in place of [`FAST`], never over [`FASTEST`]: in a world whose walk is its own
+    /// (#8641), a follower no faster than its leader's walk would never catch it up. A place in a crew
+    /// ([`Follow::at`]) keeps [`FAST`]: a crew carries at the engine's own pace in every world.
+    pub fn closing(mut self, most: i64) -> Self {
+        if self.at.is_none() {
+            self.closing = most.min(FASTEST);
+        }
+        self
     }
 
     pub fn with_arrival(mut self, arrival: FollowArrival) -> Self {
@@ -703,7 +718,7 @@ impl Follow {
         let speed = if gap <= THERE && pace == 0 {
             0
         } else {
-            (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
+            (pace + gap * 2 / 3).clamp(0, pace.clamp(self.closing, FASTEST))
         };
         // Never through the leader's body: a way to the place that passes nearer its middle than [`KEEP_APART`]
         // goes round it instead, by a point on the circle of the place's width halfway to the place.
@@ -847,7 +862,8 @@ impl Skill for Follow {
             return Progress::Failed(name(NO_WAY));
         }
         // The leader's pace, plus the gap to the band's middle closed in a second and a half; at most the leader's
-        // gait (its pace, to the fastest gait), and never under FAST while it closes (0.135 G2: the leader's gait).
+        // gait (its pace, to the fastest gait), and never under its closing pace while it closes (0.135 G2: the
+        // leader's gait; [`Follow::closing`]).
         // #7183: and never less than closing to the gap in half a second, so a follower whose leader stops closes up to
         // its gap and stands there, not anywhere short of the band's middle.
         let speed = if behind <= near + THERE {
@@ -855,7 +871,7 @@ impl Skill for Follow {
         } else {
             (pace + (behind - mid) * 2 / 3)
                 .max((behind - near) * 2)
-                .clamp(0, pace.clamp(FAST, FASTEST))
+                .clamp(0, pace.clamp(self.closing, FASTEST))
         };
         let aim = self
             .route

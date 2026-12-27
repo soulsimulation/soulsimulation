@@ -1,0 +1,198 @@
+# The world programs for Apple silicon Macs (#8641), in one more file beside a published world kit:
+# souls-kit-<p.n>-darwin-arm64.tar.gz with its .sha256. With it a first world on such a Mac needs no Rust and no build
+# (docs/development.md, "A first copy without a build"). The kit itself is kit.yml's; what it holds:
+# docs/design/soul-repository.md, section 3.
+#
+# A run of its own, and no job of kit.yml: a release calls kit.yml, and a called workflow is finished when its last job
+# is, so a job here would hold the release's run, and with it the next release step and a rollback, until a Mac was
+# free and had built. This one starts when such a run is over and adds the file to the newest kit that
+# has none (of the last three). Red, it changes nothing: the kit is out without the file, its page says so, and the next
+# release run, or one started by hand, tries again.
+#
+# It costs nothing: standard hosted runners are free for a public repository, Macs too (never a larger one, those are
+# billed). About 15 minutes: 11 to build, as seen once on the 3 processors such a Mac has, and the rest on a second Mac.
+#   gh workflow run kit-mac.yml --ref main -f dry_run=true     (build and start them, publish nothing)
+#   gh workflow run kit-mac.yml --ref main -f kit=<p.n>        (add them to that kit; without it, the newest that has none)
+# On a pull request only when this file changes, and then as a dry run.
+name: kit-mac
+run-name: Mac programs for ${{ inputs.kit && format('kit {0}', inputs.kit) || 'a kit that has none' }}${{ (inputs.dry_run || github.event_name == 'pull_request') && ' (dry run)' || '' }}
+on:
+  workflow_run:
+    # the runs that publish a kit, by their names; a release calls release-v2, which calls kit
+    workflows: [kit, release, release-v2]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      kit:
+        description: The kit to add them to, as 2.51. Empty = the newest that has none
+        required: false
+        type: string
+      dry_run:
+        description: Build and start them from the commit this run is on, publish nothing
+        type: boolean
+        default: false
+  pull_request:
+    paths: [.github/workflows/kit-mac.yml]
+permissions:
+  contents: read
+# One at a time, and those that wait are all kept (else a waiting one goes when the next comes): a file under a kit is
+# published once and never replaced, since pins name it by hash.
+concurrency:
+  group: kit-mac-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
+  queue: max
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  which:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.kit.outputs.version }}   # empty: nothing to do. 0.0: a dry run, which no kit is numbered
+      sha: ${{ steps.kit.outputs.sha }}
+    steps:
+      - id: kit
+        name: Which kit has no Mac programs yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIT: ${{ inputs.kit }}
+          DRY_RUN: ${{ inputs.dry_run || github.event_name == 'pull_request' }}
+        run: |
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          if [ "$DRY_RUN" = true ]; then
+            { echo version=0.0; echo "sha=$GITHUB_SHA"; } >> "$GITHUB_OUTPUT"
+            say "A dry run at $GITHUB_SHA: it publishes nothing"; exit 0
+          fi
+          kits=$KIT
+          # The last three, newest first: a kit started by hand can come right after a release's
+          [ -n "$kits" ] || kits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/kit-" --jq '.[].ref' |
+            sed -nE 's#^refs/tags/kit-([0-9]+\.[0-9]+)$#\1#p' | sort -t. -k1,1nr -k2,2nr | sed -n 1,3p)
+          # One that cannot be read holds up no other; asked for by hand, it is an error
+          unread() { say "Kit $v cannot be read"; [ -z "$KIT" ]; }
+          for v in $kits; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::a kit is <protocol>.<n>, not '$v'"; exit 1; }
+            names=$(gh release view "kit-$v" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name') || { unread; continue; }
+            if grep -qxF "souls-kit-$v-darwin-arm64.tar.gz" <<< "$names"; then say "Kit $v has its Mac programs"; continue; fi
+            gh release download "kit-$v" -R "$GITHUB_REPOSITORY" -p kit.json -O "$RUNNER_TEMP/kit-$v.json" || { unread; continue; }
+            if ! jq -e '.sources' "$RUNNER_TEMP/kit-$v.json" > /dev/null; then
+              say "Kit $v does not say which sources it was built from (older than #8641): it gets no Mac programs"; continue
+            fi
+            { echo "version=$v"; echo "sha=$(jq -r .commit "$RUNNER_TEMP/kit-$v.json")"; } >> "$GITHUB_OUTPUT"
+            say "Kit $v has no Mac programs yet: they are built now"; break
+          done
+
+  programs:
+    needs: which
+    if: ${{ needs.which.outputs.version != '' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.which.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.which.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Build the world programs, as kit.yml does
+        working-directory: v2
+        run: |
+          start=$(date +%s)
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p directoryd --bin register-world
+          cargo build --release --locked -p assets --bin assets-check
+          echo "Built in $(( $(date +%s) - start )) s on macOS $(sw_vers -productVersion), $(sysctl -n hw.ncpu) processors" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pack, and start a world program from the file
+        run: |
+          of=(--version "$VERSION")
+          if [ "$VERSION" != 0.0 ]; then   # the pack refuses programs of other sources than the kit's
+            curl -sSfL --retry 3 -o "$RUNNER_TEMP/kit.json" "https://github.com/$GITHUB_REPOSITORY/releases/download/kit-$VERSION/kit.json"
+            of=(--kit "$RUNNER_TEMP/kit.json")
+          fi
+          node tools/kit/pack.mjs programs "${of[@]}" --platform darwin-arm64 --bin v2/target/release --out "$RUNNER_TEMP/mac" | sed "s#$RUNNER_TEMP/mac/##" | tee -a "$GITHUB_STEP_SUMMARY"
+          node tools/kit/pack.mjs check "$RUNNER_TEMP/mac/souls-kit-$VERSION-darwin-arm64.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-mac
+          path: ${{ runner.temp }}/mac
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  # Apart from the build, so that no program of a build is ever beside a token that may write.
+  publish:
+    needs: [which, programs]
+    if: ${{ needs.which.outputs.version != '0.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read     # the build's file
+      contents: write   # the kit's release gets it
+    steps:
+      - name: Add the file to the kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.which.outputs.version }}
+        run: |
+          f="souls-kit-$VERSION-darwin-arm64"
+          gh run download "$GITHUB_RUN_ID" -n kit-mac -D "$RUNNER_TEMP/mac"
+          cd "$RUNNER_TEMP/mac"
+          sha256sum -c "$f.sha256"
+          # A job of an older run, run again, finds the file there. Its own build has another sum: that one stays out
+          names=$(gh release view "kit-$VERSION" --json assets --jq '.assets[].name')
+          if grep -qxF "$f.tar.gz" <<< "$names"; then echo "Kit $VERSION has its Mac programs already: nothing added" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          # The sum first, so that whoever finds the file finds its sum. The file itself is never written over.
+          gh release upload "kit-$VERSION" "$f.sha256" --clobber
+          gh release upload "kit-$VERSION" "$f.tar.gz"
+          echo "Added to kit-$VERSION: $(cat "$f.sha256")" >> "$GITHUB_STEP_SUMMARY"
+
+  # A Mac that built nothing. Nothing waits for it: it says whether what is out works for somebody else.
+  another-mac:
+    needs: [which, programs, publish]
+    if: ${{ !cancelled() && needs.programs.result == 'success' && needs.publish.result != 'failure' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      VERSION: ${{ needs.which.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.which.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The programs start here too, unsigned as they are (dry run)
+        if: ${{ needs.which.outputs.version == '0.0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n kit-mac -D "$RUNNER_TEMP/mac"
+          f="$RUNNER_TEMP/mac/souls-kit-$VERSION-darwin-arm64.tar.gz"
+          echo "macOS $(sw_vers -productVersion), $(spctl --status 2>&1 || true); marks on the file: $(xattr "$f" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+          node tools/kit/pack.mjs check "$f" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: A first world from the published kit, without Rust
+        if: ${{ needs.which.outputs.version != '0.0' }}
+        run: |
+          # As a stranger has it: no Rust, no sign-in, and not CI, where run.sh fetches no kit
+          PATH=$(node -p 'process.env.PATH.split(":").filter((d) => !require("fs").existsSync(d + "/cargo")).join(":")')
+          unset CI
+          log="$RUNNER_TEMP/copy.log"; start=$SECONDS
+          v2/tools/dev/run.sh --copy pond-village > "$log" 2>&1 & copy=$!
+          until grep -q '^end ' "$log"; do
+            if ! kill -0 "$copy" 2> /dev/null || [ $(( SECONDS - start )) -gt 900 ]; then cat "$log"; echo "::error::no first world from kit $VERSION"; exit 1; fi
+            sleep 1
+          done
+          took=$(( SECONDS - start )); cat "$log"
+          grep -q "engine's programs are here (kit $VERSION)" "$log"
+          soul=$(sed -n 's/^soul  \(.*\) look  .*/\1/p' "$log")
+          "$soul" act life:join --wait
+          "$soul" act bank-bench --wait
+          "$soul" look | tee "$RUNNER_TEMP/look.txt"
+          grep -Eq '"bank-bench \([^,]*, [0-2]\.[0-9]+ m\)"' "$RUNNER_TEMP/look.txt" || { echo "::error::the Soul is not at the bench"; exit 1; }
+          kill -TERM "$copy"; wait "$copy" || true
+          echo "A first world from kit $VERSION in $took s, on macOS $(sw_vers -productVersion) ($(spctl --status 2>&1 || true)), without Rust; its Soul walked to the bench" >> "$GITHUB_STEP_SUMMARY"

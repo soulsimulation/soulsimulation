@@ -115,6 +115,10 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
   };
   visit(scene); return { ground, standing };
 }
+/** Paths, squares and the like, as gen-mesh names them. People laid them: never the land's own earth, though a world with pale
+ *  ground tiles has a land in just the colour of stone flags, and they went under the ground with only their joints left. */
+const LAID = ['road *', 'plaza *', 'pitch *', 'parking *', 'railway *', 'bridge *', 'deck *', 'pier *'];
+export const laidByHand = (mesh: THREE.Mesh) => lookMatches(LAID, null, mesh);
 /** Meshes by name. */
 function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
   const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
@@ -133,16 +137,19 @@ export function overPicture(land: readonly THREE.Material[], picture: THREE.Obje
 }
 /** The page draws its picture of the far land at this place in the order, just before the sky. */
 const PICTURE_ORDER = 1e6 - 1, UNSEEN = 4;
+/** The land past the view's end that the page draws under its picture (gen-mesh/beyond.ts) gives way to it too. */
+let hidden: THREE.Object3D | null = null;
+function showBeyond(scene: THREE.Scene | null) { if (hidden) hidden.visible = true; hidden = scene?.getObjectByName('far land: beyond') ?? null; if (hidden) hidden.visible = false; }
 /** In place of the page's picture of the far land, the land itself; or that picture given back. */
 function paintSkyline(scene: THREE.Scene, on: boolean) {
   const picture = on ? scene.getObjectByName('panorama')?.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined : undefined;
-  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
+  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { showBeyond(null); skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
   if (!picture || skyline || picture.geometry === refused || !(picture.material as THREE.ShaderMaterial).uniforms?.uBase) return;
   const ranges = rangesOf(picture.geometry); if (!ranges) { refused = picture.geometry; return; }
   if (!plain) { plain = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); plain.name = 'look ground far'; farGround(plain); grounds.add(plain); farLand.add(plain); }
   // the ground's own colour out there is that of the picture's plain
   const far = picture.geometry.attributes.far, colour = picture.geometry.attributes.color; for (let i = 0; i < far.count; i++) if (far.getZ(i) < 0) { plain.color.setRGB(colour.getX(i), colour.getY(i), colour.getZ(i)); break; }
-  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group);
+  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group); showBeyond(scene);
 }
 /** Towards the sun as the page has set it; null: it has not yet. */
 function sunIn(scene: THREE.Scene): THREE.Vector3 | null {
@@ -190,7 +197,7 @@ export function undress(things = false) {
   if (back) dressing.count++;
 }
 function forget(scene?: THREE.Scene) {
-  strewn?.dispose(scene); strewn = null;
+  strewn?.dispose(scene); strewn = null; showBeyond(null);
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
@@ -232,7 +239,7 @@ registerLookFrame({
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); const lands = v.earth ? landColours(found.ground.filter((m) => !Array.isArray(m.material) && !lookMatches(v.tended, m.material, m)), u.uGroundEarth.value) : [];
-        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
+        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => !laidByHand(m) && ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }

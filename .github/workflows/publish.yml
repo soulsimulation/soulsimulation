@@ -33,6 +33,9 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+  # Each address of a site gets 2.5 s to connect, not Node's 250 ms, which a slow first answer can exceed; the job then failed
+  # (ETIMEDOUT) before it had looked at anything. No check's own time limit changes.
+  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=2500
 # #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
 defaults:
   run:

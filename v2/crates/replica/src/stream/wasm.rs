@@ -286,10 +286,11 @@ pub fn history_at(
 }
 
 /// One validated public bundle's exact native-time node timeline. CBOR: {1: from µs, 2: initial nodes,
-/// 3: [{1: at µs, 2: replacement nodes, 3: removed ids}], 4: bundle start, 5: length, 6: to µs,
-/// 7: [records replayed, candidate node inspections, output node rows], 8: [how many records were older than the one
-/// before them, or than the bundle's start, and are played at that one's time, the sequence of the first], when any was
-/// (#10251)}. Nodes have historyAt's shape.
+/// 3: [{1: at µs, 2: replacement nodes, 3: removed ids, 4: [[id, field, [row, ...]], ...]}], 4: bundle start, 5: length,
+/// 6: to µs, 7: [records replayed, candidate node inspections, output node rows], 8: [how many records were older than
+/// the one before them, or than the bundle's start, and are played at that one's time, the sequence of the first], when
+/// any was (#10251)}. Nodes have historyAt's shape. A moment's 4, when there is any: a node that changed only in some rows
+/// of one field, each in place of the row with its first two values.
 /// Memory is replay state plus input and requested changes. This is not mobile cost qualification.
 #[wasm_bindgen(js_name = historyTimeline)]
 pub fn history_timeline(

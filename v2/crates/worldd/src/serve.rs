@@ -11,9 +11,10 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
-//!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
-//!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
+//!   lines for the creator's local checks of the existing boot registrations and admissions, and the one
+//!   `# souls-things-hold <plain name>` line that says what every kind of things may hold, a floor. A fork's is
+//!   written at the fork from its template and kept by each start: a kind its header pins that a later build makes by
+//!   another revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
 //!   `activities.json`
 //!   (written at each start, [`served_activities`]): the activities as this start serves them, which the gateway
 //!   hands its clients with the entries.
@@ -118,6 +119,8 @@
 
 // The process reads the wall clock once for the stream's anchor (V1 rule 5); the engine never does.
 #![allow(clippy::disallowed_methods)]
+
+mod past_uploads;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -394,9 +397,9 @@ const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 6
 /// shipper's refused push while the world runs). The process
 /// ends with it by name (`worldd serve: <refusal>`, exit 1) as a refused start did before; the unit restarts it.
 fn refused_at_start(e: Refusal) -> ! {
-    // R18: start-up errors are written so that a closed stderr cannot panic the thread that says them.
-    let _ = writeln!(std::io::stderr(), "worldd serve: {}", refusal(e));
-    std::process::exit(1)
+    // R18: a closed stderr cannot panic the thread that says it; #6395: after the lines still queued.
+    let line = format!("worldd serve: {}", refusal(e));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// R18: the shipping thread (the claim, then the forwarding of records) or the shipper's own thread panicked. Before
@@ -404,9 +407,8 @@ fn refused_at_start(e: Refusal) -> ! {
 /// marks would freeze, the log would grow for ever and acts with stakes would wait for ever. The process ends by name,
 /// `worldd serve: shipping-panicked: <message>`, exit 1, and the unit restarts it.
 fn shipping_panicked(panic: &(dyn std::any::Any + Send)) -> ! {
-    let said = panic_said(panic);
-    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
-    std::process::exit(1)
+    let line = format!("worldd serve: shipping-panicked: {}", panic_said(panic));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// What a caught panic said; empty when it said no words.
@@ -960,6 +962,13 @@ fn build_from(
             ));
         }
     }
+    // Every kind of things may hold a floor (`import_eden::load_with`), which a kind's own line need not say.
+    kinds_text.push_str(&format!(
+        "{}{}\n",
+        replica::world_model::THINGS_HOLD,
+        import_eden::FLOOR
+    ));
+    kinds_text.push_str(&format!("{}\n", replica::world_model::TAKES_STOOD));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
@@ -1225,6 +1234,38 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
                 .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
         }
     }
+}
+
+/// The kinds the release knows and this world does not have (#11113, `import_eden::known`): each has its rules here and
+/// its line in the kinds text, and none is of the world until its creator has it defined by its pin (`replica::edit`).
+/// One of a name the world has already, by any pin, is the world's. A pin written in the world when a release knew
+/// the kind by another keeps its rules. `tree` is the world as its log leaves it.
+fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
+    use replica::world_model::{known_kinds, take_known, things_admit};
+    let defined: Vec<String> = replica::kinds::defined::nodes(tree)
+        .into_iter()
+        .map(|(_, full, _)| full)
+        .collect();
+    let has: std::collections::BTreeSet<String> =
+        (built.header.kinds.iter().map(|k| plain(k.as_str())))
+            .chain(built.rules.kinds.keys().map(|k| plain(k)))
+            .map(str::to_owned)
+            .collect();
+    let text: String = import_eden::known::known()?
+        .iter()
+        .filter(|k| !has.contains(plain(&k.pin)))
+        .map(import_eden::known::Known::line)
+        .collect();
+    let mut known = known_kinds(&text).map_err(|e| format!("the known kinds: {e:?}"))?;
+    things_admit(&mut known, import_eden::FLOOR);
+    take_known(
+        defined.iter().map(String::as_str),
+        &known,
+        &mut built.rules.kinds,
+    );
+    built.kinds_text.push_str(&text);
+    built.rules.kinds.append(&mut known);
+    Ok(())
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1600,11 +1641,14 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             .filter(|(k, _)| plain(k) == plain(pin.as_str()))
         {
             if let Some(now) = built.rules.kinds.get(made) {
+                // A floor is not of that name but of every kind of things: it is let in below, if this is one.
+                let added = now.children.difference(&read.children);
                 kind.children
-                    .extend(now.children.difference(&read.children).cloned());
+                    .extend(added.filter(|c| *c != import_eden::FLOOR).cloned());
             }
         }
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
+        replica::world_model::things_admit(&mut built.rules.kinds, import_eden::FLOOR);
         added.push_str(line);
         added.push('\n');
         replacing.push((*pin).clone());
@@ -4424,6 +4468,8 @@ struct Off {
     /// The log compactor's floors from here (#3837): the shipper's marks, and how far the archive has closed.
     mark: shipping::Mark,
     floor: Option<crate::compactor::Archive>,
+    /// A fork's first checkpoint, kept in its folder until its archive's head is in the store (#10936).
+    origin: Option<sim::checkpoint::First>,
 }
 
 impl Off {
@@ -4732,6 +4778,8 @@ fn archive_parts(
     let (mut kept, mut looked) = (false, None);
     // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
     let (most, mut weighed, mut refused) = (history_most(), None, false);
+    // Which uploads the recorded past needs, for the gateway (`past_uploads`).
+    let mut uploads = past_uploads::Told::beside(&feed.log.path);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4808,6 +4856,13 @@ fn archive_parts(
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        // None while a record waits to be taken, so what is written holds every name the world had until then.
+        if let Some(to) = feed.handover.taken_to()
+            && let (Some(real), Some(names)) = (a.real_at(to), a.past_uploads())
+        {
+            let ahead = measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+            uploads.tell(past_uploads::on_machine(real, ahead), names);
         }
         if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
             older_go(&mut a, std::time::Instant::now(), &mut kept);
@@ -5318,6 +5373,7 @@ fn off_machine(
     .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
+    let mut origin = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base, cut| Feed {
         rx,
@@ -5337,6 +5393,10 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
+        // Until the archive's head is in the store, a start reads this base from the folder's first checkpoint, so that
+        // one stays (#10936).
+        let from = sim::checkpoint::First::default();
+        origin = Some(from.clone());
         let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
@@ -5346,6 +5406,7 @@ fn off_machine(
                 closed_kinds.clone(),
                 kept.clone(),
             )?;
+            from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -5440,6 +5501,7 @@ fn off_machine(
         archive_base,
         mark,
         floor: archive_floor,
+        origin,
     };
     // Every record to both: the shipper passes over those under its claim's start, which it learns on its own thread.
     log.each_from(first, &mut |record, bytes| {
@@ -5473,9 +5535,11 @@ fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<Stri
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
 fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
-    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let bucket = supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?;
+    let store = Arc::new(Patient::new(bucket));
+    let roles = Arc::clone(&store);
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
-    let read = Arc::new(move || directory_creator_of(&store, &lineage, zone));
+    let read = Arc::new(move || directory_creator_of(&*store, &lineage, zone));
     let admission = Arc::clone(&read);
     // R17: one try at the start: the list and the name record, two reads of up to the client's 5 s each, so about 10 s
     // at most before listening. A store that does not answer starts the world with no creator known (edits fail
@@ -5495,10 +5559,17 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         }
         Err(e) => return Err(refusal(e)),
     };
-    let creator = Arc::new(Creator::with_reader(
+    let creator = Creator::with_reader(
         (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
-    ));
+    )
+    // The site's operators, read from the same store, and only when one edits.
+    .with_operators(Arc::new(move |principal| {
+        directoryd::accounts::operators::operator_of(&*roles, principal)
+            .map(|o| o.is_some())
+            .map_err(|e| e.name)
+    }));
+    let creator = Arc::new(creator);
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
     println!("creator: {}", say(first));
     let watched = Arc::clone(&creator);
@@ -5557,7 +5628,7 @@ fn serve(args: &[String]) -> R<()> {
     let dir = PathBuf::from(arg(args, "--dir").ok_or(
         "usage: worldd serve --dir <world folder> [--socket <path>] [--checkpoint-every <bytes>] \
          [--compact-after <bytes>] [--store <store>] [--machine <name>] [--directory <file>] [--rate <num>/<den>] \
-         [--sleep <alarm socket> [--world-name <name>]]",
+         [--sleep <alarm socket> [--world-name <name>]] [--addons]",
     )?);
     // A folder whose restore was cut off lacks files that no later check names (#9580): it is not started.
     directoryd::backup::finished(&dir).map_err(refusal)?;
@@ -5667,6 +5738,8 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("name").and_then(Json::str) != Some(name.as_str()) {
         return Err("world-identity-mismatch".into());
     }
+    // #10197: what its operator asked of the world's tiles: the world is copied as it stands before anything writes it.
+    let tiles = crate::turning::begin(&dir, &name);
     let moves = match std::fs::read_to_string(dir.join("moves.json")) {
         Ok(t) => json::parse(&t)?,
         Err(_) => Json::Obj(Vec::new()),
@@ -5891,6 +5964,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #10197: tried on a copy in memory here, before the world is anyone's; the first tick writes it.
+    let turn = tiles.settle(&built.header, &town.tree);
+    stamp("tiles");
     // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
     // from, not the world's first record, which a compacted log no longer holds.
     let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
@@ -5962,6 +6038,7 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    known_kinds(&mut built, &town.tree)?;
     // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
     // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
     // built, before those pins were added (#9050), so the commit lends its places as the write does.
@@ -6190,6 +6267,7 @@ fn serve(args: &[String]) -> R<()> {
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
         Some(spec) => {
+            past_uploads::recording(&dir);
             let machine = arg(args, "--machine")
                 .cloned()
                 .or_else(|| std::env::var("WORLDD_MACHINE").ok())
@@ -6217,7 +6295,10 @@ fn serve(args: &[String]) -> R<()> {
             )?;
             (Some(off), with)
         }
-        None => (None, directoryd::backup::With::default()),
+        None => {
+            past_uploads::none(&dir);
+            (None, directoryd::backup::With::default())
+        }
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -6249,6 +6330,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
+    cfg.first_checkpoint = off.as_ref().and_then(|o| o.origin.clone());
     cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
@@ -6339,6 +6421,10 @@ fn serve(args: &[String]) -> R<()> {
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
+    if let Some((turn, watch)) = turn {
+        cfg.turn = Some(turn);
+        crate::turning::watch(watch);
+    }
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
     // left no creator known until it does, so edits fail closed meanwhile.
@@ -6404,6 +6490,21 @@ fn serve(args: &[String]) -> R<()> {
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
 
+    // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
+    // at those its root says.
+    cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
+        eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
+        None
+    });
+    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
+    // that does not read leaves the rule the root names.
+    cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
+        dir: dir.clone(),
+        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
+            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
+            None
+        }),
+    });
     let ground = built.ground;
     cfg.join = Some(Join {
         entry: (ground, birth),
@@ -6615,6 +6716,7 @@ fn serve(args: &[String]) -> R<()> {
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
     let stream_handed = Arc::clone(&stream_hand);
+    let archive_handed = off.as_ref().map(|o| Arc::clone(&o.handover));
     let mut stream_log = LogReader {
         path: disk.path.clone(),
         at: disk.tail,
@@ -6652,6 +6754,9 @@ fn serve(args: &[String]) -> R<()> {
                         worldd::stalled::remove(&dir);
                     }
                     stream_handed.handed_to(to);
+                    if let Some(archive) = &archive_handed {
+                        archive.handed_to(to);
+                    }
                 }
             }
         })
@@ -8218,6 +8323,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in [
             (0, &part, false),
@@ -8244,6 +8350,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in
             [(10, &input, true), (11, &part, false), (12, &part, false)]
@@ -8362,6 +8469,7 @@ mod tests {
             archive_base: 0,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
@@ -8689,6 +8797,7 @@ mod tests {
                 archive_base: 0,
                 mark: shipping::Mark::default(),
                 floor: None,
+                origin: None,
             };
             AtWork {
                 off,
@@ -11782,6 +11891,11 @@ mod tests {
             }
             assert!(measures::HISTORY_EXPORT.count() >= before + run);
         }
+        let left_out = format!("bundles/00000000/{began:020}");
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&left_out, "again"),
+            "said, and by its name"
+        );
         let _ = std::fs::remove_dir_all(&world.dir);
     }
 
@@ -12491,6 +12605,17 @@ mod tests {
             built.kinds_text.starts_with(&prefix),
             "imported kind bytes are unchanged"
         );
+        // What every kind of things may hold is said once, beside the lines, and holds for each.
+        let hold = format!(
+            "{}{}",
+            replica::world_model::THINGS_HOLD,
+            import_eden::FLOOR
+        );
+        assert_eq!(built.kinds_text.lines().filter(|l| *l == hold).count(), 1);
+        for (name, kind) in &built.rules.kinds {
+            let takes = kind.children.contains(import_eden::FLOOR);
+            assert!(takes || kind.owner != "thing", "{name}");
+        }
         let mut exported = std::collections::BTreeMap::new();
         for line in built.kinds_text.lines() {
             exported.extend(parse_kinds(line).expect("a kind or boot annotation"));
@@ -13410,9 +13535,11 @@ mod header_tests {
             let taken = kept_revisions(&text, &world, &mut b);
             assert_eq!(taken.len(), kept.len(), "{case}: every kept pin taken");
             for (l, p) in kept.iter().zip(&pins) {
+                // As kept, and it may hold a floor like every kind of things.
+                let mut as_kept = parse_kinds(l).unwrap();
+                replica::world_model::things_admit(&mut as_kept, import_eden::FLOOR);
                 assert_eq!(
-                    b.rules.kinds[p],
-                    parse_kinds(l).unwrap()[p],
+                    b.rules.kinds[p], as_kept[p],
                     "{case}: {p} keeps its kept reading"
                 );
                 assert!(
@@ -13978,6 +14105,31 @@ mod header_tests {
     /// #6802 (A5): a creator's definition of the same plain name as a kind the release added is the world's: the
     /// added kind is not defined beside it (the start says `kinds.added-clash`) and stays unmade here; another added
     /// kind is defined.
+    /// #11113: the release's known kinds are in a world's rules and its kinds text, and not among the world's own; one
+    /// whose name the world has is the world's, and a pin an earlier list gave keeps its rules.
+    #[test]
+    fn a_known_kind_has_rules_and_is_none_of_the_worlds_until_defined() {
+        let mut b = built();
+        let list = import_eden::known::known().unwrap();
+        let (mine, other) = (list[0].pin.clone(), list[1].pin.clone());
+        let theirs = pin(plain(&mine), 5);
+        let thing = b.rules.kinds.values().find(|k| k.owner == "thing").cloned();
+        b.rules.kinds.insert(theirs.clone(), thing.unwrap());
+        let header = b.header.clone();
+        let tree = Replica::start(b.header.stored()).unwrap();
+        known_kinds(&mut b, tree.tree()).unwrap();
+        assert!(!b.rules.kinds.contains_key(&mine), "the world has {theirs}");
+        assert_eq!(b.rules.kinds[&other].slots.len() as u64, list[1].slots);
+        assert!(b.header == header, "none is pinned");
+        let read = replica::world_model::known_kinds(&b.kinds_text).unwrap();
+        assert!(read.contains_key(&other) && !read.contains_key(&mine));
+        assert!(!parse_kinds(&b.kinds_text).unwrap().contains_key(&other));
+        let was = pin(plain(&other), 5);
+        let mut kinds = BTreeMap::new();
+        replica::world_model::take_known([was.as_str()].into_iter(), &read, &mut kinds);
+        assert_eq!(kinds.get(&was), Some(&read[&other]));
+    }
+
     #[test]
     fn a_creators_kind_of_an_added_kinds_name_is_kept_and_the_added_one_is_not_defined() {
         use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
@@ -14084,6 +14236,8 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
+    mod paces_tests;
+
     use super::*;
     use replica::edit::wire::{VERB, parameters};
     use replica::edit::{Op, Ref, Spot};
@@ -14364,8 +14518,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,

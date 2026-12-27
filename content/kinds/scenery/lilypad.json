@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:lilypad",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Lily pads that float on a pond.",
+    "plant": "plant",
+    "water_lily": "water lily",
+    "lily_pads": "lily pads",
+    "lilies": "lilies"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["water_lily", "lily_pads", "lilies"] }
+}

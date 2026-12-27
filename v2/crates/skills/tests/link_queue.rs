@@ -72,6 +72,9 @@ impl Host for Ground {
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
             Ask::Toward { to, .. } => Some(Answer::Point(*to)),
+            Ask::Near { radius } if apart(self.at, self.rest) > *radius => {
+                Some(Answer::Near(Vec::new()))
+            }
             Ask::Near { .. } => Some(Answer::Near(vec![Near {
                 id: resting(),
                 position: self.rest,
@@ -236,4 +239,16 @@ fn c7359_with_no_answer_from_the_world_a_waiter_stands_as_before() {
     assert_eq!(at, Vec3::new(0, 0, -800_000), "it stands where it waits");
     assert_eq!(apart(at, rest), 468_000);
     assert!(!moved);
+}
+
+/// #10258: a walker given a new route while it stands on the link's very end, with nobody near, knows no way back: it
+/// still leaves the mouth. Before, it stood there for ever, and nobody could be let in from the far end.
+#[test]
+fn i10258_a_waiter_alone_on_the_links_end_leaves_the_mouth() {
+    let far = Vec3::new(100_000_000, 0, 0);
+    let (at, moved, _, most) = wait_near(None, Vec3::ZERO, far);
+    println!("#10258 alone on the end: ends at {at:?}");
+    assert!(apart(at, Vec3::ZERO) >= KEEP, "out of the mouth: {at:?}");
+    assert!(most <= QUEUE, "in the queue still: {most}");
+    assert!(!moved, "then it stands");
 }

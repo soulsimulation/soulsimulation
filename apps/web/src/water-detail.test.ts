@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
+import {GLINT_HUE,glintUnder} from './glint-hue.ts';
 import {waterMaterial,waterMesh} from './gen-mesh/water.ts';
 import {fallingWaterMaterial} from './fx/water.ts';
 import {installAtmosphereChunks,MIST} from './atmosphere/chunks.ts';
@@ -30,7 +31,7 @@ void test('new-engine water material: ripples perturb the lit normal after its o
  const g=new THREE.PlaneGeometry(20,20);g.rotateX(-Math.PI/2);const mesh=waterMesh(g,waterMaterial({color:'#123456'}),'entity-water');
  const root=new THREE.Group();root.add(mesh);root.updateMatrixWorld(true);
  const [r]=findWaterRegions(root);assert.ok(r);assert.ok(Math.abs(r.level)<1e-9);
- assert.equal(patchWaterSurface(mesh.material as THREE.Material),'standard');const s=compile(mesh.material as THREE.Material,'physical');
+ assert.equal(patchWaterSurface(mesh.material as THREE.Material),null,'it has them since it was made');const s=compile(mesh.material as THREE.Material,'physical');
  const own=s.fragmentShader.indexOf('vec3 wn = normalize'),mine=s.fragmentShader.indexOf('vec3 edenSw=waterSwim(vWaterSurfW)');
  assert.ok(own>0&&mine>own,'swimmer slope follows the material\'s own wave normal');
  assert.ok(s.fragmentShader.indexOf('waterGlitter(vWaterSurfW')<s.fragmentShader.indexOf('#include <tonemapping_fragment>'));
@@ -44,9 +45,33 @@ void test('W5 fog: the still-water glint cap comes before the fog, so a far lake
   assert.equal(f.slice(f.indexOf('#include <dithering_fragment>')).includes('min(gl_FragColor'),false,'nothing clamps the fogged colour');}
 });
 
+void test('#10836: under a low sun the glint keeps its hue, from 20 degrees up it is what it was, and between them nothing jumps',()=>{
+ // the material's own text, run as script: the limits, and sameHue line by line
+ const s=compile(waterMaterial({flow:0}),'physical'),f=s.fragmentShader,river=compile(waterMaterial({flow:0.7}),'physical').fragmentShader;assert.equal(s.uniforms.uGlintHue,GLINT_HUE);
+ const body=/vec3 sameHue\(vec3 c, vec3 most\)\{ const vec3 eye = vec3\(([^)]+)\); if \(uGlintHue <= 0\.0\) return most;\s+return mix\(min\(c, most\), c \* (.+), uGlintHue\); \}/.exec(f);
+ assert.ok(body,'one factor for all channels');assert.ok(river.includes(body[0]));
+ type C=readonly number[];const eye=body[1].split(',').map(Number),dot=(a:C,b:C)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const factor=new Function('c','most','eye','dot','min','max',`return ${body[2].replace(/c\.([rgb])/g,(_,k:string)=>`c[${'rgb'.indexOf(k)}]`)}`) as (...a:unknown[])=>number;
+ const cut=f.slice(f.indexOf('gl_FragColor.rgb = min('),f.indexOf('#include <fog_fragment>')),limits=[...cut.matchAll(/vec3\(([\d., ]+)\)/g)].map(m=>m[1].split(',').map(Number));
+ assert.deepEqual(limits,[[0.58,0.74,0.84],[0.7,0.8,0.87],[0.42,0.56,0.66]],'the limits water had before');assert.equal(cut.split('sameHue(gl_FragColor.rgb, ').length,3,'rivers and still water');
+ const before=(c:C,most:C)=>c.map((v,i)=>Math.min(v,most[i]));
+ const drawn=(c:C,most:C,deg:number)=>{glintUnder(deg);const w=GLINT_HUE.value;if(w<=0)return before(c,most);const k=factor(c,most,eye,dot,Math.min,Math.max);return c.map((v,i)=>Math.min(v,Math.min(v,most[i])*(1-w)+v*k*w));};
+ // sunlight through the air at this height (Kasten and Young's air mass, Rayleigh's thickness at 610, 550 and 465 nm)
+ const sun=(deg:number)=>{const air=1/(Math.sin(deg*Math.PI/180)+0.50572*(deg+6.07995)**-1.6364),c=[0.063,0.097,0.194].map(t=>Math.exp(-t*air)),top=Math.max(...c);return c.map(v=>v/top);};
+ const held=GLINT_HUE.value;try{
+  for(const most of limits)for(const light of [0.1,0.3,0.6,0.9,1,2.5]){
+   for(const deg of [20,30,60,90])assert.deepEqual(drawn(sun(deg).map(v=>v*light),most,deg),before(sun(deg).map(v=>v*light),most),`${deg} degrees: as before`);
+   for(const deg of [3,5,7]){const c=sun(deg).map(v=>v*light),got=drawn(c,most,deg);for(const k of [1,2])assert.ok(Math.abs(got[k]/got[0]-c[k]/c[0])<1e-9,`${deg} degrees keeps its hue`);
+    assert.ok(dot(got,eye)<=dot(most,eye)+1e-9&&Math.max(...got)<=1+1e-9,'no brighter than the limit, no channel past 1');if(dot(c,eye)<=dot(most,eye)&&Math.max(...c)<=1)assert.deepEqual(got,c,'below the limit nothing changes');}
+   for(const c of [sun(5),sun(14),[1,1,1]].map(c=>c.map(v=>v*light)))for(let deg=0;deg<30;deg+=0.05){const a=drawn(c,most,deg),b=drawn(c,most,deg+0.05);assert.ok(a.every((v,i)=>Math.abs(v-b[i])<0.006),`no jump at ${deg.toFixed(2)} degrees`);}
+  }
+  glintUnder(-30);assert.equal(GLINT_HUE.value,1,'at night, for the lamps');
+ }finally{GLINT_HUE.value=held;}
+});
+
 void test('#10314: water that goes on past the view is let go before the camera\'s far end, measured on the camera that draws it; other water is as it was',()=>{
  const m=waterMaterial({letGo:{x:-700,z:576,r:2400}}),plain=waterMaterial();assert.ok(m!==plain);assert.notEqual(m.customProgramCacheKey(),plain.customProgramCacheKey());
- const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('smoothstep(clamp(bedEnd, 0.84 * uViewEnd, 0.97 * uViewEnd), 0.99 * uViewEnd, wd)');
+ const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('smoothstep(clamp(bedEnd, 0.84 * uViewEnd, 0.97 * uViewEnd), 0.99 * uViewEnd, wz)');
  assert.ok(gone>0&&f.indexOf('#include <opaque_fragment>')>gone,'before the alpha is written');assert.equal(f.split('uniform float uViewEnd;').length,2);assert.deepEqual(s.uniforms.uBed.value.toArray(),[-700,576,2400]);assert.ok(waterMaterial({letGo:{x:0,z:0,r:1}})!==m,'another bed, another material');
  const p=compile(plain,'physical');assert.doesNotMatch(p.fragmentShader,/uViewEnd/);assert.ok(!('uViewEnd' in p.uniforms));
  const mesh=waterMesh(new THREE.PlaneGeometry(2,2),m,'far land: sea');mesh.onBeforeRender(null as never,null as never,new THREE.PerspectiveCamera(45,1,0.1,7000),null as never,null as never,null as never);
@@ -105,6 +130,13 @@ void test('swimmers: only recorded contact makes ripples; fixed slots; same disp
  o.dispose();
 });
 
+void test('#11131 the sky lies on water on a phone too: only glitter and fine ripples hang on the phone\'s switch',()=>{
+ const m=new THREE.MeshStandardMaterial();assert.equal(patchWaterSurface(m),'standard');const f=compile(m,'standard').fragmentShader;
+ const sky=f.split('\n').filter(l=>l.includes('uEdenWaterSky.xyz'));assert.equal(sky.length,1);
+ const at=f.indexOf(sky[0]),before=f.slice(f.lastIndexOf('uWaterDay*uWaterDay;',at),at+sky[0].length);
+ assert.ok(!before.includes('uWaterShimmer'),before);
+});
+
 void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and no shimmer; offscreen sources are culled',()=>{
  const o=shore();const scene=new THREE.Scene();scene.add(o.group);scene.updateMatrixWorld(true);
  const camera=new THREE.PerspectiveCamera();camera.position.set(-40,4,0);camera.lookAt(-52,-2,0);
@@ -121,7 +153,7 @@ void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and n
  // a crowd fills the desktop slots before any boat
  const crowd=Array.from({length:20},(_,i)=>({id:'c'+i,root:null,p:[-60+i*.5,-2.5,0] as const,activity:'swim'}));
  w.update(scene,camera,crowd,12,1,2);assert.equal(w.stats.swimmers,SWIMMERS);assert.equal(w.stats.boats,0);assert.equal(WATER_DETAIL.uSwimN.value,SWIMMERS);
- // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/sheen/glitter
+ // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/glitter
  const p=new WorldWaterDetail(()=>false,()=>true);p.boats=afloat;p.update(scene,camera,crowd,13,1,0);
  assert.equal(PHONE_SOURCES,3);assert.equal(WATER_DETAIL.uSwimN.value,3);assert.equal(p.stats.swimmers+p.stats.boats,3);
  assert.ok(WATER_DETAIL.uSwimMeta.value.slice(3).every(v=>v.z===0));assert.equal(WATER_DETAIL.uWaterShimmer.value,0);
@@ -152,4 +184,19 @@ void test('selection ring height: on the water surface over a swimmer whose root
  assert.equal(markHeight(regions,5,-1.5,5),-1.5); // on the bank above the water
  assert.equal(markHeight(regions,12,-3.2,5),-3.2);// outside the water
  assert.equal(markHeight([],5,-3.2,5),-3.2);      // ?water=0 scans no regions: unchanged
+});
+
+void test('#11010: water has its ripples from the moment it is made, by the scan\'s own rule, and is drawn in one pass',()=>{
+ const flat=(w:number)=>new THREE.PlaneGeometry(w,w).rotateX(-Math.PI/2),rippled=(m:THREE.Material)=>/w11-surface/.test(m.customProgramCacheKey());
+ const made=(g:THREE.BufferGeometry,name:string,color:string,of?:string)=>waterMesh(g,waterMaterial({color}),name,of).material as THREE.MeshStandardMaterial;
+ const lake=made(flat(20),'entity-water','#010101'),key=lake.customProgramCacheKey(),version=lake.version;
+ assert.ok(rippled(lake),'before anything is drawn');assert.equal(lake.forceSinglePass,true);assert.equal(lake.side,THREE.DoubleSide,'still seen from below');
+ const scene=new THREE.Scene();scene.add(waterMesh(flat(20),lake,'entity-water'));scene.updateMatrixWorld(true);new WorldWaterDetail().scan(scene,1e6);
+ assert.deepEqual([lake.customProgramCacheKey(),lake.version],[key,version],'the scan changes nothing: no second program');
+ // what the scan leaves without ripples is without them here too
+ assert.equal(rippled(made(flat(1.2),'entity-water','#010102')),false,'a small basin');
+ assert.equal(rippled(made(flat(20).rotateZ(0.2),'river-water','#010103')),false,'a river that falls');
+ assert.equal(rippled(made(flat(20),'far land: sea','#010104')),false,'a sea that is not named as water');
+ assert.equal(rippled(made(flat(20),'river-water','#010105','river Old Fountain')),false,'part of something that is left out');
+ assert.ok(rippled(made(flat(20),'river-water','#010106','river Long')));
 });

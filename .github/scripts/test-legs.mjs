@@ -1,6 +1,6 @@
 // The launcher and web test inventories split into parallel CI legs (ci-scope.mjs TEST_LEGS, ci.yml), balanced by
-// measured seconds per file (test-leg-durations.json: launcher from one hosted run; web from one hosted run's CPU-check
-// times and a local per-file run scaled to that run's unit total). The durations only balance the split: a missing or
+// measured seconds per file (test-leg-durations.json: launcher from one hosted run, its `run`; web from the logs of the web
+// jobs of hosted run 51891051025, 26 Dec 2026, where each part runs its files one at a time). The durations only balance the split: a missing or
 // stale entry can make a leg slower but can never drop or repeat a file, because every leg reads the same listing and
 // each file goes to exactly one leg.
 // CLI: `node .github/scripts/test-legs.mjs <kind> <leg>` prints that leg's files, one per line, relative to the repo root.
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
  * apps/web/src and apps/web/test, and the `cpu` check scripts of tools/test-harness/web-checks.json. */
 export const TEST_LEGS = {
   launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/soul', 'tools/world-launcher/deploy', 'tools/world-launcher/deploy/caddy'], base: 'tools/world-launcher/' },
-  web: { legs: 3, base: 'apps/web/' },
+  web: { legs: 4, base: 'apps/web/' },
 };
 
 /** web-suite.sh's unit test files (its `git ls-files ... | grep -E` listing) and its CPU checks, as repo paths. */

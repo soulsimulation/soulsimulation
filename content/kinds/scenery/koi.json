@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:koi",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": { "model": "look:koi" },
+  "text": {
+    "card": "A koi, a fish for a pond: place it in water; on land it lies on the grass.",
+    "animal": "animal",
+    "fish": "fish",
+    "carp": "carp"
+  },
+  "card": { "text": "card", "category": "animal", "synonyms": ["fish", "carp"] }
+}

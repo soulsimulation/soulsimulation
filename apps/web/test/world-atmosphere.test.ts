@@ -2,7 +2,8 @@ import './browser-url-fixture.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {weatherKindAt,targetFor,easeWeather,copyWeather,parseWeatherOverride,clockMs,regimeOf,WEATHER_KINDS,type WeatherState} from '../src/atmosphere/weather.ts';
-import {windModeOf} from '../src/atmosphere/wind.ts';
+import {applyWorldRealism, mergedRealismMaterial} from '../src/WorldEdenRealism.ts';
+import {WindPatches, windModeOf} from '../src/atmosphere/wind.ts';
 
 const DAY=86_400_000,HOUR=3_600_000,T0=Date.UTC(2026,9,7);
 
@@ -170,4 +171,45 @@ test('soak: three simulated days of world clock stay finite, deterministic and r
   a.atmos.update({seconds: 99999, dt: 1, daylight: .8, camera: a.cam, eden: false, reducedMotion: false});
   assert.equal(a.sun.intensity, 2.6); assert.deepEqual((a.scene.background as THREE.Color).toArray(), [.5, .6, .7]);
   a.atmos.dispose(); b.atmos.dispose();
+});
+
+/** What three is given for a material: the text of its program, the key it keeps it under, and the values. */
+function writtenFor(m: THREE.Material) {
+  const {vertexShader, fragmentShader} = THREE.ShaderLib.standard, shader = {vertexShader, fragmentShader, uniforms: {} as Record<string, THREE.IUniform>};
+  m.onBeforeCompile(shader as never, null as never); return {text: shader.vertexShader + shader.fragmentShader, key: m.customProgramCacheKey(), uniforms: shader.uniforms};
+}
+test('grass, crowns and trunks in the wind share one program and keep their own values; cloth has its own', () => {
+  const root = new THREE.Group(), of = (name: string) => { const m = new THREE.MeshStandardMaterial(), o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.name = name; root.add(o); return m; };
+  const [grass, crown, trunk, banner] = ['vegetation:blade:grass', 'vegetation:ball:leaf', 'vegetation:stem:bark', 'lamp post banners'].map(of), wind = new WindPatches(); assert.equal(wind.scan(root, 0), 4);
+  const [a, b, c, d] = [grass, crown, trunk, banner].map(writtenFor); assert.ok(a.text.includes('vEdenGust*uEdenGust'));
+  assert.equal(b.text, a.text); assert.equal(c.text, a.text); assert.equal(b.key, a.key); assert.equal(c.key, a.key); assert.notEqual(d.key, a.key); assert.notEqual(d.text, a.text);
+  assert.deepEqual([a, b, c].map((x) => x.uniforms.uEdenGust.value), [.32, .12, 0]); assert.notDeepEqual(b.uniforms.uEdenWindP.value, c.uniforms.uEdenWindP.value);
+  wind.dispose(); assert.deepEqual(crown.userData, {});
+});
+test('a crown and a trunk that look alike are not merged into one material for sharing a program', () => {
+  const root = new THREE.Group(), of = (name: string) => { const m = new THREE.MeshStandardMaterial({vertexColors: true}), o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.name = name; root.add(o); return m; };
+  const crown = of('vegetation:ball:leaf'), trunk = of('vegetation:stem:bark'), other = of('vegetation:stem:bark'); applyWorldRealism(root, {classify: () => 'foliage', buildings: false}); new WindPatches().scan(root, 0);
+  const merged = mergedRealismMaterial(trunk); assert.ok(merged); assert.equal(mergedRealismMaterial(other), merged, 'two trunks are'); assert.notEqual(mergedRealismMaterial(crown), merged);
+});
+
+test('#8116: the first scan goes through the scene at once, a later one a walk a picture; a switched lamp is seen at once', () => {
+  const scene = new THREE.Scene(), atmos = createWorldAtmosphere(scene), cam = new THREE.PerspectiveCamera(50, 1, .1, 600); cam.position.set(0, 3, 10);
+  const lamps = new THREE.Group(); lamps.userData.edenLightSources = [[1, 2, 3, 'lamp', 1]]; scene.add(lamps);
+  let walks = 0; const walk = scene.traverse; scene.traverse = function (f) { walks++; walk.call(this, f); };
+  let seconds = 0; const picture = () => { walks = 0; atmos.update({seconds: seconds += 1 / 30, dt: 1 / 30, daylight: 0, camera: cam, eden: true, reducedMotion: false, clock: '2026-10-07T23:00:00'}); return walks; };
+  assert.ok(picture() >= 4, 'the first');
+  const beams = () => { let n = 0; walk.call(scene, o => { if (o.name === 'atmosphere: lighthouse beam') n++; }); return n; }, before = beams();
+  const tower = new THREE.Group(); tower.userData.edenLighthouses = [[0, 20, 0]]; scene.add(tower);
+  // the lamp is switched before each picture of the scan: whichever step that picture has, it takes the new list up
+  const taken = () => { const i = atmos.inspect(); return i.lightRefreshes + i.lightCollects; }; let scanning = false, switched = 0;
+  const later = Array.from({length: 90}, () => {
+    const was = taken(), on = scanning && switched < 7; if (on) { switched++; lamps.userData.edenLightSources = [[1, 2, 3, 'lamp', 1], [4, 2, 3, 'lamp', switched]]; }
+    const n = picture(); if (on) assert.ok(taken() > was, `the lamp, switched for the ${switched}. time`); scanning ||= n > 0;
+    return n;
+  });
+  assert.equal(switched, 7);
+  assert.ok(later.some(n => n > 0), 'scanned again after a second and a half');
+  assert.ok(later.every(n => n <= 1), `at most one walk a picture: ${later}`);
+  assert.equal(beams(), before + 1, 'and what had come was found');
+  atmos.dispose();
 });

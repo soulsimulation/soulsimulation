@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:swan",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": { "model": "look:swan" },
+  "text": {
+    "card": "A swan on the water.",
+    "animal": "animal",
+    "bird": "bird",
+    "waterfowl": "waterfowl"
+  },
+  "card": { "text": "card", "category": "animal", "synonyms": ["bird", "waterfowl"] }
+}

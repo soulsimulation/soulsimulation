@@ -13,6 +13,7 @@
 // view keeps its id while its Souls mill about. Pure logic over plain data; its own lazy chunk (WorldBroadcast loads it).
 import { makeMove, type MoveType, type TourView } from '../WorldTour.ts';
 import { entityArrivalPose } from '../entity-arrival.ts';
+import { cellOf, peopled, placeBox, settle, type Box, type Settlement } from './places.ts';
 
 export type ViewKind = 'named' | 'area' | 'world';
 /** `rank`: the night order, 0 lit, 1 the rest, 2 water and open ground. */
@@ -29,6 +30,8 @@ export type ViewsIn = {
   built: number;
   /** Where things are built (each one's middle, on the ground, and its top): the built places' views. */
   things?: readonly { p: readonly number[]; top: number }[];
+  /** Where lamps, fires and the like stand (lightsOf). */
+  lights?: readonly (readonly number[])[];
   ground?: (x: number, z: number) => number | null;
   /** 0 night … 1 noon; null unknown. */
   daylight: number | null;
@@ -133,10 +136,14 @@ export function worldOrbit(bounds: readonly [number, number, number, number] | n
 /** The largest built places (BUILT_MIN or more things together, `clusters` over them), up to BUILT_MOST, each framed
  *  as world-env.ts frames a named landmark (back 1.9 × its size + 6 m, up 0.38 of that), from the first side round from
  *  the south-west whose moves keep the sun out of the lens. Ids `built:<cell>`. */
-export function builtPlaces(things: readonly { p: readonly number[]; top: number }[], sun: readonly number[] | null): FoundView[] {
+export const builtPlaces = (things: readonly { p: readonly number[]; top: number }[], sun: readonly number[] | null): FoundView[] => framed(builtSpots(things), sun);
+type BuiltSpot = { cl: Cluster; top: number };
+/** The largest built places and how high each stands, before the sun has a say (#10979: kept while nothing is built). */
+const builtSpots = (things: readonly { p: readonly number[]; top: number }[]): BuiltSpot[] => clusters(things, BUILT_MIN, BUILT_CELL).sort((a, b) => b.n - a.n).slice(0, BUILT_MOST)
+  .map(cl => ({ cl, top: things.reduce((m, t) => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6 ? Math.max(m, t.top - cl.c[1]) : m, 2) }));
+function framed(spots: readonly BuiltSpot[], sun: readonly number[] | null): FoundView[] {
   const out: FoundView[] = [];
-  for (const cl of clusters(things, BUILT_MIN, BUILT_CELL).sort((a, b) => b.n - a.n).slice(0, BUILT_MOST)) {
-    const top = Math.max(...things.filter(t => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6).map(t => t.top - cl.c[1]), 2);
+  for (const { cl, top } of spots) {
     const size = Math.max(2 * cl.r, top), dist = Math.max(10, Math.min(70, size * 1.9 + 6)), ty = cl.c[1] + Math.min(top, 8) * .45;
     for (let k = 0; k < 8; k++) {
       const a = Math.atan2(1.1, -.9) + (k * Math.PI) / 4;
@@ -147,13 +154,66 @@ export function builtPlaces(things: readonly { p: readonly number[]; top: number
   return out;
 }
 
+/** #10979: the world itself and what is built in it: one overview and its largest built places, as `worldOrbit` and
+ *  `builtPlaces` give them, or, in a world with several settlements, for each of the first PLACES_MOST an overview of its
+ *  heart and its largest built places, the settlement with more Souls or more light first. */
+export const PLACES_MOST = 3;
+function worldViews(i: ViewsIn): FoundView[] {
+  const ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] }), w = settled(i.things ?? [], i.lights ?? [], i.bounds);
+  if (w.places.length < 2) return [worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)];
+  return peopled(w.places, i.bodies.map(b => at(b.p))).slice(0, PLACES_MOST).flatMap(pl => {
+    const box = [pl.box[0] - 10, pl.box[1] - 10, pl.box[2] + 10, pl.box[3] + 10] as const;
+    return [{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)];
+  });
+}
+type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds'] };
+let last: Settled | null = null;
+/** The settlements of what is built, each with its built places (one settlement or none: the world's), and the box of the
+ *  world's own overview. The views are looked for once a second, so this is worked out once for each state of the built
+ *  things and the lamps that stand, and kept until one is built, moved or removed. */
+function settled(things: NonNullable<ViewsIn['things']>, lights: NonNullable<ViewsIn['lights']>, bounds: ViewsIn['bounds']): Settled {
+  let a = things.length, b = lights.length;
+  const mix = (v: number) => { const n = Math.round(v * 100) | 0; a = Math.imul(a ^ n, 0x01000193); b = Math.imul(b + n, 0x5bd1e995) ^ (b >>> 13); };
+  for (const t of things) { mix(t.p[0]); mix(t.p[1]); mix(t.p[2]); mix(t.top); }
+  // (a lamp in a hand goes where its Soul goes: none of the place's)
+  for (const l of lights) if ((l as readonly unknown[])[3] !== 'portable') { mix(l[0]); mix(l[2]); }
+  const key = `${things.length} ${a} ${b} ${bounds?.join()}`;
+  if (last?.key === key) return last;
+  const cell = (x: number, z: number) => cellOf(x, z, LIT_NEAR), lit = new Set<number>();
+  for (const l of lights) if ((l as readonly unknown[])[3] !== 'portable') for (const x of [-.5, .5]) for (const z of [-.5, .5]) lit.add(cell(l[0] + x * LIT_NEAR, l[2] + z * LIT_NEAR));
+  const spots = things.map(t => ({ x: t.p[0], z: t.p[2], lit: lit.size > 0 && lit.has(cell(t.p[0], t.p[2])) })), places = settle(spots);
+  return last = { key, places, built: places.length < 2 ? [builtSpots(things)] : places.map(p => builtSpots(p.things.map(k => things[k]))), box: bounds && (places.length < 2 ? placeBox([...bounds] as Box, spots, 10, places) : bounds) };
+}
+/** A thing with a light about this near (m) is lit by it. */
+const LIT_NEAR = 12;
+
+/** #10979: how far round its middle an aerial has to hold something: about what it shows on every side of it. */
+export const AERIAL_SEES = 25;
+/** Whether an aerial over the middle of a cluster shows Souls together, or something built (`things`; not known: no). */
+const held = (cl: Cluster, bodies: readonly { p: readonly number[] }[], things: ViewsIn['things']) =>
+  bodies.filter(b => Math.hypot(b.p[0] - cl.c[0], b.p[2] - cl.c[2]) <= AERIAL_SEES).length >= AREA_MIN || !!things?.some(t => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= AERIAL_SEES);
+/** Whether some cluster's middle holds too few Souls to be a picture by themselves: what is built has to be asked. */
+export const astray = (bodies: readonly { p: readonly number[] }[]): boolean => clusters(bodies).some(c => !held(c, bodies, undefined));
+/** #10979: Souls who stand apart are one cluster of the grid, and its middle can be sand none of them stands on. Such a
+ *  cluster is the group within AREA_CELL of the Soul with the most others about it, if that is AREA_MIN; else no view. */
+export function gathered(cl: Cluster, bodies: readonly { p: readonly number[] }[], things: ViewsIn['things']): Cluster[] {
+  if (held(cl, bodies, things)) return [cl];
+  let best: (readonly number[])[] = [];
+  for (const b of bodies) if (Math.hypot(b.p[0] - cl.c[0], b.p[2] - cl.c[2]) <= cl.r + 1e-6) {
+    const about = bodies.filter(o => Math.hypot(o.p[0] - b.p[0], o.p[2] - b.p[2]) <= AERIAL_SEES).map(o => o.p); if (about.length > best.length) best = about; }
+  if (best.length < AREA_MIN) return [];
+  const c = [0, 1, 2].map(k => best.reduce((a, p) => a + p[k], 0) / best.length) as [number, number, number];
+  return [{ cell: `${Math.floor(c[0] / AREA_CELL)},${Math.floor(c[2] / AREA_CELL)}`, c, n: best.length, r: Math.max(...best.map(p => Math.hypot(p[0] - c[0], p[2] - c[2]))) }];
+}
+
 /** The list Broadcast draws views from: the named ones, an aerial for each cluster of Souls, and the world orbit where
  *  nothing is named. */
 export function viewsFor(i: ViewsIn): FoundView[] {
   // (the world orbit before the areas: with nothing named it is the world's opening view)
   const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v) }));
-  if (!i.named.length) { out.push(worldOrbit(i.bounds, i.built, i.ground ?? (() => null), i.sun)); out.push(...builtPlaces(i.things ?? [], i.sun)); }
-  for (const cl of clusters(i.bodies)) { const a = aerial(cl, i.daylight, i.sun, i.backdrop); if (a) out.push(a); }
+  if (!i.named.length) out.push(...worldViews(i));
+  // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
+  for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) { const a = aerial(cl, i.daylight, i.sun, i.backdrop); if (a) out.push(a); }
   return out;
 }
 
@@ -186,6 +246,15 @@ export function sunOf(roots: readonly NodeLike[]): [number, number, number] | nu
   return n > 1e-6 ? [dx / n, dy / n, dz / n] : null;
 }
 
+/** #10979: where the world's lights are, as world-env.ts lists them on its group (none: by day before the first look, or a
+ *  world without one). */
+export function lightsOf(roots: readonly NodeLike[]): readonly (readonly number[])[] {
+  let top: NodeLike | null = roots[0] ?? null;
+  while (top?.parent) top = top.parent;
+  for (const c of top?.children ?? []) { const l = (c as { userData?: { edenLightSources?: unknown } }).userData?.edenLightSources; if (Array.isArray(l)) return l as number[][]; }
+  return [];
+}
+
 /** The space map's tiles as the found views read them (space-map/space-map.ts `Tile`; its layout, repeated here so this
  *  chunk does not take the map's module: 64 × 64 cells of 0.5 m per 32 m tile, centimetres above `base`, flag 2 soft). */
 type TileLike = { tx: number; tz: number; base: number; ground: Int16Array; bottom: Int16Array; top: Int16Array; flags: Uint8Array };
@@ -193,17 +262,40 @@ const MAP_N = 64, MAP_CELL = .5, MAP_TILE = 32, MAP_SOFT = 2, BLOCK = 8, BLOCK_C
 /** Where things are built, from the space map (a world drawn by the new engine gives Broadcast no obstacles, only its
  *  open ground): each 8 m block with at least BLOCK_CELLS cells of hard cover standing STANDING cm or more above the
  *  ground, at the block's middle, with its top. */
-export function builtFromMap(tiles: Iterable<TileLike>): { p: [number, number, number]; top: number }[] {
-  const out: { p: [number, number, number]; top: number }[] = [], per = MAP_N / (BLOCK / MAP_CELL), count = new Int32Array(per * per), top = new Float32Array(per * per), ground = new Float32Array(per * per);
+type Built = { p: [number, number, number]; top: number };
+/** What each tile was found to hold: a tile is replaced whole when something on it changes, never written (space-map.ts
+ *  `Fixed`), so it is read once. And the cover arrays that say "nothing here" throughout, which bare tiles share. */
+const listed = new WeakMap<TileLike, readonly Built[]>(), bare = new WeakSet<Int16Array>(), NONE = 32767, NOTHING: readonly Built[] = [];
+const standsNothing = (bottom: Int16Array): boolean => {
+  if (bare.has(bottom)) return true;
+  for (let c = 0; c < bottom.length; c++) if (bottom[c] !== NONE) return false;
+  bare.add(bottom); return true;
+};
+/** #10665: with `until` (performance.now()) tiles not read before are read until then; null: not all of them yet, and it
+ *  goes on where it stopped the next time it is asked. */
+export function builtFromMap(tiles: Iterable<TileLike>): Built[];
+export function builtFromMap(tiles: Iterable<TileLike>, until: number): Built[] | null;
+export function builtFromMap(tiles: Iterable<TileLike>, until = Infinity): Built[] | null {
+  const out: Built[] = [], per = MAP_N / (BLOCK / MAP_CELL), count = new Int32Array(per * per), top = new Float32Array(per * per), ground = new Float32Array(per * per);
+  let read = 0;
   for (const t of tiles) {
-    count.fill(0); top.fill(-Infinity); ground.fill(0);
-    for (let j = 0; j < MAP_N; j++) for (let i = 0; i < MAP_N; i++) {
-      const c = j * MAP_N + i, b = Math.floor(j / (MAP_N / per)) * per + Math.floor(i / (MAP_N / per));
-      if (t.bottom[c] > t.top[c] || (t.flags[c] & MAP_SOFT) || t.top[c] - t.ground[c] < STANDING) continue;
-      count[b]++; if (t.base + t.top[c] / 100 > top[b]) top[b] = t.base + t.top[c] / 100; ground[b] += t.base + t.ground[c] / 100;
+    let built = listed.get(t);
+    if (!built) {
+      if (!bare.has(t.bottom) && read++ && performance.now() >= until) return null; // (one at least, so it always gets on)
+      built = NOTHING;
+      if (!standsNothing(t.bottom)) {
+        const here: Built[] = built = []; count.fill(0); top.fill(-Infinity); ground.fill(0);
+        for (let j = 0; j < MAP_N; j++) for (let i = 0; i < MAP_N; i++) {
+          const c = j * MAP_N + i, b = Math.floor(j / (MAP_N / per)) * per + Math.floor(i / (MAP_N / per));
+          if (t.bottom[c] > t.top[c] || (t.flags[c] & MAP_SOFT) || t.top[c] - t.ground[c] < STANDING) continue;
+          count[b]++; if (t.base + t.top[c] / 100 > top[b]) top[b] = t.base + t.top[c] / 100; ground[b] += t.base + t.ground[c] / 100;
+        }
+        for (let b = 0; b < per * per; b++) if (count[b] >= BLOCK_CELLS)
+          here.push({ p: [t.tx * MAP_TILE + ((b % per) + .5) * BLOCK, ground[b] / count[b], t.tz * MAP_TILE + (Math.floor(b / per) + .5) * BLOCK], top: top[b] });
+      }
+      listed.set(t, built);
     }
-    for (let b = 0; b < per * per; b++) if (count[b] >= BLOCK_CELLS)
-      out.push({ p: [t.tx * MAP_TILE + ((b % per) + .5) * BLOCK, ground[b] / count[b], t.tz * MAP_TILE + (Math.floor(b / per) + .5) * BLOCK], top: top[b] });
+    for (const b of built) out.push(b);
   }
   return out;
 }

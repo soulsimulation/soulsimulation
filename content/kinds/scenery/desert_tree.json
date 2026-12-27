@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:desert_tree",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A loose low tree with crooked stems and grey-green leaves in clumps.",
+    "plant": "plant",
+    "tree": "tree",
+    "shade_tree": "shade tree"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["tree", "shade_tree"] }
+}

@@ -112,9 +112,11 @@ test('a software renderer starts at the floor; shot mode stays at 1', () => {
 });
 
 test('software renderer strings', () => {
-  for (const s of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', 'Google SwiftShader', 'Software Rasterizer'])
+  for (const s of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', 'Google SwiftShader', 'Software Rasterizer',
+    'Microsoft Basic Render Driver', 'ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)'])
     assert.equal(softwareRenderer(s), true, s);
-  for (const s of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)', 'NVIDIA GeForce RTX 3080/PCIe/SSE2', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)', '', null])
+  for (const s of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)', 'NVIDIA GeForce RTX 3080/PCIe/SSE2', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)',
+    'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (Qualcomm, Adreno (TM) 690 Direct3D11 vs_5_0 ps_5_0, D3D11)', '', null])
     assert.equal(softwareRenderer(s), false, String(s));
 });
 
@@ -124,4 +126,19 @@ test('frames that were not drawn count neither as quick nor as slow', () => {
   let t = performance.now(); for (const end = t + 20_000; t < end; t += 16.5) told.undrawn(); told.frame(t); assert.equal(told.pixelRatio, MIN_PIXEL_RATIO); assert.deepEqual(told.log, []);
   // a third of a second without a frame, then one, over and over: the time in between is not the renderer's
   t = performance.now(); for (const end = t + 40_000; t < end; t += 16.5) { for (let i = 0; i < 20; i++, t += 16.5) quick.undrawn(); quick.frame(t); } assert.deepEqual(quick.log, []);
+});
+
+/** Ten minutes of a machine whose picture takes `4 + full * (drawn pixels / all pixels)` ms, on a display of `hz`. */
+function settles(look: boolean, full: number, ratio = 2, hz = 60) {
+  const a = worldResolution(fakeRenderer() as never, ratio, true, false)!; let t = performance.now();
+  for (const end = t + 600_000; t < end; t += vsync(hz, 4 + full * (a.pixelRatio / ratio) ** 2)) a.frame(t, look);
+  return { ratio: a.pixelRatio, log: a.log };
+}
+test('a phone and a screen of few pixels a point are judged as before, look or no look', () => {
+  for (const ratio of [1, 1.25, 1.5]) for (const full of [24, 40, 150]) assert.deepEqual(settles(true, full, ratio).log.map((e) => e.ratio), settles(false, full, ratio).log.map((e) => e.ratio), `${ratio}, ${full} ms`);
+});
+
+test('with the look the opening is waited for: what goes on behind the card says nothing', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(); assert.ok(t < 19_000, 'the arrival still goes on');
+  for (const end = t + 15_000; t < end; t += 300) a.frame(t, true); assert.deepEqual(a.log, []);
 });

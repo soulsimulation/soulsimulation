@@ -6,6 +6,15 @@ import { requestFlyTo } from '../look-at-request.ts';
 type Souls = { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update?: () => void } };
 let flight = 0;
 
+/** Where the camera stands and the ground at the middle of its view (else the point it turns about), metres; null with no
+ *  world drawn. Asked when a message is sent, never per frame. */
+export function viewNow(): { from: [number, number, number]; to: [number, number, number] } | null {
+  const w = (window as unknown as { __soulsEntity?: Souls & { layer?: { terrainMeshes?(): THREE.Object3D[] } } }).__soulsEntity; if (!w?.camera || !w.controls) return null;
+  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), w.camera);
+  const hit = ray.intersectObjects(w.layer?.terrainMeshes?.() ?? [], false)[0]?.point ?? w.controls.target;
+  return { from: w.camera.position.toArray(), to: hit.toArray() };
+}
+
 export function canFly(): boolean { return !!(window as unknown as { __soulsEntity?: Souls }).__soulsEntity?.camera; }
 
 /** Ease the camera over `ms` to look at (x, y, z) from `distance` metres, same heading as now. */

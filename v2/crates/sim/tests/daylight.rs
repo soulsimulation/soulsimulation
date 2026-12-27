@@ -4,6 +4,8 @@
 //! daylight`.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use replica::effects::{
     Actor, Body, Cause, ChangeRec, Effect, Envelope, Header, Part, Rest, TimerRec, schema_hash,
@@ -14,7 +16,7 @@ use replica::sky::{self, Calendar, DAY_US, Sky, days_from_civil};
 use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
 use replica::tree::Tree;
 use replica::world_model::Audience;
-use sim::daylight::{Config, Daylight, Write};
+use sim::daylight::{Asked, Config, Daylight, Kinds, SLOTS, Write};
 use sim::timers::{DueList, Timer};
 
 const HOUR: Micros = 3_600_000_000;
@@ -544,5 +546,139 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
     assert_eq!(
         settle(None, Some(stand_in.clone()), false),
         Some((stand_in, true))
+    );
+}
+
+/// A world of real days from local midnight of 18 Nov 2026, five hours behind UTC, whose weather `rule` names.
+fn ruled(rule: impl Fn(&Asked) -> Kinds + Send + 'static) -> World {
+    let mut w = World::new(Config::today(
+        calendar(86_400, [2026, 11, 18], -5, &[]),
+        2755,
+    ));
+    w.sky.set_rule(Some(Box::new(rule)));
+    // The rule counts from here: the weather is asked again at once.
+    let now = World::sky(&w.tree).expect("the sky");
+    let old = w.timer[&name(sky::T_WEATHER)];
+    w.due.clear(w.root, old).expect("the timer");
+    let write = w.sky.fire(&name(sky::T_WEATHER), 0, &now).expect("a fire");
+    w.put(0, write);
+    w.commit();
+    w
+}
+
+/// Each change of weather after the start: its hour since the start, and its kind.
+fn weathers(w: &World) -> Vec<(i64, String)> {
+    (w.events().iter())
+        .filter(|e| e.1 == sky::EV_WEATHER)
+        .map(|e| match &e.2[&1] {
+            Value::Text(kind) => (e.0 / HOUR, kind.as_str().to_owned()),
+            other => panic!("a kind: {other:?}"),
+        })
+        .collect()
+}
+
+/// Rain in the slot from 18:00, fair otherwise.
+const EVENING: [u8; SLOTS] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
+
+#[test]
+fn a_worlds_own_rule_names_its_weather_and_a_day_it_fails_on_is_the_tables() {
+    let first = days_from_civil(2026, 11, 18);
+    let rain = |days: &[i64]| -> Vec<(i64, String)> {
+        let at = |h: i64, kind: &str| (h, format!("souls:{kind}"));
+        (days.iter())
+            .flat_map(|d| [at(d * 24 + 18, "rain"), at(d * 24 + 20, "clear")])
+            .collect()
+    };
+    let mut w = ruled(|_| Ok(Some(EVENING)));
+    w.jump(72 * HOUR);
+    assert_eq!(weathers(&w), rain(&[0, 1, 2]), "three evenings");
+    assert_eq!(w.sky.ruled(), Some((first + 2, None)));
+
+    // A creator's weather goes before it, until its end.
+    let mut w = ruled(|_| Ok(Some(EVENING)));
+    w.sky.cfg.until = Some(30 * HOUR);
+    w.jump(48 * HOUR);
+    assert_eq!(weathers(&w), rain(&[1]), "not the first evening");
+
+    // The rule sees the day alone: its number, weekday (a Wednesday), date and the world's seed.
+    let (tell, told) = std::sync::mpsc::channel();
+    ruled(move |day| {
+        tell.send(*day).unwrap();
+        Ok(None)
+    });
+    let want = |n: i64| Asked {
+        day: first + n,
+        weekday: 3 + n,
+        date: [2026, 11, 18 + n],
+        seed: 2755,
+    };
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [0, 1, 2].map(want));
+
+    // On its second day it fails, or names what is no weather, or leaves the day alone: that day is the table's.
+    let plain = {
+        let mut w = World::new(Config::today(
+            calendar(86_400, [2026, 11, 18], -5, &[]),
+            2755,
+        ));
+        w.jump(72 * HOUR);
+        weathers(&w)
+    };
+    let day_two = |all: &[(i64, String)]| -> Vec<(i64, String)> {
+        // Past its midnight, where the kind before may be another.
+        all.iter()
+            .filter(|c| (25..48).contains(&c.0))
+            .cloned()
+            .collect()
+    };
+    let bad: [fn() -> Kinds; 3] = [
+        || Err("over".to_owned()),
+        || Ok(Some([9; SLOTS])),
+        || Ok(None),
+    ];
+    for bad in bad {
+        let world = || {
+            ruled(move |a| {
+                if a.day == first + 1 {
+                    bad()
+                } else {
+                    Ok(Some(EVENING))
+                }
+            })
+        };
+        let mut w = world();
+        w.jump(72 * HOUR);
+        let got = weathers(&w);
+        assert_eq!(day_two(&got), day_two(&plain));
+        assert_eq!(got[..2], rain(&[0]));
+        assert_eq!(got[got.len() - 2..], rain(&[2]));
+        let mut stepped = world();
+        stepped.step(72 * HOUR);
+        assert_eq!(stepped.written, w.written, "stepped as jumped");
+    }
+}
+
+#[test]
+fn a_rule_that_never_changes_the_weather_is_asked_once_a_day() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let mut w = ruled(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Some([0; SLOTS]))
+    });
+    let runs = |w: &World| {
+        let next = |e: &&Effect| {
+            matches!(&e.body, Body::Changes(c) if c.iter().any(|c| matches!(&c.change,
+                replica::effects::Change::Set { field, .. } if *field == sky::F_WEATHER_NEXT)))
+        };
+        w.written.iter().filter(next).count()
+    };
+    let before = runs(&w);
+    w.jump(10 * 24 * HOUR);
+    assert!(weathers(&w).is_empty());
+    assert_eq!(runs(&w) - before, 9, "one written number a day");
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        12,
+        "each day once, and two ahead"
     );
 }

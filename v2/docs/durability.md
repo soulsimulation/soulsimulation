@@ -90,8 +90,8 @@ and rolling builds (O1, O7) are not here.
     alarm, pinned build, a Soul's place and the claim holder's ship, each decided by the store, never the cache; a
     real S3-compatible store client) and the records in `v2/crates/replica/src/directory`.
 13. **Checkpoints are taken by amount of log,** so restart time does not grow with the world. K5 builds them in
-    `v2/crates/sim/src/checkpoint/`: one file per checkpoint, the last two kept; the hashes in
-    `v2/crates/replica/src/tree/seal.rs`. Trimming the takeovers (rule 8) waits for the real directory (W8). Each
+    `v2/crates/sim/src/checkpoint/`: one file per checkpoint, the last two kept, and a copied world's first one until
+    its archive's head is in the store (#10936); the hashes in `v2/crates/replica/src/tree/seal.rs`. Trimming the takeovers (rule 8) waits for the real directory (W8). Each
     checkpoint also keeps the log's durable place and the writer's minter (K4b), so a restart opens the log from
     there and mints no id twice. A served world (#3837) restarts its towns and views from the newest checkpoint too,
     and compacts its log (`sim::log` rule 9, `v2/crates/worldd/src/compactor.rs`): once the oldest checkpoint kept,
@@ -116,6 +116,8 @@ and rolling builds (O1, O7) are not here.
     world is in stands in its own header (`effects.md`, rule 7), written once when it is made, and every copy asks it. A
     world from before goes on in its form, one record for the field: a build from before format 2 reads its checkpoints,
     its log and its page's stream as ever, so it can go back to one. A world made since cannot (`rollback.kept-unread`).
+    A world from before is turned to this form by its operator's command, once, and back by another
+    ([the runbook](runbook/deploy-and-roll-back.md#a-worlds-tiles-in-blocks)); no start does it by itself.
     A log that holds fewer records than the header says the world began with is refused (`log-import-cut-short`).
     A served checkpoint may include field 11 of that carry for a lift that changes tilt (#9359). Version 1
     records the crew, load, accepted order and hands, the pickup and slot poses, the admitted track's interval

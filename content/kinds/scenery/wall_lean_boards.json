@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:wall_lean_boards",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Boards, a ladder and a sheet of tin that lean on a wall.",
+    "supplies": "supplies",
+    "boards": "boards",
+    "ladder": "ladder",
+    "planks": "planks",
+    "tin_sheet": "tin sheet"
+  },
+  "card": { "text": "card", "category": "supplies", "synonyms": ["boards", "ladder", "planks", "tin_sheet"] }
+}

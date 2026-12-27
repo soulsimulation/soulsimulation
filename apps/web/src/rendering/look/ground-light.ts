@@ -160,6 +160,9 @@ export const HIGH_GLSL = 'walled > 0.0 ? walled * max( 0.0, hallHigh ) : - uRoof
 /** That roof's height: rooms are found by the lowest ceiling, but a house is one up to its top, or all its upper floors stand in
  *  the open, on a roof (#10238). */
 export const ROOF_HIGH_GLSL = 'max( lowest, highest ) - uMin.y';
+/** How far a layer of the grid is in a house: over a tree, a lamp post or an awning beside one (`open`, `tops`) it is as far out as
+ *  the lawn is, and has the light that comes from the lawn; else the house's walls, which look there for theirs, have dark patches. */
+export const INDOORS_GLSL = 'inside * ( 1.0 - above * open )';
 /** Cells of the grid in front of an upright side at which it asks for a roof. Heights fade out over a cell past the edge, along
  *  a slant over more: asked nearer, a wall's outer foot is dark in arcs, one for every cell. */
 export const ASKED = 1.5;
@@ -316,7 +319,7 @@ export class GroundLight {
   private readonly eye = new THREE.PerspectiveCamera(90, 1, 0.3, 600);
 
   constructor() {
-    const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true), tops: map(LIT / 2, false, THREE.HalfFloatType, 1, THREE.RedFormat) });
+    const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true), tops: map(LIT / 2, false, THREE.HalfFloatType, 1, THREE.RGFormat) });
     const grid = (): Grid => {
       const target = new THREE.WebGL3DRenderTarget(CELLS, CELLS, LAYERS + 1, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
       return { target, min: new THREE.Vector3(), size: new THREE.Vector3(1, 1, 1) };
@@ -527,10 +530,11 @@ export class GroundLight {
       }
       gl_FragColor = c;
     }`);
-  /** The top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. No top is
+  /** r: the top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. No top is
    *  known (`uCut`, less than any roof's), and the lowest ceiling counts alone, where it is ragged, for there a tree stands over the house;
    *  over what sticks out of a house, an awning, a balcony or an outer stair: no wide roof of about that height is near; and between two
    *  houses up to some 2.5 m apart and a metre into them, or a wall there, which asks 2 m in front of itself, is in the other's rooms.
+   *  g: 1 where no top is known and nothing of a house is there either (its wide ceilings end 1 m before its walls), nor such a gap.
    *  Every read names its level: without one, Direct3D has to write these loops out, some 2300 reads, while the page opens. */
   private readonly tops = screen({ uFlat: { value: null }, uWide: { value: null }, uRoof: { value: null }, uStep: { value: 0 }, uTexel: { value: 0 }, uCut: { value: 0 } }, /* glsl */`
     uniform sampler2D uFlat, uWide, uRoof; uniform float uStep, uTexel, uCut;
@@ -553,10 +557,11 @@ export class GroundLight {
     // open, and a house within 2 m on two sides facing each other; on all four it is a hole in one roof, over a stair
     bool gap( vec2 at ) { return textureLod( uRoof, at, 0.0 ).g < 0.5 && between( at, vec2( 1.0, 0.0 ) ) != between( at, vec2( 0.0, 1.0 ) ); }
     void main() {
-      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float top = topAt( at );
-      for ( int i = 0; i < 5; i ++ ) if ( gap( at + uStep * vec2( i == 1 ? 1.0 : i == 2 ? - 1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? - 1.0 : 0.0 ) ) ) top = 0.0;
+      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float top = topAt( at ), house = 0.0;
+      for ( int i = 0; i < 5; i ++ ) if ( gap( at + uStep * vec2( i == 1 ? 1.0 : i == 2 ? - 1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? - 1.0 : 0.0 ) ) ) { top = 0.0; house = 1.0; }
       if ( top < 0.0 ) { float least = 1e3; for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) { float n = topAt( at + vec2( i, j ) * 1.25 * uStep ); if ( n >= 0.0 ) least = min( least, n ); } top = least < 1e3 ? least : 0.0; }
-      gl_FragColor = vec4( uCut + top, 0.0, 0.0, 1.0 );
+      for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) house = max( house, textureLod( uWide, at + vec2( i, j ) * 1.25 * uStep, 0.0 ).r );
+      gl_FragColor = vec4( uCut + top, top > 0.0 || house > 0.5 ? 0.0 : 1.0, 0.0, 1.0 );
     }`);
   private understand(renderer: THREE.WebGLRenderer, { across, cut, roof }: GroundLightTuning) {
     const { level } = this.next.place;
@@ -755,6 +760,7 @@ export class GroundLight {
     }
     void main() {
       vec4 here = textureLod( uGround, vAt, 0.0 ); float inside = smoothstep( 0.1, 0.5, textureLod( uGround, vAt, 1.0 ).g ), y = max( uHigh, here.r + 0.05 );
+      vec2 over = textureLod( uTops, vAt, 0.0 ).rg; float above = smoothstep( -0.2, 0.2, uHigh - here.b ), open = over.g, indoors = ${INDOORS_GLSL};
       vec4 sum = vec4( 0.0 ); vec2 hall = hallAt( uMin.xz + vAt * uAcross ); float walled = smoothstep( 0.2, 0.8, hall.r ); vec3 sent = hallLight();
       for ( int i = 0; i < 16; i ++ ) { // as many rays towards each part of the ground as a side that faces down gets light from it
         float part = ( float( i ) + 0.5 ) / 16.0, slant = sqrt( part / ( 1.0 - part ) ), turn = float( i ) * 2.39996323;
@@ -765,14 +771,14 @@ export class GroundLight {
         sum += wall * vec4( sent, 1.0 );
         if ( any( notEqual( at, clamp( at, 0.0, 1.0 ) ) ) ) continue;
         // walls: from under a roof one sees ground under a roof, from the open none of it
-        if ( inside < 1.0 ) sum += ( 1.0 - wall ) * ( 1.0 - inside ) * litAt( uOpen, at, lod );
-        if ( inside > 0.0 ) sum += ( 1.0 - wall ) * inside * litAt( uUnder, at, lod );
+        if ( indoors < 1.0 ) sum += ( 1.0 - wall ) * ( 1.0 - indoors ) * litAt( uOpen, at, lod );
+        if ( indoors > 0.0 ) sum += ( 1.0 - wall ) * indoors * litAt( uUnder, at, lod );
       }
-      float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
+      float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - indoors * above );
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
       gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), 0.0 );
       // mip 2 reaches 4 texels past a roof, 2 m at 256 m across: past 2.5 m, the strip that has the house's height in b, it must not
-      float hallHigh = uHallFoot + hall.g - uMin.y, lowest = here.b, highest = textureLod( uTops, vAt, 0.0 ).r, roofHigh = ${ROOF_HIGH_GLSL}, covered = uRoofs > 0.0 ? inside * smoothstep( 0.2, 0.8, textureLod( uGround, vAt, 2.0 ).a ) : 0.0;
+      float hallHigh = uHallFoot + hall.g - uMin.y, lowest = here.b, highest = over.r, roofHigh = ${ROOF_HIGH_GLSL}, covered = uRoofs > 0.0 ? inside * smoothstep( 0.2, 0.8, textureLod( uGround, vAt, 2.0 ).a ) : 0.0;
       gl_FragColor.a = ${HIGH_GLSL};
     }`));
   private gather(now: GroundLightNow, layer: number, ease: number) {

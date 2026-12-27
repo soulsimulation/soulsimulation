@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:water_tower",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [4560, 10240, 4625], "solids_mm": [[-1440, -1440, 120, 148, 45000, 0, 6010], [1440, -1440, 120, 148, -45000, 0, 6010], [-1440, 1440, 148, 120, 45000, 0, 6010], [1440, 1440, 148, 120, -45000, 0, 6010], [-200, 2320, 25, 25, 0, 0, 6000], [200, 2320, 25, 25, 0, 0, 6000], [0, 0, 1900, 1900, 0, 6100, 9100]]},
+  "looks": { "model": "look:water_tower" },
+  "text": {
+    "card": "A tower that holds a tank of water high up.",
+    "tower": "tower",
+    "water_tank": "water tank"
+  },
+  "card": { "text": "card", "category": "tower", "synonyms": ["water_tank"] }
+}

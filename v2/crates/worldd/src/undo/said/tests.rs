@@ -30,6 +30,8 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         beside: Default::default(),
         stopped: Vec::new(),
         unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: false,
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
 }
@@ -41,6 +43,38 @@ fn stays(thing: Id, fact: Fact, why: Why) -> Stays {
         kind,
         fact,
         why,
+    }
+}
+
+/// Whose edit it was is said when it was another side's than the asker's, with how long ago; else nothing is.
+#[test]
+fn an_edit_of_the_other_side_is_said_to_be_so() {
+    let id = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+    let (creator, before) = (id(1), id(2));
+    let [operator, second] = [3, 4].map(|n| id(replica::operator::OPERATORS + n));
+    let minute = 60_000_000;
+    let told = |by: Id, asker: Id, ago: i64| {
+        let made = Made {
+            by: Some(by),
+            at: 7,
+        };
+        whose(&made, Actor::Creator(asker), 7 + ago)
+    };
+    let (n, words) = told(operator, creator, 12 * minute).expect("said");
+    assert_eq!(n, OPERATORS_EDIT);
+    assert_eq!(
+        words,
+        "an operator of this site made that edit, 12 minutes before"
+    );
+    let (_, words) = told(operator, creator, 59_999_999).expect("said");
+    assert!(words.ends_with("less than a minute before"), "{words}");
+    let (_, words) = told(operator, second, 90 * minute).expect("another operator's");
+    assert!(words.ends_with("1 hour before"), "{words}");
+    let (n, words) = told(creator, operator, 72 * 60 * minute).expect("said");
+    assert_eq!(n, CREATORS_EDIT);
+    assert_eq!(words, "this world's creator made that edit, 3 days before");
+    for (by, asker) in [(creator, creator), (before, creator), (operator, operator)] {
+        assert_eq!(told(by, asker, minute), None);
     }
 }
 
@@ -142,6 +176,8 @@ fn i10401_what_is_gone_is_told_of_as_it_was() {
         beside: Default::default(),
         stopped: Vec::new(),
         unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: false,
     };
     let open = |_: &Tree, _: Id| false;
     let says = |r: &Reversed| said(live.tree(), &parse(ENTRIES).unwrap(), &open, r, false).unwrap();
@@ -236,6 +272,8 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
         stopped: Vec::new(),
         beside: [a, b].map(|id| (id, Aside { from, at, by })).into(),
         unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: false,
     };
     let entries = parse(ENTRIES).unwrap();
     let says = |hidden: Hidden<'_>| said(live.tree(), &entries, hidden, &r, false).unwrap();
@@ -285,6 +323,8 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
             stopped: Vec::new(),
             beside: [(a, Aside { from, at, by })].into(),
             unshown: BTreeSet::new(),
+            made: Made::default(),
+            stands: false,
         };
         let all = said(tree, &entries, &open, &r, false).unwrap();
         println!("{}", all.words);
@@ -350,6 +390,37 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
     let whys: Vec<_> = all.stays.iter().map(|s| s.why.as_str()).collect();
     assert_eq!(whys, ["no-undo", "changed"]);
+    // What another side's newer edit holds is still the asker's next one: the words say how to go past it.
+    let held = vec![stays(a, Fact::Field(31), Why::Edited)];
+    let mut held = Reversed {
+        part: crate::undo::part_on(&live, Vec::new())
+            .expect("a part")
+            .into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: held,
+        beside: Default::default(),
+        stopped: Vec::new(),
+        unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: true,
+    };
+    let boot = parse(ENTRIES).unwrap();
+    for (redo, next) in [(false, STILL_STANDS), (true, STILL_UNDONE)] {
+        let told = said(live.tree(), &boot, &open, &held, redo).expect("it stays");
+        assert!(
+            told.words.ends_with(&format!("{a_is}'s wind up{next}")),
+            "{}",
+            told.words
+        );
+        assert_eq!(told.stays[0].why, name("changed"));
+    }
+    held.stands = false;
+    let told = said(live.tree(), &boot, &open, &held, false).expect("it stays");
+    assert!(
+        told.words
+            .ends_with("next: change by hand what should be otherwise")
+    );
     // One that is not for everyone is counted with its kind of reason.
     let never = vec![stays(a, Fact::Field(199), Why::Never)];
     let none = left(&live, &|_, _| true, never);
@@ -365,6 +436,8 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
         beside: Default::default(),
         stopped: vec![b],
         unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: false,
     };
     let entries = parse(ENTRIES).unwrap();
     let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");

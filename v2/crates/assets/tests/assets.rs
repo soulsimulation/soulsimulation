@@ -792,6 +792,41 @@ fn allowed(s: &Store, reference: Id) -> bool {
     s.record(reference).map(|r| &r.state) == Some(&State::Allowed)
 }
 
+/// Files counted apart (the gateway: those only the recorded past needs) take nothing from the limits up to bytes of
+/// their own, count as the others' bytes over that, and come back when they are gone whatever the limits say.
+#[test]
+fn files_counted_apart_take_nothing_from_the_limits_until_they_pass_their_own_bytes() {
+    let (one, two) = (png(4, 4, 2, None), png(8, 8, 2, None));
+    let mut s = store();
+    let (first, kept) = s.upload(creator(), &one).expect("uploaded");
+    let (_, second) = s.upload(creator(), &two).expect("uploaded");
+    let (past, now) = (kept.len() as u64, second.len() as u64);
+    let used = |s: &Store| (s.used().count, s.used().bytes);
+    assert_eq!(used(&s), (2, past + now));
+    let apart = BTreeSet::from([first.hash.to_string()]);
+    s.count_apart(apart.clone(), past);
+    assert_eq!(used(&s), (1, now));
+    let of_past = s.used_apart();
+    assert_eq!((of_past.count, of_past.bytes), (1, past));
+    s.count_apart(apart.clone(), past - 1);
+    assert_eq!(used(&s), (1, now + 1), "what is over its own bytes");
+    assert!(!s.misses_one());
+
+    // Another world, full, without the first: a new file is refused, and the one its past needs is taken.
+    let mut full = store();
+    full.limits.count = 1;
+    full.upload(creator(), &two).expect("uploaded");
+    full.count_apart(apart, past);
+    assert!(full.misses_one());
+    let three = png(16, 16, 2, None);
+    let refused = full.upload(creator(), &three).expect_err("a new file");
+    assert_eq!(refused.code, "upload.world-count");
+    let (again, bytes) = full.upload(creator(), &one).expect("back");
+    assert_eq!((again.hash, bytes), (first.hash, kept));
+    assert!(!full.misses_one());
+    assert_eq!(used(&full), (1, now));
+}
+
 /// #6583: the limits count once per hash, and a store started with what the world already holds counts it.
 #[test]
 fn a6_limits_count_each_file_once_and_what_was_kept_before() {
@@ -834,4 +869,31 @@ fn a6_limits_count_each_file_once_and_what_was_kept_before() {
             .code,
         "upload.world-bytes"
     );
+}
+
+/// #10891: a program that has only the file asks by one word, and is answered by the default limits: the kept bytes of a
+/// file a world holds already are those very bytes, so its hash stays its name.
+#[test]
+fn a_file_is_checked_by_one_word_as_a_world_checks_it() {
+    let ask = |file: &[u8]| {
+        use std::io::Write;
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_assets-check"))
+            .arg(assets::child::WHOLE_MODE)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(file); // refused on its size, it is not read to its end
+        let out = child.wait_with_output().unwrap().stdout;
+        let end = out.iter().position(|b| *b == b'\n').unwrap();
+        let line = String::from_utf8(out[..end].to_vec()).unwrap();
+        (line, out[end + 1..].to_vec())
+    };
+    let kept = check(&photo(), &Limits::default()).unwrap().bytes;
+    let (line, bytes) = ask(&kept);
+    assert!(line.contains(r#""ok":true"#), "{line}");
+    assert_eq!(bytes, kept);
+    let (line, bytes) = ask(&vec![0; Limits::default().bytes as usize + 1]);
+    assert!(line.contains(r#""code":"upload.size""#), "{line}");
+    assert!(bytes.is_empty());
 }
