@@ -125,7 +125,7 @@ const STEP: [(&str, &[&str]); 10] = [
 const TAKE: [(&str, &[&str]); 9] = [
     ("slot", &["of", "select"]),
     ("part", &["of", "select"]),
-    ("thing", &["select"]),
+    ("thing", &["default", "select"]),
     ("text", &["select"]),
     ("duration", &["default", "select"]),
     ("count", &["default", "select"]),
