@@ -40,6 +40,12 @@ test('#11376: a world where nothing stands keeps the framing of what there is, a
   assert.deepEqual([a.eye, a.target], [framed.eye, framed.target]); assert.deepEqual([a.opening?.p, a.opening?.target], [framed.eye, framed.target]);
 });
 
+test('#11376: a new world, where a lamp is all that is built and Souls stand about, opens on today\'s framing, not on a meadow round the lamp', () => {
+  const lamp = { id: 'e_lamp', name: 'lamp', def: 'house', in: { parent: 'world' }, x: 90, z: -70, half: .1 }, young = { ...layer, model: { ...layer.model, entities: new Map([[lamp.id, lamp]]), editSeq: 12 }, viewBounds: (): [number, number, number, number] => [80, -80, 100, -60], entityCount: 1, arrivalAt: (): [number, number] => [4, 6] };
+  for (const aspect of [390 / 844, 16 / 9]) { const a = worldArrivalPose(young, aspect), framed = entityArrivalPose(young.viewBounds(), 1, layer.groundAt, 45, aspect, 1, [4, 6]); assert.deepEqual([a.eye, a.target, a.opening?.p], [framed.eye, framed.target, framed.eye]);
+    assert.ok(Math.hypot(a.target[0] - 4, a.target[2] - 6) < 1, 'round the spot where the world has newcomers arrive'); }
+});
+
 test('#11376: a link to a Soul, a moment or a place opens as it did, and hands Broadcast no view', () => {
   const g = globalThis as { location?: unknown }, was = g.location, framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 390 / 844, 1, null);
   try { for (const link of ['#soul/s_ash', '?follow=1#soul/s_ash', '#t=1200000', '?at=3,4', '?place=square']) { g.location = new URL(link, 'http://offline.invalid/w/fixture'); const a = worldArrivalPose(layer, 390 / 844); assert.deepEqual([a.eye, a.target, a.opening], [framed.eye, framed.target, null], link); } } finally { g.location = was; }
