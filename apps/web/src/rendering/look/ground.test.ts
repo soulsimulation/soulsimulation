@@ -227,6 +227,14 @@ void test('a rock is the same on every visit, whether it was drawn before it got
   const shape = (drawn: boolean) => { const g = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0), mesh = new THREE.Mesh(g), at = new THREE.Group(), strewn = new Strewn(); at.position.set(31, 0, -7); at.add(mesh); if (drawn) at.updateMatrixWorld(true); strewn.dress([mesh], [], ['#6b5c55']); const p = Array.from(mesh.geometry.attributes.position.array); assert.notEqual(mesh.geometry, g); strewn.undress(); return p; };
   assert.deepEqual(shape(false), shape(true));
 });
+void test('a rock whose group the page takes away leaves no sand behind, and wears its own shape again', () => {
+  const scene = new THREE.Scene(), strewn = new Strewn(), eye = new THREE.Vector3(), put = (x: number) => { const thing = new THREE.Group(), body = new THREE.Group(), mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0)); thing.position.x = x; thing.add(body.add(mesh)); scene.add(thing); return { thing, mesh, was: mesh.geometry }; };
+  const look = () => { scene.updateMatrixWorld(true); const rocks: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.parent !== strewn.group) rocks.push(o as THREE.Mesh); }); while (strewn.dress(rocks, [], ['#6b5c55'])); if (!strewn.group.parent) scene.add(strewn.group); strewn.nearest(eye, true); return (strewn as unknown as { placed: { matrix: THREE.Matrix4 }[] }).placed.map((p) => p.matrix.elements[12]); };
+  const a = put(2), b = put(5); assert.deepEqual(look(), [2, 5]);
+  scene.remove(a.thing); assert.deepEqual(look(), [5]); assert.equal(a.mesh.geometry, a.was);
+  scene.add(a.thing); assert.deepEqual(look(), [2, 5]); assert.notEqual(a.mesh.geometry, a.was);
+  scene.remove(b.thing); put(8); assert.deepEqual(look(), [2, 8]); strewn.dispose(scene);
+});
 void test('a rock in the open is tipped to one side; one that people stand before is not', () => {
   const box = new THREE.Vector3(1.6, 1.2, 1.4), over = (hard: boolean) => { let most = 0; for (let seed = 1; seed < 9; seed++) { const g = finish(rockWork(seed, box, 40, false, 0.3, hard)), p = g.attributes.position, out = (low: number, high: number) => { const far = Array(12).fill(0); for (let i = 0; i < p.count; i++) if (p.getY(i) > low && p.getY(i) < high) { const k = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) * 12) % 12; far[k] = Math.max(far[k], Math.hypot(p.getX(i), p.getZ(i))); } return far; }, foot = out(-0.1, 0), up = out(0.2, 0.3); most += Math.max(...up.map((r, k) => r - foot[k])); } return most / 8; };
   assert.ok(over(true) > over(false) + 0.02, `${over(true)} ${over(false)}`);

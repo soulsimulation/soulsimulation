@@ -169,6 +169,7 @@ const SINGLE = 4000, SANDY = 30;
 /** Triangles for a copy that is not near, of `count` whose largest body is `large` metres long. The sun's map draws each once more. */
 export const farTriangles = (count: number, large: number) => Math.min(2000, Math.max(40000 / Math.max(1, count), 130 * large ** 1.5));
 type Close = { pool: THREE.InstancedMesh; mesh: THREE.InstancedMesh };
+const topOf = (o: THREE.Object3D) => { while (o.parent) o = o.parent; return o; };
 /** Gives strewn rocks their stone, and takes it back. Works on what a mesh wears, so pools and single fields are alike. */
 export class Strewn {
   private swapped: Swapped[] = [];
@@ -191,7 +192,9 @@ export class Strewn {
   /** One new shape is broken at a time, until `until`; true while some are left. */
   dress(rocks: readonly THREE.Mesh[], leave: readonly THREE.Mesh[], colours: readonly string[], key = '', until = Infinity): boolean {
     if (this.made !== `${key}|${colours}`) { this.undress(); this.made = `${key}|${colours}`; }
-    this.swapped = this.swapped.filter((s) => s.mesh.parent && (s.mesh.material === this.stone || s.mesh.material === this.unseen));
+    // what the page took away, itself or a group round it, has its own shape back, and no sand is laid for it
+    const here = new Set<THREE.Object3D>([...rocks, ...leave]), scene = this.group.parent && topOf(this.group);
+    this.swapped = this.swapped.filter((s) => { const ours = s.mesh.material === this.stone || s.mesh.material === this.unseen; if (ours && (here.has(s.mesh) || topOf(s.mesh) === scene)) return true; if (ours) { s.mesh.geometry = s.geometry; s.mesh.material = s.material; } return false; });
     const palette = colours.map((c) => new THREE.Color(c)); let left = 0;
     for (const mesh of rocks) {
       if (mesh.material === this.stone) continue;
