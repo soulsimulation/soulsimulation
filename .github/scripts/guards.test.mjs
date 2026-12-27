@@ -41,7 +41,7 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     [[...own, ...plain('v2/crates/sim/src/daylight/mod.rs')], /^v2\/crates\/sim\/src\/daylight\/mod\.rs: outside the add-on's own folder v2\/addons\/late-fog\/, so this is an engine change/],
     [[...own, ...plain('.github/workflows/addon.yml', 'v2/addons/build.sh')], /addon\.yml and 1 more: outside/],
     [[...own, ...plain('v2/addons/early-fog/rule.rs')], /late-fog, early-fog: one add-on at a time/],
-    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json, late_fog\.wasm/],
+    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json or paces\.json, late_fog\.wasm/],
     [[...own, ...plain('v2/addons/late-fog/.cargo/config.toml')], /config\.toml: an add-on is/],
     [[...own.slice(1), { file: own[0].file, mode: '120000' }], /rule\.rs: a link/],
     [[...own.slice(1), { file: own[0].file, mode: '000000' }], /rule\.rs: taken away/],
@@ -51,6 +51,11 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.match(problems[0], why);
   }
+  // One for paces has `paces.json` in its place, and never both; a change may not turn the one into the other.
+  const paced = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/paces.json', 'v2/addons/late-fog/late_fog.wasm');
+  assert.deepEqual(checkAddon(paced), { name: 'late-fog', isNew: true, problems: [] });
+  assert.match(checkAddon([...own, paced[1]]).problems.join(), /^v2\/addons\/late-fog\/paces\.json: an add-on is/);
+  assert.match(checkAddon([{ ...own[1], mode: '000000' }, paced[1]]).problems.join(), /^v2\/addons\/late-fog\/days\.json: an add-on is/);
   const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
   assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });
