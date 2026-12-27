@@ -804,9 +804,6 @@ pub fn bounds_clear(
             continue;
         };
         for (who, at) in &feet {
-            if h <= sim::ground::STEP && free(who.body) {
-                continue;
-            }
             let Ok(rel) = at.minus(x.pos) else {
                 continue;
             };
@@ -814,7 +811,7 @@ pub fn bounds_clear(
             let inside = p.x.abs() * 2 <= w * 1000
                 && p.z.abs() * 2 <= d * 1000
                 && (0..=h * 1000).contains(&p.y);
-            if inside {
+            if inside && !(h <= sim::ground::STEP && free(who.body)) {
                 let u = Unsafe {
                     name: replica::edit::BURIES,
                     soul: who.soul,

@@ -2192,11 +2192,11 @@ impl Controller {
     }
 
     /// Whether `body` is on its way up to a floor that came out higher under it (#11410): from the change until the tick
-    /// that brings it there. Its feet are below that floor meanwhile, as they should be.
+    /// that brings it there. Its feet are below that floor meanwhile, as they should be. One who walks is there in a tick.
     pub fn rises_with_floor(&self, body: Id) -> bool {
-        self.bodies
-            .get(&body)
-            .is_some_and(|s| s.new_floor || s.moved.linear.y > 0)
+        self.bodies.get(&body).is_some_and(|s| {
+            s.new_floor || (s.input.velocity == Vec3::ZERO && s.moved.linear.y > 0)
+        })
     }
 
     /// The bodies as the mover last left them, in id order.
@@ -2879,10 +2879,12 @@ impl Gave {
 impl Slot {
     /// A tick it stands through where it is, held (at its track's end while a body is in its landing's way, or with
     /// its crew, #6300): its voice and its input's record go on, it moves at no speed, and it is not put again in "who
-    /// is near".
+    /// is near". One held on the way to a floor that came out at another height goes on to it afterwards (#11410).
     fn stand_held(&mut self, id: Id, at: Micros, o: &mut Gave) {
         self.speak(id, at, &mut o.said);
         self.log(id, at, &mut o.log);
+        let on_its_feet = self.track.is_none() && self.glide.is_none();
+        self.new_floor |= on_its_feet && self.moved.linear.y != 0;
         self.moved.linear = Vec3::ZERO;
         o.put.push(false);
     }
@@ -3179,9 +3181,31 @@ mod class_tests {
         }
     }
     /// #11410: a floor that comes out a step higher or lower under one who stands takes them along, a little each tick;
-    /// more than a step, or one who sits, is refused as before.
+    /// more than a step, or one who sits, is refused as before. One held for a tick on the way (a load passes) gets there
+    /// all the same.
     #[test]
     fn who_stands_goes_a_step_up_or_down_with_the_floor() {
+        struct Hold(bool);
+        impl Joint for Hold {
+            fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+                Vec::new()
+            }
+            fn has_obstacles(&self) -> bool {
+                true
+            }
+            fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+                !self.0
+            }
+            fn admit(
+                &mut self,
+                _: Id,
+                _: Micros,
+                _: &Controller,
+                _: &dyn Fn(Id) -> Option<[Moved; 2]>,
+            ) -> bool {
+                true
+            }
+        }
         const TICK: Micros = 50_000;
         let step = crate::ground::STEP;
         let floor = |high: i64| {
@@ -3199,17 +3223,19 @@ mod class_tests {
             slot: None,
         };
         let at = Vec3::new(1_000_000, 0, -1_000_000);
-        for (high, sits, taken) in [
-            (0, false, true),
-            (40, false, true),
-            (step, false, true),
-            (-step, false, true),
-            (step + 1, false, false),
-            (-step - 1, false, false),
-            (0, true, true),
-            (40, true, false),
+        for (high, sits, taken, held) in [
+            (0, false, true, 0),
+            (40, false, true, 0),
+            (step, false, true, 0),
+            (-step, false, true, 0),
+            (step, false, true, 4),
+            (-step, false, true, 4),
+            (step + 1, false, false, 0),
+            (-step - 1, false, false, 0),
+            (0, true, true, 0),
+            (40, true, false, 0),
         ] {
-            let said = format!("{high} mm, sits: {sits}");
+            let said = format!("{high} mm, sits: {sits}, held in tick {held}");
             let moved = old.place(id, frame, at, Quat::IDENTITY).unwrap();
             let mut c = Controller::new();
             c.add(family.clone(), moved).unwrap();
@@ -3232,10 +3258,12 @@ mod class_tests {
             let floors = BTreeMap::from([(id, new)]);
             let (mut before, mut ticks) = (0, 0);
             for n in 1..=20 {
-                let out = c.step(&floors, TICK, n * TICK);
+                let mut joint = Hold(n == held);
+                let out = c.step_jointly(|_, _, _| Some(&floors), TICK, n * TICK, 1, &mut joint);
                 assert!(out.refused.is_empty(), "{said}: {:?}", out.refused);
                 let p = c.body(id).unwrap().pose.position;
                 assert_eq!([p.x, p.z], [at.x, at.z], "{said}");
+                assert!(n != held || p.y == before, "{said}: it stands");
                 // Below its floor only while it rises, so one left below it is still found (`walk.body-sunk`).
                 let below = high * 1000 - p.y;
                 assert!(below <= 0 || c.rises_with_floor(id), "{said}: {below}");
@@ -3248,6 +3276,13 @@ mod class_tests {
             assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}: at rest");
             assert!(!c.rises_with_floor(id), "{said}: at rest");
             assert_eq!(ticks, (high.abs() + 21) / 22, "{said}");
+            // One who walks uphill is not on the way to a new floor.
+            let slot = c.bodies.get_mut(&id).unwrap();
+            slot.moved.linear.y = 1;
+            assert!(c.rises_with_floor(id), "{said}: stands");
+            let slot = c.bodies.get_mut(&id).unwrap();
+            slot.input.velocity = Vec3::new(1_000_000, 0, 0);
+            assert!(!c.rises_with_floor(id), "{said}: walks");
         }
     }
 
