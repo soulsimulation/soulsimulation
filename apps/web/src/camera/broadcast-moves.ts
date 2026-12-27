@@ -37,7 +37,7 @@ export const MOVES = {
   settle: 2, cue: 3,
 };
 /** #6509: a beat's asked scale and movement (broadcast-programme.ts `Beat`). */
-export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind };
+export type Ask = { scale: 'W' | 'M' | 'C'; move: 'still' | MoveKind; /** The shot's first Soul fills this share of the frame's height at least, a wide too, as far as all of them fit. */ least?: number };
 /** #6507: a close opening: the lens a cut to a Soul starts at and closes to (shares of the planner's). */
 export const CLOSE = { from: 0.7, to: 0.55 };
 /** The top of a tall Soul's hair, metres: nobody tells the camera how tall a body is drawn, and some are 1.95 m. */
@@ -90,7 +90,7 @@ export type Running =
   | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
 
 /** #6509: the share of the frame's height a shot's first Soul fills on the cut, by the scale asked. */
-export const SHARES = { W: 0.2, M: 0.42, C: 0.8 };
+export const SHARES = { W: 0.2, M: 0.42, C: 0.8, /** a wide of something going on */ going: 0.27 };
 
 export const D = Math.PI / 180;
 export const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));

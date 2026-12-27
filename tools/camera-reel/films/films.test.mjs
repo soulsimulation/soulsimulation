@@ -7,12 +7,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
-import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream, stillIn } from './stream.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEP_MS, steadySteps, TICK_US, nothingChosen, unexplained } from './film.mjs';
+import { FramePace } from '../../../apps/web/src/broadcast-empty.ts';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
-import { flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
+import { factsOf, flaws, rounds, sameSize, twins, unlike, cameraIn, pagesOwn } from './pair.mjs';
+import { account, arrange, declare, declared, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
@@ -119,7 +122,7 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p', commit: 'c', main: 'm A thing (#1)' }, query: 'x=1', director: 'today', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p', commit: 'c', main: 'm A thing (#1)' }, query: 'x=1', director: 'today', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, paced: 1, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
 const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
 const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
 
@@ -145,8 +148,8 @@ test('a pair differs in its director only, and the second round has the letters 
 
 test('a take that is not whole makes no pair, and the reason is said', () => {
   assert.deepEqual(flaws(run), []);
-  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
-    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
+  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ paced: .94 }, /y: its page looked for what is in the camera's way in 94 % of the pictures only/], [{ paced: undefined }, /in an unknown share of the pictures only/], [{ past: true }, /replay/],
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ hour: null }, /y: its light is not set/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
     [{ query: 'x=1&director=storys' }, /its page ran today, and was asked for storys/], [{ director: undefined }, /a director it did not name/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
   assert.match(both(null), /only one has its settings/);
   const bare = { name: 'x', probe, run: null };
@@ -161,6 +164,151 @@ test('two sides that are one film, one director or one picture all through are n
   assert.equal(twins(side(''), side('director=new', { track: off })), null);
   assert.match(twins({ sha256: 'a' }, { sha256: 'a' }), /one film/);
   assert.equal(twins({ sha256: 'a' }, { sha256: 'b' }), null);
+});
+
+/** A span's films by `names`; `eyes`: where each one's camera stands. */
+const span = (from, names = ['today', 'new', 'plain'], eyes = [0, 1, 2], more = {}) => names.map((name, i) => ({ name, file: `${from}-${name}.mp4`, sha256: `${from}${name}`, probe, ticks, track: ticks.map((t) => [t, eyes[i], 0, 0, 5, 0, 0]),
+  run: { ...run, from, to: from + 30, from_us: from, director: name, query: name === 'today' ? 'x=1' : `x=1&director=${name}`, ...more } }));
+
+test('a set has every two of a span\'s films a pair, and a span with two alike is passed over for the next reserve', () => {
+  const [one, two, alike, spare, spare2] = [span(0), span(100), span(200, undefined, [0, 3, 3]), span(300), span(400)];
+  assert.deepEqual(arrange([one, two]), { spans: [one, two], passed_over: [] });
+  const got = arrange([one, alike, two], [span(500, undefined, [4, 4, 0]), spare, spare2]);
+  assert.deepEqual(got.spans.map((f) => f[0].run.from), [0, 300, 100]);
+  assert.deepEqual(got.passed_over.map((p) => [p.span.from, p.why]), [[200, 'new and plain: they show the same from the same places all through'], [500, 'today and new: they show the same from the same places all through']]);
+  assert.throws(() => arrange([one, alike]), /r 200 to 230 s, new and plain.*film the next reserve/);
+  assert.throws(() => arrange([one, span(100, ['today', 'new'])]), /new, today, and in the first span new, plain, today/);
+  assert.throws(() => arrange([span(0, ['today', 'new', 'new'])]), /a director is there twice/);
+  assert.throws(() => arrange([span(0, undefined, undefined, { seed: 2 })]), /today has seed 2, not 1/);
+  assert.throws(() => arrange([one, span(100, undefined, undefined, { build: { ...run.build, page: 'q' } })]), /not as the first span, page p and q/);
+  assert.throws(() => arrange([one, [...two.slice(0, 2), { ...two[2], run: { ...two[2].run, parts_late: 1 } }]]), /100 to 130 s, today and plain: plain: 1 parts of the stream came late/);
+  assert.throws(() => arrange([one, one]), /a span is there twice/);
+  assert.throws(() => arrange([[{ file: 'x.mp4', run: null }, one[0]]]), /no settings beside it/);
+});
+
+test('one other build for one director counts if it was declared before the first take, and nothing else does', (t) => {
+  const [sha, wrong] = ['b'.repeat(40), 'e'.repeat(40)], other = { director: 'today', commit: sha, why: 'mended for the next release' };
+  const on = (films, build, who = 'today') => films.map((f) => (f.name === who ? { ...f, run: { ...f.run, build: { ...f.run.build, ...build } } } : f)), theirs = { page: 'q', commit: sha };
+  const [one, two] = [on(span(0), theirs), on(span(100), theirs)];
+  assert.deepEqual(arrange([one, two], [], other).spans, [one, two]);
+  assert.deepEqual(arrange([[...one].reverse(), two], [], other).passed_over, [], 'whichever is named first');
+  assert.throws(() => arrange([one, two]), /today and new: page q and p; .*commit b+ and c/, 'not declared');
+  assert.throws(() => arrange([one], [], { ...other, commit: wrong }), /today was filmed on another page/);
+  assert.throws(() => arrange([one, span(100)], [], other), /100 to 130 s: today was filmed on another page \(c\)/, 'in every span');
+  assert.throws(() => arrange([one, on(span(100), { ...theirs, page: 'r' })], [], other), /not as the first span, page q and r/);
+  assert.throws(() => arrange([on(one, theirs, 'new')], [], other), /new and plain: page q and p/, 'for one director only');
+  assert.throws(() => arrange([on(span(0), { ...theirs, main: 'n Another (#2)' })], [], other), /today and new: main m A thing \(#1\)|today and new: main n Another/);
+  assert.throws(() => arrange([one.map((f) => (f.name === 'today' ? { ...f, run: { ...f.run, hour: '13:00' } } : f))], [], other), /hour 13:00 and 12:00/, 'all else as before');
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'takes.jsonl'), read = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), take = { take: 'a', began: 'x' };
+  declare(file, other); assert.deepEqual(declared(read()), other);
+  assert.throws(() => declare(file, other), /has lines already/);
+  assert.deepEqual([declared([...read(), take]), declared([take])], [other, null]);
+  assert.throws(() => declared([take, ...read()]), /after the first take/);
+  assert.throws(() => declared([...read(), ...read()]), /more than one/);
+  for (const k of ['director', 'commit', 'why']) assert.throws(() => declare(join(dir, 'y'), { ...other, [k]: '' }), /names no/);
+});
+
+test('a take in which the world stands for a moment passes only where that is the page\'s own, the same in all films of the span', () => {
+  const step = 1 / 1.5;
+  /** A span whose world stands in the pictures `at` + 1 to `at` + n and is then drawn on from there; `eye`: where a camera stands in picture i. */
+  const film = (stands, eyes = [() => 0, () => 1, () => 2], per = () => stands, cuts = () => []) => span(0).map((f, k) => {
+    const t = [...ticks]; for (const [at, n] of per(k)) for (let i = at + 1; i < t.length; i++) t[i] -= step * Math.min(n, i - at);
+    const m = momentsOf(t, 1000 / 30);
+    return { ...f, ticks: t, track: t.map((x, i) => [x, eyes[k](i), 0, 0, 5, 0, 0]), list: { cuts: cuts(k) }, run: { ...f.run, pictures: { ...f.run.pictures, uneven: m.uneven, moments: m.moments } } };
+  });
+  const three = [[200, 3], [400, 2], [600, 4]], rest = (films, at = three) => ({ aa: at.map(([i]) => { const to = Math.round(films[0].ticks[i] * TICK_US); return [to - 500_000, to]; }) });
+  const got = (films, still = rest(films)) => arrange([films], [], null, still);
+  const ok = film(three), passed = got(ok);
+  assert.deepEqual(passed.let_through[0].stands.map((x) => [x.pictures, x.ms, x.camera.new]), [[[201, 203], 100, 'rests'], [[401, 402], 66.7, 'rests'], [[601, 604], 133.3, 'rests']]);
+  assert.match(passed.let_through[0].films.new.flaws.join(), /goes on unevenly 9 times/, 'the flaw is kept beside it');
+  assert.equal(got([...span(0)], {}).let_through, undefined);
+  assert.throws(() => got(ok, {}), /recording is not at hand.*goes on unevenly/);
+  /** Refused, and so passed over: with no reserve there is no set, with one it is shown instead. */
+  const refused = (films, why, still = rest(films)) => { assert.throws(() => got(films, still), why); const r = arrange([films], [span(300)], null, still); assert.match(r.passed_over[0].why, why); assert.deepEqual([r.spans[0][0].run.from, r.let_through], [300, undefined]); };
+  const one = film(three, undefined, (k) => (k === 1 ? three : [])); assert.match(pagesOwn(one, rest(ok).aa).not.join(), /the world stands at other pictures in today and new/);
+  assert.throws(() => arrange([one], [span(300)], null, rest(ok)), /they show other moments of the world/, 'that is a fault of the tool or the machine, and no reserve hides it');
+  refused(film([...three, [800, 2]]), /the world stands 4 times, 3 at most/, rest(film([...three, [800, 2]]), [...three, [800, 2]]));
+  refused(film([[200, 6]]), /stands for 200 ms at 6.70 s, 150 at most/);
+  refused(ok, /stands at 20.03 s, and no stretch without a part/, rest(ok, three.slice(0, 2)));
+  refused(ok, /no stretch without a part ends within the second before/, { aa: rest(ok).aa.map(([a, b]) => [a - 1_100_000, b - 1_100_000]) });
+  const goes = (i) => i / 10;
+  const tied = (i) => goes(i - [200, 400, 600].reduce((n, at, k) => n + Math.min([3, 2, 4][k], Math.max(0, i - at)), 0));
+  refused(film(three, [goes, (i) => tied(i) + 1, () => 2]), /the camera stops with the world at 6.70 s: new; .*at 20.03 s: new(:|$)/);
+  assert.deepEqual(got(film(three, [goes, () => 1, () => 2])).let_through[0].stands[2].camera, { today: 'moves', new: 'rests', plain: 'rests' }, 'that is how directors differ');
+  refused(film(three, undefined, undefined, (k) => (k === 2 ? [20.07] : [])), /with a cut in one film and none in another/);
+  assert.equal(got(film(three, undefined, undefined, () => [20.07])).let_through[0].stands[2].camera.new, 'cuts', 'a cut in all of them');
+  assert.throws(() => got(ok.map((f, k) => (k ? f : { ...f, run: { ...f.run, parts_late: 1 } }))), /today: 1 parts of the stream came late/, 'no other flaw passes with it');
+  const jump = film(three).map((f) => { const t = f.ticks.map((x, i) => (i > 700 ? x + 1 : x)); return { ...f, ticks: t, run: { ...f.run, pictures: { ...f.run.pictures, uneven: 10 } } }; });
+  refused(jump, /a step that is no stand of the world/);
+  assert.deepEqual(stillIn({ parts: [{ from: 0, to: 5 }, { from: 5, to: 9 }, { from: 8, to: 12 }, { from: 20, to: 25 }] }), [[12, 20]]);
+});
+
+test('a camera that stops with the world is told from one that rests, goes on or slows down by itself', () => {
+  // the world goes on by `part` of a step in the stand's first picture and by none in the others, as in the films
+  const world = (n, part) => { const t = [0]; for (let i = 1; i < 200; i++) t.push(t[i - 1] + (i < 100 || i >= 100 + n ? 1 : i === 100 ? part : 0) * 31 / 50); return t; };
+  const says = (n, part, eye, cuts = [], look = () => 0) => { const t = world(n, part); return cameraIn({ track: t.map((x, i) => [x, ...[eye(x / .62, i), 0, 0].map((v) => +v.toFixed(2)), +look(x / .62, i).toFixed(2), 0, 0]), list: { cuts }, run: { fps: 1000 / 31 } }, { from: 100, to: 99 + n }); };
+  for (const n of [1, 2, 3, 4]) for (const part of [0, .12, .53, .7]) {
+    for (const v of [.05, .1, .4]) assert.equal(says(n, part, (w) => w * v), n - part < .02 / v ? 'moves' : 'stops', `tied to the world, ${n} pictures, ${part} of a step first, ${v} m a picture`);
+    assert.equal(says(n, part, (w, i) => i * .1), 'moves', 'goes on by the clock');
+    assert.equal(says(n, part, (w, i) => (i < 104 ? -((104 - i) ** 2) * .006 : 0)), 'moves', 'slows down by itself, to rest');
+    assert.equal(says(n, part, (w, i) => 3 * Math.log(1 + i / 100)), 'moves', 'and to a slower pace');
+    assert.equal(says(n, part, () => 3), 'rests');
+    assert.equal(says(n, part, () => 3, [], (w) => w * .1), 'stops', 'a pan');
+  }
+  assert.equal(says(3, .5, (w, i) => w * .1 + (i >= 98 ? 40 : 0), [98 * .031]), 'stops', 'the pace is that of its own shot');
+  assert.equal(says(3, .5, (w, i) => w * .1 + (i >= 101 ? 40 : 0), [101 * .031]), 'cuts');
+});
+
+test('a film whose settings are another\'s, or name no sum, is refused', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const film = (n) => join(dir, `${n}.mp4`), put = (n, settings) => writeFileSync(`${film(n)}.run.json`, JSON.stringify(settings));
+  const settings = ['x', 'y'].map((n) => { writeFileSync(film(n), n); for (const k of ['list', 'track']) writeFileSync(`${film(n)}.${k}.json`, `["${n}${k}"]`); return { ...run, sha256: sumOf(film(n)), beside: { list: sumOf(`${film(n)}.list.json`), track: sumOf(`${film(n)}.track.json`) } }; });
+  put('x', settings[1]); put('y', settings[0]);
+  for (const n of ['x', 'y']) assert.throws(() => factsOf('', film(n)), /are of another film/);
+  put('x', { ...settings[0], beside: settings[1].beside }); assert.throws(() => factsOf('', film('x')), /are of another list/);
+  put('x', { ...settings[0], beside: { ...settings[0].beside, track: undefined } }); assert.throws(() => factsOf('', film('x')), /no sum of its track/);
+  put('x', run); assert.throws(() => factsOf('', film('x')), /no sum of its film/);
+  put('x', settings[0]); assert.throws(() => factsOf('', film('x')), (e) => !/settings/.test(e.message), 'its own are let through, to where the picture is read');
+});
+
+test('every take leaves a word, and what nobody is shown is in the key and in the count, whoever failed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'takes.jsonl'), what = (from, director) => ({ recording: 'r', from, to: from + 30, director }), read = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const [one, two, alike, spare] = [span(0), span(100), span(200, undefined, [0, 3, 3]), span(300)], given = [one, two, alike, spare];
+  for (const films of given) for (const f of films) await noted(file, what(f.run.from, f.name), async () => ({ run: { ...f.run, sha256: f.sha256 } }));
+  assert.deepEqual(account(read(), [one, two], arrange([one, two])).lost.length, 6, 'films that were not given');
+  const chosen = arrange([one, alike], [two, spare]);
+  assert.deepEqual([account(read(), given, chosen).dropped, account(read(), given, chosen).again], [1, 0]);
+  await assert.rejects(noted(file, what(0, 'new'), async () => { throw Error('Broadcast did not choose the picture for 4 of 30 s'); }), /did not choose/);
+  await noted(file, what(100, 'plain'), async () => ({ run: { ...run, parts_late: 2, sha256: 'late' } }));
+  writeFileSync(file, `${JSON.stringify({ take: 'cut', began: 'x', ...what(400, 'new') })}\n`, { flag: 'a' });
+  const got = account(read(), given, chosen);
+  assert.deepEqual([got.dropped, got.again], [2, 2]);
+  assert.deepEqual(got.lost.map((l) => [l.span.from, l.director, l.why]), [[200, undefined, 'new and plain: they show the same from the same places all through'], [0, 'new', 'Broadcast did not choose the picture for 4 of 30 s'], [100, 'plain', '2 parts of the stream came late'], [400, 'new', 'it ended without a word: its turn was over, or it was stopped']]);
+  assert.throws(() => account(read().slice(2), given, chosen), /0-today.mp4 is not among the takes/);
+});
+
+test('the command itself, run as a process, notes a whole take and a failed one, and ends', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // only the filming is stubbed: the rest of film.mjs, and what it loads, is as it is
+  const hooks = join(dir, 'stub.mjs'), takes = join(dir, 'takes.jsonl'), real = { ...run, sha256: 'aa' };
+  writeFileSync(hooks, `import { registerHooks } from 'node:module';
+registerHooks({ load(url, context, next) { const m = next(url, context); if (!url.endsWith('/films/film.mjs')) return m;
+  const at = 'async function take(', source = String(m.source); if (!source.includes(at)) throw Error('nothing to stub');
+  return { ...m, source: source.replace(at, () => 'async function take(o) { if (o.from === 7) throw Error("no picture"); return { run: ' + ${JSON.stringify(JSON.stringify(real))} + ', list: [] }; }\\nasync function unused(') }; } });`);
+  const go = (from) => spawnSync(process.execPath, ['--import', hooks, fileURLToPath(new URL('./film.mjs', import.meta.url)), '--recording', join(dir, 'r'), '--from', `${from}`, '--to', '30', '--query', 'director=new', '--takes', takes, '--out', join(dir, 'x.mp4')], { encoding: 'utf8', timeout: 60_000 });
+  const whole = go(0); assert.equal(whole.status, 0, whole.stderr); assert.equal(JSON.parse(whole.stdout).pictures.file, 900);
+  const failed = go(7); assert.equal(failed.status, 1, failed.stderr); assert.match(failed.stderr, /no picture/);
+  const lines = readFileSync(takes, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map(({ take, began, ...l }) => l), [{ recording: 'r', from: 0, to: 30, director: 'new' }, { sha256: 'aa', flaws: flaws(real) }, { recording: 'r', from: 7, to: 30, director: 'new' }, { failed: 'no picture' }]);
+  assert.deepEqual([lines[0].take === lines[1].take, lines[1].take === lines[2].take], [true, false]);
+});
+
+test('the letters are drawn by lot, every order as likely, and the key is never in what is handed out', () => {
+  const orders = new Set(); for (const a of [0, 1, 2]) for (const b of [0, 1]) orders.add(lot(['x', 'y', 'z'], (n) => (n === 3 ? a : b)).join(''));
+  assert.equal(orders.size, 6);
+  for (const key of ['set/key.json', 'set/span-1/key.json']) assert.throws(() => set({ spans: [], out: 'set', key }), /the key lies in the folder/);
 });
 
 test('the page says which director it runs, not its address', () => {
@@ -257,8 +405,16 @@ test('a time in which Broadcast chose nothing is told from one in which somethin
 });
 
 test('how evenly the world goes on from picture to picture is measured', () => {
-  assert.deepEqual(momentsOf([0, 2 / 3, 4 / 3, 2]).step_ms, [33.3, 33.3]);
+  assert.deepEqual([momentsOf([0, .62, 1.24, 1.86]).step_ms, momentsOf([0, .62, 1.24, 1.86]).uneven], [[31, 31], 0]);
   assert.deepEqual([momentsOf([0, 1, 1, 3]).step_ms, momentsOf([0, 1, 1, 3]).moments, momentsOf([0, 1, 1, 3]).uneven], [[0, 100], 3, 3]);
+});
+
+test('the page\'s Broadcast looks for what is in its camera\'s way at every step of a film, however long its page has been open', () => {
+  for (const start of [80_000.1, 3_600_000, 1.79e12]) {
+    const looks = (ms) => { const p = new FramePace(); return Array.from({ length: 3750 }, (_, i) => p.frame((start + ms(i)) / 1000)).filter((v) => !v).length; };
+    assert.equal(looks((i) => i * STEP_MS), 0);
+    assert.ok(looks((i) => Math.round(i * 1000 / 30)) > 3700, 'at 30 a second it does not');
+  }
 });
 
 test('every part is given out as long after its half second, unless it tells of something later', () => {
@@ -272,12 +428,13 @@ test('however late the page loaded, its playhead goes on by the same steps from 
   const start = 35_965_652_456, runs = [-1, -.4, 0, .01, .7, 3, 5, 12].map((late) => {
     const c = new LiveClock(), steps = []; c.tick = start - late * 20;
     let at = 0; const step = (ms) => { const was = c.tick; c.step((ms - at) / 1000, start + ms / 50, 20, null, null); at = ms; return c.tick - was; };
-    steadySteps(30).forEach(step);
-    for (let i = 1; i <= 90 * 30; i++) steps.push(step(STEADY_S * 1000 + Math.round(i * 1000 / 30)));
-    return { off: Math.abs(c.tick - start - (STEADY_S + 90) * 20), steps: steps.join() };
+    steadySteps().forEach(step); const stepped = at;
+    for (let i = 1; i <= 90_000 / STEP_MS; i++) steps.push(step(stepped + i * STEP_MS));
+    return { off: Math.abs(c.tick - start - at / 50), steps: steps.join() };
   });
   assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
-  assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
+  // (it stays off by what the last digit of so great a tick leaves of each step: 7e-5 of a tick at 31 ms, 1e-5 at 33 and 34, the same in every film)
+  assert.ok(Math.max(...runs.map((r) => r.off)) < 1e-4, 'five thousandths of a millisecond');
 });
 
 test('the note says which commit of main a page contains, whatever was committed on top of it', (t) => {
