@@ -337,7 +337,7 @@ fn a6859_a_floor_outside_the_kinds_bounds_is_refused_by_name() {
 
 #[test]
 fn a6859_a_creators_record_with_a_building_is_refused() {
-    let (name, why) = defined::read(
+    let (name, why) = defined::read_new(
         sent(
             r#"{"bounds_mm":[6000,900,3000],"floors":[{"top_mm":300,"size_mm":[3000,3000]}]}"#,
             r#","building":{"floors":[{"level":1,"y":300}]}"#,

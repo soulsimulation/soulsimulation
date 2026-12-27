@@ -10,7 +10,7 @@
 
 use crate::rules::json::Value as Json;
 
-const KEYS: [&str; 5] = ["within_mm", "speed_mm_s", "hurry_mm_s", "rest_us", "body"];
+pub(super) const KEYS: [&str; 5] = ["within_mm", "speed_mm_s", "hurry_mm_s", "rest_us", "body"];
 /// The least and the most each number may say.
 const WITHIN: [i64; 2] = [1_000, 30_000];
 const SPEED: [i64; 2] = [50, 1_200];
