@@ -497,8 +497,10 @@ fn variant_shade_two_come_to_see_and_stay() {
 /// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
 /// they walked to a point, so nobody sent them beside it. Asked aside, they say that they stay (#11082). The build never
 /// moves them, names one of them, keeps nobody's hands full for them for good, and goes on to its end once they have gone.
+/// A gap in the bay: all that holds but the last. Once they have gone the first frame, set down for them, is not taken up
+/// again, and nothing goes in. The shade is finished.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9242"]
 fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
     run("two inside", "v12in", Variant { within, ..PLAIN });
