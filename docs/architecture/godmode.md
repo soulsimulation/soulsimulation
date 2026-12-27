@@ -89,7 +89,11 @@ An edit that would bury a Soul, cut it off from the open ground, or change what 
 or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
 Setting what changes only how a thing looks or is named, never its shape, place or supports (its title, other names,
 description, uses or tint), is not an edit of a thing in use (#6905, #7607). A mountain or a hill that comes without
-walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). An edit is never
+walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). A floor, a path or a
+painted patch that comes out at most a step (220 mm) higher or lower under a Soul who stands or walks freely there is no
+burying: they are raised or let down with it over half a second, as if they had walked onto it (#11410). Higher than
+that, with too little headroom, or under one who sits, lies, is being moved or holds something with others, it is refused
+as before. An edit is never
 repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at the
 edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused

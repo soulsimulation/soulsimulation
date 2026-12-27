@@ -3147,7 +3147,7 @@ mod class_tests {
             let mut pc = flat.pieces()[0].clone();
             let up = i32::try_from(high).unwrap();
             for v in pc.outline.iter_mut().flatten().chain(&mut pc.vertices) {
-                v[1] += up as _;
+                v[1] += up;
             }
             Surface::new(id, vec![pc])
         };
