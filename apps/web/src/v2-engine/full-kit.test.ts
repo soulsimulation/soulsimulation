@@ -69,7 +69,7 @@ test('a glow lights the ground in its colour, a pinprick does not, near ones are
   // a hoop's light is on its rim, not in the empty middle
   assert.deepEqual(ownLights([{ kind: 'torus', at: [0, 1.4, 0], r: 0.35, r2: 0.05, glow: 1 }])!.lights[0].at, [0, 1.05, 0]);
   // what lights the grass is the brightest thing there: a dark paint's glow is drawn stronger, a bright one's as it is
-  assert.deepEqual(['#29503a', '#84743e', '#8a8a70', '#ff3c00'].map((color) => ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color, glow: 1 }])!.gain), [4, 2, 2, 1]);
+  assert.deepEqual(['#29503a', '#2f6a58', '#84743e', '#8a8a70', '#ff3c00'].map((color) => ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color, glow: 1 }])!.gain), [8, 4, 2, 2, 1]);
   const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
   assert.ok(ownLights(row)!.lights.length <= 8);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
@@ -81,6 +81,9 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   assert.equal(shines(['fire'], fire, { burning: false }), false);
   const logs = ownLights([{ kind: 'cyl', at: [0, 0.2, 0], r: 0.4, h: 0.3, role: 'fire', color: '#4a3220' }], {}, fire)!;
   assert.match(logs.lights[0].color, /^#ff/); assert.equal(ownLights([{ kind: 'cone', at: [0, 1, 0], r: 0.3, h: 0.9, role: 'flame', glow: 0.001 }])!.parts[0], 'flame');
+  // a brazier's fire reaches about as far as the library's fires, a great one further
+  const reach = (r: number, h: number) => ownLights([{ kind: 'cone', at: [0, 1, 0], r, h, role: 'flame' }])!.lights[0].range;
+  assert.ok(reach(0.35, 0.9) < 9 && reach(0.35, 0.9) > 6 && reach(1.5, 3) > 12, `${reach(0.35, 0.9)} ${reach(1.5, 3)}`);
   assert.deepEqual(logs.parts, ['fire']);
 });
 test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
