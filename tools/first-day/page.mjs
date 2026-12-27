@@ -46,13 +46,30 @@ export function pageState(page) {
         prop: en.state?.prop ?? null, seatHeight: en.state?.seatHeight ?? null };
     }) : [];
     const speech = (v?.speech ?? []).slice(-12).map((x) => ({ soul: x.from?.soulId ?? null, who: x.from?.name ?? null, text: x.text ?? null, tick: x.tick }));
+    // #11402: what of it can be read on the screen, and where (a bubble over the head, the open card, a subtitle), and over whose head a
+    // mark says that they speak (the bubble itself, else the dot)
+    const readable = (el, within = null) => {
+      const r = el.getBoundingClientRect(), w = within?.getBoundingClientRect() ?? { top: 0, left: 0, bottom: innerHeight, right: innerWidth };
+      return r.height > 0 && r.bottom > Math.max(0, w.top) && r.top < Math.min(innerHeight, w.bottom) && r.right > Math.max(0, w.left) && r.left < Math.min(innerWidth, w.right)
+        && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
+    const over = (what) => [...document.querySelectorAll(`.world-speech-bubble > ${what}`)].filter((el) => readable(el)).map((el) => ({ soul: el.parentElement.dataset.soulId, text: el.textContent }));
+    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim(), bubbles = over('[data-speech-popup]');
+    const shown = {
+      words: [...bubbles.map((x) => ({ where: 'above', ...x })),
+        ...[...document.querySelectorAll('.human-panel .dlg-lines > li')].filter((li) => readable(li, li.parentElement)).map((li) => ({ where: 'card',
+          of: li.closest('.human-panel').querySelector('#soul-card-name')?.textContent?.trim() ?? null, who: li.querySelector('b')?.textContent ?? null, text: own(li) })),
+        ...[...document.querySelectorAll('.subtitles p > span')].filter((el) => readable(el)).map((el) => ({ where: 'subtitle',
+          who: el.querySelector('b') ? own(el.querySelector('b')).replace(/:$/, '') : null, text: own(el) }))],
+      marks: [...new Set([...bubbles, ...over('[data-speaking-dot]')].map((x) => x.soul))],
+    };
     const cam = globalThis.__soulsCamera;
     const chip = document.querySelector('.viewer-camera-chip');
     const card = document.querySelector('article.soul-card');
     const q = (s) => document.querySelector(s);
     return {
       at: Date.now(), url: location.href, title: document.title,
-      souls, speech,
+      souls, speech, shown,
       camera: cam ? { p: cam.p, pivot: cam.pivot } : null,
       chip: chip ? { camera: chip.dataset.camera ?? null, followSoul: chip.dataset.followSoul ?? null, text: chip.textContent?.trim() ?? '' } : null,
       navbar: [...document.querySelectorAll('.my-souls [aria-label^="Open "]')].map((b) => b.getAttribute('aria-label')),

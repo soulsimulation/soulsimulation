@@ -18,7 +18,7 @@ export const PLAYBOOK = [
     { title: 'Walk to the fountain', ask: 'Walk to the fountain.', expect: 'The Soul walks over to the stone fountain and stands beside it.', near: [-12, -97] },
     { title: 'Walk to the campfire', ask: 'Walk to the campfire.', expect: 'The Soul walks over to the campfire and stands beside it.', near: [24, -7] },
   ], checks: ['moved', 'near'], limitSec: 15, severity: 'major' },
-  { id: 'S7b', simple: true, title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
+  { id: 'S7b', simple: true, title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" can be read in one place: in a bubble above the Soul, on the Soul\'s open card at the side, or as a subtitle with the Soul\'s name. While it speaks, the bubble or a small coloured dot stands over its head.', checks: ['spoke', 'shown'], limitSec: 15, severity: 'major' },
   { id: 'S7c', simple: true, title: 'Sit on a bench', ask: 'Sit on a bench.', expect: 'The Soul is sitting on a bench (seated posture, on the seat, not standing or floating).', checks: ['seated'], limitSec: 15, severity: 'major' },
   { id: 'S8', title: 'Reload and come back', expect: 'After a reload the Soul is still yours, still named, and still where it was.', limitSec: 20, severity: 'blocker' },
   // the World path (#6411): a person who makes a world; no Soul in it

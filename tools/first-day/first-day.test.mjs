@@ -88,6 +88,28 @@ test('the agent gets a terminal\'s environment, not this session\'s', () => {
 
 const soulAt = (p, extra = {}) => ({ souls: [{ id: 's_1', name: 'Juniper', p, yaw: 0, doing: 'standing', activity: 'idle', ...extra }], speech: [], navbar: [], text: '' });
 
+test('#11402: a greeting counts over the head, on the Soul\'s own open card or as its subtitle, and only with a mark over its head', () => {
+  const s7b = PLAYBOOK.find((s) => s.id === 'S7b'), long = `Hello there! ${'I have just arrived at the fire. '.repeat(8)}`.trim();
+  const at = (words, marks, { text = 'Hello! Nice to meet you.', soul = 's_1', tick = 7 } = {}) => ({ ...soulAt([0, 0, 0]), speech: [{ soul, who: 'Juniper', text, tick }], shown: { words, marks } });
+  const says = (after, { before = soulAt([0, 0, 0]), trail = [] } = {}) => checkStep(s7b, { before, after, trail, soul: { id: 's_1' } }).find((c) => c.check === 'words-shown');
+  const card = { where: 'card', of: 'Juniper', who: 'Juniper', text: 'Hello! Nice to meet you.' };
+  assert.match(says(at([{ where: 'above', soul: 's_1', text: '🔒 Hello! Nice to meet you.' }], ['s_1'])).detail, /over its head/);
+  assert.deepEqual([says(at([card], ['s_1'])).ok, says(at([card], ['s_1'])).detail], [true, '"Hello! Nice to meet you." on its open card, and a mark over its head']);
+  assert.equal(says(at([{ where: 'subtitle', who: 'Juniper', text: 'Nice to meet you.' }], ['s_1'])).ok, true, 'a subtitle shows a line part by part');
+  assert.equal(says(at([{ where: 'above', soul: 's_1', text: `${long.slice(0, 157).trimEnd()}…` }], ['s_1'], { text: long })).ok, true, 'a bubble cuts a long line');
+  assert.equal(says(at([card], []), { trail: [at([card], ['s_1'])] }).ok, true, 'the mark goes when it has spoken');
+  // what must stay red
+  assert.match(says(at([], ['s_1'])).detail, /anywhere on the screen/);
+  assert.match(says(at([card], [])).detail, /no mark over its head/);
+  assert.equal(says(at([card], ['s_2'])).ok, false, 'another Soul\'s mark');
+  assert.equal(says(at([{ ...card, who: 'Companion' }], ['s_1'])).ok, false, 'another Soul\'s words');
+  assert.equal(says(at([{ ...card, of: 'Companion' }], ['s_1'])).ok, false, 'another Soul\'s card');
+  assert.equal(says(at([{ ...card, text: 'Good evening.' }], ['s_1'])).ok, false, 'other words');
+  assert.equal(says(at([card], ['s_1']), { before: at([card], ['s_1']) }).ok, false, 'what it said before the ask');
+  assert.equal(says({ ...soulAt([0, 0, 0]), speech: [{ soul: 's_1', text: 'Hello!', tick: 7 }] }).ok, false, 'a page that could not be read');
+  assert.match(judgePrompt({ ...s7b, images: ['a.png'] }), /open card/);
+});
+
 test('step checks read movement, nearness, posture, speech and banners from the page state', () => {
   const d = { checks: ['moved', 'near', 'seated', 'spoke', 'held', 'facing'], near: [10, 0] };
   const after = { ...soulAt([9, 0, 0], { doing: 'seated', prop: 'core/book@1' }), speech: [{ soul: 's_1', text: 'hello' }], text: 'This world\'s stream is not available right now.' };
