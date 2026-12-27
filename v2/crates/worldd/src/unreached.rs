@@ -74,16 +74,16 @@ pub fn of(after: &mut Town, put: &[Id], entries: &Json, points: &mut Points) -> 
 }
 
 /// `none` in words for whoever asked for the edit or for its check, and the name they go by ([`NO_WAY_THERE`]). A thing by
-/// its kind and where it is: its id is minted as the edit is written. None for none.
+/// its kind and where the edit put it, in the measures of what holds it: its id is minted as the edit is written. None
+/// for none.
 pub fn said(none: &[Id], after: &Town) -> Option<(&'static str, String)> {
     let tree = &after.tree;
-    let ground = tree.handle(after.ground)?;
     let mut words = Vec::new();
     for id in none.iter().take(NAMED) {
-        let h = tree.handle(*id)?;
-        let kind = kind_in_words(tree.node(h)?.kind().as_str());
-        let at = sim::ground::scene::xform_to(tree, h, ground).ok();
-        let at = at.map(|x| format!(" at ({}, {}) m", metres(x.pos.x), metres(x.pos.z)));
+        let n = tree.node(tree.handle(*id)?)?;
+        let kind = kind_in_words(n.kind().as_str());
+        let at = n.place().map(|p| p.position);
+        let at = at.map(|p| format!(" at ({}, {}) m", metres(p.x), metres(p.z)));
         words.push(format!("the {kind}{}", at.unwrap_or_default()));
     }
     if none.len() > NAMED {

@@ -215,7 +215,12 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     ];
     let (said, made) = s.says("a board and a chair behind it", &both);
     assert!(said.starts_with("nobody can come to the "), "{said}");
-    for part in ["the chalkboard at (", " and the ", "; next: put it where"] {
+    for part in [
+        "the chalkboard at (6.50, 2.50) m",
+        " and the ",
+        " at (6.50, 4.80) m",
+        "; next: put it where",
+    ] {
         assert!(said.contains(part), "{part:?} in {said:?}");
     }
     s.removes("the wall taken away", wall[&1]);
