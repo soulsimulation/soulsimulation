@@ -1643,6 +1643,8 @@ mod from_a_count;
 mod gone_soul;
 #[path = "line_role.rs"]
 mod line_role;
+#[path = "other_side.rs"]
+mod other_side;
 #[path = "place_asked_again.rs"]
 mod place_asked_again;
 #[path = "played_card.rs"]
