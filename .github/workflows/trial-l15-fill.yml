@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile > /dev/null; (cd apps/web; npx tsc --noEmit -p .)
-      - run: ls apps/web/src/WorldEntityLayer*.test.ts apps/web/src/*ground*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/gen-mesh/*steps*.test.ts apps/web/src/gen-mesh/l3-meshes.test.ts | sort -u | xargs node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 2>&1 | tail -60
+      - run: ls apps/web/src/WorldEntityLayer*.test.ts apps/web/src/*ground*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/gen-mesh/*steps*.test.ts apps/web/src/gen-mesh/l3-meshes.test.ts | sort -u | xargs node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 --test-reporter=spec 2>&1 | grep -E '✖|pass [0-9]|fail [0-9]' || true
   hitch:
     runs-on: macos-15
     timeout-minutes: 210
