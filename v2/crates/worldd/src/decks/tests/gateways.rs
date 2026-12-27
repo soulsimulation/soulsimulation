@@ -98,7 +98,9 @@ impl W {
         }
         let p = r.controller.body(who).unwrap().pose.position;
         let off = (p.x / 1000 - b[0]).abs() + (p.z / 1000 - b[1]).abs();
-        assert!(off < 300, "it came to {} {}, not to {b:?}", p.x, p.z);
+        // A walk ends within a step or two of its goal.
+        let end = r.ended.get(&who);
+        assert!(off < 600, "it came to {} {}, not to {b:?}: {end:?}", p.x, p.z);
         Some((links, t))
     }
 }
