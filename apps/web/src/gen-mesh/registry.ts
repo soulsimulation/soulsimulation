@@ -5,6 +5,7 @@ import type * as THREE from 'three';
 import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
+import { hangRoles } from './hanging.ts';
 import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
@@ -60,14 +61,16 @@ export function meshFor(def: StoredDef): MeshBuilder | undefined {
  *  laid on the thing's outline when it has one (#6895).
  *  An instance with a look is never merged into the plain instances' InstancedMesh. */
 const wrapped = new WeakMap<MeshBuilder, MeshBuilder>();
+/** #11134: what hangs in it is taken in hand (hanging.ts); a picture of another moment is not the thing's own. */
+const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) hangRoles(o, ctx.entity.id); return o; };
 function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);
   if (!w) {
     const steps = b.buildSteps;
-    w = { ...b, build: (ctx) => buildOnOutline((c) => applyLook(b.build(c), c), ctx), instanceKey: b.instanceKey ? (ctx) => (lookKey(ctx) ? null : b.instanceKey!(ctx)) : undefined,
+    w = { ...b, build: (ctx) => buildOnOutline((c) => hung(applyLook(b.build(c), c), c), ctx), instanceKey: b.instanceKey ? (ctx) => (lookKey(ctx) ? null : b.instanceKey!(ctx)) : undefined,
       // #7047: a builder with steps keeps them, with the same look laid on as `build`
-      buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return applyLook(yield* steps.call(b, c), c); }, ctx) : undefined };
+      buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return hung(applyLook(yield* steps.call(b, c), c), c); }, ctx) : undefined };
     wrapped.set(b, w);
   }
   return w;
