@@ -4416,6 +4416,8 @@ mod entries_back;
 mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/helper_area.rs"]
+mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
 #[path = "edit_served/lines.rs"]

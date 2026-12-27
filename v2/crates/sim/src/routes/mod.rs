@@ -1023,7 +1023,7 @@ impl Map {
             let mut reads: Vec<_> = std::thread::scope(|s| {
                 let parts: Vec<_> = (0..threads)
                     .map(|t| {
-                        s.spawn(move || {
+                        crate::threads::part(s, move || {
                             (t..placed.len())
                                 .step_by(threads)
                                 .map(|k| (k, read(&placed[k])))
@@ -1033,7 +1033,7 @@ impl Map {
                     .collect();
                 parts
                     .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .flat_map(crate::threads::Part::join)
                     .collect()
             });
             reads.sort_by_key(|(k, _)| *k);
