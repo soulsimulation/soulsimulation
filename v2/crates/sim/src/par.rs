@@ -26,7 +26,9 @@ pub fn map<T: Sync, R: Send>(
     };
     let work = &work;
     let mut done: Vec<(usize, Vec<R>)> = std::thread::scope(|sc| {
-        let handles: Vec<_> = (1..threads).map(|_| sc.spawn(work)).collect();
+        let handles: Vec<_> = (1..threads)
+            .filter_map(|_| crate::threads::helper(sc, work))
+            .collect();
         let mut all = work();
         for h in handles {
             all.extend(h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)));
@@ -58,7 +60,9 @@ pub fn map_mut<T: Send, R: Send>(
     };
     let work = &work;
     let mut done: Vec<(usize, Vec<R>)> = std::thread::scope(|sc| {
-        let handles: Vec<_> = (1..threads).map(|_| sc.spawn(work)).collect();
+        let handles: Vec<_> = (1..threads)
+            .filter_map(|_| crate::threads::helper(sc, work))
+            .collect();
         let mut all = work();
         for h in handles {
             all.extend(h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)));

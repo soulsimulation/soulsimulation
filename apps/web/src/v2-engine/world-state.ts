@@ -19,6 +19,7 @@ import { KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
+import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
@@ -346,8 +347,8 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   const floor = !only && ground !== undefined && (m.state?.ground?.palette ?? null) !== ground;
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
   // #11318: the sky's palette, as the ground's: a creator's is seen on a page that is open
-  const hue = !only && palette !== undefined && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
-  if (hue) tick = Math.max(tick, ticks.get(SKY) ?? 0);
+  const hue = palette && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
+  if (hue) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
   const world = sky || floor || hue ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue ? { sky: { ...m.state?.sky, palette } } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
@@ -355,8 +356,8 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
 
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
-/** The key of the sky's palette there, and the palette of a world that names none (source/stream-scene.ts `stateOf`). */
-const SKY = ':sky', NO_PALETTE = 'clear-day';
+/** The sky's palette of a world that names none (source/stream-scene.ts `stateOf`). */
+const NO_PALETTE = 'clear-day';
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
 export class WorldState {
@@ -406,7 +407,7 @@ export class WorldState {
   private sent: number | null = null;
   weather: OldWeather | null = null;
   /** #11318: the sky's palette, once the world's node has named one. */
-  palette: string | undefined = undefined;
+  palette?: string;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -501,7 +502,8 @@ export class WorldState {
       this.nodes.set(n.id, n); this.changed.add(n.id);
       wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
-      if (n.parent === null && n.sky && (n.sky[89] !== undefined || this.palette)) { const p = n.sky[89]; this.palette = typeof p === 'string' ? p.split(':').pop()! : NO_PALETTE; this.ticks.set(SKY, tick); }
+      if (n.parent === null) setWeatherRule(n.sky);
+      if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = this.stateOf(n);

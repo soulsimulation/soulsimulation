@@ -53,6 +53,9 @@
 #           this engine cannot read ends the run, saying what. What a public
 #           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
 #           copy is `world-copy-<build>` (export-file.mjs).
+#           A new world's day is that of the computer it is made on (zone.mjs, #11306): 3 PM here is 3 PM there, and it keeps
+#           that zone. Another: TZ=Europe/Lisbon before the first start. Its creator pins the sky at an hour with
+#           `<folder>/god time 14:00`, and `time live` gives it back.
 #   --back  with --dir <folder>: before another engine than the last runs a copy that stays, a copy of its folder is set
 #           aside in `<folder>.before/`. An engine that cannot open the world leaves the folder as it was; one that opened
 #           it and is no good is left behind with --back <number>, which puts the world from before in its place, says how to
@@ -385,6 +388,8 @@ if [ ! -f world/world.json ]; then
   fi
   "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
     --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read that file: }worldd seed failed: $(tail -n 3 logs/seed.log)"
+  # its day is the one of the computer it is made on, and stays that for good (#11306)
+  node "$V2/tools/dev/zone.mjs" world/world.json || echo "run.sh: the world's day is New York's (above)" >&2
   [ -z "$EXPORT" ] || node "$V2/tools/dev/copy.mjs" models "$DIR" "$BIN/assets-check" || die "that file is not copied (above)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"

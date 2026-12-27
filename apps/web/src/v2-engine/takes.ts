@@ -354,6 +354,19 @@ function turnFrom(to: Turn & { by?: number }, from: number, t: number): number {
   return from + d * u * u * (3 - 2 * u);
 }
 
+/** #11307: turns a body into what its move is aimed at and back out of it as fast as any other turn of a standing body, never in one
+ *  tick. Asked tick by tick: `aim` names the aim it has there (null for none), `to` the heading that goes with it; over `by` the hand's contact. */
+function aimTurns(): (t: number, aim: number | null, to: number, by?: number) => number {
+  let was: { aim: number | null; drawn: number } | null = null, turn: Turn & { by?: number } | null = null;
+  return (t, aim, to, by) => {
+    if (was && was.aim !== aim) turn = { at: t - TICK_US, from: was.drawn - to, to: 0, by: by !== undefined && by > t ? by : undefined };
+    const off = turn ? turnFrom(turn, turn.from, t) : 0;
+    if (apart(off, 0) < 1e-9) turn = null;
+    was = { aim, drawn: turn ? to + off : to };
+    return was.drawn;
+  };
+}
+
 /** How far apart two headings are (radians, 0 to half round). */
 const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
@@ -427,7 +440,7 @@ function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | '
 
 /** The newest sample at or before t (its index; -1 where there is none). Some 80 s of samples are kept of a body, and each tick of
  *  a chunk asks this several times: found by halves, never by going through them. */
-function newestAt(samples: readonly WorldSample[], t: number): number {
+export function newestAt(samples: readonly WorldSample[], t: number): number {
   let lo = 0, hi = samples.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].at <= t) lo = mid + 1; else hi = mid; }
   return lo - 1;
@@ -479,11 +492,16 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
  * timestamps once per chunk; sampling this plan never depends on an earlier draw or the chunk's loop fallback.
  * `since`: the earliest time it will be asked for (µs); the plan is then made from no further back than it must be. */
 export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing: readonly StandingFacing[] = [], moves: readonly SeatMove[] = [], since = -Infinity, arriving: readonly Arrival[] = [], ended: readonly LetGo[] = []): (t: number) => number | null {
-  type Event = { at: number; held?: number; stays?: boolean; native?: Pick<Turn, 'at' | 'to'> & { by?: number }; until?: number; toward?: number; walking?: boolean; seat?: Seat; left?: number; sit?: number };
+  type Event = { at: number; held?: number; stays?: boolean; native?: Pick<Turn, 'at' | 'to'> & { by?: number }; until?: number; toward?: number; walking?: boolean; seat?: Seat; left?: number; sit?: number; back?: boolean };
   const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since, arriving);
   const after = samples[start]?.at ?? -Infinity;
   const events: Event[] = [];
-  for (const native of turns) if (native.at > after) events.push({ at: native.at, native });
+  // #11366: the world turns whoever lies down to the place, not to the way it lies, and the page dates that by the part it came in: from the start
+  // until it is handed in, or broken off, the way it goes to lie is the drawing's. Broken off, it turns to where the world has it, or back
+  for (const native of turns) {
+    const m = moves.find(m => m.faces !== undefined && native.at > m.start && native.at <= Math.min(m.cut ?? Infinity, m.contact + TICK_US));
+    const at = !m ? native.at : neverIn(m, sitSeat(samples, m)) ? m.cut! + 1 : -Infinity; if (at > after) events.push({ at, native });
+  }
   // #9637: the turn a walk to a thing ends with, begun over its last steps; they turn it no more, nor does the world's record of it
   for (const { turn, stop } of arriving) if (turn && turn.at > after) events.push({ at: turn.at, native: turn, until: stop });
   for (const e of ended) if (e.at > after) events.push(e);
@@ -498,16 +516,19 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   for (const m of moves) {
     if (m.kind === 'rise') continue;
     const seat = sitSeat(samples, m);
-    if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
-    if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
-    sits.add(seat.at);
+    // #11366: the page has drawn half of a lying down before the world hands the body in, so it turns to the way the place it goes to lies; handed
+    // into another, it turns on from there
+    const to = m.faces ?? seat?.seat?.heading; if (to === undefined || seat?.seat?.ride) continue;
+    if (m.start > after) events.push({ at: m.start, sit: to });
+    if (neverIn(m, seat)) { if (m.cut! > after) events.push({ at: m.cut!, back: true }); continue; }
+    if (seat) sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
-  const order = (e: Event) => e.native || e.held !== undefined ? 0 : e.sit !== undefined ? 1 : 2;
+  const order = (e: Event) => e.native || e.held !== undefined ? 0 : e.sit !== undefined || e.back ? 1 : 2;
   events.sort((a, b) => a.at - b.at || order(a) - order(b));
   const movingAfter = new Map(events.filter(e => order(e) > 1).map(e => [e.at, e.walking]));
   const plan: { at: number; turn: Turn & { by?: number } | null }[] = [];
-  let moving = false, ordinary = turns[0]?.from ?? heading, turn: Turn & { by?: number } | null = null, seated = false, seen = false, arrival: { turn: Turn; until: number } | null = null;
+  let moving = false, ordinary = turns[0]?.from ?? heading, turn: Turn & { by?: number } | null = null, seated = false, seen = false, arrival: { turn: Turn; until: number } | null = null, stood = ordinary; // (`stood`: how it faced before it went to lie)
   if (start >= 0) { moving = seen = true; ordinary = walkedAt(samples, glides, start)!; plan.push({ at: after, turn: null }); }
   const differ = (a: number, b: number, by = 1e-9) => apart(a, b) > by;
   for (const e of events) {
@@ -523,7 +544,10 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       if (moving && movingAfter.get(e.at) !== false) continue; // travel owns a turn made during its ongoing segment
       const from: number = standingFacingAt(standing, e.at, attained) ?? attained;
       turn = { at: e.at, from, to: e.native.to }; ordinary = turn.to;
+    } else if (e.back) {
+      ordinary = stood; turn = { at: e.at, from: attained, to: stood };
     } else if (e.sit !== undefined) {
+      stood = ordinary;
       if (!turn || differ(turn.to, e.sit)) turn = { at: e.at, from: standingFacingAt(standing, e.at, attained) ?? attained, to: e.sit };
       ordinary = e.sit;
     } else {
@@ -651,8 +675,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const held = ladderClimbs(b.holdClimbs), climbs = climbsOf(b.samples, ladders, held);
     const turned: Turned[] = [...climbs, ...held.flatMap((h) => h.facing === null ? [] : [{ from: h.from, off: h.off, facing: h.facing }])].sort((a, c) => a.from - c.from);
     let on: string | null | undefined, way = 1, holdKey: string | undefined;
-    for (let k = 0; k <= ticks; k++) {
+    // (a turn to an aim, or back from one, may have begun up to two turns' length before this chunk)
+    const eased = aimTurns(), before = b.gestures?.some((x) => (x.target || x.toward) && x.start < endUs && x.end > fromTick * TICK_US - 2 * TURN_MOST) ? -2 * TURN_MOST / TICK_US : 0;
+    for (let k = before; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
+      if (k < 0 && t < b.samples[0].at) continue;
       // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
       // leavingBeams). Only a body that leaves the stream has `until`; one that walks away, sits or sleeps has none.
       if (k === 0 && b.until !== undefined && b.until <= endUs) changes.push([0, b.entity, 'leaving', true]);
@@ -667,16 +694,18 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // in the world does not. A fixed slot front alone does not establish target-directed arm depiction.
       const g = walking && !reaching ? null : gestureNow(b.gestures, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
       const op = other ? positionAt(other.samples, t) : null;
-      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !seatHere ? [g.toward[0], g.toward[1]] : null;
-      const ordinary = aim && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1 ? Math.atan2(aim[1] - p[2], aim[0] - p[0]) : heading;
+      const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !g.hold && !seatHere ? [g.toward[0], g.toward[1]] : null;
+      // #11302: who sits keeps the way their seat faces: their trunk and head turn to whom their act is aimed at (`aside`, activity-poses.ts)
+      const aimed = aim !== null && !seatHere && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1, ordinary = aimed ? Math.atan2(aim![1] - p[2], aim![0] - p[0]) : heading;
       // #4932: in a thing that was driven, whatever way they turn in the seat turns with it, until they have left it
       const under = seatAt(b.samples, t), by = under && !under.ride && under.heading !== undefined ? under.turns?.(t) ?? null : null;
-      const plan = aim && by === null ? null : handoffAt(t);
+      const plan = aimed && by === null ? null : handoffAt(t);
       const handoff = by === null || plan === null ? plan ?? by : Math.atan2(Math.sin(plan + by - under!.heading!), Math.cos(plan + by - under!.heading!));
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = eased(t, aimed ? g!.start : null, standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary), g?.press?.contact ?? g?.point?.ends[0] ?? g?.meets?.contact);
+      if (k < 0) continue;
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
@@ -716,7 +745,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const move = holdLine ? null : seatOf(b, seatMoveRec(b.seatMoves, t)), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
-      const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
+      const span = gestureSpanRec(b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
       if (k < ticks && nextSpan !== spanKey && (span !== null || spanKey !== undefined)) { changes.push([k, b.entity, 'gestureSpan', span]); spanKey = nextSpan; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
@@ -823,6 +852,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   };
 }
 
+/** Whether `m` ended before the world had the body in its place, or at that very moment: refused into it. `seat`: `sitSeat` of it. */
+const neverIn = (m: SeatMove, seat: WorldSample | null) => (!seat || seat === m.goes) && m.cut !== undefined && m.cut <= m.contact;
 /** P5d: a recorded sit's seat, the body's first seated sample from its start to a tick after its contact. */
 function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
   for (let i = firstFrom(s, m.start); i < s.length; i++) {
@@ -830,12 +861,12 @@ function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
     if (x.at > m.contact + TICK_US) break;
     if (x.seat) return x;
   }
-  return null;
+  return m.goes ?? null;
 }
 
 /**
  * The seat the body is drawn in at t (P5d D1b): its sample's, except that a recorded sit is drawn seated (its clip
- * playing) from the sit's start, in the seat it reaches, once that seat's sample is here; and a recorded rise is drawn
+ * playing) from the sit's start, in the seat it reaches, once that seat's sample is here, and a recorded lying down over an edge (#11264) from its start; and a recorded rise is drawn
  * risen (its clip playing) from the rise's start, while the body is still in its seat.
  */
 function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null {
@@ -847,7 +878,7 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   const seat = seatAt(b.samples, t);
   // a rise out of a bed (a lying slot) keeps today's timing: the early change is for the seat clips (D1b)
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;
-  if (seat || !live || m!.kind !== 'sit') return seat;
+  if (seat || !live || m!.kind !== 'sit' && !m!.goes) return seat;
   return sitSeat(b.samples, m!)?.seat ?? null;
 }
 
@@ -884,19 +915,21 @@ function hungIn(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Hangs | null
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
  *  landing (the world's, else C + RISE_GLIDE) or the sit's end. */
-function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number } | null {
+function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind: SeatMove['kind']; start: number; contact: number; land: number; cut?: number; by?: SeatMove['by'] } | null {
   let m: SeatMove | undefined;
   for (const x of moves ?? []) { if (x.start > t) break; m = x; }
   if (!m) return null;
-  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
+  return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}), ...(m.by ? { by: m.by } : {}) };
 }
 
 /** #11149: a sit's, a lie's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
- *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`). Pure. */
-function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number }) | null {
+ *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`); `heading`: which way one lies there, radians. Pure. */
+function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number; heading?: number }) | null {
   if (!m) return null;
-  const s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, m as unknown as SeatMove);
-  return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q } : m;
+  const { start, kind } = m, own = b.seatMoves!.find((x) => x.start === start && x.kind === kind)!, s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, own);
+  // ended at the very moment of its contact: refused into the place, and it glides back; unless the world has the body in it
+  if (m.kind !== 'rise' && m.cut === m.contact && s && s !== own.goes) { const { cut: _, ...rest } = m; m = rest as M; }
+  return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q, ...(m.by && s.seat.heading !== undefined ? { heading: s.seat.heading } : {}) } : m;
 }
 
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
@@ -905,10 +938,10 @@ export const GESTURE_SPAN_TAIL = 500_000;
 const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
-export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number): { activity: string; start: number; end: number } | null {
+export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number, who?: (node: string) => string | undefined): { activity: string; start: number; end: number; meets?: Gesture['meets']; with?: string } | null {
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
-  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
+  return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end, ...(g.meets ? { meets: g.meets } : {}), ...(g.target && who?.(g.target) ? { with: who(g.target) } : {}) } : null;
 }
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);

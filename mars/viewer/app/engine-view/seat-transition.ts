@@ -47,3 +47,8 @@ function seatPlan(c: PostureChange | undefined, activity: string, base: string |
   return { activity: entering ? 'sit-down' : 'stand-up', since, end: (entering ? 1 - start : start) * duration,
     fraction: Math.max(0, Math.min(1, entering ? since / duration : 1 - since / duration)) };
 }
+
+/** #11264: a lying place a body goes into, and out of, over its edge (humans.ts `overTheEdge`): `up` m over the ground it stands on beside it, and
+ *  `off` m from there. Higher than the least there is an edge at, no higher than one sits down on from the ground, and near: an upper bunk has a
+ *  ladder and a boat's berth a door, and those are drawn as before. */
+export const overAnEdge = (up: number, off: number): boolean => up > 0.15 && up < 1.1 && off <= 1.2;

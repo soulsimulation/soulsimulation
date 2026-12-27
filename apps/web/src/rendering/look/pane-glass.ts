@@ -187,6 +187,21 @@ float paneDusty = paneDust( vPaneAt, paneN, paneIn, vPane.z, panePx );
 	normal = normalize( normal + ( viewMatrix * vec4( bend - paneN * dot( bend, paneN ), 0.0 ) ).xyz );
 }`;
 const ROUGH = 'roughnessFactor = uPane.w;';
+/** The page's fill lights bodies from one side so that they can be read; it stands for no sun or moon and throws no shadow. A
+ *  smooth pane showed it as one all the same, hard and white in the night. So what a pane mirrors of the lights without a
+ *  shadow, which come after those with one, is taken out again. Where nothing throws a shadow the sun is one of them: all stay. */
+const NO_FILL = /* glsl */`
+	#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS
+	ReflectedLight paneFill = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		#if UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS
+		getDirectionalLightInfo( directionalLights[ i ], directLight ); RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, paneFill );
+		#endif
+	}
+	#pragma unroll_loop_end
+	paneSpark = max( paneSpark - paneFill.directSpecular, vec3( 0.0 ) );
+	#endif`;
 /** Light from the pane towards the eye, before the tone curve; alpha is how bright that is, for what reads the picture later.
  *  What falls on the glass is spread in it, so no shadow has an edge there: the sun counts without its shadows. */
 const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
@@ -223,7 +238,8 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 		vec4 cell = textureLod( uVolume, clamp( at, 0.0, 1.0 ), 0.0 );
 		paneFallIn += max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) ) * uVolumeLight * RECIPROCAL_PI;
 	}` : ''}
-	vec3 paneLight = ( reflectedLight.directSpecular + paneMirror ) * uPaneMore.z
+	vec3 paneSpark = reflectedLight.directSpecular;${phone ? '' : NO_FILL}
+	vec3 paneLight = ( paneSpark + paneMirror ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
 	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
 	// some of it is turned about more than once on its way, and is the deeper for it
