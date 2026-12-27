@@ -1673,6 +1673,8 @@ pub struct Stated {
     hand_overs: BTreeMap<String, Vec<Grip>>,
     raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
     unread: BTreeMap<String, Refusal>,
+    /// #11180: by activity kind, the roles nobody can take here ([`crate::activity_kinds::newer_roles`]).
+    newer: sim::activity::Newer,
 }
 
 /// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
@@ -1724,6 +1726,7 @@ impl Stated {
     /// Those entries can change shape between revisions. Never pool their loads.
     pub fn for_tree(entries: &Json, tree: &Tree) -> Self {
         let mut out = Self::read(entries);
+        out.newer = crate::activity_kinds::newer_roles(tree);
         for (_, full, bytes) in replica::kinds::defined::nodes(tree) {
             if entries.get(plain(&full)).is_none()
                 && let Some(d) = replica::kinds::defined::stored(&full, &bytes)
@@ -4315,6 +4318,7 @@ impl Engine {
         self.closed = crate::assembly::closed_kinds(entries);
         // #5434: the roles apart from their activity's crew, as the entries state them.
         self.activities.set_apart(apart_roles(entries));
+        self.activities.set_newer(stated.newer);
         self.activities.set_worked(steps::worked_kinds(entries));
         self.loads = stated.loads;
         self.grips = stated.grips;
@@ -5308,8 +5312,10 @@ impl Engine {
     /// The things on a course are handed to `slots` with the courses the log left them (#3603).
     pub fn restore(&mut self, live: &Tree, c: &mut Controller, slots: &mut Slots) -> R<()> {
         let kinds = self.kinds.clone();
+        let newer = self.activities.newer().clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        self.activities.set_newer(newer);
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
         self.activities.set_apart(apart_roles(&self.entries));
