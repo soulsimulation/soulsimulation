@@ -4458,6 +4458,8 @@ mod member_wait;
 mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
+#[path = "edit_served/passing.rs"]
+mod passing;
 #[path = "edit_served/past_uploads.rs"]
 mod past_uploads;
 #[path = "edit_served/put_off_surface.rs"]

@@ -10590,6 +10590,18 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: the doors that open for whoever walks through, and shut behind the last one (#11383).
+    fn passes(&mut self, now: Micros) {
+        let Some(b) = self.bodies.as_mut() else {
+            return;
+        };
+        let written = self.forms.passes(self.replica.tree(), b, now);
+        // One the world refuses takes no other's with it.
+        for one in written {
+            self.write_own(vec![one], "a door opened or shut in passing");
+        }
+    }
+
     /// Steps 1 to 3 for the bodies (I4b): their due timers, skills and controller, to world time `now`; each move that
     /// ended is answered: a receipt naming its entries when done, else its reason by name. Each utterance a step
     /// started is written with its hearers (B11, #3369): the speaker's entry, as `sim::speech::entry` makes it.
@@ -13952,6 +13964,8 @@ impl Clock {
         self.untie(now);
         // The things the world itself moves (#10179), on the ground and among the bodies as the tick leaves them.
         self.roams(now);
+        // The doors its walkers go through (#11383), as they stand now.
+        self.passes(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
@@ -17692,6 +17706,15 @@ fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
+                                    // And what it puts on a deck is the deck's (#11484).
+                                    if let Some(ground) = ground {
+                                        crate::on_decks::with_things_on_decks(
+                                            &mut e,
+                                            &entries,
+                                            copy.tree(),
+                                            ground,
+                                        );
+                                    }
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
