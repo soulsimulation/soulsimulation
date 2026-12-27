@@ -14,6 +14,7 @@ for (const [path, verb, kind] of [
   ['camp/campfire', 'add_fuel', 'eden:firewood_log'],
   ['garden/compost_bin', 'fill', 'eden:weed_bundle'],
   ['water/rain_collector', 'draw', 'eden:pitcher'],
+  ['signage/postbox', 'post', 'eden:letter'],
 ]) {
   test(path + ' ' + verb + ' uses the exact item carried to the destination', () => {
     const file = new URL('../../content/kinds/' + path + '.json', import.meta.url);
