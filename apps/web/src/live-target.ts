@@ -1,6 +1,6 @@
 // Where the live page means to be: the rule that gives the live clock (live-clock.ts) its target each frame, from the
 // takes its source last handed over. Pure: the caller says what time it is. The frame loop (LiveWorld.tsx), the freeze
-// yardstick (tools/smooth/holds.mjs) and the bridge's tests use this one rule.
+// yardstick (tools/smooth/holds.mjs) and the bridge's tests use this one rule. The one thing it keeps is `pictureLag`.
 import type { LiveClock } from './live-clock.ts';
 import type { PlayDelay } from './play-delay.ts';
 import { musicHeard, type FurtherBack } from './further-back.ts';
@@ -22,6 +22,10 @@ export function serverTickAt(t: TargetTakes | null, tps: number, now: number): n
   return t.serverTick + Math.min(2, Math.max(0, (now - t.receivedAt) / 1000)) * tps;
 }
 
+/** #11186: how far the last live frame was behind where it means to be, s, and when it was drawn (performance.now()): the
+ *  page's own word for a picture that is late (v2-engine/stream-health.ts). No live frame, nothing new here. */
+export const pictureLag = { s: 0, at: -Infinity };
+
 /** One live frame: moves `clock` on by `realS` seconds toward the target, the server's tick at `now` less the live
  *  delay, within the chunks held. `tick` is what to draw, `newest` the newest chunk's end. */
 export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null, chunks: readonly { fromTick: number; toTick: number }[], tps: number, now: number): { tick: number; target: number; newest: number | null } {
@@ -35,6 +39,7 @@ export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null,
   if (clock.tick === null) t?.follow?.start(now);
   const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest, heard);
   if (back) back.tick = tick;
+  if (tps > 0) { pictureLag.s = (target - tick) / tps; pictureLag.at = now; }
   // PlayDelay judges the connection as if the page were not further back, and a still world's chunks end ahead of the world
   const known = newest !== null && t?.quiet ? Math.min(newest, t.serverTick) : newest;
   if (t?.follow) t.follow.frame(now, back?.ticks ? Math.min(known ?? tick, tick + Math.max(0, Math.min(back.ticks, usual - tick))) : tick, known, t.receivedAt, t.quiet);
