@@ -197,10 +197,18 @@ const KEEP_CHUNKS_US = 12_000_000;
 /** #10758: a boat within this of its mooring, µm, lies there. */
 const MOORED = 10_000;
 
-/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold. */
+/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold.
+ *  The world says where a body is every 0.2 s or so: from the first moment of such a while to its last it is there, and before and after where it was. */
 function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
-  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []); if (!ways?.length) return samples;
-  return samples.map((s) => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; });
+  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []).filter((x) => x.from < x.to); if (!ways?.length) return samples;
+  const at = (t: number): WorldSample | null => { // where the world has it, between two of its words
+    const i = samples.findIndex((s) => s.at > t), a = samples[i - 1], b = samples[i]; if (!a || !b || b.seat) return null;
+    if (a.seat) return moves!.some((m) => m.kind === 'rise' && m.climbed?.drawn.some((w) => w.from <= t && t <= w.to)) ? { ...b, at: t } : null; // (out of the place from the contact on, whenever the next word comes)
+    const k = (t - a.at) / (b.at - a.at); return { ...a, at: t, p: a.p.map((v, n) => v + (b.p[n] - v) * k) as WorldSample['p'] };
+  };
+  const there = (s: WorldSample): WorldSample => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; };
+  const ends = [...new Set(ways.flatMap((w) => [w.from - 1, w.from, w.to - 1, w.to]))].filter((t) => !samples.some((s) => s.at === t)).map(at).filter((s) => s !== null);
+  return [...samples, ...ends].sort((a, b) => a.at - b.at).map(there);
 }
 
 /** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
