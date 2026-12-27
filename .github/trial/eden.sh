@@ -6,7 +6,7 @@ npm i -g pnpm@10 >/dev/null 2>&1; pnpm install --frozen-lockfile --ignore-script
 PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
 env -u CI SOULS_ENGINE_BUILDS=/tmp/engines node v2/tools/dev/engine-build.mjs --env > /tmp/env.txt 2>/tmp/env.err || { tail -30 /tmp/env.err; exit 1; }
 export $(grep -E '^V2_(BIN|REPLICA_PKG)=' /tmp/env.txt)
-git clone -q --depth 1 https://github.com/soulsimulation/soul /tmp/soul; git -C /tmp/soul log -1 --format='client %h'; export SOUL_CLIENT_SRC=/tmp/soul/src
+export SOUL_CLIENT_SRC=$(node -e 'import("'$R'/tools/playtest/arena/new-engine/seat.mjs").then(async (m) => console.log((await m.seatClient()).src))' | tail -1); echo "client $(basename $(dirname $SOUL_CLIENT_SRC))"; ls $SOUL_CLIENT_SRC | head -3
 D=/tmp/late/eden; mkdir -p $D
 node $T/world2.mjs $D 8897 > $D/up.log 2>&1 & W=$!
 for i in $(seq 1 600); do grep -q '^ready' $D/up.log && break; kill -0 $W 2>/dev/null || break; sleep 1; done; tail -3 $D/up.log
