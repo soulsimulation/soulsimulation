@@ -1824,7 +1824,7 @@ pub fn under_open(entry: &Json) -> bool {
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
 /// judges it. `None` for a record with no bounds.
 ///
-/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as what it draws ([`drawn_top_mm`]) when it
+/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as most of what it draws ([`drawn_top_mm`]) when it
 /// can't be carried ([`carried_kind`]): the ground stands a body on its top when it is wide enough, and walks it round
 /// when it is not (`sim::ground::scene::box_tops`), so a low platform from the kit is stood on and a body is never
 /// inside it. One that can be carried (a plate, a sheet of paper), or that draws nothing measured (a place an activity
@@ -1920,8 +1920,10 @@ pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMa
         .collect()
 }
 
-/// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
-/// `geometry.parts` or a drawn look's `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top
+/// The top a body stands on of what a thing of this record draws, mm above its origin (#5916): the height at which
+/// most of its outline is drawn, reckoned from its shapes, a kit's `geometry.parts` or a drawn look's
+/// `looks.shape.shapes`, from the highest down until they cover half of its bounds. So a small part that stands up
+/// (a pillow on a mat, a kerb along a street) lifts nobody off the rest. Where they never cover half, the highest. A box or a rounded box is centred on its `at` (its top
 /// half its `size` above it), a cylinder or a cone stands on it (its top its `h` above it), as the kit measures its
 /// bounds. `None` when it draws no shapes, or any shape is of another kind, turned off the level (`pitch`, `roll`) or
 /// scaled: a top not measured is never guessed.
@@ -1940,7 +1942,7 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
         Json::Int(n) => i64::try_from(*n).ok(),
         _ => None,
     };
-    let mut top: Option<i64> = None;
+    let mut tops: Vec<(i64, i64)> = Vec::new(); // each shape's top, mm, and the ground it covers, mm²
     for sh in shapes {
         let level = ["pitch", "roll"]
             .iter()
@@ -1949,14 +1951,38 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
             return None;
         }
         let y = int(sh.get("at")?.arr()?.get(1)?)?;
-        let t = match sh.get("kind")?.str()? {
-            "box" | "rbox" => y + int(sh.get("size")?.arr()?.get(1)?)? / 2,
-            "cyl" | "cone" => y + int(sh.get("h")?)?,
+        let (t, area) = match sh.get("kind")?.str()? {
+            "box" | "rbox" => {
+                let size = sh.get("size")?.arr()?;
+                let (w, h, d) = (int(size.first()?)?, int(size.get(1)?)?, int(size.get(2)?)?);
+                (y + h / 2, w.saturating_mul(d))
+            }
+            "cyl" | "cone" => {
+                // (a disc's, 3.14 of the square on its radius; a cone's by its wider end)
+                let r = ["r", "r2"]
+                    .iter()
+                    .filter_map(|k| sh.get(k).and_then(int))
+                    .max()
+                    .unwrap_or(0);
+                (y + int(sh.get("h")?)?, r.saturating_mul(r).saturating_mul(314) / 100)
+            }
             _ => return None,
         };
-        top = Some(top.map_or(t, |m| m.max(t)));
+        tops.push((t, area));
     }
-    top
+    tops.sort_unstable_by(|a, b| b.cmp(a));
+    let highest = tops.first()?.0;
+    let half = entry
+        .get("geometry")
+        .and_then(|g| g.get("bounds_mm"))
+        .and_then(Json::arr)
+        .and_then(|b| Some(int(b.first()?)?.saturating_mul(int(b.get(2)?)?) / 2));
+    let mut covered = 0i64;
+    let most = tops.iter().find(|(_, area)| {
+        covered = covered.saturating_add(*area);
+        half.is_some_and(|half| covered >= half)
+    });
+    Some(most.map_or(highest, |(t, _)| *t))
 }
 
 /// `geometry.solids_mm` as field 12's rows. Each row is seven whole mm, `[cx, cz, hx, hz, yaw mdeg, y0, y1]`, its half
@@ -2858,6 +2884,32 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #11395: a low thing is stood on where most of it is, not at the top of its highest small part: the shipped sleeping mat
+    /// at its mattress, not its pillow. One that is mostly high keeps its highest, and so does one whose shapes cover
+    /// less than half of its bounds.
+    #[test]
+    fn a_low_things_top_is_where_most_of_it_is_drawn() {
+        let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
+        let mat = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
+        assert_eq!(drawn_top_mm(&json::parse(&mat).unwrap()), Some(70));
+        let slab = r#"{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}"#;
+        let kerb = r#"{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}"#;
+        let deck = r#"{"kind": "box", "at": [0, 90, 0], "size": [800, 20, 2000]}"#;
+        let disc = r#"{"kind": "cyl", "at": [0, 0, 0], "r": 450, "h": 60}"#;
+        for (shapes, top) in [
+            ([slab, kerb].join(","), 40),
+            ([kerb, slab].join(","), 40),
+            ([slab, deck].join(","), 100),
+            ([slab, disc].join(","), 40),
+            (kerb.to_owned(), 100),
+        ] {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
+            );
+            assert_eq!(drawn_top_mm(&json::parse(&text).unwrap()), Some(top), "{shapes}");
+        }
     }
 
     /// #8371: a creator's kind says what it is as ground cover as a boot kind's entry does, checked the same way;
