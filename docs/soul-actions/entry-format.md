@@ -1362,6 +1362,22 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   deleted. The card table's `leave` puts the cards
   left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
   world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
+- **offer** ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `{"change": "offer", "what":
+  {"held": <kind>}, "to": {"link": <role>}, "event"}` hands a thing on: the world makes the actor's own give of what it
+  holds of that kind to whoever holds the role. **Nothing moves before the other's own yes**, which is the answer to a
+  give; joining is no such yes. As with every give, the world looks again when the yes comes: the giver still holds the
+  thing, both are on one floor within 1.5 m, and the taker has a hand free. If not, the yes is refused with the reason,
+  the thing stays where it is and the offer stays open until it lapses (30 s). A walk that no move follows ends up to
+  300 mm short of its point, so stand the two at most 900 mm apart, or have the act that holds the thing out walk to
+  its own point right before its move: then 1150 mm will do. Once the giver or the taker has left its
+  role, the offer is over: a yes is refused `offer-withdrawn` and the giver keeps the thing. Only a member hands on
+  (`who` is `{"link": <its role>}`), with `{"need": "hand", "holds": <kind>}`, never in its leave. Refused
+  `kind.effects` as the kind is defined where that is missing, or where the taking role does not say it: `"handed":
+  {"kinds": [<kind>], "by": <the giver's role>}`, so whoever joins can read what it will be offered there, and by whom.
+  Refused as it is done: `not-held`; `offer-to-nobody` (nobody else holds the role); `offer-not-for-all` (what it holds
+  is shown to some alone). There is one such offer open between two at a time, and one who said no, or did not answer,
+  is not asked again for that giver for a minute: the act is then done and nobody is asked. An act that only hands on
+  holds nothing of the thing, so several do it there at once.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
@@ -1392,7 +1408,8 @@ not prove visible contact.
 
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
-  may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+  may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below. A new kind has at
+  most 12 roles, their names short plain words: lower_snake_case, 32 letters at most (#10932).
 - **least** (a whole number, zero or more, #6373) is how many members the role needs before the activity starts. Left
   out, it is 0 for an `optional` role and 1 otherwise.
 - **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
@@ -1403,6 +1420,8 @@ not prove visible contact.
   members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
+- **handed** (`{"kinds", "by"}`, #10932) says what an act may offer whoever holds this role, and which role's member
+  offers it (`offer`, above). Left out, no act ever offers anything here.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat", "on", "hands_at"}`. `act` is a form of
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
