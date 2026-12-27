@@ -72,7 +72,7 @@ for (const [name, look] of Object.entries(LOOKS)) test(`${name}: on the cloth, a
   let deep = 0, over = Infinity, within = 0, all = 0;
   for await (const { points } of frames(inHammock, look, 1, 5, 5.02, .1)) for (const p of points) { all++; const ys = at(p); if (!ys) continue; within++; deep = Math.max(deep, ys.at(-1)! - p.y); over = Math.min(over, p.y - ys.at(-1)!); }
   let through = 0, when = 0;
-  for (const from of [IN - .2, UP - .2]) { let was: number[] = []; for await (const { s, points } of frames(inHammock, look, 3, from, from + 2.2, 1 / 30)) {
+  for (const from of [IN - .2, UP - .2]) { let was: number[] = []; for await (const { s, points } of frames(inHammock, look, 3, from, Math.min(from + 2.6, LAST - .6), 1 / 30)) {
     // 1 well over what is drawn there, -1 well under it, 0 beside it; within TOUCH of it (cloth gives under a thigh on its edge) it is on the side it came from
     const side = points.map((p, i) => { const ys = at(p); return !ys ? 0 : p.y >= ys.at(-1)! + TOUCH ? 1 : p.y <= ys[0] - TOUCH ? -1 : was[i] ?? 0; }), gone = points.filter((_, i) => was[i] && side[i] && side[i] !== was[i]), n = gone.length;
     if (process.env.SHOW && n) console.log('  ', name, s.toFixed(2), n, points.length, gone.slice(0, 6).map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)} y ${p.y.toFixed(3)} cloth ${at(p)!.map((y) => y.toFixed(3))}`).join(' | ')); if (n > through) [through, when] = [n, s]; was = side; } }
@@ -82,6 +82,12 @@ for (const [name, look] of Object.entries(LOOKS)) test(`${name}: on the cloth, a
 });
 test('whoever has lain down stays as they lie: in a bed as in a hammock', async () => {
   for (const kind of ['bed', 'hammock']) { let was: THREE.Vector3[] = [], most = 0, when = 0;
-    for await (const { s, points } of frames(windows(entry(kind)), LOOKS.plain, 7, IN + 1.1, IN + 2, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    for await (const { s, points } of frames(windows(entry(kind)), LOOKS.plain, 7, IN + 2.25, IN + 3.2, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     assert.ok(most < .03, `${kind}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`); }
+});
+test('on the way in and out of a bed and a hammock nothing jumps and no foot goes into the ground', async () => {
+  for (const [kind, look] of [['bed', 'plain'], ['hammock', 'tall']] as const) for (const from of [IN - .2, UP + .3]) { let was: THREE.Vector3[] = [], most = 0, when = 0, low = 0;
+    for await (const { s, points } of frames(windows(entry(kind)), LOOKS[look], 5, from, Math.min(from + 2.5, LAST - .6), 1 / 30)) { points.forEach((p, i) => { low = Math.min(low, p.y); if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    console.log('WAY', kind, look, 'from', from.toFixed(1), 'most', most.toFixed(3), 'at', when.toFixed(2), 'low', low.toFixed(3));
+    assert.ok(most < .28, `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`); assert.ok(low > -.015, `${kind}: ${(-low * 1000).toFixed(0)} mm in the ground`); }
 });

@@ -151,10 +151,10 @@ export type SeatGlide = { kind: 'sit' | 'rise'; key: string; u: number; after: n
 type Spot = { p: [number, number, number]; yaw: number };
 /** #11264: a body on its way between standing beside a raised place and lying in it (take-replay.ts `layGlide`), `age` s after the change. */
 export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; stand: Spot; place: Spot };
-/** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s; how far in front of
- *  the hips the feet stand, m; how much the hips lift as the legs swing, m; LAY_END, how long a change of posture without a height is drawn, s;
+/** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is quicker, as a walk may follow it; how far in front of
+ *  the hips the feet stand, m; how much the hips lift as the legs swing, m; when in the swing the hips begin to straighten; how much faster than it sits the body turns; LAY_END, how long a change of posture without a height is drawn, s;
  *  and the least height a place has an edge at, m. The world has no record of the edge or of the way over it: a listed stand-in. */
-const LAY_SIT = 0.45, LAY_SWING = 0.65, LAY_FEET = 0.3, LAY_LIFT = 0.08, LAY_HIP = 0.5;
+const LAY_SIT = { lie: 0.6, rise: 0.5 }, LAY_SWING = { lie: 1.1, rise: 0.8 }, LAY_FEET = 0.3, LAY_LIFT = 0.08, LAY_HIP = 0.5, LAY_TURN = 1.6;
 export const LAY_END = 2, LAY_LEAST = 0.15;
 type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
@@ -2702,19 +2702,19 @@ export class HumanViews {
       if (!sourcePose) v.layEnds = { key: g.key, ends };
     }
     // `up`: 0 standing beside it, 1 sitting on its edge, 2 lying; what is drawn now is the end the body goes to
-    const live = taken(v), up = g.kind === 'lie' ? g.age < LAY_SIT ? g.age / LAY_SIT : 1 + (g.age - LAY_SIT) / LAY_SWING : g.age < LAY_SWING ? 2 - g.age / LAY_SWING : 1 - (g.age - LAY_SWING) / LAY_SIT;
+    const live = taken(v), sit = LAY_SIT[g.kind], swing = LAY_SWING[g.kind], up = g.kind === 'lie' ? g.age < sit ? g.age / sit : 1 + (g.age - sit) / swing : g.age < swing ? 2 - g.age / swing : 1 - (g.age - swing) / sit;
     if (g.kind === 'lie' ? up >= 2 : up <= 0) return;
     const swings = up > 1, q = swings ? up - 1 : up, stand = g.kind === 'lie' ? ends[0] : live, lie = g.kind === 'lie' ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];
     // the knees are straight before the legs come in over the edge, and bend once they are out again; the hips stay bent until they are in
     const u = swings ? smooth((q - 0.25) / 0.75) : smooth(q), knee = swings ? smooth(q * 2) : u, hip = swings ? smooth((q - LAY_HIP) / (1 - LAY_HIP)) : u;
     const pace = new Map<THREE.Object3D, number>(v.legs.flatMap((leg) => [[leg.lower, knee], [leg.upper, hip]]));
     joints.forEach((o, i) => { const k = pace.get(o) ?? u; o.position.lerpVectors(a.bones[i].p, b.bones[i].p, k); o.quaternion.slerpQuaternions(a.bones[i].q, b.bones[i].q, k); });
-    h.quaternion.slerpQuaternions(a.q, b.q, u); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
+    h.quaternion.slerpQuaternions(a.q, b.q, swings ? u : smooth(Math.min(1, q * LAY_TURN))); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
     h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); if (swings) h.position.y += LAY_LIFT * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
+    v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()))); h.updateMatrixWorld(true);
     // hips and feet each go straight, so the bent legs between would reach into the ground: the body goes over it instead
-    const ankles = () => v.legs.map((leg, i) => leg.lower.localToWorld(v.ankle[i].clone())), low = g.stand.p[1] + (v.dims?.ankleH ?? 0) - Math.min(...ankles().map((p) => p.y));
+    const low = g.stand.p[1] - Math.min(...v.legs.map((leg) => lowestY(v.surf.foot.get(leg.side))));
     if (low > 0) { h.position.y += low; h.updateMatrixWorld(true); }
-    ankles().forEach((p, i) => place(v.legs[i].foot, p)); h.updateMatrixWorld(true);
   }
 
   /**
