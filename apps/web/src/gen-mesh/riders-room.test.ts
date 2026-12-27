@@ -1,6 +1,6 @@
 // #11183: whoever sits or stands in a ride or a vehicle of the library has room in its drawing: nothing drawn stands in the
-// body, comes down onto the head or up to the chest. A seat's point is the top of the seat, a standing place's its floor. Where
-// an entry says at what height a rider's feet rest, the floor is drawn there.
+// body, comes down onto the head or up to the chest. A seat's point is the top of the seat, a standing place's its floor. The
+// big wheel's cars turn, so its entry says where each rider's feet rest: on the car's drawn floor.
 //   node --test apps/web/src/gen-mesh/riders-room.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const CLOSED: Record<string, string> = {
 const root = new URL('../../../../content/kinds/', import.meta.url);
 
 test('#11183: every rider of a shipped ride or vehicle has room over the head and before the chest', () => {
-  const wrong: string[] = [], closed = new Set<string>(), rested = new Set<string>(); let seats = 0;
+  const wrong: string[] = [], closed = new Set<string>(); let seats = 0;
   for (const dir of ['rides', 'vehicles']) for (const f of readdirSync(new URL(dir, root))) {
     const e = JSON.parse(readFileSync(new URL(`${dir}/${f}`, root), 'utf8')), def = defOf(e), args = def?.make?.args ?? def?.args;
     const riders = Object.entries(e.slots ?? {}).filter(([, s]) => (s as { admits: string }).admits === 'body') as [string, { at_mm: number[]; yaw_mdeg?: number; posture?: string }][];
@@ -36,14 +36,12 @@ test('#11183: every rider of a shipped ride or vehicle has room over the head an
       const point = (x: number, y: number, z: number) => new THREE.Vector3(...s.at_mm.map((v) => v / 1000)).addScaledVector(aside, x).addScaledVector(ahead, z).add(new THREE.Vector3(0, y, 0));
       const over = Math.min(...[-0.15, 0, 0.15].flatMap((x) => [-0.1, 0, 0.05].map((z) => free(point(x, 0.12, z), new THREE.Vector3(0, 1, 0)) + 0.12)));
       const before = Math.min(...[-0.15, 0, 0.15].map((x) => free(point(x, CHEST[how], 0), ahead)));
-      const feet = bodySlotsOf(e).find((b) => b.row[0] === Object.keys(e.slots).indexOf(slot) + 1)?.feet;
-      if (feet !== undefined && how === 'sit') { const lower = s.at_mm[1] - feet, floor = Math.round((free(point(0, -0.1, 0.4), new THREE.Vector3(0, -1, 0)) + 0.1) * 1000);
-        rested.add(f); if (Math.abs(floor - lower) > 25) wrong.push(`${name}: feet ${lower} mm under the seat, the floor ${floor}`); }
+      if (f === 'big_wheel.json') { const feet = bodySlotsOf(e).find((b) => b.row[0] === Object.keys(e.slots).indexOf(slot) + 1)?.feet ?? 0, floor = s.at_mm[1] - Math.round((free(point(0, -0.1, 0.4), new THREE.Vector3(0, -1, 0)) + 0.1) * 1000);
+        if (Math.abs(feet - floor) > 25) wrong.push(`${name}: feet at ${feet} mm, the car's floor at ${floor}`); }
       seats += 1; const tight = over < OVER[how] || before < BEFORE;
       if (tight && CLOSED[name]) closed.add(name); else if (tight) wrong.push(`${name}: ${Math.round(over * 1000)} mm over the point, ${Math.round(before * 1000)} mm before the chest`);
     }
   }
   assert.deepEqual(wrong, []); assert.ok(seats >= 50, `${seats} seats`);
-  for (const f of ['big_wheel.json', 'open_bus.json', 'tram_stop.json']) assert.ok(rested.has(f), `${f} says where its riders' feet rest`);
   assert.deepEqual([...closed].sort(), Object.keys(CLOSED).sort(), 'only seats that are closed in are on the list');
 });

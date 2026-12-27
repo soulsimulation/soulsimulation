@@ -5,9 +5,7 @@
   "state": {},
   "points": {
     "front_1": {"role": "stand", "at_mm": [0, 0, -500], "yaw_mdeg": 90000},
-    "front_2": {"role": "stand", "at_mm": [0, 0, 500], "yaw_mdeg": 90000},
-    "floor_1": {"role": "contact", "at_mm": [150, 230, -500]},
-    "floor_2": {"role": "contact", "at_mm": [150, 230, 500]}
+    "front_2": {"role": "stand", "at_mm": [0, 0, 500], "yaw_mdeg": 90000}
   },
   "slots": {
     "bench_1": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [550, 690, -500], "yaw_mdeg": -90000, "stand": "front_1"},
