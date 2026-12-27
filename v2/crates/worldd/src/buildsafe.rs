@@ -2491,7 +2491,7 @@ mod checker_town_tests {
         assert_eq!(kept, Some(next - 1), "the seed's");
     }
 
-    /// #11473: a part that can't be put on the checker's town has it built whole from the copy at hand. One older than
+    /// #11495: a part that can't be put on the checker's town has it built whole from the copy at hand. One older than
     /// the parts still waiting does not hold them, so they go on waiting: none is lost, whatever is judged next.
     #[test]
     fn a_town_built_whole_from_an_older_copy_still_gets_the_parts_committed_since() {
