@@ -5333,6 +5333,15 @@ impl Engine {
                 let build = parent.unwrap_or(key.0);
                 let mut kept =
                     self.kept_off(&tree, b, (build, key.1), (node, at), now, parent.is_none());
+                {
+                    let c = &b.runner.controller;
+                    let g = self.build_parent(&tree, build).and_then(|p| tree.node(tree.handle(p)?)?.parent());
+                    let on = |id: Id| -> Option<Vec3> { feet_on(&tree, g?, c.body(id)?) };
+                    let goal = g.and_then(|g| { let x = sim::ground::scene::xform_to(&tree, tree.handle(node)?, tree.handle(g)?).ok()?; x.point(at).ok() });
+                    let mm = |v: Option<Vec3>| v.map(|v| (v.x / 1000 - 65000, v.y / 1000, v.z / 1000 + 24000));
+                    let all: Vec<_> = c.ids().map(|id| (replica::world_model::show(id), mm(on(id)))).collect();
+                    eprintln!("L7OFF {} {} to {:?} by {:?} leads {} shut {:?} all {:?}", now / 1000, replica::world_model::show(key.1), mm(goal), kept.by.map(|w| replica::world_model::show(w.body)), leads_to(b, key.1, node, at), b.unstuck.ladder.shut.get(&key.1), all);
+                }
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
