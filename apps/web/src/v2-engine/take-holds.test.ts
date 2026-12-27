@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 import { moveRec } from './source/move-record.ts';
-import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, type HoldClimb } from './take-holds.ts';
+import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, standsAfter, type HoldClimb } from './take-holds.ts';
 import { activityAt, chunkOf, TICK_US, type Body } from './takes.ts';
 import { doingOf } from './doing.ts';
 import { doingText } from '../place-names.ts';
@@ -131,4 +131,12 @@ test('#5563: a body held up part-way up a ladder stays drawn on its rungs until 
   assert.ok(holdLineAt([held], S + 9_000_000));
   const landed: HoldClimb = { ...held, contacts: held.contacts.map((x) => ({ ...x, hold: 3 })) };
   assert.equal(holdLineAt([landed], S + 9_000_000), null, 'both feet on the landing: off the line');
+});
+
+test('#11367: who has climbed down stands facing the line; one who turned back up on the way does not turn to it later', () => {
+  const up = climb(), down: HoldClimb = { ...up, contacts: [{ at: S, limb: 'souls:leg-left', hold: 2 }, { at: S + 4_000_000, limb: 'souls:leg-left' }, { at: S + 4_000_000, limb: 'souls:leg-right' }] };
+  assert.deepEqual(standsAfter([up]), []);
+  const [stands] = standsAfter([down]); assert.equal(stands.at, S + 4_000_000); assert.ok(Number.isFinite(stands.held));
+  const back: HoldClimb = { ...up, start: S + 1_000_000, contacts: up.contacts.map((c) => ({ ...c, at: c.at + 1_000_000 })) };
+  assert.deepEqual(standsAfter([down, back]), []);
 });

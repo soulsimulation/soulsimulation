@@ -1114,7 +1114,7 @@ export class V2Bridge {
     // #11367: a place climbed into is got into from its top hold; the move said again, given up on the way, keeps the start it was given
     const before = t!.seatMoves?.find((x) => x.climbed?.said === m.start && x.kind === m.kind), rung = climb && m.cut === undefined && (m.kind === 'lie' || was!.seat?.lie) ? toTopHold(climb, m.kind === 'lie' ? null : m.contact) : null;
     if (before && !rung) {
-      m.start = before.start; if (m.cut !== undefined) { m.cut = Math.max(m.cut, m.start); for (const d of before.climbed!.drawn) d.to = Math.min(d.to, m.cut + 1); }
+      m.start = before.start; if (m.cut !== undefined) { m.cut = Math.max(m.cut, m.start); for (const d of before.climbed!.drawn) d.to = m.cut > m.start ? Math.min(d.to, m.cut + 1.5 * TICK_US) : d.from; }
       return (climb && toTopHold(climb, m.kind === 'lie' ? null : m.contact)?.climb) ?? climb;
     }
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
@@ -1132,9 +1132,9 @@ export class V2Bridge {
       best = off; m.by = by; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
-    if (rung && goes) { // (getting out, what is drawn changes hands a tick after the contact)
+    if (rung && goes) { // (what is drawn changes hands a tick after the contact, getting out; and getting in, the world hands them the place then)
       const p = [...goes.p] as [number, number, number], out = m.contact + 1.5 * TICK_US;
-      m.climbed = { said: m.start, drawn: m.kind === 'lie' ? [{ from: rung.at + TICK_US / 2, to: m.contact, p }] : [{ from: m.contact, to: out, p }, { from: out, to: rung.at, p: rung.top }] }; if (m.kind === 'lie') m.start = rung.at; }
+      m.climbed = { said: m.start, drawn: m.kind === 'lie' ? [{ from: rung.at + TICK_US / 2, to: out, p }] : [{ from: m.contact, to: out, p }, { from: out, to: rung.at, p: rung.top }] }; if (m.kind === 'lie') m.start = rung.at; }
     if (goes && m.kind === 'lie') m.goes = goes; else delete m.goes;
     return m.climbed ? rung!.climb : climb;
   }

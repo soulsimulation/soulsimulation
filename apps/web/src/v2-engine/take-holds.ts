@@ -59,9 +59,10 @@ export function toTopHold(c: HoldClimb, out: number | null): { at: number; top: 
   return { at, top, climb: { ...c, contacts, up: out === null } };
 }
 
-/** Who has come down a line of holds stands as they climbed, facing it, until they walk off: when, world µs, and which way. */
+/** Who has come down a line of holds stands as they climbed, facing it, until they walk off: when, world µs, and which way. Not
+ *  one that turned back up on the way: the newer climb is what they do. */
 export function standsAfter(climbs: readonly HoldClimb[] | undefined): { at: number; held: number; stays: true }[] {
-  return (climbs ?? []).flatMap((c) => { const line = holdLineAt([c], lastAt(c)), way = line && !onLineAt([c], c.start)?.up ? holdFacing(line) : null; return way === null ? [] : [{ at: Math.ceil(lastAt(c) / TICK) * TICK, held: way, stays: true as const }]; });
+  return (climbs ?? []).flatMap((c, i, all) => { if (i + 1 < all.length && all[i + 1].start <= lastAt(c)) return []; const line = holdLineAt([c], lastAt(c)), way = line && !onLineAt([c], c.start)?.up ? holdFacing(line) : null; return way === null ? [] : [{ at: Math.ceil(lastAt(c) / TICK) * TICK, held: way, stays: true as const }]; });
 }
 
 /** When its first and its last contact are, world µs: the body is on the line between them. */
