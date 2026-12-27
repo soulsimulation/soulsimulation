@@ -1262,44 +1262,36 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let by = y.bodies[4];
     let blocker = body_at(&y.w, by);
 
-    // #11082: who stands where the crew has to work is asked aside, and until they go nobody takes this beam up, nor
-    // another one from where they don't reach it.
+    // #11082: who stands where the crew has to work is asked aside. Until they go nobody takes this beam up, and another
+    // one only from where both reach it; with none like that the build says whom it waits for.
     let named = format!("while {} stands where it comes down", show(by));
-    let mut since = None;
-    loop {
-        let elapsed = world_since(&y.w, start);
+    let out = |y: &Yard| {
+        let there = |b: &&(String, Id, Vec3)| where_is(&y.w, b.1).0 != here.0;
+        y.beams.iter().filter(there).count()
+    };
+    let mut waited = false;
+    while world_since(&y.w, start) < Duration::from_secs(55) {
         assert_eq!(body_at(&y.w, by), blocker);
         assert_eq!(where_is(&y.w, part), here);
         assert_eq!(joints_at(&y.w, part), joined);
         let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
-        match since {
-            None if says.contains(&named) => {
-                println!("named after {elapsed:?}: {says}");
-                since = Some(world_tick(&y.w));
-            }
-            None => assert!(
-                elapsed < Duration::from_secs(30),
-                "no named wait: {}",
-                y.seen()
-            ),
-            Some(t) => {
-                assert!(says.contains(&named), "{says}: {}", y.seen());
-                if world_since(&y.w, t) >= Duration::from_secs(20) {
-                    break;
-                }
-            }
-        }
+        assert!(!says.contains("grip-out-of-reach"), "{says}: {}", y.seen());
+        waited |= says.contains(&named);
         pass(&y.w, Duration::from_millis(250));
     }
+    println!("waited {waited}, {} out meanwhile: {}", out(&y), y.seen());
+    assert!(waited || out(&y) > 0, "nothing said, nothing done");
     walk_all(
         &mut y.hands,
         y.w.ground,
         &[(4, at(3_000, 5_000))],
         "the bystander clears the approach",
     );
-    let (beam, _, _) = y.in_hands(0);
-    assert_eq!(beam, part);
+    while where_is(&y.w, part).0 == here.0 {
+        let elapsed = world_since(&y.w, start);
+        assert!(elapsed <= Duration::from_secs(240), "{}", y.seen());
+        pass(&y.w, Duration::from_millis(500));
+    }
     pass(&y.w, Duration::from_secs(2));
-    assert!(world_since(&y.w, start) <= Duration::from_secs(240));
-    y.check_pickups(1);
+    y.check_pickups(out(&y));
 }
