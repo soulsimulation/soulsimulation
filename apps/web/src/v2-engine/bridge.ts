@@ -9,7 +9,7 @@ import { caughtUp, lateStep, type Late } from './late-step.ts';
 import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
-import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, offTheLine, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -196,6 +196,12 @@ const KEEP_CHUNKS_US = 12_000_000;
 
 /** #10758: a boat within this of its mooring, µm, lies there. */
 const MOORED = 10_000;
+
+/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold. */
+function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
+  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []); if (!ways?.length) return samples;
+  return samples.map((s) => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; });
+}
 
 /** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
  *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,

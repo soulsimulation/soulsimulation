@@ -827,12 +827,6 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   };
 }
 
-/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold. */
-export function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
-  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []); if (!ways?.length) return samples;
-  return samples.map((s) => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; });
-}
-
 /** P5d: a recorded sit's seat, the body's first seated sample from its start to a tick after its contact. */
 function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
   for (let i = firstFrom(s, m.start); i < s.length; i++) {
