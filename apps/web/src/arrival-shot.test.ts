@@ -35,6 +35,12 @@ test('P7f, #11376: the arrival is one view of the heart of what is built, whoeve
   assert.deepEqual(worldArrivalPose(nameless, 390 / 844).eye, a.eye);
 });
 
+test('#11376: a thing named `arrival` says which settlement a world opens on; without it, the one with the most built', () => {
+  const row = (at: number, n: number) => Array.from({ length: n }, (_, k) => thing(`e_${at}_${k}`, 'house', at + (k % 4) * 15, Math.floor(k / 4) * 15, 4)), all = [...row(-300, 12), ...row(300, 4)];
+  const opens = (seq: number, arrival: [number, number] | null) => worldArrivalPose({ ...layer, model: { ...layer.model, entities: new Map(all.map((t) => [t.id, t])), editSeq: seq }, arrivalAt: () => arrival }, 16 / 9).target[0];
+  assert.ok(opens(20, null) < -200); assert.ok(opens(21, [290, -8]) > 200); assert.ok(opens(22, [-290, -8]) < -200);
+});
+
 test('#11376: a world where nothing stands keeps the framing of what there is, and opens on it', () => {
   const bare = { ...layer, model: { ...layer.model, entities: new Map(), editSeq: 9 } }, framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 390 / 844, 1, null), a = worldArrivalPose(bare, 390 / 844);
   assert.deepEqual([a.eye, a.target], [framed.eye, framed.target]); assert.deepEqual([a.opening?.p, a.opening?.target], [framed.eye, framed.target]);
