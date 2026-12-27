@@ -27,7 +27,8 @@
 //! - **Reserved, and ended in one entry** (F3, #2768). Accepting a form writes one entry at commit, in arrival order:
 //!   a `souls:form-started` event and, when the form is done at a thing, the reservation, a `souls:reserves` link from
 //!   the body to the thing. A form done on the body itself or on ground marked [`Forms::shared`], or one that only
-//!   walks to its thing and waits there ([`only_there`]: a warm by a fire, a bridge's cross), reserves nothing. A
+//!   walks to its thing and waits there ([`only_there`]: a warm by a fire, a bridge's cross) or hands on what its actor
+//!   holds ([`hands_on_only`]), reserves nothing. A
 //!   second Soul asking for a reserved thing is refused `thing-reserved`, naming the holder and one next act. A form
 //!   that only takes seats (#4575, [`slots_taken`]: a bench's `sit`, a boat's `board`) holds those seats and not its
 //!   whole thing, so two Souls sit on one bench at once; the second racing for the same seat is refused
@@ -137,6 +138,7 @@ use replica::who_may::{self, Answer, Who};
 use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
+use crate::activity::offer::Within;
 use crate::controller::{Controller, Driver, Part};
 use crate::host::{Emit, Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach, named};
@@ -967,6 +969,17 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
             .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
 }
 
+/// Whether a form with `steps` and `effects` only hands on what its actor holds (#10932): every effect an offer, at least
+/// one, every step a walk, a wait or a move, and no long form's stages. It changes nothing of the thing, so it reserves
+/// nothing there: several hand on at one table at once, also while another works at it.
+fn hands_on_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+    !long
+        && !effects.is_empty()
+        && (effects.iter()).all(|e| matches!(e, form_runner::Effect::Offer { .. }))
+        && (steps.iter())
+            .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_) | Step::Move { .. }))
+}
+
 /// Whether a form with `steps` and `effects` is moves alone (#8301): every step a move, at least one, no effect and no
 /// long form's stages. Done by a body in a place of its thing, it changes nothing of the thing and reserves none of it:
 /// it holds nothing against another run, and is not refused by another run holding the thing whole (a pick-up). The
@@ -1184,6 +1197,18 @@ fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
 }
 
+/// A thing an act's step offered (#10932): what `giver` holds, to the bodies `asked`, by the act `intent` of `soul`, as
+/// long as both are in their roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub intent: Id,
+    pub soul: Id,
+    pub giver: Id,
+    pub thing: Id,
+    pub asked: BTreeSet<Id>,
+    pub within: Within,
+}
+
 /// Every form's run in progress, with the walks they started.
 #[derive(Default)]
 pub struct Forms {
@@ -1262,6 +1287,8 @@ pub struct Forms {
     rested: Vec<RunId>,
     /// The bodies whose run ended refused in the tick its walk got there, since the caller last took them.
     walk_ended: Vec<Id>,
+    /// What the acts' steps offered since the caller last took them ([`Forms::take_offered`], #10932).
+    offered: Vec<Offered>,
     /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
     settling: BTreeSet<RunId>,
     /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
@@ -2954,6 +2981,7 @@ impl Forms {
         let reserves = node != body
             && !self.shared.contains(&node)
             && !only_there(&steps, &effects, long.is_some())
+            && !hands_on_only(&steps, &effects, long.is_some())
             && own_slot != Some(None);
         // A form that only takes seats reserves those seats, not its whole thing (#4575): two Souls sit on one bench
         // at once, while a form that moves, carries or changes the thing holds all of it.
@@ -3816,6 +3844,7 @@ impl Forms {
         let Some(fr) = self.runs.get(&run) else {
             return Ok(());
         };
+        let mut offered: Vec<Offered> = Vec::new();
         for (n, e) in (0u64..).zip(&fr.effects) {
             // Each make here takes its own place, in the effects' order, whether or not it is written now.
             let place = match e {
@@ -3939,6 +3968,23 @@ impl Forms {
                     return Err(r);
                 }
             };
+            if let (form_runner::Effect::Offer { kind, to, by }, Actor::Soul(soul)) =
+                (e, fr.intent.actor)
+                && let Ok((thing, asked)) = cx.offered(kind, to)
+            {
+                offered.push(Offered {
+                    intent: id,
+                    soul,
+                    giver: fr.body,
+                    thing,
+                    asked,
+                    within: Within {
+                        at: fr.node,
+                        by: by.clone(),
+                        to: to.clone(),
+                    },
+                });
+            }
             keys.push((id, n));
             if let Some(counted) = recount::Counted::of(e, &cx, &entries) {
                 self.counts.insert((id, n), counted);
@@ -3995,7 +4041,14 @@ impl Forms {
             }
         }
         self.pending.extend(keys);
+        self.offered.extend(offered);
         Ok(())
+    }
+
+    /// What the acts' steps offered since the last call, in order (#10932): the caller makes each the give of the Soul
+    /// whose act it was. Its accept asks again of everything a give asks, so nothing here moves the thing.
+    pub fn take_offered(&mut self) -> Vec<Offered> {
+        std::mem::take(&mut self.offered)
     }
 
     /// #9477: whether act `intent`'s run has put its body where it says, or is past stopping: a sit or a lie it began has
@@ -5788,6 +5841,7 @@ impl Forms {
             Some(Step::WalkTo { .. }) => ("its walk was not over", limits.walk),
             Some(Step::Sit { .. }) => ("it was not in its place", limits.step_move),
             Some(Step::Rise) => ("it could not get up", limits.step_move),
+            Some(Step::Settle { .. }) => ("its move was not over", limits.step_move),
             Some(_) => ("its move was not over", limits.of_move()),
         };
         let words = format!("{what} within {} s; next: ask again", time / 1_000_000);

@@ -11390,6 +11390,39 @@ impl Clock {
                 }
             }
         }
+        // #10932: what the steps offered in this tick is each giver's own give, in the order the steps were done, asked
+        // of the same rules as one its client sends. Its entries are its act's: written, or refused, with them.
+        for o in self.forms.forms.take_offered() {
+            let Some(e) = self.engine.as_ref() else {
+                break;
+            };
+            let live = self.replica.tree();
+            let written = e.as_written(live);
+            let tree = written.as_ref().unwrap_or(live);
+            let Some(a) = e.give_of_step(tree, &o, now) else {
+                continue;
+            };
+            let made = match self.hidden_acted(tree, &a, false) {
+                Some(gone) => Err(acts::gone_words(gone)),
+                None => match (self.engine.as_mut(), self.bodies.as_mut()) {
+                    (Some(e), Some(b)) => e
+                        .act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        )
+                        .map(|()| e.give_made(o))
+                        .map_err(|t| t.refusal.to_string()),
+                    _ => continue,
+                },
+            };
+            if let Err(why) = made {
+                eprintln!("worldd: a step's offer was not made: {why}");
+            }
+        }
         acts.append(&mut self.engine_acts);
         for a in acts {
             let Some(o) = self.open.get_mut(&a.id) else {
@@ -11641,7 +11674,7 @@ impl Clock {
         }
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
-            e.gives_written();
+            e.gives_written(|b| self.forms.acting(b));
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self

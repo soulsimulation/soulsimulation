@@ -410,6 +410,9 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       const pending = (Array.isArray(work[self].timers) ? work[self].timers! : []).filter((t) => t && t.form === e.form).map((t) => t.id);
       // `keep_pending`: a timer of this form already pending is kept, and none is set; the event is still written.
       if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
+    } else if (e.change === 'offer') {
+      // #10932: the world makes the actor's own give of what it holds; nothing of the world's changes with this act.
+      if (!has(e.what, 'held') || typeof (e.what as { held?: unknown }).held !== 'string') return refuse(i, 'bad_input', { what: 'malformed_subject' });
     } else return refuse(i, 'bad_input', { what: 'unknown_change', change: e.change ?? null });
 
     event = { event: e.event.includes(':') ? e.event : namespace + e.event, node: self, changes: [] };
