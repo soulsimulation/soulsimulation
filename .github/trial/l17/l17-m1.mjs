@@ -255,6 +255,7 @@ try {
   const size = job.size ?? [1280, 800], ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, locale: 'en-US' });
   page = await ctx.newPage();
   const con = watchConsole(page), tp = Date.now();
+  if (job.held) await ctx.route(/\/edit-preview[^/]*\.js/, (r) => { say('held back:', r.request().url().split('/').pop()); facts.held = (facts.held ?? 0) + 1; return r.abort(); });
   await page.goto(world.page + (job.query ? `${world.page.includes('?') ? '&' : '?'}${job.query}` : ''));
   await waitLive(page, 120);
   await page.waitForFunction(() => window.__soulsEntity?.camera && window.__soulsEntity.layer?.model?.entities?.size, null, { timeout: 90_000 });
