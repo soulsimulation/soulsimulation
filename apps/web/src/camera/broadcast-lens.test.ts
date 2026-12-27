@@ -80,13 +80,13 @@ test('the lens stands while the camera comes nearer and the Soul walks off, and 
   assert.ok(near(5, true).fov > first + 5);
 });
 
-test('two Souls talk, and one walks past another: within a shot the camera keeps the distance its lens was chosen for, on a wide screen and an upright one', async () => {
+test('two Souls talk, and one walks past another: the camera itself never leaves the distance its lens was chosen for nor swings round them, and a picture gone bad is cut away from', async () => {
   const { BroadcastStage, sequences } = await page(), map = new SpaceMap(), fps = 30;
   map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [80, 0, 80], { outline: [[0, 0], [4000, 0], [4000, 4000], [0, 4000]], fields: { 9: 2600 } })], removed: [] } })!);
   for (const [what, aspect] of [['talk', 16 / 9], ['talk', 0.46], ['walk', 16 / 9]] as const) for (let seed = 1; seed <= 6; seed++) {
     const stage = new BroadcastStage(seed, await sequences(seed)), where = `${what}, ${aspect.toFixed(2)}, seed ${seed}`;
     stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
-    let eye: Vec3 = [16, 2, 4], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, wrong = 0, fast = 0, held = 0, last: number | null = null, gaps = 0, filmed = 0;
+    let eye: Vec3 = [16, 2, 4], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, wrong = 0, fast = 0, held = 0, off = 0, last: { bearing: number; eye: Vec3 } | null = null, gaps = 0, filmed = 0;
     for (let i = 0; i < 180 * fps; i++) {
       const t = i / fps, a: Vec3 = what === 'talk' ? [-0.8, 0, 0] : [Math.sin(t / 9) * 12, 0, Math.cos(t / 14) * 5], b: Vec3 = [0.8, 0, 0], u = [Math.cos(t / 9), -Math.sin(t / 14)], turn = what === 'talk' ? Math.PI / 2 : Math.atan2(u[0] * 12 / 9, u[1] * 5 / 14);
       const talk = what === 'talk', out = stage.shot(talk ? { key: 'scene:a,b', focus: 'a', members: ['a', 'b'] } : { key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities: { a: { p: a, yaw: turn, activity: talk ? 'talk' : 'walk' }, ...(talk ? { b: { p: b, yaw: -turn, activity: 'talk' } } : {}) }, chunks: [], tick: t * 20, dt: 1 / fps, step: 1 / fps, fov: 45, shown, aspect, roots: [] }, eye, look, t, cutAt, () => true);
@@ -94,11 +94,16 @@ test('two Souls talk, and one walks past another: within a shot the camera keeps
       const p = out.pose, to = p.look.map((x, k) => x - p.eye[k]), n = Math.hypot(...to), deep = Math.max(0.3, [a[0], 0.875, a[2]].reduce((v, x, k) => v + (x - p.eye[k]) * to[k] / n, 0));
       const d = Math.hypot(p.eye[0] - a[0], p.eye[2] - a[2]), bearing = Math.atan2(p.eye[2] - a[2], p.eye[0] - a[0]), share = 1.75 / (2 * deep * Math.tan((p.fov * Math.PI) / 360));
       filmed++;
-      if (p.cut || !held) { if (p.cut && t - cutAt < 5.9) gaps++; if (p.cut) cutAt = t; held = d; wrong = fast = 0; last = null; }
-      // (a cut waits until six seconds after the last, and the wrong size is put up with for one)
-      wrong = share > 1.5 || d < 0.6 * held - 0.1 || d > 1.7 * held + 0.1 ? wrong + 1 / fps : 0;
+      if (p.cut || !held) { if (p.cut && t - cutAt < 5.9) gaps++; if (p.cut) cutAt = t; held = d; wrong = fast = off = 0; last = null; }
+      // the picture: a Soul may walk off, or up, while it still fills a fair share; a bad size is put up with for a second,
+      // and the cut away from it waits until six seconds after the last
+      wrong = share > 1.3 || share < 0.11 ? wrong + 1 / fps : 0;
       assert.ok(wrong < 2.5 || t - cutAt < 7.5, `${where}, ${t.toFixed(1)} s: for ${wrong.toFixed(1)} s the Soul fills ${(100 * share).toFixed(0)} % of the height, from ${d.toFixed(1)} m; the lens was chosen at ${held.toFixed(1)} m`);
-      const round = last === null ? 0 : Math.abs(Math.atan2(Math.sin(bearing - last), Math.cos(bearing - last))) * fps; last = bearing;
+      // the camera's own way: outwards beyond the distance of the cut, inwards under it, or round the Soul
+      const radial = last ? ((p.eye[0] - last.eye[0]) * Math.cos(bearing) + (p.eye[2] - last.eye[2]) * Math.sin(bearing)) * fps : 0, moves = last ? Math.hypot(p.eye[0] - last.eye[0], p.eye[2] - last.eye[2]) * fps > 0.3 : false;
+      off = (d > 1.7 * held + 0.1 && radial > 0.5) || (d < 0.6 * held - 0.1 && radial < -0.5) ? off + 1 / fps : 0;
+      assert.ok(off < 0.5, `${where}, ${t.toFixed(1)} s: the camera goes to ${d.toFixed(1)} m; the lens was chosen at ${held.toFixed(1)} m`);
+      const round = last && moves ? Math.abs(Math.atan2(Math.sin(bearing - last.bearing), Math.cos(bearing - last.bearing))) * fps : 0; last = { bearing, eye: [p.eye[0], p.eye[1], p.eye[2]] };
       fast = round > Math.PI / 3 ? fast + 1 / fps : 0;
       assert.ok(fast < 0.5, `${where}, ${t.toFixed(1)} s: the camera swings round the Soul at ${(round * 180 / Math.PI).toFixed(0)} degrees a second`);
       eye = p.eye; look = p.look; shown = p.fov;

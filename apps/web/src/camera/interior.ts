@@ -143,7 +143,7 @@ export const INTERIOR = {
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the first Soul has come too near this place, or gone too far from it. */ stray?: boolean };
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Moves, MOVES, onScreen, soulInView, type MoveIn, type MoveOut } from './broadcast-moves.ts';
-import { Lens, SCALES, ZOOM } from './broadcast-sequences.ts';
+import { Lens, SCALES } from './broadcast-sequences.ts';
 import type { Vec3 } from './planner/subject.ts';
 
 // The planner's camera in these cases: 10 m from the Souls, at eye height, looking at them; a 45° lens at 16:9.
@@ -142,18 +142,15 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   const M = run('M', 'still');
   assert.ok(M.every((o) => o.move === null) && Math.abs(share(M[0].fov, 6) - SCALES.M) < 0.01, `M ${share(M[0].fov, 6)}`);
   const C = run('C', 'push-in');
-  assert.equal(C[0].move, 'push-in');
   // (#6939: 6 m off, the close's narrowest lens, `SCALES.close`, stops it short of `SCALES.C`, still over 60%)
   const closest = Math.min(SCALES.C, share(45 * SCALES.close, 6));
-  assert.ok(Math.abs(share(C[0].fov, 6) - SCALES.Cfrom) < 0.02 && Math.abs(share(C.at(-1)!.fov, 6) - closest) < 0.01 && C.every((o) => o.fov >= 45 * SCALES.close - 1e-9), `C ${share(C[0].fov, 6)} to ${share(C.at(-1)!.fov, 6)}`);
-  assert.ok(share(C[4].fov, 6) > 0.6, 'a close two seconds in measures C');
+  // (#11216: from its first frame: the lens is chosen on the cut and stands)
+  assert.ok(C.every((o) => o.move === null && o.fov === C[0].fov) && Math.abs(share(C[0].fov, 6) - closest) < 0.01 && C[0].fov >= 45 * SCALES.close - 1e-9, `C ${share(C[0].fov, 6)} to ${share(C.at(-1)!.fov, 6)}`);
   // (#7010: and from 7 m, where the planner holds when it has no near shot, the narrowest lens is clear of the line
   // between M and C: at half the lens it filled 61%)
   assert.ok(share(45 * SCALES.close, 7) >= 0.65, `7 m off: ${share(45 * SCALES.close, 7)}`);
   const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
-  // (it opens as far below its wide lens as a slow zoom covers in its time)
-  assert.equal(W[0].move, 'pull-out'); assert.ok(W[0].fov < W.at(-1)!.fov - 5 && W[0].fov >= 45);
-  for (let i = 1; i < W.length; i++) assert.ok((W[i].fov - W[i - 1].fov) / 0.5 <= ZOOM.soft + 1e-6);
+  assert.ok(W.every((o) => o.move === null && o.fov === W[0].fov));
   assert.ok(W.at(-1)!.fov >= 45 * SCALES.wide - 1e-9 && W.at(-1)!.fov <= 45 * SCALES.widest + 1e-9 && W.at(-1)!.move === null);
   assert.ok(share(W.at(-1)!.fov, 6) < 0.25 || W.at(-1)!.fov >= 45 * SCALES.widest - 1e-9, `W ${share(W.at(-1)!.fov, 6)}`);
   // a Soul off centre: the camera turns to it as the lens closes, so the close keeps it
@@ -169,11 +166,15 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   assert.ok(o.fov === before && o.move === null);
 });
 
-test('a push-in runs only while the camera stands: when the planner draws back during it, the lens stops and stays (before, it followed the distance)', () => {
-  const m = new Lens(), beat = {}, at = (t: number) => 3.2 + 2 * Math.min(1, Math.max(0, (t - 0.4) / 1.2)), fov: number[] = [];
-  for (let t = 0; t <= 6; t += 0.05) fov.push(m.apply({ t, pose: { eye: [0, 0.875, at(t)], look: [0, 0.875, 0], fov: 48, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: { scale: 'C', move: 'push-in' } }).fov);
-  assert.ok(fov[8] < fov[0], 'it closes while the camera stands');
-  assert.ok(new Set(fov.slice(16)).size === 1, `${fov.slice(16)}`);
+test('#11216: the lens belongs to the shot: chosen on the cut, it stands whatever move is asked and however the camera goes, and a number that is none never stays', () => {
+  for (const move of ['still', 'push-in', 'pull-out'] as const) for (const scale of ['W', 'M', 'C'] as const) {
+    const m = new Lens(), beat = {}, at = (t: number) => 3.2 + 2 * Math.min(1, Math.max(0, (t - 0.4) / 1.2)), fov: number[] = [];
+    for (let t = 0; t <= 6; t += 0.05) fov.push(m.apply({ t, pose: { eye: [0, 0.875, at(t)], look: [0, 0.875, 0], fov: 48, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: { scale, move } }).fov);
+    assert.equal(new Set(fov).size, 1, `${scale} ${move}: ${fov}`);
+  }
+  // a place that is no number on the cut, or a lens on screen that is none: the planner's lens, and the next cut is a cut like any
+  const m = new Lens(), frame = (t: number, cut: boolean, z: number, shown?: number) => m.apply({ t, pose: { eye: [0, 0.875, z], look: [0, 0.875, 0], fov: 48, cut }, aspect: 16 / 9, beat: m, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, shown, nearer: NaN, ask: { scale: 'M', move: 'still' } }).fov;
+  assert.ok(frame(0, false, 5, NaN) > 0); assert.ok(frame(1, true, NaN) > 0); assert.ok(frame(2, false, 5) > 0); assert.ok(frame(3, true, 5) > 0);
 });
 
 test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {
