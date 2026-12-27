@@ -5898,7 +5898,10 @@ fn i11437_a_rail_in_a_hollow_and_what_is_laid_under_it_are_cut_alone_and_equal_t
     let (whole, why, _) = apply(&mut t, &p);
     assert!(!whole, "a pond laid under it: cut alone ({why:?})");
     let mut w = whole_of(&t);
-    assert!(differences(&t, &mut w, 40).is_empty(), "a pond under it");
+    assert!(
+        differences(&mut t, &mut w, 40).is_empty(),
+        "a pond under it"
+    );
     let p = unlandform(&t, new_id(&t, 920), rows);
     step(&mut t, "the pond taken away", &p, true);
     for (y, shut) in [(-150, false), (-1_600, true), (-1_000, true)] {
