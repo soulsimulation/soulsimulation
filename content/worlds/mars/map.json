@@ -870,7 +870,7 @@
    "note": "placed as an area"
   },
   {
-   "def": "mars-spoon@1",
+   "def": "mars-spoon@2",
    "placed": 5,
    "template": "worlds/templates/mars-camp.json (its kitchen), not mars-two",
    "entry": "eden:spoon",

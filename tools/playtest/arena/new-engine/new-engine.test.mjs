@@ -69,7 +69,7 @@ test('the Camp, and a copy of it under another name, is made with the Mars map, 
     const camp = JSON.parse(readFileSync(join(REPO, 'worlds/templates/mars-camp.json'), 'utf8')), copy = join(dir, 'copy.json');
     writeFileSync(copy, JSON.stringify(camp));
     for (const t of ['worlds/templates/mars-camp.json', copy]) assert.equal(mapFor(t, REPO), join(REPO, 'content/worlds/mars/map.json'));
-    const spoons = JSON.parse(readFileSync(exportFacts(copy, join(dir, 'facts.json'), mapFor(copy)), 'utf8')).things.filter((t) => t.ref === 'mars-spoon@1');
+    const spoons = JSON.parse(readFileSync(exportFacts(copy, join(dir, 'facts.json'), mapFor(copy)), 'utf8')).things.filter((t) => t.ref === 'mars-spoon@2');
     assert.deepEqual(spoons.map((s) => [s.name, s.entry]).sort(), ['prep-spoon', 'spoon-1', 'spoon-2', 'spoon-3', 'spoon-4'].map((n) => [n, 'eden:spoon']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
