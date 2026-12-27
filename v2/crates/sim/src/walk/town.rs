@@ -3343,14 +3343,9 @@ impl Town {
         // callers are checks that cut one floor or the open ground on the calling thread, never a town on threads.
         let (cuts, index) = if threads > 1 {
             std::thread::scope(|s| {
-                let index = s.spawn(|| Index::of(tree, ground, terrain.clone()));
+                let index = crate::threads::part(s, || Index::of(tree, ground, terrain.clone()));
                 let cuts = open.cut_all(threads);
-                (
-                    cuts,
-                    index
-                        .join()
-                        .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                )
+                (cuts, index.join())
             })
         } else {
             (
@@ -3400,12 +3395,9 @@ impl Town {
         };
         let (built, ground_part) = if threads > 1 {
             std::thread::scope(|s| {
-                let part = s.spawn(ground_of);
+                let part = crate::threads::part(s, ground_of);
                 let built = map_of();
-                (
-                    built,
-                    part.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                )
+                (built, part.join())
             })
         } else {
             (map_of(), ground_of())
@@ -3783,7 +3775,7 @@ impl Town {
                 .iter()
                 .map(|&size| {
                     let (copy, versions) = (&copy, &versions);
-                    let job = s.spawn(move || {
+                    let job = crate::threads::part(s, move || {
                         crate::commit::off_clock();
                         Self::assemble_for(copy, ground, versions, size, threads, room)
                     });
@@ -3793,10 +3785,7 @@ impl Town {
             let towns = Town::with_planner_on(tree, ground, doors, threads);
             let classes: Vec<_> = jobs
                 .into_iter()
-                .map(|(size, job)| {
-                    let g = job.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-                    (size, g)
-                })
+                .map(|(size, job)| (size, job.join()))
                 .collect();
             (towns, classes)
         });
