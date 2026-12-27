@@ -359,8 +359,9 @@ export class FollowPlanner {
   }
 
   /** #11216: the shot's first Soul (Broadcast), the camera's distance to it at the last cut, the shot the camera carries out,
-   *  and for how long the picture has been bad. */
-  private whom: readonly number[] | null = null; private held = 0; private going: Shot | null = null; private goingKey = ''; private strayed = 0; private dimmed = 0;
+   *  for how long the picture has been bad, and whether the last cut was made from a place not chosen here, or from one that
+   *  has no room for them all. */
+  private whom: readonly number[] | null = null; private held = 0; private going: Shot | null = null; private goingKey = ''; private strayed = 0; private dimmed = 0; private elsewhere = false; private narrow = false;
   /** The share of the frame's height the beat asks for, the one the last cut's asked for, and the one that cut showed (0
    *  until it is seen); a way the map calls blocked; a cut away from this picture, on this frame. */
   private asks = 0; private asked = 0; private filled = 1; private shut = false; private recut = false;
@@ -371,7 +372,7 @@ export class FollowPlanner {
   nearer = 1;
   /** The planner cut (or began): from here the shot's distance, size and spacing count. */
   private reached(t: number, eye: readonly number[], s: Subject, cut: boolean): void {
-    if (cut) { this.cutAt = t; this.filled = 0; }
+    if (cut) { this.cutAt = t; this.filled = 0; this.elsewhere = false; }
     if (!this.whom) return;
     this.held = Math.hypot(eye[0] - this.whom[0], eye[2] - this.whom[2]); this.asked = this.asks; this.nearer = 1;
     if (!this.shot?.anchor) return;
@@ -433,11 +434,12 @@ export class FollowPlanner {
     // (#11216: a picture bad for a second is cut away from, to a fresh shot)
     this.whom = this.direct ? input.first?.p ?? null : null; this.asks = input.first?.share ?? 0;
     const fills = this.whom && this.shot && !s.jumped && input.lens ? this.fills(input, this.rig.eye) : 0;
-    if (fills && t > this.cutAt && this.filled === 0) this.filled = fills; // (as the cut began it)
+    const out = !!input.first?.out;
+    if (fills && t > this.cutAt && this.filled === 0) { this.filled = fills; this.narrow = out && !this.elsewhere; } // (as the cut began it: whom it had no room for, no cut helps)
     this.strayed = fills && (fills > KEEP.big || fills < Math.min(KEEP.tiny, 0.6 * this.filled)) ? this.strayed + dt : 0;
     const other = !!fills && this.asks !== this.asked && (fills < KEEP.small * this.asks || fills > KEEP.large * this.asks) && this.spare(t, 2 * KEEP.quiet);
-    // (a Soul too small to be seen well, whoever walked off)
-    this.dimmed = fills && fills < KEEP.small * this.asks ? this.dimmed + dt : 0;
+    // (a Soul too small to be seen well, whoever walked off; or another of the shot out of the picture)
+    this.dimmed = fills && (fills < KEEP.small * this.asks || (out && !this.narrow)) ? this.dimmed + dt : 0;
     const dim = this.dimmed > KEEP.dim && t - this.cutAt >= KEEP.dimGap;
     // (not on the way into a room or out of one: a cut is made there in any case)
     const recut = this.recut = (other || dim || (this.strayed > KEEP.wrong && t - this.cutAt >= KEEP.gap)) && (this.room ? !this.leaving(s) : !this.entering(s, true)), had = this.shot, why = this.reason;
@@ -578,7 +580,7 @@ export class FollowPlanner {
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
     const glide = jumped && this.glide && !!this.shot && !sharp;
     this.abroad = this.direct && (!this.shot || (s.jumped && !this.same));
-    if (!glide) { this.rig.reset(); this.going = null; this.cutAt = t; this.filled = 0; }
+    if (!glide) { this.rig.reset(); this.going = null; this.cutAt = t; this.filled = 0; this.elsewhere = false; }
     this.rig.adopt(view.eye, view.look, glide && (s.jumped || !!this.whom));
     if (glide) this.rig.calm = true;
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
@@ -657,7 +659,11 @@ export class FollowPlanner {
   /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
    *  (a start after a change of subject): the rig's limiter counts it, so the planner's own cuts keep their spacing
    *  from every cut on screen. */
-  noteCut(t: number): void { this.rig.cuts.seen(t); }
+  noteCut(t: number): void {
+    this.rig.cuts.seen(t);
+    // (#11216: a new picture, so what was wrong with the one before does not count)
+    if (t > this.cutAt + 0.5) { this.cutAt = t; this.filled = this.strayed = this.dimmed = this.held = 0; this.elsewhere = true; }
+  }
   /** #7980: a solid near the lens covers much of the frame from `eye` (Broadcast measures it on the drawn scene): the
    *  place is distrusted, so the running shot fails there and the planner finds the subject another, as for a view the
    *  drawn scene does not confirm. */
