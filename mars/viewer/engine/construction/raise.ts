@@ -29,9 +29,10 @@ import { entityCorners } from '../spatial/service.ts';
 import { makeWay, registerClearOf } from '../locomotion/walk.ts';
 import { CodecError } from '../runtime/codec.ts';
 import { loweringIssue, putRaiseFrame, raiseFrame, recordRaise, type RaiseTrail } from './raise-lower.ts';
+import { LIFT_HAND } from './hold-points.ts';
+export { LIFT_HAND };
 
 const RAISE_RATE = Math.PI / 2 / 5; // rad/s: upper bound (~5 s for a full raise)
-export const LIFT_HAND = 1.9; // m above the ground: where lifters hold the frame (≤ 2.0 m overhead reach)
 export const LIFT_SPEED = 0.6; // m/s: lifters' walking speed along the ground while raising
 const SIDE = 0.42; // m beyond the column face line (as holdStations)
 const STEP_OUT = 0.5; // m: stepping lifters swing out this far to pass a footer

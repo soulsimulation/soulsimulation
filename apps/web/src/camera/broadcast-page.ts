@@ -13,8 +13,8 @@ import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
-import { Moves, SlowLens, want, type MoveKind } from './broadcast-moves.ts';
-import { INTERIOR, sizeFor } from './interior.ts';
+import { bustInView, Moves, onScreen, want, type MoveKind, SHARES } from './broadcast-moves.ts';
+import { INTERIOR, sizeFor, spanLens } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
@@ -27,6 +27,10 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
+const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
+/** Told or listened to: a talk goes on. */
+const TALKS = /^(talk|tell|listen)/;
 /** #6510: what a walking body is drawn doing. */
 const WALKING = /^(mars:)?(walk|jog|run|stroll)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -49,8 +53,6 @@ export class BroadcastStage {
   /** #5765: the pans and gentle zooms on top of the planner's pose; the planner's own last pose (it is handed back
    *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
   private readonly moves: Moves;
-  /** #11216: the lens as drawn, on every path (WorldBroadcast.ts asks it last of all). */
-  readonly slow = new SlowLens();
   private planned: Pose | null = null; private moved: Pose | null = null;
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
   /** #6577: the last beat was a move round the story: the next planned beat starts from the planner's own last view. */
@@ -67,6 +69,8 @@ export class BroadcastStage {
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
   private closedKey: string | null = null;
+  /** #11164: the Soul shown with the lead (`Interior.beside`). */
+  private with: { id: string; lead: string } | null = null;
   /** #6510: whether the choice `key` on screen has had its close beat. */
   closedOn(key: string): boolean { return this.closedKey === key && this.shownKey === key; }
 
@@ -101,7 +105,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false; this.traj.reset();
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -111,6 +115,8 @@ export class BroadcastStage {
   /** #7980: the shot on screen, seen from `eye`, is covered near the lens (broadcast-empty.ts `cover`): its place, and the
    *  planner's own place for it, are given up; the planner films the same subject from another. */
   screened(eye: Vec3): void { if (this.away) return; this.follow.screened(eye); if (this.planned) this.follow.screened(this.planned.eye); }
+  /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
+  spoilt = false;
   /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
    *  `cover`, `near`, `hidden`, `wall`), each until its time (wall seconds). They outlive a leave: the next time the
    *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
@@ -125,11 +131,12 @@ export class BroadcastStage {
    *  Broadcast's one cut clock, the last cut on screen whatever path made it (wall seconds). `speaking`: the bodies
    *  speaking now, and when each line began (#5765: a Soul who starts is pushed in on; #6509: the close goes to the
    *  newest line). `prior`: the last two shots on screen. `mine` (#6508): the viewer's own Souls. `story`: the key of
-   *  the story the choice films (#6506), when it has one: a story no longer told is over. */
-  shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute, speaking: ReadonlyMap<string, number> = new Map(),
+   *  the story the choice films (#6506), when it has one: a story no longer told is over. `f.shown`: the lens on screen. */
+  shot(choice: ProgrammeChoice, f: PlanFrame & { shown?: number }, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute, speaking: ReadonlyMap<string, number> = new Map(),
     prior: readonly { move: string; scale: string | null }[] = [], mine?: ReadonlySet<string>, story?: string): StageShot | StageRound | 'reject' | null {
     // #5765: the planner is handed its own last view, not the one a pan or zoom made of it (#6577: nor the one a move
     // round a story made)
+    const looks: Vec3 | null = f.shown ? [look[0], look[1], look[2]] : null;
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
     this.screens = this.screens.filter((x) => x.until > now);
@@ -167,12 +174,13 @@ export class BroadcastStage {
     }
     this.rounded = false;
     let input: SubjectIn | null;
+    const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; });
     if (b.kind === 'scene') {
-      if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, ...(b.wide ? { wide: true } : {}) } }; }
+      if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}) } }; }
       else input = null;
     } else {
       const own = this.follow.subject({ ...f, id: b.lead });
-      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: scene.scene } : {}) } : null;
+      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: faces(scene, b.lead) } } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear
@@ -183,6 +191,15 @@ export class BroadcastStage {
     const asked = 'scale' in b ? b as Step : null;
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
     if (this.moved) input.lens = this.moved.fov;
+    const first = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.p;
+    // (a beat that began with no cut: a member of the scene the lens on screen was not chosen for, or the feet of one who
+    // moves with the whole body)
+    const on = this.moved, does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
+    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
+      || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
+    // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
+    const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
+    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}), ...(busy ? { busy: true } : {}), ...(this.spoilt ? { bad: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
@@ -202,17 +219,32 @@ export class BroadcastStage {
     // (#6509: the Soul the scale is measured on first: a scene's focus, as the rundown records it)
     const ids = b.kind === 'scene' ? input.members.map((m) => m.id).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
+    // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
+    // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
+    const near = this.follow.interior.beside; this.follow.interior.beside = null;
+    if (out.cut || b.kind === 'scene' || this.with?.lead !== b.lead) {
+      const id = near && b.kind !== 'scene' ? Object.keys(f.entities).find((x) => x !== b.lead && Math.hypot(f.entities[x]!.p[0] - near[0], f.entities[x]!.p[1] - near[1], f.entities[x]!.p[2] - near[2]) < 0.3) : undefined;
+      this.with = id ? { id, lead: b.lead } : null;
+    }
+    const other = this.with ? f.entities[this.with.id]?.p : null;
+    let aimed = out;
+    if (!other || !at.length || spanLens(out.eye, [...at, other] as unknown as Vec3[], f.aspect) > INTERIOR.direct.fov) this.with = null;
+    else {
+      at.push(other);
+      // (a wide keeps the look it is given)
+      aimed = { ...out, look: [(at[0][0] + other[0]) / 2, out.look[1], (at[0][2] + other[2]) / 2] };
+    }
     const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
+    const m = this.moves.apply({ t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
-    this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
-    if (this.moved.fov > most) this.moved = { ...this.moved, fov: most };
+    this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov, ...(m.cut ? { cut: true } : {}) } : out;
+    if (!asked && this.moved.fov > most) this.moved = { ...this.moved, fov: most };
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}) };

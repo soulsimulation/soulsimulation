@@ -34,8 +34,13 @@ async function template(name: string) {
   return templateFromGltf(name, mesh);
 }
 
+/** When the library's move goes from one phase to the next, µs from its start. */
+async function endsOf(move: string): Promise<number[]> {
+  const { phases } = JSON.parse(await readFile(new URL(`../../../../content/moves/${move}.json`, import.meta.url), 'utf8')) as { phases: Record<string, number> };
+  let at = 0; return ['start_up_us', 'slide_us', 'recovery_us'].filter((k) => phases[k]).map((k) => (at += phases[k]));
+}
 /** One wave by a hand (1 left, 2 right) `begins` µs into the world's record, and what comes at once after it. */
-type Wave = { hand: 1 | 2; begins?: number; next?: string; seated?: true; /** a cup in the other hand */ holds?: true; size?: string };
+type Wave = { hand: 1 | 2; begins?: number; next?: string; /** how long after the wave, µs */ gap?: number; /** when that goes from one phase to the next, µs */ ends?: number[]; /** another Soul, .55 m ahead, whom it is done to, or who does it too */ other?: true; seated?: true; /** a cup in the other hand */ holds?: true; size?: string };
 function takesOf(w: Wave) {
   const b = new V2Bridge({ rulesVersion: 'wave-reads/1' }), rot = [Q, 0, 0, 0] as const, at = AT + (w.begins ?? 0);
   const node = (id: string, parent: string | null, kind: string, extra = {}) => ({ id, parent, kind, pos: [0, 0, 0], slot: null as number | null, rot, at: null, ...extra });
@@ -45,10 +50,12 @@ function takesOf(w: Wave) {
     node('k.1', null, 'souls:kind@1', { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
     node('k.2', null, 'souls:kind@1', { defines: SEAT, entry: enc({ owner: 'thing', slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 0 } } }) }),
     ...(w.seated ? [node('t.1', 'w.0', SEAT)] : []), node('b.7', w.seated ? 't.1' : 'w.0', BODY, { ...worn, soul: 'fixture-soul', ...(w.seated ? { slot: 1, at: T0 } : {}) }),
+    ...(w.other ? [node('b.8', 'w.0', BODY, { pos: [550_000, 0, 0], rot: [0, 0, Q, 0], soul: 'another-soul' })] : []),
     ...(w.holds ? [node('c.1', 'b.7', CUP, { slot: 3 - w.hand })] : [])], removed: [] } } as never);
-  const hand = w.hand === 1 ? 'souls:hand-left' : 'souls:hand-right';
+  const hand = w.hand === 1 ? 'souls:hand-left' : 'souls:hand-right', ends = (w.ends ?? [600_000, 1_500_000]).map((us) => at + LASTS + (w.gap ?? 0) + us);
   const moves = [{ body: 'b.7', name: 'souls:wave', start: at, ends: [at + UP, at + LASTS], target: null, run: 'm1', limbs: [hand] },
-    ...(w.next ? [{ body: 'b.7', name: `souls:${w.next}`, start: at + LASTS, ends: [at + LASTS + 600_000, at + LASTS + 1_500_000], target: null, run: 'm2', ...(w.next === 'wave' ? { limbs: [hand] } : {}) }] : [])];
+    ...(w.next ? [{ body: 'b.7', name: `souls:${w.next}`, start: at + LASTS + (w.gap ?? 0), ends, target: w.other ? 'b.8' : null, run: 'm2', ...(w.next === 'wave' ? { limbs: [hand] } : {}) }] : []),
+    ...(w.other ? [{ body: 'b.8', name: `souls:${w.next}`, start: at + LASTS + (w.gap ?? 0), ends, target: 'b.7', run: 'm3' }] : [])];
   for (let n = 0; n < 24; n++) {
     const from = T0 + n * PART;
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples: [], moves: moves.filter((m) => m.start >= from && m.start < from + PART), runEnds: [], nodes: [], carryChanges: [] } } as never);
@@ -90,7 +97,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, w: Wave, phase = 0, ope
       people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80));
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       people.heldAgain();
-      const [id, bones] = Object.entries(views.bones())[0], root = views.bodyObject(id)!, arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
+      const [id, bones] = Object.entries(views.bones()).find(([id]) => !id.includes('another'))!, root = views.bodyObject(id)!, arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       root.updateMatrixWorld(true);
       const head = root.getObjectByName('Head')!.getWorldPosition(new THREE.Vector3()), palms = arms.map((a) => new THREE.Vector3(...a.palm)), up = palms.map((p) => p.y).indexOf(Math.max(...palms.map((p) => p.y)));
       const rigged = (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms;
@@ -110,6 +117,11 @@ const quickest = (f: Frame[]) => Math.max(...f.slice(1).flatMap((x, i) => x.turn
 /** While the hand is up: from half a second in until the act ends. */
 const up = (f: Frame[]) => f.filter((x) => x.s >= 0.5 && x.s <= LASTS / 1e6 - 0.01);
 const swing = (f: Frame[]) => { const a = up(f).map((x) => x.aside); return Math.max(...a) - Math.min(...a); };
+
+/** What may follow a wave at once, how far a hand may go in one picture there, m, and whether two do it. (On the way to the floor the whole body goes along, 0.12 a picture.) */
+const OUT_OF_A_WAVE: [string, number, true?][] = [['handshake', ONE_FRAME, true], ['high_five', ONE_FRAME, true], ['fist_bump', ONE_FRAME, true], ['hug', ONE_FRAME, true],
+  ['push_ups', 0.17], ['sit_ups', 0.17], ['jumping_jacks', ONE_FRAME], ['press', ONE_FRAME], ['knock', ONE_FRAME], ['turn', ONE_FRAME], ['touch', ONE_FRAME], ['slump', ONE_FRAME]];
+const FLOOR = ['push_ups', 'sit_ups'];
 
 test('#11159: a wave of the library\'s length: the hand is over the head from half a second in until the act ends, and swings', async (t) => {
   setHumanGround(() => 0);
@@ -150,6 +162,33 @@ test('#11159: a wave of the library\'s length: the hand is over the head from ha
           assert(quickest(f) < ONE_TURN, `${hand}, then ${next}: the hand turns by ${quickest(f).toFixed(0)} degrees in one picture`);
         }
       });
+      await t.test(`${name}: a raised hand goes over into a greeting, a hop, the floor or the work of one hand (#11203)`, async () => {
+        const right = (f: Frame[], s: number) => f.reduce((a, b) => (Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a)).palms[1];
+        for (const [next, far, other] of OUT_OF_A_WAVE) {
+          const ends = await endsOf(next);
+          for (const own of other ? [ends, ends.map((us) => us / 2)] : [ends]) {
+            const both = ([1, 2] as const).map((hand) => play(tpl, { hand, next, ends: own, other }));
+            for (const [n, f] of both.entries()) {
+              const over = f.filter((x) => x.s < LASTS / 1e6 + 0.45), how = `${n + 1}, then ${next} of ${own.at(-1)! / 1e6} s`; // (until it is whole: down on the floor a body goes on by itself)
+              assert(farthest(over) < (own === ends ? far : 2 * far), `${how}: ${(farthest(over) * 100).toFixed(1)} cm in one picture`);
+              assert(quickest(over) < (own === ends ? ONE_TURN : 2 * ONE_TURN), `${how}: the hand turns by ${quickest(over).toFixed(0)} degrees in one picture`);
+            }
+            // and out of the arm on its way down, a moment after the wave
+            if (own === ends && !FLOOR.includes(next)) for (const gap of [100_000, 300_000]) {
+              const f = play(tpl, { hand: 2, next, ends, other, gap }).filter((x) => x.s < (LASTS + gap) / 1e6 + 0.45), how = `${next}, ${gap / 1e3} ms after the wave`;
+              assert(farthest(f) < far, `${how}: ${(farthest(f) * 100).toFixed(1)} cm in one picture`);
+              assert(quickest(f) < ONE_TURN, `${how}: the hand turns by ${quickest(f).toFixed(0)} degrees in one picture`);
+            }
+            // two hands meet where they do whichever hand waved before
+            if (!FLOOR.includes(next)) for (const hand of [1, 2] as const) {
+              const f = play(tpl, { hand, next, ends: own, other, holds: true }).filter((x) => x.s < LASTS / 1e6 + 0.45), how = `${hand}, a cup in the other, then ${next} of ${own.at(-1)! / 1e6} s`;
+              assert(farthest(f) < (own === ends ? far : 2 * far), `${how}: ${(farthest(f) * 100).toFixed(1)} cm in one picture`);
+              assert(quickest(f) < (own === ends ? ONE_TURN : 2 * ONE_TURN), `${how}: the hand turns by ${quickest(f).toFixed(0)} degrees in one picture`);
+            }
+            if (other) { const meets = (LASTS + own[0]) / 1e6, d = right(both[0], meets).distanceTo(right(both[1], meets)); assert(d < 0.01, `${next}: ${(d * 100).toFixed(1)} cm from where it meets without a wave`); }
+          }
+        }
+      });
     }
   } finally { setHumanGround(null); }
 });
@@ -159,13 +198,13 @@ test('#11159: a page that opens in the middle of a wave, or as the arm comes dow
   setHumanGround(() => 0);
   try {
     const tpl = await template('woman');
-    for (const hand of [1, 2] as const) for (const opens of [600_000, 900_000, 1_300_000, 1_500_000]) {
-      const there = play(tpl, { hand }, 5), late = play(tpl, { hand }, 5, opens);
+    for (const next of [undefined, 'handshake', 'jumping_jacks']) for (const hand of [1, 2] as const) for (const opens of [600_000, 900_000, 1_300_000, 1_500_000]) {
+      const w: Wave = { hand, next, ...(next ? { ends: await endsOf(next) } : {}), ...(next === 'handshake' ? { other: true } : {}) }, there = play(tpl, w, 5), late = play(tpl, w, 5, opens);
       for (const x of late.filter((x) => x.s < 1.7)) {
         const y = there.reduce((a, b) => (Math.abs(b.s - x.s) < Math.abs(a.s - x.s) ? b : a));
         if (Math.abs(y.s - x.s) > 1e-4) continue;
         const d = Math.max(...x.palms.map((p, k) => p.distanceTo(y.palms[k])));
-        assert(d < 0.01, `hand ${hand}, opened at ${opens / 1e6} s, ${x.s.toFixed(2)} s: ${(d * 100).toFixed(1)} cm apart`);
+        assert(d < 0.01, `hand ${hand}${next ? ', then ' + next : ''}, opened at ${opens / 1e6} s, ${x.s.toFixed(2)} s: ${(d * 100).toFixed(1)} cm apart`);
       }
     }
   } finally { setHumanGround(null); }
