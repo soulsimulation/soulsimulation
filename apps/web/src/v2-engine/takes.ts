@@ -681,7 +681,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
+    let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     // #5563: where the world gives the ladder's rungs and what is on them, they are drawn as every line of holds is; the
     // body turns to the ladder and back the same way in both.
@@ -773,6 +773,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null;
       const nextProp = juggle && juggleBallsOut(juggle, fromTick + k) ? null : heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
+      const nextBeside = seat?.beside ?? null, saysBeside = nextBeside && nextBeside.join(); if (k < ticks && saysBeside !== (beside ?? null)) { changes.push([k, b.entity, 'layBeside', nextBeside]); beside = saysBeside; } // #11303
       // #6812: the thing whose slot holds the body (the world's newest sample's), by the page's id: the page draws the body
       // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
       const nextSeatIn = seatAt(b.samples, t)?.in ?? null;

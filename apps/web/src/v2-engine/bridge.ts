@@ -983,7 +983,7 @@ export class V2Bridge {
     return out;
   }
 
-  private declaredSlot(n: NodeRec | undefined, slot: number | null): BodySlot | undefined {
+  private declaredSlot(n: NodeRec | undefined, slot: number | null): BodyPlace | undefined {
     return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
   }
 
@@ -1091,6 +1091,8 @@ export class V2Bridge {
         const turn = (thing.seats?.[slot!] ? this.declaredSlot(thing, slot)?.row[4] : undefined) ?? row?.[4] ?? 0;
         const half = turn / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
+        // #11303: and beside it is what whoever lies there took off
+        const by = seat.lie && row && this.declaredSlot(thing, slot)?.by; if (by) { const x = by[0] / 1000 - row[1] / 1000, z = by[2] / 1000 - row[3] / 1000, s = Math.sin(half * 2), c = Math.cos(half * 2); seat.beside = [x * s + z * c, z * s - x * c]; }
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
         const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];

@@ -36,7 +36,7 @@ import {BODY_MODEL as ENGINE_BODY} from '../../engine/body/model.ts';
 import * as THREE from 'three';
 import { hashId, humanGroundAt, humanGroundSampler, setHumanGround, templateNameFor } from './people-light.ts';
 import { seatedFootWeight, seatedSupportY } from './seated-ground.ts';
-import { seatTransition } from './seat-transition.ts';
+import { overAnEdge, seatTransition } from './seat-transition.ts';
 import type { Entity, Pose, WorldState } from '../../engine/world/types.ts';
 import type { Vec3 } from '../../engine/core/math.ts';
 import type { Link } from '../../engine/spatial/types.ts';
@@ -53,7 +53,7 @@ import { ASLEEP_DOWN, ASLEEP_UP, BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS,
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
-import { PACK_BONE, packOf, packOff, placePack, packTop, besideThem, type PackOff } from './pack.ts';
+import { PACK_BONE, packOf, packOff, placePack, packBeside, packTop, besideThem, type PackOff } from './pack.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
@@ -225,6 +225,8 @@ type View = {
   layGlide?: LayGlide;
   /** #11303: the point they get into, or out of, a lying place from, world m, for as long as that is drawn. */
   layBy?: [number, number, number];
+  /** #11303: of who lies in a place: where one stands beside it, m from them: towards their feet, and to their one side. */
+  layBeside?: [number, number];
   seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
@@ -591,6 +593,7 @@ export type SampledHuman = {
   /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
   layGlide?: LayGlide;
   layBy?: [number, number, number];
+  layBeside?: [number, number];
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   /** Existing v2 press record, including its native hand and phase clock. */
@@ -1411,7 +1414,7 @@ export class HumanViews {
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy; v.layBeside = f.layBeside;
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -2570,7 +2573,8 @@ export class HumanViews {
     const pack = packOf(v.rig.model); // #11303: off while they lie on their back
     if (pack) {
       const g = v.layGlide, p = g?.place.p ?? v.cur.p, feet = g?.lies ?? v.cur.yaw; // on the way in: where they will lie
-      const at = v.layBy && besideThem(p, feet, v.layBy, g ? g.high && 'high' : 'low'), lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at } : null;
+      const at = v.layBy ? besideThem(p, feet, v.layBy, g ? g.high && 'high' : 'low') : undefined, up = v.bench ?? 0, seen = v.layBeside && packBeside(...v.layBeside, overAnEdge(up, 0) ? undefined : up < 1 ? 'low' : 'high');
+      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at, seen } : null;
       h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, lies ? undefined : at); placePack(pack, v.packOff, groundUnder);
       // the near hand sets it down and takes it up, if it has nothing else to do
       if (v.packOff.hand && freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
