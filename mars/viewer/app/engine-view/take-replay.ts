@@ -586,7 +586,7 @@ export class TakePeople {
       const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);
       return e ? { p: [...e.p] as [number, number, number], yaw: e.yaw } : undefined;
     };
-    const from = at(kind === 'lie' ? r.start : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: from?.yaw ?? 0 };
+    const from = at(kind === 'lie' ? r.start - us : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: from?.yaw ?? 0 };
     if (!from || kind === 'rise' && !r.to) return undefined;
     return { kind, key: `${id}@${r.kind}@${r.start}`, age: pc.age, up: r.up!, stand: kind === 'lie' ? from : { p: r.to!, yaw: from.yaw }, place: there };
   }

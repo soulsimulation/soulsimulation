@@ -155,7 +155,7 @@ export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: num
  *  the hips the feet stand, m; how much the hips lift as the legs swing, m; LAY_END, how long a change of posture without a height is drawn, s;
  *  and the least height a place has an edge at, m. The world has no record of the edge or of the way over it: a listed stand-in. */
 const LAY_SIT = 0.45, LAY_SWING = 0.65, LAY_FEET = 0.3, LAY_LIFT = 0.08, LAY_HIP = 0.5;
-export const LAY_END = 1.6, LAY_LEAST = 0.15;
+export const LAY_END = 2, LAY_LEAST = 0.15;
 type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
 function seatFootOffsets(v: View) {
@@ -2711,7 +2711,10 @@ export class HumanViews {
     joints.forEach((o, i) => { const k = pace.get(o) ?? u; o.position.lerpVectors(a.bones[i].p, b.bones[i].p, k); o.quaternion.slerpQuaternions(a.bones[i].q, b.bones[i].q, k); });
     h.quaternion.slerpQuaternions(a.q, b.q, u); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
     h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); if (swings) h.position.y += LAY_LIFT * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
-    v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()))); h.updateMatrixWorld(true);
+    // hips and feet each go straight, so the bent legs between would reach into the ground: the body goes over it instead
+    const ankles = () => v.legs.map((leg, i) => leg.lower.localToWorld(v.ankle[i].clone())), low = g.stand.p[1] + (v.dims?.ankleH ?? 0) - Math.min(...ankles().map((p) => p.y));
+    if (low > 0) { h.position.y += low; h.updateMatrixWorld(true); }
+    ankles().forEach((p, i) => place(v.legs[i].foot, p)); h.updateMatrixWorld(true);
   }
 
   /**
