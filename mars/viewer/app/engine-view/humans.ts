@@ -1929,7 +1929,9 @@ export class HumanViews {
     const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0; v.sip = bite && biteK > 0 ? {hand:bite.hand,k:biteK} : undefined;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const t = carryPoint(i,current,entry);
-      return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
+      if (!(biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head)) return t;
+      const at = v.heldEntries!.entries.find((e) => e.id === entry.id)!.pos; // #11345: the thing goes to the mouth, the hand beside it
+      return t.lerp(mouthPalm(i).addScaledVector(_fwd,(at[0]-entry.pos[0])*1e-6).addScaledVector(_right,(at[2]-entry.pos[2])*1e-6),biteK);
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
     // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
@@ -3881,14 +3883,15 @@ const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand
  *  the hand leaves, as in activity-poses.ts `reach`), and no more by the time it is laid down (0.4 s into that reach). */
 function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }, lean = 0) {
   const entry = v.heldEntries?.entries.find((e) => e.id === id);
-  return entry && asHeld(picture, entry, hand, heldShare(v, hand), lean, sipped(v, hand));
+  return entry && asHeld(picture, entry, hand, heldShare(v, hand), lean * (1 - sipped(v, hand)));
 }
-/** #10373: how much of the way to the mouth `hand` is, 0 to 1. */
+/** #10373: how much of the way to the mouth `hand` is, 0 to 1. #11345: there the forearm points up at the face: by it a cup was drawn in the
+ *  throat, so a thing beside the hand goes over to the way the body faces. */
 const sipped = (v: View, hand: 'left' | 'right') => v.sip?.hand === hand ? v.sip.k : 0;
 /** #11345: how much of it is turned to stand beside the hand now, 0 to 1. */
 function besideAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }): number {
   const entry = v.heldEntries?.entries.find((e) => e.id === id);
-  return entry ? heldBeside(picture, entry) * heldShare(v, hand) * (1 - sipped(v, hand)) : 0;
+  return entry ? heldBeside(picture, entry) * heldShare(v, hand) : 0;
 }
 /** #11345: how far (radians about the vertical) a forearm points off the way its body, turned `body`, faces; none where it points up,
  *  down or behind, and no more than ARM_LEAN (a listed stand-in: a wrist turns no further). */
@@ -3903,7 +3906,7 @@ function armLean(arm: Arm, body: THREE.Quaternion): number {
 function rollBeside(v: View, arm: Arm, w: number) {
   if (w <= 0) return;
   const body = v.rig.holder.getWorldQuaternion(new THREE.Quaternion()), at = palm(arm, V()), elbow = arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V()));
-  palmToward(arm, V().set(-1, 0, 0).applyAxisAngle(UP, arm.side * Math.PI / 2 + armLean(arm, body)).applyQuaternion(body), w);
+  palmToward(arm, V().set(-1, 0, 0).applyAxisAngle(UP, arm.side * Math.PI / 2 + armLean(arm, body) * (1 - sipped(v, arm.side > 0 ? 'left' : 'right'))).applyQuaternion(body), w);
   armTo(arm, at, 1, 1, v.rig.holder, elbow);
   v.rig.holder.updateMatrixWorld(true);
 }

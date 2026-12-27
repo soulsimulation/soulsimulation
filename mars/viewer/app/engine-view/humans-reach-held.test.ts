@@ -126,7 +126,7 @@ test('#10373: a bite or a sip takes the thing to the mouth in the hand its recor
   } finally {setHumanGround(null);}
 });
 
-test('#11345: a sip takes a cup held by its handle to the face, not into it', async t => {
+test('#11345: a sip takes a cup held by its handle to the face, not into it, with the hand beside the cup', async t => {
   setHumanGround(()=>0);
   const R=.042,H=.09;
   try {
@@ -134,18 +134,20 @@ test('#11345: a sip takes a cup held by its handle to the face, not into it', as
       const source=await template(name);
       await t.test(name,()=>{
         for(const hand of ['left','right'] as const)for(const [pose,extra] of [['standing',{}],['seated',{activity:'sit',baseActivity:'sit',seatHeight:.46}]] as const){
-          const views=new HumanViews();views.setTemplates([source]);const object=new THREE.Object3D(),yaw=.4,seen:{s:number;ahead:number;at:THREE.Vector3}[]=[];
+          const views=new HumanViews();views.setTemplates([source]);const object=new THREE.Object3D(),yaw=.4,seen:{s:number;ahead:number;off:number;at:THREE.Vector3}[]=[];
           views.setHeldPictureFactory(()=>({object,grip:[.062,.048,0],bounds:{min:[-R,0,-R],max:[.072,H,R]},dispose(){}}));
           try {
             for(let n=0;n<80;n++){const s=40+n*.05;
               views.setFrame([{id:'sip',p:[1,0,-1],yaw,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',heldArmKnown:true,nativeHands,heldEntries:{observedAt:1,entries:[{...cup.heldEntries.entries[0],slot:hand==='left'?1:2}]},...extra,
                 consumeMove:{name:'souls:consume@1',body:'native-body',target:'cup',start:41e6,ends:[41.8e6,43e6,43.6e6],limbs:[`souls:hand-${hand}`,'souls:voice']}}],s);views.render(1);object.updateMatrixWorld(true);
               const head=(views as unknown as {views:Map<string,{spine:{head:THREE.Object3D}}>}).views.get('sip')!.spine.head.getWorldPosition(new THREE.Vector3()),rim=object.localToWorld(new THREE.Vector3(0,H,0));
-              seen.push({s:s-40,at:rim,ahead:rim.clone().sub(head).dot(new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw)))});
+              const palm=object.worldToLocal(new THREE.Vector3(...(views.bones().sip.arms as {side:string;palm:number[]}[]).find(a=>a.side===hand)!.palm));
+              seen.push({s:s-40,at:rim,off:Math.hypot(palm.x,palm.z),ahead:rim.clone().sub(head).dot(new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw)))});
             }
-            const say=`${name}, ${pose}, ${hand}`,near=Math.min(...seen.map(x=>x.ahead)),step=Math.max(...seen.slice(1).map((x,i)=>x.at.distanceTo(seen[i].at)));
-            t.diagnostic(`${say}: the middle of the rim ${(near*100).toFixed(1)} cm ahead of the head at the nearest, ${(step*100).toFixed(1)} cm at most in a picture`);
+            const say=`${name}, ${pose}, ${hand}`,near=Math.min(...seen.map(x=>x.ahead)),off=Math.min(...seen.map(x=>x.off)),step=Math.max(...seen.slice(1).map((x,i)=>x.at.distanceTo(seen[i].at)));
+            t.diagnostic(`${say}: the middle of the rim ${(near*100).toFixed(1)} cm ahead of the head at the nearest, the palm ${(off*100).toFixed(1)} cm from the middle of the cup, ${(step*100).toFixed(1)} cm at most in a picture`);
             assert(near>.1,`${say}: the middle of the rim is ${(near*100).toFixed(1)} cm ahead of the head`);
+            assert(off>.1,`${say}: the palm is ${(off*100).toFixed(1)} cm from the middle of the cup`);
             assert(step<.1,`${say}: there and back without a jump (${step.toFixed(3)} m in a picture)`);
           } finally {views.clear();}
         }
