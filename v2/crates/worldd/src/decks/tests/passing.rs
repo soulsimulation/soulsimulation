@@ -208,14 +208,7 @@ impl Walk {
             Some(Change::Set { node, .. }) => *node,
             _ => self.gate,
         };
-        let one = crate::carrier::entry(
-            tree,
-            on,
-            changes,
-            self.r.now,
-            Cause::World,
-            Actor::World,
-        );
+        let one = crate::carrier::entry(tree, on, changes, self.r.now, Cause::World, Actor::World);
         self.write(vec![one.unwrap()]);
     }
 
