@@ -315,6 +315,9 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     if (!out) return out;
     const w = 1 - S(Math.min(1, opts.released / GESTURE_RETURN));
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w * (out.handW?.[0] ?? 1), w * (out.handW?.[1] ?? 1)];
+    // #11382: a hand cut off where it met another's goes back the way it came, as when they let go, and only then is the arm its own again:
+    // faded from out there by its joints, the arm of one who sits swung round the other way, 60 cm in one picture
+    out.meet?.forEach((m, i) => { if (m?.k) { out.handW![i] *= Math.min(1 / w, 2); out.meet![i] = { ...m, k: m.k * w }; } });
     return out;
   }
   const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
