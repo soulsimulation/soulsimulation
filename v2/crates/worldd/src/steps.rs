@@ -152,6 +152,8 @@ pub(crate) struct KeptOff {
     until: Until,
     /// How often it was tried again with the same one there, who keeps its place (#11082).
     rounds: u32,
+    /// Whether the one it names, a member with nothing to do, stands back for it now (#11082).
+    back: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -435,9 +437,10 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
                 }
                 Until::At(_) | Until::Low(..) | Until::Near(_, _) => "a minute on".to_owned(),
             };
-            let next = match w.member {
-                true => " Next, both wait.".to_owned(),
-                false => format!(" Next, {by} moves away."),
+            let next = match (w.member, kept.back) {
+                (true, true) => format!(" Next, {by} stands back."),
+                (true, false) => " Next, both wait.".to_owned(),
+                (false, _) => format!(" Next, {by} moves away."),
             };
             format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
         }
@@ -717,6 +720,7 @@ impl Engine {
                 by: by.filter(|w| self.visible_beside(tree, build, w.body)),
                 until: Until::Near(now + STATION_AGAIN, by),
                 rounds: 0,
+                back: false,
             };
         }
         // #11082: or whoever the walkers' own rule found across the way it took, as it came no nearer.
@@ -753,6 +757,7 @@ impl Engine {
                 None => Until::Ground,
             },
             rounds: 0,
+            back: false,
         }
     }
 
@@ -5297,16 +5302,36 @@ impl Engine {
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
                     let joins = members.iter().map(|m| m.intent).collect();
-                    let off = self.stations_off.entry(key.0).or_default();
-                    let was = off.iter().find(|s| (s.node, s.at) == (node, at));
-                    // #11082: one of the build itself, kept off by the same one for the second time.
-                    let same = |by: InTheWay| was?.kept.by.filter(|w| w.body == by.body);
-                    let twice = kept.by.and_then(same).is_some();
+                    let was = (self.stations_off.get(&key.0))
+                        .and_then(|off| off.iter().find(|s| (s.node, s.at) == (node, at)));
                     if let (Some(was), Some(who)) = (was, kept.by)
                         && self.asked_aside.keeps_there(build, who.body, now)
                     {
                         kept.again(&was.kept, now);
                     }
+                    // #11082: one of the build itself who has nothing to do there stands back for it once nobody went in
+                    // the other's stead ([`StationOff::lets_another`]): the same one is there again. Of the two neither
+                    // would move.
+                    let again = |w: &InTheWay| {
+                        was.and_then(|s| s.kept.by)
+                            .is_some_and(|b| b.body == w.body)
+                    };
+                    let idle = kept.by.filter(|w| {
+                        w.member
+                            && again(w)
+                            && self.activities.holder(w.body).is_none()
+                            && b.moving(w.body).is_none()
+                            && !self.step_clears.contains_key(&w.body)
+                    });
+                    let steps = (idle.zip(self.build_parent(&tree, build)))
+                        .and_then(|(w, plan)| {
+                            let who = members.iter().find(|m| m.body == w.body)?;
+                            Some(self.stand_back(&tree, b, (build, plan), &[who], now))
+                        })
+                        .unwrap_or_default();
+                    kept.back = !steps.is_empty();
+                    self.step_clears.extend(steps);
+                    let off = self.stations_off.entry(key.0).or_default();
                     off.retain(|s| (s.node, s.at) != (node, at) || !s.shuts(Some(key.1)));
                     off.push(StationOff {
                         body: key.1,
@@ -5316,24 +5341,6 @@ impl Engine {
                         said: off_place(key.1, node, at, &kept),
                         kept: kept.clone(),
                     });
-                    // #11082: one of the build itself who has nothing to do there stands back for it, when nobody went in
-                    // the other's stead ([`StationOff::lets_another`]). Of the two neither would move.
-                    let idle = kept.by.filter(|w| {
-                        twice
-                            && w.member
-                            && self.activities.holder(w.body).is_none()
-                            && b.moving(w.body).is_none()
-                            && !self.step_clears.contains_key(&w.body)
-                    });
-                    if let Some(plan) = self.build_parent(&tree, build)
-                        && let Some(who) = idle.and_then(|w| {
-                            let all = self.activities.members(build)?;
-                            all.iter().find(|m| m.body == w.body).cloned()
-                        })
-                    {
-                        let steps = self.stand_back(&tree, b, (build, plan), &[&who], now);
-                        self.step_clears.extend(steps);
-                    }
                 }
                 self.build_wait(
                     &mut tree,
@@ -8505,6 +8512,7 @@ mod station_tests {
                 by,
                 until,
                 rounds: 0,
+                back: false,
             };
             if by.is_some() {
                 let (hidden, fact) = off_given_up(&kept, |_| false);
@@ -8637,6 +8645,7 @@ mod station_tests {
             by: None,
             until: Until::Ground,
             rounds: 0,
+            back: false,
         };
         let r = off_place(id(6), id(1), at, &kept);
         assert_eq!(r.name, "member.place-unreachable");
@@ -8656,6 +8665,11 @@ mod station_tests {
             by,
             until,
             rounds: 0,
+            back: false,
+        };
+        let back = |by| KeptOff {
+            back: true,
+            ..kept(by, Until::At(0))
         };
         let there = |member| {
             Some(InTheWay {
@@ -8677,6 +8691,12 @@ mod station_tests {
                 kept(there(true), Until::At(0)),
                 format!(
                     "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, both wait."
+                ),
+            ),
+            (
+                back(there(true)),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, 07:9 stands back."
                 ),
             ),
             (
@@ -8721,6 +8741,7 @@ mod station_tests {
             }),
             until: Until::At(STATION_AGAIN),
             rounds: 0,
+            back: false,
         };
         let mut was = kept(9, at);
         for minutes in [2, 4, 8, 16, 30, 30] {
@@ -8753,6 +8774,7 @@ mod station_tests {
             by: None,
             until: Until::Near(STATION_AGAIN, Some(old)),
             rounds: 0,
+            back: false,
         };
         let said = off_place(id(6), id(1), at, &kept);
         assert!(!said.detail.contains(&show(who)));
@@ -8804,6 +8826,7 @@ mod station_tests {
             by: None,
             until: Until::Ground,
             rounds: 0,
+            back: false,
         };
         assert!(!wall.changed(|| false, |_| None) && !wall.due(Micros::MAX));
         assert!(wall.changed(|| true, |_| None));
@@ -8817,6 +8840,7 @@ mod station_tests {
                 by,
                 until,
                 rounds: 0,
+                back: false,
             };
             assert!(!sat.changed(|| false, |_| Some(at)));
             assert!(sat.changed(|| false, |_| Some(Vec3::new(1_200_000, 0, 0))));
@@ -8826,6 +8850,7 @@ mod station_tests {
             by,
             until: Until::At(60),
             rounds: 0,
+            back: false,
         };
         assert!(!stands.changed(|| true, |_| Some(at)));
         assert!(!stands.due(59) && stands.due(60));
@@ -8836,6 +8861,7 @@ mod station_tests {
                 by: None,
                 until: Until::Low(60, there),
                 rounds: 0,
+                back: false,
             };
             assert!(!low.changed(|| false, |_| None));
             assert_eq!(low.changed(|| true, |_| None), there);
@@ -9116,6 +9142,7 @@ mod station_tests {
                 by: None,
                 until: Until::At(again),
                 rounds: 0,
+                back: false,
             },
             joins: BTreeSet::new(),
             said: refusal("member.place-unreachable", x.to_string()),
@@ -9161,6 +9188,7 @@ mod station_tests {
                 by: None,
                 until: Until::Low(60, true),
                 rounds: 0,
+                back: false,
             },
             ..off(11, 0)
         };
@@ -9194,6 +9222,7 @@ mod station_tests {
                     by,
                     until,
                     rounds: 0,
+                    back: false,
                 },
                 ..off(11, 0)
             };
