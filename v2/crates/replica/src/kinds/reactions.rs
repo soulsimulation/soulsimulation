@@ -610,7 +610,7 @@ pub fn ring(all: &[(&str, &Json)], new: &str) -> Option<Vec<String>> {
         // They go round for ever if one of them writes now this, now that, or two of them different values of one field.
         let mut found: Option<Vec<usize>> = None;
         for (a, from_a) in &round {
-            for (b, from_b) in round.range(a..) {
+            for (b, from_b) in round.range(*a..) {
                 let ((x, is_x, far_x), (y, is_y, far_y)) = (to(*a), to(*b));
                 let one_kind = rules[every[*a].0].kind == rules[every[*b].0].kind;
                 let one_field = x == y && (one_kind || *far_x || *far_y);
