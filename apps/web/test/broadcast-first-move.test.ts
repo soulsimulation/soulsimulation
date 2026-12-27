@@ -72,6 +72,23 @@ test('the end goes with Souls who walk on; the scene taken from elsewhere is fad
   }
 });
 
+test('what is drawn only from near and stands in the way is gone round, softly and with no cut; the end stays the scene\'s picture', () => {
+  let round = 0, cut = 0, n = 0; const why: string[] = [];
+  for (const side of [0, 60, 120, 180, 240, 300]) for (const part of [.55, .7, .82]) for (const when of [4.5, 6]) {
+    const s = side * Math.PI / 180, b = scene([0, 0, 0], [Math.cos(s) * 5.5, Math.sin(s) * 5.5]), f = found(over, b); if (!f) continue; n++;
+    // (a post 4 m high or as high as the way there, and a line of lights 6 m long on it)
+    const p = f.way.eye(part), top = Math.max(4, p[1] + .3), post: Box[] = [[p[0] - .15, 0, p[2] - .15, p[0] + .15, top, p[2] + .15], [p[0] - 3, top - .3, p[2] - .1, p[0] + 3, top, p[2] + .1]], world = boxes(post);
+    const o = new Opener(), seen: Look[] = []; let on = '', at = 0;
+    for (let t = 0; t < 22 && on !== 'cut' && on !== 'scene'; t += 1 / 30) { const r = o.step({ now: t, over, since: 0, scene: { key: 'a', pose: b }, still: false, bodies: [], rays: (_, run) => run(t > when ? world : air) }); on = r.on; if (on === 'move') seen.push(r.pose); at = t; }
+    if (on === 'cut') { cut++; why.push(`${side} ${part} ${when}: at ${at.toFixed(1)}`); continue; }
+    if (o.move!.rounds.length) round++;
+    const speed = seen.slice(1).map((q, i) => apart(q.position, seen[i].position) * 30); for (let i = 1; i < speed.length; i++) assert.ok(Math.abs(speed[i] - speed[i - 1]) < f.m.speed * .08, `${side} ${part} ${when}: a hop at ${(i / 30).toFixed(1)} s`);
+    for (let i = 1; i < seen.length; i++) assert.ok(turned(seen[i], seen[i - 1]) * 30 < 25, `${side} ${part} ${when}: turns ${(turned(seen[i], seen[i - 1]) * 30).toFixed(0)} degrees a second`);
+    for (const q of seen) assert.ok(world.clear(q.position, .4), `${side} ${part} ${when}: too close to it`); assert.ok(apart(seen.at(-1)!.position, b.position) < .05);
+  }
+  assert.ok(n >= 30 && round >= n * .7 && cut <= n * .15, `${n} ways: ${round} gone round, ${cut} cut: ${why.join('; ')}`);
+});
+
 test('a page that stood still for a second goes on from where it was; something built into the way ends the move with a cut', () => {
   const b = scene([0, 0, 0], [6, 5]), f = found(over, b)!, m = new FirstMove(f); let q = m.picture(0, over, b); for (let i = 0; i < 120; i++) q = m.picture(1 / 30, over, b);
   const on = m.picture(1, over, b); assert.ok(apart(on.position, q.position) < f.m.speed * FIRST_MOVE.step + .1);

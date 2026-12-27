@@ -183,13 +183,19 @@ export class Search {
   }
 }
 /** The next piece of `way` from the part `x` of its time on: where it ends, or null when it isn't free. */
-function free(way: Way, x: number, drawn: Drawn, bodies: readonly (readonly number[])[], off: V3 = [0, 0, 0]): number | null {
+function free(way: Way, x: number, drawn: Drawn, bodies: readonly (readonly number[])[], place: (x: number) => V3 = at => way.eye(at)): number | null {
   const p = way.eye(x); let y = x, q = p;
   do { y = Math.min(1, y + .01); q = way.eye(y); } while (y < 1 && len(sub(q, p)) < 5);
   // (the room it asks for shrinks toward the two ends: they are where the overview and the scene stand anyway)
   const ends = Math.min(len(sub(q, way.to.position)), len(sub(p, way.from.position)) + 2), room = clamp(FIRST_MOVE.arrive + ends * .15, FIRST_MOVE.arrive, FIRST_MOVE.room);
-  return pieceFree(add(p, off), add(q, off), room, drawn, bodies, len(sub(q, way.to.position)) < 6) ? y : null;
+  return pieceFree(place(x), place(y), room, drawn, bodies, len(sub(q, way.to.position)) < 6) ? y : null;
 }
+
+/** A way round what has come into the way since: `by` (m) more at the part `peak` of what is left from `at` on, softly there and back. */
+type Detour = { at: number; peak: number; by: V3 };
+const round = (d: Detour, x: number): number => { const u = clamp((x - d.at) / (1 - d.at)); return Math.sin(Math.PI * u ** (Math.log(.5) / Math.log(d.peak))) ** 2; };
+/** The ones looked at, the least first: how high over the way, how far to its side, where the most of it is. */
+const DETOURS = [1.5, 3, 5].flatMap(m => [.5, .7, .85].flatMap(peak => [[m, 0], [m * .5, m], [m * .5, -m]].map(([up, side]) => ({ up, side, peak }))));
 
 /** A move under way. */
 export class FirstMove {
@@ -202,6 +208,10 @@ export class FirstMove {
   /** The scene was filmed from elsewhere with little of the way left: the move ends where it was going, and that change is a cut after it. */
   waits = false;
   private looked = 0; private bodies: readonly (readonly number[])[] = [];
+  /** What it goes round, and the one looked at now; where the way was found shut (the part of its time, and the place). */
+  readonly rounds: Detour[] = []; private trial: { i: number; d: Detour } | null = null; shut: { x: number; p: V3 } | null = null; /** The last such place, for who looks into it. */ met: { x: number; p: V3 } | null = null;
+  /** The camera's place at `x`, between the scene's and the overview's places as they are. */
+  private place(x: number, shift: V3, also: Detour | null = null): V3 { let p = add(this.way.eye(x), shift); for (const d of also ? [...this.rounds, also] : this.rounds) p = add(p, d.by, round(d, x)); return p; }
   constructor(found: { way: Way; m: Measures }) { this.way = found.way; this.m = found.m; this.aim = new Aim(this.way.aim); }
   private off(): { eye: V3; look: V3 } {
     const r = this.rest; if (!r) return { eye: [0, 0, 0], look: [0, 0, 0] };
@@ -218,15 +228,33 @@ export class FirstMove {
     const x = clamp(this.t / this.way.seconds), o = this.off(), end: Look = { position: add(to.position, o.eye), target: add(to.target, o.look), fov: to.fov };
     if (x >= 1) return { ...end, fov: from.fov };
     // (each end takes its part of the way with it as it moves)
-    const k = soft(x), eye = add(add(this.way.eye(x), sub(from.position, this.way.from.position), 1 - k), sub(end.position, this.way.to.position), k);
+    const k = soft(x), eye = this.place(x, add(add([0, 0, 0], sub(from.position, this.way.from.position), 1 - k), sub(end.position, this.way.to.position), k));
     return { position: eye, target: this.aim.at(x, eye, from, end), fov: from.fov };
   }
-  /** Whether what is left of the way is still free, a piece at a time: false as soon as a piece isn't. */
+  private swings(c: { up: number; side: number; peak: number }, x: number, left: number, end: Look | null): boolean {
+    const far = len(sub(this.way.eye(x + (1 - x) * c.peak), (end ?? this.way.to).target)); return Math.hypot(c.up, c.side) * 1.6 / (far * left * (1 - c.peak)) / D > FIRST_MOVE.turn * .7;
+  }
+  /** Whether what is left of the way is still free, a piece at a time. What has come into it (the page draws small things only from near) is gone
+   *  round where that can be done softly; false: it can't, or there is no time left for it. */
   ahead(drawn: Drawn, bodies: readonly (readonly number[])[], over: () => boolean): boolean {
     const x = clamp(this.t / this.way.seconds), end = this.last; if (this.looked < x || this.looked >= 1) { this.looked = x; this.bodies = bodies; }
+    const o = this.off(), shift = (at: number): V3 => end ? add([0, 0, 0], sub(add(end.position, o.eye), this.way.to.position), soft(at)) : [0, 0, 0];
     while (this.looked < 1) {
-      const k = soft(this.looked), o = this.off(), shift: V3 = end ? add([0, 0, 0], sub(add(end.position, o.eye), this.way.to.position), k) : [0, 0, 0], y = free(this.way, this.looked, drawn, this.bodies, shift);
-      if (y === null) { this.looked = 1; return false; } this.looked = y; if (over()) return true;
+      const d = this.trial?.d ?? null, y = free(this.way, this.looked, drawn, this.bodies, at => this.place(at, shift(at), d));
+      if (y !== null) {
+        this.looked = y; if (y >= 1 && this.trial) { if (x < this.trial.d.at) this.rounds.push(this.trial.d); else this.looked = x; this.trial = this.shut = null; }
+      } else {
+        if (!this.trial) this.met = this.shut = { x: this.looked, p: this.place(this.looked, shift(this.looked)) };
+        const left = this.way.seconds * (1 - x); let next = this.trial ? this.trial.i + 1 : 0;
+        // (one that would swing the picture round near its goal is none)
+        while (next < DETOURS.length && this.swings(DETOURS[next], x, left, end)) next++;
+        const c = DETOURS[next]; if (!c || left < 3) { this.looked = 1; return false; }
+        const a = this.place(x, shift(x)), b = this.place(1, shift(1)), f = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+        this.trial = { i: next, d: { at: Math.min(.9, x + .5 / this.way.seconds), peak: c.peak, by: [-(b[2] - a[2]) / f * c.side, c.up, (b[0] - a[0]) / f * c.side] } }; this.looked = x;
+      }
+      // (what is in the way is near by now)
+      if (this.shut && (this.shut.x - x) * this.way.seconds < 1) return false;
+      if (over()) return true;
     }
     return true;
   }
