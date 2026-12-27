@@ -4333,8 +4333,14 @@ fn a_form_that_only_waits_at_a_thing_holds_nothing() {
 fn i10932_an_act_that_only_hands_on_holds_nothing_from_a_seat_elsewhere_too() {
     use skills::form_runner::{Effect, Step};
     let (mut b, body, chair, slot, stand) = seat_bench();
-    b.steps(body, chair, sit_at(slot), intent(body, 0), Limits::default())
-        .expect("started");
+    b.steps(
+        body,
+        chair,
+        sit_at(slot),
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
     b.run(30_000_000);
     let table = b.mint.mint().expect("id");
     let at = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
