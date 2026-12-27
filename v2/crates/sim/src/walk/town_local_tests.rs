@@ -5985,3 +5985,63 @@ fn i11408_a_house_in_a_hollow_put_down_and_dug_under_is_cut_alone_and_equals_the
         step(&mut t, what, &p, open);
     }
 }
+
+/// #11503: what the open ground holds and stands on a raised floor is walked round there, as what the floor holds is: on a
+/// stage and on one so high that one walks under it. Put on it, moved along it, off it, back and taken away, only what
+/// it touches is cut again, and the town equals the whole each time.
+#[test]
+fn what_stands_on_a_raised_floor_is_solid_there_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    for y in [400, 3_000] {
+        let mut t = town_of(&w.text);
+        t.prepare_classes([Size::Medium]).unwrap();
+        let (x, z) = clear_row(&t);
+        let kind = box_kind(&t);
+        let middle = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+        let p = platform(&t, &kind, middle, (3_000, 3_000), y, 20);
+        apply(&mut t, &p);
+        let floor = new_id(&t, 21);
+        let bench = new_id(&t, 30);
+        // Over the platform's middle, `east` mm along it, `up` mm over the land.
+        let at = |t: &Town, east: i64, up: i64| Pose {
+            position: Vec3::new(middle.x + east * 1_000, up * 1_000, middle.z),
+            ..on_ground(t, Vec3::ZERO)
+        };
+        let step = |t: &mut Town, what: &str, p: &Part, free: [bool; 2]| {
+            let (whole, why, _) = apply(t, p);
+            assert!(!whole, "{y}: {what} is cut alone ({why:?})");
+            let view = t.view();
+            let on = [0, 1_500].map(|e| view.on_map(floor, Vec3::new(e * 1_000, y * 1_000, 0)));
+            assert_eq!(on, free, "{y}: {what}");
+            let mut w = whole_of(t);
+            let d = differences(t, &mut w, 100);
+            assert!(d.is_empty(), "{y}: {what} equals the whole: {d:?}");
+        };
+        let of_height = |t: &Town, high: i64| Change::Create {
+            node: bench,
+            kind: kind.clone(),
+            pose: at(t, 0, y),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, 300, 300, 0, 0, high, 1, 0])]),
+            )]),
+        };
+        let p = part(&t, vec![of_height(&t, 450)]);
+        step(&mut t, "a bench put on it", &p, [false, true]);
+        for (what, east, up, free) in [
+            ("moved along it", 1_500, y, [true, false]),
+            ("moved off it", 6_000, 0, [true, true]),
+            ("and back", 0, y, [false, true]),
+            ("put under it", 0, 0, [true, true]),
+            ("sunk a little into it", 0, y - 100, [false, true]),
+        ] {
+            let p = put_at(&t, bench, at(&t, east, up));
+            step(&mut t, what, &p, free);
+        }
+        let p = part_on(&t, bench, vec![Change::Remove { node: bench }]);
+        step(&mut t, "taken away", &p, [true, true]);
+        let p = part(&t, vec![of_height(&t, 100)]);
+        step(&mut t, "one low enough to step over", &p, [true, true]);
+    }
+}

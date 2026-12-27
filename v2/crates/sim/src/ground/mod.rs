@@ -1576,16 +1576,31 @@ pub fn shapes(field: u64) -> bool {
     SHAPE.contains(&field)
 }
 
-/// The nodes whose ground a change at node `id` of `tree` changes (see the module's notes), added to `out`.
-fn grounds_of(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
+/// The nodes whose ground a change at node `id` of `tree` changes (see the module's notes), added to `out`. And the open
+/// ground it is on, with the one of its children that is the node or holds it.
+fn grounds_of(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) -> Option<(Id, Id)> {
     let kind = |h| tree.node(h).map(|n| plain(n.kind().as_str()).to_owned());
     let mut up = tree.handle(id);
     let mut under_floor = false;
+    // Past the floors of the building that holds it, only what stands on the ground is looked for.
+    let mut past = false;
+    let mut below = None;
     while let Some(h) = up {
         let k = kind(h).unwrap_or_default();
         if k == scene::GROUND {
-            out.insert(tree.node(h).map_or(id, |n| n.id()));
-            return;
+            let ground = tree.node(h).map_or(id, |n| n.id());
+            if !past {
+                out.insert(ground);
+            }
+            return Some((ground, below?));
+        }
+        below = tree.node(h).map(|n| n.id());
+        up = tree
+            .node(h)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.handle(p));
+        if past {
+            continue;
         }
         let kids = tree.children(h).unwrap_or(&[]);
         let floors: Vec<Id> = kids
@@ -1595,18 +1610,13 @@ fn grounds_of(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
             .collect();
         if !floors.is_empty() {
             out.extend(floors);
-            if under_floor {
-                return;
-            }
+            past = under_floor;
         }
         if k == scene::FLOOR && tree.node(h).is_some_and(|n| n.id() != id) {
             under_floor = true;
         }
-        up = tree
-            .node(h)
-            .and_then(|n| n.parent())
-            .and_then(|p| tree.handle(p));
     }
+    None
 }
 
 /// The nodes whose ground the committed part `part` changes: read in `before` (the tree it was applied to) for what
@@ -1621,9 +1631,19 @@ pub fn touched(before: &Tree, after: &Tree, part: &Part) -> BTreeSet<Id> {
 
 /// The nodes whose ground a change at the nodes `ids` changes, read in `tree`, added to `out`: [`touched`] is these
 /// in the tree before the part and in the tree after it.
+///
+/// And the floors that something of the ground's stands on, when it is one of `ids` or holds one: they are cut round it
+/// ([`stands::boxes_on`], #11503).
 pub fn grounds(tree: &Tree, ids: &[Id], out: &mut BTreeSet<Id>) {
+    let mut held: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
     for &id in ids {
-        grounds_of(tree, id, out);
+        if let Some((ground, thing)) = grounds_of(tree, id, out) {
+            held.entry(ground).or_default().insert(thing);
+        }
+    }
+    for (ground, things) in held {
+        let things: Vec<Id> = things.into_iter().collect();
+        out.extend(stands::floors_under(tree, ground, &things).unwrap_or_default());
     }
 }
 

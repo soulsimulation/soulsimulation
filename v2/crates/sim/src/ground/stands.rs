@@ -3,6 +3,8 @@
 //! A deck, a bridge's, a pier's, a stage's or a roof terrace's, is a floor of its own, while a thing put on it may be the
 //! ground's in the world's tree: whoever put it there named the ground. A body that comes to the thing stands where the
 //! thing stands, so whoever looks for that place asks here ([`deck_under`]) once the way up the tree ends at the ground.
+//! And it is as solid there as what is the deck's own: the walk map of each floor of the deck's thing is cut round its
+//! boxes ([`boxes_on`], #11503), and cut again when it comes, goes or changes ([`floors_under`]).
 //!
 //! - **By its foot.** The deck is the one whose top the thing's foot is on ([`ON_TOP`]), or sunk into by less than a
 //!   [`STEP`]: nobody is under a deck so near. One whose foot is on the ground stands on the ground, under a bridge or
@@ -10,12 +12,13 @@
 //! - **As a whole.** What a thing holds stands where the thing does: a cup on a table, an apple on a stall.
 //! - **Not what moves.** A deck that goes somewhere, or can, takes along what is its own. What is the ground's stays
 //!   behind, so it is not on that deck.
+//! - **Any raised floor.** A pier's, a stage's, a storey's of a house a creator made: no kind is asked.
 //! - Nothing in the world is written for it.
 
 use super::STEP;
 use super::scene::{
-    F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR, Terrain, Xform, carried, cover_of, kind_of, surfaces_of,
-    tops_of, within, xform_to,
+    F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR, Scene, Solid, Surface, Terrain, Xform, carried, cover_of,
+    kind_of, surfaces_of, things_below, tops_of, within, xform_to,
 };
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
@@ -144,9 +147,92 @@ fn deck_at(
     })
 }
 
+/// The boxes of what the open ground `g` holds and stands on a floor of `thing`, in the frame of `thing`: every floor of it
+/// is cut round them, as round what `thing` holds itself.
+pub(super) fn boxes_on(tree: &Tree, g: Handle, thing: Handle) -> Result<Vec<Solid>, String> {
+    let on = things_on(tree, g, thing).unwrap_or_default();
+    if on.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut s = Scene::default();
+    for c in on {
+        things_below(tree, c, g, false, &mut s, None)?;
+    }
+    let to_ground = xform_to(tree, thing, g)?;
+    for b in &mut s.solids {
+        let at = |p: &[i64; 2], y| to_ground.back(Vec3::new(p[0], y, p[1]));
+        let [low, high] = [b.y0, b.y1];
+        (b.y0, b.y1) = (at(&b.ring[0], low)?.y, at(&b.ring[0], high)?.y);
+        for p in &mut b.ring {
+            let q = at(p, low)?;
+            *p = [q.x, q.z];
+        }
+    }
+    Ok(s.solids)
+}
+
+/// What the open ground `g` holds and stands on a floor of `thing`, which it holds too.
+fn things_on(tree: &Tree, g: Handle, thing: Handle) -> Option<Vec<Handle>> {
+    let (ground, deck) = (tree.node(g)?.id(), tree.node(thing)?);
+    if deck.parent() != Some(ground) {
+        return None;
+    }
+    let x = xform_to(tree, thing, g).ok()?;
+    let floors = tree.children(thing)?.iter();
+    let floors = floors.filter(|f| kind_of(tree, **f) == FLOOR);
+    let tops: Vec<Surface> = floors
+        .filter_map(|f| surfaces_of(tree, *f, &x).ok())
+        .flatten()
+        .collect();
+    // Nearly nothing is: seen from where a thing's node is alone, before anything else is read of it.
+    let near = |p: Vec3| {
+        let over = |s: &Surface| on_top(p.y - s.y) && within(&s.ring, [p.x, p.z], 0);
+        tops.iter().any(over)
+    };
+    let stands = |c: &Handle| {
+        let n = tree.node(*c)?;
+        if *c == thing || n.slot().is_none() && !near(n.place()?.position) {
+            return None;
+        }
+        let floor = deck_under(tree, ground, n.id())?.floor;
+        (tree.node(tree.handle(floor)?)?.parent() == Some(deck.id())).then_some(*c)
+    };
+    Some(tree.children(g)?.iter().filter_map(stands).collect())
+}
+
+/// The floors whose walk maps are cut round one of `things`, which the open ground `ground` holds itself: all those of the
+/// thing whose floor it stands on.
+pub(super) fn floors_under(tree: &Tree, ground: Id, things: &[Id]) -> Option<Vec<Id>> {
+    let g = tree.handle(ground)?;
+    let feet: Vec<(Id, Vec3)> = things
+        .iter()
+        .filter_map(|&id| Some((id, foot_of(tree, g, tree.handle(id)?)?)))
+        .collect();
+    // The land is read once for all of them, and nearly all stand on it.
+    let at: Vec<[i64; 2]> = feet.iter().map(|(_, p)| [p.x, p.z]).collect();
+    let land = Terrain::under(tree, ground, &at).ok()?;
+    let height = |p: &Vec3| land.as_ref().and_then(|t| t.height_at(p.x, p.z));
+    let mut out = Vec::new();
+    for (id, _) in feet.iter().filter(|(_, p)| !rests(*p, height(p))) {
+        let Some(deck) = deck_under(tree, ground, *id) else {
+            continue;
+        };
+        let of = tree.node(tree.handle(deck.floor)?)?.parent()?;
+        let kids = tree.children(tree.handle(of)?)?.iter();
+        let floors = kids.filter(|f| kind_of(tree, **f) == FLOOR);
+        out.extend(floors.filter_map(|f| Some(tree.node(*f)?.id())));
+    }
+    Some(out)
+}
+
+/// Whether a foot that far over a top is on it.
+fn on_top(over: i64) -> bool {
+    (-STEP * 1000..=ON_TOP).contains(&over)
+}
+
 /// How far `foot` is off the top of floor `f` it is on. None where it is on none.
 fn off_top(tree: &Tree, g: Handle, f: Handle, foot: Vec3) -> Option<i64> {
-    let on = |y: i64| (-STEP * 1000..=ON_TOP).contains(&(foot.y - y));
+    let on = |y: i64| on_top(foot.y - y);
     let x = xform_to(tree, f, g).ok()?;
     // Most are of another height, or elsewhere: seen before their outlines are read.
     if !tops_of(tree, f).any(|y| on(y + x.pos.y)) {
