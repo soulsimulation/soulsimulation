@@ -201,11 +201,7 @@ fn i11272_with_no_place_named_it_is_done_where_the_soul_is() {
     let (run, mut a, body) = born("here");
     let s = first_spot();
     walk_to(&mut a, s.x + 4_000_000, s.z - 1_000_000).expect("walks to where the others talk");
-    for (form, is) in [
-        ("sit_down", "sit"),
-        ("kneel", "kneel"),
-        ("lie_down", "lie"),
-    ] {
+    for (form, is) in [("sit_down", "sit"), ("kneel", "kneel"), ("lie_down", "lie")] {
         let from = last_at(&run, body);
         a.act(&format!("eden:{form}"), Some(body), BTreeMap::new())
             .expect(form);
