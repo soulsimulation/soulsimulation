@@ -345,6 +345,22 @@ test('one Soul of a talk of three, close or not: nobody stands in front of it an
   assert.deepEqual(bad, []);
 });
 
+test('two who talk: a beat that goes on from one to the other is not cut to from across the line between them', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = []; let cuts = 0;
+  const souls = [[-0.7, 0, 0], [0.7, 0, Math.PI]];
+  for (const close of [true, false]) for (const off of [22, 30, 42, 60, 90, 120, 138, 150, 158]) for (const up of [1, -1]) {
+    const a = (off * up * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30; let view = { eye: [Math.cos(a) * 5, 1.6, Math.sin(a) * 5] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    for (let i = 0; i < 40 * 30; i++) {
+      const on = Math.floor(i / 300) % 2, p: Vec3 = [souls[on][0], 0, souls[on][1]];
+      const pose = planner.update(i * dt, dt, { kind: 'soul', members: [{ id: `s${on}`, p, future: [], facing: souls[on][2] }], scene: { id: 's', line: null, at: [0, 0], faces: [on, 1 - on].flatMap((n) => [...souls[n], 1]) }, direct: true, same: true, ...(close ? { close: true } : {}), ...(i % 300 === 0 && i ? { fresh: true as const } : {}), lens: 45, first: { p, share: close ? 0.8 : 0.42 } }, view);
+      const was = Math.atan2(view.eye[2], view.eye[0]), now = Math.atan2(pose.eye[2], pose.eye[0]);
+      if (pose.cut && i) { cuts++; if (Math.abs(Math.sin(was)) > 0.2 && Math.sin(was) * Math.sin(now) < 0) bad.push(`${close ? 'close' : 'medium'} from ${off * up}, ${(i * dt).toFixed(1)} s`); }
+      view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+  }
+  assert.ok(cuts > 20, `only ${cuts} cuts`); assert.deepEqual(bad, []);
+});
+
 /** How many of `souls` (`[x, z, facing]`) turn their face to within 75 degrees of `eye`. */
 const facesTo = (eye: readonly number[], souls: readonly number[][]) => souls.filter(([x, z, f]) => { const d = Math.atan2(eye[2] - z, eye[0] - x) - f; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= (75 * Math.PI) / 180; }).length;
 
