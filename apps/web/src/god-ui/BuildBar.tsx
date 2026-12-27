@@ -20,6 +20,7 @@ import { placedOf } from '../v2-engine/world-state.ts';
 import { floats, movedTo, restsAt } from '../v2-engine/on-water.ts';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
 import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
+import { buildWords } from './build-words.ts';
 import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
 import { groundTool } from './features.ts';
 import { loadAlone } from '../quietly.ts';
@@ -459,7 +460,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         <div className="gp-row">
           <input type="search" data-build-search="1" aria-label="search the world's kinds" placeholder={catalogue.length ? `Search ${catalogue.length} kinds` : 'Loading the world\'s kinds…'}
             value={q} onChange={(e) => { setNote(null); setQ(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) setKind(hits[0].kind); }} />
-          <span className="gp-dim" data-build-kind={kind || undefined}>{kind ? <>{shortKind(kind)}: click the ground</> : 'pick a kind'}</span>
+          <span className="gp-dim" data-build-kind={kind || undefined}>{kind ? <>{shortKind(kind)}: {buildWords().place}</> : 'pick a kind'}</span>
         </div>
         <div className="gp-build-kinds" role="listbox" aria-label="kinds to place" data-build-kinds={catalogue.length} data-build-hits={hits.length}>
           {hits.slice(0, SHOWN).map((k) => <button type="button" key={k.kind} role="option" aria-selected={k.kind === kind} data-build-pick={k.kind}
@@ -479,14 +480,14 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         </div>
       : sel
         ? <div className="gp-row" data-build-selected={selected!}>
-          <span><b>{shortKind(sel.kind)}</b> <span className="gp-dim">drag, arrow keys; [ ] turn</span></span>
+          <span><b>{shortKind(sel.kind)}</b> <span className="gp-dim">{buildWords().chosen}</span></span>
           <span>
             <button className="gp-btn gp-small" data-build-turn="left" disabled={busy} title="Turn 15° left ([)" aria-label="turn left" onClick={() => turnRef.current(selected!, TURN)}>↺ 15°</button>{' '}
             <button className="gp-btn gp-small" data-build-turn="right" disabled={busy} title="Turn 15° right (])" aria-label="turn right" onClick={() => turnRef.current(selected!, -TURN)}>↻ 15°</button>{' '}
             <button className="gp-btn gp-small" data-build-remove="1" disabled={busy} onClick={() => removeRef.current(selected!)}>Remove</button>
           </span>
         </div>
-        : <p className="gp-dim">Click a thing, or a place, to select it.</p>}
+        : <p className="gp-dim">{buildWords().select}</p>}
     {busy && <p className="gp-dim">Sending…</p>}
     {note && <p className={note.bad ? 'gp-bad' : 'gp-ok'} data-build-note={note.bad ? 'refused' : 'done'} data-refused={note.name} role="status">{note.text}</p>}
   </div>;
@@ -503,7 +504,7 @@ function NameForm({ nodes, selected, draft, words, busy, setWords, onName, onSav
 }) {
   const sel = selected ? nodes?.get(selected) : undefined;
   if (!draft && !sel && selected) return <p className="gp-dim">Waiting for the world to show it…</p>;
-  if (!draft && !sel) return <p className="gp-dim">Drag a box on the ground to name a place, or click a thing or a place to name it.</p>;
+  if (!draft && !sel) return <p className="gp-dim">{buildWords().name}</p>;
   const naming = (): Naming => ({ name: words.name, aliases: words.aliases.split(',').map((a) => a.trim()).filter(Boolean), what: words.what });
   const xs = draft?.area.map((p) => p[0]) ?? [], zs = draft?.area.map((p) => p[1]) ?? [];
   const inside = draft?.at.in ? nodes?.get(draft.at.in) : undefined;
