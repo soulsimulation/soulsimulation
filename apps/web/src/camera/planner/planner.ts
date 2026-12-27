@@ -156,8 +156,9 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
 export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
 /** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
- *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about. */
-export const FRONT = { wide: 0.28, mid: 0.1, side: 0.45, larger: 1.25 };
+ *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about.
+ *  Of two, the camera's side of the line between them counts from `line` off it. */
+export const FRONT = { wide: 0.28, mid: 0.1, side: 0.45, larger: 1.25, line: 10 * DEG };
 /** #11216: within a shot Broadcast's lens stands, so a move of its camera keeps the distance to the shot's first Soul: between
  *  `least` and `most` times what it was at the cut, never under `near` metres, and no faster round it than 45 degrees a
  *  second (`turn`, by the forecast, which lags a little). A way that would not is a wish: it is cut to if the limiter has a
@@ -626,7 +627,7 @@ export class FollowPlanner {
     // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot, unless
     // the close is asked, #6939) (C19: and never from the far side of a scene's line)
     // (#7906: a shot with no other body in front of the subject comes before any with one)
-    return this.unveiled(s, list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot))).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
+    return this.unveiled(s, from, list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot))).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
   }
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
@@ -744,8 +745,14 @@ export class FollowPlanner {
   }
   /** Of `list`, for a shot of one Soul of a scene: the closes that show its face with nobody in front, and of the others those
    *  that show it best. */
-  private unveiled<C extends { shot: Shot }>(s: Subject, list: C[]): C[] {
-    const c = s.centre; if (!this.direct || s.moving || s.faces.length !== 4 || this.facesOf(s).length <= 4) return list;
+  private unveiled<C extends { shot: Shot }>(s: Subject, from: readonly number[], list: C[]): C[] {
+    const c = s.centre, f = this.facesOf(s); if (!this.direct || s.moving || s.faces.length !== 4 || f.length <= 4) return list;
+    // (of two: from the camera's side of the line between them, where a place is there, so that they don't change places in the picture)
+    if (f.length === 8) {
+      const side = (e: readonly number[]) => Math.sin(Math.atan2(e[2] - (f[1] + f[5]) / 2, e[0] - (f[0] + f[4]) / 2) - Math.atan2(f[5] - f[1], f[4] - f[0])), on = side(from);
+      const same = Math.abs(on) > Math.sin(FRONT.line) ? list.filter((x) => side(eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) * on > 0) : [];
+      if (same.length) list = same;
+    }
     const l = list.map((x) => ({ x, veil: this.veiled(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) })), least = Math.min(...l.filter((q) => q.x.shot.kind !== 'close').map((q) => q.veil));
     return l.filter((q) => q.veil <= (q.x.shot.kind === 'close' ? 0 : least)).map((q) => q.x);
   }
@@ -993,7 +1000,7 @@ export class FollowPlanner {
     const T = TUNING, shot = this.shot!, eye = this.rig.eye;
     // (C19: never a shot from the far side of a scene's line)
     if (this.sceneSide) all = all.filter((c) => !this.crosses(s, c.shot));
-    all = this.unveiled(s, all);
+    all = this.unveiled(s, eye, all);
     // a close shot is only ever taken on purpose, at its moment (below): never as a successor or an answer to a cut view
     const list = all.filter((c) => c.shot.kind !== 'close');
     this.stats.decisions++;
