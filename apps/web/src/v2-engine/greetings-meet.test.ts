@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
+import { HumanoidKit } from '../humanoid/compose.ts';
+import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 import { type HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
@@ -37,10 +39,21 @@ async function template(name: string) {
 }
 const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) => [n, await template(n)] as const)));
 
+/** Dressed bodies of the page's own kit, by a seed: 1 and 7 wear a backpack, 18 is the tallest of the first two dozen (1.99 m) and 14 the
+ *  smallest (1.55 m), 0 and 5 wear nothing on the back. */
+const kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url: string) => { const b = await readFile(new URL(url, new URL('../../../../mars/viewer/public/modular/', import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+const dressed = new Map(await Promise.all([1, 7, 18, 14, 0, 5].map(async (n) => [`dressed-${n}`, await kit.template(appearanceFromSeed(n * 7919 + 3) as never)] as const)));
+/** `p` drawn with the body `look`, and so is all that it went over from. */
+function wearing<T extends object>(p: T, look: string): T {
+  const o = { ...p, bodyModel: look } as Record<string, any>;
+  for (const k of ['seatOrigin', 'clipOrigin', 'heldArmOrigin']) if (o[k]) o[k] = { ...o[k], ...(o[k].sample ? { sample: wearing(o[k].sample, look) } : {}), ...(o[k].history ? { history: o[k].history.map((h: { sample: object }) => ({ ...h, sample: wearing(h.sample, look) })) } : {}) };
+  return o as T;
+}
+
 /** Turned about the upright by `deg`: 90 faces along +z. */
 const facing = (deg: number) => { const a = deg * Math.PI / 360; return [Math.round(Math.cos(a) * Q), 0, Math.round(-Math.sin(a) * Q), 0]; };
 /** Two bodies .55 m apart and face to face, as the library's kinds have them, one of them seated or not; each does the same to the other. */
-type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true };
+type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true; /** what both do until it begins, s before it, and for how long */ first?: { move: string; hand: string; s: number }; /** the two bodies */ dressed?: [number, number] };
 type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[] };
 /** How a hand is held, in the world: where its middle finger points and its palm faces, and how far that finger is bent, degrees. */
 type Held = { points: THREE.Vector3; faces: THREE.Vector3; bent: number };
@@ -48,7 +61,7 @@ function heldOf(a: Arm): Held {
   const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), wrist = at(a.hand), knuckle = at(a.fingers[5]), tip = at(a.fingers[7]), hand = knuckle.clone().sub(wrist);
   return { points: tip.clone().sub(wrist).normalize(), faces: new THREE.Vector3().crossVectors(a.curlAxis!, a.palmLocal).normalize().applyQuaternion(a.hand.getWorldQuaternion(new THREE.Quaternion())), bent: tip.sub(knuckle).angleTo(hand) * 180 / Math.PI };
 }
-function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
+function film(g: Greeting, from: number, to: number, fps = 60, look?: (humans: HumanViews, who: string[], s: number) => void): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'greetings-meet/1' }), ids = ['b.7', 'b.8'], mm = (m: number) => Math.round(m * 1e6);
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot: [Q, 0, 0, 0], at: null, ...extra });
   const legacy = (name: string) => [{ family: 'humanoid', model: name, params: {} }];
@@ -58,9 +71,9 @@ function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
     ...(g.seated ? [node('t.1', 'w.0', SEAT, [0, 0, mm(0.55)], { rot: facing(-90) })] : []),
     ...ids.map((id, i) => node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * 0.55)], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(i ? -90 : 90) }) }))] } } as never);
   const end = g.cut ?? g.ends.at(-1)!;
-  const moves = ids.flatMap((id, i) => [{ body: id, name: `souls:${g.move}`, start: AT, ends: g.ends.map((e) => AT + e * S), target: ids[1 - i], run: `m1-${i}`, limbs: ['souls:hand-right'] },
+  const moves = ids.flatMap((id, i) => [...(g.first ? [{ body: id, name: `souls:${g.first.move}`, start: AT - g.first.s * S, ends: [AT - g.first.s * S + 0.4 * S, AT + 0.4 * S, AT + 0.8 * S], target: ids[1 - i], run: `m0-${i}`, limbs: [`souls:hand-${g.first.hand}`] }] : []), { body: id, name: `souls:${g.move}`, start: AT, ends: g.ends.map((e) => AT + e * S), target: ids[1 - i], run: `m1-${i}`, limbs: ['souls:hand-right'] },
     ...(g.next ? [{ body: id, name: `souls:${g.next}`, start: AT + end * S, ends: [AT + (end + 1) * S, AT + (end + 2) * S], target: null, run: `m2-${i}` }] : [])]);
-  const over = g.cut === undefined ? [] : ids.map((id, i) => ({ body: id, at: AT + g.cut! * S, run: `m1-${i}` }));
+  const over = [...(g.first ? ids.map((id, i) => ({ body: id, at: AT, run: `m0-${i}` })) : []), ...(g.cut === undefined ? [] : ids.map((id, i) => ({ body: id, at: AT + g.cut! * S, run: `m1-${i}` })))];
   for (let n = 0; n < 24; n++) {
     const start = T0 + n * PART, here = (at: number) => at >= start && at < start + PART;
     b.receive({ t: 'part', p: { number: n, from: start, to: start + PART, removed: [], samples: [], moves: moves.filter((m) => here(m.start)), runEnds: over.filter((e) => here(e.at)), nodes: [], carryChanges: [] } } as never);
@@ -68,7 +81,11 @@ function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
   const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
   const takes = chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) })), out: Frame[] = [];
   const people = new TakePeople(takes[0].take as never, {} as never);
-  people.setTemplates([templates.get('casual')!]); people.setBodyTemplates(new Map(templates));
+  people.setTemplates([templates.get('casual')!]); people.setBodyTemplates(new Map([...templates, ...dressed]));
+  if (g.dressed) {
+    const humans = (people as unknown as { humans: HumanViews }).humans, setFrame = humans.setFrame.bind(humans);
+    humans.setFrame = ((all: { id: string }[], ...more: unknown[]) => (setFrame as (...a: unknown[]) => void)(all.map((p) => wearing(p, `dressed-${g.dressed![/8$/.test(p.id) ? 1 : 0]}`)), ...more)) as never;
+  }
   setHumanGround(() => 0);
   try {
     // (the page draws the seconds before too: what an act begins from is what was drawn then)
@@ -79,6 +96,7 @@ function film(g: Greeting, from: number, to: number, fps = 60): Frame[] {
       people.show((tick - take.startTick) * 0.05, AT / S + s);
       const humans = (people as unknown as { humans: HumanViews }).humans, bones = humans.bones(), who = Object.keys(bones).sort();
       const views = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views;
+      look?.(humans, who, s);
       out.push({ s, palms: who.map((id) => (['left', 'right'] as const).map((side) => new THREE.Vector3(...(bones[id].arms.find((a) => a.side === side)!.palm as [number, number, number])))),
         held: who.map((id) => heldOf(views.get(id)!.arms[bones[id].arms.findIndex((a) => a.side === 'right')])) });
     }
@@ -136,4 +154,58 @@ test('#11263: one who stands and one who sits meet between the two, no higher th
     const ends = await phases(move), f = near(film({ move, ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
     assert.ok(apart(f) < 0.08, `${move}: the hands are ${apart(f).toFixed(2)} m apart`);
   }
+});
+
+/** The trunk of somebody as it is drawn, with what they wear on it: its faces, in the world. */
+function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
+  const out: THREE.Triangle[] = [];
+  const body = humans.bodyObject(id)!; body.updateMatrixWorld(true);
+  body.traverse((o) => {
+    const m = o as THREE.SkinnedMesh, { position: p, skinIndex: si, skinWeight: sw } = m.isSkinnedMesh ? m.geometry.attributes : ({} as THREE.SkinnedMesh['geometry']['attributes']), index = m.geometry?.index;
+    if (!m.isSkinnedMesh || !m.visible || !si) return;
+    m.skeleton.update();
+    const at = Array.from({ length: p.count }, (_, i) => {
+      let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j;
+      return /hips|spine|abdomen|chest|torso/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
+    });
+    for (let i = 0; i < (index?.count ?? p.count); i += 3) { const [a, b, c] = [0, 1, 2].map((k) => at[index ? index.getX(i + k) : i + k]); if (a && b && c) out.push(new THREE.Triangle(a, b, c)); }
+  });
+  return out;
+}
+/** How far a point is off a body's faces, m; negative on the inside. */
+function off(p: THREE.Vector3, faces: readonly THREE.Triangle[]): number {
+  const q = new THREE.Vector3(), n = new THREE.Vector3(); let least = Infinity, sign = 1;
+  for (const f of faces) { const d = f.closestPointToPoint(p, q).distanceTo(p); if (d < least - 1e-6) { least = d; sign = f.getNormal(n).dot(q.sub(p)) > 0 ? -1 : 1; } }
+  return least * sign;
+}
+
+test('#11292: two who hug are close, and each hand lies on the other, whatever they measure and wear on their backs', async (t) => {
+  const ends = await phases('hug');
+  for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'two without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2]] as const) await t.test(what, () => {
+    let seen = 0;
+    const fs = film({ move: 'hug', ends, dressed: [...pair] }, -0.5, ends.at(-1)! + 0.5, 60, (humans, who, s) => {
+      if (Math.abs(s - (ends[0] + ends[1]) / 2) > 1 / 120 || seen++) return;
+      const trunks = who.map((id) => trunkOf(humans, id)), bones = humans.bones(), views = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+      const between = Math.min(...trunks[0].flatMap((f) => [f.a, f.b, f.c]).map((p) => Math.abs(off(p, trunks[1]))));
+      assert.ok(between < close, `there are ${between.toFixed(2)} m between the two`);
+      const heads = who.map((id) => at(humans.bodyObject(id)!.getObjectByName('Head')!));
+      assert.ok(heads[0].distanceTo(heads[1]) > 0.16, `their heads are ${heads[0].distanceTo(heads[1]).toFixed(2)} m apart`);
+      who.forEach((id, i) => views.get(id)!.arms.forEach((arm, k) => {
+        const { side, palm } = bones[id].arms[k], from = off(new THREE.Vector3(...palm as [number, number, number]), trunks[1 - i]);
+        assert.ok(from > -0.02 && from < 0.045, `${i ? 'the second' : 'the first'} one's ${side} palm is ${from.toFixed(3)} m off the other`);
+        // no arm goes through a neck
+        for (const [a, b] of [[arm.upper, arm.lower], [arm.lower, arm.hand]]) assert.ok(new THREE.Line3(at(a), at(b)).closestPointToPoint(heads[1 - i], true, new THREE.Vector3()).distanceTo(heads[1 - i]) > 0.08, `the ${side} arm goes through the other's neck`);
+      }));
+    });
+    assert.equal(seen, 1); const far = furthest(fs);
+    assert.ok(far.m < 0.09, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
+  });
+});
+
+test('#11292: a hug out of a wave, and one cut short, goes over without a jump', async (t) => {
+  const ends = await phases('hug');
+  for (const pair of [[1, 7], [18, 14]] as [number, number][]) for (const [what, g] of [['out of a wave', { first: { move: 'wave', hand: 'right', s: 1 } }], ['cut short', { cut: ends[0] + 0.1 }]] as const) await t.test(`${pair.join(' and ')}, ${what}`, () => {
+    const far = furthest(film({ move: 'hug', ends, dressed: pair, ...g }, -1.2, (('cut' in g ? g.cut : undefined) ?? ends[0]) + 0.8));
+    assert.ok(far.m < 0.13, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
+  });
 });
