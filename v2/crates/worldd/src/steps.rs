@@ -150,6 +150,8 @@ pub(crate) struct KeptOff {
     /// world sees none, or only one in a closed container, which is never named.
     by: Option<InTheWay>,
     until: Until,
+    /// How often it was tried again with the same one there, who keeps its place (#11082).
+    rounds: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,6 +195,19 @@ impl KeptOff {
     /// Whether its time is up.
     pub(crate) fn due(&self, now: Micros) -> bool {
         matches!(self.until, Until::At(again) | Until::Low(again, _) | Until::Near(again, _) if now >= again)
+    }
+
+    /// #11082: kept again, now, as `was` has it, by the same one, who keeps its place: each such wait is longer than the
+    /// last ([`crate::assembly::minutes_after`]).
+    fn again(&mut self, was: &KeptOff, now: Micros) {
+        if self.by.is_some() && self.by == was.by && matches!(self.until, Until::At(_)) {
+            self.rounds = was.rounds + 1;
+            self.until = Until::At(now + self.minutes() * STATION_AGAIN);
+        }
+    }
+
+    fn minutes(&self) -> i64 {
+        crate::assembly::minutes_after(self.rounds)
     }
 
     /// The body it names, as the fact a refusal was tested against.
@@ -414,8 +429,11 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         (Some(w), until) => {
             let by = show(w.body);
             let or = match until {
-                Until::Ground => "the ground there has changed",
-                Until::At(_) | Until::Low(..) | Until::Near(_, _) => "a minute on",
+                Until::Ground => "the ground there has changed".to_owned(),
+                Until::At(_) if kept.rounds > 0 => {
+                    format!("{} minutes have passed", kept.minutes())
+                }
+                Until::At(_) | Until::Low(..) | Until::Near(_, _) => "a minute on".to_owned(),
             };
             let next = match w.member {
                 true => " Next, both wait.".to_owned(),
@@ -501,7 +519,7 @@ fn around_stations<E: Into<crate::assembly::Stated>>(
     now: Micros,
     choose: impl Fn(&BTreeSet<(u64, Id)>) -> Result<Work, E>,
     crossing: impl Fn(&Work) -> Option<crate::assembly::Stated>,
-    passed: impl Fn(&StationOff),
+    passed: impl Fn(&StationOff, u64),
 ) -> Result<Work, crate::assembly::Stated> {
     let without = |late: bool| {
         let (mut avoid, mut said) = (BTreeSet::new(), None);
@@ -527,7 +545,7 @@ fn around_stations<E: Into<crate::assembly::Stated>>(
             });
             match (kept, work.0) {
                 (Some(s), Some((part, slot))) if avoid.insert((slot, part)) => {
-                    passed(s);
+                    passed(s, slot);
                     said.get_or_insert_with(|| s.said.clone().into());
                 }
                 _ => return Ok(work),
@@ -698,6 +716,7 @@ impl Engine {
             return KeptOff {
                 by: by.filter(|w| self.visible_beside(tree, build, w.body)),
                 until: Until::Near(now + STATION_AGAIN, by),
+                rounds: 0,
             };
         }
         // #11082: or whoever the walkers' own rule found across the way it took, as it came no nearer.
@@ -733,6 +752,7 @@ impl Engine {
                 None if low => Until::Low(now + STATION_AGAIN, true),
                 None => Until::Ground,
             },
+            rounds: 0,
         }
     }
 
@@ -3208,6 +3228,8 @@ impl Engine {
             }
             // #9142: whether others go to a place now that some had no way to.
             let mut others_go = false;
+            // The places of which nobody can go to the part's working place, and who stands in the way of that.
+            let left_for = std::cell::RefCell::new(BTreeMap::new());
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -3507,7 +3529,12 @@ impl Engine {
                                 .map(|work| beside(work, free))
                             },
                             |work| self.crossing_station(c, activity, free, work),
-                            |s| passed_low.set(passed_low.get() || s.low()),
+                            |s, slot| {
+                                passed_low.set(passed_low.get() || s.low());
+                                if let Some(by) = s.kept.by {
+                                    left_for.borrow_mut().insert(slot, by.body);
+                                }
+                            },
                         )
                     };
                     let low = |of: &dyn Fn(&StationOff) -> bool| {
@@ -3761,8 +3788,12 @@ impl Engine {
                         BuildWait::Refused(mut said, Some(sim::activity::Tested::Body(who)))
                             if child.is_none() =>
                         {
-                            said.detail
-                                .push_str(&self.rest_waits(&tree, (activity, plan), who));
+                            said.detail.push_str(&self.rest_waits(
+                                &tree,
+                                (activity, plan),
+                                who,
+                                &left_for.borrow(),
+                            ));
                             BuildWait::Refused(said, Some(sim::activity::Tested::Body(who)))
                         }
                         wait => wait,
@@ -5260,13 +5291,19 @@ impl Engine {
             if let Ok(mut tree) = self.member_tree(live) {
                 let parent = member_parent(&tree, key.0);
                 let build = parent.unwrap_or(key.0);
-                let kept =
+                let mut kept =
                     self.kept_off(&tree, b, (build, key.1), (node, at), now, parent.is_none());
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
                     let joins = members.iter().map(|m| m.intent).collect();
                     let off = self.stations_off.entry(key.0).or_default();
+                    let was = off.iter().find(|s| (s.node, s.at) == (node, at));
+                    if let (Some(was), Some(who)) = (was, kept.by)
+                        && self.asked_aside.keeps_there(build, who.body, now)
+                    {
+                        kept.again(&was.kept, now);
+                    }
                     off.retain(|s| (s.node, s.at) != (node, at) || !s.shuts(Some(key.1)));
                     off.push(StationOff {
                         body: key.1,
@@ -8443,7 +8480,11 @@ mod station_tests {
                 None,
             ),
         ] {
-            let kept = KeptOff { by, until };
+            let kept = KeptOff {
+                by,
+                until,
+                rounds: 0,
+            };
             if by.is_some() {
                 let (hidden, fact) = off_given_up(&kept, |_| false);
                 assert_eq!(fact, None);
@@ -8574,6 +8615,7 @@ mod station_tests {
         let kept = KeptOff {
             by: None,
             until: Until::Ground,
+            rounds: 0,
         };
         let r = off_place(id(6), id(1), at, &kept);
         assert_eq!(r.name, "member.place-unreachable");
@@ -8589,7 +8631,11 @@ mod station_tests {
     fn a_place_a_body_stands_in_the_way_of_names_that_body_and_asks_no_builder_for_anything() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
         let at = Vec3::new(67_000_000, 0, -26_081_000);
-        let kept = |by, until| KeptOff { by, until };
+        let kept = |by, until| KeptOff {
+            by,
+            until,
+            rounds: 0,
+        };
         let there = |member| {
             Some(InTheWay {
                 body: id(9),
@@ -8640,6 +8686,38 @@ mod station_tests {
         }
     }
 
+    /// #11082: with the same one in its way who keeps its place, each wait is longer than the last, half an hour at the
+    /// most, and says so. Another one there, or the same elsewhere, is waited for as at first.
+    #[test]
+    fn i11082_a_place_that_one_stays_in_the_way_of_is_tried_ever_less_often() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let kept = |who, stood| KeptOff {
+            by: Some(InTheWay {
+                body: id(who),
+                stood,
+                member: false,
+            }),
+            until: Until::At(STATION_AGAIN),
+            rounds: 0,
+        };
+        let mut was = kept(9, at);
+        for minutes in [2, 4, 8, 16, 30, 30] {
+            let mut again = kept(9, at);
+            again.again(&was, 0);
+            let up = minutes * STATION_AGAIN;
+            assert!(!again.due(up - 1) && again.due(up), "{minutes}");
+            let said = off_place(id(6), id(1), at, &again).detail;
+            let or = format!("once 07:9 has moved, or {minutes} minutes have passed. Next, 07:9");
+            assert!(said.contains(&or), "{said}");
+            was = again;
+        }
+        for mut other in [kept(8, at), kept(9, Vec3::ZERO)] {
+            other.again(&was, 0);
+            assert!(other.due(STATION_AGAIN));
+        }
+    }
+
     #[test]
     fn i9380_a_hidden_occupant_can_move_without_being_named() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
@@ -8653,6 +8731,7 @@ mod station_tests {
         let kept = KeptOff {
             by: None,
             until: Until::Near(STATION_AGAIN, Some(old)),
+            rounds: 0,
         };
         let said = off_place(id(6), id(1), at, &kept);
         assert!(!said.detail.contains(&show(who)));
@@ -8703,6 +8782,7 @@ mod station_tests {
         let wall = KeptOff {
             by: None,
             until: Until::Ground,
+            rounds: 0,
         };
         assert!(!wall.changed(|| false, |_| None) && !wall.due(Micros::MAX));
         assert!(wall.changed(|| true, |_| None));
@@ -8712,7 +8792,11 @@ mod station_tests {
             member: false,
         });
         for until in [Until::Ground, Until::At(60)] {
-            let sat = KeptOff { by, until };
+            let sat = KeptOff {
+                by,
+                until,
+                rounds: 0,
+            };
             assert!(!sat.changed(|| false, |_| Some(at)));
             assert!(sat.changed(|| false, |_| Some(Vec3::new(1_200_000, 0, 0))));
             assert!(sat.changed(|| false, |_| None));
@@ -8720,6 +8804,7 @@ mod station_tests {
         let stands = KeptOff {
             by,
             until: Until::At(60),
+            rounds: 0,
         };
         assert!(!stands.changed(|| true, |_| Some(at)));
         assert!(!stands.due(59) && stands.due(60));
@@ -8729,6 +8814,7 @@ mod station_tests {
             let low = KeptOff {
                 by: None,
                 until: Until::Low(60, there),
+                rounds: 0,
             };
             assert!(!low.changed(|| false, |_| None));
             assert_eq!(low.changed(|| true, |_| None), there);
@@ -9008,6 +9094,7 @@ mod station_tests {
             kept: KeptOff {
                 by: None,
                 until: Until::At(again),
+                rounds: 0,
             },
             joins: BTreeSet::new(),
             said: refusal("member.place-unreachable", x.to_string()),
@@ -9027,8 +9114,15 @@ mod station_tests {
                 .ok_or_else(|| refusal("member.part-missing", ""))
         };
         let job = |off: &[StationOff], now| {
-            around_stations(off, &[id(3)], now, choose, |_| None, |s| assert!(!s.low()))
-                .map(|w| w.0)
+            around_stations(
+                off,
+                &[id(3)],
+                now,
+                choose,
+                |_| None,
+                |s, _| assert!(!s.low()),
+            )
+            .map(|w| w.0)
         };
         assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
         assert_eq!(job(&[off(11, 60)], 0).unwrap(), Some((id(12), 1)));
@@ -9045,13 +9139,14 @@ mod station_tests {
             kept: KeptOff {
                 by: None,
                 until: Until::Low(60, true),
+                rounds: 0,
             },
             ..off(11, 0)
         };
         for (who, part) in [(3, 12), (4, 11)] {
             let low = std::slice::from_ref(&low);
             let passed = std::cell::Cell::new(0);
-            let count = |s: &StationOff| passed.set(passed.get() + usize::from(s.low()));
+            let count = |s: &StationOff, _| passed.set(passed.get() + usize::from(s.low()));
             let work = around_stations(low, &[id(who)], 0, choose, |_| None, count);
             assert_eq!(work.unwrap().0, Some((id(part), 1)), "{who}");
             assert_eq!(passed.get(), usize::from(who == 3), "{who}");
@@ -9074,7 +9169,11 @@ mod station_tests {
             (None, Until::Near(60, None), false),
         ] {
             let kept = StationOff {
-                kept: KeptOff { by, until },
+                kept: KeptOff {
+                    by,
+                    until,
+                    rounds: 0,
+                },
                 ..off(11, 0)
             };
             assert_eq!(kept.lets_another(id(3), ground, v(11)), goes);
@@ -9089,19 +9188,19 @@ mod station_tests {
             })
         };
         assert_eq!(
-            around_stations(&[], &[], 0, |_| choose(&BTreeSet::new()), across, |_| ())
+            around_stations(&[], &[], 0, |_| choose(&BTreeSet::new()), across, |_, _| ())
                 .unwrap_err()
                 .tested,
             Some(sim::activity::Tested::Body(id(8)))
         );
         assert_eq!(
-            around_stations(&[], &[], 0, choose, across, |_| ())
+            around_stations(&[], &[], 0, choose, across, |_, _| ())
                 .unwrap()
                 .0,
             Some((id(12), 1))
         );
         assert_eq!(
-            around_stations(&both, &[], 60, choose, across, |_| ())
+            around_stations(&both, &[], 60, choose, across, |_, _| ())
                 .unwrap()
                 .0,
             Some((id(11), 2))

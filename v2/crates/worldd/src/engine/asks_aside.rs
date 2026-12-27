@@ -508,7 +508,14 @@ impl Engine {
 
     /// What build `activity` of `plan` says besides when it finds nothing to begin with for `who`, who stays there:
     /// how much stands, and that the rest waits for them. Nothing where any other place waits for something else.
-    pub(super) fn rest_waits(&self, tree: &Tree, (activity, plan): (Id, Id), who: Id) -> String {
+    /// `left`: the places whose parts nobody could go to, each with whoever stood in the way of that.
+    pub(super) fn rest_waits(
+        &self,
+        tree: &Tree,
+        (activity, plan): (Id, Id),
+        who: Id,
+        left: &BTreeMap<u64, Id>,
+    ) -> String {
         let read = || {
             let way = self.asked_aside.0.get(&(activity, who));
             way.filter(|w| w.told && w.remains())?;
@@ -517,7 +524,9 @@ impl Engine {
             let asm = self.asm.as_ref().filter(|_| up)?;
             let waits = asm.structure().waits(tree, plan)?;
             let open = || waits.iter().filter(|(_, on)| on.is_empty());
-            let theirs = |slot: u64| asm.passed_over_for(plan, slot) == Some(who);
+            let theirs = |slot: u64| {
+                asm.passed_over_for(plan, slot) == Some(who) || left.get(&slot) == Some(&who)
+            };
             // An outer place of a row waits for the inner one.
             let hangs = |slot: u64| self.inner_first(tree, plan, &waits, slot).is_some();
             let only = open().all(|(slot, _)| theirs(*slot) || hangs(*slot));
