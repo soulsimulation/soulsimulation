@@ -42,6 +42,8 @@ struct Rules {
     keys: usize,
     key_gap_us: i128,
     us: (i128, i128),
+    /// How many movements a role makes one after the other.
+    in_order: (usize, usize),
     hand_mm: i128,
     /// The longest reach by effector.
     reach_mm: BTreeMap<String, i128>,
@@ -49,6 +51,8 @@ struct Rules {
     values: BTreeMap<String, (i128, i128, String)>,
     engine: Vec<String>,
     common: Vec<String>,
+    /// The common ones that last until somebody leaves.
+    holds: Vec<String>,
     /// Where on its own body a hand may be told to go by a word.
     places: Vec<String>,
     clips: Vec<String>,
@@ -86,6 +90,10 @@ fn read_rules() -> Option<Rules> {
         keys: count("keys")?,
         key_gap_us: int(limits.get("key_gap_us")?)?,
         us: range(limits.get("us")?)?,
+        in_order: match limits.get("in_order")?.arr()? {
+            [a, b] => (int(a)?.try_into().ok()?, int(b)?.try_into().ok()?),
+            _ => return None,
+        },
         hand_mm: int(limits.get("hand_mm")?)?,
         reach_mm: (limits.get("reach_mm")?.obj()?.iter())
             .map(|(k, v)| Some((k.clone(), int(v)?)))
@@ -98,6 +106,7 @@ fn read_rules() -> Option<Rules> {
             .collect::<Option<_>>()?,
         engine: words("engine")?,
         common: words("common")?,
+        holds: words("holds")?,
         places: words("places")?,
         clips: words("clips")?,
     })
@@ -559,11 +568,14 @@ fn nearest(n: &str, own: &[&str]) -> String {
     near.join(", ")
 }
 
-/// A place of a record that names a movement: where it is, and the step or the role that names it.
+/// A place of a record that names a movement: where the name is, what stands there, its place among the movements of its
+/// role (from 1; 0 for a step's), and the step or the role that has it and where that is.
 struct Naming<'a> {
+    named: String,
+    name: &'a Json,
+    nth: usize,
     at: String,
     of: &'a Json,
-    role: bool,
     /// What the act takes, for the step of a form.
     takes: Option<&'a Json>,
 }
@@ -592,11 +604,14 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
         for (p, part) in parts {
             let steps = part.get("steps").and_then(Json::arr).unwrap_or(&[]);
             for (i, of) in steps.iter().enumerate() {
-                if of.get("move").is_some() {
+                if let Some(name) = of.get("move") {
+                    let at = format!("{p}.steps.{i}");
                     out.push(Naming {
-                        at: format!("{p}.steps.{i}"),
+                        named: format!("{at}.move"),
+                        name,
+                        nth: 0,
+                        at,
                         of,
-                        role: false,
                         takes: f.get("takes"),
                     });
                 }
@@ -604,16 +619,58 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
         }
     }
     for (role, of) in sorted(entry.get("roles")) {
-        if of.get("move").is_some() {
+        let at = format!("roles.{role}");
+        let mut push = |named, name, nth| {
             out.push(Naming {
-                at: format!("roles.{role}"),
+                named,
+                name,
+                nth,
+                at: at.clone(),
                 of,
-                role: true,
                 takes: None,
-            });
+            })
+        };
+        if let Some(name) = of.get("move") {
+            push(format!("{at}.move"), name, 1);
+        }
+        for (i, name) in listed(of).iter().enumerate() {
+            push(format!("{at}.moves.{i}"), name, i + 1);
         }
     }
     out
+}
+
+/// The movements a role makes one after the other (`moves`, #10932); none for a role with one or none.
+fn listed(role: &Json) -> &[Json] {
+    role.get("moves").and_then(Json::arr).unwrap_or(&[])
+}
+
+/// What is wrong with the lists of movements of the roles (#10932), the names in them apart: how long each is, and that it
+/// stands alone and off the beat. How long the longest is, when nothing is.
+fn in_order(entry: &Json) -> Result<Option<usize>, String> {
+    let roles = sorted(entry.get("roles"));
+    let (least, most) = rules().in_order;
+    let beat = (roles.iter()).any(|(_, of)| of.get("on_beat") == Some(&Json::Bool(true)));
+    for (role, of) in &roles {
+        let Some(list) = of.get("moves") else {
+            continue;
+        };
+        let p = format!("roles.{role}.moves");
+        if !(list.arr()).is_some_and(|l| (least..=most).contains(&l.len())) {
+            return Err(format!(
+                "{p}: a list of {least} to {most} movements, made in that order; for one alone say \"move\""
+            ));
+        }
+        if of.get("move").is_some() {
+            return Err(format!("{p}: \"move\" or \"moves\", not both"));
+        }
+        if beat {
+            return Err(format!(
+                "{p}: movements in order are made off the beat; leave \"on_beat\" out of every role"
+            ));
+        }
+    }
+    Ok(roles.iter().map(|(_, of)| listed(of).len()).max())
 }
 
 /// What is wrong with a new record's own movements and with every movement it names, the first thing as `path: why`.
@@ -645,20 +702,35 @@ pub fn check(entry: &Json) -> Result<(), String> {
         }
         movement(name, m)?;
     }
+    let longest = in_order(entry)?.unwrap_or(0);
     let names: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
     for naming in namings(entry) {
         let own_place = naming.own_place();
-        let Naming { at, of, role, .. } = naming;
-        let Some(n) = of.get("move").and_then(Json::str) else {
-            return Err(format!("{at}.move: names a movement"));
+        let Naming {
+            named,
+            name,
+            nth,
+            at,
+            of,
+            ..
+        } = naming;
+        let role = nth > 0;
+        let Some(n) = name.str() else {
+            return Err(format!("{named}: names a movement"));
         };
+        let bare = n.strip_prefix("souls:").unwrap_or(n);
+        if role && nth < longest && rules().holds.iter().any(|h| h == bare) {
+            return Err(format!(
+                "{named}: {bare} lasts until somebody leaves, so no role has a movement after it"
+            ));
+        }
         if n.contains(':') {
             if parts(n).is_none() {
                 if n.strip_prefix("souls:").is_some_and(known) {
                     continue;
                 }
                 return Err(format!(
-                    "{at}.move: {} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>",
+                    "{named}: {} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>",
                     shown(n)
                 ));
             }
@@ -667,7 +739,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
                 continue;
             }
             return Err(format!(
-                "{at}.move: there is no movement {}; nearest: {}",
+                "{named}: there is no movement {}; nearest: {}",
                 shown(n),
                 nearest(n, &names)
             ));
@@ -675,7 +747,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
         let goes = own.iter().any(|(o, m)| *o == n && to_point(m));
         if role && goes {
             return Err(format!(
-                "{at}.move: this movement goes to a point, and only a step names one, with \"at\""
+                "{named}: this movement goes to a point, and only a step names one, with \"at\""
             ));
         }
         if role {
@@ -683,7 +755,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
         }
         if of.get("step").and_then(Json::str) != Some("move") {
             return Err(format!(
-                "{at}.move: only a move step is made with a movement of a world's own"
+                "{named}: only a move step is made with a movement of a world's own"
             ));
         }
         if goes && of.get("at").is_none() {
@@ -715,8 +787,8 @@ pub fn check(entry: &Json) -> Result<(), String> {
 pub fn references(entry: &Json) -> Vec<(String, String, String)> {
     let all = namings(entry).into_iter();
     all.filter_map(|n| {
-        let (full, name) = parts(n.of.get("move")?.str()?)?;
-        Some((format!("{}.move", n.at), full.to_owned(), name.to_owned()))
+        let (full, name) = parts(n.name.str()?)?;
+        Some((n.named, full.to_owned(), name.to_owned()))
     })
     .collect()
 }
@@ -861,13 +933,14 @@ pub fn resolve(entry: &mut Json, full: &str) {
             _ => None,
         }
     }
-    let name = |v: &mut Json| {
-        if let Some(Json::Str(n)) = at(v, "move")
+    let whole = |n: &mut Json| {
+        if let Json::Str(n) = n
             && own.contains(n)
         {
             *n = format!("{full}/{n}");
         }
     };
+    let name = |v: &mut Json| at(v, "move").into_iter().for_each(whole);
     let steps = |v: &mut Json| {
         if let Some(Json::Arr(steps)) = at(v, "steps") {
             steps.iter_mut().for_each(name);
@@ -882,7 +955,12 @@ pub fn resolve(entry: &mut Json, full: &str) {
         }
     }
     if let Some(Json::Obj(roles)) = at(entry, "roles") {
-        roles.iter_mut().for_each(|(_, r)| name(r));
+        for (_, r) in roles {
+            name(r);
+            if let Some(Json::Arr(list)) = at(r, "moves") {
+                list.iter_mut().for_each(whole);
+            }
+        }
     }
 }
 
@@ -924,7 +1002,7 @@ mod tests {
         let mut e = salute();
         resolve(&mut e, "mine:board@12ab");
         let named: Vec<String> = (namings(&e).iter())
-            .map(|n| n.of.get("move").unwrap().str().unwrap().to_owned())
+            .map(|n| n.name.str().unwrap().to_owned())
             .collect();
         assert_eq!(named, ["mine:board@12ab/salute", "wave"]);
         assert_eq!(parts(&named[0]), Some(("mine:board@12ab", "salute")));
