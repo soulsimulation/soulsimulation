@@ -144,8 +144,21 @@ pub(crate) fn on_decks_of(
 pub(crate) fn on_floor(
     tree: &Tree,
     ground: Option<Id>,
-    mut node: Id,
-    mut at: Vec3,
+    node: Id,
+    at: Vec3,
+) -> Option<(Id, Vec3, Quat)> {
+    on_floor_with(tree, ground, (node, at), |thing| {
+        deck_under(tree, ground?, thing)
+    })
+}
+
+/// [`on_floor`] where `deck` says which deck a thing the ground holds stands on: a town that has read the land already
+/// answers for less than the tree does ([`sim::walk::town::View::deck_under`]).
+pub(crate) fn on_floor_with(
+    tree: &Tree,
+    ground: Option<Id>,
+    (mut node, mut at): (Id, Vec3),
+    deck: impl Fn(Id) -> Option<sim::ground::stands::Deck>,
 ) -> Option<(Id, Vec3, Quat)> {
     let mut turn = Quat::IDENTITY;
     let mut below = None;
@@ -153,7 +166,7 @@ pub(crate) fn on_floor(
         let n = tree.node(tree.handle(node)?)?;
         if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
             let on_deck = below
-                .and_then(|thing| deck_under(tree, ground?, thing))
+                .and_then(&deck)
                 .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
             return on_deck.or(Some((node, at, turn)));
         }
