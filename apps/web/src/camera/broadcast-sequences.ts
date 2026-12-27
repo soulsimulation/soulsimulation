@@ -528,8 +528,8 @@ function apart(e: Vec3, a: Vec3, b: Vec3): number {
 }
 
 /** #11377 (`Lens.nearer`): how far from the middle of the picture a head may be (1: its edge), how far back the camera goes for it, and the
- *  share of the picture's height the shot's first Soul fills at least where every head allows it. */
-export const NEAR = { inside: 0.8, back: 1.4, fills: 0.3 } as const;
+ *  share of the picture's height the shot's first Soul (standing) fills at least where every head allows it. */
+export const NEAR = { inside: 0.8, back: 1.4, fills: 0.38 } as const;
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): on a cut the lens is set
  *  so the shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and an
