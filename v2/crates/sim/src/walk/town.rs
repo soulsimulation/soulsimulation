@@ -63,8 +63,8 @@ use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut, ground_doors,
-    steps_from,
+    Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut,
+    ground_doors, steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
 use crate::routes::{
