@@ -379,9 +379,15 @@ test('the pace: two who talk keep their sides of the picture', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'); let n = 0, next = 0; const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
   const rows = w.play(200, () => { if (clock >= next) { w.says(n++ % 2 ? 'ada' : 'bo'); next = clock + 9; } }); assert.ok(cuts(rows).length >= 4); assert.equal(new Set(rows.map((r) => left(r.pose.position))).size, 1); w.close();
 });
-test('the pace: no other side shows them all, or as well: no cut; slowly nearer, both heads whole and the lens as it is, and back again', async () => {
+test('the pace: no other side shows them all, or as well: no cut; once slowly nearer, both heads whole and the lens as it is, and there it stays', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'), p = w.at() as V, wall: Box = p[2]! > 2.4 ? [0, 0, 1.9, 6, 2.6, 1.95] : [0, 0, 2.85, 6, 2.6, 2.9]; w.boxes.push(wall, [3, 0, 0, 3.05, 2.6, 5], [5.2, 0, 0, 5.25, 2.6, 5]); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'));
-  const rows = w.play(60), far = rows.map((r) => Math.hypot(...r.pose.position.map((x, i) => x - p[i]!))), step = far.slice(1).map((d, i) => Math.abs(d - far[i]!)); assert.deepEqual(cuts(rows), []); assert.ok(!sidesOf(w, ['ada', 'bo'], rows).lens);
-  assert.ok(Math.max(...far) > .1, `${Math.max(...far)}`); assert.ok(Math.max(...step) < .01, 'slowly'); assert.ok(far.slice(20 * 20).some((d) => d < .02), 'and back'); assert.equal(new Set(rows.map(() => w.inner.framing!.cut)).size, 1);
+  const rows = w.play(120), far = rows.map((r) => Math.hypot(...r.pose.position.map((x, i) => x - p[i]!))), step = far.slice(1).map((d, i) => Math.abs(d - far[i]!)); assert.deepEqual(cuts(rows), []); assert.ok(!sidesOf(w, ['ada', 'bo'], rows).lens);
+  assert.ok(Math.max(...far) > .1, `${Math.max(...far)}`); assert.ok(Math.max(...step) < .004, `slowly: ${Math.max(...step)}`); assert.ok(step.every((d, i) => !i || Math.abs(d - step[i - 1]!) < .0002), 'it begins and ends unnoticed'); assert.ok(far.every((d, i) => !i || d >= far[i - 1]! - 1e-6), 'never back'); assert.equal(far[60 * 20], far.at(-1)); assert.equal(new Set(rows.map(() => w.inner.framing!.cut)).size, 1);
   for (const r of rows.filter((_, i) => i % 20 === 0)) for (const id of ['ada', 'bo']) { const h = headOf(w.frame[id]!.p); assert.ok(w.sees(r.pose.position, id) && [.2, -.2].every((y) => inFrame(r.pose as unknown as CameraPose, 16 / 9, [h[0]!, h[1]! + y, h[2]!])), `${id} ${r.t}`); } w.close();
+});
+test('who tells the others something: the first place shows that face, and so does the next side; nobody is hidden for it', async () => {
+  for (const [ring, n] of [[1.2, 3], [1.6, 5]] as const) for (const aspect of [16 / 9, .4615]) for (const tells of ['tell-story', 'idle']) {
+    const ids = ['ada', 'bo', 'cy', 'dov', 'eva'].slice(0, n), who: Who = Object.fromEntries(ids.map((id, i) => [id, { at: [30 + ring * Math.cos(i * 2 * Math.PI / n), 30 + ring * Math.sin(i * 2 * Math.PI / n)] as [number, number], to: [30, 30] as [number, number] }]));
+    const w = await stay(who, [30, 1.6, 40], true, aspect, true); for (const id of ids) w.put(id, who[id]!.at, [30, 30], id === 'ada' ? tells : 'listen'); w.again(); const rows = w.play(70), at = cuts(rows);
+    for (const p of [rows[0]!.pose.position, ...at.map((t) => rows.find((r) => r.t === t)!.pose.position)]) { assert.ok(w.face(p, 'ada'), `${n}, ${aspect.toFixed(2)}, ${tells}`); /* (five on a phone: no place shows more than four) */ assert.ok(ids.filter((id) => w.sees(p, id)).length >= (n === 5 && aspect < 1 ? 4 : n), `${n}, ${aspect.toFixed(2)}, ${tells}: seen`); } w.close(); }
 });
