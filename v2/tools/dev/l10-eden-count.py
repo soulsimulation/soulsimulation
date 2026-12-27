@@ -1,5 +1,5 @@
 # Trial only: what the rule finds in the public map, and what changes with it.
-p='crates/sim/src/ground/stands.rs'; s=open(p).read(); a='    let n = tree.node(h)?;\n    // One laid'
+p='crates/sim/src/ground/stands.rs'; s=open(p).read(); a='    let n = tree.node(h)?;\n    let laid = '
 assert s.count(a)==1
 s=s.replace(a,'    if OFF.load(std::sync::atomic::Ordering::Relaxed) { return None; }\n'+a)+'\n/// Trial.\npub static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n'
 open(p,'w').write(s)
@@ -13,6 +13,9 @@ body+='''    town.set_entry(Vec3::ZERO);
     let t = Instant::now();
     let on: Vec<(Id, Id)> = kids.iter().filter_map(|k| Some((*k, sim::ground::stands::deck_under(&town.tree, town.ground, *k)?.floor))).collect();
     println!("EDEN {} things of the ground, {} on a deck, asked in {:?}", kids.len(), on.len(), t.elapsed());
+    let t = Instant::now();
+    let asked = { let view = town.view(); kids.iter().filter(|k| view.deck_under(view.tree, **k).is_some()).count() };
+    println!("EDEN as a town asks: {asked} on a deck, in {:?}", t.elapsed());
     let mut by: BTreeMap<(String, String, bool), usize> = BTreeMap::new();
     for (k, f) in &on {
         let of = town.tree.node(town.tree.handle(*f).unwrap()).unwrap().parent().unwrap();
@@ -26,8 +29,9 @@ body+='''    town.set_entry(Vec3::ZERO);
         let t = Instant::now();
         let r = crate::no_reach::NoReach::of(&mut town, &kinds);
         let took = t.elapsed();
+        let t = Instant::now();
         let places: BTreeMap<(Id, u64), (Id, i64, i64)> = crate::places::register(&mut town, &kinds).0.into_iter().map(|p| ((p.thing, p.place.slot), (p.floor, p.place.stand[0], p.place.stand[1]))).collect();
-        println!("EDEN {}: unreachable {:?} in {took:?}, {} places", if off { "before" } else { "after" }, r.counts(), places.len());
+        println!("EDEN {}: unreachable {:?} in {took:?}, {} places read in {:?}", if off { "before" } else { "after" }, r.counts(), places.len(), t.elapsed());
         told.push((r, places));
     }
     let (b, a) = (&told[0], &told[1]);
