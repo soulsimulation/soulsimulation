@@ -63,8 +63,8 @@ use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Asked, Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
-    steps_from,
+    Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut,
+    ground_doors, steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
 use crate::routes::{
@@ -5398,8 +5398,10 @@ fn plan_on(
         }
     }
     let (mut legs, mut on, mut at) = (Vec::new(), here, body.pose.position);
+    let mut entered = map.get().entered(&route).into_iter();
     for h in &route.hops {
         let Hop::Link { id, kind } = h else { continue };
+        let by = entered.next();
         // A shore (#3225): its near end is the middle of the edge the two grounds share, on the open ground.
         if matches!(kind, Kind::Wade | Kind::Swim)
             && let Some((_, _, a, b)) = map.get().shore(*id)
@@ -5414,9 +5416,14 @@ fn plan_on(
         }
         let l = find_link(link_at, buildings, *id)
             .ok_or_else(|| refusal("link-not-walked", show(*id)))?;
+        // The end the route goes in by: where both lie on this ground (a gate's, #11141), the nearer one in a straight
+        // line may be the one beyond what it leads through.
         let near = (0..2)
             .filter(|&k| l.ends[k].is_some_and(|e| e.floor == on))
-            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))
+            .min_by_key(|&k| {
+                let far = l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle()));
+                (by != Some(k), far)
+            })
             .ok_or_else(|| refusal("link-not-walked", show(*id)))?;
         let (a, b) = (l.ends[near], l.ends[1 - near]);
         let (Some(a), Some(b)) = (a, b) else {
@@ -6808,16 +6815,10 @@ impl Town {
             ));
         }
         if let Some(door) = door {
-            let shut = self
-                .tree
-                .node(
-                    self.tree
-                        .handle(door)
-                        .ok_or_else(|| refusal("node-missing", show(door)))?,
-                )
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
+            if self.tree.handle(door).is_none() {
+                return Err(refusal("node-missing", show(door)));
+            }
+            if door_shut(&self.tree, door) {
                 self.doors.ask(door, link, cause, Actor::Soul(body.id));
                 self.doors.flush(&mut self.tree, at)?;
                 return Ok((near as u8, None));

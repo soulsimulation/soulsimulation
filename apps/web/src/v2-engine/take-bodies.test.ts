@@ -242,9 +242,9 @@ test('whoever sits in the open car rests the feet on its floor: a contact point 
   }
   // What is pedalled has its cranks for the feet, and a chair stands on the ground.
   for (const p of bodySlotsOf(read('vehicles/bicycle'))) assert.equal(p.feet, undefined, 'bicycle');
-  // #10926: whoever drives the bus has both hands on its wheel and the feet on its floor; its riders hold nothing.
+  // #10926: whoever drives the bus has both hands on its wheel and the feet on its floor; its riders hold nothing, and have the floor that is drawn (#11278).
   const bus = bodySlotsOf(read('vehicles/open_bus'));
-  assert.deepEqual(bus.map((p) => [p.row[0], p.holds, p.feet, p.line]), [[1, undefined, undefined, undefined], [2, undefined, undefined, undefined], [3, undefined, undefined, undefined], [4, [700, 1290, 4620], 600, true]]);
+  assert.deepEqual(bus.map((p) => [p.row[0], p.holds, p.feet, p.line]), [[1, undefined, 620, undefined], [2, undefined, 620, undefined], [3, undefined, 620, undefined], [4, [700, 1290, 4620], 600, true]]);
   assert.deepEqual(bodySlotsOf(read('vehicles/open_car')).filter((p) => p.line), [], 'the car goes by its own steering, along no line');
   // Turned about, the point before a place is before it still.
   const turned = { owner: 'thing', points: { rest: { role: 'contact', at_mm: [500, 150, 0] } }, slots: { a: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: 90000 }, b: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: -90000 } } };
