@@ -246,6 +246,9 @@ fn comes_up_first(
         (x / 1000 - 9, z / 1000),
         Some(&entries),
     );
+    if tag.contains("-mixed") {
+        of_heights(&w, &MIXED);
+    }
     let author = creator(0xe6);
     static_creator(&w, author.0);
     let socket = d.join("s");
@@ -323,12 +326,10 @@ fn comes_up_first(
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     if let Some(past) = built {
-        if past.is_some() {
-            for (h, (dx, dz)) in hands.iter_mut().zip(stand) {
-                h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
-                let got = socket_end(&mut h.s);
-                assert_eq!(got.kind, 1, "goes to its place: {got:?}");
-            }
+        for (h, (dx, dz)) in hands.iter_mut().zip(stand) {
+            h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+            let got = socket_end(&mut h.s);
+            assert_eq!(got.kind, 1, "goes to its place: {got:?}");
         }
         goes_up(&w, &mut hands, site, set, past);
         if past.is_some() {
@@ -411,6 +412,34 @@ fn comes_up_first(
         asked: Default::default(),
         led: Default::default(),
     })
+}
+
+/// Six as tall as people are, mm: no two of them alike.
+const MIXED: [i64; 6] = [1_720, 1_840, 1_750, 1_700, 1_800, 1_760];
+
+/// The Souls of `w`, which isn't served yet, are as tall as `heights` has them, mm.
+fn of_heights(w: &Seeded, heights: &[i64]) {
+    let look = |(k, high): (usize, &i64)| {
+        let hash = format!("{:02x}", k + 1).repeat(32);
+        format!(
+            r#"{{"preset":"soul-{k}","hash":"{hash}","size":"standard","height":{high},"hover":0}}"#
+        )
+    };
+    let looks: Vec<String> = heights.iter().enumerate().map(look).collect();
+    let looks = looks.join(",");
+    let text = format!(r#"{{"format":"souls/bodies/1","bodies":[{looks}]}}"#);
+    std::fs::write(w.dir.join("bodies.json"), text).unwrap();
+    let file = w.dir.join("world.json");
+    let mut world = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let mut rows = world.get("souls").and_then(J::arr).unwrap().to_vec();
+    assert_eq!(rows.len(), heights.len(), "SETUP: one height for each");
+    for (k, row) in rows.iter_mut().enumerate() {
+        let J::Arr(row) = row else { panic!("a soul's row") };
+        assert_eq!(row.len(), 3);
+        row.push(J::s(&format!("soul-{k}")));
+    }
+    super::member_steps::set(&mut world, "souls", J::Arr(rows));
+    std::fs::write(file, world.to_json()).unwrap();
 }
 
 /// The places that the entry `slot` of a place joins its part to.
@@ -1341,6 +1370,71 @@ fn i9142_six_joins_build_two_bays_of_two_storeys_and_take_them_down() {
     let plan = ("deck_row_2_storey_2", &[][..]);
     let lay = |label: &str| Some(lies(label));
     set_up("9142-up-down", plan, (43, 6, None), &lay, true).all_down(&|_| true, false);
+}
+
+/// The same, by six of whom no two are as tall, or who come from another side both times: who carries, who hands up and who
+/// stands above is another each time.
+fn up_and_down_from(tag: &str, stand: &[(i64, i64); 6]) {
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let lay = |label: &str| Some(lies(label));
+    let from = (&(|_: &str| None) as Lay<'_>, &stand[..], 0);
+    set_up_as(tag, plan, (43, 6, None), &lay, true, from).all_down(&|_| true, false);
+}
+
+/// Before the row, in a ring; along its left side; and behind it, where they come round the frame that lies there.
+const FROM_BEFORE: [(i64, i64); 6] = [
+    (-3_000, -5_700),
+    (-1_800, -5_200),
+    (-600, -5_700),
+    (600, -5_200),
+    (1_800, -5_700),
+    (3_000, -5_200),
+];
+const FROM_LEFT: [(i64, i64); 6] = [
+    (-9_000, -5_000),
+    (-9_000, -3_000),
+    (-9_000, -1_000),
+    (-9_000, 1_000),
+    (-9_000, 3_000),
+    (-9_000, 5_000),
+];
+const FROM_BEHIND: [(i64, i64); 6] = [
+    (-3_000, 9_500),
+    (-1_800, 9_000),
+    (-600, 9_500),
+    (600, 9_000),
+    (1_800, 9_500),
+    (3_000, 9_000),
+];
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_of_different_heights_build_and_take_down_from_before() {
+    up_and_down_from("9142-mixed-before", &FROM_BEFORE);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_of_different_heights_build_and_take_down_from_the_left() {
+    up_and_down_from("9142-mixed-left", &FROM_LEFT);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_of_different_heights_build_and_take_down_from_behind() {
+    up_and_down_from("9142-mixed-behind", &FROM_BEHIND);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_alike_build_and_take_down_from_before() {
+    up_and_down_from("9142-alike-before", &FROM_BEFORE);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_alike_build_and_take_down_from_behind() {
+    up_and_down_from("9142-alike-behind", &FROM_BEHIND);
 }
 
 #[test]
