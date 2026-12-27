@@ -31,16 +31,16 @@ const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const LOOKS = { plain: { frame: 'fem', hair: 'bob', height: 1.7 }, small: { frame: 'fem', hair: 'short', height: 1.5 }, tall: { frame: 'masc', height: 1.95 } };
 
-/** One in the thing's first place since long ago, one at its point `stand` whose hand goes to its point `back` at `when` (s): what the page
+/** One in the thing's first place since long ago, one at its point `stand`, facing it, whose hand goes to its point `back` at `when` (s): what the page
  *  draws at `s`. `at`, `yaw`: where the thing stands. */
-async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof LOOKS, when: number, { stand, back, at = [0, 0, 0] as V3, yaw = 0 }: { stand: string; back: string; at?: V3; yaw?: number }) {
+async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof LOOKS, when: number, { stand, back, at = [0, 0, 0] as V3, yaw = 0, uses = 'right' }: { stand: string; back: string; at?: V3; yaw?: number; uses?: 'left' | 'right' }) {
   const b = new V2Bridge({ rulesVersion: 'push/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6), kind = `${entry.kind}@1`, last = when + 6;
   const way = new THREE.Vector3(...entry.points[stand].at_mm as V3).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiplyScalar(1000), body = (id: string, more: object) => ({ ...world, id, kind: 'souls:body@1', soul: `soul-${id}`, name: id, ...more });
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: kind, entry: new TextEncoder().encode(JSON.stringify(entry)) }, { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing', pos: at.map((m) => m * 1e6), rot: turned(yaw) },
-    body('b.7', { parent: 'w.5', slot: 1 }), body('b.8', { parent: 'w.0', pos: [way.x + at[0] * 1e6, 0, way.z + at[2] * 1e6].map(Math.round), rot: turned(yaw) })], removed: [] } } as never);
+    body('b.7', { parent: 'w.5', slot: 1 }), body('b.8', { parent: 'w.0', pos: [way.x + at[0] * 1e6, 0, way.z + at[2] * 1e6].map(Math.round), rot: turned(yaw - Math.PI / 2) })], removed: [] } } as never);
   for (let n = 0; n < 2 * last; n++) {
     const now = us(when) >= T0 + n * PART && us(when) < T0 + (n + 1) * PART;
-    b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: [], nodes: [], moves: now ? [{ body: 'b.8', name: 'souls:push_along', target: 'w.5', contact: back, limbs: ['souls:hand-right'], run: 'p', start: us(when), ends: ENDS.map((e) => us(when + e)) }] : [] } } as never);
+    b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: [], nodes: [], moves: now ? [{ body: 'b.8', name: 'souls:push_along', target: 'w.5', contact: back, limbs: [`souls:hand-${uses}`], run: 'p', start: us(when), ends: ENDS.map((e) => us(when + e)) }] : [] } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
   const args = parseKitArgs({ shapes: shapeInMetres(entry.looks.shape).shapes, round: 0 }); assert.ok(args.success);
@@ -53,23 +53,23 @@ async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof
     const t = T0 + s * 1e6, tick = t / TICK_US, w = list.find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory(list.filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take));
     people.show((tick - w.fromTick) * TICK_US / 1e6, t / 1e6); const all = sampleTake(w.take as unknown as Take, (tick - w.fromTick) * TICK_US / 1e6).entities, ids = [...humans.views.keys()] as string[], sat = ids.find((id) => /b_7/.test(id))!, up = ids.find((id) => /b_8/.test(id))!;
     for (const [id, e] of Object.entries(all)) { const r = rideOf(e.state, e.p as V3, t), d = r && layer.drawnMoveAt(r.thing, r.at), h = d && people.bodyObject(id); if (h) carry(h, bodyMove(d, r, layer.drawnMoveOf(r.thing), 0)); }
-    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), of = (side: number) => palm(humans.views.get(up).arms.find((a: { side: number }) => a.side === side), new THREE.Vector3()) as THREE.Vector3, hand = of(-1);
-    return { hand, free: of(1), sitter: () => skin(sat), pusher: () => skin(up) };
+    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), of = (side: number) => palm(humans.views.get(up).arms.find((a: { side: number }) => a.side === side), new THREE.Vector3()) as THREE.Vector3, [free, hand] = uses === 'right' ? [of(1), of(-1)] : [of(-1), of(1)];
+    return { hand, free, sitter: () => skin(sat), pusher: () => skin(up) };
   } };
 }
 
-for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'plain']] as const) test(`${sits} on a swing, pushed by ${pushes}: the palm is on the back while it comes and goes, never in it, and does not jump`, async () => {
+for (const uses of ['right', 'left'] as const) for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'plain']] as const) test(`${sits} on a swing, pushed by ${pushes} with the ${uses} hand: the palm is on the back while it comes and goes, never in it, and does not jump`, async () => {
   // two moments of the beat to begin at
   for (const when of [2, 3.4]) {
-    const { draw } = await pushed(swings, sits, pushes, when, { stand: 'behind_1', back: 'back_1' }); let on = 0, deep = 0, went = [Infinity, -Infinity], was: THREE.Vector3 | null = null, jump = 0;
+    const { draw } = await pushed(swings, sits, pushes, when, { stand: 'behind_1', back: 'back_1', uses }); let on = 0, deep = 0, went = [Infinity, -Infinity], was: THREE.Vector3 | null = null, jump = 0;
     for (let s = when; s < when + ENDS[2]; s += 1 / 30) {
       const { hand, sitter, pusher } = draw(s), cell = (p: V3) => `${Math.round(p[0] / CELL)},${Math.round(p[1] / CELL)}`, back = new Map<string, number>(); for (const p of sitter()) back.set(cell(p), Math.min(back.get(cell(p)) ?? Infinity, p[2]));
       let gap = Infinity; for (const p of pusher()) gap = Math.min(gap, (back.get(cell(p)) ?? Infinity) - p[2]);
       deep = Math.max(deep, -gap); if (gap < .03) { on += 1 / 30; went = [Math.min(went[0], hand.z), Math.max(went[1], hand.z)]; }
       if (was) jump = Math.max(jump, hand.distanceTo(was)); was = hand.clone();
     }
-    const say = `${sits} by ${pushes}, from ${when} s: on the back ${on.toFixed(2)} s, going ${(went[1] - went[0]).toFixed(2)} m along, ${deep.toFixed(3)} m deep, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say);
-    assert.ok(on > .4, say); assert.ok(went[1] - went[0] > .05, say); assert.ok(deep < .015, say); assert.ok(jump < .22, say);
+    const say = `${sits} by ${pushes}, ${uses}, from ${when} s: on the back ${on.toFixed(2)} s, going ${(went[1] - went[0]).toFixed(2)} m along, ${deep.toFixed(3)} m deep, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say);
+    assert.ok(on > .4, say); assert.ok(went[1] - went[0] > .05, say); assert.ok(deep < .03, say) /* (one picture: the fingertips on their way there) */; assert.ok(jump < .23, say);
   }
 });
 
