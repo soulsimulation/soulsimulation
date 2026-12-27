@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { lazyPart } from '../optional-part.tsx';
 import { BASE } from '../base-path.ts';
 import { useSession, userAuthHeaders } from '../auth-session.ts';
+import { loadAlone } from '../quietly.ts';
 import './home-souls.css';
 
 /** A world a Soul lives in: `url` opens it; an archived one (#9693) has none. */
@@ -50,7 +51,7 @@ export function HomeSouls() {
         const headers = await userAuthHeaders(), read = await readMySouls(headers), list = read?.souls;
         if (live && read) { setSouls(read.souls); setUnread(!read.whole); if (read.whole) { writeHeld(read.souls.length); setHeld(read.souls.length); } }
         // #7598, #7620: a Soul with no kept photo gets its portrait drawn from its look (or its seeded one), shown and kept (home-portraits.ts)
-        if (live && list?.some((s) => !s.photoUrl && s.bornAt === null)) void import('./home-portraits.ts').then((k) => k.keepHomePortraits(list, k.drawWithKit,
+        if (live && list?.some((s) => !s.photoUrl && s.bornAt === null)) void loadAlone(() => import('./home-portraits.ts')).then((k) => k.keepHomePortraits(list, k.drawWithKit,
           k.keepThroughDirectory(BASE, headers), (id, url) => { if (live) setSouls((now) => now?.map((s) => (s.id === id ? { ...s, photoUrl: url } : s)) ?? now); }));
       } catch { if (live) { setSouls((now) => now ?? []); setUnread(true); } }
       if (live) setAsking(false);

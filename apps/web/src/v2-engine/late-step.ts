@@ -3,7 +3,7 @@
 // way in the world, step for step, only later. Where it went is never made up.
 import { carryHeadings } from './carry-heading.ts';
 import { STILL_US } from './still-time.ts';
-import { riseLand } from './take-gestures.ts';
+import { riseLand, type SeatMove } from './take-gestures.ts';
 import { holdLineAt } from './take-holds.ts';
 import { positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 
@@ -73,4 +73,16 @@ export function caughtUp<B extends Body>(b: B, l: Late): B {
   const samples = b.samples.map((x) => (x.at > l.from && x.at < l.until ? { ...x, at: drawnAt(l, x.at) } : x));
   if (there) samples.splice(i + 1, 0, { ...b.samples[i], at: l.at, p: there });
   return { ...b, samples, ...(b.turns ? { turns: b.turns.map((t) => (t.at >= l.from && t.at < l.until ? { ...t, at: drawnAt(l, t.at) } : t)) } : {}) };
+}
+
+/** The steps of a body that gets up, to where the world has said it lands: the parts that take it there may come late, and the picture, already
+ *  past the newest of them, held it halfway, on its feet in the bed (#11303). The way is the world's own, eased from the place to the landing;
+ *  each step the world tells takes the place of these. */
+export function toItsLanding(s: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
+  const m = moves?.at(-1), last = s.at(-1);
+  if (m?.kind !== 'rise' || m.cut !== undefined || !m.lands || !last || last.seat || last.on || last.at < m.contact || last.at >= m.land!) return s;
+  const eased = (t: number) => { const u = (t - m.contact) / (m.land! - m.contact); return u * u * (3 - 2 * u); }, had = eased(last.at), out = [...s];
+  const step = (at: number) => { const k = at >= m.land! ? 1 : (eased(at) - had) / (1 - had); out.push({ at, p: last.p.map((v, i) => v + (m.lands![i]! - v) * k) as WorldSample['p'] }); };
+  for (let at = (Math.floor(last.at / TICK_US) + 1) * TICK_US; at < m.land!; at += TICK_US) step(at);
+  step(m.land!); return out;
 }

@@ -73,6 +73,8 @@ export class EntityInstancer {
     const i = pool.slots.get(id); if (i === undefined) return;
     pool.meshes.forEach((m, k) => { m.setMatrixAt(at(pool, k, i), ZERO); m.instanceMatrix.needsUpdate = true; });
     pool.slots.delete(id); pool.free.push(i); pool.dirty = true; this.revision++;
+    // #10998: nobody is drawn by it any more: no mesh of it is drawn. It stays, for the next to come or to come back.
+    if (!pool.slots.size) { pool.count = 0; pool.free.length = 0; for (const m of pool.meshes) m.count = 0; }
   }
   /** PERF-BATCH: each pool's meshes get one bounding sphere around its placed instances, so a pool whose things are all
    *  off screen costs no draws (they were drawn always: Eden 2026 spent ~220 draws a frame on pools out of view). Call
