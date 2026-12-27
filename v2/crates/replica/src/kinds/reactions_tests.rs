@@ -20,14 +20,34 @@ fn entry(reactions: &str) -> Json {
     parse(&e).expect("an entry")
 }
 
-/// What one reaction `wakes`, `{when, do}`, is refused for.
-fn refused(when: &str, does: &str) -> String {
-    let mut e = entry(&format!(r#""wakes": {{"when": {when}, "do": [{does}]}}"#));
-    let why = read_in(&mut e, None).expect_err(&format!("{when} {does}"));
+/// `packages/form-rules/cases/words/reactions.json` under `key`: the entry check answers it too.
+fn words_of(key: &str) -> Json {
+    const WORDS: &str = include_str!("../../../../../packages/form-rules/cases/words/reactions.json");
+    let all = parse(WORDS).expect("the shared words");
+    all.get(key).expect(key).clone()
+}
+
+/// The shared entry with these reactions.
+fn shared(reactions: Vec<(&str, Json)>) -> Json {
+    let rows = reactions.into_iter().map(|(k, r)| (k.to_owned(), r));
+    let mut e = words_of("entry");
+    if let Json::Obj(sections) = &mut e {
+        sections.push((SECTION.to_owned(), Json::Obj(rows.collect())));
+    }
+    e
+}
+
+/// What the shared `near` with `parts` in the place of its own is refused for.
+fn refused(parts: Vec<(String, Json)>) -> String {
+    let near = words_of("near");
+    let mut wakes = near.obj().expect("a reaction").to_vec();
+    wakes.retain(|(k, _)| !parts.iter().any(|(p, _)| p == k));
+    wakes.extend(parts);
+    let wakes = Json::Obj(wakes);
+    let why = read_in(&mut shared(vec![("wakes", wakes.clone())]), None);
+    let why = why.expect_err(&wakes.to_json());
     // The same in a record a world holds: that one is left out, and nothing else.
-    let mut held = entry(&format!(
-        r#""wakes": {{"when": {when}, "do": [{does}]}}, "other": {{"when": {NEAR}, "do": [{LIT}]}}"#
-    ));
+    let mut held = shared(vec![("wakes", wakes), ("other", near)]);
     assert_eq!(take_in(&mut held), ["reactions.wakes"], "{why}");
     let names: Vec<String> = of(&held).into_iter().map(|r| r.name).collect();
     assert_eq!(names, ["other"]);
@@ -51,6 +71,20 @@ fn i11548_each_reaction_is_an_act_of_the_worlds() {
     assert_eq!(form.to_json(), parse(want).unwrap().to_json());
     let r = of(&e).remove(0);
     assert_eq!((r.on, r.field), (On::Comes(3_000, None), None));
+}
+
+/// Every happening the world runs is in the shared words, and taken.
+#[test]
+fn i11548_what_the_entry_check_takes_is_taken() {
+    let taken = words_of("taken");
+    let rows = taken.obj().expect("reactions");
+    let mut e = shared(rows.iter().map(|(k, r)| (k.as_str(), r.clone())).collect());
+    read_in(&mut e, None).expect("taken");
+    assert_eq!(of(&e).len(), rows.len());
+    let on = |r: &Json| text(r.get("when")?, "on").map(str::to_owned);
+    let begins: BTreeSet<String> = rows.iter().filter_map(|(_, r)| on(r)).collect();
+    let runs = words(list(lists(), "world_runs")).into_iter().map(str::to_owned);
+    assert_eq!(begins, runs.collect());
 }
 
 #[test]
@@ -82,42 +116,17 @@ fn i11548_what_begins_one_and_at_which_value() {
 
 #[test]
 fn i11548_a_reaction_is_refused_where_its_word_stands_with_what_is_known_there() {
-    for (when, does, at) in [
-        (r#"{"on": "near"}"#, LIT, "when.on: \"near\" begins nothing"),
-        (r#"{"on": "rested"}"#, LIT, "when.on: this world does not run"),
-        (r#"{"on": "due", "timer": "cools"}"#, LIT, "next: write an act of the timer's name"),
-        (r#"{"on": "body_entered"}"#, LIT, "when.within_mm: a whole number from 500 to 20000"),
-        (r#"{"on": "body_entered", "within_mm": 30000}"#, LIT, "when.within_mm: "),
-        (r#"{"on": "body_entered", "within_mm": 900, "at_least": 1}"#, LIT, "when.at_least: "),
-        (r#"{"on": "body_left", "within_mm": 900, "at_least": 2}"#, LIT, "when.at_least: not a word"),
-        (r#"{"on": "changed", "field": "flame"}"#, LIT, "when.field: one of lit, step, tune"),
-        (r#"{"on": "changed", "field": "tune", "is": "mild"}"#, LIT, "tune is never \"mild\""),
-        (r#"{"on": "world", "field": "light", "is": "sunset"}"#, LIT, "one of dawn, day"),
-        (r#"{"on": "world", "field": "moon"}"#, LIT, "when.field: one of light, weather, hour"),
-        (r#"{"on": "linked_changed", "link": "guest", "field": "a"}"#, LIT, "when.link: "),
-        (r#"{"on": "near_changed", "kind": "bell", "field": "a", "within_mm": 900}"#, LIT, "when.kind: "),
-        (r#"{"on": "gestured", "within_mm": 900}"#, LIT, "when.gesture: "),
-        (NEAR, r#"{"change": "reparent", "what": "actor", "into": "here"}"#, "do.0.change: "),
-        (NEAR, r#"{"change": "set", "field": "lit", "to": true, "target": {"link": "bell"}}"#, "do.0.target: "),
-        (NEAR, r#"{"change": "set", "field": "lit", "to": 3}"#, "do.0.to: a value"),
-        (NEAR, r#"{"change": "set", "field": "step", "to": 9}"#, "do.0.to: a value"),
-        (NEAR, r#"{"change": "set", "field": "step", "to": {"arg": "n"}}"#, "do.0.to: a value"),
-        (NEAR, r#"{"change": "set", "field": "lit"}"#, "do.0.to: \"set\" needs it"),
-        (NEAR, r#"{"change": "add", "field": "lit", "by": 1}"#, "do.0.field: \"add\" is of a field"),
-        (NEAR, r#"{"change": "add", "field": "step", "by": 0}"#, "do.0.by: "),
-        (NEAR, r#"{"change": "timer", "form": "pour", "after_us": 50000}"#, "do.0.form: names an act"),
-        (NEAR, "", "do: a list of one change or more"),
-    ] {
-        let why = refused(when, does);
-        assert!(why.starts_with("reactions.wakes.") && why.contains(at), "{why}, not {at}");
+    let words = words_of("refused");
+    for row in words.arr().expect("a list") {
+        let said = |k: &str| text(row, k).unwrap_or("");
+        let part = |k: &str| row.get(k).map(|v| (k.to_owned(), v.clone()));
+        let why = refused(["when", "needs", "do"].into_iter().filter_map(part).collect());
+        let at = format!("reactions.wakes.{}: ", said("at"));
+        assert!(why.starts_with(&at) && why.contains(said("says")), "{why}, not {at}");
     }
     let mut taken = entry(&format!(r#""pour": {{"when": {NEAR}, "do": [{LIT}]}}"#));
     let why = read_in(&mut taken, None).expect_err("a name twice");
     assert!(why.contains("one of its acts has this name"), "{why}");
-    let needs = r#""wakes": {"when": {"on": "body_left", "within_mm": 900}, "needs": [{"need": "hand", "free": true}],
-      "do": [{"change": "set", "field": "lit", "to": true}]}"#;
-    let why = read_in(&mut entry(needs), None).expect_err("a hand of nobody's");
-    assert!(why.starts_with("reactions.wakes.needs.0: "), "{why}");
 }
 
 /// The shared cases' rings, each named from any of its reactions on.
@@ -160,10 +169,6 @@ fn i11548_what_ends_by_itself_is_no_ring() {
         let e = entry(reactions);
         ring(&[("yard:urn", &e)], "yard:urn")
     };
-    // Each only ever sets one value: the second time nothing changes.
-    let domino = r#""falls": {"when": {"on": "near_changed", "kind": "yard:urn", "field": "lit", "is": true, "within_mm": 900},
-      "do": [{"change": "set", "field": "lit", "to": true}]}"#;
-    assert_eq!(of(domino), None);
     // A flag that two set each other's way, at once and through a timer of 1 s.
     let flips = |does: &str| {
         format!(

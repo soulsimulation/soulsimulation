@@ -245,6 +245,14 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       const to = stored(def, arg(e.to, args));
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
+    } else if (e.change === 'add') {
+      // #11548: `by` as far as the field's bounds let it, never refused: one that is at its end stays as it is.
+      const field = typeof e.field === 'string' ? e.field : '', def = has(entry.state, field) ? entry.state![field] : undefined;
+      if (def?.type !== 'int') return refuse(i, 'bad_input', { what: 'no_such_field', field: e.field ?? null });
+      const held = has(work[self].fields, field) ? work[self].fields![field] : def.default;
+      if (!Number.isSafeInteger(held) || !Number.isSafeInteger(e.by)) return refuse(i, 'bad_input', { what: 'not_whole_number', field });
+      const to = Math.max(def.min ?? 0, Math.min(def.max ?? Number.MAX_SAFE_INTEGER, (held as number) + e.by!));
+      if (to !== held) out.push({ change: 'set', node: self, field, n: def.n, to });
     } else if (e.change === 'transfer' && has(e.from, 'held')) {
       // #8854: out of what the actor holds of a kind, into this thing: every one of that kind in its hands counts as one
       // amount, drawn in order of their ids. Holding none (or more than there is room for) is refused, but never in a

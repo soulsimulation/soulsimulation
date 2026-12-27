@@ -26,7 +26,7 @@ export type Trigger = { on: string; field?: string; link?: string; timer?: strin
 /** A `timer` names a `form` of its own kind that a timer starts; every other effect a `field`. */
 export type ReactionEffect = { change: string; field?: string; to?: unknown; by?: number; per_s?: number; form?: string; after_us?: number; keep_pending?: boolean; target?: 'this' | { link: string }; event?: string };
 export type Reaction = { when: Trigger; needs?: Need[]; do: ReactionEffect[] };
-export type Kinds = Record<string, Entry & { owner?: string; reactions?: Record<string, Reaction> }>;
+export type Kinds = Record<string, Omit<Entry, 'reactions'> & { reactions?: Record<string, Reaction> }>;
 /** What happened: a generic `set` or `reparent` change, or a timer of `node` coming due. */
 export type Cause = Change | { due: string; node: string };
 export type ReactState = { nodes: Record<string, Node>; now_us?: number; world?: string };

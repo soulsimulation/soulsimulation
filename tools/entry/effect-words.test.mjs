@@ -41,6 +41,7 @@ const expected = (effect, at) => errors(effect).filter((e) => e.path === `${AT}$
 // One right effect or more of each change: together they have every word.
 const RIGHT = {
   set: [{field: 'flag', to: true}, {field: 'a', by: 1}, {field: 'heat', to: null, rate: 1}],
+  add: [{field: 'a', by: 1}],
   reparent: [{what: 'this', into: 'actor_hand'}],
   link: [{link: 'turn', from: 'actor'}, {link: 'tie', from: {arg: 'thing'}}],
   unlink: [{link: 'turn', from: 'actor', to: {next: 'side'}}],
