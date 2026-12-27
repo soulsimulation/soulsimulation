@@ -208,10 +208,25 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
     }
     w.c.add(family(), stands).expect("added");
     w.floors.insert(floor, on);
+    let hull = [
+        [-250_000, -250_000],
+        [250_000, -250_000],
+        [250_000, 250_000],
+        [-250_000, 250_000],
+    ];
+    w.slots.footprint(w.chair, vec![hull]);
     let n = get_in(&mut w, Stance::Sit);
     let contact = w.moves.record(n).expect("in progress").ends[0];
     println!("#11089: from the edge of a quay into a boat in {contact} µs");
     assert!(contact <= 2_500_000, "{contact}");
+    // #11287: the way itself, tick by tick: never faster than a walk and a walk's climb, never over the quay or under
+    // the boat's floor, and there by contact.
+    let sits = feet((base, height));
+    let mut path = vec![edge];
+    path.extend(feet_until(&mut w, &mut 0, contact, sits));
+    within_a_walk("from the edge of a quay", &path);
+    assert!(path.iter().all(|p| (sits..=QUAY).contains(&p.y)), "{path:?}");
+    assert_eq!(path.last().expect("a tick").y, sits, "in it");
 }
 
 /// The longest way there is into any boat of the library: boarded from as far off as a place may be, from a quay 1.2 m
