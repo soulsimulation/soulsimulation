@@ -79,8 +79,9 @@ import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shor
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
-import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, headTurn, trunkTurn, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
+import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
@@ -114,7 +115,7 @@ export function gestureWaves(samples: readonly WaveSample[] | undefined, span: G
 /** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres ([x, z] or [x, z, the height aimed
  *  at]; an older chunk's two numbers aim level); times are world µs. */
 /** #5624: a one-off gesture as v2's take records it (takes.ts `gestureSpanRec`): its activity, start and end, world µs. */
-export type GestureSpan = { activity: string; start: number; end: number; /** #11263: when two who greet each other touch, begin to let go and are done, world µs, and where they meet (world m). */ meets?: { contact: number; leaves: number; end: number; at?: [number, number, number]; /** whom with */ with?: string } };
+export type GestureSpan = { activity: string; start: number; end: number; /** #11263: when two who greet each other touch, begin to let go and are done, world µs, and where they meet (world m). */ meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] }; /** at whom it is aimed */ with?: string };
 export type PointAim = { target: string; at: [number, number] | [number, number, number]; hand: 'left' | 'right'; start: number; ends: number[]; cut?: number; contact?: string; run?: string };
 export function pointAimOf(value: unknown): PointAim | undefined {
   const p = value as PointAim | null;
@@ -894,6 +895,8 @@ export class HumanViews {
   /** Explicit renderer phase only; cannot admit an activity or replace hands. */
   setStationBeat(beat:DepictionBeat|null){this.stationBeat=beat?{...beat}:null;}
   private views = new Map<string, View>();
+  /** #11302: the bodies whom an act may be aimed at: also for a pose worked out apart, by views that hold one body only. */
+  private around = this.views;
   /** Authoritative draw identity; uploaded GLTF node names cannot masquerade as another actor. */
   bodyObject(id:string):THREE.Object3D|null{return this.views.get(id)?.rig.holder??null;}
   private templates: Template[] = [];
@@ -1526,7 +1529,7 @@ export class HumanViews {
     const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at}:{})}}, meets=span&&meetsOf(span);
-    const holds=this.hugOf(v),hug={...(holds&&{hug:holds}),...this.asideOf(v)};
+    const holds=this.hugOf(v),hug=holds&&{hug:holds},aside=this.seatTurnOf(v);
     const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
@@ -1974,6 +1977,7 @@ export class HumanViews {
     };
     const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = heldAs(v,id,current); if (entry) return {current,entry}; } };
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
+    if (aside && v.spine && !hasHands && !gripping) { for (const o of [v.spine.abdomen, v.spine.torso]) turn(o, UP, aside.trunk / 2); h.updateMatrixWorld(true); }
     if (act && v.spine && !hasHands && !gripping) {
       if (act.lying) {
         if (act.lying.face === 'back' && act.lying.raise > 0) bendTorso(v.spine, act.lying.raise);
@@ -1988,7 +1992,6 @@ export class HumanViews {
         if (act.pitch && sitW === 0 && v.legs.length >= 2) frontLegs(v, h, lieFloor, smooth(act.pitch / 0.35));
         if (act.lean) bendTorso(v.spine, act.lean);
         if (act.side) turn(v.spine.abdomen, _fwd, act.side);
-        if (act.aside) for (const o of [v.spine.abdomen, v.spine.torso]) turn(o, UP, trunkTurn(act.aside.way) * act.aside.k / 2);
       }
       h.updateMatrixWorld(true);
     }
@@ -2171,7 +2174,7 @@ export class HumanViews {
         }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         // (#11263: a hand laid on its place takes its whole arm along: that arm is eased in and out as one)
-        const m=act.meet?.[left?0:1], [toF,toR]=turnedBy(act.aside?(act.aside.hands?act.aside.way:trunkTurn(act.aside.way))*act.aside.k:0), weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
+        const m=act.meet?.[left?0:1], [toF,toR]=turnedBy(aside?.hands??0), weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
         arm.upper.getWorldPosition(_s);
         // entry 36: a goal on a fixed thing (the mic's grip) is placed from the body root at its own height above the floor
@@ -2224,7 +2227,7 @@ export class HumanViews {
         targets[i] = t;
         const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
         // (#11302: an arm that goes aside keeps its elbow behind and below it: beside it the elbow would have to change sides)
-        if(act.aside?.hands)pole.lerp(V().addScaledVector(turnedBy(trunkTurn(act.aside.way)*act.aside.k)[0],-.6).addScaledVector(UP,-.5),Math.min(1,Math.abs(act.aside.way)));
+        if(aside)pole.lerp(V().addScaledVector(turnedBy(aside.trunk)[0],-.6).addScaledVector(UP,-.5),aside.wide);
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k);
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*pull,h,pole);
@@ -2371,10 +2374,10 @@ export class HumanViews {
       const axis=_right.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert());
       head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,-(v.readingGaze.prev+(v.readingGaze.cur-v.readingGaze.prev)*alpha)));
     }
-    // #11302: who sits and is greeted looks at whom they greet, wherever they looked before
-    if (act?.aside && v.spine?.head) {
-      const head = v.spine.head; headStraight(head, v.spine.torso, act.aside.k);
-      head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert()), headTurn(act.aside.way) * act.aside.k));
+    // #11302: who sits looks at whom their act is aimed at, wherever they looked before
+    if (aside && v.spine?.head && !hasHands && !gripping) {
+      const head = v.spine.head; headStraight(head, v.spine.torso, aside.k);
+      head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert()), aside.head));
       h.updateMatrixWorld(true);
     }
     if (act && v.spine?.head && (act.look || act.lookYaw) && !act.lying && !(v.readingGaze && sitW > .9 && v.readingGaze.cur > 0)) {
@@ -2498,11 +2501,12 @@ export class HumanViews {
     const shoulder = (x: Dims) => x.pivotH + x.sh.up;
     return { shHalf: d.shHalf, ...(p ? { meetUp: (shoulder(p) - shoulder(d)) / 2 } : {}) };
   }
-  /** #11302: how far to their left the one is at whom an act of somebody who sits is aimed, or was last, rad. */
-  private asideOf(v: View): { aside?: number } {
-    const id = v.partner ?? v.gestureSpan?.with ?? v.prevSpan?.with, p = id ? this.views.get(id)?.cur.p : undefined;
-    if (!p || p === v.cur.p || !v.base.startsWith('sit')) return {};
-    const d = v.cur.yaw - Math.atan2(p[2] - v.cur.p[2], p[0] - v.cur.p[0]); return { aside: Math.atan2(Math.sin(d), Math.cos(d)) };
+  /** #11302: how somebody who sits is turned to whom their act is aimed at, or was last. */
+  private seatTurnOf(v: View): SeatTurn | undefined {
+    return v.base.startsWith('sit') && v.gestureSpanTime !== undefined ? seatTurn([v.gestureSpan, v.prevSpan], v.gestureSpanTime, (id) => {
+      const p = this.around.get(id)?.cur.p; if (!p || Math.hypot(p[0] - v.cur.p[0], p[2] - v.cur.p[2]) < 0.05) return undefined;
+      const d = v.cur.yaw - Math.atan2(p[2] - v.cur.p[2], p[0] - v.cur.p[0]); return Math.atan2(Math.sin(d), Math.cos(d));
+    }) : undefined;
   }
   /** #11292: how this body holds the one it hugs, or did last, both on their feet; the same as long as they stand as they do. */
   private hugOf(v: View): Hug | undefined {
@@ -2606,7 +2610,7 @@ export class HumanViews {
         const source=sources[i],prior=sources[i+1],drawn=prior&&from(i+1,prior.age);if(prior&&!drawn)return undefined;
         // #8653: its own evaluator for each predecessor: one that had just drawn the predecessor before it draws this one
         // with what it remembers of that, so a pose worked out from a kept one differed from the same pose worked out whole
-        const evaluator=new HumanViews(false);evaluator.templates=[v.rig.template];
+        const evaluator=new HumanViews(false); evaluator.around = this.around;evaluator.templates=[v.rig.template];
         // A historical probe returns metadata on a non-rendered empty object, never a second visible held mesh.
         evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
         try {
@@ -2652,7 +2656,7 @@ export class HumanViews {
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found&&(!v.seatSample||found.feet)){origin=found;start=i-1;break;}}
       if(start>=0){
-        const evaluator=new HumanViews(false);evaluator.setTemplates([v.rig.template]);
+        const evaluator=new HumanViews(false); evaluator.around = this.around;evaluator.setTemplates([v.rig.template]);
         evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
         try {
           for(let i=start;i>=0;i--){
@@ -2707,7 +2711,7 @@ export class HumanViews {
       const snap = {...v.cur,...(!phase?GAIT_ACTS.has(from)&&pc.fromWalk?{walkW:pc.fromWalk.weight,walkT:((pc.fromWalk.distance/v.rig.template.walkSpeed)%v.rig.walk.getClip().duration+v.rig.walk.getClip().duration)%v.rig.walk.getClip().duration}:{walkW:0,walkT:0}:{}),expressionT:boundary,idleT:(boundary+(h.name.length*.37)%1)%v.rig.idle.getClip().duration};
       // A separate skeleton AND mixer keep source evaluation out of the displayed rig's property-binding cache.
       // This private evaluator is never attached to the world and never loads appearances, props or network assets.
-      const evaluator = new HumanViews(false);evaluator.templates=[v.rig.template];
+      const evaluator = new HumanViews(false); evaluator.around = this.around;evaluator.templates=[v.rig.template];
       const old=evaluator.make(h.name,snap,from,undefined,undefined,true);
       Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,moveHand:from===v.prevAct?v.prevMoveHand:undefined,gestureHand:from===v.prevAct?v.prevMoveHand:undefined,
         restAge:REST_ACTS.has(from)?age:undefined,restFrom:REST_ACTS.has(from)&&age!==undefined?boundary-age:undefined});
@@ -2765,7 +2769,7 @@ export class HumanViews {
     const first: [SampledHuman, number] | undefined = g.kind === 'sit' ? g.startSample && [{ ...g.startSample, id: h.name, p: [...g.from.p], yaw: g.from.yaw }, time - pc.age] : at(g.ages[0], g.from);
     if (!first) return null;
     const feet = ([s, t]: [SampledHuman, number]) => {
-      const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
+      const evaluator = new HumanViews(false); evaluator.around = this.around; evaluator.setTemplates([v.rig.template]);
       if (s.bodyModel) evaluator.setBodyTemplates(new Map([[s.bodyModel, v.rig.template]]));
       try {
         evaluator.setFrame([s], t - 1e-6);
@@ -2809,7 +2813,7 @@ export class HumanViews {
     const cache = v.seatOrigins ??= new Map();
     let drawn = cache.get(key);
     if (!drawn) {
-      const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
+      const evaluator = new HumanViews(false); evaluator.around = this.around; evaluator.setTemplates([v.rig.template]);
       evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
       if(origin.bodyModel)evaluator.setBodyTemplates(new Map([[origin.bodyModel,v.rig.template]]));
       try {

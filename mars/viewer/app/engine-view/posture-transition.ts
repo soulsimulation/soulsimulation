@@ -210,7 +210,6 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
   if (cur?.fist || prev?.fist) out.fist = [mix(prev?.fist?.[0], cur?.fist?.[0]), mix(prev?.fist?.[1], cur?.fist?.[1])];
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
   if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
-  const aside = cur?.aside ?? prev?.aside; if (aside) out.aside = { ...aside, k: mix(prev?.aside?.k, cur?.aside?.k) };
   if (prev?.pitch !== undefined || cur?.pitch !== undefined) out.pitch = mix(prev?.pitch, cur?.pitch);
   return out;
 }

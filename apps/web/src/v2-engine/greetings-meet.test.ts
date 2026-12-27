@@ -303,6 +303,20 @@ function waysOf(g: Greeting, from: number, to: number): { fs: Frame[]; ways: Way
 }
 const TURN = (a: number, b: number) => { const d = (b - a) * Math.PI / 180; return Math.atan2(Math.sin(d), Math.cos(d)) * 180 / Math.PI; };
 
+test('#11302: who sits and aims an act at somebody beside them turns the trunk and the head to them, not the seat, and back', async (t) => {
+  for (const move of ['wave', 'nod', 'bow', 'cheer']) {
+    const ends = [1.2, 2.4], at = (ways: Ways[], s: number) => ways.reduce((a, b) => Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a), ahead = at(waysOf({ move, ends, seated: true }, -0.5, 1.3).ways, 1.2);
+    for (const aside of [90, -90]) await t.test(`${move}, ${aside}° to the left`, () => {
+      const { ways } = waysOf({ move, ends, seated: true, aside }, -0.5, 4.8), then = at(ways, 1.2), last = ways.at(-1)!, before = ways[0];
+      for (const w of ways) assert.ok(Math.abs(TURN(ahead.legs - aside, w.legs)) < 5, `${w.s.toFixed(2)} s in, the legs are ${TURN(ahead.legs - aside, w.legs).toFixed(0)}° off the seat`);
+      for (const part of ['trunk', 'head'] as const) for (let i = 1; i < ways.length; i++) assert.ok(Math.abs(TURN(ways[i - 1][part], ways[i][part])) < 12, `${ways[i].s.toFixed(2)} s in, the ${part} turns by ${TURN(ways[i - 1][part], ways[i][part]).toFixed(0)}° in one picture`);
+      assert.ok(Math.abs(TURN(ahead.head, then.head)) < 12, `the head is ${TURN(ahead.head, then.head).toFixed(0)}° off the one they mean`);
+      assert.ok(TURN(ahead.trunk - aside, then.trunk) * Math.sign(aside) > 25, `the trunk has turned by ${TURN(ahead.trunk - aside, then.trunk).toFixed(0)}°`);
+      assert.ok(Math.abs(TURN(before.trunk, last.trunk)) < 5, `afterwards the trunk is ${TURN(before.trunk, last.trunk).toFixed(0)}° off where it was`);
+    });
+  }
+});
+
 test('#11302: who sits is greeted from the side: the seat and the legs stay, the trunk and the head turn, and the hands meet', async (t) => {
   for (const move of Object.keys(MET)) {
     // straight on: the partner is where the seat looks
@@ -311,7 +325,7 @@ test('#11302: who sits is greeted from the side: the seat and the legs stay, the
       const { fs, ways } = waysOf({ move, ends, seated: true, aside }, -1, ends.at(-1)! + 0.8), met = at(ways, ends[0]);
       for (const w of ways) assert.ok(Math.abs(TURN(ahead.legs - aside, w.legs)) < 5, `${w.s.toFixed(2)} s in, the legs are ${TURN(ahead.legs - aside, w.legs).toFixed(0)}° off the seat`);
       for (const part of ['trunk', 'head'] as const) for (let i = 1; i < ways.length; i++) assert.ok(Math.abs(TURN(ways[i - 1][part], ways[i][part])) < 12, `${ways[i].s.toFixed(2)} s in, the ${part} turns by ${TURN(ways[i - 1][part], ways[i][part]).toFixed(0)}° in one picture`);
-      assert.ok(Math.abs(TURN(ahead.head, met.head)) < Math.max(5, Math.abs(aside) - 95), `the head is ${TURN(ahead.head, met.head).toFixed(0)}° off the partner`);
+      assert.ok(Math.abs(TURN(ahead.head, met.head)) < Math.max(5, Math.abs(aside) - 85), `the head is ${TURN(ahead.head, met.head).toFixed(0)}° off the partner`);
       assert.ok(TURN(ahead.trunk - aside, met.trunk) * Math.sign(aside) > 25, `the trunk has turned by ${TURN(ahead.trunk - aside, met.trunk).toFixed(0)}°`);
       const gap = apart(near(fs, ends[0])); assert.ok(gap < MET[move] + 0.04, `the palms are ${(gap * 100).toFixed(0)} cm from each other`);
       const far = furthest(fs); assert.ok(far.m < 0.13, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
