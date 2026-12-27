@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::slots::PLACE_OVERTURNED;
+use replica::effects::Refusal;
 
 /// A turn of `deg` degrees about the x axis, or the z axis (`side`), then of `yaw` about the vertical.
 fn turned(deg: i64, side: bool, yaw: i64) -> Quat {

@@ -571,7 +571,7 @@ fn i11559_a_line_for_a_seat_that_falls_over_is_told_so() {
         let mut now = 0;
         if held {
             let c = &mut b.runner.controller;
-            let sits = sim::slots::Stance::Sit;
+            let sits = sim::controller::Stance::Sit;
             b.slots
                 .restore(c, id(1), (chair, Some(1)), None, None, sits, now)
                 .unwrap();
