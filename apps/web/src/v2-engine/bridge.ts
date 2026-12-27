@@ -921,10 +921,11 @@ export class V2Bridge {
 
   /** #6812: how high a seat that moves with its cabin is over the cabin's floor: the lowest of its ride's moving seats'
    *  declared heights (where its riders board), the same at every point of its course. A seat's own declared height is
-   *  where it is at rest, not over the floor it is carried on (a big wheel's top gondola is 27 m up). */
+   *  where it is at rest, not over the floor it is carried on (a big wheel's top gondola is 27 m up). Where the entry says
+   *  how high a rider's feet rest, that is the floor (#11183). */
   private movingSeatHeight(n: NodeRec, slot: number): number | undefined {
     if (!n.seats?.[slot]) return undefined;
-    const heights = Object.keys(n.seats).map((s) => this.slotRow(n, Number(s))?.[2]).filter((h): h is number => h !== undefined);
+    const heights = Object.keys(n.seats).flatMap((s) => { const row = this.slotRow(n, Number(s)); return row ? [row[2] - (this.declaredSlot(n, Number(s))?.feet ?? 0)] : []; });
     return heights.length ? Math.max(0, Math.min(...heights)) : undefined;
   }
 
