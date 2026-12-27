@@ -156,6 +156,62 @@ fn i11089_a_body_goes_over_the_decks_rim_and_never_sinks_into_it() {
     );
 }
 
+/// A Soul on the last µm of a quay's far side, 6 m over the sea floor, gets down into a boat 0.7 m below: its way is
+/// that long and no longer. It was read as standing on the sea floor, and climbed 5.3 m in 11.4 s.
+#[test]
+fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is() {
+    const QUAY: i64 = 6_000_000;
+    let edge = Vec3::new(4_000_000, QUAY, 4_000_000);
+    let (base, height) = (QUAY - 700_000, 300_000);
+    let place = Place {
+        height,
+        stand: [-900_000, 0],
+        ..chair()
+    };
+    let at = Vec3::new(edge.x + 900_000, base + height, edge.z);
+    let mut w = world_with(place, at, 0, 1_000_000);
+    let text = r#"{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [], "bake": {},
+      "byRef": {}, "ground": {"tileM": 16, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "classes": "AA=="}]}}"#;
+    let im = import_eden::load(text).expect("loads");
+    let sea = crate::ground::Terrain::of(&im.tree, im.nodes["ground"]).unwrap();
+    let quay = crate::ground::scene::Surface {
+        y: QUAY,
+        ring: vec![[0, 0], [edge.x, 0], [edge.x, 8_000_000], [0, 8_000_000]],
+    };
+    let sea = sea.expect("a terrain").with_tops(&[quay]);
+    let corners = vec![
+        [0, 6_000, 0],
+        [4_000, 6_000, 0],
+        [4_000, 6_000, 8_000],
+        [0, 6_000, 8_000],
+    ];
+    let floor = fixture(1);
+    let piece = Piece {
+        outline: vec![corners.clone()],
+        vertices: corners,
+        triangles: vec![[0, 2, 1], [0, 3, 2]],
+        ground: crate::gaits::Ground::Dry,
+    };
+    let on = Surface::new(floor, vec![piece]).on_terrain(sea, vec![vec![true; 2]]);
+    let frame = Frame {
+        node: floor,
+        slot: None,
+    };
+    let body = w.bodies[0];
+    let stands = on.place(body, frame, edge, Quat::IDENTITY).expect("placed");
+    assert_eq!(stands.pose.position, edge, "on the quay");
+    for b in &w.bodies {
+        assert!(w.c.remove(*b));
+    }
+    w.c.add(family(), stands).expect("added");
+    w.floors.insert(floor, on);
+    let n = get_in(&mut w, Stance::Sit);
+    let contact = w.moves.record(n).expect("in progress").ends[0];
+    println!("#11089: from the edge of a quay into a boat in {contact} µs");
+    assert!(contact <= 2_500_000, "{contact}");
+}
+
 #[test]
 fn i11089_a_body_goes_up_onto_a_high_seat_and_down_from_it_along_the_way() {
     let sits = feet(HIGH);
