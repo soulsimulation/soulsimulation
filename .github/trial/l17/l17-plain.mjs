@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 const [, , src, out, tag] = process.argv, web = resolve(src, 'apps/web'), req = createRequire(join(web, 'package.json'));
-const vite = await import(req.resolve('vite').replace(/index\.cjs$/, 'dist/node/index.js')).catch(() => import(req.resolve('vite')));
+const vite = await import(req.resolve('vite')), pw = await import(req.resolve('@playwright/test')), chromium = pw.chromium ?? pw.default.chromium;
 mkdirSync(out, { recursive: true });
 const entry = join(web, 'l17-plain.ts');
 writeFileSync(entry, `import * as THREE from 'three';
@@ -25,7 +25,7 @@ for (const [j, [, size, far]] of views.entries()) for (const [i, [, colour]] of 
 (window as unknown as { ready: boolean }).ready = true;`);
 const server = await vite.createServer({ root: web, configFile: false, logLevel: 'warn', plugins: [{ name: 'p', configureServer(s) { s.middlewares.use('/plain.html', (_q, a) => { a.setHeader('content-type', 'text/html'); a.end('<body style="margin:0"><script type="module" src="/l17-plain.ts"></script>'); }); } }] });
 await server.listen();
-const { chromium } = await import(req.resolve('playwright')), b = await chromium.launch({ headless: true, channel: 'chromium', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const b = await chromium.launch({ headless: true, channel: 'chromium', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 try { const p = await b.newPage({ viewport: { width: 1200, height: 640 }, deviceScaleFactor: 1 }); p.on('pageerror', (e) => console.log('page:', String(e))); p.on('console', (m) => console.log('console:', m.text()));
   await p.goto(new URL('plain.html', Object.values(server.resolvedUrls).flat()[0]).href); await p.waitForFunction(() => window.ready, null, { timeout: 60000 }); await p.screenshot({ path: join(out, `plain-${tag}.png`) }); console.log('done', tag); }
 finally { await b.close(); await server.close(); }

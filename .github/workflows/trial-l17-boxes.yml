@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: phone3, ref: d992a37e77258cb550b5b3ee2434dd7630f6296a, size: '390,844' }
+          - { name: phone3, ref: 5b010a4944b7619bebed338752b52dc79611c99a, size: '390,844' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0, ref: 'd992a37e77258cb550b5b3ee2434dd7630f6296a' }
+        with: { persist-credentials: false, fetch-depth: 0, ref: '5b010a4944b7619bebed338752b52dc79611c99a' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: .local/trial }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
