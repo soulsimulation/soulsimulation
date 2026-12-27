@@ -6719,7 +6719,7 @@ impl Engine {
         if ready >= carry || carry + held <= those.len() {
             return Err(refusal(CREW_MISSING, "waiting for the required members").into());
         }
-        Err(too_low(part, (high, carry), (those.len(), held)))
+        Err(over_reach(part, (high, carry), (those.len(), held)))
     }
 
     /// #9142: the orders to ask `free` in for a part that those who come first find no way to hand up or down, or that
@@ -8117,7 +8117,7 @@ fn crew_short(part: Id, takes: u64, (members, held): (usize, usize)) -> crate::a
 
 /// #9142: `part` is held `high` over the ground in its place, by `carry` together, and only `reach` of the build reach it
 /// there, of whom `held` hold up what the work has to brace first.
-fn too_low(
+fn over_reach(
     part: Id,
     (high, carry): (i64, usize),
     (reach, held): (usize, usize),
