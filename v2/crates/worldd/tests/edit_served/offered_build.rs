@@ -32,7 +32,10 @@ fn offered(tag: &str, plan: usize, souls: u64, asked: &[usize]) -> Offered {
     // A Soul has its body with its first act: each steps to a place of its own, beside the site.
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     for (k, h) in hands.iter_mut().enumerate() {
-        let (dx, dz) = (4_000 + 1_000 * (k as i64 % 4), 5_000 + 1_000 * (k as i64 / 4));
+        let (dx, dz) = (
+            4_000 + 1_000 * (k as i64 % 4),
+            5_000 + 1_000 * (k as i64 / 4),
+        );
         h.walk_to(w.ground, v3((x - dx) * 1000, 0, (z - dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "a step beside the site: {got:?}");
@@ -152,10 +155,10 @@ fn i11433_an_offered_rack_goes_up_once_the_one_asked_accepts() {
     assert_eq!(o.state(), Some((true, 4)));
 }
 
-/// Nobody answers the offer, but others join the build: the offer lapses and the build goes on.
+/// Nobody answers the offer, but others join the build: the offer lapses in the middle of it, and the build goes on.
 #[test]
 fn i11433_a_lapsed_offer_leaves_the_build_to_those_in_it() {
-    let mut o = offered("11433-lapsed", 1, 5, &[1]);
+    let mut o = offered("11433-lapsed", 0, 5, &[1]);
     for k in [2, 3, 4] {
         o.ok(k, "activity:join");
     }
