@@ -11,6 +11,10 @@ import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+// @ts-expect-error the look gate is plain JS.
+import { shapeInMetres } from '../../../../tools/entry/look.mjs';
+import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
+import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';
 import { bodySlotsOf, defaultLookOf, entityWithLook, seatOf } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
@@ -36,7 +40,28 @@ test('in the library a floor is found where two feet stand on one, and nowhere e
     const feet = new Set(bodySlotsOf(e).flatMap((p) => p.posture === 'sit' && p.feet !== undefined ? [p.feet] : []));
     return feet.size ? [[e.kind, [...feet]]] : [];
   }).sort();
-  assert.deepEqual(found, [['eden:locomotive', [680]], ['eden:open_bus', [600]], ['eden:open_car', [380]], ['eden:round_carpet', [15]], ['eden:rowing_punt', [125]], ['eden:sailboat', [730]]]);
+  assert.deepEqual(found, [['eden:locomotive', [750]], ['eden:motorboat', [400]], ['eden:narrowboat', [730]], ['eden:open_bus', [620, 600]], ['eden:open_car', [380]], ['eden:rail_wagon', [510]],
+    ['eden:round_carpet', [15]], ['eden:rowing_punt', [125]], ['eden:sailboat', [730]], ['eden:tram_stop', [230]]]);
+});
+
+const lib = new MaterialLib(), down = new THREE.Vector3(0, -1, 0);
+/** How high the page draws something flat under both feet of whoever sits at `at`, mm: rays onto what it builds of the shape, from just over the seat. */
+function drawnUnder(shape: { round?: number; shapes: any[] }, at: readonly number[], yaw = 0): number {
+  const flat = shape.shapes.filter((s) => ['box', 'rbox', 'cyl', 'extrude'].includes(s.kind) && !s.role && !s.when && !s.pitch && !s.roll); if (!flat.length) return 0;
+  const m = shapeInMetres({ round: shape.round, shapes: flat }), args = parseKitArgs({ shapes: m.shapes, ...(m.round === undefined ? {} : { round: m.round }) }); assert.ok(args.success);
+  const kit = buildKit(args.data, { materials: lib, tint: (_k, f) => f }), a = yaw / 1000 * Math.PI / 180, ray = new THREE.Raycaster(); kit.updateMatrixWorld(true);
+  return Math.min(...[380, 480].flatMap((ahead) => [-130, 130].map((aside) => {
+    ray.set(new THREE.Vector3(at[0] + ahead * Math.sin(a) + aside * Math.cos(a), at[1] + 41, at[2] + ahead * Math.cos(a) - aside * Math.sin(a)).divideScalar(1000), down);
+    return Math.round((ray.intersectObject(kit, true)[0]?.point.y ?? 0) * 1000);
+  })));
+}
+test('the floor of every seat in the library is where the page draws it', () => {
+  const off: string[] = []; let seats = 0;
+  for (const e of all) if (e.owner === 'thing' && e.slots && e.looks?.shape?.shapes) for (const p of bodySlotsOf({ ...e, points: {} })) if (p.posture === 'sit') {
+    seats++; const at = p.row.slice(1, 4), drawn = drawnUnder(e.looks.shape as { shapes: any[] }, at, p.row[4]), reach = drawn >= at[1] - 600 && drawn > 0 ? Math.min(drawn, at[1] - 20) : undefined;
+    if ((p.feet ?? 0) !== (reach ?? 0)) off.push(`${e.kind} ${p.row[0]}: seat ${at[1]}, feet ${p.feet}, drawn ${drawn}`);
+  }
+  assert.ok(seats > 100); assert.deepEqual(off, []);
 });
 
 const seat = { admits: 'body', posture: 'sit', at_mm: [0, 700, 0] };
@@ -63,6 +88,20 @@ test('a floor turned or stretched is found where it is drawn, and by the way the
   assert.equal(feet([box([0, 300, 400], [2000, 100, 200], { yaw: 90_000 })]), undefined, 'and is a plank between them');
   assert.equal(feet([{ kind: 'cyl', at: [0, 300, 0], r: 300, h: 100 }]), undefined);
   assert.equal(feet([{ kind: 'cyl', at: [0, 300, 0], r: 300, h: 100, scale: [2000, 1000, 2000] }]), 350);
+});
+
+test('a floor cut to an outline is one, and what may not be there or is not whole is none', () => {
+  const outline = [[-500, -500], [500, -500], [500, 500], [-500, 500]], cut = { kind: 'extrude', at: [0, 300, 400], polygon: outline, h: 100 };
+  assert.equal(feet([cut]), 430, 'it stands on its place, and its rounded edge comes on top');
+  assert.equal(feet([{ ...cut, round: 0 }]), 400); assert.equal(feet([{ ...cut, round: 10 }]), 410);
+  assert.equal(feet([{ ...cut, polygon: [[-500, -500], [500, -500], [0, 0]] }]), undefined, 'no floor where the outline leaves one foot out');
+  assert.equal(feet([{ ...cut, holes: [[[-200, -100], [200, -100], [200, 100], [-200, 100]]] }]), undefined, 'a hole under the feet');
+  assert.equal(feet([{ ...cut, polygon: [[0, 0], 7] }]), undefined); assert.equal(feet([{ ...cut, polygon: 'wide' }]), undefined);
+  assert.equal(feet([{ ...box([0, 300, 400], [1000, 100, 1000]), kind: 'rbox' }]), 350);
+  assert.equal(feet([box([0, 300, 400], [1000, 100, 1000], { when: { lit: true } })]), undefined);
+  const drum = { kind: 'cyl', at: [0, 300, 400], r: 500, h: 100 };
+  assert.equal(feet([drum]), 350); assert.equal(feet([{ ...drum, arc: 180_000 }]), undefined);
+  assert.equal(feet([{ ...drum, r2: 100 }]), undefined, 'narrow at the top'); assert.equal(feet([{ ...drum, r: 100, r2: 500 }]), 350);
 });
 
 test('a contact point says it first, and a shape with faults in it is no floor', () => {

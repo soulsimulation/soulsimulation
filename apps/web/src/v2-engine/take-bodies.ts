@@ -90,7 +90,7 @@ function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number 
     const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
     return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
   });
-  return on.length ? Math.max(...on) : floorUnder(e.looks?.shape?.shapes, at, yawMdeg);
+  return on.length ? Math.max(...on) : floorUnder(e.looks?.shape, at, yawMdeg);
 }
 
 /** A body's place; `line` (#10926): its thing goes along its line while somebody sits there. */
