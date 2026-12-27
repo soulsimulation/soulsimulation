@@ -199,14 +199,15 @@ test('a backpack goes round its body on the way off and on, not through it', asy
     assert.equal(most, 0, `${kind}: ${most} points of the body are in the pack at ${when.toFixed(2)} s`); }
 });
 test('a backpack goes round what its body lies in, on the way off and on: through none of it, and it never jumps', async () => {
-  for (const [kind, at, far] of [['bed', '', false], ['bed', '', true], ['hammock', '', false], ['hammock', '', true], ['sleeping_mat', '', false], ['bunk', 'lower', false], ['bunk', 'upper', false]] as const) {
-    const thing = entry(kind), solid = solids(thing), got = windows(thing, UP, 0, far, at ? { at } : {}); let was: THREE.Vector3[] = [], most = 0, when = 0, inside = 0, there = 0, stood = false, back = false;
-    for await (const { s, points, parts, model } of frames(got, LOOKS['with a backpack'], 2, IN - .2, LAST - .6, 1 / 30)) {
-      const own = points.filter((_, i) => parts[i] === 'pack'), off = packOf(model)!.userData.off as number; stood ||= off === 1; back = stood && !off;
+  // (`walks`: off at once, m/s, as in a running world; `cut`: lying down given up after so long)
+  for (const [kind, at, far, walks = 0, cut] of [['bed', '', false], ['bed', '', true], ['bed', '', false, 1.3], ['bed', '', false, 0, .5], ['hammock', '', false], ['hammock', '', true], ['hammock', '', false, 0, .5], ['sleeping_mat', '', false], ['sleeping_mat', '', false, 1.3], ['bunk', 'lower', false], ['bunk', 'lower', false, 1.3], ['bunk', 'lower', false, 0, .5], ['bunk', 'upper', false], ['bunk', 'upper', false, 1.3]] as [string, string, boolean, number?, number?][]) {
+    const thing = entry(kind), solid = solids(thing), got = windows(thing, UP, walks, far, { ...(at ? { at } : {}), cut }); let was: THREE.Vector3[] = [], most = 0, when = 0, inside = 0, there = 0, stood = false, off = 0, on = 0;
+    for await (const { s, points, parts, model } of frames(got, LOOKS['with a backpack'], 2, IN - .2, cut ? IN + 4 : LAST - .6, 1 / 30)) {
+      const own = points.filter((_, i) => parts[i] === 'pack'); off = packOf(model)!.userData.off as number; stood ||= off === 1; if (off) on = s;
       own.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = own;
       const n = off ? own.filter((p) => solid.some((b) => b.containsPoint(p))).length : 0; if (n > inside) [inside, there] = [n, s]; }
-    const say = `${kind} ${at}${far ? ', far' : ''}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${inside} points of it in the ${kind} at ${there.toFixed(2)} s`; if (process.env.SHOW) console.log('ROUND', say);
-    assert.ok(stood, say); assert.ok(most < .32, say); assert.equal(inside, 0, say); if (at !== 'upper') assert.ok(back, `${say}: not on their back again`); }
+    const say = `${kind} ${at}${far ? ', far' : ''}${walks ? ', walks off' : ''}${cut ? ', given up' : ''}: on their back ${(on - (cut ? IN + cut : UP)).toFixed(2)} s after getting up, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${inside} points of it in the ${kind} at ${there.toFixed(2)} s`; if (process.env.SHOW) console.log('ROUND', say);
+    assert.equal(stood, !cut, say); assert.ok(most < .32, say); assert.ok(inside <= (walks && at === 'lower' ? 5 : 0), say); /* (past the end post, as they walk away along it) */ if (at !== 'upper') assert.ok(!off && on < (cut ? IN + cut : UP) + 2.6, `${say}: not on their back again`); }
 });
 test('#11395: whoever lies on a mat lies on it with their legs too, and stays as they lie', async () => {
   const mat = entry('sleeping_mat'), args = parseKitArgs({ shapes: shapeInMetres(mat.looks.shape).shapes, round: 0 }); assert.ok(args.success);
