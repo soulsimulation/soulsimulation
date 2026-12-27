@@ -544,12 +544,13 @@ other body slot is a passenger seat), `steer` (a form of this kind, `who` is `ho
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero, 30000 at most), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
 tightest bend, whole millimetres, 1000000 at most; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
-**The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on the
-ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the steer
-to that thing: first who may and every need of the form (a motor that runs), then the driving, whose answer is the act's. It is
-done once the vehicle is under way or refused by the driving's own name (`no-water-route`, `no-way-for-its-size`), never done while it only stands. On level ground a place within 8 m of the thing will do, for the thing
-takes up its own. With no thing named it is refused: it is not driven to whatever is nearest. The form has no run of its own then: no walk, no
-move, no effects.
+**The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on
+the ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the
+steer to that thing: first who may and every need of the form (a motor that runs), then the driving, whose answer is
+the act's. It is done once the vehicle is under way or refused by the driving's own name (`no-water-route`,
+`no-way-for-its-size`), never done while it only stands. On level ground a place within 8 m of the thing will do, for
+the thing takes up its own. With no thing named it is refused: it is not driven to whatever is nearest. The form has no
+run of its own then: no walk, no move, no effects.
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), or to a thing by the form that `steer` names (its `toward`, below), and it goes there with everybody in it, by one rule for every such thing: only where there
