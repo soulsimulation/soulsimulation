@@ -10,6 +10,7 @@ use super::*;
 use replica::effects::{Body, Change, read_id};
 use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::Load;
+use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 
 mod leave_braces;
@@ -375,7 +376,11 @@ fn i11082_a_member_too_short_for_the_part_stands_back_from_the_station_it_shuts(
                 for (at, s) in waits_since(w, 0, parent) {
                     eprintln!("{tag}: {at} {s:?}");
                 }
-                panic!("{tag}: {what}: {left:?} left, {:?} at {:?}", said_on(w, parent), body_at(w, by));
+                panic!(
+                    "{tag}: {what}: {left:?} left, {:?} at {:?}",
+                    said_on(w, parent),
+                    body_at(w, by)
+                );
             }
             pass(w, Duration::from_millis(500));
         }
