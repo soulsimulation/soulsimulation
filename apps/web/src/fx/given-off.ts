@@ -9,19 +9,20 @@ import { declaredState, type Value } from '../../../../packages/form-rules/src/l
 import { givesOff, type GivenOff, type GivesOffRow, type Like } from '../../../../packages/form-rules/src/gives-off.ts';
 import { WIND } from '../atmosphere/wind.ts';
 
-/** As many rows as are drawn, and points in all, on a computer and on a phone; how large a puff may get on the screen, px. */
-export const MOST = { rows: 256, points: 4800, phonePoints: 1200, px: 180, phonePx: 90 };
+/** Points in all, on a computer and on a phone (past that every row has fewer), a phone's share of a row's points, and how
+ *  large a puff may get on the screen, px (and never more than a third of its height: `CAP`). */
+export const MOST = { points: 24000, phonePoints: 3000, phoneShare: 0.5, px: 360, phonePx: 180 };
 /** Points of one row: some for a point, more for each square metre it comes off, and the most. */
-const POINTS: Record<Like, [number, number, number]> = { steam: [40, 26, 180], smoke: [18, 6, 72], sparks: [26, 8, 72], drops: [14, 30, 160] };
+const POINTS: Record<Like, [number, number, number]> = { steam: [90, 30, 200], smoke: [36, 6, 90], sparks: [60, 10, 120], drops: [10, 20, 160] };
 const BODY: Record<Like, number> = { steam: 0, smoke: 1, sparks: 2, drops: 3 };
-const TEXELS = 7;
+const CAP = 0.33, TEXELS = 7;
 /** World time comes round after this, s; a whole number of lives goes into it, so nothing jumps when it does. */
 export const ROUND = 3600;
 const GRAVITY: Partial<Record<Like, number>> = { sparks: 4.2, drops: 9.8 };
 
 /** How many points each row gets: its own number, all less by one share when together they are more than `most`. */
-export function pointsOf(rows: readonly Pick<GivenOff, 'like' | 'over'>[], most: number): number[] {
-  const own = rows.map(({ like, over: [x, z] }) => { const [one, more, top] = POINTS[like]; return Math.min(top, Math.round(one + more * Math.max(x * z / 1e6, Math.max(x, z) / 2000))); });
+export function pointsOf(rows: readonly Pick<GivenOff, 'like' | 'over'>[], most: number, share = 1): number[] {
+  const own = rows.map(({ like, over: [x, z] }) => { const [one, more, top] = POINTS[like]; return Math.round(share * Math.min(top, one + more * Math.max(x * z / 1e6, Math.max(x, z) / 2000))); });
   const all = own.reduce((a, b) => a + b, 0), k = all > most ? most / all : 1;
   return k === 1 ? own : own.map((n) => Math.floor(n * k));
 }
@@ -37,7 +38,7 @@ export const secondsOf = (us: number | bigint) => Number(((typeof us === 'bigint
 const VERT = /* glsl */`
 uniform highp sampler2D uSources; uniform float uSecs, uPx, uCap; uniform vec4 uWindNow;
 attribute vec4 aSeed; attribute float aSource;
-varying vec4 vC; varying float vAdd, vAge; flat varying int vBody;
+varying vec4 vC; varying float vAdd, vAge, vThin; flat varying int vBody;
 #include <fog_pars_vertex>
 float h(float x){ return fract(sin(x * 91.3458) * 47453.5453); }
 void main(){
@@ -52,25 +53,26 @@ void main(){
   float on = clamp((amount - aSeed.w * .0095) * 20., 0., 1.);
   float ang = r4 * 6.2831853, wind = uWindNow.y;
   vec3 p = a0.xyz + a1.xyz * (2. * r1 - 1.) + a2.xyz * (2. * r2 - 1.), side = vec3(cos(ang), 0., sin(ang)), blow = vec3(uWindNow.z, 0., uWindNow.w);
-  float alpha = 1., px = size, sun = 1.;
+  float alpha = 1., px = size, sun = 1.; vThin = 1.;
   if (vBody < 2) {
     float turn = ang + a * (.5 + r3) + sin(a * .7 + r1 * 20.) * .4, up = vBody == 1 ? 1. - .5 * min(1., wind) : 1.;
     p += a3.xyz * (1. - exp(-a * 3.)) / 3. * (.6 + .8 * r2) + vec3(0., rise * a * (.7 + .6 * r3) * up, 0.)
        + vec3(cos(turn), 0., sin(turn)) * spread * sqrt(q) * (.3 + .7 * r2) + blow * (.02 + .09 * wind) * a * a;
-    if (vBody == 0) { px *= .5 + 2.2 * q; alpha = .24 * smoothstep(0., .12, q) * (1. - smoothstep(.45, 1., q)); }
-    else { px *= 1. + 6.5 * q; alpha = .6 * smoothstep(0., .08, q) * (1. - q) * (1. - q); sun = mix(.82, 1., q); }
+    if (vBody == 0) { px *= .5 + 2.2 * q; alpha = .13 * smoothstep(0., .2, q) * (1. - smoothstep(.4, 1., q)); }
+    else { px *= 1. + 6. * q; alpha = .62 * smoothstep(0., .06, q) * pow(1. - q, 1.6); sun = mix(.82, 1., q); }
   } else {
     vec3 v = a3.xyz * (.65 + .7 * r3) + side * spread / life * (.3 + .9 * r1) + vec3(0., rise, 0.);
     p += v * a - vec3(0., .5 * g * a * a, 0.);
     if (g == 0.) p += side * sin(a * 2.3 + r1 * 20.) * spread * .35;
-    if (vBody == 2) { p.y = max(p.y, ground + .01); alpha = (1. - q) * (.55 + .45 * sin(uSecs * (9. + 7. * r1) + r2 * 50.)); }
-    else { alpha = .85 * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
+    if (vBody == 2) { p.y = max(p.y, ground + .01); alpha = (1. - q * q) * (.7 + .3 * sin(uSecs * (9. + 7. * r1) + r2 * 50.)); }
+    else { px = max(size, length(v - vec3(0., g * a, 0.)) * .03); vThin = size / px; alpha = .8 * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
   }
   vec4 mvPosition = viewMatrix * vec4(p, 1.);
   float far = -mvPosition.z, wide = px * projectionMatrix[1][1] * uPx / max(.05, far);
-  // the eye inside a cloud looks through what is right before it, and nothing covers the screen
-  alpha *= on * smoothstep(.6 * px, 2.2 * px + .12, far) * min(1., wide / 1.4);
-  gl_PointSize = clamp(wide, 1.4, uCap);
+  // the eye inside a cloud looks through what is right before it, and nothing covers the screen: what would be larger than
+  // may be is thinner instead. A spark or a drop far off is a small dot, not less than a pixel and a half
+  alpha *= on * smoothstep(.15 * px, .7 * px + .1, far) * min(1., uCap * 1.5 / wide) * (vBody < 2 ? min(1., wide / 1.5) : clamp(wide * vThin / 1.5, .35, 1.));
+  gl_PointSize = clamp(wide, vBody == 2 ? 2. : 1.5, uCap); if (vBody == 3) vThin = max(vThin, 1.5 / gl_PointSize);
   gl_Position = projectionMatrix * mvPosition;
   if (alpha < .003) gl_Position = vec4(2., 2., 2., 1.);
   vC = vec4(a4.rgb * sun, alpha); vAdd = a4.w; vAge = q;
@@ -78,11 +80,11 @@ void main(){
 }`;
 const FRAG = /* glsl */`
 uniform float uDay;
-varying vec4 vC; varying float vAdd, vAge; flat varying int vBody;
+varying vec4 vC; varying float vAdd, vAge, vThin; flat varying int vBody;
 #include <common>
 #include <fog_pars_fragment>
 void main(){
-  vec2 d = gl_PointCoord - .5; if (vBody == 3) d.x *= 2.4;
+  vec2 d = gl_PointCoord - .5; if (vBody == 3) d.x /= vThin;
   float r = dot(d, d) * 4.; if (r > 1.) discard;
   float soft = vBody < 2 ? (1. - r) * (1. - r) : 1. - smoothstep(.3, 1., sqrt(r));
   // by night as dark as the page's smoke, but for what shines of itself
@@ -105,8 +107,9 @@ const colour = new THREE.Color(), v = new THREE.Vector3(), m = new THREE.Matrix4
 export class GivenOffLayer {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private held = new Map<string, Held>();
-  readonly data = new Float32Array(MOST.rows * TEXELS * 4);
-  private texture = new THREE.DataTexture(this.data, TEXELS, MOST.rows, THREE.RGBAFormat, THREE.FloatType);
+  /** Seven texels a row; it grows with the rows. */
+  data = new Float32Array(TEXELS * 4 * 16);
+  private texture = new THREE.DataTexture(this.data, TEXELS, 16, THREE.RGBAFormat, THREE.FloatType);
   private laid = false;
   private phone: () => boolean; private still: () => boolean; private clock: () => number | bigint | null; private day: () => number;
   /** `clock`: the world's time at the moment the picture is made from, µs; null while the page doesn't know it: nothing is drawn.
@@ -120,7 +123,7 @@ export class GivenOffLayer {
     const p = this.points = new THREE.Points(new THREE.BufferGeometry(), material);
     p.name = 'given off: steam, smoke, sparks, drops'; p.frustumCulled = false; p.visible = false; p.renderOrder = 4; p.matrixAutoUpdate = false;
     p.castShadow = p.receiveShadow = false; p.raycast = () => {}; p.userData.cameraTransparent = true; p.userData.noRainCover = true;
-    p.onBeforeRender = (renderer) => { const to = renderer.getRenderTarget(); material.uniforms.uPx.value = (to ? to.height : renderer.getDrawingBufferSize(size).y) / 2; };
+    p.onBeforeRender = (renderer) => { const to = renderer.getRenderTarget(); material.uniforms.uPx.value = (to ? to.height : renderer.getDrawingBufferSize(size).y) / 2; material.uniforms.uCap.value = Math.min(this.phone() ? MOST.phonePx : MOST.px, material.uniforms.uPx.value * 2 * CAP); };
   }
   /** How much is drawn: things, rows and points. */
   get counts() { let rows = 0; for (const h of this.held.values()) rows += h.rows.length; return { things: this.held.size, rows, points: this.points.geometry.getAttribute('position')?.count ?? 0 }; }
@@ -144,10 +147,9 @@ export class GivenOffLayer {
     if (us === null) { this.points.visible = false; return; }
     if (!this.laid) this.lay();
     const u = this.points.material.uniforms;
-    u.uSecs.value = this.still() ? 0 : secondsOf(us); u.uDay.value = this.day(); u.uCap.value = this.phone() ? MOST.phonePx : MOST.px;
+    u.uSecs.value = this.still() ? 0 : secondsOf(us); u.uDay.value = this.day();
     let wrote = false, any = false;
     for (const h of this.held.values()) {
-      if (h.first < 0) continue;
       if (h.timed) { const g = givesOff(h.rows, { state: h.state, fields: h.fields, now_us: us }); if (g.some((x, i) => x.amount !== h.given[i].amount)) { h.given = g; h.last.fill(NaN); } }
       const o = h.obj(), parts = h.part.some(Boolean); let shown = !!o;
       for (let x = o; x && shown; x = x.parent) shown = x.visible;
@@ -165,11 +167,13 @@ export class GivenOffLayer {
     this.laid = true; let row = 0;
     const kept: GivenOff[] = [];
     for (const [, h] of [...this.held.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      h.last.fill(NaN);
-      if (row + h.rows.length > MOST.rows) { h.first = -1; continue; }
-      h.first = row; row += h.rows.length; kept.push(...h.given);
+      h.last.fill(NaN); h.first = row; row += h.rows.length; kept.push(...h.given);
     }
-    const n = pointsOf(kept, this.phone() ? MOST.phonePoints : MOST.points), all = n.reduce((a, b) => a + b, 0), seeds = new Float32Array(all * 4), source = new Float32Array(all);
+    if (row * TEXELS * 4 > this.data.length) {
+      const rows = 2 ** Math.ceil(Math.log2(row)); this.data = new Float32Array(rows * TEXELS * 4); this.texture.dispose();
+      this.points.material.uniforms.uSources.value = this.texture = new THREE.DataTexture(this.data, TEXELS, rows, THREE.RGBAFormat, THREE.FloatType);
+    }
+    const n = pointsOf(kept, this.phone() ? MOST.phonePoints : MOST.points, this.phone() ? MOST.phoneShare : 1), all = n.reduce((a, b) => a + b, 0), seeds = new Float32Array(all * 4), source = new Float32Array(all);
     let k = 0;
     n.forEach((count, s) => { for (let i = 0; i < count; i++, k++) { seeds.set([(i + hash01(i + 0.5)) / count, hash01(i * 3 + 1) * 100, hash01(i * 3 + 2) * 100, (i * 61.803) % 100], k * 4); source[k] = s; } });
     const g = new THREE.BufferGeometry();

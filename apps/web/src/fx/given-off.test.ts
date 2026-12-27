@@ -71,10 +71,11 @@ test('it moves with the part it is on', () => {
 });
 test('many share one draw and one number of points, fewer on a phone; one that goes frees its own', () => {
   const all = (n: number, phone = false) => { const w = world({ us: 0 }, { phone }); for (let i = 0; i < n; i++) { const o = w.thing([i, 0, 0]); w.layer.put(`t${i}`, said([steam, { like: 'smoke', from: [0, 0, 0] }]).def as GivesOffDef, {}, () => o); } w.layer.step(); return w.layer; };
-  assert.equal(all(50).counts.points, 50 * (40 + 18)); assert.ok(all(120).counts.points <= MOST.points); assert.ok(all(50, true).counts.points <= MOST.phonePoints);
-  const l = all(3); l.drop('t1'); l.step(); assert.equal(l.counts.points, 2 * 58); l.clear(); l.step(); assert.equal(l.points.visible, false);
-  const many = all(200); assert.equal(many.counts.things, 200); assert.ok(many.counts.points <= MOST.points, 'more rows than are drawn: the first by name are');
-  assert.deepEqual(pointsOf([{ like: 'steam', over: [0, 0] }, { like: 'steam', over: [2000, 2000] }], 1e6), [40, 144]);
+  assert.equal(all(20).counts.points, 20 * (90 + 36)); assert.ok(all(50, true).counts.points <= MOST.phonePoints); assert.equal(all(3, true).counts.points, 3 * 63, 'a phone draws half of each');
+  const l = all(3); l.drop('t1'); l.step(); assert.equal(l.counts.points, 2 * 126); l.clear(); l.step(); assert.equal(l.points.visible, false);
+  const many = all(400); assert.equal(many.counts.rows, 800); assert.ok(many.counts.points > MOST.points * 0.95 && many.counts.points <= MOST.points, 'each has fewer, none has nothing');
+  assert.equal(many.data[799 * ROW + 3], 1, 'the last row is told to the card too');
+  assert.deepEqual(pointsOf([{ like: 'steam', over: [0, 0] }, { like: 'steam', over: [2000, 2000] }], 1e6), [90, 200]);
 });
 test('it hides nothing from the camera, the pointer, the shadows or the rain', () => {
   const p = world().layer.points; assert.equal(p.userData.cameraTransparent, true); assert.equal(p.castShadow, false); assert.equal(p.material.depthWrite, false);

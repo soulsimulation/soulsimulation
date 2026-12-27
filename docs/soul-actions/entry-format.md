@@ -87,7 +87,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 17 | `roles` | An activity's roles: how much each is needed and where its members may be, and its "now" line, `now` (below) |
 | 18 | `motion` | How a thing moves: `{"how"}`, one of `one_hand`, `two_hands`, `pushed_by_one`, `two_souls`, `wheeled`, `fixed` (below) |
 | 19 | `loose` | How long it lasts once nobody holds or owns it: `{"ever": true}` or `{"us": <microseconds>}` (below) |
-| 20 | `looks` | How it looks: `model` (a look id), `table`, the looks table, and `shape`: the parts of the thing, whole millimetres and millidegrees (below) |
+| 20 | `looks` | How it looks: `model` (a look id), `table`, the looks table, `gives_off`, what comes off it (steam, smoke, sparks, drops), and `shape`: the parts of the thing, whole millimetres and millidegrees (below) |
 | 21 | `text` | The words, by key |
 | 22 | `card` | `text` (one line of purpose; `check` refuses one over 80 characters), optional `category` (one word), `synonyms` (a list of words), `name` (its common name, one to three words: what a thing of the kind is called when it has no title, #8036; a creator's own words for the kind come first) and `parts` (at most 12 named parts, `{name, aka, at}`: `name` and each of `aka` one to three words, `at` a point or slot of the entry; words for that part, never a node, #6449), each word a key of the text table, never the words |
 | 23 | `howtos` | A short chain of this kind's forms, with its words by key |
@@ -1869,6 +1869,35 @@ a window of world time is `tuneNotes`, a pure function of time, so every viewer,
   { "part": "drawer", "field": "open", "do": "slide", "axis": "z", "at": { "true": 280, "false": 0 } }
 ]
 ```
+
+## What a thing gives off
+
+`looks.gives_off` is a list of at most 8 rows, for a thing drawn from shapes and for one with a model of its own alike. A
+row says what comes off, from which spot, and, if it isn't always the same, by which field:
+
+```json
+"gives_off": [
+  { "like": "steam", "from": [180, 240, 0], "out_mm_s": [300, 100, 0], "field": "heat", "range": [80000, 100000], "to": [0, 1000] },
+  { "like": "smoke", "from": [0, 4200, 0], "color": "#8a7f78" },
+  { "like": "sparks", "from": [0, 950, 0], "field": "struck", "at": { "true": 1000, "false": 0 } },
+  { "like": "drops", "from": [0, 2550, 1000], "over": [2900, 0] }
+]
+```
+
+`like` is `steam`, `smoke`, `sparks` or `drops`: how one of them looks and moves, and what every value left out is. `from` is
+the spot, `[x, y, z]` in millimetres in the record's own frame (as `looks.shape`). All else may be left out: `over` `[x, z]`, a patch around the
+spot it comes off (a bath's water, an eave's edge); `part`, the role of a part the spot moves with; `amount` in permille, or a
+`field` with `at`, or with `range` and `to`, as in the looks table; `color` (by day; it darkens with the evening) and `glow`
+in permille, a light of its own; `size_mm`, how large one is as it leaves; `spread_mm`, how far they wander apart; `rise_mm_s`,
+up, or below 0 down (drops and sparks fall by their own weight, and with a speed given keep to it: petals, bubbles);
+`out_mm_s` `[x, y, z]`, thrown this way at first; `lasts_ms`, how long one is seen.
+
+Only the page draws it: nobody gets wet, warm or burnt by it, and nothing catches fire. Smoke and steam go with
+the world's wind. Each puff's place is worked out from the world's time, so a still, a look back and every viewer show the
+same. A phone draws half as many of each, and a page that shows hundreds of such things fewer of every one. A row that can't
+be read is left out and the rest is drawn; the check of a record (`tools/entry/format.mjs`) names the row and the reason
+before it is sent. The plain rules:
+`packages/form-rules/src/gives-off.ts`; the drawing: `apps/web/src/fx/given-off.ts`.
 
 ## The hash, provisional
 

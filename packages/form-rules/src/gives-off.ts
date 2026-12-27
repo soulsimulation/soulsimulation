@@ -33,8 +33,8 @@ const V0: [number, number, number] = [0, 0, 0];
 const START: Record<Like, Omit<GivenOff, 'like' | 'from' | 'over' | 'amount' | 'part'>> = {
   steam: { color: '#eef2f7', glow: 0, size_mm: 70, spread_mm: 130, rise_mm_s: 260, out_mm_s: V0, lasts_ms: 2400, falls: false },
   smoke: { color: '#bdbdba', glow: 0, size_mm: 350, spread_mm: 700, rise_mm_s: 420, out_mm_s: V0, lasts_ms: 10000, falls: false },
-  sparks: { color: '#ffa640', glow: 1000, size_mm: 16, spread_mm: 300, rise_mm_s: 0, out_mm_s: [0, 1800, 0], lasts_ms: 1100, falls: true },
-  drops: { color: '#cfe0ec', glow: 0, size_mm: 14, spread_mm: 10, rise_mm_s: 0, out_mm_s: V0, lasts_ms: 1200, falls: true },
+  sparks: { color: '#ffa640', glow: 1000, size_mm: 22, spread_mm: 300, rise_mm_s: 0, out_mm_s: [0, 1800, 0], lasts_ms: 1100, falls: true },
+  drops: { color: '#cfe0ec', glow: 0, size_mm: 12, spread_mm: 10, rise_mm_s: 0, out_mm_s: V0, lasts_ms: 1200, falls: true },
 };
 const KEYS = ['like', 'from', 'over', 'part', 'amount', 'field', 'at', 'range', 'to', 'color', 'glow', 'size_mm', 'spread_mm', 'rise_mm_s', 'out_mm_s', 'lasts_ms'];
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -72,13 +72,16 @@ export const drawable = (rows: unknown): GivesOffRow[] => (Array.isArray(rows) ?
 
 const asTable = (r: GivesOffRow, part: string): LookRow => ({ part, do: 'steam', field: r.field!, ...(r.at ? { at: r.at } : {}), ...(r.range ? { range: r.range } : {}), ...(r.to ? { to: r.to } : {}) });
 
+/** Steam and smoke off a patch come in puffs as large as the patch makes them: small ones over a bath look like bubbles. */
+const startSize = (r: GivesOffRow, one: number) => (r.over && (r.like === 'steam' || r.like === 'smoke') ? Math.max(one, Math.min(600, Math.round(Math.max(...r.over) / 5))) : one);
+
 /** What each row gives in a state, in the rows' order; `now_us` and `fields` as in `looks`, for a field that changes with time. */
 export function givesOff(rows: readonly GivesOffRow[], input: { state: Record<string, Value>; now_us?: number | bigint; fields?: Record<string, { min?: number | bigint; max?: number | bigint }> }): GivenOff[] {
   const placed = looks({ ...input, table: rows.flatMap((r, i) => (r.field === undefined ? [] : [asTable(r, String(i))])) });
   return rows.map((r, i) => {
     const s = START[r.like], amount = r.field === undefined ? r.amount ?? 1000 : placed[String(i)]?.steam_permille ?? 0;
     return { like: r.like, from: r.from, over: r.over ?? [0, 0], ...(r.part !== undefined ? { part: r.part } : {}), amount: Math.max(0, Math.min(1000, amount)),
-      color: r.color ?? s.color, glow: r.glow ?? s.glow, size_mm: r.size_mm ?? s.size_mm, spread_mm: r.spread_mm ?? s.spread_mm, rise_mm_s: r.rise_mm_s ?? s.rise_mm_s,
+      color: r.color ?? s.color, glow: r.glow ?? s.glow, size_mm: r.size_mm ?? startSize(r, s.size_mm), spread_mm: r.spread_mm ?? s.spread_mm, rise_mm_s: r.rise_mm_s ?? s.rise_mm_s,
       out_mm_s: r.out_mm_s ?? s.out_mm_s, lasts_ms: r.lasts_ms ?? s.lasts_ms, falls: s.falls && r.rise_mm_s === undefined };
   });
 }
