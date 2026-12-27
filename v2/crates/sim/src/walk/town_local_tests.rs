@@ -5826,3 +5826,89 @@ fn i11408_a_house_in_a_hollow_put_down_and_dug_under_is_cut_alone_and_equals_the
         step(&mut t, what, &p, open);
     }
 }
+
+/// #11437: a creator sets a rail 1 m over a dry hollow 2 m deep, long enough to reach its banks and past a seam between
+/// squares; the ground is dug and filled under one end of it, a deck and a pond are laid under its middle and taken
+/// away, and it is raised and lowered. Each edit cuts its own squares alone and leaves the town a whole build gives.
+#[test]
+fn i11437_a_rail_in_a_hollow_and_what_is_laid_under_it_are_cut_alone_and_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = (16, -88);
+    let hollow = |px: i64, pz: i64| {
+        let out = 400 * ((px - x).abs() - 7).max((pz - z).abs() - 7).max(0);
+        -(2_000 - out).max(0)
+    };
+    let mut t = town_of(&with_terrain(&w.text, &hollow));
+    t.prepare_classes(CLASSES).unwrap();
+    let rail = new_id(&t, 900);
+    // Whether the rail stops a body: the ground under its middle is off the ground there is to stand on.
+    let step = |t: &mut Town, what: &str, p: &Part, shut: bool| {
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what}: cut alone, not whole ({why:?})");
+        let mut w = whole_of(t);
+        let d = differences(t, &mut w, 40);
+        assert!(d.is_empty(), "{what}: the town equals the whole: {d:?}");
+        let holds = t.surfaces[&t.ground].holds([x * M, z * M]);
+        assert_eq!(!holds, shut, "{what}: shut under the rail");
+    };
+    let at = |y: i64| Vec3::new(x * M, y * 1000, z * M);
+    let set = Change::Create {
+        node: rail,
+        kind: box_kind(&t),
+        pose: on_ground(&t, at(-1_000)),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, 11_000, 50, 0, 0, 100, 1, 0])]),
+        )]),
+    };
+    let p = part(&t, vec![set]);
+    step(&mut t, "a rail set 1 m over it", &p, true);
+    let (side, rows) = tile_rows(&t);
+    for (what, dx, by, shut) in [
+        ("dug at one end", 6, -700, true),
+        ("filled at one end", 6, 1_500, true),
+        ("dug under the middle", 0, -1_200, false),
+        ("filled over the rail", 0, 1_600, false),
+        ("put back", 0, 0, true),
+    ] {
+        let under = |px: i64, pz: i64| {
+            let near = (px - (x + dx) * 1000).abs().max((pz - z * 1000).abs()) <= 3_000;
+            if near { by } else { 0 }
+        };
+        let (Value::Array(land), _) = bumped(side, &rows, &under) else {
+            unreachable!()
+        };
+        let p = land_as(&t, land);
+        step(&mut t, what, &p, shut);
+    }
+    let floor = building_kinds(&t).0;
+    for (what, y, shut) in [
+        ("a deck under the rail", -1_900, true),
+        ("a deck at the rail's height, a floor of its own", -850, true),
+        ("a deck at level 0 over the rail", 100, false),
+    ] {
+        let p = platform(&t, &floor, at(0), (2_000, 2_000), y, 910);
+        step(&mut t, what, &p, shut);
+        let deck = new_id(&t, 910);
+        let p = part_on(&t, deck, vec![Change::Remove { node: deck }]);
+        step(&mut t, "the deck taken away", &p, true);
+    }
+    let rows = tile_rows(&t).1;
+    let (p, _) = landform(&t, 920, (x, z), 3, 0, Some(-1_500));
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "a pond laid under it: cut alone ({why:?})");
+    let mut w = whole_of(&t);
+    assert!(
+        differences(&mut t, &mut w, 40).is_empty(),
+        "a pond under it"
+    );
+    let p = unlandform(&t, new_id(&t, 920), rows);
+    step(&mut t, "the pond taken away", &p, true);
+    for (y, shut) in [(-150, false), (-1_600, true), (-1_000, true)] {
+        let p = put_at(&t, rail, on_ground(&t, at(y)));
+        step(&mut t, &format!("the rail at {y} mm"), &p, shut);
+    }
+    let p = part_on(&t, rail, vec![Change::Remove { node: rail }]);
+    step(&mut t, "the rail taken away", &p, false);
+}
