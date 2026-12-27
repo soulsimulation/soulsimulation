@@ -6,6 +6,7 @@
 // a procedural activity frame eases in after it, or crossfades from the one before. It observes the record only:
 // where the body is stays the engine's; only how it is posed over the next second follows the change.
 import { activityFrame, ACTIVITY_OVERLAYS, FACE_DOWN, LYING, type ActivityFrame, type HandGoal, type OwnShare } from './activity-poses.ts';
+import { CLIP_BODY } from './clip-library.ts';
 
 /** The posture an activity holds the body in. */
 export type PostureKind = 'stand' | 'back' | 'front' | 'seat' | 'ground';
@@ -49,21 +50,23 @@ export type PostureNow = { rise?: number; tilt?: { act: string; k: number }; fla
 export type PostureChange = { from: string; fromBase?: string; to: string; age: number; fromAge?: number; fromWalk?: { weight: number; distance: number }; before?: PostureChange; timing?: { start: number; contact: number; land: number } };
 
 const S = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
+/** Lying by a clip (lie, nap): the clip has the whole body on its back, and its own frame beside it tips the body over twice. */
+const clipLies = (a: string) => LYING.has(a) && CLIP_BODY.has(a);
 type Phase = { s: number; at: (u: number) => Omit<PostureNow, 'settle'> & { settle?: number } };
 
 /** The phases a change is drawn in, one after the other. */
 function phasesOf(c: PostureChange, base: string | undefined): Phase[] {
   const from = postureKind(c.from, c.fromBase), to = postureKind(c.to, base);
   if (from === to) return [];
-  const flat: Phase = { s: FLATTEN, at: (u) => ({ flat: { act: c.from, k: 1 - S(u) } }) };
+  const flat: Phase = { s: FLATTEN, at: (u) => clipLies(c.from) ? { rise: 0 } : { flat: { act: c.from, k: 1 - S(u) } } };
   const up = (s: number): Phase => ({ s, at: (u) => ({ rise: S(u) }) }), down = (s: number): Phase => ({ s, at: (u) => ({ rise: 1 - S(u) }) });
   const tiltDown = (s: number): Phase => ({ s, at: (u) => ({ tilt: { act: c.to, k: S(u) } }) });
   const tiltUp = (s: number): Phase => ({ s, at: (u) => ({ tilt: { act: c.from, k: 1 - S(u) } }) });
   const settle: Phase = { s: ACT_BLEND, at: (u) => ({ settle: S(u) }) };
   if (from === 'back' && to === 'front') return [flat, up(TURN_RISE), tiltDown(TURN_TILT)];
-  if (from === 'front' && to === 'back') return [tiltUp(TURN_TILT), down(TURN_RISE), settle];
+  if (from === 'front' && to === 'back') return [tiltUp(TURN_TILT), down(TURN_RISE), ...(clipLies(c.to) ? [] : [settle])];
   if (from === 'back' && to === 'stand') return [flat, up(GET_UP), settle];
-  if (to === 'back' && from === 'stand') return [down(LIE_DOWN), settle];
+  if (to === 'back' && from === 'stand') return clipLies(c.to) ? [down(LIE_DOWN)] : [down(LIE_DOWN), settle];
   if (to === 'front' && from === 'stand') return [tiltDown(TILT)];
   if (from === 'front' && to === 'stand') return [tiltUp(TILT), settle];
   // Seats: the old engine published its own 'sit-down' / 'stand-up' phases, drawn as they are; a record without them
@@ -87,7 +90,7 @@ function drawn(c: PostureChange, base: string | undefined, age: number): Posture
 export function postureNow(c: PostureChange | undefined, act: string, base?: string, clock?: { time: number; id: string }): PostureNow | null {
   if (!c || c.age < 0 || MOVING.has(act)&&!['back','front'].includes(postureKind(c.from,c.fromBase))) return null;
   const frozen = (a: string, ago: number) => clock ? activityFrame(a, c.fromBase ?? 'idle', clock.time - ago, clock.id) : null;
-  const settle = (k: number): PostureNow => postureKind(c.to, base) === 'back' ? { settle: k, flat: { act: c.to, k }, ...(clock ? { frame: blendFrames(null, activityFrame(c.to, base ?? 'idle', clock.time, clock.id), k) } : {}) } : { settle: k };
+  const settle = (k: number): PostureNow | null => clipLies(c.to) ? null : postureKind(c.to, base) === 'back' ? { settle: k, flat: { act: c.to, k }, ...(clock ? { frame: blendFrames(null, activityFrame(c.to, base ?? 'idle', clock.time, clock.id), k) } : {}) } : { settle: k };
   const b = c.before;
   if (b) {
     const elapsed = b.age - c.age;
@@ -113,7 +116,7 @@ export function postureNow(c: PostureChange | undefined, act: string, base?: str
       if (origin.flat) {
         const frame = origin.frame ?? blendFrames(null, frozen(origin.flat.act, c.age + (origin.flat.ago ?? 0)), origin.flat.k);
         if (to === 'back') {
-          if (c.age < ACT_BLEND) return { settle: 0, flat: { act: c.to, k: 1 }, frame: blendFrames(frame, clock ? activityFrame(c.to, base ?? 'idle', clock.time, clock.id) : null, S(c.age / ACT_BLEND)) };
+          if (c.age < ACT_BLEND && !clipLies(c.to)) return { settle: 0, flat: { act: c.to, k: 1 }, frame: blendFrames(frame, clock ? activityFrame(c.to, base ?? 'idle', clock.time, clock.id) : null, S(c.age / ACT_BLEND)) };
           return null;
         }
         if (c.age < FLATTEN) return { settle: 0, flat: { act: origin.flat.act, k: origin.flat.k * (1 - S(c.age / FLATTEN)) }, frame: blendFrames(null, frame, 1 - S(c.age / FLATTEN)) };
