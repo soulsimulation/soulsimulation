@@ -111,6 +111,20 @@ its place, one at a time and each once in a lift, and the crew stands until it h
 something, sits or may not know of the part is sent, and nobody while the build waits for somebody who isn't in it or
 for more to join.
 
+A build whose crew holds a part and gets nothing done with it finds its own way out, whatever stopped it and whatever
+it says of it (#11485). After 90 s of world time, so that a step's own way on, after a minute at most, goes first, the
+crew sets the part down where it is, if it came a metre or more with it and the ground there is bare, level and free.
+Otherwise it carries the part, still held, back to where it lay, or to the nearest such ground within 10 m that the
+build doesn't need, and sets it down there. The place is passed over until something about it has changed, or for a
+minute, then for two, four and so on, half an hour at most. Another crew of the build is asked first. Where there is no
+such ground the build says so once, the crew holds the part and its ordinary step goes on being asked, and the ground
+is looked over again after a minute, then two, four and so on. A part kept in its crew's hands after its walk was
+broken off, because somebody stands where it would come down or no ground near takes it, is carried on like that too.
+None of it while the build waits for somebody who isn't in it or for more to join, nor while its crew is at something,
+however long that takes; one who holds a standing part and comes to stand elsewhere has got something done too. A crew
+that takes an assembly apart does the same, and its part then lies there, out of its place. Each time,
+`souls:member-waiting` says `member.backs-out`: what is done, how long nothing had got done, and which step had failed.
+
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
