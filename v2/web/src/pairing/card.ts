@@ -4,6 +4,9 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const params = new URLSearchParams(location.search);
 const code = params.get('code') ?? '', request = params.get('request');
 let session: BrowserSession | null = null, generation = 0;
+/** The card on screen says that this login acts as an operator of the site: only then does Approve send that it did. */
+let operator = false;
+const SOUL_WARN = $('warn').textContent;
 let unsubscribe: (() => void) | undefined;
 const person = () => $<HTMLInputElement>('person').value.trim();
 function invalidate() {
@@ -12,6 +15,7 @@ function invalidate() {
   $('who').hidden = !localTestSignIn(location.href);
   $<HTMLButtonElement>('approve').disabled = true; $('decline').hidden = true;
   for (const id of ['code', 'device', 'label', 'soul', 'age', 'connected']) $(id).textContent = '';
+  operator = false; $('soul-label').textContent = 'Soul'; $('warn').textContent = SOUL_WARN;
 }
 async function post(path: string, body: Record<string, unknown>) {
   const owned = session, attempt = generation;
@@ -29,9 +33,17 @@ async function show() {
   if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
-    $('heading').textContent = 'Connect this computer to your account';
+    const asOperator = r.operator === true;
+    $('heading').textContent = asOperator ? 'A computer is asking to act as an operator of this site for you' : 'Connect this computer to your account';
     $('code').textContent = r.confirm; $('device').textContent = r.device.name; $('label').textContent = r.agentLabel;
-    $('soul').textContent = 'Your account: this agent may list and adopt your Souls without another code.';
+    $('soul').textContent = asOperator
+      ? "For 30 days it will be able to edit every world of this site as its operator: build, undo, and upload and remove files. Each world's creator sees what it changed."
+      : 'Your account: this agent may list and adopt your Souls without another code.';
+    if (asOperator) {
+      $('soul-label').textContent = 'Allows';
+      $('warn').textContent = "Approve only if you started this yourself, on a machine you control, and the code below matches the code on your own screen. Anyone who sent you this link can be asking for your operator's rights.";
+    }
+    operator = asOperator;
     const seconds = Math.max(0, (Date.now() - r.createdAt) / 1000);
     $('age').textContent = `${age(seconds)}${seconds > 86400 ? ' — an older request; check carefully that you started it' : ''}`;
     $('connected').textContent = r.status === 'pending' ? 'Waiting for your approval. You can disconnect this agent on your account page.' : r.status;
@@ -54,9 +66,9 @@ $('approve').onclick = async () => {
   if (!session) return;
   $<HTMLButtonElement>('approve').disabled = true;
   try {
-    const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
-    $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : 'Approved. The device now holds your Soul.'
-      : `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
+    const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true, ...(operator ? { operator: true } : {}) });
+    $('said').textContent = status === 200 ? operator ? 'Approved. This computer can now act as an operator of this site for 30 days.' : request ? 'Approved. This computer can now connect to your account.' : 'Approved. The device now holds your Soul.'
+      : body.refused === 'not-an-operator' ? 'Refused: this account is not an operator of this site.' : `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
   } catch (e) { $('said').textContent = (e as Error).message; }
 };
 // First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.

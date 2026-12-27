@@ -20,9 +20,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   process ends at once, exit 88, `clock-panicked`, the panic's words its last line. The auditor's fault lines (`worldd: audit: Fault { … }`) are
   printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
-  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
-  stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more
-  nodes>)` when there were more (souls#7956). Timers a checkpoint carried on nodes since gone are cleared once as
+  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A pass
+  has one line for each fault name, the first found, ending `(N <name> this pass; also on <two more nodes>)` when there
+  were more (souls#7956). A line that says what the pass before said is not printed again: a fault that stands is in the
+  journal once after a start, and again when it changes (#11380). Timers a checkpoint carried on nodes since gone are cleared once as
   the world starts, one line each: `worldd: timer-orphan-cleared: timer <id> on <node>, a node not in the zone, …`.
 - **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
   stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
@@ -38,6 +39,18 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   each (`worldd: edit-check.ground-whole: …: <why>`). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
+- **The edit checker's ground, looked at** (#10130). At most once an hour, and only after edits or a load put down
+  have changed ground, floors or buildings, a world compares the ground its edit checker keeps with one built whole
+  from the same world. The journal has one line for each look, and `health.json`'s `edit_check.compared` counts the
+  finished ones (`count`, `differ`, `last_ms`). `edit-check.town-compared`: the same, nothing to do.
+  `edit-check.town-not-compared`: too little memory was left; the world asks again by itself.
+  `edit-check.town-differs`: an engine fault. Edits may be allowed or refused by a ground that is not the world's, and
+  the look mends nothing; the place is right again once an edit has that part, or the whole ground, built anew.
+  Report the whole line, which names the first difference and mostly its place, with the edits before it. The next
+  start builds the ground whole from the world's own record, which the fault doesn't touch. The walkers' ground mostly
+  took the same part: look whether somebody walks through something there, or is stopped by nothing. If not, the world
+  needn't be started again for this alone; if so, only an edit there or a start mends it. An edit wrongly allowed
+  before stays as it was made. `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
   each sends, and the read-only command that counts them since a release, with the reasons (#5640).
 - **Exit 87, `disk-failed`.** The world's log or text store failed to write (`worldd: disk-failed: <reason>` in the

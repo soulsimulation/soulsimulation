@@ -474,15 +474,23 @@ pub fn named<'a>(library: &'a [Move], tree: &Tree, mv: &Name) -> Option<Cow<'a, 
     there.or_else(|| own_moves::find(tree, mv).map(Cow::Owned))
 }
 
-/// The body a role's move is made at, `other` being the member it is aimed at: a movement of a creator's kind that reaches
-/// with the hand touches nobody, so it is made at `body` itself (#10933). Every other move is made at `other`.
-pub fn made_at(mv: &Move, body: Id, other: Id) -> Id {
+/// Whether a role's move is made at the other member. A movement of a creator's kind that reaches with the hand touches
+/// nobody, so it is made at the member's own body (#10933); so is one of several in order (`listed`, #10932) whose entry
+/// names no point of another's body, as a handshake's or a hug's does (a clap, a cheer). Every other is made at the other.
+pub fn at_other(mv: &Move, listed: bool) -> bool {
+    let nowhere = ["souls:surface", "souls:contact"].contains(&mv.contact.as_str());
     let own = own_moves::parts(mv.name.as_str()).is_some();
-    if own && mv.effector != Effector::Aim {
-        body
-    } else {
-        other
-    }
+    mv.effector == Effector::Aim || !(own || listed && nowhere)
+}
+
+/// Whether a role's move touches the other member: made at it ([`at_other`]), and more than turned to it (a wave).
+pub fn touches(mv: &Move, listed: bool) -> bool {
+    mv.effector != Effector::Aim && at_other(mv, listed)
+}
+
+/// The body a role's move is made at, `other` being the member it is aimed at ([`at_other`]).
+pub fn made_at(mv: &Move, listed: bool, body: Id, other: Id) -> Id {
+    if at_other(mv, listed) { other } else { body }
 }
 
 fn timer_name() -> Name {
@@ -541,6 +549,13 @@ impl Moves {
         self.live
             .get(&instance)
             .and_then(|l| l.afar.as_ref().map(|(_, w)| w.as_str()))
+    }
+
+    /// Whether move `instance` in progress reaches the thing it is made at, and does not only aim at it.
+    pub fn reaches(&self, instance: Instance) -> bool {
+        self.live
+            .get(&instance)
+            .is_some_and(|l| l.mv.effector != Effector::Aim)
     }
 
     /// The controller driver move `instance` in progress holds its resources under.

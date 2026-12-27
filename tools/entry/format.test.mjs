@@ -462,6 +462,11 @@ test('#10154: an argument may state the value it has when the act leaves it out,
   for (const v of ['king', 0, null]) assert.deepEqual(at({ type: 'value', of: ['queen', 'rook'], default: v }), [D], `value ${JSON.stringify(v)}`);
   for (const type of ['thing', 'slot', 'text', 'part', 'placement']) assert.deepEqual(at({ type, default: 0 }), [D], `${type}: no value to state`);
   assert.deepEqual(at({ type: 'count', default: 0 }, 'timer'), [D], 'no Soul leaves out the argument of a timer\'s form');
+  // #11272: a thing left out is who acts, and only that; its selector may stand beside it
+  const select = { of: 'things', in: 'here', anchor: 'me', order: 'nearest', rank: 1 };
+  for (const take of [{ type: 'thing', default: 'me' }, { type: 'thing', default: 'me', select }]) assert.deepEqual(at(take), []);
+  for (const v of ['this', 'chair', true]) assert.deepEqual(at({ type: 'thing', default: v }), [D], `thing ${v}`);
+  assert.deepEqual(at({ type: 'thing', default: 'me' }, 'timer'), [D]);
 });
 
 test('#8300: a moving part turns as its looks draw it, and a point names a part it declares', () => {
