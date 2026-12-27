@@ -80,6 +80,19 @@ impl Forms {
             .collect()
     }
 
+    /// Whether the `posture` field of `body`'s kind says that it does not stand.
+    pub fn is_down(&self, tree: &Tree, body: Id) -> bool {
+        let read = || {
+            let node = tree.node(tree.handle(body)?)?;
+            let field = of_kind(&self.postures, node.kind().as_str())?;
+            let Value::Text(word) = node.fields().get(field)? else {
+                return None;
+            };
+            Some(word.as_str().rsplit(':').next() != Some(STAND))
+        };
+        read().unwrap_or(false)
+    }
+
     /// Whether the run `body` is in put it in the posture it has: a stage of its own form that is over set `field` to
     /// `now`. What an act sets only at its end (a walk to a place, then a sit) it has not set yet.
     fn keeps(&self, body: Id, field: u64, now: &Value) -> bool {

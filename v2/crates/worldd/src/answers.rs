@@ -5019,6 +5019,10 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take.
+            if crate::words::form(&intent) == crate::words::Form::Other {
+                b.ends_lead(body);
+            }
             // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
             self.forms.acted(body);
         }
@@ -10636,6 +10640,12 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        // #11441: where its open builds work, before anybody lies down in this step.
+        if let Some(grounds) =
+            (self.engine.as_mut()).and_then(|e| e.grounds_changed(self.replica.tree(), b, now))
+        {
+            b.work_on(grounds, now);
+        }
         let engine = self.engine.as_ref().map(Engine::hand_rules);
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
         b.hands_in(self.replica.tree(), rules);
@@ -10798,6 +10808,10 @@ impl Clock {
                 self.forms.forms.running(body)
                     || self.forming.iter().any(|(_, act, ..)| act.body == body)
             });
+            // #11082: an act that somebody in a build's way is at, and one that goes on until they stop it.
+            let forms = &self.forms.forms;
+            let tree = self.replica.tree();
+            e.those_asked(|body| (forms.running(body), forms.is_down(tree, body)));
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -10813,6 +10827,10 @@ impl Clock {
                 },
                 &place_walks,
             );
+            for body in e.acts_to_end() {
+                let tree = self.replica.tree();
+                self.forms.leave(tree, Some(&mut *b), body, None, now);
+            }
             // #8641: a member's step with its load is a crew's walk too.
             e.tell_laden(b);
             let (mut taken, walked) =
@@ -11435,14 +11453,17 @@ impl Clock {
                     if let (engine::Verb::Steer, Some(t)) = (a.verb, a.target) {
                         e.steer_leaves(t, self.forms.forms.comers(t).collect());
                     }
-                    e.act_told(
-                        self.replica.tree(),
-                        &mut b.runner.controller,
-                        &mut b.slots,
-                        &b.town,
-                        &a,
-                        now,
-                    )
+                    match e.site_free(self.replica.tree(), b, &a, now) {
+                        Err(taken) => Err(taken),
+                        Ok(()) => e.act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        ),
+                    }
                 }
                 _ => Err(Told::from(Refusal {
                     name: "engine-acts-off",
