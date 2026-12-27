@@ -462,7 +462,7 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             h.send_for("eden:yoga", Some(me), BTreeMap::new(), 3_600_000_000);
         }
         (Some((h, Past::HoldsHands)), Some(me)) => {
-            let kind = "eden:hold_hands";
+            let kind = "eden:hold_hands_activity";
             let role = Value::Text(Name::new("eden:one").unwrap());
             let to = Value::Array(vec![me.to_value()]);
             let offer = BTreeMap::from([(1, pinned_activity(w, kind)), (2, role), (3, to)]);
@@ -1468,9 +1468,6 @@ fn shade_goes_up(tag: &str, stands: (i64, i64), past: Past) {
         let body = content("body/humanoid.json");
         assert!(body.contains(RESTS.0));
         more.push(("humanoid", body.replacen(RESTS.0, RESTS.1, 1)));
-    }
-    if past == Past::HoldsHands {
-        more.push(("hold_hands", content("together/hold_hands.json")));
     }
     let plan = ("shade_site", &more[..]);
     let lay = |label: &str| {
