@@ -34,7 +34,8 @@
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
-//!   (`token.refused`), and the Soul is unconnected. A revoke takes the Soul to no other device.
+//!   (`token.refused`), and the Soul is unconnected. A revoke takes the Soul to no other device, and the Soul's
+//!   approvals end with it, refused `declined`: the owner approves whichever device connects next.
 //! - My Souls (W11, #2749): each Soul's world, name, description and picture, and its retirement: see [`souls`].
 //! - Wrong short codes are counted per account: [`GUESSES_MOST`] in [`GUESS_WINDOW`] seconds, then every code is
 //!   refused `code-guesses` until the window passes.
@@ -1167,6 +1168,16 @@ impl Pairing {
                 }
             }
             ("approved", Some(grant)) => {
+                // A retired Soul gets no key. Read under this lock, which a retire takes too: none comes in between.
+                match db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE grant_text=?1 AND retired_at IS NOT NULL)",
+                    params![grant],
+                    |r| r.get(0),
+                ) {
+                    Ok(false) => {}
+                    Ok(true) => return refused("soul-retired"),
+                    Err(_) => return failed("store"),
+                }
                 let code: String = match db.query_row(
                     "SELECT code FROM pair_requests_v1 WHERE secret_hash=?1",
                     params![to_hex(&hash)],
@@ -1300,8 +1311,10 @@ impl Pairing {
                 {
                     self.owe(Some(&authority.world));
                     let db = self.db.lock().expect("the store");
+                    // Approved once more while its sealed copy is kept, so while its token is the one its grant holds.
                     if let Err(e) = db.execute(
-                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'",
+                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'
+                            AND secret_hash IN (SELECT secret_hash FROM pair_handed_v1)",
                         params![to_hex(&hash)],
                     ) {
                         // Its token is in no file its world reads, so the request is lost, not unsafe: asked again.
@@ -1445,8 +1458,8 @@ impl Pairing {
         rows.collect::<Result<_, _>>().map_err(|_| "store")
     }
 
-    /// `account` revokes its Soul `grant`: the token's hash leaves the store and the gateway's tokens file, and the
-    /// Soul is unconnected. Revoking an unconnected Soul changes nothing and is not refused.
+    /// `account` revokes its Soul `grant`: the token's hash leaves the store and the gateway's tokens file, its
+    /// approvals end, and the Soul is unconnected. Revoking a Soul with neither changes nothing and is not refused.
     pub fn revoke(&self, account: &str, grant: &str) -> Result<(), &'static str> {
         match self.soul_of(grant)? {
             None => return Err("unknown-soul"),
@@ -1455,19 +1468,28 @@ impl Pairing {
             }
             Some(_) => {}
         }
-        let db = self.db.lock().expect("the store");
-        let worlds = Self::worlds_of(&db, grant)?;
-        db.execute(
+        let mut db = self.db.lock().expect("the store");
+        let tx = db.transaction().map_err(|_| "store")?;
+        let worlds = Self::worlds_of(&tx, grant)?;
+        tx.execute(
             "UPDATE paired_souls_v1 SET device = NULL, token_hash = NULL WHERE grant_text = ?1 AND account = ?2",
             params![grant, account],
         )
         .map_err(|_| "store")?;
-        db.execute(
+        tx.execute(
             "DELETE FROM paired_world_tokens_v1 WHERE grant_text=?1",
             params![grant],
         )
         .map_err(|_| "store")?;
-        Self::forget_handed(&db, grant).map_err(|_| "store")?;
+        // One lock for this and for a poll, so an approval gives its key before a revoke, which ends the key, or none.
+        tx.execute(
+            "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'declined'
+              WHERE grant_text = ?1 AND state = 'approved'",
+            params![grant],
+        )
+        .map_err(|_| "store")?;
+        Self::forget_handed(&tx, grant).map_err(|_| "store")?;
+        tx.commit().map_err(|_| "store")?;
         self.publish_removal(&db, &worlds, false, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")
         })?;

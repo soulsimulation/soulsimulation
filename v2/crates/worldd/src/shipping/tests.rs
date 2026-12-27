@@ -549,10 +549,12 @@ fn i10474_a_running_shipper_takes_no_more_than_its_next_piece_needs() {
     let mark = s.mark();
     store.refuses("part/");
     let taken = Arc::new(AtomicU64::new(0));
-    let running = s.run(AtHand {
-        taken: Arc::clone(&taken),
-        end: 20,
-    });
+    let running = s
+        .run(AtHand {
+            taken: Arc::clone(&taken),
+            end: 20,
+        })
+        .expect("a thread");
     let need = SEAL_BYTES as u64 >> 20;
     for _ in 0..600 {
         if taken.load(Ordering::SeqCst) >= need {
