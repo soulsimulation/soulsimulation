@@ -1,6 +1,6 @@
 // #11366: whoever lies down turns to the way they will lie as they go down, in the live page too. The world says which place it is
-// only as it hands the body in, about a second after the start; the page has drawn part of the way by then.
-import { readFileSync } from 'node:fs';
+// only as it hands the body in, about a second after the start; the page has drawn part of the way by then. #11539: whoever sits down too.
+import { globSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
@@ -10,6 +10,7 @@ import { TICK_US } from './takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, DEG = 180 / Math.PI, rot = [Q, 0, 0, 0], us = (s: number) => T0 + Math.round(s * 1e6);
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
+const ROOT = new URL('../../../../', import.meta.url);
 const turnBy = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * DEG;
 
 /** The way to a place from `a` rad round it, as a take has it: 0 along +x. */
@@ -19,7 +20,7 @@ const towards = (a: number) => Math.atan2(-Math.cos(a), -Math.sin(a));
  *  `into`: the world hands them into this place of the thing instead, which lies the other way round; `cut`: it is broken off then, s after its start;
  *  `steps`: it walks a step first. */
 function played(kind: string, from: number, looks: number, starts: number, { off = .9, into, cut, steps }: { off?: number; into?: number; cut?: number; steps?: boolean } = {}) {
-  const entry = JSON.parse(readFileSync(new URL(`../../../../content/kinds/rest/${kind}.json`, import.meta.url), 'utf8')), slots = Object.values(entry.slots) as any[], slot = slots[0]; if (into) slots[into - 1].yaw_mdeg = (slot.yaw_mdeg ?? 0) + 180_000;
+  const [file] = globSync(`content/kinds/*/${kind}.json`, { cwd: ROOT }), entry = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8')), slots = Object.values(entry.slots) as any[], slot = slots[0]; if (into) slots[into - 1].yaw_mdeg = (slot.yaw_mdeg ?? 0) + 180_000;
   const turn = (a: number) => [Math.round(Math.cos(a / 2) * Q), 0, Math.round(Math.sin(a / 2) * Q), 0], yaw = (slot.yaw_mdeg ?? 0) / 1000 / DEG, [px, , pz] = slot.at_mm.map((v: number) => v * 1000);
   const stand = [Math.round(px + Math.sin(yaw + from) * off * 1e6), 0, Math.round(pz + Math.cos(yaw + from) * off * 1e6)], there = -towards(yaw + from), facing = turn(there + looks), by = steps ? 1.14 : 1, rests = [Math.round(px + (stand[0] - px) * by), 0, Math.round(pz + (stand[2] - pz) * by)];
   const body = (in_: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, ...(in_ ? { parent: 'w.5', slot: into ?? 1, rot: turn(yaw + (into ? Math.PI : 0)) } : { parent: 'w.0', pos: rests, rot: facing }) });
@@ -36,7 +37,7 @@ function played(kind: string, from: number, looks: number, starts: number, { off
   for (let n = 0; n < 14; n++) {
     const a = T0 + n * PART, z = a + PART, here = (t: number) => t >= a && t < z;
     const way = [...samples.filter((x) => here((x as number[])[3])), ...(cut === undefined && here(C + TICK_US) ? [['b.7', 'w.5', into ?? 1, C + TICK_US, 0, 0, 0]] : [])], at = way.at(-1) as number[] | undefined;
-    b.receive({ t: 'part', p: { number: n, from: a, to: z, removed: [], samples: way, moves: [S, X].filter(here).map((t) => ({ body: 'b.7', name: 'souls:lie', target: 'w.5', start: S, ends: [C, C + 600_000], run: 'r.1', ...(t === X ? { ended: { at: X } } : {}) })), nodes: !at ? [] : at[2] === null ? [goes(at)] : [body(true, null)] } } as never);
+    b.receive({ t: 'part', p: { number: n, from: a, to: z, removed: [], samples: way, moves: [S, X].filter(here).map((t) => ({ body: 'b.7', name: `souls:${slot.posture}`, target: 'w.5', start: S, ends: [C, C + 600_000], run: 'r.1', ...(t === X ? { ended: { at: X } } : {}) })), nodes: !at ? [] : at[2] === null ? [goes(at)] : [body(true, null)] } } as never);
     for (let t = a - PLAY_DELAY * TICK_US; t < z - PLAY_DELAY * TICK_US; t += TICK_US) {
       const tick = t / TICK_US, c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick); if (!c) continue;
       const e = Object.values(sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities).find((x) => x.activity !== undefined); if (e) out.push({ s: (t - T0) / 1e6, yaw: e.yaw, p: e.p, does: e.activity });
@@ -79,5 +80,28 @@ test('broken off before the world hands it in: it turns to the way the world has
       assert.ok(turnBy(then(all, starts + cut + 1.4), faces) < 1, `${kind}, broken off at ${cut} s: still turning 1.4 s later, ${w}`);
     });
     assert.ok(by < TICK_MOST, `${kind}, broken off at ${cut} s: ${what}`);
+  }
+});
+
+// a sofa's seats all face one way, a chess table's two face each other
+for (const kind of ['sofa', 'chess_table']) test(`${kind}: the body turns to the way it will sit as it sits down, and sits down from the start`, () => {
+  const { by, what } = most(kind, { off: .4 }, (all, starts, w) => {
+    const left = turnBy(then(all, starts + .6), all.at(-1)!.yaw); assert.ok(left < 1, `${left.toFixed(0)} degrees still to turn 0.6 s after it began, ${w}`);
+    assert.equal(all.find((x) => x.s >= starts + .05)!.does, 'sit', `it stands on after it began, ${w}`);
+  });
+  assert.ok(by < TICK_MOST, what);
+});
+test('handed into another seat than the page thought, which faces the other way: it turns on into that one, without a jump', () => {
+  let turned = 0;
+  const { by, what } = most('sofa', { into: 2 }, (all, starts, w) => {
+    const sits = all.at(-1)!.yaw; if (turnBy(then(all, starts + .65), sits) > 170) turned++;
+    assert.ok(turnBy(then(all, starts + 1.15 + .65), sits) < 1, `not turned into its seat 0.65 s after it was handed in, ${w}`);
+  });
+  assert.ok(turned > 10, `the page thought of the other seat only ${turned} times: nothing was tried`); assert.ok(by < TICK_MOST, what);
+});
+test('a sit broken off before the world hands it in: it turns to the way the world has it, without a jump', () => {
+  for (const cut of [.1, .35, .8, 1.1]) {
+    const { by, what } = most('sofa', { cut }, (all, starts, w, from) => assert.ok(turnBy(then(all, starts + cut + 1.4), towards(from)) < 1, `broken off at ${cut} s: not turned back 1.4 s later, ${w}`));
+    assert.ok(by < TICK_MOST, `broken off at ${cut} s: ${what}`);
   }
 });

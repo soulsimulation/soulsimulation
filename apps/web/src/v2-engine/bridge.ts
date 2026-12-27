@@ -453,6 +453,7 @@ export class V2Bridge {
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
       if (seat && seat.kind !== 'sit' && m.target) climb = this.overEdge(m.body, m.target, seat, m.land, climb);
+      if (seat?.kind === 'sit' && m.target) this.seatAhead(m.body, m.target, seat);
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
@@ -1126,7 +1127,7 @@ export class V2Bridge {
     let goes = moving;
     const on = moving || seat && !seat.ride ? (t: number) => { goes ||= this.places.has(frame); if (!goes) return null; const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
     const t = this.tracks.get(id) ?? this.tracks.set(id, { samples: [], node: this.nodes.get(id) ?? null, gone: null, held: [], said: [], gestures: [] }).get(id)!;
-    if (ahead) { if (seat?.lie) ahead.goes = { at, p, seat, atSlot: true, ...(on ? { on } : {}) }; return; }
+    if (ahead) { if (seat && (seat.lie || ahead.kind === 'sit')) ahead.goes = { at, p, seat, atSlot: true, ...(on ? { on } : {}) }; return; }
     const last = t.samples[t.samples.length - 1];
     // #7796, #7821: in any slot, a ride's included, the world holds the body at the slot's point, with no hover (takes.ts atSlotAt)
     const atSlot = slot !== null;
@@ -1169,6 +1170,20 @@ export class V2Bridge {
     if (goes && m.kind === 'lie') m.goes = goes; else delete m.goes;
     if (faces !== undefined && m.kind === 'lie') m.faces = faces; // #11366: a flat place too: it turns to it as it goes down
     return m.climbed ? rung!.climb : climb;
+  }
+
+  /** #11539: the seat of `thing` that body `id` goes to: the nearest free one, by which it sits down and turns from its start. The world says which
+   *  only as it hands the body in, at the contact; until then it was drawn standing, its back to the seat it faces out of. A ride's place is none. */
+  private seatAhead(id: string, thing: string, m: SeatMove): void {
+    const n = this.nodes.get(thing), t = this.tracks.get(id), at = t && positionAt(t.samples, m.start); if (!n || !at) return;
+    const taken = new Set([...this.nodes.childrenOf(thing)].flatMap((o) => o.id !== id && o.slot !== null && isBody(o) ? [o.slot] : []));
+    let best = Infinity, goes: SeatMove['goes'];
+    for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
+      if (s.posture !== 'sit' || taken.has(s.row[0])) continue;
+      delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); const to = m.goes as WorldSample | undefined; if (!to?.seat || to.seat.ride) continue;
+      const off = Math.hypot(to.p[0] - at[0], to.p[2] - at[2]); if (off < best) [best, goes] = [off, to];
+    }
+    if (goes) [m.goes, m.faces] = [goes, goes.seat!.heading]; else delete m.goes;
   }
 
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
