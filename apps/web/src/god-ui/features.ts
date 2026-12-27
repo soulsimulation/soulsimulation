@@ -6,5 +6,11 @@
 export type GodFeature = 'flags' | 'previews' | 'constitution';
 export const GOD_FEATURES: Readonly<Record<GodFeature, boolean>> = { flags: false, previews: false, constitution: false };
 export const godFeature = (name: GodFeature): boolean => GOD_FEATURES[name];
+/** #11471: Build's Ground tool (ground-tool.ts), the page's alone: off for everybody until it is approved. The address decides for one page (`?ground=1`, `?ground=0`). */
+export const GROUND_TOOL = false;
+export const groundTool = (search = typeof location === 'undefined' ? '' : location.search): boolean => {
+  const said = new URLSearchParams(search).get('ground');
+  return said === null ? GROUND_TOOL : said === '1';
+};
 /** An owner's reference flag (core/flag@1 or its stored core-flag@1), not a flagpole. */
 export const isFlagDef = (def: unknown) => /^core[-/]flag@/.test(String(def ?? ''));

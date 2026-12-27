@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A sky palette shows on every open page within a second; until now a page showed it only once it was loaded again. Every palette a creator is offered changes the sky: under eight of the eleven the sky looked just as under `clear-day`. Those named after an hour (`dusk`, `night` and the like), of which six only lit the lamps by day, now lead to `god time`, which shows the sky and the lamps at that hour; lamps lit by day can no longer be asked for by a palette. A world that has one of them set keeps it.
+A sky palette shows on every open page within a second; before, the page had to be loaded again. On offer are the three that change the sky: `clear-day`, `mars-desert` and `eden-summer`. A word for an hour, such as `dusk` or `night`, now leads to `god time`, which shows the sky and the lamps at that hour. A world that already has one of the old palettes keeps it.
