@@ -62,6 +62,9 @@ struct InWay {
     to: Option<(Id, Vec3)>,
     /// They have nothing to do, as the world sees it.
     idle: bool,
+    /// They are in another build, which walks its own idle members clear of this one's crew ([`Engine::crossed_passage`]):
+    /// they are waited for as long as a thing is, and what this one says of them stays as it was tested.
+    elsewhere: bool,
     /// When they were to be led off last.
     led: Option<Micros>,
     /// They said that they stay.
@@ -155,7 +158,7 @@ impl AskedAside {
     /// it is waited for. Nothing of one that was not told.
     pub(in crate::engine) fn told(&self, build: Id, body: Id, who: &str) -> String {
         let way = self.0.get(&(build, body));
-        let Some(w) = way.filter(|w| w.told) else {
+        let Some(w) = way.filter(|w| w.told && (w.stays || !w.elsewhere)) else {
             return String::new();
         };
         match (w.stays, w.to.is_some() && w.idle) {
@@ -169,7 +172,7 @@ impl AskedAside {
 
     /// Whether `build` does without the ground that `body` stands on: it had its time to go.
     pub(in crate::engine) fn does_without(&self, build: Id, body: Id, now: Micros) -> bool {
-        let had = |w: &InWay| w.asked.is_some_and(|at| now - at >= DOES_WITHOUT);
+        let had = |w: &InWay| !w.elsewhere && w.asked.is_some_and(|at| now - at >= DOES_WITHOUT);
         self.0
             .get(&(build, body))
             .is_some_and(|w| w.stays || had(w))
@@ -291,6 +294,9 @@ impl Engine {
             }
             let up = self.takes_from_under(tree, c, (parent, plan), by);
             let seen = self.visible_beside(tree, parent, by);
+            let elsewhere = (self.activities.memberships())
+                .filter(|(id, kind, _)| *id != parent && self.member_mode(kind) == Some("assembly"))
+                .any(|(_, _, ms)| ms.iter().any(|m| m.body == by));
             let way = (self.asked_aside.0.entry((parent, by))).or_insert(InWay {
                 up,
                 ground,
@@ -302,11 +308,12 @@ impl Engine {
                 told: false,
                 to: None,
                 idle: false,
+                elsewhere,
                 led: None,
                 stays: false,
                 needs: None,
             });
-            way.seen = now;
+            (way.seen, way.elsewhere) = (now, elsewhere);
             way.needs = Some(Needs {
                 by: vec![by],
                 ..needs.clone()
