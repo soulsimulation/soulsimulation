@@ -532,7 +532,7 @@
         {
           "act": {
             "this": "t1",
-            "form": "push_1"
+            "form": "push_red"
           },
           "actor": "b2",
           "receipt": "sw5",

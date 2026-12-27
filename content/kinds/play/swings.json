@@ -53,7 +53,7 @@
         { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
     },
-    "push_1": {
+    "push_red": {
       "who": "anyone",
       "starts": "act",
       "needs": [{ "need": "linked", "link": "swinger" }, { "need": "hand", "free": true }],
@@ -63,7 +63,7 @@
       ],
       "effects": []
     },
-    "push_2": {
+    "push_blue": {
       "who": "anyone",
       "starts": "act",
       "needs": [{ "need": "linked", "link": "swinger" }, { "need": "hand", "free": true }],
