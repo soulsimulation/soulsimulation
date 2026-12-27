@@ -3,7 +3,7 @@
 //   node v2/tools/dev/l10-import.mjs <built client> <first port> <out folder> <template>...
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [client, base, out, ...names] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 mkdirSync(out, { recursive: true });
@@ -33,21 +33,26 @@ for (const name of names) try {
   console.log(`\n== ${name}: ${file.nodes.length} things in the file, ${kinds(file)} kinds, ${looks(file)} looks`);
   const dry = w.god('import', f, '--dry'); console.log('dry ', JSON.stringify({ ok: dry.ok, code: dry.code, say: dry.say }));
   must('a dry run changes nothing', w.god('describe').nodes.length, before);
-  let first = null;
-  if (AWAY[name]) { // somebody stands in the garden's middle all the time: everything else comes in and what waits is named; they walk off, and the same command brings the rest
-    const t0 = Date.now(); first = w.god('import', f); console.log(`with somebody in the middle ${((Date.now() - t0) / 1000).toFixed(1)} s`, JSON.stringify({ ok: first.ok, code: first.code, placed: first.placed, edits: first.edits, say: first.say, in_the_way: first.in_the_way, more: first.more_in_the_way, refused: first.refused, detail: first.detail }));
-    must('it goes on past what is in the way', [first.ok, first.placed > 900, (first.in_the_way ?? []).length > 0, first.refused ?? null], [true, true, true, null]);
+  const some = (a) => JSON.stringify({ ok: a.ok, code: a.code, say: a.say, in_the_way: a.in_the_way, taken_back: a.taken_back, stays: a.stays, fix: a.fix, undo_all: a.undo_all, detail: a.detail }).slice(0, 2500), things = () => w.god('describe').nodes.length;
+  if (AWAY[name]) { // whole or not at all: nothing goes in while somebody stands in the garden's middle; they walk off
+    const t0 = Date.now(), first = w.god('import', f); console.log(`with somebody in the middle ${((Date.now() - t0) / 1000).toFixed(1)} s`, some(first));
+    must('nothing goes in, and what is in the way is named', [first.ok, first.in_the_way?.length > 0, first.placed, things()], [false, true, undefined, before]);
     const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status);
   }
+  const spoilt = JSON.parse(readFileSync(f, 'utf8')), door = spoilt.nodes.flatMap((n) => n.links ?? []).findLast((l) => l.type === 'eden:doorway');
+  if (door) { // a link no world takes: refused when all the rest stands
+    door.type = 'eden:no-such-link'; const bad = join(out, `${name}-bad.json`); writeFileSync(bad, JSON.stringify(spoilt));
+    const t0 = Date.now(), no = w.god('import', bad); console.log(`refused at the very end ${((Date.now() - t0) / 1000).toFixed(1)} s`, some(no));
+    must('all of it is taken back', [no.ok, no.taken_back > 0, things(), kinds(all(w, `${name}-back`))], [false, true, before, kinds(JSON.parse(readFileSync(bare, 'utf8')))]);
+  }
   const t = Date.now(), a = w.god('import', f); console.log(`real ${((Date.now() - t) / 1000).toFixed(1)} s`, JSON.stringify({ ok: a.ok, code: a.code, detail: a.detail, edits: a.edits, placed: a.placed, no_look: a.no_look, no_room: a.no_room?.length, off_land: a.off_land?.length, say: a.say }));
-  must('it went through', a.ok, true); must('as many as the dry run said', a.placed + (first?.placed ?? 0), dry.placed);
+  must('it went through', a.ok, true); must('as many as the dry run said', a.placed, dry.placed);
   const now = all(w, `${name}-now`), have = new Map(); for (const [, p] of places(now)) have.set(p, (have.get(p) ?? 0) + 1);
   const lack = {}; for (const [k, p] of places(file)) { const n = have.get(p) ?? 0; if (n) have.set(p, n - 1); else lack[k] = (lack[k] ?? 0) + 1; }
   must('things of the file not at their very place', lack, {}); must('looks', looks(now), looks(file));
   const after = found(w); console.log('find', JSON.stringify(finds.map(([q, ok, k]) => [q, ok, k.length]))); must('find answers the same', JSON.stringify(after) === JSON.stringify(finds) && finds.every(([, ok, k]) => ok && k.length > 0), true);
   const again = w.god('import', f), twice = all(w, `${name}-twice`);
   must('a second import', { ok: again.ok, placed: again.placed, things: twice.nodes.length }, { ok: true, placed: 0, things: now.nodes.length });
-  if (first) must('one undo for both runs', a.undo_all, first.undo_all);
   if (a.undo_all) { const u = w.god(...a.undo_all.split(' ').slice(1)); must('one undo leaves what stood before', { ok: u.ok, things: w.god('describe').nodes.length }, { ok: true, things: before }); } else must('it names its undo', false, true);
   await w.end();
 } catch (e) { wrong++; console.log(`WRONG ${name}:`, e.stack?.slice(0, 2500)); }
