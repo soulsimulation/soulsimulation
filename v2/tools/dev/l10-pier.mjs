@@ -19,8 +19,7 @@ const pier = god('place', 'eden:pier', '--in', G, '--path', '[[0,0],[0,24]]', '-
 say('pier', pier, 1500); assert(pier.ok, 'the pier has to stand, or nothing here means anything');
 const P = pier.walked?.[0]?.id ?? pier.names?.[1], F = nodes().find((n) => n.parent === P && /floor/.test(n.kind));
 assert(F, 'its floor'); say('its floor', { id: F?.id, first: F?.fields?.[14]?.slice?.(0, 2), last: F?.fields?.[14]?.slice?.(-2) });
-act('walk to land beside', 'walk', '-8,0'); act('walk onto the deck', 'walk', '0,10'); act('walk to its end', 'walk', '0,22'); act('and back to land', 'walk', '-8,0');
-const y = Number(F?.fields?.[14]?.[10]?.[0] ?? 150) / 1000;
+act('walk to land beside', 'walk', '-8,0'); act('walk onto the deck', 'walk', '0,10'); const y = body().at[1]; act('walk to its end', 'walk', '0,22'); act('and back to land', 'walk', '-8,0');
 const put = async (what, ...words) => {
   const r = god('place', ...words); await sleep(900); const id = Object.values(r.names ?? {})[0], d = id ? nodes().find((n) => n.id === id) : null;
   say(`put ${what}`, { ok: r.ok, code: r.code, detail: r.detail, no_way: r.no_way, parent: d?.parent === G ? 'the ground' : d?.parent === F?.id ? 'the deck' : d?.parent, at: d?.at }); return id;
@@ -28,9 +27,12 @@ const put = async (what, ...words) => {
 for (const [what, ...words] of [
   ['a bench, --in the ground, at its height', 'eden:bench', '--in', G, '--at', `2,${y},10`, '--facing', 'w'],
   ['a bench, --in the ground, no height', 'eden:bench', '--in', G, '--at', '2,14', '--facing', 'w'],
-  ['a bench, --in the deck', 'eden:bench', '--in', F.id, '--at', '-2,0,10', '--facing', 'e'],
+  ['a bench, --in the ground, 15 cm too low', 'eden:bench', '--in', G, '--at', `3,${y - 0.15},19`, '--facing', 'w'],
+  ['a bench, --in the deck', 'eden:bench', '--in', F.id, '--at', `-2,${y},10`, '--facing', 'e'],
   ['a stocked stall, --in the ground, at its height', 'eden:market_stall', '--in', G, '--at', `-2,${y},16`, '--facing', 'e', '--stocked'],
   ['a lantern, --in the ground, a metre over the deck', 'eden:oil_lantern', '--in', G, '--at', `3,${y + 1},6`, '--state', 'lit=true'],
   ['a bench on land, --in the ground', 'eden:bench', '--in', G, '--at', '-8,-6', '--facing', 'n'],
 ]) { const id = await put(what, ...words); if (!id) continue; act('  from land', 'walk', '-8,0'); const does = /stall/.test(what) ? 'take_apple' : /lantern/.test(what) ? 'walk' : 'sit'; act(`  ${does} there`, 'act', `${does}:${id}`); act('  up', 'walk', '-8,0'); }
+act('walk into the bench on the deck', 'walk', `2,10`); act('back', 'walk', '-8,0');
+say('no way at all', god('check').no_way ?? null);
 p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); process.exit(0);

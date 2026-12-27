@@ -11,7 +11,7 @@ env:
   CLIENT_WITH: ''
 jobs:
   pier:
-    strategy: { fail-fast: false, matrix: { engine: [main, v0.201] } }
+    strategy: { fail-fast: false, matrix: { engine: [main, change] } }
     name: pier ${{ matrix.engine }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -20,7 +20,7 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: The engine of the matrix, with this trial's script
         run: |
-          cp v2/tools/dev/l10-pier.mjs "$RUNNER_TEMP/"; if [ "${{ matrix.engine }}" != main ]; then git checkout -q "${{ matrix.engine }}"; fi; git log -1 --format='%H %s'
+          cp v2/tools/dev/l10-pier.mjs "$RUNNER_TEMP/"; git checkout -q origin/${{ matrix.engine == 'change' && 'agent/11484-on-a-deck' || 'main' }}; git log -1 --format='%H %s'
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -78,3 +78,37 @@ jobs:
       - run: npm ci --prefix v2/web --no-audit --no-fund
       - name: One pier, one bench
         run: cp "$RUNNER_TEMP/l10-pier.mjs" v2/tools/dev/ && node v2/tools/dev/l10-pier.mjs "$RUNNER_TEMP/pinned/client" 9100
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: agent/11484-on-a-deck }
+      - name: Toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format
+        working-directory: v2
+        run: cargo fmt --all -- --check
+      - name: The deck tests
+        if: always()
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --lib -- decks:: edit_places:: places:: no_reach acts:: 2>&1 | tail -80
+          cargo test --locked -p sim --lib -- ground:: walk::town 2>&1 | tail -30
+      - name: Clippy
+        if: always()
+        working-directory: v2
+        run: cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings
+      - name: Red without the deck
+        if: always()
+        working-directory: v2
+        run: |
+          python3 - <<'P'
+          p='crates/sim/src/ground/stands.rs'; s=open(p).read(); a='    let n = tree.node(h)?;\n    // One laid'
+          assert s.count(a)==1; open(p,'w').write(s.replace(a,'    if thing == thing { return None; }\n'+a))
+          P
+          if cargo test --locked -p worldd --lib -- decks::tests::on_decks > out.txt 2>&1; then echo "WRONG green without it"; exit 1; fi; grep -E "panicked|left:|right:|test result|FAILED" out.txt
