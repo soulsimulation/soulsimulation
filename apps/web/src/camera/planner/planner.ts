@@ -712,7 +712,7 @@ export class FollowPlanner {
   private faced(t: number, s: Subject, shot: Shot, list: { shot: Shot; v: Verdict }[], view: View): { shot: Shot; v: Verdict } | null {
     if (s.moving || s.kind === 'ride' || this.facesOf(s).length <= 4) return null;
     const c = s.centre, seen = (x: Shot) => this.facesFrom(s, eyeOf(x, c[0], c[1], c[2], [0, 0, 0]), view.aspect), mine = seen(shot);
-    const l = list.map((x) => ({ ...x, n: seen(x.shot) })).filter((x) => x.n > mine && this.clearly(s, x.shot, view.eye)).sort((a, b) => b.n - a.n);
+    const l = list.map((x) => ({ ...x, n: seen(x.shot) })).filter((x) => x.n > mine && this.aside(s, x.shot, view.eye)).sort((a, b) => b.n - a.n);
     return l.length ? this.confirmed(t, s, l) : null;
   }
   /** The faces of the scene: of its Souls where the page says them, else the subject's own. */
@@ -743,6 +743,12 @@ export class FollowPlanner {
   private clearly(s: Subject, shot: Shot, eye: Vec3): boolean {
     const c = s.centre;
     return clearlyUnlike(c, eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]), eye);
+  }
+  /** #11346: whether `shot` stands clearly to another side of the subject than `eye`. (Broadcast's lens is chosen at the cut
+   *  for the size asked: from the same side, a place nearer or further off gives the same picture again.) */
+  private aside(s: Subject, shot: Shot, eye: Vec3): boolean {
+    const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]);
+    return Math.abs(wrap(Math.atan2(to[2] - c[2], to[0] - c[0]) - Math.atan2(eye[2] - c[2], eye[0] - c[0]))) >= TUNING.cutAngle;
   }
 
   /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
