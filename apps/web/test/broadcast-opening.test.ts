@@ -151,7 +151,7 @@ test('the opening view comes first by night, by day with nobody near it, and on 
 
 test('a world with nobody in it opens on its heart too', async () => {
   const p = await page([], () => ({ views: hall })); (p.b as unknown as { cardAt: number }).cardAt = 0; p.b.opening = heart;
-  assert.deepEqual(shots(p, 0, OVERVIEW_STANDS - .2), ['heart']); assert.ok(p.at(OVERVIEW_STANDS + .1)!.shot!.startsWith('tour:')); assert.notEqual(p.at(OVERVIEW_STANDS + .2)!.shot, 'tour:push:' + FIRST);
+  assert.deepEqual(shots(p, 0, 14.8), ['heart'], 'there is nobody to go to: it stands'); assert.ok(p.at(15.1)!.shot!.startsWith('tour:')); assert.notEqual(p.at(15.2)!.shot, 'tour:push:' + FIRST);
 });
 
 test('a recording, and a viewer who comes over from another camera later, open on no heart; nor does one who comes back to it', async () => {

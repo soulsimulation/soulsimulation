@@ -151,10 +151,19 @@ test('less motion: the overview, then a cut', async () => {
   finally { delete g.matchMedia; }
 });
 
-test('not to a sleeper while somebody is awake; to a place when nobody is, or nobody is there', async () => {
+test('not to a sleeper while somebody is awake; where nobody is, or nobody is there, the overview stands 15 s and nothing is travelled to', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'sleep' }, b: { p: [30, 0, 10] } }, { sleep: ['a'] }); const f = await film(p, 0, 20); assert.ok(apart(f.at(-1)!.pose.position, [36, 2, 16]) < 1e-6);
   for (const souls of [{ a: { p: [0, 0, 0] as V3, activity: 'sleep' } }, {}] as Record<string, { p: V3; activity?: string }>[]) {
-    const g = await film(await page(souls, { sleep: ['a'] }), 0, 17); assert.ok(g.some(q => q.shot === 'first-move')); assert.deepEqual(cuts(g), []); assert.ok(apart(g.at(-1)!.pose.position, [-30, 12, 30]) < 2, `${g.at(-1)!.pose.position}`);
+    const g = await film(await page(souls, { sleep: ['a'] }), 0, 25), left = g.find(q => q.shot !== OVER)!; assert.ok(left.t >= OPENS.alone && left.t < OPENS.alone + 1, `left at ${left.t}`); assert.ok(!g.some(q => q.shot === 'first-move'));
+    const over = g.filter(q => q.shot === OVER); assert.ok(over.every((q, i) => !i || apart(q.pose.position, over[i - 1].pose.position) * 30 <= 1 && q.pose.fov === over[0].pose.fov), 'at most a slow push, the lens as it was');
+  }
+});
+
+test('nobody there, and a Soul comes in while the overview stands: the usual opening begins from there, a travel or, too far off, a cut', async () => {
+  for (const [at, how] of [[[0, 0, 0], 'first-move'], [[-150, 0, -150], 'cut']] as [V3, string][]) {
+    const souls: Record<string, { p: V3; activity?: string }> = {}, p = await page(souls), f = await film(p, 0, 34, t => { if (t > 12) souls.a ??= { p: at, activity: 'dance' }; });
+    const left = f.find(q => q.shot !== OVER)!; assert.ok(left.t > 12 && left.t < 14.9, `${how}: left at ${left.t}`); assert.equal(left.shot === 'first-move', how === 'first-move'); assert.equal(cuts(f.filter(q => q.t < 22)).length, how === 'cut' ? 1 : 0);
+    assert.ok(apart(f.find(q => q.t > 30)!.pose.position, at) < 12, 'the one who came is on screen');
   }
 });
 
