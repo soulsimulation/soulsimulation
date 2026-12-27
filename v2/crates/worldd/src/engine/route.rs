@@ -496,6 +496,12 @@ impl Engine {
         }
     }
 
+    /// Whether a way for `crew` with its part is being searched.
+    pub(super) fn way_searched(&self, crew: Id) -> bool {
+        let route = self.routes.get(&crew);
+        route.is_some_and(|r| matches!(r.state, State::Asked(_)))
+    }
+
     /// `crew`'s way is walked no further: what it does next is worked out afresh from where it stands.
     pub(super) fn route_over(&mut self, crew: Id) {
         if let Some(r) = self.routes.get_mut(&crew) {

@@ -86,6 +86,11 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+No build stands without a word (#11082). One that has got nothing done for 60 s, and has no other words for it, says
+`member.nothing-done` on the same field: which part is held, by whom, and what it is seen to wait for. A part in or out,
+taken in hand, lifted, turned or lowered is something done, and so is a carrier somewhere it has not stood since. That
+only says it: nobody is moved and nothing is given up for it. The words go once something gets done.
+
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past

@@ -302,16 +302,17 @@ impl World {
         );
         let mut entries = vec![("upright".into(), entry.clone())];
         if assembly {
-            assert_eq!(spec.label, UPRIGHT.label, "the first minimal assembly case");
             assert_eq!(to_hex(&sha256(BEAM.as_bytes())), BEAM_SHA);
             entries.push(("beam".into(), json::parse(BEAM).unwrap()));
-            entries.push(("site".into(), json::parse(r#"{
+            let site = r#"{
                 "format":"souls-entry/1", "kind":"test:site", "owner":"thing",
                 "slots": {
                     "upright":{"n":1,"admits":"thing","kinds":["mars:rack_upright"],"most":1,"at_mm":[0,0,0]},
                     "beam":{"n":2,"admits":"thing","kinds":["mars:rack_beam"],"most":1,"at_mm":[0,0,0]}
                 }
-            }"#).unwrap()));
+            }"#;
+            let site = site.replace("mars:rack_upright", kind);
+            entries.push(("site".into(), json::parse(&site).unwrap()));
         }
         if joined {
             entries.push((
@@ -1048,7 +1049,11 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
 }
 
 fn working_crew() -> (World, Id) {
-    let mut w = World::setup(&UPRIGHT, true, true);
+    working_crew_of(&UPRIGHT)
+}
+
+fn working_crew_of(spec: &Entry) -> (World, Id) {
+    let mut w = World::setup(spec, true, true);
     let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
     std::mem::swap(&mut b.runner.controller, &mut w.controller);
     let mut walks = vec![];
@@ -1075,6 +1080,70 @@ fn working_crew() -> (World, Id) {
         .unwrap()
         .0;
     (w, parent)
+}
+
+/// #11082: one of the two who hold a part is not free, and no check has words for it. The build gets nothing done and says
+/// nothing for a minute. Then it says once which part is held, by whom, and whom it waits for.
+#[test]
+fn i11082_a_build_in_which_nothing_gets_done_says_what_it_waits_for() {
+    // A part that is no rack's: a shade's timber bent.
+    let bent = REMAINING.iter().find(|e| e.label == "timber_bent").unwrap();
+    let (mut w, parent) = working_crew_of(bent);
+    let part = BTreeMap::from([(1, id(3).to_value())]);
+    w.act(0, Verb::Take, w.crew, part, "take").unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    let (one, two) = (id(4), id(5));
+    let (from, mut said) = (w.records.len(), Vec::new());
+    for s in 3..=120 {
+        let now = s * 1_000_000;
+        (w.now, w.serial) = (now, now as u64 / 1000);
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.engine.member_builds(
+            &w.tree,
+            &[],
+            &mut b,
+            now,
+            &mut vec![],
+            &mut BTreeMap::new(),
+            |_, body| body == two,
+            &Default::default(),
+        );
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.flush();
+        for record in w.records.drain(from..) {
+            let effects = Part::read(&record).unwrap().effects.into_iter();
+            let events = effects.flat_map(|e| e.events.unwrap_or_default());
+            said.extend(
+                events
+                    .filter(|v| v.name.as_str() == "souls:member-waiting")
+                    .filter(|v| v.fields[&1] == parent.to_value())
+                    .map(|v| (s, v.fields)),
+            );
+        }
+    }
+    let [(at, words)] = said.as_slice() else {
+        panic!("said once: {said:?}");
+    };
+    let text = |k: u64| match &words[&k] {
+        Value::Bytes(b) => String::from_utf8(b.clone()).unwrap(),
+        v => panic!("{v:?}"),
+    };
+    let (name, words) = (text(2), text(3));
+    println!("#11082 at {at} s: {name}: {words}");
+    assert!(
+        (63..=65).contains(at),
+        "a minute after it was seen first: {at}"
+    );
+    assert_eq!(name, "member.nothing-done");
+    let show = replica::world_model::show;
+    for who in [one, two, id(3)] {
+        assert!(words.contains(&show(who)), "{words}");
+    }
+    let whom = format!("waits for {} to be done", show(two));
+    assert!(words.contains(&whom), "{words}");
 }
 
 fn track(point: Vec3, hold: bool) -> sim::controller::Track {
