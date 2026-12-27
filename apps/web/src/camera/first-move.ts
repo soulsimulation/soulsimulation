@@ -208,16 +208,16 @@ export class FirstMove {
 }
 
 /** What the opening does with the overview and the scene: how long the overview stands at least (seconds since somebody sees
- *  it), how long at most when no move can be made, and before a cut for who asked for less motion; how long the scene has been
+ *  it), how long at most when no move can be made, and while figures are still to come, and before a cut for who asked for less motion; how long the scene has been
  *  filmed before a way to it is looked for; how many scenes are tried; what a page's pictures may take (s) for a move to set off, and to go on;
  *  how long a place is shown where nobody is awake, and a scene whose picture must change after the arrival; ms of rays a picture. */
-export const OPENS = { stands: 2.5, most: 10, still: 4, settle: .4, tries: 3, sets: 1 / 15, goes: 1 / 8, place: 12, waits: 6, rays: 2.5 } as const;
+export const OPENS = { stands: 2.5, most: 10, figure: 20, still: 4, settle: .4, tries: 3, sets: 1 / 15, goes: 1 / 8, place: 12, waits: 6, rays: 2.5 } as const;
 export type OpenerIn = {
   now: number; /** The overview's picture now, and since when somebody sees it. */ over: Look; since: number | null;
   /** What is filmed behind it: a scene of Souls, else a place (nobody is awake); null: nothing (yet). */
   scene: { key: string; pose: Look; place?: true } | null;
-  /** Less motion is asked for. */
-  still: boolean; bodies: readonly (readonly number[])[];
+  /** Less motion is asked for, or there is no way out of where the overview stands. */
+  still: boolean; /** Somebody's figure is still to come. */ awaits?: boolean; bodies: readonly (readonly number[])[];
   /** Rays in the drawn scene; `anew`: as it is now, not as it was listed. */
   rays: <T>(anew: boolean, run: (d: Drawn) => T) => T;
 };
@@ -237,7 +237,7 @@ export class Opener {
     if (this.move) return this.go(i, over);
     const seen = i.since === null ? -Infinity : i.now - i.since;
     if (i.still) return seen >= OPENS.still ? this.cut(i, 'less motion') : { on: 'over', pose: i.over };
-    if (seen >= OPENS.most) return this.cut(i, this.why || 'nothing to go to');
+    if (seen >= (i.awaits && !i.scene ? OPENS.figure : OPENS.most)) return this.cut(i, this.why || 'nothing to go to');
     const s = this.last = i.scene, wait = { on: 'over' as const, pose: i.over };
     if (!s) { this.key = null; return wait; }
     if (s.key !== this.key) { this.key = s.key; this.at = i.now; this.search = null; }

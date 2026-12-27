@@ -1,32 +1,35 @@
-// P7f/P7g: one arrival camera for a new world, shared by the phone's early poster (early-render.ts) and LiveWorld, so the
-// poster, LiveWorld's first frames and the broadcast's first shot are one view (3.38's poster framed what was built, then
-// the broadcast cut to its opening landmark ~1.5 s later). The early layer still centres its near ring, coarse terrain and
-// eager models on the framing of what was built (WorldEntityLayer.start): on Eden 2026 the opening view looks across a
-// lake at that framing's centre, and a ring centred on the lake (P7f) left the poster's far shore bare (P7g shots).
-// A world with Souls opens in Broadcast on its first establishing view (WorldDirector's OPENING holds landmarks[0];
-// WorldBroadcast.opening makes that first tour move the view's push from k = 0, WorldTour.openingMove). A world without
-// Souls keeps the framing of what was built (entity-arrival.ts), where LiveWorld leaves the camera once it knows.
-// Whether Souls live here comes with the page, as the world clock does (apps/server/src/edge-snapshot.ts withWorldClock).
+// P7f/P7g, #11376: the one picture a world opens on, the same for the phone's early poster (early-render.ts), LiveWorld's
+// first frames and Broadcast's opening, so nothing jumps between them. It is a view from above of the world's heart, where
+// the most is built (camera/heart.ts); a world where nothing stands keeps the framing of what there is (entity-arrival.ts).
+// It is a pose as it is seen: no other lift toward the horizon is added (`asShown` in WorldBroadcast).
 import { entityArrivalPose } from './entity-arrival.ts';
-import { liftHorizon } from './broadcast-horizon.ts';
-import { entryWorldSouls, godTourViews } from './world-env.ts';
+import { HEART, heartView, standsOf, type HeartView, type Vec3 } from './camera/heart.ts';
 
+type Model = Parameters<typeof standsOf>[0] & { editSeq?: number; terrain?: { peek(x: number, z: number): number } };
 type ArrivalLayer = { viewBounds(): readonly [number, number, number, number]; arrivalBox?(): readonly [number, number, number, number]; entityCount: number; groundAt: (x: number, z: number) => number | null; groundPeek?: (x: number, z: number) => number | null; arrivalAt(): [number, number] | null };
-export type WorldArrival = { target: [number, number, number]; eye: [number, number, number]; fov: number;
-  /** The broadcast view this arrival opens on (WorldBroadcast.opening), or null: the framing of what was built. */
-  opening: string | null };
+export type WorldArrival = { target: Vec3; eye: Vec3; fov: number;
+  /** The view Broadcast opens on (WorldBroadcast.opening): this one. */
+  opening: HeartView | null };
+
+/** (LiveWorld asks a few times for the same world as it is built) */
+let last: { model: object; key: string; view: HeartView | null } | null = null;
+function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
+  const m = (layer as unknown as { model?: (Model & object) | null }).model; if (!m) return null;
+  const key = `${m.editSeq ?? ''}:${m.entities.size}:${aspect.toFixed(2)}`;
+  if (last?.model === m && last.key === key) return last.view;
+  // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
+  const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
+  let view: HeartView | null = null;
+  try { view = heartView({ stands: standsOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  (globalThis as unknown as { __soulsOpening?: unknown }).__soulsOpening = { ms: performance.now() - at, view }; // probes
+  last = { model: m, key, view }; return view;
+}
 
 /** The camera a new world's arrival starts at, for an aspect (width / height) at a 45° vertical field of view. */
-export function worldArrivalPose(layer: ArrivalLayer, aspect: number, souls: number | null = entryWorldSouls()): WorldArrival {
-  if (souls !== null && souls > 0) {
-    // PERF-ARRIVAL (#1481): groundAt's bit-identical height without baking a terrain tile per landmark (Terrain.peek): the scan
-    // reads a few points of tiles all over the world, and baking them was about half of a 4x phone's first long task
-    const view = godTourViews(layer, layer.groundPeek ?? layer.groundAt)[0];
-    // = WorldTour.openingMove(view).at(0), the push's start, lifted toward the horizon as WorldBroadcast.sample lifts every
-    // Broadcast pose (C1, broadcast-horizon.ts) - so the poster is the broadcast's first frame (arrival-shot.test.ts holds
-    // them equal). Lifted here once; WorldTour's moves stay unlifted. WorldTour itself stays out of the phone's first phase
-    if (view) return { target: liftHorizon(view.p, view.target), eye: [...view.p], fov: 45, opening: view.id };
-  }
+export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArrival {
+  // (an owner's own choice of this view would come first here)
+  const view = heart(layer, aspect);
+  if (view) return { target: [...view.target], eye: [...view.p], fov: 45, opening: view };
   const a = entityArrivalPose(layer.arrivalBox?.() ?? layer.viewBounds(), layer.entityCount, layer.groundAt, 45, aspect, 1, layer.arrivalAt());
-  return { target: a.target, eye: a.eye, fov: 45, opening: null };
+  return { target: a.target, eye: a.eye, fov: 45, opening: { id: HEART, label: 'The world', p: a.eye, target: a.target } };
 }

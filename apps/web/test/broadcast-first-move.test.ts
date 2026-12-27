@@ -15,6 +15,7 @@ const boxes = (list: readonly (readonly number[])[]): Drawn => {
   const inside = (p: readonly number[], r = 0) => list.some(b => [0, 1, 2].every(i => p[i] > b[i] - r && p[i] < b[i + 3] + r));
   return { clear: (p, r) => !inside(p, r), open: (a, b) => { const n = Math.ceil(apart(a, b) / .2); for (let i = 0; i <= n; i++) if (inside(a.map((x, k) => x + (b[k] - x) * i / n))) return false; return true; } };
 };
+const OVER = 'tour:push:world:first';
 const over: Look = { position: [80, 60, 80], target: [0, 3, 0], fov: 45 };
 const scene = (at: readonly number[], from: readonly number[]): Look => ({ position: [at[0] + from[0], at[1] + 2, at[2] + from[1]], target: [at[0], at[1] + 1, at[2]], fov: 45 });
 const found = (a: Look, b: Look, drawn = air, bodies: V3[] = []) => { const s = new Search(a, b, bodies); s.go(drawn, () => false); return s.found; };
@@ -71,7 +72,7 @@ async function page(souls: Record<string, { p: V3; activity?: string }>, more: {
   const views = [{ id: 'god:heart', label: 'The heart', p: [80, 60, 80] as V3, target: [0, 3, 0] as V3, radius: 8 }, { id: 'god:hall', label: 'The hall', p: [-30, 12, 30] as V3, target: [-50, 2, 10] as V3, radius: 8 }];
   const b = new WorldBroadcast({ ...(more.stage ?? fakeStage()), views: () => new Promise(() => {}), first: async () => ({ Opener }) }, 7), inner = b as unknown as { choice: { key: string } | null; overview: unknown };
   b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views, ...(more.sleep ? { sleep: () => new Map(Object.keys(souls).map(id => [id, more.sleep!.includes(id)])) } : {}) });
-  if (more.open !== false) b.opening = 'god:heart'; await loaded(); let tick = 100;
+  if (more.open !== false) b.opening = views[0]; await loaded(); let tick = 100;
   const ground = { bounds: [-200, -200, 200, 200], levels: [], surfaces: [], obstacles: [], links: [] } as never;
   const at = async (t: number) => { const frame = Object.fromEntries(Object.entries(souls).map(([id, s]) => [id, { p: s.p, yaw: 0, activity: s.activity ?? 'idle', state: {} }])) as never; const s = b.sample(frame, Object.fromEntries(Object.keys(souls).map(id => [id, { kind: 'human' }])) as never, ground, tick++, .05, 16 / 9, t, 1 / 30); if (t < .5) await loaded(); return s; };
   return { b, inner, at };
@@ -82,17 +83,17 @@ const cuts = (f: { t: number; pose: Look }[]) => f.flatMap((q, i) => i && (apart
 
 test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }), f = await film(p, 0, 70);
-  assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== 'overview' && q.shot !== 'first-move')!;
+  assert.ok(apart(f[0].pose.position, [80, 60, 80]) < 1e-6); const off = f.find(q => q.shot === 'first-move')!.t, first = f.find(q => q.shot !== OVER && q.shot !== 'first-move')!;
   assert.ok(off >= OPENS.stands && off < OPENS.stands + .5, `it stands ${off} s`); assert.ok(first.t - off >= 8 && first.t - off <= 14.2);
   assert.ok(apart(first.pose.position, [6, 2, 6]) < 1e-6, 'the scene\'s own picture'); assert.ok(f.filter(q => q.t <= first.t).every(q => q.pose.fov === 45));
-  const c = cuts(f); assert.ok(!c.length || c[0] >= first.t + 6, `no cut before it, nor for a while: ${c}`); assert.ok(f.filter(q => q.t > first.t).every(q => q.shot !== 'first-move' && q.shot !== 'overview'), 'no second time');
-  p.b.reset(); assert.ok((await film(p, 70, 90)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'), 'nor after the camera was elsewhere');
+  const c = cuts(f); assert.ok(!c.length || c[0] >= first.t + 6, `no cut before it, nor for a while: ${c}`); assert.ok(f.filter(q => q.t > first.t).every(q => q.shot !== 'first-move' && q.shot !== OVER), 'no second time');
+  p.b.reset(); assert.ok((await film(p, 70, 90)).every(q => q.shot !== 'first-move' && q.shot !== OVER), 'nor after the camera was elsewhere');
 });
 
 test('input ends it at once and for good; a page that was given no overview is as before', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }); assert.equal((await film(p, 0, 6)).at(-1)!.shot, 'first-move'); p.b.reset();
-  assert.ok((await film(p, 6, 30)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'));
-  assert.ok((await film(await page({ a: { p: [0, 0, 0] } }, { open: false }), 0, 20)).every(q => q.shot !== 'first-move' && q.shot !== 'overview'));
+  assert.ok((await film(p, 6, 30)).every(q => q.shot !== 'first-move' && q.shot !== OVER));
+  assert.ok((await film(await page({ a: { p: [0, 0, 0] } }, { open: false }), 0, 20)).every(q => q.shot !== 'first-move' && q.shot !== OVER));
 });
 
 test('less motion: the overview, then a cut', async () => {
@@ -111,5 +112,5 @@ test('not to a sleeper while somebody is awake; to a place when nobody is, or no
 test('the Souls gone on the way, or a scene that can\'t be filmed: a cut, never a move to nobody', async () => {
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [30, 0, 0] } }, p = await page(souls);
   const f = await film(p, 0, 15, t => { if (t > 6) delete souls.a; }); assert.equal(cuts(f).length, 1); assert.ok(f.at(-1)!.shot !== 'first-move'); assert.ok(apart(f.at(-1)!.pose.target, [30, 1, 0]) < 1e-6);
-  const none = await film(await page({ a: { p: [0, 0, 0] } }, { stage: fakeStage({ answer: null, calls: 0 }) }), 0, OPENS.most - .5); assert.ok(none.every(q => q.shot === 'overview'));
+  const none = await film(await page({ a: { p: [0, 0, 0] } }, { stage: fakeStage({ answer: null, calls: 0 }) }), 0, OPENS.most - .5); assert.ok(none.every(q => q.shot === OVER));
 });
