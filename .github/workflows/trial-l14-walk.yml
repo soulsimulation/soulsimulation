@@ -1,0 +1,47 @@
+# Trial, never merged: stepping into a boat (#11181) joined with #11449, its tests by name on hosted machines.
+name: trial-l14-11181-walk
+on: { push: { branches: [trial/l14-11181-walk] } }
+permissions: { contents: read }
+concurrency: { group: trial-l14-11181-walk, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_TERM_COLOR: never }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: walk, run: 'cd .. && node "$RUNNER_TEMP/far.mjs"; node v2/tools/walk-gate/walk.mjs || true; node v2/tools/walk-gate/walk.mjs --write && git diff --stat && node --test v2/tools/walk-gate/walk-gate.test.mjs; tar cf "$RUNNER_TEMP/baseline.tar" v2/tools/walk-gate/baseline' }
+          - { name: eden, run: 'EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test eden boat -- --ignored --nocapture && EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test eden canoe -- --ignored --nocapture' }
+          - { name: places, run: 'cargo test --locked -p sim --lib slots:: && cargo test --locked -p worldd --lib edit_places' }
+          - { name: style, run: 'cargo fmt --check && cargo clippy --locked -p sim -p worldd -p walk-gate --all-targets -- -D warnings' }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - run: node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -3
+      - if: matrix.name == 'walk'
+        run: |
+          cat > "$RUNNER_TEMP/far.mjs" <<'E'
+          // Eden with the lake's rowing boat back beside its jetty: the check names it, and nothing else that was not named before.
+          import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+          const w = await import(process.cwd() + '/v2/tools/walk-gate/walk.mjs'), T = process.env.RUNNER_TEMP, bin = w.build();
+          const f = JSON.parse(readFileSync(T + '/eden.json', 'utf8')), t = f.things.find((x) => x.name === 'land-west-lake-rowboat');
+          console.log('as it is:', JSON.stringify(w.walk(bin, 'eden-2026', T + '/eden.json').report.farDown));
+          t.pose = [-128250, -2000, 26000, 0]; t.world = [-128250, -2000, 26000, 0]; writeFileSync(T + '/jetty.json', JSON.stringify(f));
+          console.log('at the jetty:', JSON.stringify(w.walk(bin, 'eden-2026', T + '/jetty.json').report.farDown));
+          E
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+          ${{ matrix.run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.name == 'walk'
+        with: { name: baseline, path: '${{ runner.temp }}/baseline.tar', retention-days: 5, if-no-files-found: error }
