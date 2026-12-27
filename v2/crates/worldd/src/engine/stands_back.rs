@@ -141,8 +141,8 @@ impl Engine {
             idle.retain(|m| {
                 !l.sent.contains(&m.body) && self.may_send(tree, c, (plan, holds.lift.0), m)
             });
-            // Each where it is over the ground the part is carried on, somebody up on the build as well.
-            let ground = self.carries.get(&holds.crew).map(|k| k.ground);
+            // Each where it is over the ground it is sent back on, somebody up on the build as well.
+            let ground = (tree.handle(plan)).and_then(|h| tree.node(h)?.parent());
             let mut near: Vec<_> = (idle.into_iter())
                 .filter_map(|m| {
                     let at = stands_on(tree, c, ground?, m.body).ok()?;
