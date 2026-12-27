@@ -877,7 +877,7 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapp
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_AND_PLAYTEST.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
 
-const FACTS = [...[0, 1, 2, 3].map(k => `v2-facts-sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools'];
+const FACTS = [...[0, 1, 2, 3, 4].map(k => `v2-facts-sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools'];
 test('v2-worldd-nightly, v2-worldd-slots, v2-speed-bars and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
   for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-speed-bars', ...FACTS]) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);

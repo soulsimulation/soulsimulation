@@ -92,7 +92,7 @@ node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the 
 ```
 
 It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
-request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-3`
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-2`
 leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
 worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
 also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
@@ -394,8 +394,8 @@ leaves, longest stop with no reason published, ticks with a body over loose stoc
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Twelve more legs only those runs have, `v2-facts-sim-0` to `-3`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
-sim's each every fourth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+sim's each every fifth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
 programs it runs, #11154) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts

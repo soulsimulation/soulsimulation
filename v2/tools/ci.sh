@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -3, facts-worldd-0 to -6,
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
 # the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
@@ -15,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[0-3] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -283,7 +283,7 @@ tests_worldd_slots() {
 }
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
-# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: four legs for sim and
+# chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: five legs for sim and
 # seven for worldd (facts-<crate>-<k>), how each is cut stands where they are called, and one for the tools' crates (facts-tools), so each leg keeps about 15 minutes
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
@@ -858,19 +858,19 @@ if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
-# Four legs for sim: in three, two of its slowest tests shared one (34 minutes, #11154). The two steps below are on the legs
-# with the shortest tests.
-for k in 0 1 2 3; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim all "$k/4" --release; fi; done
+# Five legs for sim: in three and in four, its slowest tests shared one (34 and 32 minutes, #11154). The two steps below are
+# on the legs with the shortest tests.
+for k in 0 1 2 3 4; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim all "$k/5" --release; fi; done
 # The template publish test's Eden case, which needs Eden's facts (the client leg has none and skips it; #7684): here on
 # the export the sim leg just made, and a skip fails the step.
-if on facts-sim-2 && [[ -n $full ]]; then
+if on facts-sim-1 && [[ -n $full ]]; then
   step templates-publish-eden bash -c 'set -o pipefail; export EDEN_FACTS=$(cd .. && pwd)/.local/import-eden/eden-2026.facts.json &&
     cargo build -p worldd -p templates --locked --quiet && node --test --test-reporter=tap tools/templates/publish.test.mjs |
     tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
 # The walk gate (#7805): every committed template's world, walked by the engine's own rules, against its baseline
 # (tools/walk-gate/baseline), and the faults it plants; each template exported here, so a skip fails the step.
-if on facts-sim-3 && [[ -n $full ]]; then
+if on facts-sim-2 && [[ -n $full ]]; then
   step walk-gate bash -c 'set -o pipefail; cd .. && node --test --test-reporter=tap --test-concurrency=1 \
     v2/tools/walk-gate/walk-gate.test.mjs | tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
@@ -884,7 +884,7 @@ if on facts-tools && [[ -n $full ]]; then for c in templates import-world import
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
-# `on`: a run of every leg has it above, with the faults it plants (facts-sim-3), and in the gate's V3-walk.
+# `on`: a run of every leg has it above, with the faults it plants (facts-sim-2), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
 # Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
 # turns them red: each water has its punt, and a medium body can use what a standard one can.
