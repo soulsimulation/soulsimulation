@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [2440, 2570, 4914]},
+  "looks": { "model": "look:caravan" },
   "text": {
     "card": "A caravan: a small home on wheels, parked.",
     "motorhome": "motorhome",

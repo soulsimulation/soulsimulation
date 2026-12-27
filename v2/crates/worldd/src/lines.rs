@@ -11,6 +11,12 @@
 //!   on and off at every stop by the rules for a thing that stands. One more entry as it leaves; none in between.
 //! - **A wait** is one entry that stops its course's own clock and one that starts it. It waits at a stop for a body on
 //!   its way into or out of a place of it, and for one that walks to a place it was given, so long as its entry says.
+//! - **Who drives it** ([`driven`], #10926). One whose entry names the place it is driven from goes only while somebody sits
+//!   there whose client is there too. With nobody there it stands at its stop, its clock stopped, and nothing is written
+//!   until somebody does; between two stops it goes on to the next and stands there. It says so with the place's number
+//!   ([`Calls::alone`]), it is got on and off as at any stop, and the world puts nobody there. Whoever sits there with
+//!   their client gone is stood up beside it once it stands at a stop, so that another can drive it
+//!   ([`Lines::wheel_idle`]); on its way they keep their place.
 //! - **What is in its way** ([`Lines::step`], before the bodies step). It books the ground it needs to come to a stand, as
 //!   any driven thing does ([`Moving`]): no walker steps onto it, and while a body, a load, another thing's booked ground
 //!   or something set down lies there it brakes and waits, and says for whom. It knows no way round. Between two stops it
@@ -603,6 +609,17 @@ pub struct On<'a> {
     /// Whether everybody may be told of the one with this id ([`crate::closed::Closed::tells_of`]): it says for whom it
     /// waits on its own node, which every reader of it has.
     pub told: &'a dyn Fn(Id) -> bool,
+    /// Whether the client of the body with this id is gone ([`crate::away::Away::is_gone`]).
+    pub gone: &'a dyn Fn(Id) -> bool,
+}
+
+/// Whether somebody drives `thing`, or its entry says it goes by itself: somebody sits in the place it is driven from, and
+/// their client is not `gone`.
+fn driven(section: &Section, slots: &Slots, gone: &dyn Fn(Id) -> bool, thing: Id) -> bool {
+    section.driver.is_none_or(|place| {
+        let there = slots.in_place(thing, place);
+        there.is_some_and(|(who, sits)| sits && !gone(who))
+    })
 }
 
 /// The number a field holds, mm, in µm.
@@ -923,7 +940,10 @@ impl Kept {
             // At a stop it waits for one who gets on or off, or walks to it; else it is held by what is before it, there
             // or between two stops.
             let since = course.going.clock.map_or(on.now, |c| c.since);
-            let boards = said.waits.filter(|_| said.at.is_some()).and_then(|w| {
+            // Or for nobody, and somebody to drive it.
+            let alone = said.alone.is_some() && said.at.is_some() && stands;
+            let waited = said.waits.filter(|_| !alone);
+            let boards = waited.filter(|_| said.at.is_some()).and_then(|w| {
                 let crossing = slots.unsettled(thing).map(|who| (who, None));
                 let walks = w.1.map(|until| (w.0.unwrap_or(thing), Some(until)));
                 walks.or(crossing)
@@ -934,6 +954,8 @@ impl Kept {
                 waiting: boards.map(|(who, _)| who),
                 walks: boards.is_some_and(|(_, until)| until.is_some()),
                 until: boards.map(|(_, until)| until.unwrap_or(since.saturating_add(waits))),
+                alone: said.alone.is_some(),
+                stands: alone,
                 wake: Micros::MIN,
             };
             // One whose entry says no line any more brakes as what it was.
@@ -961,8 +983,7 @@ impl Kept {
             {
                 // It stood for this one, between two stops put down there or not yet. Whether its way is free is asked
                 // anew, half a second long.
-                under.held = said
-                    .waits
+                under.held = waited
                     .filter(|_| boards.is_none())
                     .map(|(who, until)| Held {
                         down: said.at.is_none() && until.is_none(),
@@ -970,6 +991,7 @@ impl Kept {
                     });
                 for id in under.all(thing) {
                     slots.shuts(id, under.line.until);
+                    slots.stays(id, under.line.alone);
                 }
                 kept.hauls = under.behind.iter().map(|b| b.thing).collect();
                 kept.under = Some(under);
@@ -1119,7 +1141,9 @@ impl Lines {
             }
             // Most ticks: nothing to lay and nothing due.
             let asks = |u: &Under| on.now >= u.line.wake || u.unwritten || u.held.is_some();
-            let due = kept.lay || kept.under.as_ref().is_some_and(asks);
+            let due = kept.lay
+                || kept.under.as_ref().is_some_and(asks)
+                || kept.turns(slots, on.gone, thing);
             if !due || on.now < kept.rest {
                 continue;
             }
@@ -1294,6 +1318,25 @@ impl Lines {
             .collect()
     }
 
+    /// The place `thing` is driven from, where nobody drives it now; none of one that goes by itself, or runs no line.
+    pub(crate) fn alone(&self, thing: Id) -> Option<u64> {
+        self.kept.get(&thing)?.said.alone
+    }
+
+    /// Whether the thing that `body` sits in, where that is driven from, stands at a stop for want of a driver by now: that
+    /// place can be given to somebody else there. None for a body that has no such place. Before the lines are read, as a
+    /// world starts, that is not known of anybody who sits in a thing: not yet, so that they are asked about again.
+    pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
+        let thing = slots.held_by(body)?;
+        if !self.read {
+            return Some(false);
+        }
+        let kept = self.kept.get(&thing)?;
+        let place = kept.found.as_ref()?.section.driver?;
+        let (who, _) = slots.in_place(thing, place)?;
+        (who == body).then(|| kept.under.as_ref().is_some_and(|u| u.line.stands))
+    }
+
     /// Until when at most `thing` keeps whoever stands at `q` from going on: where it stands for somebody, as long as it
     /// says so itself, else until it and all it hauls are farther than `room` from there, its stand at a stop with it.
     /// None where it knows of no end.
@@ -1320,10 +1363,22 @@ impl Lines {
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
-    pub(crate) fn awake(&self, standing: &dyn Fn(Micros) -> Vec<(Xz, i64)>) -> bool {
+    pub(crate) fn awake(
+        &self,
+        slots: &Slots,
+        gone: &dyn Fn(Id, Micros) -> bool,
+        standing: &dyn Fn(Micros) -> Vec<(Xz, i64)>,
+    ) -> bool {
         // One that is being let go, first.
         if self.kept.is_empty() || !self.strays.is_empty() {
             return !self.strays.is_empty();
+        }
+        // One that somebody has begun to drive, or that nobody drives any more, and one that goes to the stop it is to stand
+        // at: asleep it would go on past it.
+        let gone = |who: Id| gone(who, self.now);
+        let turns = |(id, k): (&Id, &Kept)| k.turns(slots, &gone, *id) || k.goes_alone();
+        if self.kept.iter().any(turns) {
+            return true;
         }
         let now = self.now;
         let mut last = self.awake.lock().unwrap_or_else(|e| e.into_inner());
@@ -1473,6 +1528,20 @@ impl Lines {
 }
 
 impl Kept {
+    /// Whether somebody has begun to drive it since that was asked last, or nobody drives it any more.
+    fn turns(&self, slots: &Slots, gone: &dyn Fn(Id) -> bool, thing: Id) -> bool {
+        let (Some(u), Some(f)) = (&self.under, &self.found) else {
+            return false;
+        };
+        !self.lay && driven(&f.section, slots, gone, thing) == u.line.alone
+    }
+
+    /// Whether it goes to its next stop with nobody driving it, to stand there.
+    fn goes_alone(&self) -> bool {
+        let goes = |u: &Under| u.line.alone && !u.line.stands && u.stood().is_none();
+        self.under.as_ref().is_some_and(goes)
+    }
+
     /// Whether it has something to do, or could come to what stands on its way ([`Lines::awake`]).
     fn awake(&self, standing: &dyn Fn() -> Vec<(Xz, i64)>) -> bool {
         let Some(u) = &self.under else {
@@ -1480,6 +1549,9 @@ impl Kept {
         };
         if self.lay || u.unwritten || u.line.waiting.is_some() {
             return true;
+        }
+        if u.line.stands {
+            return false;
         }
         if u.stood().is_some() {
             // Put down, or at a stop, it stays there for as long as what is in its way does.
@@ -1588,7 +1660,8 @@ impl Kept {
                     put,
                 )?);
             }
-            let line = Line::new(laid.calls);
+            let mut line = Line::new(laid.calls);
+            line.drives(driven(&found.section, slots, on.gone, thing));
             let under = Under::new(course, line, first.make.clone(), first.top, behind)?;
             // Where each stands, and where it is to stand.
             let (mut to, mut asks) = (Vec::new(), Vec::new());
@@ -1684,6 +1757,7 @@ impl Kept {
             at: None,
             next: under.line.next(under.table(), on.now),
             calls,
+            alone: found.section.driver.filter(|_| under.line.alone),
             ..Calls::default()
         };
         under.writes(
@@ -1704,6 +1778,9 @@ impl Kept {
                     None => self.put = at,
                 }
             }
+        }
+        for id in under.all(thing) {
+            slots.stays(id, under.line.alone);
         }
         self.hauls = under.behind.iter().map(|b| b.thing).collect();
         self.under = Some(under);
@@ -1769,8 +1846,11 @@ impl Kept {
         let all: Vec<Id> = u.all(thing).collect();
         let unsettled = |slots: &Slots| all.iter().find_map(|id| slots.unsettled(*id));
         let between = u.stand(u.table().phase(on.now)?.0).is_none();
+        u.line.drives(driven(&found.section, slots, on.gone, thing));
+        // At a stop with nobody to drive it, it stands whatever is in its way or goes out of it.
         if let (Some(held), Some(stood)) = (u.held, u.stood())
             && on.now >= stood
+            && (between || !u.line.alone)
         {
             let free = held.free.is_some_and(|f| on.now - f >= CLEAR);
             if free && !between {
@@ -1833,6 +1913,12 @@ impl Kept {
             // Once its clock stands it is left so, whoever it waits for next: since when it stands says until when.
             Some(Do::Waits(_)) if u.stood().is_some() => (),
             Some(Do::Waits(_)) => u.clock(on.now, 0, 0)?,
+            Some(Do::Stands) => {
+                u.held = None;
+                if u.stood().is_none() {
+                    u.clock(on.now, 0, 0)?;
+                }
+            }
             // Not while something stands before it, or whoever just got on or off is still beside it: that is asked first.
             Some(Do::Goes) => {
                 let crossed = waited.filter(|_| !u.line.walks);
@@ -1860,11 +1946,17 @@ impl Kept {
         // before the world was closed.
         let told = |who: &Id| *who != thing && (on.told)(*who);
         said.waits = waits_for.map(|(who, until)| (Some(who).filter(told), until));
+        // It waits for somebody to drive it, and nobody knows until when.
+        if u.line.stands {
+            said.waits = Some((None, None));
+        }
+        said.alone = found.section.driver.filter(|_| u.line.alone);
         if u.unwritten {
             u.writes(on, slots, thing, &said, (self.put, waits), &mut out)?;
         }
         for id in &all {
             slots.shuts(*id, u.line.until);
+            slots.stays(*id, u.line.alone);
         }
         self.says(thing, said, &mut out);
         Ok(out)

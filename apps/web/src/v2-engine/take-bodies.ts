@@ -4,6 +4,8 @@
 
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
+import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
+import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 
@@ -16,7 +18,7 @@ export type Pedals = { at: [[number, number, number], [number, number, number]];
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -25,15 +27,32 @@ export const SEAT_REACH = 1200;
 /** Things a body lies on rather than sits on, by kind name (`<pack>:<name>@<rev>`). */
 const LIE_ON = /(^|[:_-])(bed|bunk|cot|hammock|mattress|sleeping[_-]?(?:bag|mat)|futon)([_-]|@|$)/i;
 
+/** How far from the place it is driven from a grip is still one for whoever sits there, mm. */
+const ARM = 900;
 /** #4932: the place an entry says its thing is driven from, and the grip whoever sits there steers it by (the point its
- *  `steer` form's move is made at): a handlebar, a wheel, a tiller. */
-function steeredFrom(entry: unknown): { slot: string; holds: number[] } | null {
+ *  `steer` form's move is made at): a handlebar, a wheel, a tiller. #10926: of one that goes along its line while somebody
+ *  sits there, which has no such form, the grip nearest to that place. */
+function steeredFrom(entry: unknown): { slot: string; holds?: number[]; line?: true } | null {
   type Form = { steps?: { step?: unknown; at?: unknown }[] };
-  const e = entry as { vehicle?: { drive?: unknown; steer?: unknown }; points?: Record<string, { role?: unknown; at_mm?: unknown }>; forms?: Record<string, Form> };
+  type At = { role?: unknown; at_mm?: unknown };
+  const e = entry as { vehicle?: { drive?: unknown; steer?: unknown }; ride?: { line?: { driver?: unknown } }; slots?: Record<string, At>; points?: Record<string, At>; forms?: Record<string, Form> };
+  const spot = (at: unknown): at is number[] => Array.isArray(at) && at.length === 3 && at.every(Number.isSafeInteger);
+  const driver = e.ride?.line?.driver, from = typeof driver === 'string' ? e.slots?.[driver]?.at_mm : undefined;
+  if (typeof driver === 'string' && spot(from)) {
+    const far = (at: number[]) => Math.hypot(...at.map((x, i) => x - from[i]));
+    const near = Object.values(e.points ?? {}).flatMap((p) => p?.role === 'grip' && spot(p.at_mm) && far(p.at_mm) <= ARM ? [p.at_mm] : []).sort((a, b) => far(a) - far(b))[0];
+    return { slot: driver, line: true, ...(near ? { holds: near } : {}) };
+  }
   const slot = e.vehicle?.drive, steps = typeof e.vehicle?.steer === 'string' ? e.forms?.[e.vehicle.steer]?.steps : undefined;
   if (typeof slot !== 'string' || !Array.isArray(steps)) return null;
   const at = steps.find((s) => s?.step === 'move' && typeof s.at === 'string')?.at as string | undefined, point = at === undefined ? undefined : e.points?.[at];
-  return point?.role === 'grip' && Array.isArray(point.at_mm) && point.at_mm.length === 3 && point.at_mm.every(Number.isSafeInteger) ? { slot, holds: point.at_mm } : null;
+  return point?.role === 'grip' && spot(point.at_mm) ? { slot, holds: point.at_mm } : null;
+}
+
+/** #11076: what is round where whoever faces the thing's front holds it with both hands, the left and the right. */
+function roundsOf(shapes: unknown, at: number[]): { rounds?: [Round | null, Round | null] } {
+  const [left, right] = [1, -1].map((side) => roundAt(shapes, [at[0] + side * STEERING_HANDS * 500, at[1], at[2]]));
+  return left || right ? { rounds: [left, right] } : {};
 }
 
 /** A contact point is on a crank's part when it is this near the part's middle, mm. */
@@ -45,6 +64,18 @@ function pedalsOf(entry: unknown): [number[], number[]] | null {
   const cranks = (Array.isArray(e.looks?.shape?.shapes) ? e.looks.shape.shapes : []).flatMap((s) => s?.role === 'crank' && point(s.at) ? [s.at] : []);
   const on = cranks.length ? Object.values(e.points ?? {}).flatMap((p) => p?.role === 'contact' && point(p.at_mm) && cranks.some((c) => Math.hypot(...c.map((x, i) => x - (p.at_mm as number[])[i])) <= ON_CRANK) ? [p.at_mm] : []) : [];
   return on.length === 2 && on[0][0] !== on[1][0] ? [on[0], on[1]] : null;
+}
+/** #11068: the two levers a thing is driven by, each its pivot and its hand's place: the contact points its entry has on parts of
+ *  its shape that are its `lever`. */
+function leversOf(entry: unknown): BodySlot['levers'] | null {
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown; at?: unknown; pivot?: unknown }[] } } };
+  const point = (at: unknown): at is number[] => Array.isArray(at) && at.length === 3 && at.every(Number.isFinite);
+  const parts = (Array.isArray(e.looks?.shape?.shapes) ? e.looks.shape.shapes : []).flatMap((x) => x?.role === 'lever' && point(x.at) && point(x.pivot) ? [{ at: x.at, pivot: x.pivot }] : []);
+  const on = parts.length ? Object.values(e.points ?? {}).flatMap((p): [number[], number[]][] => {
+    const at = p?.role === 'contact' && point(p.at_mm) ? p.at_mm : null, part = at && parts.find((x) => Math.hypot(...x.at.map((v, i) => v - at[i])) <= ON_CRANK);
+    return at && part ? [[part.pivot, at]] : [];
+  }) : [];
+  return on.length === 2 && on[0][0][0] !== on[1][0][0] ? [on[0], on[1]] : null;
 }
 
 /** #4932: how high over the thing's base (mm) the feet of whoever sits at `at` rest: at the contact point its entry has before
@@ -60,16 +91,20 @@ function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number 
   return on.length ? Math.max(...on) : undefined;
 }
 
+/** A body's place; `line` (#10926): its thing goes along its line while somebody sits there. */
+export type BodyPlace = BodySlot & { line?: true };
+
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
-export function bodySlotsOf(entry: unknown): BodySlot[] {
+export function bodySlotsOf(entry: unknown): BodyPlace[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
-  const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null;
+  const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null, levers = leversOf(entry), shapes = (entry as { looks?: { shape?: { shapes?: unknown } } }).looks?.shape?.shapes, driven = (entry as { vehicle?: { drive?: unknown } }).vehicle?.drive;
+  const thick = levers ? roundAt(shapes, levers[0][1])?.r : undefined;
   return Object.entries(e.slots).flatMap(([name, s], i) => {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined;
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds, ...(pedals ? { pedals } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 

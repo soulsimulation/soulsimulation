@@ -19,6 +19,15 @@ describe('the search set and its worlds', { concurrency: true }, () => {
     });
   }
 
+  test('a kind drawn anew asks for nothing; a thing renamed or moved does (#11172)', async () => {
+    const world = SET.worlds.hamlet, now = await facts(world, 'drawn');
+    const said = (change) => { const f = JSON.parse(now); change(f); return outdated('hamlet', world, Buffer.from(JSON.stringify(f))); };
+    assert.equal(said((f) => { f.kinds[0].hash = 'a'.repeat(64); }), null);
+    assert.match(said((f) => { f.things.find((t) => t.name).name += ' two'; }) ?? 'nothing', /its exported facts changed/);
+    assert.match(said((f) => { f.things[0].pose[0] += 1000; }) ?? 'nothing', /its exported facts changed/);
+    assert.match(said((f) => { f.kinds[0].name += '-two'; }) ?? 'nothing', /its exported facts changed/);
+  });
+
   test('a bench moved by a metre in Eden\'s template is named, with what to do', async () => {
     const template = JSON.parse(readFileSync(join(repo, SET.worlds.eden.template), 'utf8'));
     const bench = template.batches.flatMap((b) => b.ops).find((o) => o.op === 'place' && /\/bench@/.test(o.def));
