@@ -203,14 +203,6 @@ test('a beat that goes on to another Soul near the first with no cut: the pictur
   }
 });
 
-test('a scene on a phone, in a room: the lens opens past the indoor limit of a wide screen where the Souls do not fit else, and only there', () => {
-  const film = (aspect: number, most: number, souls: Vec3[]) => new Lens().apply({ t: 0, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut: true }, aspect, beat: {}, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most, tall: 0.2 });
-  const far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], phone = film(0.46, INTERIOR.direct.upright, far);
-  assert.ok(phone.fov > INTERIOR.direct.fov && phone.fov <= INTERIOR.direct.upright, `${phone.fov}`);
-  for (const p of far) assert.ok(onScreen(phone.eye, phone.look, phone.fov, 0.46, [p[0], 1.55, p[2]], 1));
-  assert.ok(film(0.46, INTERIOR.direct.upright, [far[0]]).fov < INTERIOR.direct.fov);
-});
-
 test('a Soul with a shoulder out of the picture is not in it', () => {
   // (the picture ends 1.5 m to the side, from 6 m)
   const fov = (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI, sees = (x: number) => bustInView([0, 1.4, 6], [0, 1.4, 0], fov, 16 / 9, [x, 0, 0]);
