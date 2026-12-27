@@ -1,11 +1,12 @@
 // #11275, #11290: a body that sits or lies on the ground by its own posture, in no seat, is drawn so: live, on a page opened later and looking back.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { defaultLookOf, entityWithLook, seededLooksReady } from './take-bodies.ts';
-import { activityAt, chunkOf, DT, TICK_US, type Body } from './takes.ts';
+import { activityAt, chunkOf, DT, TICKS, TICK_US, type Body } from './takes.ts';
 await seededLooksReady();
 
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7')), Q = 2 ** 30, T0 = 1_000_000_000_000, HALF = 500_000;
@@ -72,4 +73,27 @@ test('#11290: one that falls asleep as it lies stays as it lies', () => {
   const says = (word: string, at: number) => ({ windDown: { at, word } });
   const p = page(as('souls:lie'), { 4: { nodes: [as('souls:lie', says('asleep', T0 + 2_000_000))] }, 12: { nodes: [as('souls:lie', says('awake', T0 + 6_000_000))] } }), yaw = p.at(1).yaw;
   for (const s of [1, 2.5, 5.5, 6.5, 8]) assert.deepEqual([p.at(s).activity, p.at(s).yaw], ['lie-ground', yaw], `at ${s}`);
+});
+
+/** What is drawn of a body that sits down on a see-saw at 2 s + `by` and gets up from it at 5 s + `by`; its record says "sit" for `late` s more after it
+ *  has left the seat, as the world writes it. `past`: each part is one moment. */
+function rises(by: number, late: number, past: boolean): string[] {
+  const kind = 'eden:see_saw@1', at = (s: number) => T0 + Math.round((s + by) * 1e6), sits = 2.6, leaves = 5.5, part = past ? 50_000 : HALF, stand = [0, 0, -1_900_000], seat = [0, 0, -1_600_000];
+  const entry = readFileSync(new URL('../../../../content/kinds/play/see_saw.json', import.meta.url));
+  const b = new V2Bridge({ rulesVersion: 'test/1' }, undefined, past ? TICKS : undefined), kept = new Map<number, (typeof b.view.takes.chunks)[number]>();
+  const sitter = (t: number) => { const on = t >= at(sits) && t < at(leaves); return { ...body, at: on ? at(sits) : t >= at(leaves) ? at(leaves) : T0, parent: on ? 'w.5' : 'w.0', slot: on ? 1 : null, pos: on ? [0, 0, 0] : t >= at(leaves) ? seat : stand, fields: { 28: t >= at(sits + .3) && t < at(leaves + late) ? 'sit' : 'stand' } }; };
+  b.receive({ t: 'snapshot', s: { nodes: [world, node('w.k', null, [0, 0, 0], { kind: 'souls:kind', defines: kind, entry }), node('w.5', 'w.0', [0, 0, 0], { kind, origin: 'e_thing' }), sitter(T0)], removed: [] } } as never);
+  const steps = (from: number, z0: number, z1: number) => Array.from({ length: 12 }, (_, k) => ['b.7', 'w.0', null, at(from) + (k + 1) * 50_000, 0, 0, Math.round(z0 + (z1 - z0) * (k + 1) / 12)] as const);
+  const samples = [...steps(2, stand[2], seat[2]).slice(0, -1), ...steps(leaves, seat[2], stand[2])], moves = [{ body: 'b.7', name: 'souls:sit', target: 'w.5', run: 's', start: at(2), ends: [at(sits), at(sits + .3)] }, { body: 'b.7', name: 'souls:rise', target: 'w.5', run: 'r', start: at(5), ends: [at(leaves), at(leaves + .3)], land: { at: at(leaves + .6), on: 'w.0', position: stand } }];
+  for (let n = 0; n < 9e6 / part; n++) {
+    const from = T0 + n * part, to = from + part, now = (t: number) => t >= from && t < to;
+    b.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: samples.filter((x) => now(x[3])), moves: moves.filter((m) => now(m.start)), runEnds: [], nodes: [sits, sits + .3, leaves, leaves + late].some((s) => now(at(s))) ? [sitter(to - 1)] : [] } } as never);
+    for (const c of b.view.takes.chunks) if (past || !kept.has(c.fromTick)) kept.set(c.fromTick, c); // (what is drawn stays drawn)
+  }
+  const drawn: string[] = [];
+  for (let s = 1; s < 8; s += .05) { const tick = Math.round((T0 + s * 1e6) / TICK_US), c = [...kept.values()].find((x) => x.fromTick <= tick && tick < x.toTick); const a = c && sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E].activity; if (a && drawn.at(-1) !== a) drawn.push(a); }
+  return drawn;
+}
+test('who gets up from a seat does not sit down on the ground, though the record says "sit" until it stands', () => {
+  for (const past of [false, true]) for (const late of [.3, .65]) for (const by of [0, .2, .4]) assert.deepEqual(rises(by, late, past), ['idle', 'sit', 'idle'], `${past ? 'looking back' : 'live'}, ${late} s, ${by} s`);
 });
