@@ -414,6 +414,17 @@ fn world(driven: &[Thing]) -> String {
                 let yard = driven.iter().any(|d| d.name == in_time::YARD_CAR.name);
                 let yard = YARD.into_iter().filter(|_| yard);
                 let boxes = BOXES.into_iter().chain(far).chain(street).chain(huts);
+                if driven.iter().any(|d| d.name == in_time::YARD_CAR.name) {
+                    for (k, at) in in_time::posts().enumerate() {
+                        let solid = "[0, 0, 100, 100, 0, 0, 1000, 5, 0]";
+                        a.push(on_ground(
+                            &format!("yard-post-{k}"),
+                            "testworld-box",
+                            (at, 0),
+                            solid,
+                        ));
+                    }
+                }
                 for (id, at, half) in boxes.chain(yard) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", (at, 0), &solid));

@@ -9,21 +9,35 @@ pub const YARD_CAR: Thing = Thing {
     ..CAR
 };
 
+/// Where [`YARD`] is, and the posts in it and about it, a metre and a half apart: all the ground there but for a lane 9 m
+/// wide to each gate and across the yard. So the ground is as much cut up as a garden's, and to ask it takes as long.
+const TO: [i64; 2] = [55_000, -40_000];
+pub fn posts() -> impl Iterator<Item = [i64; 2]> {
+    let row = || {
+        (-11..=11)
+            .map(|k| k * 1_500)
+            .filter(|v: &i64| v.abs() >= 4_500)
+    };
+    let walled = |v: i64| (v.abs() - 9_000).abs() < 700;
+    let all = row().flat_map(move |x| row().map(move |z| [x, z]));
+    let all = all.filter(move |[x, z]| !walled(*x) && !walled(*z));
+    all.map(|[x, z]| [TO[0] + x, TO[1] + z])
+}
+
 /// How long the steer may take, and how long its answer is on its way at most.
 const TIME: Duration = Duration::from_secs(3);
 const ON_ITS_WAY: Duration = Duration::from_secs(1);
 
 /// A car is steered into a yard whose gates it fits through with no room for its riders to step off, by an act that has
-/// three seconds: a search that tries all three gates takes longer than that on a slow machine. It is refused within them,
-/// with the nearest place it can come to and how far that still is from there; a steer to that place is taken, and the
-/// car comes to stand at it.
+/// three seconds. It is refused within them, whether all three gates are tried by then or not, with the nearest place it can
+/// come to and how far that still is from there; a steer to that place is taken, and the car comes to stand at it.
 #[test]
 fn a_drive_that_cannot_get_there_names_the_nearest_place_in_its_time() {
     let place = Place::with("in-time", &[YARD_CAR]);
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
     a.form("ride", place.thing);
-    let to = [55_000, -40_000];
+    let to = TO;
     let from = Instant::now();
     let by = answers::now() + TIME.as_micros() as i64;
     a.send_by(by, "carrier:steer", Some(place.thing), there(to));
