@@ -118,8 +118,5 @@ fn i11180_whoever_is_in_such_a_role_stays_and_leaves() {
         w.leave(who, act, 3_000);
     }
     w.run(10_000_000);
-    assert!(
-        w.free(w.bodies[0]) && w.free(w.bodies[1]),
-        "both have left"
-    );
+    assert!(w.free(w.bodies[0]) && w.free(w.bodies[1]), "both have left");
 }
