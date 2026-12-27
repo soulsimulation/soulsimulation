@@ -39,9 +39,9 @@ const LOOKS: usize = 4;
 fn row(kind: &str, gate: &Gateway) -> Vec<Value> {
     let kind = Name::new(plain(kind)).map_or(Value::Uint(0), Value::Text);
     let mm = |v: i64| Value::Uint(v.unsigned_abs());
-    let (width, high) = (mm(gate.width), mm(gate.high));
+    let (width, high, opens) = (mm(gate.width), mm(gate.high), Value::Uint(gate.opens));
     // Its middle and its turn, in the gate's own frame.
-    vec![kind, mm(0), mm(0), mm(0), width, high, Value::Uint(gate.opens)]
+    vec![kind, mm(0), mm(0), mm(0), width, high, opens]
 }
 
 /// Where a node at `position` stands on the plan, mm.
@@ -312,10 +312,7 @@ fn with(tree: &Tree, header: &Header, effects: &[Effect]) -> Result<Tree, String
 /// The openings a start makes, written at `now`: in each hedge, or other thing that stands up along its line, that has no
 /// boxes yet, where a gate stands in it that is a doorway. So such a hedge gets its boxes by this start with the way in
 /// that it always had, and nobody has to say one.
-fn opened_at_start(
-    (tree, now): (&Tree, Micros),
-    entries: &Json,
-) -> Result<Vec<Effect>, Refusal> {
+fn opened_at_start((tree, now): (&Tree, Micros), entries: &Json) -> Result<Vec<Effect>, Refusal> {
     let ground = crate::buildsafe::ground_in(tree);
     let kids = ground.and_then(|g| tree.children(tree.handle(g)?));
     let kids = kids.unwrap_or(&[]);
@@ -333,7 +330,9 @@ fn opened_at_start(
         return Ok(Vec::new());
     }
     let one = |h: &Handle| {
-        let n = tree.node(*h).filter(|n| !n.fields().contains_key(&F_SOLIDS))?;
+        let n = tree
+            .node(*h)
+            .filter(|n| !n.fields().contains_key(&F_SOLIDS))?;
         let (line, b) = (n.fields().get(&F_LINE)?, border(&n)?);
         let mut said = None;
         for g in &gates {

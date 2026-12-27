@@ -604,6 +604,15 @@ fn an_opening_lets_everybody_through_and_an_edging_is_stepped_over() {
         "{}",
         no.detail
     );
+    // The first one it ever has goes again with one undo.
+    let next = RING.map(|[x, z]| [x - 60_000, z]);
+    let next = w.edit(vec![w.lay(&w.hedged, &next)]).unwrap()[&1];
+    w.set(next, F_OPENINGS, opening(&[[4_000, 2_000]])).unwrap();
+    assert_eq!(w.boxes(next).unwrap().len(), 5);
+    w.undo(false);
+    assert_eq!(w.boxes(next).unwrap().len(), 4, "whole again");
+    w.undo(true);
+    assert_eq!(w.boxes(next).unwrap().len(), 5);
     let edging = Some(r#""border":{"thick_mm":100,"high_mm":150}"#);
     let edging = w.define("edging", edging);
     let across = w
