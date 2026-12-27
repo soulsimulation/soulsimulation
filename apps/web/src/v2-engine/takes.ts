@@ -427,7 +427,7 @@ function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | '
 
 /** The newest sample at or before t (its index; -1 where there is none). Some 80 s of samples are kept of a body, and each tick of
  *  a chunk asks this several times: found by halves, never by going through them. */
-function newestAt(samples: readonly WorldSample[], t: number): number {
+export function newestAt(samples: readonly WorldSample[], t: number): number {
   let lo = 0, hi = samples.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].at <= t) lo = mid + 1; else hi = mid; }
   return lo - 1;
@@ -830,12 +830,12 @@ function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
     if (x.at > m.contact + TICK_US) break;
     if (x.seat) return x;
   }
-  return null;
+  return m.goes ?? null;
 }
 
 /**
  * The seat the body is drawn in at t (P5d D1b): its sample's, except that a recorded sit is drawn seated (its clip
- * playing) from the sit's start, in the seat it reaches, once that seat's sample is here; and a recorded rise is drawn
+ * playing) from the sit's start, in the seat it reaches, once that seat's sample is here, and a recorded lying down over an edge (#11264) from its start; and a recorded rise is drawn
  * risen (its clip playing) from the rise's start, while the body is still in its seat.
  */
 function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null {
@@ -847,7 +847,7 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   const seat = seatAt(b.samples, t);
   // a rise out of a bed (a lying slot) keeps today's timing: the early change is for the seat clips (D1b)
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;
-  if (seat || !live || m!.kind !== 'sit') return seat;
+  if (seat || !live || m!.kind !== 'sit' && !m!.goes) return seat;
   return sitSeat(b.samples, m!)?.seat ?? null;
 }
 

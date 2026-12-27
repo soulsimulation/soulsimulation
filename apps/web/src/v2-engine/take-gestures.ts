@@ -8,6 +8,7 @@ import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } fro
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
+import type { WorldSample } from './takes.ts';
 import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
@@ -77,8 +78,9 @@ export function gestureOf(move: string): string | null {
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
  *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
  *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
- *  the seat over [S, C]; a rise glides it off over [C, L], to the point `to` (world m, #11264). */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; to?: [number, number, number] };
+ *  the seat over [S, C]; a rise glides it off over [C, L], to the point `to` (world m, #11264).
+ *  `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264). */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; to?: [number, number, number]; goes?: WorldSample };
 /** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
  *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;
