@@ -350,7 +350,8 @@ fn i11342_an_edit_shuts_what_two_starts_tell_apart() {
 
 /// Creators' own kinds, defined in the world, are judged by their records as the library's are by their entries: planks
 /// before a board shut it, and before one whose readers stand six metres off; and a board that is moved among planks is
-/// shut by its own move. What is shut already is not said again.
+/// shut by its own move. What is shut already is not said again. A thing whose own slot is senselessly far off stands
+/// among them all the while, and the edits are judged all the same.
 #[test]
 fn i11342_a_creators_own_kind_says_what_is_shut() {
     let mut f = test_world(vec![plank(4_000)]);
@@ -390,7 +391,12 @@ fn i11342_a_creators_own_kind_says_what_is_shut() {
     );
     let stands = [(10, &board, 0), (11, &sign, 15_000), (12, &board, -15_000)];
     let stands = stands.map(|(n, kind, x)| own(&f, n, kind, ground, [x, 0], BTreeMap::new()));
-    let (part, cut) = f.part(Vec::from(stands));
+    let mut stands = Vec::from(stands);
+    let row = [1, 2_000_000_000_000_000, 0, 0, 0, 1].map(replica::sky::int);
+    let rows = Value::Array(vec![Value::Array(row.to_vec())]);
+    let far = BTreeMap::from([(sim::ground::scene::F_SLOTS, rows)]);
+    stands.push(own(&f, 13, &board, ground, [-25_000, 0], far));
+    let (part, cut) = f.part(stands);
     f.commits(cut, &part);
     let mut says = |f: &mut Field, what: &str, changes: Vec<(Id, Change)>, shut: u64| {
         let (part, cut) = f.part(changes);

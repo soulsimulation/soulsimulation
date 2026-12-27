@@ -477,9 +477,10 @@ impl Near {
         Near { boxes, joint, shut }
     }
 
-    /// Whether `at` of `node` (µm) is within [`ABOUT`] and `more` of any of it.
+    /// Whether `at` of `node` (µm) is within [`ABOUT`] and `more` of any of it. `more` may be as far as a number goes
+    /// ([`beyond`]).
     fn holds(&self, frames: &mut Frames<'_>, node: Id, at: Vec3, more: i64) -> bool {
-        let by = ABOUT + more;
+        let by = ABOUT.saturating_add(more);
         let on = |all: &[[i64; 4]], p: Vec3| all.iter().any(|e| holds(&wider(*e, by), p));
         if self.shut.get(&node).is_some_and(|all| on(all, at)) {
             return true;
@@ -580,7 +581,12 @@ fn around(ring: &[[i64; 2]; 4]) -> [i64; 4] {
 }
 
 fn wider(e: [i64; 4], by: i64) -> [i64; 4] {
-    [e[0] - by, e[1] - by, e[2] + by, e[3] + by]
+    [
+        e[0].saturating_sub(by),
+        e[1].saturating_sub(by),
+        e[2].saturating_add(by),
+        e[3].saturating_add(by),
+    ]
 }
 
 fn holds(e: &[i64; 4], p: Vec3) -> bool {
