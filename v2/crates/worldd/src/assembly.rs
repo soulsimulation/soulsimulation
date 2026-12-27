@@ -5730,6 +5730,10 @@ impl Assembly {
         };
         let mut look = |tree: &Tree, leave, pair_waiting, way: &dyn Fn(Vec3, Vec3) -> bool| {
             let try_at = |p, round: bool, t: &Tried| {
+                // A place it would come to straight is kept already (below): nobody is sent round instead.
+                if round && t.blocked_walk.get().is_some() {
+                    return None;
+                }
                 let start = |at| match (round, across) {
                     (true, _) => round_from(end.0, at),
                     // How it comes there and turns on the way is its walk's to find.
@@ -5740,7 +5744,17 @@ impl Assembly {
                 let at = admitted_at(
                     &placed, ends, node, end, walkable, &clear, coming, p, &t.refused,
                 )?;
-                start(at).filter(|_| round).or(Some(at))
+                if round {
+                    return start(at).or(Some(at));
+                }
+                // #11488: a carry's steps read a part held across its carriers' line wider than it is. A place where
+                // they would not let the crew stand with it is named only when there is no other.
+                t.more.set(t.more.get() + 1);
+                if !world.is_none_or(|w| w.lets_stand(tree, (at, node.1))) {
+                    t.blocked_walk.set(t.blocked_walk.get().or(Some(at)));
+                    return None;
+                }
+                Some(at)
             };
             let reads = || feed.map(|f| (f.reads)(tree));
             // #9202: a build's crew comes round only where the part cannot be fed in from either end of its place. A

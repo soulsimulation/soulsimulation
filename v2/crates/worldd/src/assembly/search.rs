@@ -125,6 +125,19 @@ pub(crate) struct World<'a> {
     pub installed: &'a dyn Fn(&Tree) -> Option<&'a Fixed>,
 }
 
+impl World<'_> {
+    /// Whether the crew may stand with its part in its hands, their node at `node`, as each step of its carry would ask.
+    pub(super) fn lets_stand(&self, tree: &Tree, node: (Vec3, Quat)) -> bool {
+        let Ok((plan, _)) = self.load.as_held() else {
+            return false;
+        };
+        let round = plan.half_length.saturating_add(plan.half_width);
+        self.record.walk(node.0, node.0, Some(round));
+        (self.installed)(tree)
+            .is_some_and(|fixed| sim::activity::carry::stands_with(fixed, &self.load, node).is_ok())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Request {
     pub ground: Id,
