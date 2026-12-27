@@ -51,3 +51,36 @@ void test('behind the card of a phone, what was made ahead is drawn in its first
   for (let i = 0; i < 12; i++) a.turn(); assert.equal(a.drawn, 9); a.stop(); assert.equal(p.start(), true); seen.drawn = 0; let n = 0; while (p.waiting && n < 9) { if (!p.before()) { renderer.render(scene, camera); p.after(); } n++; }
   assert.ok(n <= 2, `${n} frames`); assert.equal(seen.held, 0); p.dispose();
 });
+
+/** A phone's page while it builds, and how often one thing alone was drawn onto its canvas. */
+function page(looks: boolean) {
+  const { seen, renderer } = canvas(), { scene, camera } = world(); renderer.shadowMap.enabled = false; seen.ready = true; const own = renderer.render.bind(renderer), seenAlone = { count: 0 };
+  let most = 0; const add = (...m: THREE.Material[]) => { scene.add(...m.map(thing)); most = scene.children.length; };
+  renderer.render = (s, c) => { if (s.children.length < most) seenAlone.count++; own(s, c); };
+  return { renderer, scene, camera, seenAlone, add, make: () => new PhonePrograms(renderer, scene, camera, () => null, () => looks) };
+}
+const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+
+void test('where the new look comes nothing is made ahead: it dresses every material first, and nobody would stop it (Verdelis Eden on a phone)', async (t) => {
+  const p = page(true); p.add(new THREE.MeshStandardMaterial(), new THREE.MeshLambertMaterial()); const programs = p.make(); t.after(() => programs.dispose()); await wait(200); assert.equal(p.seenAlone.count, 0);
+  const q = page(false); q.add(new THREE.MeshStandardMaterial(), new THREE.MeshLambertMaterial()); const other = q.make(); t.after(() => other.dispose()); await wait(300); assert.equal(q.seenAlone.count, 2, 'and without the look it is');
+});
+
+void test('on a page somebody sees nothing is drawn alone: neither what comes after the cover nor when this file came late', async (t) => {
+  const p = page(false); let open = false; const a = new ProgramsAhead(p.renderer, p.scene, p.camera, () => open); t.after(() => a.stop()); p.add(new THREE.MeshStandardMaterial()); a.go(); await wait(200); assert.equal(p.seenAlone.count, 1);
+  open = true; p.add(new THREE.MeshToonMaterial(), new THREE.MeshPhongMaterial()); await wait(250); assert.equal(p.seenAlone.count, 1, 'nobody called stop');
+  const late = new ProgramsAhead(p.renderer, p.scene, p.camera, () => open); t.after(() => late.stop()); late.go(); await wait(250); assert.equal(p.seenAlone.count, 1); assert.equal(late.asked, 0);
+});
+
+void test('a material changed since, and not marked, is drawn as it is now; one that is the same has nothing linked again, and its version stays', () => {
+  for (const changed of [true, false]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), a = new ProgramsAhead(renderer, scene, camera), m = new THREE.MeshStandardMaterial(), { version } = m; renderer.shadowMap.enabled = false; seen.ready = true; scene.add(thing(m));
+    for (let i = 0; i < 4; i++) a.turn(); a.stop(); assert.equal(a.drawn, 1); assert.equal(m.version, version, 'merged things are told by it');
+    const { linked } = seen; if (changed) { m.map = new THREE.DataTexture(new Uint8Array(4), 1, 1); m.map.needsUpdate = true; } renderer.render(scene, camera); assert.equal(seen.linked - linked, changed ? 1 : 0);
+  }
+});
+
+void test('a thing taken out before its turn is not drawn with', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), a = new ProgramsAhead(renderer, scene, camera), o = thing(new THREE.MeshStandardMaterial()); scene.add(o); a.turn(); assert.equal(a.asked, 1);
+  scene.remove(o); seen.ready = true; for (let i = 0; i < 3; i++) a.turn(); assert.deepEqual([a.drawn, seen.drawn], [0, 0]); a.stop();
+});

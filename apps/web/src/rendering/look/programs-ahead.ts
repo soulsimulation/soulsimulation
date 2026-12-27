@@ -3,10 +3,11 @@
 // soon as the first thing that needs it stands, and drawn with once, by that thing shrunk to a point, as soon as it is ready. Nobody sees it:
 // the cover is up.
 import * as THREE from 'three';
+import { arrivalOver } from '../../arrival-marks.ts';
 import { kindOf } from './first-picture.ts';
 
 type Program = { isReady?(): boolean };
-type Inner = { properties: { get(m: object): { currentProgram?: Program } } };
+type Inner = { properties: { get(m: object): { currentProgram?: Program; __version?: number } } };
 type One = { material: THREE.Material; object: THREE.Object3D; program?: Program };
 /** So often it looks what has come to stand, and so long a turn may take the page, which has the world to build. */
 const EVERY_MS = 50, TURN_MS = 20;
@@ -19,9 +20,11 @@ export class ProgramsAhead {
   private readonly looked = new WeakSet<THREE.Object3D>(); private readonly met = new Set<string>(); private readonly had = new WeakSet<Program>();
   private lights: THREE.Object3D[] = []; private toAsk: One[] = []; private toDraw: One[] = [];
   private fence: WebGLSync | null = null; private timer: ReturnType<typeof setTimeout> | null = null; private over = false;
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) { this.renderer = renderer; this.scene = scene; this.camera = camera; }
+  private readonly open: () => boolean;
+  /** `open`: whether somebody sees the page already. From then on nothing is drawn here, whoever forgot to stop it. */
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, open: () => boolean = arrivalOver) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.open = open; }
 
-  go() { if (this.over || this.timer !== null) return; this.timer = setTimeout(() => { this.timer = null; if (this.over) return; try { this.turn(); } catch (e) { console.warn('programs: none is asked for ahead any more:', e); this.stop(); } this.go(); }, EVERY_MS); }
+  go() { if (this.open()) this.stop(); if (this.over || this.timer !== null) return; this.timer = setTimeout(() => { this.timer = null; if (this.open()) this.stop(); if (this.over) return; try { this.turn(); } catch (e) { console.warn('programs: none is asked for ahead any more:', e); this.stop(); } this.go(); }, EVERY_MS); }
   stop() { this.over = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; if (this.fence) this.gl.deleteSync(this.fence); this.fence = null; this.toAsk = []; this.toDraw = []; }
 
   /** One turn: what came to stand is looked at, what it needs asked for, and at most one drawn with. */
@@ -32,15 +35,20 @@ export class ProgramsAhead {
       const program = inner.properties.get(one.material).currentProgram; if (!program || this.had.has(program)) continue;
       this.had.add(program); this.asked++; this.toDraw.push({ ...one, program });
     }
-    if (this.busy()) return; const at = this.toDraw.findIndex((o) => o.program!.isReady?.() === true); if (at < 0) return;
+    if (this.busy()) return; this.toDraw = this.toDraw.filter((o) => this.stands(o.object)); const at = this.toDraw.findIndex((o) => o.program!.isReady?.() === true); if (at < 0) return;
     const [one] = this.toDraw.splice(at, 1), { shadowMap } = this.renderer, { autoUpdate, needsUpdate } = shadowMap; shadowMap.autoUpdate = shadowMap.needsUpdate = false;
     // the thing may have been given another program since: three holds the page for one that is not ready
-    try { this.alone([this.standIn(one)], () => { this.renderer.compile(this.scene, this.camera); if (this.inner.properties.get(one.material).currentProgram?.isReady?.() === true) { this.renderer.render(this.scene, this.camera); this.drawn++; } }); } finally { shadowMap.autoUpdate = autoUpdate; shadowMap.needsUpdate = needsUpdate; }
+    try { this.alone([this.standIn(one)], () => { this.renderer.compile(this.scene, this.camera); if (this.inner.properties.get(one.material).currentProgram?.isReady?.() === true) { this.renderer.render(this.scene, this.camera); this.drawn++; this.forget(one.material); } }); } finally { shadowMap.autoUpdate = autoUpdate; shadowMap.needsUpdate = needsUpdate; }
     this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.gl.flush();
   }
 
+  /** three looks at a material's make in its first draw and then only when its version is another: one changed since this draw would keep the
+   *  early program. Its note of the version goes, so the page's own first draw looks again. Not `needsUpdate`: merged things are told by the version. */
+  private forget(m: THREE.Material) { this.inner.properties.get(m).__version = undefined; }
   private get inner() { return this.renderer as unknown as Inner; }
   private get gl() { return this.renderer.getContext() as WebGL2RenderingContext; }
+  /** Still in the scene? One taken out may have let its shape go already. */
+  private stands(o: THREE.Object3D): boolean { let top = o; while (top.parent) top = top.parent; return top === this.scene; }
   /** Is the graphics process still at the last one? */
   private busy(): boolean {
     if (!this.fence) return false; if (this.gl.getSyncParameter(this.fence, this.gl.SYNC_STATUS) === this.gl.UNSIGNALED) return true;

@@ -4,12 +4,18 @@
 // and what comes new after it, or is seen for the first time after a cut, appears when its program is there. A chunk of its own: page code imports it with `import()`, on phones only.
 import * as THREE from 'three';
 import { whenMarked } from '../../arrival-marks.ts';
+import { pageWorldId } from '../../inline-config.ts';
+import { browserQuality } from '../../quality-tier.ts';
+import { lookHere } from './first-names.ts';
 import { FirstPicture, linkRest } from './first-picture.ts';
 import { ProgramsAhead } from './programs-ahead.ts';
 
 /** So long at most the card waits for programs, as long as it waited for the linking of the whole scene (`compileSceneAsync`). Then the page
  *  waits for what is missing, as three does, and the card goes with that picture. */
 export const CARD_WAITS_MS = 3000;
+/** The new look comes to this page (LookSwitch asks the same): it puts its own on every material before the first link, so what was asked for
+ *  ahead would be made twice, and `start` is not called. */
+const dressed = (): boolean => typeof location !== 'undefined' && lookHere(pageWorldId ?? '', browserQuality().tier, location.search) !== null;
 /** The camera cut when it is so far away in the next frame, or looks more than 60° elsewhere: nobody flies like that. */
 const CUT_M = 8, CUT_COS = 0.5;
 
@@ -18,8 +24,8 @@ export class PhonePrograms {
   private readonly renderer: THREE.WebGLRenderer; private readonly scene: THREE.Scene; private readonly camera: THREE.Camera; private readonly sun: () => THREE.Object3D | null | undefined;
   private on = false; private readonly was = new THREE.Vector3(NaN); private readonly wasTo = new THREE.Vector3(); private readonly to = new THREE.Vector3();
   /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). */
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun;
-    if (this.first.attach(renderer)) { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, looks: () => boolean = dressed) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun;
+    if (this.first.attach(renderer) && !looks()) { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
   }
   /** Until the near world stands: what comes to stand has its programs made meanwhile, and each is drawn with once. */
   private ahead: ProgramsAhead | null = null;
