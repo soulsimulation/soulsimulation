@@ -7,28 +7,44 @@ const REACH = 600;
 /** A floor may lie this much over the seat's own height, mm; the seat is always at least `LEAST` over it: a pose needs a seat over its floor. */
 const OVER = 40, LEAST = 20;
 
-type Shape = { kind?: unknown; at?: unknown; size?: unknown; r?: unknown; h?: unknown; scale?: unknown; yaw?: unknown; pitch?: unknown; roll?: unknown; role?: unknown };
+type Shape = { kind?: unknown; at?: unknown; size?: unknown; r?: unknown; r2?: unknown; h?: unknown; polygon?: unknown; holes?: unknown; round?: unknown; arc?: unknown; scale?: unknown; yaw?: unknown; pitch?: unknown; roll?: unknown; role?: unknown; when?: unknown };
 const three = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** What the page rounds an edge by where nothing says it, and the most it lifts the top of a sheet cut to an outline (gen-mesh/kit.mesh.ts), mm. */
+const ROUND = 40, LIFT = 30;
 
-/** How high the flat top of `s` is over (x, z); none beside it. Only what stands upright and does not move by itself. */
-function topAt(s: Shape | null, x: number, z: number): number | undefined {
-  if (!s || typeof s !== 'object' || s.role || s.pitch || s.roll || !three(s.at) || (s.scale !== undefined && !three(s.scale))) return undefined;
-  const [sx, sy, sz] = three(s.scale) ? s.scale.map((k) => k / 1000) : [1, 1, 1], a = (typeof s.yaw === 'number' ? s.yaw : 0) / 1000 * Math.PI / 180;
+/** Whether (x, z) lies inside an outline. */
+function inside(outline: unknown, x: number, z: number): boolean {
+  if (!Array.isArray(outline)) return false;
+  let is = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [p, q] = [outline[i], outline[j]]; if (!Array.isArray(p) || !Array.isArray(q)) return false;
+    if (p[1] > z !== q[1] > z && x < (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1]) + p[0]) is = !is;
+  }
+  return is;
+}
+
+/** How high the flat top of `s` is over (x, z); none beside it. Only what is always there, stands upright and does not move by itself. */
+function topAt(s: Shape | null, x: number, z: number, round: number): number | undefined {
+  if (!s || typeof s !== 'object' || s.role || s.when || s.arc || s.pitch || s.roll || !three(s.at) || (s.scale !== undefined && !three(s.scale))) return undefined;
+  const [sx, sy, sz] = three(s.scale) ? s.scale.map((k) => k / 1000) : [1, 1, 1], a = (num(s.yaw) ? s.yaw : 0) / 1000 * Math.PI / 180;
   const dx = x - s.at[0], dz = z - s.at[2], u = (dx * Math.cos(a) - dz * Math.sin(a)) / sx, v = (dx * Math.sin(a) + dz * Math.cos(a)) / sz;
-  const high = s.kind === 'box' && three(s.size) ? (Math.abs(u) <= s.size[0] / 2 && Math.abs(v) <= s.size[2] / 2 ? s.size[1] : undefined)
-    : s.kind === 'cyl' && typeof s.r === 'number' && typeof s.h === 'number' ? (Math.hypot(u, v) <= s.r ? s.h : undefined) : undefined;
-  return high === undefined ? undefined : s.at[1] + high / 2 * sy;
+  if ((s.kind === 'box' || s.kind === 'rbox') && three(s.size)) return Math.abs(u) <= s.size[0] / 2 && Math.abs(v) <= s.size[2] / 2 ? s.at[1] + s.size[1] / 2 * sy : undefined;
+  if (s.kind === 'cyl' && num(s.r) && num(s.h)) return Math.hypot(u, v) <= (num(s.r2) ? s.r2 : s.r) ? s.at[1] + s.h / 2 * sy : undefined;
+  // one cut to an outline stands on its place, the others lie about it
+  if (s.kind === 'extrude' && num(s.h) && inside(s.polygon, u, v) && !(Array.isArray(s.holes) && s.holes.some((o) => inside(o, u, v)))) { const r = num(s.round) ? s.round : round; return s.at[1] + (s.h + (r > 5 ? Math.min(r, LIFT) : 0)) * sy; }
+  return undefined;
 }
 
 /** How high over the thing's base (mm) the floor is that both feet of whoever sits at `at` find; none where one of them has none
- *  within reach. */
-export function floorUnder(shapes: unknown, at: readonly number[], yawMdeg: number): number | undefined {
-  if (!Array.isArray(shapes)) return undefined;
+ *  within reach. `shape`: what the thing is drawn from. */
+export function floorUnder(shape: { shapes?: unknown; round?: unknown } | undefined, at: readonly number[], yawMdeg: number): number | undefined {
+  const shapes = shape?.shapes, round = num(shape?.round) ? shape.round : ROUND; if (!Array.isArray(shapes)) return undefined;
   const a = yawMdeg / 1000 * Math.PI / 180;
   let floor = Infinity;
   for (const ahead of AHEAD) for (const aside of [-ASIDE, ASIDE]) {
     const x = at[0] + ahead * Math.sin(a) + aside * Math.cos(a), z = at[2] + ahead * Math.cos(a) - aside * Math.sin(a);
-    const tops = shapes.flatMap((s) => { const top = topAt(s, x, z); return top !== undefined && top <= at[1] + OVER && top >= at[1] - REACH && top > 0 ? [top] : []; });
+    const tops = shapes.flatMap((s) => { const top = topAt(s, x, z, round); return top !== undefined && top <= at[1] + OVER && top >= at[1] - REACH && top > 0 ? [top] : []; });
     if (!tops.length) return undefined;
     floor = Math.min(floor, Math.max(...tops));
   }
