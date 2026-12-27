@@ -2239,7 +2239,7 @@ export class HumanViews {
         const pole=V().copy(beside).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(ahead, -0.2);
         // (#11302, #11350: an arm that goes aside has its elbow below, and behind it; across the chest, before it)
         pole.lerp(V().addScaledVector(ahead,.6*over).addScaledVector(UP,-.5),Math.abs(over));
-        if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k);
+        if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k*(1-Math.abs(over)));
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*pull,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
