@@ -958,6 +958,8 @@ pub(crate) struct LayTries {
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
     /// Laid down on its way, since when its crew is refused to take it up again.
     pub(crate) lies_since: Option<Micros>,
+    /// #11082: in its place still, since when its crew is refused to take it out.
+    pub(crate) kept_since: Option<Micros>,
     /// Let down on its way over somebody who stayed there: who, and where they stood over the ground.
     pub(crate) kept_by: Option<(Id, Vec3)>,
 }
@@ -1241,6 +1243,10 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// #11082: who has nothing to do with a joined build and stands in its way.
+    asked_aside: steps::AskedAside,
+    /// #11082: by plan and place, a part that its crew was refused stays there for now, and why.
+    takes_left: BTreeMap<(Id, u64), steps::TakeLeft>,
     /// The part each joined build's crew is on its way to lift (#9142).
     choices: steps::Choices,
     /// The part each joined build's crew is on its way to hand up, and who stands where for it (#9142).
@@ -4850,6 +4856,8 @@ impl Engine {
             counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            asked_aside: steps::AskedAside::default(),
+            takes_left: BTreeMap::new(),
             choices: steps::Choices::default(),
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),
@@ -6041,7 +6049,14 @@ impl Engine {
             }
             Verb::Decline => {
                 let offer = target("decline-needs-an-offer")?;
-                e.decline(&mut tree, &mut self.due, ask, a.body, offer)?;
+                // #11082: whom a build asked aside says so that it stays.
+                if self.asked_aside.stays(offer, a.body) {
+                    let by = (a.id, a.soul);
+                    self.out
+                        .push(crate::unstick::stays(now, by, (a.body, offer)));
+                } else {
+                    e.decline(&mut tree, &mut self.due, ask, a.body, offer)?;
+                }
             }
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
