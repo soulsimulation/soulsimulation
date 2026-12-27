@@ -29,6 +29,13 @@ fn offered(tag: &str, plan: usize, souls: u64, asked: &[usize]) -> Offered {
     let (file, hash) = PLANS[plan];
     let (w, _server, site, socket) = staged(tag, file, hash, souls);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    // A Soul has its body with its first act: each steps to a place of its own, beside the site.
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    for (h, dx) in hands.iter_mut().zip([-4_000, -5_000, -6_000, -7_000]) {
+        h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z - 5_000) * 1000));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "a step beside the site: {got:?}");
+    }
     let build = offer(&w, &mut hands[0], site, asked);
     Offered {
         w,
@@ -82,7 +89,8 @@ impl Offered {
 
     fn lapsed(&self) -> bool {
         let log = logged(&self.w);
-        let mut events = (log.iter().flat_map(|p| &p.effects)).flat_map(|e| e.events.iter().flatten());
+        let mut events =
+            (log.iter().flat_map(|p| &p.effects)).flat_map(|e| e.events.iter().flatten());
         events.any(|v| {
             v.name.as_str() == OFFER_LAPSED && v.fields.get(&1) == Some(&self.build.to_value())
         })
@@ -93,7 +101,12 @@ impl Offered {
         let from = world_tick(&self.w);
         while !done(self) {
             let over = world_since(&self.w, from) >= Duration::from_secs(most);
-            assert!(!over, "{what}: {:?}, {} placed", self.state(), self.placed());
+            assert!(
+                !over,
+                "{what}: {:?}, {} placed",
+                self.state(),
+                self.placed()
+            );
             pass(&self.w, Duration::from_secs(1));
         }
     }
@@ -133,7 +146,9 @@ fn i11433_a_lapsed_offer_leaves_the_build_to_those_in_it() {
     o.until(90, "the offer lapses", |o| o.lapsed());
     assert_eq!(o.state(), Some((true, 2)), "the build goes on");
     let before = o.placed();
-    o.until(240, "a part goes in after the lapse", |o| o.placed() > before);
+    o.until(240, "a part goes in after the lapse", |o| {
+        o.placed() > before
+    });
 }
 
 /// An offer nobody answers takes its build with it, and so does one whose asker leaves: another may be opened there.
