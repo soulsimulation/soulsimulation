@@ -18,7 +18,7 @@ const from = (o: LocalOBB, [x, z]: Vec2) => {
   const dx = x - o.c[0], dz = z - o.c[1], cos = Math.cos(o.yaw), sin = Math.sin(o.yaw);
   return Math.hypot(Math.max(0, Math.abs(dx * cos - dz * sin) - o.half[0]), Math.max(0, Math.abs(dx * sin + dz * cos) - o.half[1]));
 };
-const BODY = 0.34, HIGH = 1.7, CELL = 0.1; // m: how near a body comes to a box, how high it is, the step of the search
+const BODY = 0.34, HIGH = 1.8, CELL = 0.1; // m: how near a body comes to a box, how high the engine keeps the way for one (BODY_HIGH), the step of the search
 /** The shortest way for a body from `a` to `b` among `boxes` within `reach` m of the middle, or null. */
 function way(boxes: readonly LocalOBB[], a: Vec2, b: Vec2, reach = 14): Vec2[] | null {
   const m: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n = Math.round((2 * reach) / CELL) + 1;
