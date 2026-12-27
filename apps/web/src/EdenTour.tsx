@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent as ReactKeyboardEvent} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties,type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import type {WorldLocationPage} from './WorldLocations.ts';
 import type {PublicSoul} from '@souls/protocol';
 import {SoulAvatar} from './MySouls.tsx';
@@ -8,6 +8,7 @@ import {exploreSoulRoster,exploreSoulState,truncateNow,type ExplorePresence} fro
 import {bodyWord,type Body} from './soul-state.ts';
 import {firstExploreResult} from './explore-control.ts';
 import {entryPlaces,exploreEntries} from './place-order.ts';
+import {rulesLine,subscribeWeatherRule,worldRules} from './v2-engine/weather-rule.ts';
 /** Explore selects a camera view; it never moves or controls a Soul. */
 export type EdenTourPlace=string;
 /** #7967: a card's drawing until its place's picture comes, and for a place that has none: its initials (a set's count)
@@ -35,6 +36,7 @@ export function EdenTour({onView,souls=new Map(),present=new Set(),onSoul,previe
  const searchReader=useRef(onSearch),closeReader=useRef(onClose),lastSent=useRef('');searchReader.current=onSearch;closeReader.current=onClose;
  useEffect(()=>{if(!open||!searchReader.current||query===lastSent.current)return;const timer=setTimeout(()=>{lastSent.current=query;searchReader.current?.(query);},180);return()=>clearTimeout(timer);},[query,open]);
  const close=()=>{setOpen(false);setUnavailable('');};
+ const rules=rulesLine(useSyncExternalStore(subscribeWeatherRule,worldRules,worldRules));
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='k'||e.altKey||e.shiftKey)return;if(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')&&!dialog.current?.open)return;e.preventDefault();setOpen(o=>!o);};addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[]);
  useLayoutEffect(()=>{if(!open)return;const node=dialog.current,button=trigger.current;openReader.current?.();setQuery('');lastSent.current='';searchReader.current?.('');node?.showModal();search.current?.focus();const backdrop=(e:PointerEvent)=>{if(e.target!==node||!node)return;const b=node.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom){setOpen(false);setUnavailable('');}};node?.addEventListener('pointerdown',backdrop);return()=>{node?.removeEventListener('pointerdown',backdrop);node?.close();closeReader.current?.();button?.focus();};},[open]);
  // the list is read from the world's whole copy: only while Explore is open, not on each render of the page (#8116)
@@ -56,6 +58,7 @@ export function EdenTour({onView,souls=new Map(),present=new Set(),onSoul,previe
    <header className="explore-heading"><h2 id="explore-title">Explore {worldName}</h2><button type="button" aria-label="Close Explore" onClick={close}>×</button></header>
    <input ref={search} className="explore-search" type="search" aria-label="Search locations and Souls" placeholder="Find a location or Soul…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={enter}/>
    <div className="explore-scroll">
+    {rules&&<p className="explore-rules" data-world-rules="">{rules}</p>}
     {!!shownSouls.length&&<section aria-labelledby="explore-souls"><h3 id="explore-souls">Souls in {worldName}</h3>{room&&<p className="dim">{room.name}: {roster.inRoom.size} {roster.inRoom.size===1?'Soul':'Souls'} here</p>}<div className="explore-souls">{shownSouls.map(s=>{const st=exploreSoulState(s,bodies),word=bodyWord(st.body),fade=presence.get(s.id)==='active'?'Active':presence.get(s.id)==='fading'?'Fading':presence.get(s.id)==='departed'?'Away':'',label=word??fade,
      line=[label,st.now?`“${truncateNow(st.now.text)}”`:'',roster.inRoom.has(s.id)?(label?'in this room':'In this room'):''].filter(Boolean).join(' · ');
      return <button type="button" key={s.id} className={'explore-soul '+(st.body?`body-${st.body.state}`:(presence.get(s.id)??'unknown'))} title={st.now?.text} onClick={()=>pickSoul(s)}><SoulAvatar soul={s}/><span><b title={s.name}>{s.name}</b><small><i/><span className="explore-line">{line}</span></small></span></button>;})}</div></section>}
