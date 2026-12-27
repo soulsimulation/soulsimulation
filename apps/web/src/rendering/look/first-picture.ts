@@ -67,9 +67,10 @@ export class FirstPicture {
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
-  private readonly longest: number;
-  /** `longest`: so long at most the cover waits for the first whole picture. */
-  constructor(longest = LONGEST_MS) { this.longest = longest; }
+  private readonly longest: number; private readonly through: boolean; /** The picture that waited for everything is drawn. */ private paid = false;
+  /** `longest`: so long at most the cover waits for the first whole picture. `through`: a picture the page had to wait for goes on the screen only
+   *  when the graphics process is through with it too, or the page would stand just after the cover. */
+  constructor(longest = LONGEST_MS, through = false) { this.longest = longest; this.through = through; }
   private busy = () => false; private mark = () => {};
   private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
   /** What was laid out later and has been drawn once: from then on it is never left out. */
@@ -121,7 +122,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = 0; this.most = FIRST; this.waited = this.out = this.paid = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     this.shows = false; this.there = new WeakMap(); return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -164,7 +165,7 @@ export class FirstPicture {
    *  Nobody would see it, and a weak card would pay for the whole scene again and again before it came to the next programs. One rest lasts
    *  `BEHIND_MS` at most, so `LONGEST_MS` holds with it too. */
   rest(): boolean {
-    if (!this.waiting || !this.late || this.out) return false;
+    if (!this.waiting || !this.late || this.out && !this.paid) return false;
     this.needed = 0; this.left = false; return true;
   }
   /** The draws from here on belong to the picture of this scene, to the passes over it, or to neither. */
@@ -174,6 +175,7 @@ export class FirstPicture {
   over(again: (anew: boolean) => void = () => {}, settled: () => boolean = () => true): boolean {
     this.open = this.page = null; this.turn++; this.cutting = false; if (this.shade.drawn || this.shade.missed) this.cuttingShade = false; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0; this.unfinished = this.left; this.left = false;
     const missed = this.missed + this.needed; this.missed = this.needed = 0; if (!this.waiting) { if (this.shade.missed && this.shows) again(true); return false; }
+    if (this.out && this.through && !this.paid) { this.paid = true; this.last = 1; this.marked = performance.now(); this.mark(); return false; }
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
     if (shade.asked = !!shade.since) again(shade.missed > 0);

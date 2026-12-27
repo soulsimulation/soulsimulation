@@ -49,6 +49,14 @@ void test('a program that never comes holds the card for so long at most, and th
   const from = now; while (p.waiting && now < 60_000) { frame(); now += 50; } assert.ok(now - from <= CARD_WAITS_MS + 200, `${now - from} ms`); assert.ok(seen.drawn > 0, 'with a whole picture'); p.dispose();
 });
 
+void test('the card stays a moment more for Souls who are still plain markers, so long at most, and for nobody once it was let go', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const dressMs of [0, 1000]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, { dressMs }), frame = framesOf(p, renderer, scene, camera); assert.equal(p.holds(3), false, 'before its start'); p.start(); assert.equal(p.holds(0), true, 'the picture is not whole');
+    seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false); assert.equal(p.holds(3), dressMs > 0); assert.equal(p.bodies, dressMs ? 4 : 1, 'more bodies a frame while the card waits for them'); now += 900; assert.equal(p.holds(1), dressMs > 0); now += 101; assert.equal(p.holds(1), false); assert.equal(p.bodies, 1); assert.equal(p.holds(5), false); p.dispose();
+  }
+});
+
 void test('after the card a thing that comes new appears when its program is there, and holds nothing up; what was seen stays', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera); p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false);
   seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.ok(before > 0);
@@ -94,6 +102,17 @@ void test('cut after cut: what waits is left out for six seconds at most, once, 
     const from = now; let gone = 0; for (let k = 0; k < 300; k++) { if (k % 40 === 0) camera.position.z = camera.position.z === 5 ? 14 : 5; if (frame() === whole) gone = now - from; } // its program never comes, a cut every 4 s
     assert.ok(gone <= most, `left out for ${gone} ms`); assert.ok(soul || gone > 5000); assert.equal(seen.held, 1); p.dispose();
   }
+});
+
+// here the card goes, once for a page: tests of what happens behind it stand above
+void test('four bodies a frame only while the card covers the page on a computer: never before its start, on a phone, once the Souls are dressed, or when the card went some other way', () => {
+  const of = (options: { dressMs?: number }) => { const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, options); return { seen, p, frame: framesOf(p, renderer, scene, camera) }; };
+  const phone = of({}); phone.p.start(); assert.equal(phone.p.waiting, true); assert.equal(phone.p.bodies, 1, 'a phone'); phone.p.dispose();
+  const dressed = of({ dressMs: 60_000 }); assert.equal(dressed.p.bodies, 1, 'before its start'); dressed.p.start(); assert.equal(dressed.p.bodies, 4);
+  dressed.seen.ready = true; for (let i = 0; i < 12 && dressed.p.waiting; i++) dressed.frame(); assert.equal(dressed.p.holds(1), true); assert.equal(dressed.p.bodies, 4);
+  assert.equal(dressed.p.holds(0), false, 'the card may go'); for (let i = 0; i < 5; i++) { assert.equal(dressed.p.bodies, 1, 'from this very frame on'); dressed.frame(); assert.equal(dressed.p.holds(9), false); } dressed.p.dispose();
+  const other = of({ dressMs: 60_000 }); other.p.start(); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 4);
+  arrivalMark('card-done'); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 1, 'the page shows'); other.p.dispose();
 });
 
 void test('once the card is gone what was out of the picture is linked beside the page, until the page ends', async () => {
