@@ -29,9 +29,9 @@ fn used_by_bodies() -> Vec<(String, Json)> {
     of.filter(|(_, e)| used(e) && small(e)).collect()
 }
 
-/// The seeds of the edits, unless `SHUTS_SEED` names another: the first shuts some of each, the second stands a thing on
-/// the world's entry and edits on.
-const SEEDS: [u64; 2] = [3, 5];
+/// The seeds of the edits, unless `SHUTS_SEED` names another: the first stands a thing on the world's entry and edits
+/// on, the second sets a plank between a seat and where one stands for it.
+const SEEDS: [u64; 2] = [5, 7];
 
 fn plank(wide: i64) -> (String, Json) {
     let kind = format!("eden:plank_{wide}");
@@ -348,7 +348,9 @@ fn i11342_an_edit_shuts_what_two_starts_tell_apart() {
     }
 }
 
-/// A creator's own kind, defined in the world, is judged by its record as the library's are by their entries.
+/// Creators' own kinds, defined in the world, are judged by their records as the library's are by their entries: planks
+/// before a board shut it, and before one whose readers stand six metres off; and a board that is moved among planks is
+/// shut by its own move. What is shut already is not said again.
 #[test]
 fn i11342_a_creators_own_kind_says_what_is_shut() {
     let mut f = test_world(vec![plank(4_000)]);
@@ -366,42 +368,61 @@ fn i11342_a_creators_own_kind_says_what_is_shut() {
         }
         (on, change)
     };
-    let record = br#"{"format":"souls-entry/1","kind":"mine:board","owner":"thing","geometry":{"bounds_mm":[600,1500,100]},
-        "points":{"front":{"role":"stand","at_mm":[0,0,700],"yaw_mdeg":180000}},"forms":{"read":{"who":"anyone",
-        "starts":"act","needs":[],"steps":[{"step":"walk_to","point":"front"}],"effects":[]}}}"#;
-    let board = defined::read(record, &|_| false).expect("a creator's record");
-    let fields = BTreeMap::from([
-        (defined::NAME, Value::Text(Name::new(&board.full).unwrap())),
-        (defined::ENTRY, Value::Bytes(board.bytes)),
-    ]);
-    let defines = own(&f, 1, &defined::kind().0, root, [0, 0], fields);
-    let (part, cut) = f.part(vec![defines]);
-    f.commits(cut, &part);
-    let stands = own(&f, 2, &board.full, ground, [0, 0], BTreeMap::new());
-    let (part, cut) = f.part(vec![stands]);
-    f.commits(cut, &part);
-    // Planks side by side, no body between them, over all the ground a walk to its front may end on.
-    let planks = (0..8).map(|n| {
-        f.create(
-            id(3 + n),
-            "eden:plank_4000",
-            ground,
-            [0, 400 * n as i64 - 700],
-        )
-    });
-    let (part, cut) = f.part(planks.collect());
-    f.w.town.enter_anew(entry);
-    let known = Known::of(&f.w.town);
-    let tree = f.w.town.tree.frozen();
-    let guard = guard_on(&tree, &f.w.town.doors.header, &part, &known).unwrap();
-    let mut after = Projection::ground_after(&f.w.town, &part, Some(&cut)).unwrap();
-    after.enter_anew(entry);
-    let shuts = crate::shuts::of(&mut f.w.town, &mut after, &guard, &f.w.entries, &mut points);
-    let form = crate::shuts::Form {
-        thing: id(2),
-        form: "read".into(),
-        why: crate::no_reach::NO_PLACE,
+    // Read from `front` mm before it.
+    let define = |f: &mut Field, n: u64, name: &str, front: i64| {
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"mine:{name}","owner":"thing","geometry":{{"bounds_mm":[600,1500,100]}},
+            "points":{{"front":{{"role":"stand","at_mm":[0,0,{front}],"yaw_mdeg":180000}}}},"forms":{{"read":{{"who":"anyone",
+            "starts":"act","needs":[],"steps":[{{"step":"walk_to","point":"front"}}],"effects":[]}}}}}}"#
+        );
+        let board = defined::read(record.as_bytes(), &|_| false).expect("a creator's record");
+        let fields = BTreeMap::from([
+            (defined::NAME, Value::Text(Name::new(&board.full).unwrap())),
+            (defined::ENTRY, Value::Bytes(board.bytes)),
+        ]);
+        let (part, cut) = f.part(vec![own(f, n, &defined::kind().0, root, [0, 0], fields)]);
+        f.commits(cut, &part);
+        board.full
     };
-    assert_eq!(shuts.forms, vec![form]);
-    words(&shuts, (&f.w.town, &after), &guard, "planks before a board");
+    let (board, sign) = (define(&mut f, 1, "board", 700), define(&mut f, 2, "sign", 6_000));
+    let stands = [(10, &board, 0), (11, &sign, 15_000), (12, &board, -15_000)];
+    let stands = stands.map(|(n, kind, x)| own(&f, n, kind, ground, [x, 0], BTreeMap::new()));
+    let (part, cut) = f.part(Vec::from(stands));
+    f.commits(cut, &part);
+    let mut says = |f: &mut Field, what: &str, changes: Vec<(Id, Change)>, shut: u64| {
+        let (part, cut) = f.part(changes);
+        f.w.town.enter_anew(entry);
+        let known = Known::of(&f.w.town);
+        let tree = f.w.town.tree.frozen();
+        let guard = guard_on(&tree, &f.w.town.doors.header, &part, &known).unwrap();
+        let mut after = Projection::ground_after(&f.w.town, &part, Some(&cut)).unwrap();
+        after.enter_anew(entry);
+        let entries = &f.w.entries;
+        let shuts = crate::shuts::of(&mut f.w.town, &mut after, &guard, entries, &mut points);
+        let form = crate::shuts::Form {
+            thing: id(shut),
+            form: "read".into(),
+            why: crate::no_reach::NO_PLACE,
+        };
+        assert_eq!(shuts.forms, vec![form], "{what}");
+        words(&shuts, (&f.w.town, &after), &guard, what);
+        f.commits(cut, &part);
+    };
+    // Planks side by side, no body between them, over all the ground a walk to (x, z) may end on.
+    let planks = |f: &Field, first: u64, [x, z]: [i64; 2]| -> Vec<(Id, Change)> {
+        let row = |n: u64| [x, z + 400 * n as i64 - 1_400];
+        (0..8).map(|n| f.create(id(first + n), "eden:plank_4000", ground, row(n))).collect()
+    };
+    let before = planks(&f, 20, [0, 700]);
+    says(&mut f, "planks before a board", before, 10);
+    let before = planks(&f, 30, [15_000, 6_000]);
+    says(&mut f, "planks where a sign is read from", before, 11);
+    let from = Frame {
+        node: ground,
+        slot: None,
+    };
+    let pose = filed_tests::pose(ground, [200, 0]);
+    let node = id(12);
+    let moved = vec![(node, Change::Reparent { node, from, pose })];
+    says(&mut f, "a board moved among planks", moved, 12);
 }
