@@ -37,6 +37,14 @@ pub(super) enum How {
     Turned,
 }
 
+/// Where `id` stands.
+pub(super) fn stood_at(c: &Controller, id: Id) -> Option<At> {
+    let at = c.body(id)?.pose;
+    let p = at.position;
+    let square = [p.x, p.y, p.z].map(|v| v.div_euclid(STRIDE));
+    Some(At::Stood(id, at.frame.node, square))
+}
+
 /// When a build last got something done, and what it was at since.
 pub(super) struct Still {
     since: Micros,
@@ -190,12 +198,8 @@ impl Engine {
         let of_crew = crew.map(hands).unwrap_or_default();
         let on_way = (members.iter()).filter(|m| walking.contains(&(build, m.body)));
         let at_work = of_crew.iter().map(|m| m.body);
-        let stood = at_work.chain(on_way.map(|m| m.body)).filter_map(|id| {
-            let at = c.body(id)?.pose;
-            let p = at.position;
-            let square = [p.x, p.y, p.z].map(|v| v.div_euclid(STRIDE));
-            Some(At::Stood(id, at.frame.node, square))
-        });
+        let stood = at_work.chain(on_way.map(|m| m.body));
+        let stood = stood.filter_map(|id| stood_at(c, id));
         part.into_iter().chain(stood).collect()
     }
 

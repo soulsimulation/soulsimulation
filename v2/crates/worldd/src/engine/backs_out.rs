@@ -76,6 +76,39 @@ impl Stuck {
     }
 }
 
+/// A debug build's switch, so that a test sees what a build does about any stop, whatever brings it: with
+/// `WORLDD_TEST_STOPS=<place>:<times>` every ordinary step of a crew that holds the part of that place is refused, in
+/// the first so many of its lifts. Place 0 is any that a part is taken out of.
+pub(in crate::engine) struct Stops {
+    at: Option<(u64, usize)>,
+    lifts: BTreeSet<(Id, Micros)>,
+}
+
+impl Stops {
+    pub(in crate::engine) fn asked() -> Stops {
+        let said = std::env::var("WORLDD_TEST_STOPS").ok();
+        let at = said.filter(|_| cfg!(debug_assertions)).and_then(|s| {
+            let (place, times) = s.split_once(':')?;
+            Some((place.parse().ok()?, times.parse().ok()?))
+        });
+        Stops {
+            at,
+            lifts: BTreeSet::new(),
+        }
+    }
+
+    /// What stops a crew in this `lift` of the part of `place`.
+    fn stopped(&mut self, place: u64, lift: (Id, Micros)) -> Option<Refusal> {
+        let (_, times) = self.at.filter(|(at, _)| *at == place)?;
+        let new = !self.lifts.contains(&lift);
+        if new && self.lifts.len() == times {
+            return None;
+        }
+        self.lifts.insert(lift);
+        Some(refusal("test.stopped", "no step of this lift is let"))
+    }
+}
+
 impl Engine {
     /// What `build` says for its `wait`: that there is no way out of it, where all the ground was looked over.
     pub(super) fn no_way_out(&self, build: Id, wait: BuildWait) -> BuildWait {
@@ -105,7 +138,9 @@ impl Engine {
         };
         let was = was.filter(|s| s.lift == lift);
         let mut s = was.unwrap_or_else(|| Stuck::new(lift, parts, now));
-        let still = s.still.for_how_long(parts, at.iter().copied(), now);
+        let holders = self.holders_at(tree, &b.runner.controller, build);
+        let at = at.iter().copied().chain(holders);
+        let still = s.still.for_how_long(parts, at, now);
         if still == 0 {
             (s.says, s.rounds, s.again) = (None, 0, 0);
             (s.looks, s.sent) = (false, false);
@@ -128,6 +163,56 @@ impl Engine {
         }
         let quiet = self.quiets.entry(build);
         quiet.or_insert_with(|| Quiet::new(parts, now)).stuck = Some(s);
+    }
+
+    /// Whether `crew` takes a part out of its plan.
+    pub(super) fn takes_out(&self, tree: &Tree, crew: Id) -> bool {
+        let build = member_parent(tree, crew).and_then(|p| tree.node(tree.handle(p)?));
+        build.is_some_and(|n| self.member_takes_apart(n.kind()))
+    }
+
+    /// What stops `crew` in this lift by a test's own switch ([`Stops`]).
+    pub(super) fn stopped_in_test(&mut self, tree: &Tree, crew: Id) -> Option<Refusal> {
+        self.stops.at?;
+        let lift = self.lift_of(crew)?;
+        let place = match self.takes_out(tree, crew) {
+            true => 0,
+            false => goal_of(tree, crew)?.1,
+        };
+        self.stops.stopped(place, lift)
+    }
+
+    /// The step of `crew`, of build `parent`, on its way aside this pass. None when it has none.
+    pub(super) fn walks_aside(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (parent, crew): (Id, Id),
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> Option<R<Option<ApproachWalk>>> {
+        Some(match self.goes_aside(tree, b, crew, now, busy)? {
+            carried_aside::Step::Walks((_, front, _, ground, point, face)) => {
+                let hands = self.activities.members(crew).unwrap_or_default();
+                let m = hands.iter().find(|m| m.body == front).cloned();
+                let gone = || refusal("member.work-changed", show(crew));
+                let leg = |m| Some(ApproachWalk::Leg(m, ground, point, face));
+                m.map(leg).ok_or_else(gone)
+            }
+            carried_aside::Step::Waits(said) => Err(said),
+            carried_aside::Step::Rests(why, stood) => {
+                Err(self.rests_aside(tree, b, (parent, crew), (why, stood), now))
+            }
+        })
+    }
+
+    /// Where those of `build` stand who hold a part that stands: each new stand of theirs is something done.
+    fn holders_at(&self, tree: &Tree, c: &Controller, build: Id) -> Vec<At> {
+        let crews = self.activities.ids().into_iter();
+        let crews = crews.filter(|a| member_parent(tree, *a) == Some(build));
+        let held = crews.filter_map(|a| holds_on(tree, a));
+        let stands = held.flat_map(|h| h.holds).map(|h| h.body);
+        stands.filter_map(|id| quiet::stood_at(c, id)).collect()
     }
 
     /// What `crew` waits for while members of its build walk out of its way, for up to [`STANDS`].
@@ -292,7 +377,7 @@ impl Engine {
         let first = from.take()?;
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
-        let (plan, _) = goal_of(tree, crew)?;
+        let plan = self.build_parent(tree, member_parent(tree, crew)?)?;
         let ((f, front), (_, back)) = self.ends_now(tree, c, crew)?;
         let all = self.bound_crew(tree, k)?.crew;
         let hands = all.iter();
