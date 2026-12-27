@@ -1,0 +1,52 @@
+# Trial, never merged: the rows still owed for the end of a take-down (#9142), and the checks of "would tip" (#9242), each on its own commit.
+name: trial l7 rows
+on: { push: { branches: [trial/l7-rows] } }
+permissions: { contents: read }
+concurrency: { group: trial-l7-rows, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  down:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: a, rows: 'storeys_down::i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down storeys_down::i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear two_bents long_chest' }
+          - { name: b, rows: 'storeys_down::i9142_six_joins_take_two_bays_of_two_storeys_down' }
+          - { name: c, rows: 'storeys_down::i9142_six_joins_build_two_bays_of_two_storeys_and_take_them_down' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 5e1419bf54185970c17e73c817ad27336489fe8b }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; rc=0
+          for r in ${{ matrix.part.rows }}; do
+            cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored --test-threads=1 "$r" > row.log 2>&1 || rc=1
+            echo "== $r"; grep -aE "^error|^RESULT|^STAYED|^OVER|^HANDED|^test |^test result|panicked" -A1 row.log | cut -c1-500 | tail -40
+          done; exit $rc
+  tips:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 3ba5c05fbff45d118fd65afe78cdb4bf2097c4a2 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: cd v2 && cargo fmt --all --check
+      - name: its row without the mend, red
+        run: |
+          cd v2; sed -i 's/if carried_aside::rests_elsewhere(&why) {/if why.name == replica::edit::BURIES {/' crates/worldd/src/steps.rs; git diff --stat | tail -1; git diff --quiet && exit 1
+          cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored i9242_a_part_that_would_tip > row.log 2>&1 && exit 1
+          grep -aE "^error|^test |^test result|panicked" -A2 row.log | cut -c1-500; grep -q "^test result: FAILED. 0 passed; 1 failed" row.log; git checkout -q -- .
+      - name: with it, green
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored i9242_a_part_that_would_tip 2>&1 | grep -aE "^error|tips|^test |^test result|panicked" | cut -c1-500; test "${PIPESTATUS[0]}" = 0
+      - run: |
+          cd v2; cargo test -p worldd --test edit_served --locked -- --test-threads=3 member_wait:: 2>&1 | tail -5
+      - run: |
+          cd v2; cargo test -p worldd --test edit_served --locked -- --test-threads=3 member_part:: 2>&1 | tail -5
+      - run: |
+          cd v2; cargo test -p worldd --test acts --test fed_alignment --locked 2>&1 | grep -aE "^test result|FAILED|panicked"
+      - run: cd v2 && cargo test -p worldd --lib --locked 2>&1 | tail -4
+      - run: cd v2 && cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -4
