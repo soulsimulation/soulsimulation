@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-In Eden and the other worlds that came from the old engine, a path, a pond or any other thing that was given another shape is drawn as it is now.
+In Eden and other older worlds, a path, a pond or any other thing that a creator has changed is drawn as it is now. Before, visitors went on seeing the old one. (#11510)
