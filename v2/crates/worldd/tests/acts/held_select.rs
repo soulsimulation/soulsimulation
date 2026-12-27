@@ -181,3 +181,54 @@ fn i8122_a_private_thing_of_the_kind_changes_no_word() {
     assert_eq!(said("i8122pb", &[(30, all)]), near);
     assert_eq!(said("i8122pp", &[(30, all), (2, mine)]), near);
 }
+
+/// #11257: a form that uses up one kind of thing from the hand takes no other for it. A held thing of another kind,
+/// named, is refused and stays in the hand, also with one of the right kind in the other; that one is taken when named.
+#[test]
+fn i11257_a_held_thing_of_another_kind_is_refused_and_stays_in_the_hand() {
+    let letter = id(11257);
+    let mut made = create(letter, CAN, ground(), at1());
+    if let Change::Create { pose, fields, .. } = &mut made.1 {
+        pose.position.x -= 300_000;
+        fields.insert(import_eden::F_ENTRY, Value::Text(name("test:letter")));
+    }
+    let mut all = built();
+    all.push(made);
+    let (run, mut a, _) = serve_made("i11257", world_of(zone_place(), all.clone()));
+    let now = |run: &Run| run.replay_on(world_of(zone_place(), all.clone()));
+    let named = |thing: Id| {
+        let pair = vec![Value::Bytes(b"letter".to_vec()), thing.to_value()];
+        p(&[(1, Value::Array(vec![Value::Array(pair)]))])
+    };
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("a takes the vessel");
+    let held = parent(&now(&run), vessel());
+    assert_eq!(held.0, Some(w1()), "in a's hand");
+    let no = format!(
+        "letter: {} is no test:letter; next: name one that is, or none, and one is chosen",
+        replica::world_model::show(vessel())
+    );
+    for with_letter in [false, true] {
+        if with_letter {
+            a.act("test:take", Some(letter), BTreeMap::new())
+                .expect("a takes the letter in the other hand");
+        }
+        let given = a.act("test:hand_in", Some(rack()), named(vessel()));
+        println!(
+            "#11257 the vessel handed in as a letter: {given:?} {:?}",
+            a.detail()
+        );
+        assert_eq!(given, Err("thing.none-selected".to_owned()));
+        assert_eq!(a.detail().as_deref(), Some(no.as_str()));
+        assert_eq!(parent(&now(&run), vessel()), held, "still in that hand");
+    }
+    a.act("test:hand_in", Some(rack()), named(letter))
+        .expect("the letter is taken");
+    let after = now(&run);
+    assert!(
+        after.tree().handle(letter).is_none(),
+        "the letter is used up"
+    );
+    assert_eq!(parent(&after, vessel()), held, "the vessel is kept");
+    run.stop();
+}
