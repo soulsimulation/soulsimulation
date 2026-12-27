@@ -7,6 +7,8 @@ use super::super::Projection;
 use super::filed_tests::Field;
 use super::*;
 use crate::no_reach::NoReach;
+use replica::encode::Name;
+use replica::kinds::defined;
 use sim::edit::safety::{Guard, Known, guard_on};
 
 /// How wide each plank is, mm; all are 200 mm deep and 2.2 m high.
@@ -26,6 +28,10 @@ fn used_by_bodies() -> Vec<(String, Json)> {
     let of = found.into_iter().map(|(k, _, v)| (k, v));
     of.filter(|(_, e)| used(e) && small(e)).collect()
 }
+
+/// The seeds of the edits, unless `SHUTS_SEED` names another: the first shuts some of each, the second stands a thing on
+/// the world's entry and edits on.
+const SEEDS: [u64; 2] = [3, 5];
 
 fn plank(wide: i64) -> (String, Json) {
     let kind = format!("eden:plank_{wide}");
@@ -122,8 +128,14 @@ fn words(shuts: &crate::shuts::Shuts, towns: (&Town, &Town), guard: &Guard, what
         return;
     }
     for words in [&open, &hidden] {
-        assert!(words.starts_with("it shuts off, open until now: "), "{words}");
-        assert!(words.ends_with("next: put that elsewhere, or leave it"), "{words}");
+        assert!(
+            words.starts_with("it shuts off, open until now: "),
+            "{words}"
+        );
+        assert!(
+            words.ends_with("next: put that elsewhere, or leave it"),
+            "{words}"
+        );
         assert!(words.len() <= 240, "{} bytes: {words}", words.len());
     }
     let things = shuts.forms.iter().map(|f| f.thing);
@@ -132,6 +144,17 @@ fn words(shuts: &crate::shuts::Shuts, towns: (&Town, &Town), guard: &Guard, what
         assert!(!hidden.contains(&id), "{id} in {hidden}");
     }
     assert!(hidden.contains("not everyone may see"), "{hidden}");
+}
+
+/// The test world, its header naming `kinds` too.
+fn test_world(kinds: Vec<(String, Json)>) -> Field {
+    let text = testworld::generate(1, 0).unwrap().text;
+    let rows: Vec<String> = kinds
+        .iter()
+        .map(|(k, _)| filed_tests::kind_row(k))
+        .collect();
+    let with = format!("\"kinds\":[{},", rows.join(","));
+    Field::of(&text.replacen("\"kinds\":[", &with, 1), kinds)
 }
 
 /// `edits` random edits from `seed`; how many forms, places, ways and floors they shut in all.
@@ -146,17 +169,11 @@ fn random_edits(seed: u64, edits: usize) -> [usize; 4] {
     let mut kinds = used_by_bodies();
     assert!(kinds.len() > 100, "the library's: {}", kinds.len());
     kinds.extend(PLANKS.map(plank));
-    let text = testworld::generate(1, 0).unwrap().text;
-    let rows: Vec<String> = kinds
-        .iter()
-        .map(|(k, _)| filed_tests::kind_row(k))
-        .collect();
-    let with = format!("\"kinds\":[{},", rows.join(","));
-    let text = text.replacen("\"kinds\":[", &with, 1);
     let library = kinds.len() - PLANKS.len();
     let names: Vec<String> = kinds.iter().map(|(k, _)| k.clone()).collect();
-    let mut f = Field::of(&text, kinds);
-    let points = crate::shuts::Points::of(&f.w.entries);
+    let mut f = test_world(kinds);
+    let mut points = crate::shuts::Points::of(&f.w.entries);
+    let entry = f.w.town.entry();
     // Where things are put: a node and how far from its middle, mm.
     let at = |f: &Field, draw: &mut dyn FnMut(i64) -> i64| {
         let (on, wide, deep) = [
@@ -168,10 +185,17 @@ fn random_edits(seed: u64, edits: usize) -> [usize; 4] {
         let spot = [draw(2 * wide) - wide, draw(2 * deep) - deep];
         (f.w.id(on), spot)
     };
+    // A floor of the building lies at its height in its own frame.
+    let (upstairs, roof) = (f.w.id("building/floor-1"), f.w.id("building/floor-2"));
+    let set = |pose: &mut Pose, on: Id, yaw: i64| {
+        let storeys = i64::from(on == upstairs) + 2 * i64::from(on == roof);
+        pose.position.y = storeys * testworld::STOREY * 1_000;
+        pose.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+    };
     let stood = |f: &Field, node: Id, kind: &str, on: Id, spot: [i64; 2], yaw: i64| {
         let (parent, mut change) = f.create(node, kind, on, spot);
         if let Change::Create { pose, .. } = &mut change {
-            pose.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+            set(pose, on, yaw);
         }
         (parent, change)
     };
@@ -216,7 +240,7 @@ fn random_edits(seed: u64, edits: usize) -> [usize; 4] {
                     // On the floor or the ground it is on: another one would be a leave and an arrival.
                     let spot = [draw(11_000) - 5_500, draw(11_000) - 5_500];
                     let mut pose = filed_tests::pose(from.node, spot);
-                    pose.orientation = Quat::from_yaw_mdeg(draw(360) * 1_000).unwrap();
+                    set(&mut pose, from.node, draw(360) * 1_000);
                     changes.push((node, Change::Reparent { node, from, pose }));
                 }
                 // A new one: a plank in a way, a plank before a thing, a plank or a thing anywhere.
@@ -231,7 +255,8 @@ fn random_edits(seed: u64, edits: usize) -> [usize; 4] {
                     match what {
                         3 | 4 => {
                             let links = town.buildings.iter().flat_map(|b| &b.links);
-                            let ends: Vec<_> = links.flat_map(|l| l.ends.iter().flatten()).collect();
+                            let ends: Vec<_> =
+                                links.flat_map(|l| l.ends.iter().flatten()).collect();
                             let end = ends[draw(ends.len() as i64) as usize];
                             let p = end.middle();
                             (on, spot) = (end.floor, [p.x / 1_000, p.z / 1_000]);
@@ -261,12 +286,14 @@ fn random_edits(seed: u64, edits: usize) -> [usize; 4] {
         }
         let what = format!("edit {edit} of seed {seed}: {changes:?}");
         let (part, cut) = f.part(changes);
+        // Where a start on this ground takes it: an earlier edit may have stood a thing on the very place.
+        f.w.town.enter_anew(entry);
         let town = &f.w.town;
         let known = Known::of(town);
         let guard = guard_on(&town.tree.frozen(), &town.doors.header, &part, &known).unwrap();
         let mut after = Projection::ground_after(town, &part, Some(&cut)).unwrap();
-        after.enter(town.entry());
-        let said = crate::shuts::of(&mut f.w.town, &mut after, &guard, &f.w.entries, &points);
+        after.enter_anew(entry);
+        let said = crate::shuts::of(&mut f.w.town, &mut after, &guard, &f.w.entries, &mut points);
         words(&said, (&f.w.town, &after), &guard, &what);
         let forms = said.forms.iter().map(|s| (s.thing, s.form.clone()));
         let said = Shut {
@@ -306,8 +333,75 @@ fn i11342_an_edit_shuts_what_two_starts_tell_apart() {
         let v = std::env::var(name).ok();
         v.map_or(or, |v| v.parse().expect("a number"))
     };
-    let (seed, edits) = (number("SHUTS_SEED", 3), number("SHUTS_EDITS", 40));
-    let shut = random_edits(seed, edits as usize);
-    println!("#11342: {shut:?} forms, places, ways and floors shut");
-    assert!(shut.iter().all(|n| *n > 0), "of each some: {shut:?}");
+    let edits = number("SHUTS_EDITS", 40) as usize;
+    let seeds = match number("SHUTS_SEED", 0) {
+        0 => SEEDS.to_vec(),
+        seed => vec![seed],
+    };
+    for seed in seeds {
+        let shut = random_edits(seed, edits);
+        println!("#11342 seed {seed}: {shut:?} forms, places, ways and floors shut");
+        // The first seed shuts some of each; another is asked for its answers alone.
+        if seed == SEEDS[0] {
+            assert!(shut.iter().all(|n| *n > 0), "of each some: {shut:?}");
+        }
+    }
+}
+
+/// A creator's own kind, defined in the world, is judged by its record as the library's are by their entries.
+#[test]
+fn i11342_a_creators_own_kind_says_what_is_shut() {
+    let mut f = test_world(vec![plank(4_000)]);
+    let mut points = crate::shuts::Points::of(&f.w.entries);
+    let entry = f.w.town.entry();
+    let id = |n: u64| Id::new(Scope([0x7d; 16]), n).unwrap();
+    let (root, ground) = (f.w.id("world"), f.w.id("ground"));
+    let own = |f: &Field, n: u64, kind: &str, on: Id, spot: [i64; 2], fields| {
+        let (_, mut change) = f.create(id(n), "eden:plank_4000", on, spot);
+        if let Change::Create {
+            kind: k, fields: v, ..
+        } = &mut change
+        {
+            (*k, *v) = (Name::new(kind).unwrap(), fields);
+        }
+        (on, change)
+    };
+    let record = br#"{"format":"souls-entry/1","kind":"mine:board","owner":"thing","geometry":{"bounds_mm":[600,1500,100]},
+        "points":{"front":{"role":"stand","at_mm":[0,0,700],"yaw_mdeg":180000}},"forms":{"read":{"who":"anyone",
+        "starts":"act","needs":[],"steps":[{"step":"walk_to","point":"front"}],"effects":[]}}}"#;
+    let board = defined::read(record, &|_| false).expect("a creator's record");
+    let fields = BTreeMap::from([
+        (defined::NAME, Value::Text(Name::new(&board.full).unwrap())),
+        (defined::ENTRY, Value::Bytes(board.bytes)),
+    ]);
+    let defines = own(&f, 1, &defined::kind().0, root, [0, 0], fields);
+    let (part, cut) = f.part(vec![defines]);
+    f.commits(cut, &part);
+    let stands = own(&f, 2, &board.full, ground, [0, 0], BTreeMap::new());
+    let (part, cut) = f.part(vec![stands]);
+    f.commits(cut, &part);
+    // Planks side by side, no body between them, over all the ground a walk to its front may end on.
+    let planks = (0..8).map(|n| {
+        f.create(
+            id(3 + n),
+            "eden:plank_4000",
+            ground,
+            [0, 400 * n as i64 - 700],
+        )
+    });
+    let (part, cut) = f.part(planks.collect());
+    f.w.town.enter_anew(entry);
+    let known = Known::of(&f.w.town);
+    let tree = f.w.town.tree.frozen();
+    let guard = guard_on(&tree, &f.w.town.doors.header, &part, &known).unwrap();
+    let mut after = Projection::ground_after(&f.w.town, &part, Some(&cut)).unwrap();
+    after.enter_anew(entry);
+    let shuts = crate::shuts::of(&mut f.w.town, &mut after, &guard, &f.w.entries, &mut points);
+    let form = crate::shuts::Form {
+        thing: id(2),
+        form: "read".into(),
+        why: crate::no_reach::NO_PLACE,
+    };
+    assert_eq!(shuts.forms, vec![form]);
+    words(&shuts, (&f.w.town, &after), &guard, "planks before a board");
 }

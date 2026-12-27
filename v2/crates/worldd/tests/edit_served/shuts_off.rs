@@ -65,6 +65,9 @@ fn with_thing(text: &str, id: &str, kind: &str, [x, z]: [i64; 2], solids: &str) 
     f.to_json()
 }
 
+/// The height of the building's upper floor, µm.
+const UP: i64 = testworld::STOREY * 1_000;
+
 fn on(node: Id) -> Support {
     Support::Surface {
         surface: node,
@@ -73,7 +76,7 @@ fn on(node: Id) -> Support {
 }
 
 /// In the building's east room above, whose one door is to the corridor: a chalkboard, which its forms walk to, and a
-/// chair far from the door. A wall set before that door, from inside, shuts off all three.
+/// chair far from the door, and the ladder to the roof. A wall set before that door, from inside, shuts off all of it.
 #[test]
 fn i11342_a_wall_before_a_door_says_what_is_behind_it() {
     let (text, chair) = seat_world();
@@ -96,21 +99,25 @@ fn i11342_a_wall_before_a_door_says_what_is_behind_it() {
     };
     let put = |name: u64, of: &str, [x, z]: [i64; 2]| {
         let (kind, fields) = fields_of(of);
-        let at = Vec3::new(x * 1_000, 0, z * 1_000);
+        let at = Vec3::new(x * 1_000, UP, z * 1_000);
         place(name, kind, Ref::Node(up), at, on(up), fields)
     };
     let (said, things) = s.says(
         "a board and a chair in a room",
-        &[put(1, "board", [6_500, 2_500]), put(2, chair, [6_500, 4_800])],
+        &[
+            put(1, "board", [6_500, 2_500]),
+            put(2, chair, [6_500, 4_800]),
+        ],
     );
     assert_eq!(said, "", "nothing is shut");
-    let (board, chair) = (things[&1], things[&2]);
+    let board = things[&1];
     // The door from the corridor stands at x 2.8 m, 0.55 m from the corridor's middle line.
     let (said, made) = s.says("a wall before the door", &[put(1, "wall", [2_800, 950])]);
+    // The roof too: the one ladder up to it stands in that room.
     for part in [
-        "it shuts off, open until now: the doorway of the ".to_owned(),
-        format!("the chalkboard {}", show(board)),
-        format!("the chair {}", show(chair)),
+        "it shuts off, open until now: a floor of the building ".to_owned(),
+        ", the doorway of the room ".to_owned(),
+        format!(", the chalkboard {} and 1 more", show(board)),
         "; nearest change: the new white screen at (2.80, 0.95) m; next: ".to_owned(),
     ] {
         assert!(said.contains(&part), "{part:?} in {said:?}");
@@ -119,7 +126,7 @@ fn i11342_a_wall_before_a_door_says_what_is_behind_it() {
     let node = Ref::Node(made[&1]);
     let at = Spot {
         slot: None,
-        position: Vec3::new(2_800_000, 0, 1_000_000),
+        position: Vec3::new(2_800_000, UP, 1_000_000),
         orientation: Quat::IDENTITY,
         support: on(up),
     };
@@ -168,7 +175,9 @@ fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
     let got = ada.act("eden:ride", boat, BTreeMap::new());
     let refused = (got.kind, got.reason.as_str());
     assert_eq!(refused, (2, sim::moves::NO_PLACE_TO_STAND), "{got:?}");
-    let free = made.values().map(|&id| Op::Remove { node: Ref::Node(id) });
+    let free = made.values().map(|&id| Op::Remove {
+        node: Ref::Node(id),
+    });
     let (said, _) = s.says("the shore is free again", &free.collect::<Vec<_>>());
     assert_eq!(said, "", "nothing is shut");
     s.boards("off the shore again", (&mut ada, a), boat);

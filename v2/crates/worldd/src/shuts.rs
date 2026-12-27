@@ -27,10 +27,13 @@ use sim::walk::town::{Town, View};
 const ABOUT: i64 = skills::form_runner::REACH + 1_000_000;
 
 /// The points the forms of each kind walk to ([`crate::no_reach::walk_points`]), read once for an entry the world
-/// serves.
+/// serves and once for the record of a kind its creator defined.
 #[derive(Default)]
 pub struct Points {
     by: BTreeMap<String, Arc<Used>>,
+    /// Those of the creator's kinds the world defines, by full name: it holds the hash of the record, so what was read
+    /// of one stays true.
+    own: BTreeMap<String, Arc<Used>>,
 }
 
 /// Where bodies stand to use a thing of a kind.
@@ -53,19 +56,34 @@ impl Points {
         out
     }
 
-    /// Those of a thing of `kind` with `fields` in `tree`: of the entry it is served by, else of its creator's kind's.
-    fn on(
-        &self,
-        tree: &Tree,
-        kind: &str,
-        fields: &BTreeMap<u64, replica::encode::Value>,
-    ) -> Arc<Used> {
-        let name = import_eden::entry_name(kind, fields);
-        if let Some(known) = self.by.get(name) {
-            return Arc::clone(known);
+    /// Reads the kinds `tree` defines that were not read yet and lets go of those it defines no more: one look over
+    /// the root's children for an edit, however many things there are of them.
+    pub fn defined_in(&mut self, tree: &Tree) {
+        use replica::encode::Value;
+        use replica::kinds::defined;
+        let mut was = std::mem::take(&mut self.own);
+        let root = tree.children(tree.root()).unwrap_or(&[]);
+        let nodes = root.iter().filter_map(|h| tree.node(*h));
+        for n in nodes.filter(|n| defined::is_definition(n.kind().as_str())) {
+            let (Some(full), Some(Value::Bytes(bytes))) =
+                (defined::named(n.fields()), n.fields().get(&defined::ENTRY))
+            else {
+                continue;
+            };
+            let read = || defined::stored(full, bytes).map(|d| Arc::new(used(&d.entry)));
+            if let Some(used) = was.remove(full).or_else(read) {
+                self.own.insert(full.to_owned(), used);
+            }
         }
-        let own = replica::kinds::defined::entry_named(tree, kind);
-        Arc::new(own.map(|e| used(&e)).unwrap_or_default())
+    }
+
+    /// Those of a thing of `kind` with `fields`: of the entry it is served by, else of its creator's kind's.
+    fn on(&self, kind: &str, fields: &BTreeMap<u64, replica::encode::Value>) -> Arc<Used> {
+        let served = self.by.get(import_eden::entry_name(kind, fields));
+        served
+            .or_else(|| self.own.get(kind))
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -161,27 +179,28 @@ impl Shuts {
 }
 
 /// What the edit shuts whose guard is `guard`: `before` the ground it is made on, `after` the ground it leaves, each with
-/// the world's entry; `points` those of the kinds of `entries`.
+/// the world's entry as a start on it takes it ([`Town::enter_anew`]); `points` those of the kinds of `entries`.
 pub fn of(
     before: &mut Town,
     after: &mut Town,
     guard: &Guard,
     entries: &Json,
-    points: &Points,
+    points: &mut Points,
 ) -> Shuts {
+    points.defined_in(&before.tree);
     let mut out = Shuts::default();
-    let cut = match before.entry() {
-        Some(entry) => after.map.shut_since(&before.map, entry),
-        None => Shut::default(),
+    let cut = match (before.entry(), after.entry()) {
+        (Some(was), Some(is)) => after.map.shut_since(&before.map, was, is),
+        _ => Shut::default(),
     };
     out.links = links_shut(before, after);
     let tree = before.tree.frozen();
     let (ground, now) = (before.ground, after.tree.frozen());
     let near = Near::of(guard, &cut);
-    let (mut walks, mut places) = (Vec::new(), Vec::new());
+    let (mut walks, mut near_places, mut places) = (Vec::new(), Vec::new(), Vec::new());
     {
         let view = after.view();
-        let (mut frames, mut filed) = (Frames::new(&tree, ground), Filed::default());
+        let mut frames = Frames::new(&tree, ground);
         let everything = guard.stands().map(|(_, stood)| stood.iter());
         let touched = guard.touched();
         for (&thing, &(on, origin)) in everything.into_iter().flatten() {
@@ -193,7 +212,7 @@ pub fn of(
             let mut by = |floor: Id, at: Vec3, reach: i64| {
                 moved || near.holds(&mut frames, floor, at, reach)
             };
-            let used = points.on(&tree, n.kind().as_str(), n.fields());
+            let used = points.on(n.kind().as_str(), n.fields());
             if !by(on, origin, used.far.max(own_far(n.fields()))) {
                 continue;
             }
@@ -217,19 +236,24 @@ pub fn of(
                 if !by(place.floor, ends.unwrap_or(place.point), reach) {
                     continue;
                 }
-                if cut.floors.contains(&place.floor)
-                    || !filed.reached(&view, ground, place.clone(), reach)
-                {
-                    places.push((thing, place.place.slot));
-                }
+                near_places.push((place, reach));
             }
         }
     }
-    let view = before.view();
-    for (thing, (forms, _, at), why) in walks {
-        if crate::no_reach::why(&view, thing, at).is_none() {
-            let shut = |form| Form { thing, form, why };
-            out.forms.extend(forms.into_iter().map(shut));
+    let mut filed = Filed::default();
+    for (place, reach) in near_places {
+        let at = (place.thing, place.place.slot);
+        if cut.floors.contains(&place.floor) || !filed.reached(after, place, reach) {
+            places.push(at);
+        }
+    }
+    {
+        let view = before.view();
+        for (thing, (forms, _, at), why) in walks {
+            if crate::no_reach::why(&view, thing, at).is_none() {
+                let shut = |form| Form { thing, form, why };
+                out.forms.extend(forms.into_iter().map(shut));
+            }
         }
     }
     out.forms.sort();
@@ -237,7 +261,7 @@ pub fn of(
     for (thing, slot) in places {
         let was = crate::edit_places::places_of(&tree, Some(ground), thing, entries);
         let was = was.into_iter().find(|(p, _)| p.place.slot == slot);
-        if was.is_some_and(|(p, reach)| filed.reached(&view, ground, p, reach)) {
+        if was.is_some_and(|(p, reach)| filed.reached(before, p, reach)) {
             out.places.insert((thing, slot));
         }
     }
@@ -347,8 +371,9 @@ pub fn said(
     Some((SHUTS_OFF, words))
 }
 
-/// What an edit puts, moves or takes away, each with where it is on the open ground (its extent, µm).
-struct Made(Vec<([i64; 4], String)>);
+/// What an edit puts, moves or takes away, each with where it is on the open ground (its extent, and from what height to
+/// what height, µm).
+struct Made(Vec<([i64; 4], [i64; 2], String)>);
 
 impl Made {
     /// The boxes it newly stands; with none, what it moves, changes or takes away, where that stood.
@@ -373,13 +398,17 @@ impl Made {
                 false => {
                     let kind = kind_of(&after.tree, thing);
                     let n = after.tree.handle(thing).and_then(|h| after.tree.node(h));
-                    let at = n.and_then(|n| n.place()).map(|p| p.position);
+                    let at = n.and_then(|n| match n.fields().contains_key(&import_eden::F_LINE) {
+                        // Laid along a line, its own place says nothing: by the box.
+                        true => Some([e[0] + (e[2] - e[0]) / 2, e[1] + (e[3] - e[1]) / 2]),
+                        false => n.place().map(|p| [p.position.x, p.position.z]),
+                    });
                     let m = crate::edit_places::metres;
-                    let at = at.map(|at| format!(" at ({}, {}) m", m(at.x), m(at.z)));
+                    let at = at.map(|[x, z]| format!(" at ({}, {}) m", m(x), m(z)));
                     format!("the new {kind}{}", at.unwrap_or_default())
                 }
             };
-            out.push((e, words));
+            out.push((e, [s.y0, s.y1], words));
         }
         if out.is_empty() {
             for thing in guard.touched().iter().filter(|t| !hidden(**t)) {
@@ -387,7 +416,8 @@ impl Made {
                     .get(thing)
                     .and_then(|&(n, at)| frames.on_ground(n, at));
                 if let Some(p) = at {
-                    out.push(([p.x, p.z, p.x, p.z], called(&before.tree, *thing)));
+                    let words = called(&before.tree, *thing);
+                    out.push(([p.x, p.z, p.x, p.z], [p.y, p.y], words));
                 }
             }
         }
@@ -395,13 +425,13 @@ impl Made {
     }
 
     fn nearest(&self, p: Vec3) -> Option<String> {
-        let off = |e: &[i64; 4]| {
-            let x = i128::from((e[0] - p.x).max(p.x - e[2]).max(0));
-            let z = i128::from((e[1] - p.z).max(p.z - e[3]).max(0));
-            x * x + z * z
+        let to = |v: i64, [least, most]: [i64; 2]| i128::from((least - v).max(v - most).max(0));
+        let off = |([x0, z0, x1, z1], tall, _): &&([i64; 4], [i64; 2], String)| {
+            let by = [to(p.x, [*x0, *x1]), to(p.z, [*z0, *z1]), to(p.y, *tall)];
+            by.map(|d| d * d).iter().sum::<i128>()
         };
-        let near = self.0.iter().min_by_key(|(e, _)| off(e));
-        near.map(|(_, words)| words.clone())
+        let near = self.0.iter().min_by_key(off);
+        near.map(|(.., words)| words.clone())
     }
 }
 
@@ -508,16 +538,18 @@ struct Filed {
 }
 
 impl Filed {
-    /// Whether a walk reaches the stand point a start gives `place`, on the ground of `view`.
-    fn reached(&mut self, view: &View<'_>, ground: Id, mut place: PlaceAt, reach: i64) -> bool {
-        let reached = |p: &PlaceAt| {
-            p.walk_end().is_ok_and(|at| {
-                view.stand_near(p.floor, at, 1, None).is_some() && !view.sealed(p.floor, at)
-            })
-        };
+    /// Whether a walk on `town` reaches the stand point a start gives `place`, and a body is taken from there onto it
+    /// ([`crate::places::ground_looked`]: nothing solid between them).
+    fn reached(&mut self, town: &mut Town, mut place: PlaceAt, reach: i64) -> bool {
+        let ground = town.ground;
         let kept = (&mut self.boxes, Some(&mut self.floors));
-        reached(&place)
-            || crate::places::file(view, ground, &mut place, reach, kept) && reached(&place)
+        let view = town.view();
+        let walked = crate::places::file(&view, ground, &mut place, reach, kept)
+            && place.walk_end().is_ok_and(|at| {
+                view.stand_near(place.floor, at, 1, None).is_some() && !view.sealed(place.floor, at)
+            });
+        let nothing = crate::places::Ground::Nothing;
+        walked && crate::places::ground_looked(town, &place, &mut self.boxes).0 != nothing
     }
 }
 

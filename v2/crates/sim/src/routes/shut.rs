@@ -21,12 +21,14 @@ pub struct Shut {
 }
 
 impl Map {
-    /// What this map, `before` with a change made, shuts of the ground that walks from `from` (a node, and a point in its
-    /// frame) reached. None from a place with no dry ground on both, as no ground is sealed where nothing is known.
-    pub fn shut_since(&self, before: &Map, from: (Id, Vec3)) -> Shut {
+    /// What this map, `before` with a change made, shuts of the ground that walks from the world's entry reached: from
+    /// `was` on that map and from `is` on this one, each a node and a point in its frame (a thing put on the entry moves
+    /// it, [`crate::walk::town::Town::enter_anew`]). None where either is no dry ground, as no ground is sealed where
+    /// nothing is known.
+    pub fn shut_since(&self, before: &Map, was: (Id, Vec3), is: (Id, Vec3)) -> Shut {
         let mut out = Shut::default();
-        let main = |m: &Map| m.spot_near(from.0, from.1, AT_EDGE).map(|s: Spot| s.piece);
-        let (Some(was), Some(is)) = (main(before), main(self)) else {
+        let main = |m: &Map, (node, at)| m.spot_near(node, at, AT_EDGE).map(|s: Spot| s.piece);
+        let (Some(was), Some(is)) = (main(before, was), main(self, is)) else {
             return out;
         };
         let (mut sealed, mut reached) = (HashSet::new(), BTreeSet::new());

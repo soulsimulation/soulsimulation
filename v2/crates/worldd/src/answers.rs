@@ -16857,7 +16857,7 @@ fn edit_checker(
                 .map(|l| crate::edit_places::seat_reach(&l))
                 .unwrap_or(replica::moves::REACH_MOST);
             // #11342: the points the forms of each kind walk to.
-            let points = crate::shuts::Points::of(&entries);
+            let mut points = crate::shuts::Points::of(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -17761,10 +17761,10 @@ fn edit_checker(
                                     replica::operator::acts(actor)
                                         && closed.hidden_from_all(copy.tree(), id)
                                 };
-                                t.enter(entry);
-                                after.enter(entry);
+                                t.enter_anew(entry);
+                                after.enter_anew(entry);
                                 let guard = p.guard();
-                                let shuts = crate::shuts::of(t, after, &guard, &entries, &points);
+                                let shuts = crate::shuts::of(t, after, &guard, &entries, &mut points);
                                 let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
                                 t.enter(None);
                                 said = crate::undo::said::and(said, shuts);
