@@ -20,6 +20,7 @@ import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
+import { pinnedHourAt } from './pinned-hour.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
 
@@ -52,6 +53,8 @@ export class V2History {
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
+  /** #11306: the hour its creator had pinned the sky at at world µs `at` (minutes after midnight); null: none, or not held. */
+  pinnedHour(at: number) { return this.hour ? null : pinnedHourAt(this.carry(at)?.parts.recorded, at); }
   /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does. */
   struck(at: number): readonly Struck[] | null { return this.carry(at)?.struck ?? null; }
   /** #11025: the rings of seats of the windows read last, and where each seat was. */
