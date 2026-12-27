@@ -1,0 +1,21 @@
+# Trial, never merged: the served tests that the engine train touches, by name, on a hosted runner (#10932).
+name: trial-L13-train3-names-1
+on: { push: { branches: [trial/L13-train3-names-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-train3-names-1, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: together, own_moves, newer_words and their neighbours
+        run: cd v2 && cargo test --locked -p worldd --no-fail-fast --test together --test own_moves --test newer_words --test join --test defined_activity --test offers_view --test god_kind_floors --test restart_places --test roles_served -- --test-threads=3
