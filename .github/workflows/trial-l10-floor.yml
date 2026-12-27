@@ -28,7 +28,7 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Compiles
         run: |
-          cargo check --locked -p sim -p worldd --tests
+          cargo check --keep-going --locked -p sim -p worldd --tests
       - name: The body set
         if: ${{ !cancelled() }}
         run: |
