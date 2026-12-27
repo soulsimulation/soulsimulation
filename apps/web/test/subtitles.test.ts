@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, stageOf, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -282,6 +282,14 @@ test('a private line that this screen has not shown yet is closed too when anoth
   assert.deepEqual(show(store(...old), places(CAR), 10.5, on)?.up ?? [], []);
   const next = [{ type: 'edge', kind: 'conversation.turn', conversation: 'c1', turn: { seq: 2, from: { soulId: 'oona', name: 'oona' }, text: 'I will be there.' }, tick: sec(12), at: 12_000 }];
   assert.deepEqual(show(store(...old, ...next), places(CAR), 12.5, on)?.up.map((u) => u.whole), ['I will be there.']);
+});
+test('#11039: subtitles that come late take up the line that stands; what was private to somebody else before stays closed', () => {
+  const held = () => ({ of: null as SubtitleStage | null, gone: null as readonly DialogueThread[] | null }), first = store(say('bram', 10, 'Off we go, before it gets dark!')), late = held();
+  assert.deepEqual(show(first, places(CAR), 12, stageOf(late))?.up.map((u) => u.whole), ['Off we go, before it gets dark!'], 'two seconds late'); assert.equal(stageOf(late), late.of, 'one stage');
+  assert.equal(show(first, places(CAR), 40, stageOf(held())), null, 'long over');
+  const old = sealed('Meet me at nine.'), other = { of: null as SubtitleStage | null, gone: store(...old) as readonly DialogueThread[] | null };
+  assert.deepEqual(show(store(...old), places(CAR), 10.5, stageOf(other))?.up ?? [], []); assert.equal(other.gone, null);
+  assert.deepEqual(show(store(...old), places(CAR), 10.5, stageOf(held()))?.up.map((u) => u.whole), ['Meet me at nine.'], 'the one it was private to still reads it');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
