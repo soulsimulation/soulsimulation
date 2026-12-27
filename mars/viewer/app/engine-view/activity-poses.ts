@@ -424,7 +424,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'handshake': { const k = greets(), shake = Math.sin(Math.max(0, since - met[0]) * 9) * 0.035 * k;
       paired(k, [mid, -MH, 1.0 - SH + MEET + shake], { off: [0, 0.015, shake], fingers: [1, -0.3, 0.15], faces: [0, -1, 0] }); f.curl = [0, 0.65 * k]; f.lean = 0.05 * k; f.look = 0.12 * k; return f; }
     case 'high-five': { const k = greets();
-      paired(k, [mid - 0.015, -MH, 1.7 - SH + MEET], { off: [-0.015, 0, 0], fingers: [0.1, 0, 1], faces: [1, 0, 0] }); f.curl = [0, 0]; f.look = -0.15 * k; return f; }
+      paired(k, [mid - 0.015, -MH, 1.7 - SH + MEET], { off: [-0.015, 0, 0], fingers: [0.1, 0, 1], faces: [1, 0, 0], ...(seated ? { elbow: [0.5, 0.35, -1] } : {}) }); f.curl = [0, 0]; f.look = -0.15 * k; return f; }
     case 'fist-bump': { const k = greets(); // #8129: the knuckles meet, the thumbs up: the wrists stay unturned
       paired(k, [mid - 0.085, -MH, 1.15 - SH + MEET], { off: [-0.085, 0, 0], fingers: [1, 0, 0], faces: [0, -1, 0] }); f.curl = [0.6, 0]; f.fist = [0, S(Math.min(1, k / 0.6))]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
     case 'hug': { f.pairedContact = true; const k = greets(), sway = Math.sin(since * 1.6) * 0.05 * k, how = opts.hug;
