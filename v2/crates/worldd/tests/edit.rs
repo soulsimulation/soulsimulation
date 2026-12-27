@@ -3702,15 +3702,28 @@ fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept()
         door: None,
         bare: false,
     };
-    for op in [set(says(&[101, 0])), set(says(&[60])), set(Value::Uint(60)), link] {
+    for op in [
+        set(says(&[101, 0])),
+        set(says(&[60])),
+        set(Value::Uint(60)),
+        link,
+    ] {
         let r = w
             .edit(w.creator(), v, vec![op.clone()])
             .expect_err("malformed");
-        assert_eq!((r.op, r.name), (Some(0), "edit.weathered-malformed"), "{op:?}");
+        assert_eq!(
+            (r.op, r.name),
+            (Some(0), "edit.weathered-malformed"),
+            "{op:?}"
+        );
     }
     assert_eq!(w.log_hash(), log, "nothing refused reached the log");
     let reread = w.close();
-    assert_eq!(held(&reread), Some(says(&[60, 20])), "kept across a restart");
+    assert_eq!(
+        held(&reread),
+        Some(says(&[60, 20])),
+        "kept across a restart"
+    );
 }
 
 /// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set

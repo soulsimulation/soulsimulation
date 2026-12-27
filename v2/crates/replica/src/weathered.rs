@@ -29,8 +29,7 @@ pub fn read(v: &Value) -> Result<Option<(u8, u8)>, String> {
 }
 
 /// What a list that does not read is answered.
-pub const MEANT: &str =
-    "how worn and how overgrown a thing is are two whole numbers, [worn, overgrown], each 0 to 100; [] is neither";
+pub const MEANT: &str = "how worn and how overgrown a thing is: [worn, overgrown], two whole numbers, 0 to 100; [] is neither";
 
 /// Whether `v` may be written to field `field`: any value to another field, one that reads to [`F_WEATHERED`].
 pub fn check(field: u64, v: &Value) -> Result<(), String> {

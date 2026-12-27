@@ -1393,11 +1393,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     );
                 }
                 if *field == crate::weathered::F_WEATHERED {
-                    return refuse(
-                        here,
-                        "edit.weathered-malformed",
-                        crate::weathered::MEANT,
-                    );
+                    return refuse(here, "edit.weathered-malformed", crate::weathered::MEANT);
                 }
                 if *field == crate::road::F_ROAD {
                     return refuse(
