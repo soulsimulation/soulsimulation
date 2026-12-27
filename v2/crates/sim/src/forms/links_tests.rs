@@ -412,7 +412,7 @@ impl Bench {
             .iter()
             .flat_map(Effect::changes)
             .any(|c| match &c.change {
-                Change::Link { ty, .. } => ty.as_str() != super::RESERVES,
+                Change::Link { ty, .. } => !super::uses(ty.as_str()),
                 _ => false,
             })
     }
@@ -876,7 +876,7 @@ fn i9211_a_thing_is_tied_to_the_one_an_act_names_as_the_reference_cases_say() {
                 .iter()
                 .flat_map(Effect::changes)
                 .filter_map(|c| match &c.change {
-                    Change::Link { link, ty, .. } if ty.as_str() == super::RESERVES => Some(*link),
+                    Change::Link { link, ty, .. } if super::uses(ty.as_str()) => Some(*link),
                     _ => None,
                 })
                 .collect();
