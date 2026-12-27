@@ -1,0 +1,180 @@
+diff --git a/src/creator/genesis.mjs b/src/creator/genesis.mjs
+index 2e9d2dde9..33f61dec1 100644
+--- a/src/creator/genesis.mjs
++++ b/src/creator/genesis.mjs
+@@ -123,14 +123,16 @@ export function keptSaid(plan, file, target, again) {
+     ...(plan.no_room.length ? { no_room: plan.no_room.slice(0, YOURS_SAID).map(({ node, inside, yours, beside }) => { const t = target.nodes.find((n) => n.id === yours), own = t && name(t, target.words); return { ...stayed(node, inside), ...(beside ? { stands_in_its_own: name(beside, file.words) || plainKind(beside.kind) } : { thing: yours, ...(own ? { yours: own } : {}) }) }; }), ...more('no_room', plan.no_room) } : {}),
+     ...(plan.off_land.length ? { off_land: plan.off_land.slice(0, YOURS_SAID).map(({ node, inside }) => stayed(node, inside)), ...more('off_land', plan.off_land) } : {}),
+     ...(plan.not_held.length ? { not_held: plan.not_held.slice(0, YOURS_SAID).map(({ node, inside }) => stayed(node, inside)), ...more('not_held', plan.not_held) } : {}),
++    ...Object.fromEntries(['in_the_way', 'refused'].filter((k) => plan[k].length).flatMap((k) => Object.entries({ [k]: plan[k].slice(0, YOURS_SAID).map(({ node, inside, code, says }) => ({ ...stayed(node, inside), code, says })), ...more(k, plan[k]) }))),
+     ...(twins.length ? { twins: twins.slice(0, YOURS_SAID).map(([s, t, inside]) => ({ thing: t.id, kind: plainKind(t.kind), ...both(s, t), at: at(t), new: plan.ids.get(s.id), new_at: at(s), ...(inside ? { with_in_it: inside } : {}) })), ...more('twins', twins) } : {}),
+   };
+ }
+ const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
+ /** How many of the file's things stayed away from the world and why, in a sentence, each reason with the answer's list of them; '' for none. */
+-export function awaySaid({ said, no_room: room, off_land: off, not_held: unheld }, would = 'stayed') {
++export function awaySaid({ said, no_room: room, off_land: off, not_held: unheld, in_the_way: way = [], refused = [] }, would = 'stayed') {
+   const sum = (by) => Object.values(by ?? {}).reduce((n, v) => n + (v.length ?? v), 0), all = (list) => list.reduce((n, x) => n + 1 + x.inside, 0);
+   const why = [[all(room.filter((x) => !x.beside)), 'where something of yours stands', 'no_room'], [all(room.filter((x) => x.beside)), 'through another of the file\'s', 'no_room'], [all(off), 'past the edge of the land', 'off_land'], [all(unheld), 'in what does not hold it in this world', 'not_held'],
++    [all(way), 'where somebody is: the same command brings them once they have moved', 'in_the_way'], [all(refused), 'refused by this world, each with its reason', 'refused'],
+     [sum(said.with_the_land) + (said.with_the_land_in_them ?? 0), 'of the file\'s land', 'with_the_land'], [sum(said.left_out) + (said.left_out_with_them ?? 0), 'of or in kinds this world does not have', 'left_out'],
+     [said.loads_left?.length ?? 0, 'carried, with no place to lie', 'loads_left']].filter(([n]) => n);
+   return why.length ? `${things(why.reduce((n, [k]) => n + k, 0))} ${would} away: ${why.map(([n, w, key]) => `${n} ${w} (\`${key}\`)`).join(', ')}.` : '';
+@@ -147,7 +149,7 @@ function kindsSaid({ new_kinds: fresh, as_released: other, renamed, more_renamed
+ /** What an import did, or `dry` would do, in its answer's first words: how many of the file's things came, and how many stayed away. */
+ export function cameSaid(plan, dry = false) {
+   const { stood } = plan.stands(), here = plan.here_already;
+-  return [`${things(plan.counts.placed)} of the file ${dry ? 'would come' : 'came'} in${stood ? `, after ${stood} before it stopped` : ''}${here ? `; ${here} ${here === 1 ? 'was' : 'were'} here already` : ''}.`,
++  return [`${things(plan.counts.placed)} of the file ${dry ? 'would come' : 'came'} in${stood ? `, after ${stood} in an earlier run` : ''}${here ? `; ${here} ${here === 1 ? 'was' : 'were'} here already` : ''}.`,
+     ...kindsSaid(plan.said, dry), awaySaid(plan, dry ? 'would stay' : undefined) || `Nothing ${dry ? 'would stay' : 'stayed'} away.`, ...(plan.said.no_look ? [lookSaid(plan.said.no_look)] : []), ...(dry ? ['Nothing was sent. That is this client\'s count: the world may still refuse single things, which then stay away too and are named.'] : [])].join(' ');
+ }
+ /** The same of an import that stopped before its end, for whatever reason. */
+@@ -605,13 +607,21 @@ function planOf(file, target, pinned, { placed: hadPlaced = new Map(), matched:
+   const todo = levels.filter(Boolean).flat().sort((a, b) => definesKind(b) - definesKind(a));
+   const both = new Set(matched.map(([s]) => s.id)), stayedAway = new Set(), comesWith = (of) => [...of].filter((id) => !both.has(id) && !stayedAway.has(id)).length - 1; // but the thing itself, what the world has already and what stayed away before it
+   const noRoom = [], byThis = new Set(before); // `byThis`: what this import placed, now and in earlier runs
+-  const offLand = [], notHeld = [], offer = (without = new Set()) => { // the batch not answered yet, but what is `without`
++  const offLand = [], notHeld = [], inWay = [], refused = [], offer = (without = new Set()) => { // the batch not answered yet, but what is `without`
+     const back = [...waiting.values()].map((id) => byId.get(id)).filter(Boolean);
+     todo.splice(0, todo.length, ...[...back, ...todo].filter((n) => !without.has(n.id)));
+     pending.splice(0, pending.length, ...pending.filter((l) => !l.ends.some((e) => without.has(e)) && !without.has(l.door)));
+     waiting = null;
+   };
+-  const away = (src, list, why) => { const of = andAllIn(file.nodes, [src.id]); list.push({ node: src, inside: comesWith(of), ...why }); for (const id of of) stayedAway.add(id); offer(of); return true; };
++  const away = (src, list, why) => {
++    const of = andAllIn(file.nodes, [src.id]), links = pending.filter((l) => l.ends.some((e) => of.has(e)) || of.has(l.door));
++    const row = { node: src, inside: comesWith(of), ...why }, gone = [...of].filter((id) => !both.has(id) && !stayedAway.has(id));
++    list.push(row); wentWith.set(row, { ids: gone, links });
++    for (const id of of) stayedAway.add(id);
++    offer(of); return true;
++  };
++  const wentWith = new Map(); // what stayed away -> the file's ids and links that went with it
++  let onceMore = true; // what stayed away for somebody in the way is offered again, once, when all else is answered
+   let cap = OPS_MOST; // the most things of the next edit
+   let waiting = null, sent = {}; // the batch sent and not yet answered: name -> source id, and what it counts
+   const spot = (n) => {
+@@ -635,6 +645,12 @@ function planOf(file, target, pinned, { placed: hadPlaced = new Map(), matched:
+         [waiting, sent] = [new Map(), { set: batch.length }];
+         return batch;
+       }
++      if (!todo.length && inWay.length && onceMore) {
++        onceMore = false;
++        const back = new Set();
++        for (const row of inWay.splice(0)) { const { ids: of, links } = wentWith.get(row); for (const id of of) { stayedAway.delete(id); back.add(id); } pending.push(...links.filter((l) => !pending.includes(l))); }
++        todo.push(...placed.filter((n) => back.has(n.id)).sort((a, b) => depth.get(a.id) - depth.get(b.id)));
++      }
+       const ops = [], names = new Map();
+       for (let k = 0; k < todo.length;) {
+         const n = todo[k];
+@@ -675,7 +691,7 @@ function planOf(file, target, pinned, { placed: hadPlaced = new Map(), matched:
+       for (const [k, n] of Object.entries(sent)) counts[k] += n; // a refused one counts nothing
+       waiting = null;
+     },
+-    no_room: noRoom, off_land: offLand, not_held: notHeld,
++    no_room: noRoom, off_land: offLand, not_held: notHeld, in_the_way: inWay, refused,
+     /** One of the batch `next` gave is of a kind that what it is in does not hold here: it stays away (`not_held`). */
+     unheld(name) { const src = byId.get(waiting?.get(name)); return !!src && away(src, notHeld, {}); },
+     /** One of the batch `next` gave has no room, as `other` stands there (a thing by its id, or another of the batch by its name): it stays
+@@ -684,12 +700,13 @@ function planOf(file, target, pinned, { placed: hadPlaced = new Map(), matched:
+       const src = byId.get(waiting?.get(name)), own = typeof other === 'number' ? byId.get(waiting?.get(other)) : byThis.has(other) ? byId.get([...ids].find(([, t]) => t === other)?.[0]) : null;
+       return !!src && (!!own || there.has(other)) && away(src, noRoom, own ? { beside: own } : { yours: other });
+     },
+-    /** One of the batch `next` gave reaches past the land's edge, and the world does not say which: half of them are offered alone, until it
+-     *  is one, which stays away (`off_land`). False when the batch places nothing. */
+-    narrow() {
++    /** The world refused the batch `next` gave for one of its things, and does not say which: half of them are offered alone, until it is
++     *  one, which stays away with all in and on it: past the land's edge (`off_land`), or with `why` (`{ code, says }`) for somebody who is
++     *  there (`somebody`: `in_the_way`, offered once more at the end) or for itself (`refused`). False when the batch places nothing. */
++    narrow({ somebody, ...why } = {}) {
+       const of = [...waiting?.values() ?? []].map((id) => byId.get(id)).filter(Boolean);
+       if (!of.length) return false;
+-      if (of.length === 1) return away(of[0], offLand, {});
++      if (of.length === 1) return away(of[0], somebody ? inWay : why.code ? refused : offLand, why);
+       cap = Math.floor(of.length / 2);
+       offer();
+       return true;
+diff --git a/src/creator/genesis.test.mjs b/src/creator/genesis.test.mjs
+index 06758e7fc..d80ecde36 100644
+--- a/src/creator/genesis.test.mjs
++++ b/src/creator/genesis.test.mjs
+@@ -499,6 +499,30 @@ test('what has no room beside a thing of the owner\'s stays away with all in and
+   assert.deepEqual([plan.left(), keptSaid(plan, file, mine, (f) => f)], [0, { no_room: [{ kind: 'eden:table', theirs: 'Friend\'s table', at: '5,5', thing: `${T}-20`, yours: 'My piano', with_in_it: 1 }] }]);
+ });
+ 
++test('#11240: what is refused alone stays away with all in it, named with the world\'s words; one for somebody in the way is offered once more at the end, links and all', () => {
++  const file = () => world(S, [put(`${S}-20`, 'house', GS, [5, 0, 5], { 4: 'Friend\'s house' }), put(`${S}-21`, 'cup', `${S}-20`, [0, 1, 0]), put(`${S}-22`, 'deck', GS, [9, 0, 9]), ...[23, 24, 25, 26, 27].map((k) => put(`${S}-${k}`, 'bench', GS, [k, 0, k]))]);
++  const says = 'would bury Soul "Wren" where it stands';
++  // a world that refuses an edit whole while Wren stands at the house, and one with the deck always
++  const run = (leaves) => {
++    const plan = importOf(file(), world(T)), stands = []; let edits = 0, id = 900, asked = 0;
++    for (let ops; (ops = plan.next());) {
++      assert.ok(++asked < 60, 'it ends');
++      const has = (k) => ops.some((o) => o.op === 'place' && o.kind.includes(`:${k}`));
++      if (has('house') && (!leaves || stands.length < 5)) { assert.ok(plan.narrow({ somebody: true, code: 'edit.would-bury', says })); continue; }
++      if (has('deck')) { assert.ok(plan.narrow({ code: 'deck.end', says: 'its end is in the air' })); continue; }
++      const names = Object.fromEntries(ops.map((o) => [o.name, `${T}-${id++}`])); stands.push(...ops.map((o) => o.kind.replace(/.*:|@.*/g, ''))); plan.took(names); edits++;
++    }
++    return { plan, stands, asked, said: keptSaid(plan, file(), world(T), (f) => f) };
++  };
++  const stays = run(false);
++  assert.deepEqual([stays.stands, stays.plan.left()], [Array(5).fill('bench'), 0], 'the rest came in');
++  assert.deepEqual(stays.said.in_the_way, [{ kind: 'eden:house', theirs: 'Friend\'s house', at: '5,5', with_in_it: 1, code: 'edit.would-bury', says }]);
++  assert.deepEqual(stays.said.refused, [{ kind: 'eden:deck', at: '9,9', code: 'deck.end', says: 'its end is in the air' }]);
++  assert.match(cameSaid(stays.plan), /^5 things of the file came in\. .*3 things stayed away: 2 where somebody is: the same command brings them once they have moved \(`in_the_way`\), 1 refused by this world, each with its reason \(`refused`\)\./);
++  const left = run(true);
++  assert.deepEqual([left.stands.sort(), left.said.in_the_way, left.said.refused.length], [[...Array(5).fill('bench'), 'cup', 'house'], undefined, 1], 'who has moved by the end is in nobody\'s way');
++});
++
+ test('--over-mine takes the name of a lake, not its level, while the land is the owner\'s', () => {
+   const lake = (name, level) => world(T, [put(`${T}-30`, 'place', G, [0, 0, 0], { 4: name, 11: [[0, 0], [9, 0], [0, 9]], 18: level }), put(`${T}-20`, 'bench', G, [9, 0, 9])]), sets = (how) => importOf(lake('Lake', -1200), lake('My lake', -200), { over: true, ...how }).next().map((o) => o.field);
+   assert.deepEqual([sets({}), sets({ land: true })], [[4], [4, 18]]);
+diff --git a/src/creator/import-record.mjs b/src/creator/import-record.mjs
+index 04204256d..525963ab4 100644
+--- a/src/creator/import-record.mjs
++++ b/src/creator/import-record.mjs
+@@ -1,6 +1,7 @@
+ // How far an import came (soulsimulation/soulsimulation#10986), so the same command goes on where it stopped and places nothing
+ // twice: in the home, `imports/<file and world>.jsonl`, a line at a time, each written before what follows from it. One record
+-// belongs to one file (by its bytes) and one world; it goes when the import is whole.
++// belongs to one file (by its bytes) and one world; it goes when the import is whole, and stays while a thing of it waits for somebody
++// to move (`in_the_way`).
+ //
+ //   { "format": "souls-import/1" }
+ //   { "matched": { <the file's id>: <the world's> }, "rule": 2, "land"?: true, "build"?: <name> }    what the world held already,
+diff --git a/src/daemon/ops-creator.mjs b/src/daemon/ops-creator.mjs
+index 44c77d0f1..6268f0d1e 100644
+--- a/src/daemon/ops-creator.mjs
++++ b/src/daemon/ops-creator.mjs
+@@ -660,6 +660,11 @@ const refusedSaid = (list) => `${list.slice(0, 3).map((k) => `${nameSaid(k.kind)
+ /** What the world says of a thing the edit places where another stands: which place, and the other, a place of the edit too or a thing by
+  *  its id (never read from a name). */
+ const THROUGH = /^the edit's place (\d+) would stand through (?:the edit's place (\d+)|.*\(([0-9a-f]{32}-\d+)\)) at \([^()]*\) m(?:;|$)/;
++/** The refusals of an edit for somebody who is where one of its things comes. */
++const SOMEBODY = new Set([...IN_THE_WAY, 'edit.body-support-changed', 'edit.in-the-swing', 'edit.buries', 'slot.occupied']);
++/** The refusals of an edit for one of its things alone, which another thing would not get (all of `deck.` and `slot.` with them). */
++const ONE_THING = new Set(['arrival-cut-off', 'building-plan', 'doorway', 'doorway-geometry', 'doorway-wall-changed', 'free-place-blocked', 'ground-apart', 'outline-out-of-range', 'owner-malformed', 'place-in-passage',
++  'road-malformed', 'district-malformed', 'zone-malformed', 'shape-too-large', 'tint-malformed'].map((k) => `edit.${k}`));
+ /** The line of a world's kinds text by which it takes an edit that brings things in as they stood in another world (engine `TAKES_STOOD`). */
+ const TAKES_STOOD = '# souls-edit-as-it-stood';
+ /** The answer of a world that takes every edit, for an import that is only looked at (`--dry`): it is counted as one that is sent. */
+@@ -691,6 +696,10 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
+     if (inWay && plan.leave(Number(inWay[1]), inWay[2] ? Number(inWay[2]) : inWay[3])) continue;
+     if (record && a.code === 'edit.off-ground' && plan.narrow()) continue;
+     if (record && a.code === 'edit.child-not-admitted' && plan.unheld(ops[a.op]?.name)) continue;
++    // a thing refused for itself, or for somebody who is there, stays away and is named, and the rest goes on; a refusal that is about
++    // the whole world (it is full, not reached, not this creator's) ends the import, or it would leave out one thing after another
++    const somebody = SOMEBODY.has(a.code);
++    if (record && !a.ok && (somebody || ONE_THING.has(a.code) || /^(?:deck|slot)\./.test(a.code)) && plan.narrow({ somebody, code: a.code, says: wordsSaid(a.detail ?? a.code) })) continue;
+     // only the world's own creator may: a helper's import goes in as any edit does
+     if (stood.stood && a.code === 'edit.not-as-it-stood') { asItStood = false; plan.offer(); continue; }
+     // a definition refused by a rule this client's kit lacks: its kind is named
+@@ -832,7 +841,8 @@ async function importFile(req) {
+   const { left_out, loads_left, with_the_land, new_kinds, as_released, no_look, ...rest } = plan.said;
+   const said = { ...(build && (made.edits || stood) ? { undo_all: `god undo --build ${build}` } : {}), ...(stood ? { stood } : {}), ...rest, ...(ruleLeft ? { weather_rule: `The weather of the file's world comes from a rule of its creator, "${ruleLeft.name}", which did not come along: ${ruleLeft.name === ruleHere?.name ? 'this world has another program of that name, and its' : "this world's"} weather is as it was. ${ruleAdded(ruleLeft)}` } : {}), ...(loads_left ? { loads_left: kindsSaid(Object.groupBy(loads_left, (k) => k)) } : {}), ...Object.fromEntries([['new_kinds', new_kinds], ['as_released', as_released], ['left_out', left_out]].filter(([, by]) => by).map(([k, by]) => [k, kindsSaid(by)])), ...(no_look ? { no_look: no_look.slice(0, KINDS_SAID).map((k) => cleanName(k, 64)) } : {}), ...(with_the_land ? { with_the_land: kindsSaid(with_the_land) } : {}), ...(made.edits || made.ok ? says() : {}), ...(plan.looks_new ? { looks: plan.looks_new } : {}), ...(plan.withLand ? { land: true } : {}), ...(made.edits && !build && !dry ? { take_back: `god undo, ${made.edits === 1 ? 'once' : `${made.edits} times`}, before anything else is edited` } : {}) };
+   if (dry) return { ok: made.ok, say: cameSaid(plan, true), dry: true, sent: false, ...made, ...said, ...(said.twins ? { twins: said.twins.map(({ new: _, ...t }) => t) } : {}) };
+-  if (made.ok) { record.end(); return { ok: true, say: cameSaid(plan), ...made, ...said, ...(models.sent.length ? { models: models.sent.length } : {}) }; }
++  // what waits for somebody to move comes by the same command: it goes on from here, with the file's land if that came, as steps of the same build
++  if (made.ok) { if (!plan.in_the_way.length) record.end(); return { ok: true, say: cameSaid(plan), ...made, ...said, ...(models.sent.length ? { models: models.sent.length } : {}) }; }
+   const unanswered = made.code === 'edit.unanswered';
+   // refused before anything was built: the models go too; an edit nobody answered may have gone in, so its models stay
+   const left = made.edits === 0 && !unanswered ? await models.back() : models.sent.length ? { models: models.sent.length } : {};

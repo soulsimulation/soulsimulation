@@ -33,19 +33,21 @@ for (const name of names) try {
   console.log(`\n== ${name}: ${file.nodes.length} things in the file, ${kinds(file)} kinds, ${looks(file)} looks`);
   const dry = w.god('import', f, '--dry'); console.log('dry ', JSON.stringify({ ok: dry.ok, code: dry.code, say: dry.say }));
   must('a dry run changes nothing', w.god('describe').nodes.length, before);
-  if (AWAY[name]) { // somebody stands where the garden's middle goes: refused whole and named; they walk off, and the same command brings it in
-    const no = w.god('import', f); console.log('stood in the way', JSON.stringify({ ok: no.ok, code: no.code, placed: no.placed, edits: no.edits, detail: no.detail }));
-    must('refused while somebody stands there, and nothing went in', [no.ok, no.placed ?? 0, w.god('describe').nodes.length], [false, 0, before]);
-    const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status, (went.stdout + went.stderr).trim().slice(-400));
+  let first = null;
+  if (AWAY[name]) { // somebody stands in the garden's middle all the time: everything else comes in and what waits is named; they walk off, and the same command brings the rest
+    const t0 = Date.now(); first = w.god('import', f); console.log(`with somebody in the middle ${((Date.now() - t0) / 1000).toFixed(1)} s`, JSON.stringify({ ok: first.ok, code: first.code, placed: first.placed, edits: first.edits, say: first.say, in_the_way: first.in_the_way, more: first.more_in_the_way, refused: first.refused, detail: first.detail }));
+    must('it goes on past what is in the way', [first.ok, first.placed > 900, (first.in_the_way ?? []).length > 0, first.refused ?? null], [true, true, true, null]);
+    const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status);
   }
   const t = Date.now(), a = w.god('import', f); console.log(`real ${((Date.now() - t) / 1000).toFixed(1)} s`, JSON.stringify({ ok: a.ok, code: a.code, detail: a.detail, edits: a.edits, placed: a.placed, no_look: a.no_look, no_room: a.no_room?.length, off_land: a.off_land?.length, say: a.say }));
-  must('it went through', a.ok, true); must('as many as the dry run said', a.placed, dry.placed);
+  must('it went through', a.ok, true); must('as many as the dry run said', a.placed + (first?.placed ?? 0), dry.placed);
   const now = all(w, `${name}-now`), have = new Map(); for (const [, p] of places(now)) have.set(p, (have.get(p) ?? 0) + 1);
   const lack = {}; for (const [k, p] of places(file)) { const n = have.get(p) ?? 0; if (n) have.set(p, n - 1); else lack[k] = (lack[k] ?? 0) + 1; }
   must('things of the file not at their very place', lack, {}); must('looks', looks(now), looks(file));
   const after = found(w); console.log('find', JSON.stringify(finds.map(([q, ok, k]) => [q, ok, k.length]))); must('find answers the same', JSON.stringify(after) === JSON.stringify(finds) && finds.every(([, ok, k]) => ok && k.length > 0), true);
   const again = w.god('import', f), twice = all(w, `${name}-twice`);
   must('a second import', { ok: again.ok, placed: again.placed, things: twice.nodes.length }, { ok: true, placed: 0, things: now.nodes.length });
+  if (first) must('one undo for both runs', a.undo_all, first.undo_all);
   if (a.undo_all) { const u = w.god(...a.undo_all.split(' ').slice(1)); must('one undo leaves what stood before', { ok: u.ok, things: w.god('describe').nodes.length }, { ok: true, things: before }); } else must('it names its undo', false, true);
   await w.end();
 } catch (e) { wrong++; console.log(`WRONG ${name}:`, e.stack?.slice(0, 2500)); }
