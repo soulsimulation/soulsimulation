@@ -1,0 +1,40 @@
+# Trial, never merged: the crowd scene with 60 bodies over 18 seeds, on main and on the train without #11357, as limits.json is recorded.
+name: trial l9 seeds
+on: { push: { branches: [trial/l9-seeds] } }
+permissions: { contents: read }
+concurrency: { group: trial-l9-seeds, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  seeds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [main, train]
+        from: [0, 6, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: the copy
+        env: { COPY: '${{ matrix.copy }}' }
+        run: |
+          if [ "$COPY" = main ]; then git checkout -q --detach 40228b7f18296a6d4f6b1b880326c4dd8f922aa5; else git checkout -q --detach HEAD^; fi
+          git log -1 --format='%H %s'
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: the crowd
+        env: { CROWD_GATE_SEED_FROM: '${{ matrix.from }}' }
+        run: |
+          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json CROWD_GATE_SCENES=event-60 CROWD_GATE_SEEDS=6 CROWD_GATE_OUT=$PWD/.local/crowd-gate
+          mkdir -p "$CROWD_GATE_OUT"; cd v2
+          cargo test -p worldd --release --locked --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > "$CROWD_GATE_OUT/log" 2>&1 || true
+          grep -E '^  +[0-9] \||FAIL' "$CROWD_GATE_OUT/log" | cut -c1-200 || tail -30 "$CROWD_GATE_OUT/log"
+          ls -la "$CROWD_GATE_OUT"
+          echo "REPORT $(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(JSON.stringify(r))' "$CROWD_GATE_OUT/crowd-gate.json")"
