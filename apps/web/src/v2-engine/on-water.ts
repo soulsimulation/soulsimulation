@@ -5,7 +5,7 @@ import { distPolyline, pointInPoly } from '@souls/ground';
 import type { BuildNode } from './creator-build.ts';
 import { Waters } from './waters.ts';
 
-type Nodes = ReadonlyMap<string, BuildNode & { waterLevel?: number }>;
+type Nodes = ReadonlyMap<string, BuildNode & { waterLevel?: number; entry?: unknown }>;
 type Entry = { kind?: unknown; vehicle?: { ground?: unknown }; looks?: { shape?: { tags?: unknown } } } | null;
 /** A place on the open ground, m: where, and how high the ground is there. */
 export type Place = { x: number; z: number; ground: number };
@@ -14,9 +14,18 @@ const DEEP = .12;
 /** What is this near to the ground or to the water's level rests on it, m. */
 const RESTS = .05;
 
-/** Whether things of `kind` float, by the world's entries; not known without them. */
-export function floats(kind: string, entries: readonly unknown[] | null): boolean {
-  const plain = kind.split('@')[0], e = entries?.find((x) => (x as Entry)?.kind === plain) as Entry | undefined, tags = e?.looks?.shape?.tags;
+const read = new WeakMap<Uint8Array, Entry>();
+/** What a kind's record says it is, when the world itself defined it (creator-kinds.ts reads the same bytes); each is read once. */
+function defined(nodes: Nodes, kind: string): Entry {
+  for (const { defines, entry } of nodes.values()) if (defines === kind && entry instanceof Uint8Array) {
+    if (!read.has(entry)) { let e: Entry = null; try { e = JSON.parse(new TextDecoder().decode(entry)) as Entry; } catch { /* the page draws no such kind either */ } read.set(entry, e); }
+    return read.get(entry)!;
+  }
+  return null;
+}
+/** Whether things of `kind` float: by the world's `entries`, or by its own record when the world defined it. No when neither says. */
+export function floats(nodes: Nodes, kind: string, entries: readonly unknown[] | null): boolean {
+  const plain = kind.split('@')[0], e = entries?.find((x) => (x as Entry)?.kind === plain) as Entry | undefined ?? defined(nodes, kind), tags = e?.looks?.shape?.tags;
   return e?.vehicle?.ground === 'deep_water' || Array.isArray(tags) && tags.includes('boat');
 }
 
