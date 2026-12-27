@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
-import { seaCalm, shoreWater, waterMaterial } from './water.ts';
+import { seaCalm, seaEnds, shoreWater, waterMaterial } from './water.ts';
 
 const facts = (area: [number, number][], world: [number, number, number, number]) => {
   const g = shoreWater(area, world), p = g.attributes.position, u = g.attributes.waterUv, idx = g.index!; let m2 = 0, least = Infinity;
@@ -93,4 +93,10 @@ test('a calm sea mirrors the sun and lamps, not the fill light that stands in no
 test('the shore goes on past the world as far as the outline does: nothing but the outline\'s own cut is no shore, and out there no bed covers the first metres (#10681)', () => {
   const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, Math.sin(i)]), { at } = facts([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]), along = at.filter(([x, z]) => line.some((p) => Math.hypot(p[0] - x, p[1] - z) < 1e-3) && Math.abs(x) < 590);
   for (const [x, , away] of along) assert.ok(Math.abs(away - (Math.abs(x) > 500 ? 3.3 : 0)) < 1e-3, `${x} ${away}`); assert.ok(along.some(([x]) => x > 500) && along.some(([x]) => x < -500));
+});
+test('a sea that ends in the ground\'s outermost tile goes on past it, and one that ends farther in does not', () => {
+  assert.deepEqual(seaEnds([-2120, 1670, 670, 2218], [-2176, -832, 704, 2176]), [-2120, -832, 670, 2218], 'a world whose ground grew under its sea');
+  assert.deepEqual(seaEnds([-300, 100, 300, 400], [-500, -500, 500, 500]), [-500, -500, 500, 500], 'a lake in the middle of the land');
+  const depth = (east: number) => { const g = shoreWater([[-600, 0], [east, 0], [east, 700], [-600, 700]], [-500, -500, 500, 500]), p = g.attributes.position, u = g.attributes.waterUv; let least = Infinity; for (let i = 0; i < p.count; i++) if (p.getX(i) > east - 1 && p.getZ(i) > 300) least = Math.min(least, u.getX(i)); return least; };
+  assert.equal(depth(470), 999, 'no shore, no foam where it only gives way to the open sea'); assert.ok(depth(300) < 5, 'a real bank stays one');
 });

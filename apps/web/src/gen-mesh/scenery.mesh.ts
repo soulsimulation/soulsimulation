@@ -19,7 +19,7 @@ import { edgePaint } from './areas.mesh.ts';
 import { overLand } from './soup.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
-import { AIR_CAP_M, type SeaCalm, seaCalm, seaMurk, setWaterUv, waterMaterial, waterMesh } from './water.ts';
+import { AIR_CAP_M, type SeaCalm, seaCalm, seaEnds, seaMurk, setWaterUv, waterMaterial, waterMesh } from './water.ts';
 import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
@@ -538,7 +538,7 @@ function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
     if (sea.still) setWaterUv(geo, new Array<number>(geo.attributes.position.count * 2).fill(999));   // out here no shore is near enough to see its bed
     // the world's own lake at the same level goes on past the world's edge as far as its outline does, and its shore with it: this sea begins behind it,
     // half a metre in, or a row of dots shows between the two
-    const without: typeof rect = lakeBox ? [Math.min(rect[0], lakeBox[0] + 0.5), Math.min(rect[1], lakeBox[1] + 0.5), Math.max(rect[2], lakeBox[2] - 0.5), Math.max(rect[3], lakeBox[3] - 0.5)] : rect;
+    const without: typeof rect = lakeBox ? (seaEnds(lakeBox, rect).map((v, k) => (v === rect[k] ? v : v + (k < 2 ? 0.5 : -0.5))) as typeof rect) : rect;
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, still: sea.still && { ...sea.still, without }, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {

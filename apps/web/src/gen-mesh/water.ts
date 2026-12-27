@@ -179,13 +179,20 @@ void calmDirect(const in IncidentLight l, const in vec3 at, const in vec3 n, con
 }
 type V2 = readonly [number, number];
 const SHORE_AT = [0, 3, 9, 30, 110];
+type Box = readonly [number, number, number, number];
+/** Where a sea inside the world (its outline's box) gives way to the one beyond `world` (both x0, z0, x1, z1). A side that ends in the ground's
+ *  outermost tile or past it goes on out there: a world whose ground has grown under its sea has the end of it in that tile. */
+export function seaEnds(sea: Box, world: Box, tile = 64): [number, number, number, number] {
+  return world.map((v, k) => ((k < 2 ? sea[k] - v : v - sea[k]) < tile ? sea[k] : v)) as [number, number, number, number];
+}
 /** Flat water in an outline whose corners say how far the shore is: strips along it, one surface beyond them. A side whose two ends
- *  lie outside `world` (x0, z0, x1, z1) and on the outline's own box is no shore: there the outline is cut off and the water goes on. Any other
+ *  lie outside `world` (x0, z0, x1, z1; or in its outermost tile, `seaEnds`) and on the outline's own box is no shore: there the outline is cut off and the water goes on. Any other
  *  side out there is a shore, with no bed over it: its corners count from where the ground inside would have let the water out. */
 export function shoreWater(area: readonly V2[], world: readonly [number, number, number, number]): THREE.BufferGeometry {
   let turn = 0; area.forEach((a, i) => { const b = area[(i + 1) % area.length]; turn += a[0] * b[1] - b[0] * a[1]; }); const poly = turn > 0 ? [...area] : [...area].reverse(), n = poly.length;
   const out = ([x, z]: V2) => x < world[0] || z < world[1] || x > world[2] || z > world[3], xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]), ends = [[Math.min(...xs), Math.max(...xs)], [Math.min(...zs), Math.max(...zs)]],
-    cut = (a: V2, b: V2) => ends.some((of, k) => of.some((v) => Math.abs(a[k] - v) < 0.01 && Math.abs(b[k] - v) < 0.01)), shore = poly.map((a, i) => { const b = poly[(i + 1) % n]; return !(out(a) && out(b) && cut(a, b)); });
+    box: Box = [ends[0][0], ends[1][0], ends[0][1], ends[1][1]], to = seaEnds(box, world),
+    cut = (a: V2, b: V2) => box.some((v, e) => v === to[e] && Math.abs(a[e % 2] - v) < 0.01 && Math.abs(b[e % 2] - v) < 0.01), shore = poly.map((a, i) => !cut(a, poly[(i + 1) % n]));
   const inward = poly.map((p, i): V2 => {   // to the middle between its two sides; where the shore ends, the strips end in a point
     const side = (k: number): V2 => { const a = poly[(k + n) % n], b = poly[(k + 1 + n) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; };
     const was = shore[(i + n - 1) % n], is = shore[i]; if (!was || !is) return [0, 0];
