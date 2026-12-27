@@ -23,7 +23,7 @@ async function open(stays: boolean, clear = false, every = 8, lenses: [number, n
   inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= every; if (s.pose.cut) { was = who; cutAt = t; deg = deg === half ? -half : half; }
     s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; (s as { move?: string | null }).move = move; s.pose.look = [x, 1.4, 0]; const k = deg === half ? 0 : 1, far = near[k] + (glide ? glide[2] * Math.max(0, Math.min(t, glide[1]) - glide[0]) : 0); s.pose.eye = [x + far * Math.cos(deg * Math.PI / 180), 1.6, far * Math.sin(deg * Math.PI / 180)]; (s.pose as { fov?: number }).fov = lenses[k]; return s; };
   const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); at.push(t); fovs.push(s.pose.fov); } } };
-  return { glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+  return { spoils: (is: () => boolean) => Object.defineProperty(inner.stage, 'spoilt', { get: is, set() {} }), glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
 }
 const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
 
@@ -77,4 +77,9 @@ test('#11298: round Souls who stay the camera keeps under 0.5 m/s, whatever glid
   // (nor a jump with no cut where the hold's own slow way ends while the planner glides)
   for (let from = 10; from < 40; from += 1.5) { const w = await open(true, true, 10, [45, 45], [6, 6], 3); w.glides(from, from + 6, 1); w.play(60); assert.ok(pace(w) <= .51, `the planner glides from ${from} s: ${pace(w).toFixed(2)} m/s`); }
   const by = await open(true, true, 10, [45, 45], [6, 6], 3); by.play(60); assert.ok(by.moves.length > 0 && pace(by) < .5, `${pace(by).toFixed(2)} m/s`);
+});
+test('#11329: a held picture that is covered is left for the planner\'s next, not within 6 s of a cut; a clear one has its time', async () => {
+  const first = async (is: (t: number) => boolean) => { const w = await open(true, false, 4); w.spoils(() => is(w.now())); w.play(40); return gaps(w.cuts); };
+  const covered = await first(() => true), clear = await first(() => false);
+  assert.ok(covered.length >= 3 && covered.every((g) => g >= 5.95 && g < 10), covered.map((g) => g.toFixed(1)).join()); assert.ok(clear.length >= 1 && clear.every((g) => g >= 15), clear.map((g) => g.toFixed(1)).join());
 });
