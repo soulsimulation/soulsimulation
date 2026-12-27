@@ -524,19 +524,20 @@ async function chime() {
 async function deck() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), Z = 60; let ground = null;
   const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir });
-  const lib = JSON.parse(readFileSync('content/kinds/vehicles/sailboat.json', 'utf8')), own = { ...lib, kind: 'mine:day_boat' }, old = structuredClone({ ...lib, kind: 'mine:old_boat' });
-  old.looks.shape.shapes.find((x) => x.tint === 'deck').role = 'deck';
-  const AT = { own: ['mine:day_boat', -6, 'board', 0.75], old: ['mine:old_boat', 2, 'board', 0.75], loco: ['eden:locomotive', 11, 'board', 0.98], punt: ['eden:rowing_punt', 20, 'row', 0.36] }, names = Object.keys(AT), WHO = { mia: 'own', bo: 'own', june: 'old', ali: 'loco', kim: 'punt' }, who = {};
+  const { vehicle: _v, howtos: _h, ...lib } = JSON.parse(readFileSync('content/kinds/vehicles/sailboat.json', 'utf8')); lib.forms = { board: lib.forms.board };
+  const bare = structuredClone(lib); delete bare.loose; delete bare.state; delete bare.looks.table; bare.text = { card: 'A small boat.' };
+  const made = (kind, role) => [lib, bare].map((e) => { const o = { ...structuredClone(e), kind }; if (role) o.looks.shape.shapes.find((x) => x.tint === 'deck').role = role; return o; });
+  const AT = { own: ['mine:day_boat', 2, 'board', 0.75], old: ['mine:old_boat', 20, 'board', 0.75], loco: ['eden:locomotive', 11, 'board', 0.98] }, names = Object.keys(AT), WHO = { mia: 'own', bo: 'own', june: 'old', kim: 'old', ali: 'loco' }, who = {};
   for (const n of Object.keys(WHO)) who[n] = await seat(n);
   for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
-  for (const e of [own, old]) say('the creator defines', { kind: e.kind, answer: brief(await god('batch', JSON.stringify([{ op: 'define', name: 1, entry: JSON.stringify(e) }]))) });
+  for (const tries of [made('mine:day_boat'), made('mine:old_boat', 'deck')]) for (const [i, e] of tries.entries()) { const r = await god('batch', JSON.stringify([{ op: 'define', name: 1, entry: JSON.stringify(e) }])); say('the creator defines', { kind: e.kind, bare: i === 1, answer: brief(r) }); if (r?.ok) break; }
   for (const k of names) say('the creator places', { k, answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: 1, kind: AT[k][0], in: ground, at: [AT[k][1], 0, Z], yaw: 0 }]))) });
   const find = (k) => [...viewer.nodes.values()].find((n) => n.kind.startsWith(`${AT[k][0]}@`) && n.pos && Math.hypot(n.pos[0] / 1e6 - AT[k][1], n.pos[2] / 1e6 - Z) < 0.5);
   if (!await viewer.until(() => names.every(find), 30_000)) say('not all are there', { there: names.filter(find) });
   for (const [n, k] of Object.entries(WHO)) { const s = who[n]; if (!find(k)) continue; let r = await s.cli('act', `${AT[k][2]}:${clientKey(find(k).id)}`, '--wait'); for (let i = 0; i < 6 && r?.stillRunning; i++) r = await s.cli('receipt'); const b = viewer.nodes.get(s.is); say(`${n} sits`, { in: k, answer: brief(r), slot: b?.slot ?? null, of: b?.parent === find(k).id }); }
   await sleep(3000); await place(); await start();
-  try { for (const k of names) for (const [side, eye] of Object.entries({ port: [-4.2, 1.7, 2.2], starboard: [4.2, 1.7, 2.2], low: [-3.4, 0.35, -1.2] })) {
-    const [, x, , high] = AT[k], v = { eye: [x + eye[0] * (k === 'loco' ? 1.5 : 1), eye[1], Z + (k === 'loco' ? -2.4 : -0.6) + eye[2]], at: [x, high * 0.9, Z + (k === 'loco' ? -2.4 : -0.8)] }, o = await open(v); await still(o.p, `deck-${k}-${side}`); await o.close(); } }
+  try { for (const k of names) for (const [side, [eye, up]] of Object.entries(k === 'loco' ? { behind: [[0.6, 2.1, -6.6], 1.3], side: [[-3.2, 2.2, -4.4], 1.2] } : { port: [[-3.6, 1.7, 1.6], 0.9], starboard: [[3.6, 1.7, 1.6], 0.9], low: [[-3.4, 0.35, -1.2], 0.6], close: [[-1.9, 1.5, 0.9], 0.9] })) {
+    const x = AT[k][1], o = await open({ eye: [x + eye[0], eye[1], Z + eye[2]], at: [x, up, Z + (k === 'loco' ? -2.4 : -0.7)] }); await still(o.p, `deck-${k}-${side}`); await o.close(); } }
   finally { turn?.release(); turn = null; }
 }
 let bad = 0;
