@@ -65,6 +65,7 @@ test('a thing whose kind has no entry is held by the grip of the one it borrows 
   assert.deepEqual(grip(inHand('eden:core_mars_table_cup', lent('eden:cup', 'core-mars-table-cup@2'))), cup);
   assert.deepEqual(grip(inHand('eden:cup', lent('eden:kettle', 'core/cup@2'))), cup, 'its own entry goes first');
   assert.deepEqual(grip(inHand('eden:core_mars_table_cup', first('core-mars-table-cup@2'))), [], 'it borrows none');
+  assert.deepEqual(grip(inHand('eden:core_mars_folding_chair', lent('eden:chair', 'core-mars-folding-chair@2'))), [], 'one hand at its back does not carry a broad thing: by its two sides');
 });
 
 test('a thing whose look has not come is held as its box, and drawn anew once the look is here', async () => {
