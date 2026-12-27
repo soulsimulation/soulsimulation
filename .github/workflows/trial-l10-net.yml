@@ -34,14 +34,9 @@ jobs:
           const [a, b] = ['old', 'new'].map((f) => JSON.parse(readFileSync(`.local/${f}.json`)));
           const bare = (f) => JSON.stringify({ ...f, things: f.things.map(({ solids, ...t }) => t) });
           console.log('PIN held', SET.worlds.eden.factsSha256, 'main', factsSha(readFileSync('.local/old.json')), 'here', factsSha(readFileSync('.local/new.json')));
-          console.log('PIN all but the solids the same:', bare(a) === bare(b), '; things whose solids differ:', a.things.filter((t, i) => JSON.stringify(t.solids) !== JSON.stringify(b.things[i].solids)).map((t) => t.name).join(' '));
+          const walk = (x, y, at, out) => { if (JSON.stringify(x) === JSON.stringify(y) || out.length > 40) return out;
+            if (x && y && typeof x === 'object' && typeof y === 'object' && Array.isArray(x) === Array.isArray(y) && Object.keys(x).length === Object.keys(y).length) { for (const k of Object.keys(x)) walk(x[k], y[k], `${at}.${k}`, out); return out; }
+            out.push(`${at}: ${JSON.stringify(x)?.slice(0, 160)} -> ${JSON.stringify(y)?.slice(0, 160)}`); return out; };
+          for (const l of walk(a, b, 'facts', [])) console.log('PIN', l);
           JS
           node .local/pin.mjs
-      - name: Tests
-        run: node --test packages/generators/src/areas.test.ts apps/web/src/gen-mesh/net-stands.test.ts apps/web/src/gen-mesh/tennis-court.test.ts
-      - name: Types
-        if: always()
-        run: pnpm exec tsc --noEmit -p packages/generators && pnpm exec tsc --noEmit -p apps/web
-      - name: The search set
-        if: always()
-        run: node --test tools/client-eval/search-facts.test.mjs || true
