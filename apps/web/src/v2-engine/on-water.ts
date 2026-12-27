@@ -11,7 +11,7 @@ type Entry = { kind?: unknown; vehicle?: { ground?: unknown }; looks?: { shape?:
 export type Place = { x: number; z: number; ground: number };
 /** Water at least this deep floats a hull, m, as in the world (v2/crates/sim, courses/punts.rs `FLOAT_DEPTH`). */
 const DEEP = .12;
-/** What is this near to the ground or to the water's level rests on it, m. */
+/** What is no more than this over where it would rest does rest there, m. */
 const RESTS = .05;
 
 const read = new WeakMap<Uint8Array, Entry>();
@@ -37,9 +37,9 @@ export function restsAt(nodes: Nodes, { x, z, ground }: Place): number {
   return level !== null && level - ground >= DEEP ? level : ground;
 }
 
-/** The height of one that floats and is moved from height `y`: it rests at the new place when it rested at the old one, on the water or on
- *  the ground (a bed too), else it is as far over the ground as it was, like any thing. */
+/** The height of one that floats and is moved from height `y`: it rests at the new place too, on the water or on the ground, also when the
+ *  water has sunk or risen since or the ground has come up round it. One that hangs higher is as far over where it would rest as it was. */
 export function movedTo(nodes: Nodes, y: number, from: Place, to: Place): number {
-  const rested = Math.abs(y - from.ground) < RESTS || Math.abs(y - restsAt(nodes, from)) < RESTS;
-  return rested ? restsAt(nodes, to) : y + to.ground - from.ground;
+  const over = y - restsAt(nodes, from);
+  return restsAt(nodes, to) + (over > RESTS ? over : 0);
 }

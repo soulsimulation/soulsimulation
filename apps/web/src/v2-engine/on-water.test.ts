@@ -38,5 +38,7 @@ test('moved, it rests again: from the bed or the water onto land, and back; one 
   const pond = { x: 0, z: 0, ground: -1.4 }, bank = { x: 30, z: 0, ground: .3 }, river = { x: 50, z: 40, ground: -1 };
   assert.equal(movedTo(nodes, -.2, pond, bank), .3); assert.equal(movedTo(nodes, .3, bank, pond), -.2); assert.equal(movedTo(nodes, -.2, pond, river), .5);
   assert.equal(movedTo(nodes, -1.4, pond, river), .5, 'one that was put on the bed before comes up');
-  assert.ok(Math.abs(movedTo(nodes, 2.3, bank, pond) - .6) < 1e-9, 'two metres over the ground');
+  assert.ok(Math.abs(movedTo(nodes, 2.3, bank, pond) - 1.8) < 1e-9, 'two metres over the ground, then over the water');
+  assert.equal(movedTo(nodes, -.6, pond, bank), .3, 'one the water has risen over since comes up');
+  assert.equal(movedTo(nodes, -.2, { ...pond, ground: .4 }, bank), .3, 'and one the ground was filled up round');
 });
