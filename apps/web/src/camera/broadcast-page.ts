@@ -225,6 +225,8 @@ export class BroadcastStage {
     if (ask) input.prefer = ask;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.traj.answer(this.follow.planner.preferred);
+    // (#10945: a picture from near shows a face, or all of them are shown instead)
+    if (choice.stays && seq && close && (b !== this.beat || out.cut) && first && !faced(out.eye, first, f.entities[b.lead]!.yaw)) { seq.faceless(); return this.shot(choice, f, eye, look, now, lastCutAt, route, speaking, prior, mine, story); }
     this.beat = b; this.shownKey = choice.key;
     // (#6510: a close of the sequences, or their closing wide; on the programme, a member filmed closer)
     if ('scale' in b ? b.scale === 'C' || b.why === 'closing' : b.kind === 'member') this.closedKey = choice.key;
@@ -249,6 +251,8 @@ export class BroadcastStage {
   }
 }
 
+/** Whether a camera at `eye` sees the face of who stands at `p`: from no farther round than 75°. */
+const faced = (eye: readonly number[], p: readonly number[], yaw: number | undefined) => { const x = eye[0] - p[0], z = eye[2] - p[2]; return yaw === undefined || x * Math.cos(yaw) + z * Math.sin(yaw) >= .259 * Math.hypot(x, z); };
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** #6509: the sequences' programme (unless `?shots=timetable`), loaded apart: the camera chunk stays as it was. */

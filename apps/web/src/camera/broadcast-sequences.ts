@@ -37,7 +37,7 @@ import { overWide } from './broadcast-wides.ts';
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null;
-  stays?: true; held?: number; acts?: string; // (#10945: broadcast-programme.ts)
+  stays?: true; held?: number; acts?: readonly string[]; // (#10945: broadcast-programme.ts)
   /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
   story?: { things: readonly string[] } | null };
 
@@ -150,8 +150,6 @@ const souls = (ids: readonly string[]) => [...ids].sort().join(',');
 
 /** What a body is drawn doing that is no gesture (follow-page.ts `PLAIN`). */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
-/** ... or as one who rests. */
-const RESTS = /^(sit|lie|lying|sleep|rest)/;
 
 /** A number in [0, 1) from the seed and some text (the same seed films alike). */
 function unit(seed: number, text: string): number {
@@ -375,7 +373,7 @@ export class Sequences {
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
       // row (#6507 bound 3): each choice of one Soul began on a medium, six in a row on the reel)
-      const close = this.threes('M') && !this.threes('C') && this.talk.acting?.has(choice.focus);
+      const close = this.threes('M') && !this.threes('C') && this.talk.acting?.has(choice.focus) && (!choice.stays || this.active(choice, choice.focus));
       return this.held(t, choice, SEQUENCES.event[close ? 1 : 0], close ? 1 : 0, 0, 'soul', choice.focus, null, [], 'event');
     }
     // (#7010: the scene on screen chosen under another key, the same Souls as another story of theirs, goes on with its
@@ -415,30 +413,36 @@ export class Sequences {
   }
 
   /** #10945: a scene its director stays with: all of them, then from near who speaks or acts, then all of them again from another side; with
-   *  nobody to go near to, all of them each time. A picture gives way when it has been on screen (`held`) for its time, so none is
+   *  nobody to go near to, all of them each time. One gone near to who has fallen silent before that picture came on screen, or whose face it
+   *  would not show (`faceless`), is not shown: all of them instead. A picture gives way when it has been on screen (`held`) for its time, so none is
    *  made that nobody sees; half of those of them all have twice the time, but not the widest. */
   private whole(t: number, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held {
     const cur = this.cur, on = !!cur && cur.key === choice.key && cur.scene === group.id && cur.kind !== 'soul' && drawn(cur.lead), [establish, medium, close] = SEQUENCES.sequence;
     const held = choice.held ?? (cur ? t - cur.at : 0);
     // (the picture on screen is this beat's when it began after the beat did; one made elsewhere has no second time)
-    if (on && (held < SEQUENCES.picture || t - held < cur.at - .1 || t - cur.at < SEQUENCES.picture + (cur.stays ? cur.until - cur.at : 0))) return cur;
+    const none = on && cur.kind === 'member' && (cur === this.blank || t - held < cur.at - .1 && !this.active(choice, cur.lead));
+    if (on && !none && (held < SEQUENCES.picture || t - held < cur.at - .1 || t - cur.at < SEQUENCES.picture + (cur.stays ? cur.until - cur.at : 0))) return cur;
     this.sceneMembers.set(group.id, group.members);
-    const first = !on && this.lastShown(group, t) === -Infinity, n = on ? cur.n + 1 : 0, near = on && cur.kind === 'scene' ? this.near(choice, group, drawn, t) : null;
+    const first = !on && this.lastShown(group, t) === -Infinity, n = on ? cur.n + 1 : 0, near = on && (none ? cur !== this.blank : cur.kind === 'scene') ? this.near(choice, group, drawn, t) : null;
     if (near) return { ...this.held(t, choice, close, 2, n, 'member', near, group.id, group.cast, 'scene'), until: t, stays: true };
     const step = (on ? this.wideOn !== choice.key : first) ? establish : medium; this.wideOn = step === establish ? choice.key : null;
     return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), wide: first, until: t + (step !== establish && unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), stays: true, ...(on ? { fresh: true as const } : {}) };
   }
+  /** The picture from near just made shows no face. */
+  faceless(): void { this.blank = this.cur; }
+  private blank: Held | null = null;
+  /** (By the world's facts: the page's own word of who speaks lasts as long as the words are on screen.) */
+  private active(choice: ProgrammeChoice, id: string): boolean { return !!choice.acts?.includes(id); }
   /** Who speaks, or acts, now: not a Soul filmed from near a moment ago (`repeat`). */
   private near(choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean, t: number): string | null {
-    const may = group.members.filter((id) => drawn(id) && !this.repeats(group.id, id, 'C', t)), at = (m?: ReadonlyMap<string, number>) => may.filter((id) => m?.has(id)).sort((a, b) => m!.get(b)! - m!.get(a)!)[0];
-    return at(this.talk.speaking) ?? may.find((id) => id === choice.acts) ?? at(new Map([...this.talk.acting ?? []].filter(([id]) => !RESTS.test(this.doing.get(id) ?? '')))) ?? null;
+    return choice.acts?.find((id) => group.members.includes(id) && drawn(id) && !this.repeats(group.id, id, 'C', t)) ?? null;
   }
 
   /** #6509: the event sequence of one Soul: a medium; a close once it acts (`settle` s into a beat at the earliest);
    *  after the close, the Soul with the thing it uses. */
   private event(t: number, cur: Held, choice: ProgrammeChoice): Held {
     const [, act, thing, place] = SEQUENCES.event, things = !!choice.story?.things.length && cur.seq === 'event';
-    if (cur.seq === 'event' && cur.step === 1) return t < cur.until ? cur : this.held(t, choice, thing, 2, cur.n + 1, 'soul', cur.lead, null, [], 'event');
+    if (cur.seq === 'event' && cur.step === 1) return t < cur.until && cur !== this.blank ? cur : this.held(t, choice, thing, 2, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     // #6510: a Soul and a thing: the thing after the Soul's medium, then the place, once for the choice
     if (things && cur.step === 0 && t >= cur.until) return this.held(t, choice, thing, 2, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     if (things && cur.step === 2 && t >= cur.until && this.placed !== choice.key && !this.threes(place.scale)) {
@@ -448,7 +452,8 @@ export class Sequences {
     if (cur.seq === 'event' && cur.step === 3) return cur;
     // (#7010: a Soul already acting when it is chosen has its close too, once, after its medium's `settle`: the close
     // waited for a gesture begun during the beat, so a Soul chosen while it danced or played was a medium throughout)
-    const acted = this.talk.acting?.get(cur.lead);
+    // (#10945: while its director stays, only as it speaks or moves)
+    const acted = !choice.stays || this.active(choice, cur.lead) ? this.talk.acting?.get(cur.lead) : undefined;
     if (acted !== undefined && (acted >= cur.at || (cur.seq === 'event' && cur.step === 0)) && t - cur.at >= SEQUENCES.settle && !this.threes(act.scale)) return this.held(t, choice, act, 1, cur.n + 1, 'soul', cur.lead, null, [], 'event');
     return cur;
   }

@@ -24,12 +24,14 @@ export type Scene = {
   soon: boolean;
   /** Who spoke or moved last. */
   lead: string;
-  /** ... within the last STIR s; null: nobody has. */
-  acts: string | null;
+  /** Who speaks or moves now, and for a second more where that is known: who speaks first. */
+  acts: string[];
   /** When it last stirred (now, where it does): one of those who are in it spoke, walked, rode, moved with more than their eyes, or something
    *  began, ended, was joined or left in it. Who sits, stands or looks on stirs nothing, whatever they have joined; nor does who only sits down
    *  or gets up, nor anybody who only passes. */
   stirred: number;
+  /** When somebody in it last spoke (now, where somebody does); -Infinity: not lately. */
+  said: number;
   /** Somebody in it has just begun an act that may last, or be over in a moment. */
   starts: boolean;
   /** When something new was last seen or heard of it. */
@@ -70,7 +72,7 @@ export class Scenes {
   at(h: Pick<Happenings, 'now' | 'over'>, t: number, bodies: readonly SceneBody[]): Scene[] {
     const n = bodies.length, level = new Float64Array(n), stir = new Float64Array(n).fill(-Infinity), spoke = new Float64Array(n).fill(-Infinity), news = new Float64Array(n).fill(-Infinity), kin = new Map<number, Set<string>>(), soon = new Set<number>(), joint = new Uint8Array(n), walks = new Uint8Array(n);
     /** When each last stirred; and last made a movement too short to count for one who is by himself. */
-    const life = new Float64Array(n).fill(-Infinity), short = new Float64Array(n).fill(-Infinity), starts = new Uint8Array(n), lives = (i: number, at: number) => { if (at <= t && at > life[i]) life[i] = at; };
+    const life = new Float64Array(n).fill(-Infinity), short = new Float64Array(n).fill(-Infinity), starts = new Uint8Array(n), acts = new Uint8Array(n), lives = (i: number, at: number) => { if (at <= t && at > life[i]) life[i] = at; };
     const up = new Int32Array(n), size = new Int32Array(n).fill(1), index = new Map<string, number>(), begun: (Begun & { of: number })[] = [], until = new Float64Array(n), ends = new Float64Array(n);
     for (let i = 0; i < n; i++) { index.set(bodies[i].node, i); up[i] = i; level[i] = bodies[i].asleep ? DOING.asleep : bodies[i].ride ? DOING.does : DOING.idle; if (level[i] >= DOING.does) ends[i] = Infinity; }
     const root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
@@ -134,6 +136,7 @@ export class Scenes {
         const end = known(x), more = end - s(x.since) >= 1;
         for (const i of who) {
           if (x.what === 'line') lives(i, t); else if (bodily(x)) if (long[i]) lives(i, t); else short[i] = t;
+          if (end - t >= 1 && (x.what === 'line' || (more && bodily(x)))) acts[i] = Math.max(acts[i], x.what === 'line' ? 2 : 1);
           if (x.what === 'line') { spoke[i] = t; said.add(i); } else if (more) stir[i] = t;
           if (Number.isFinite(end)) until[i] = Math.max(until[i], end);
           raise(i, x.what === 'move' && (brief || done[i] > s(x.since)) ? DOING.way : DOING.does); goes(i, end);
@@ -192,7 +195,7 @@ export class Scenes {
       l.forEach((i, k) => { sum += own[i] / (k + 1); if (news[i] > last) last = news[i]; if (until[i] > t && until[i] > mid) mid = until[i]; if (level[i] >= DOING.does) does = true; if (spoke[i] > word) word = spoke[i]; });
       for (const i of core) { if (life[i] > stirred) stirred = life[i]; if (ends[i] > end) end = ends[i]; if (spoke[i] > spoke[lead] || (spoke[i] === spoke[lead] && stir[i] > stir[lead])) lead = i; }
       const fresh = LEAST + (1 - LEAST) * .5 ** (Math.max(0, t - last) / HALF);
-      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], soon: l.some((i) => soon.has(i)), lead: bodies[lead].id, acts: t - Math.max(stir[lead], spoke[lead]) <= STIR ? bodies[lead].id : null, stirred, starts: l.some((i) => starts[i]), news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
+      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], soon: l.some((i) => soon.has(i)), lead: bodies[lead].id, acts: l.filter((i) => acts[i]).sort((a, b) => acts[b] - acts[a]).map((i) => bodies[i].id), stirred, said: word, starts: l.some((i) => starts[i]), news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
       out.push(sc); of.set(r, sc);
     }
     for (const { of: i, ...b } of begun) of.get(root(i))!.begun.push(b);

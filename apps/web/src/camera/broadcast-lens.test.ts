@@ -545,7 +545,7 @@ test('#10945: a wide of something going on shows its first Soul at a quarter of 
   const wides = async (seed: number, stays: boolean) => {
     const stage = new BroadcastStage(seed, await sequences(seed)), out: { share: number; whole: boolean }[] = []; let eye: Vec3 = [30, 6, 30], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity;
     for (let i = 0; i < 30 * 90; i++) {
-      const t = i / 30, o = stage.shot({ key: 'scene:a', focus: 'a', members: ids, tier: 1, ...(stays ? { stays: true as const, held: t - cutAt } : {}) }, { id: 'a', entities: Object.fromEntries(ids.map((id) => [id, { p: cast[id], yaw: 0, activity: 'dance' }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      const t = i / 30, o = stage.shot({ key: 'scene:a', focus: 'a', members: ids, tier: 1, ...(stays ? { stays: true as const, held: t - cutAt, acts: ids } : {}) }, { id: 'a', entities: Object.fromEntries(ids.map((id) => [id, { p: cast[id], yaw: 0, activity: 'dance' }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
       if (!o || o === 'reject' || !('pose' in o)) continue;
       const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) cutAt = t;
       if (p.cut && o.scale === 'W') { const d = look.map((x, k) => x - eye[k]), n = Math.hypot(...d), z = [cast.a[0] - eye[0], .875 - eye[1], cast.a[2] - eye[2]].reduce((s, x, k) => s + x * d[k] / n, 0);
@@ -561,4 +561,25 @@ test('#10945: a wide of something going on shows its first Soul at a quarter of 
   // (those who stand far apart are all in the picture first)
   const m = new Lens(), far = [[0, 0, 0], [-6, 0, 0], [6, 0, 0]] as Vec3[], o = m.apply({ t: 0, pose: { eye: [0, 1.6, 10], look: [0, 1, 0], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'W', move: 'still', least: 0.27 } });
   assert.ok(far.every((p) => onScreen([0, 1.6, 10], o.look, o.fov, 16 / 9, p)), `${o.fov}`);
+});
+
+test('#10945: while its director stays, a picture from near shows the face of who speaks, or all of them are shown instead', async () => {
+  const { BroadcastStage, sequences } = await page(), cast: Record<string, Vec3> = { a: [0, 0, 0], b: [1.6, 0, 0.8] }, ids = Object.keys(cast);
+  // (both face +x; with `wall`, one stands half a metre before their faces)
+  const near = async (seed: number, wall: boolean, doing: string) => {
+    const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(); let eye: Vec3 = [-6, 2, 6], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, closes = 0, blind = 0, pictures = 0;
+    map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), ...(wall ? [node('w', 'eden:wall', [2.3, 0, 0], { solids: [[0, 0, 150, 12000, 0, 0, 4000, 1, 0]] })] : [])], removed: [] } })!);
+    // (the page has one map: what the tests before this one left there goes)
+    const pages = stage.follow.world.space.map; pages.apply({ tiles: [...map.tiles.values()], gone: [...pages.tiles.keys()].filter((k) => !map.tiles.has(k)), rooms: map.rooms });
+    for (let i = 0; i < 30 * 90; i++) {
+      const t = i / 30, o = stage.shot({ key: 'scene:a', focus: 'a', members: ids, tier: 1, stays: true, held: t - cutAt, acts: [ids[Math.floor(t / 25) % 2]] }, { id: 'a', entities: Object.fromEntries(ids.map((id) => [id, { p: cast[id], yaw: 0, activity: doing }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!o || o === 'reject' || !('pose' in o)) continue;
+      const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (!p.cut) continue;
+      cutAt = t; pictures++; if (o.scale !== 'C') continue;
+      closes++; const at = cast[o.lead], x = eye[0] - at[0], z = eye[2] - at[2]; if (x < Math.cos(75.1 * Math.PI / 180) * Math.hypot(x, z)) blind++;
+    }
+    return { closes, blind, pictures };
+  };
+  let open = 0; for (let seed = 1; seed <= 6; seed++) for (const wall of [false, true]) for (const doing of ['dance', 'sit']) { const n = await near(seed, wall, doing); if (!wall) open += n.closes; assert.ok(n.blind === 0 && n.pictures > 0, `seed ${seed}, ${doing}, ${wall ? 'a wall' : 'open'}: ${JSON.stringify(n)}`); }
+  assert.ok(open > 0, 'there are pictures from near');
 });
