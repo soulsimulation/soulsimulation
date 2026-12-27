@@ -249,7 +249,7 @@ impl Headroom {
         // same, in the same order.
         let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
         let mut outlines: HashMap<&[P], usize> = HashMap::new();
-        for ((ring, _, _, bb, _, contour), solid) in boxes.iter().zip(&s.solids) {
+        for ((ring, _, _, bb, _, contour, _), solid) in boxes.iter().zip(&s.solids) {
             if !*contour {
                 continue;
             }

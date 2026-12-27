@@ -14,7 +14,7 @@
   },
   "slots": {
     "lower": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 480, 0], "stand": "side" },
-    "upper": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 1430, 0], "stand": "ladder" }
+    "upper": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 1430, 0], "stand": "ladder", "holds_mm": [[490, 500, 600], [490, 800, 600], [490, 1100, 600]], "grips_mm": [[470, 1550, 970], [470, 1710, 970], [470, 1790, 970]] }
   },
   "geometry": { "bounds_mm": [1010, 1800, 2010] },
   "forms": {

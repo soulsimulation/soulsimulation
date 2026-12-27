@@ -953,8 +953,8 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     assert_eq!(effect_entries(&log).len(), 1);
 }
 
-/// #11331: a start knows each reservation that stands in the world by its thing, one its run's end took down meanwhile is
-/// let be, and each other is taken down by exactly one entry.
+/// #11331: a start knows each reservation that stands in the world by its thing, that of an act which only moves there
+/// (#11327) too, one its run's end took down meanwhile is let be, and each other is taken down by exactly one entry.
 #[test]
 fn i11331_what_stands_reserved_at_a_start_is_freed_once() {
     let kinds = parse_kinds(
@@ -979,7 +979,7 @@ fn i11331_what_stands_reserved_at_a_start_is_freed_once() {
     };
     let (ada, bea) = (
         r#"{1: 12, 2: "souls:reserves", 3: [4, 2], 4: 1, 5: "everyone"}"#,
-        r#"{1: 13, 2: "souls:reserves", 3: [5, 3], 4: 1, 5: "everyone"}"#,
+        r#"{1: 13, 2: "souls:moves-at", 3: [5, 3], 4: 1, 5: "everyone"}"#,
     );
     let owns = r#"{1: 14, 2: "souls:owns", 3: [4, 3], 4: 1, 5: "everyone"}"#;
     let mut left = super::reserved(&world(&format!("{ada}, {bea}, {owns}")));
@@ -4327,6 +4327,44 @@ fn a_form_that_only_waits_at_a_thing_holds_nothing() {
     b.clean();
 }
 
+/// #10932: an act that only hands on what its actor holds reserves nothing of its thing, also where a body that sits on
+/// another thing gets up for it first: the rise is out of that seat, and nothing is done with this thing meanwhile.
+#[test]
+fn i10932_an_act_that_only_hands_on_holds_nothing_from_a_seat_elsewhere_too() {
+    use skills::form_runner::{Effect, Step};
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    b.steps(
+        body,
+        chair,
+        sit_at(slot),
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let table = b.mint.mint().expect("id");
+    let at = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
+    b.snap.things.insert(table, (at, BTreeMap::new()));
+    let walk = Step::WalkTo {
+        point: Name::new("table").expect("a name"),
+        at: Vec3::ZERO,
+        on: None,
+        approach: true,
+        face: None,
+    };
+    let offer = Effect::Offer {
+        kind: Name::new("test:vessel").expect("a name"),
+        to: Name::new("test:taker").expect("a name"),
+        by: Name::new("test:giver").expect("a name"),
+    };
+    let steps = vec![walk, Step::Wait(200_000)];
+    let does = vec![offer];
+    let asked = b.with_effects(body, table, steps, does, intent(body, 1), Limits::default());
+    assert!(matches!(asked, Ok(Asked::Started(_))), "{asked:?}");
+    assert!(b.forms.at(body).is_some(), "the act is under way");
+    assert_eq!(b.forms.holder(table), None, "the table is free meanwhile");
+}
+
 /// The name and the words an act is refused with.
 fn no(answer: Result<Asked, replica::effects::Refusal>) -> (&'static str, String) {
     let r = answer.expect_err("refused");
@@ -4389,6 +4427,59 @@ fn i11315_an_act_that_only_moves_there_holds_its_points_and_not_the_thing() {
     b.clean();
     let again = b.steps(dee, thing, act("west"), intent(dee, 10), limits);
     assert!(matches!(again, Ok(Asked::Started(_))), "{again:?}");
+}
+
+/// #11327: a run that only moves at its thing has a link of its own type to it, one that takes a place of it the
+/// reservation. While they go on the log's reservations hold both; a restart takes both down, by the link a start wrote
+/// and whatever its type, so also a build that knows this type and not a later one; and nothing is left after.
+#[test]
+fn i11327_who_only_moves_at_a_thing_has_a_link_of_its_own_type() {
+    let (mut b, thing, [_, right, _], [ada, bea, ..]) = three_spots();
+    let hops = vec![hop_at(None), skills::form_runner::Step::Wait(3_000_000)];
+    for (who, steps) in [(ada, hops), (bea, sit_at(right))] {
+        let asked = b.steps(who, thing, steps, intent(who, 0), Limits::default());
+        assert!(matches!(asked, Ok(Asked::Started(_))), "{asked:?}");
+    }
+    let mut log = Vec::new();
+    b.flush(&mut log);
+    let types: Vec<(Id, &str)> = (log.iter().flat_map(Effect::changes))
+        .filter_map(|c| match &c.change {
+            Change::Link { ty, ends, .. } => Some((ends[0], ty.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(types, [(ada, super::MOVES_AT), (bea, super::RESERVES)]);
+    let held: Vec<Id> = super::reservations(&log).values().map(|e| e[0]).collect();
+    assert_eq!(held, [ada, bea]);
+
+    let restarted = |mut log: Vec<Effect>| {
+        let ends = Forms::recover(&log, b.now, &|_| false).out;
+        log.extend(ends);
+        let (mut made, mut down) = (0, 0);
+        for c in log.iter().flat_map(Effect::changes) {
+            match c.change {
+                Change::Link { .. } => made += 1,
+                Change::Unlink { .. } => down += 1,
+                _ => {}
+            }
+        }
+        (made, down)
+    };
+    let mut later = log.clone();
+    for e in &mut later {
+        let Body::Changes(all) = &mut e.body else {
+            continue;
+        };
+        for c in all {
+            if let Change::Link { ty, .. } = &mut c.change {
+                *ty = Name::new("souls:of-a-later-build").expect("a name");
+            }
+        }
+    }
+    assert_eq!((restarted(log.clone()), restarted(later)), ((2, 2), (2, 2)));
+    b.run(60_000_000);
+    b.flush(&mut log);
+    assert!(super::reservations(&log).is_empty(), "nothing is left");
 }
 
 /// #11315: an act that takes its thing and one that only moves there wait for each other, wherever on it that is.
