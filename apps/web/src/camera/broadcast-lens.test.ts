@@ -6,7 +6,7 @@ import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
-import { headInView, type MoveIn } from './broadcast-moves.ts';
+import { headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
 import { INTERIOR } from './interior.ts';
 
@@ -20,6 +20,8 @@ const page = () => {
 };
 const FPS = 60, Q = 2 ** 30, node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
   ({ id, kind, parent: null, slot: null, pos: [at[0] * 1e6, at[1] * 1e6, at[2] * 1e6], rot: [Q, 0, 0, 0], ...extra });
+/** Degrees between two looks from `eye`. */
+const angle = (eye: Vec3, a: Vec3, b: Vec3) => { const u = a.map((x, k) => x - eye[k]), v = b.map((x, k) => x - eye[k]); return (Math.acos(Math.min(1, u.reduce((n, x, k) => n + x * v[k], 0) / (Math.hypot(...u) * Math.hypot(...v)))) * 180) / Math.PI; };
 /** Fails when a lens changed faster than a zoom may with no cut. */
 const steady = (what: string) => { let last: number | null = null; return (t: number, fov: number, cut: boolean) => {
   if (last !== null && !cut) assert.ok(Math.abs(fov - last) * FPS <= ZOOM.soft + 1e-6, `${what}, ${t.toFixed(2)} s: the lens goes from ${last.toFixed(2)} to ${fov.toFixed(2)} degrees with no cut`);
@@ -30,7 +32,7 @@ test('no picture changes the lens faster than a slow zoom without a cut, whateve
   let s = 7; const any = () => (s = (s * 16807) % 2147483647) / 2147483647, of = <T>(l: readonly T[]) => l[Math.floor(any() * l.length)];
   for (let run = 0; run < 60; run++) {
     const lens = new Lens(), see = steady(`run ${run}`); let shown = 45 + any() * 10; see(0, shown, false);
-    let eye: Vec3 = [6, 1.6, 0], v = [0, 0], fov = 45, most: number | undefined, beat = {}, ask: MoveIn['ask'], souls: Vec3[] = [[0, 0, 0]], walk = [0, 0];
+    let eye: Vec3 = [6, 1.6, 0], last: Vec3 | null = null, v = [0, 0], fov = 45, most: number | undefined, beat = {}, ask: MoveIn['ask'], souls: Vec3[] = [[0, 0, 0]], walk = [0, 0];
     for (let i = 0; i < 1200; i++) {
       const t = i / FPS, cut = i > 0 && any() < 0.004;
       if (cut) { const a = any() * 6.3, d = 1.5 + any() * 14; eye = [Math.cos(a) * d, 1 + any() * 3, Math.sin(a) * d]; fov = of([45, 45, 58, 70]); }
@@ -39,10 +41,13 @@ test('no picture changes the lens faster than a slow zoom without a cut, whateve
       if (any() < 0.01) walk = [(any() - 0.5) * 4, (any() - 0.5) * 4];
       if (any() < 0.005) souls = [souls[0], ...(any() < 0.5 ? [[any() * 6 - 3, 0, any() * 6 - 3] as Vec3] : [])];
       if (any() < 0.005) most = most ? undefined : INTERIOR.direct.fov;
-      if (any() < 0.002) lens.reset();
+      if (any() < 0.002) { lens.reset(); last = null; }
       eye = [eye[0] + v[0] / FPS, eye[1], eye[2] + v[1] / FPS]; souls = souls.map((p) => [p[0] + walk[0] / FPS, 0, p[2] + walk[1] / FPS]);
       const out = lens.apply({ t, pose: { eye, look: [souls[0][0], 1, souls[0][2]], fov: fov + (cut ? 0 : Math.sin(t) * 5), cut }, aspect: 16 / 9, beat, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask, shown, ...(most ? { most, tall: 0.4 } : {}) });
-      see(t, out.fov, cut); shown = out.fov;
+      // (a turn to another Soul within one picture is marked as a cut, and nothing less is)
+      const turn: number = last ? angle(eye, last, out.look) : 0;
+      if (!cut) assert.ok(out.cut ? turn > 5 : turn <= 20.01, `run ${run}, ${t.toFixed(2)} s: turned by ${turn.toFixed(1)} degrees, ${out.cut ? 'a' : 'no'} cut`);
+      see(t, out.fov, cut || !!out.cut); shown = out.fov; last = out.look;
     }
   }
 });
@@ -109,5 +114,78 @@ test('two Souls talk, and one walks past another: the camera itself never leaves
       eye = p.eye; look = p.look; shown = p.fov;
     }
     assert.ok(filmed > 150 * fps, `${where}: filmed for ${(filmed / fps).toFixed(0)} s`); assert.ok(gaps <= 1, `${where}: ${gaps} cuts under six seconds after another`);
+  }
+});
+
+test('a scene that goes on from a close without a cut, another Soul of it out of the picture, is cut to after six seconds; not again where a cut has no room for them either', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const room of [true, false]) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [6, 1.6, 3] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, held = false;
+    for (let i = 0; i < 40 * 30; i++) {
+      const t = i * dt, scene = t >= 10, members = (scene ? ['a', 'b'] : ['a']).map((id, k) => ({ id, p: [k * 1.6, 0, 0] as Vec3, future: [], facing: 0 }));
+      // (the page's part: whether the picture as drawn has them all; the first cut of the scene does, or does not)
+      const out = scene && !(room && held);
+      const pose = planner.update(t, dt, { kind: scene ? 'group' : 'soul', members, direct: true, same: true, lens: 45, first: { p: [0, 0, 0], share: 0.42, ...(out ? { out } : {}) } }, view);
+      if (pose.cut && t > 10) { cuts.push(t); held = true; }
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    assert.ok(cuts[0] > 15.9 && cuts[0] < 16.5, `${room}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
+    assert.equal(cuts.filter((c) => c < cuts[0] + 14).length, 1, `${room}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
+  }
+});
+
+test('a cut made on another path (a town view gone, a move round a story) counts as the last cut: a bad picture waits its six seconds from there', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [6, 1.6, 3] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 40 * 30; i++) {
+    const t = i * dt;
+    if (i === 20 * 30) planner.noteCut(t);
+    // (from there the Soul stands much too large in the picture)
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, same: true, lens: t >= 20 && !cuts.length ? 12 : 45, first: { p: [0, 0, 0], share: 0.42 } }, view);
+    if (pose.cut && t > 1) cuts.push(t);
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  assert.ok(cuts[0] > 25.9 && cuts[0] < 27.5, `cuts at ${cuts.map((c) => c.toFixed(1))}`);
+});
+
+test('a picture wider than a close without the feet of one who dances is a bad one; of one who stands and talks it is not', async () => {
+  const { BroadcastStage, sequences } = await page(), seen: Record<string, number> = {};
+  for (const act of ['dance', 'yoga', 'talk', 'idle']) for (let seed = 1; seed <= 3; seed++) {
+    const stage = new BroadcastStage(seed, await sequences(seed)), planner = stage.follow.planner, update = planner.update.bind(planner); let eye: Vec3 = [5, 1.6, 2], look: Vec3 = [0, 1.3, 0], shown = 20, bad = 0, asked: string | undefined;
+    planner.update = (t, dt, input, view) => { if (input.first?.out) bad++; return update(t, dt, input, view); };
+    for (let i = 0; i < 40 * 30; i++) {
+      // (the page's own picture of the frame before: the chest up, from five metres)
+      (stage as unknown as { moved: unknown }).moved = { eye: [5, 1.6, 2], look: [0, 1.5, 0], fov: 12 };
+      const o = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities: { a: { p: [0, 0, 0], yaw: 0, activity: act } }, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, i / 30, -Infinity, () => true);
+      if (!o || o === 'reject' || 'round' in o) continue;
+      asked = o.scale; if (asked === 'C') { bad = 0; continue; }
+      eye = o.pose.eye; look = o.pose.look; shown = o.pose.fov;
+    }
+    seen[act] = (seen[act] ?? 0) + bad;
+  }
+  assert.ok(seen.dance > 100 && seen.yoga > 100, JSON.stringify(seen)); assert.equal(seen.talk + seen.idle, 0, JSON.stringify(seen));
+});
+
+test('a beat that goes on to another Soul from the same place is a cut where the picture turns to it at once: marked, with its own lens; a small turn is none', () => {
+  for (const [x, cut] of [[4, true], [1, false]] as const) {
+    const lens = new Lens(), first = {}, then = {}, a: Vec3 = [0, 0, 0], b: Vec3 = [x, 0, 3], film = (t: number, beat: object, p: Vec3) => lens.apply({ t, pose: { eye: [0, 1.5, 6], look: [1, 1, 1], fov: 45, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, ask: { scale: 'M', move: 'still' } });
+    const was = film(0, first, a); for (let i = 1; i < 60; i++) film(i / FPS, first, a);
+    const now = film(1, then, b), after = film(1 + 1 / FPS, then, b);
+    assert.equal(!!now.cut, cut); assert.equal(now.fov > was.fov + 5, cut); assert.equal(after.fov, now.fov); assert.equal(!!after.cut, false);
+  }
+});
+
+test('a scene cut to from the same place, another Soul of it out of the picture, is cut to from a real place eight seconds later; not again where that has no room either', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const room of [true, false]) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, cuts: number[] = []; let view = { eye: [6, 1.6, 3] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    for (let i = 0; i < 45 * 30; i++) {
+      const t = i * dt, scene = t >= 20, members = (scene ? ['a', 'b'] : ['a']).map((id, k) => ({ id, p: [k * 1.6, 0, 0] as Vec3, future: [], facing: 0 })), out = scene && !(room && cuts.length);
+      if (i === 20 * 30 + 1) planner.noteCut(t - dt); // (the picture turned to the scene at once: the stage marked it)
+      const pose = planner.update(t, dt, { kind: scene ? 'group' : 'soul', members, direct: true, same: true, lens: 45, first: { p: [0, 0, 0], share: 0.42, ...(out ? { out } : {}) } }, view);
+      if (pose.cut && t > 1) cuts.push(t);
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    assert.ok(cuts[0] > 27.9 && cuts[0] < 28.6 && cuts.filter((c) => c < cuts[0] + 14).length === 1, `${room}: cuts at ${cuts.map((c) => c.toFixed(1))}`);
   }
 });

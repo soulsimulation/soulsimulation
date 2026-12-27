@@ -79,7 +79,8 @@ export type MoveIn = {
   /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
   nearer?: number;
 };
-export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
+/** `cut` (#11216): the drawn look turned so far in this picture that it is a cut, which the planner did not make. */
+export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null; cut?: true };
 
 export type Running =
   | { kind: 'pan'; from: number; turn: number; for: number }

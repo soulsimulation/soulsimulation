@@ -14,7 +14,7 @@ import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
-import { Moves, want, type MoveKind, SHARES } from './broadcast-moves.ts';
+import { Moves, onScreen, want, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
@@ -28,6 +28,8 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
+const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
 /** #6510: what a walking body is drawn doing. */
 const WALKING = /^(mars:)?(walk|jog|run|stroll)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -197,7 +199,11 @@ export class BroadcastStage {
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
     if (this.moved) input.lens = this.moved.fov;
     const first = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.p;
-    if (asked && first) input.first = { p: first, share: SHARES[asked.scale] };
+    // (a beat that began with no cut: a member of the scene the lens on screen was not chosen for, or the feet of one who
+    // moves with the whole body)
+    const on = this.moved, sees = (p: readonly number[], h: number) => onScreen(on!.eye, on!.look, on!.fov, f.aspect, [p[0], p[1] + h, p[2]], 1), does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
+    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !sees(m.p, 1.2) || !sees(m.p, 1.55))) || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !sees(first, 0.05)));
+    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
@@ -226,7 +232,7 @@ export class BroadcastStage {
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
-    this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
+    this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov, ...(m.cut ? { cut: true } : {}) } : out;
     if (!asked && this.moved.fov > most) this.moved = { ...this.moved, fov: most };
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
