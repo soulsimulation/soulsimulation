@@ -63,3 +63,6 @@ test('#11216: a picture that shows them far too large is not held for its time o
   const large = await longest(1, (d) => d < 2), wide = await longest(30, (d) => d > 20);
   assert.ok(large > 0 && large < 11, `${large.toFixed(1)} s`); assert.ok(wide >= 14.9 && wide < 17, `${wide.toFixed(1)} s`);
 });
+test('no two cuts within 6 s, also while the camera arrives: the next picture of the same choice waits', async () => {
+  for (const every of [1, 1.9, 4]) { const w = await open(true, false, every); w.play(40); const g = gaps(w.cuts); assert.ok(g.length >= 1 && g.every((x) => x >= 5.95), `${every}: ${g.map((x) => x.toFixed(1))}`); }
+});

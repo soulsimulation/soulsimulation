@@ -311,7 +311,7 @@ export class WorldBroadcast {
   private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false; private steady: Steady | null = null;
   /** #11216: the lens belongs to the shot, also while a picture is held: the one on screen, the planner's, how large the
    *  shot's first Soul was when it began, and since when it has been far too large or small. */
-  private lens: { fov: number; asked: number; fills: number; badAt: number | null } | null = null; private lensView: HeldView | null = null;
+  private lens: { fov: number; asked: number; fills: number; badAt: number | null } | null = null; private lensView: HeldView | null = null; private spaced = false;
   /** Whether one head was seen from the place held, and from the planner's, when last looked. */
   private looks: { of: string; at: number; from: readonly number[]; seen: boolean }[] = [];
   private tour: WorldTour;
@@ -763,7 +763,9 @@ export class WorldBroadcast {
     // (the choice is held once the camera has arrived there, and shows more than one where there are more)
     const eye = view.position, pace = on.eye && dt > 0 ? Math.hypot(eye[0] - on.eye[0], eye[1] - on.eye[1], eye[2] - on.eye[2]) / dt : 0; on.begun ??= now; on.eye = [eye[0], eye[1], eye[2]];
     const arrives = now - on.begun < ARRIVES && (now - on.begun < 1 || pace > .4 || asked.souls.length < 2 && choice.members.length > 1);
-    if (fresh || arrives) this.hold.reset();
+    // (nor two cuts within MIN_CUT: a better picture of the same choice waits till the one on screen has had that long)
+    if (fresh) this.spaced = false; else if (cut && arrives && now - this.cutClock < MIN_CUT) this.spaced = true;
+    if (fresh || arrives && !this.spaced) this.hold.reset();
     // (whoever of the shot on screen is still in the choice; nobody: the view is lost)
     const shown = fresh || !was || was.key !== on.id ? asked : was, there = shown.souls.filter(x => frame[x] && choice.members.includes(x)),
       // (the stage films somebody who has just left the choice until its own beat is over)
@@ -789,6 +791,7 @@ export class WorldBroadcast {
       // (a picture far too large or small is left for a good one; and one that has had its time for one of clearly another size: both by a cut)
       if (lens.badAt !== null && now - lens.badAt >= BAD.lasts && age >= MIN_CUT && !poor(next) || age >= (quiet ? HOLD.quiet : HOLD.least) && Math.max(now_ / next, next / now_) >= BAD.other) this.hold.lose();
     }
+    if (this.spaced && now - this.cutClock >= MIN_CUT && !blind) this.hold.lose();
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet,
@@ -799,7 +802,7 @@ export class WorldBroadcast {
       way: path => { if (!fits) return false; ready(); const all = heads();
         return path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
           && (!i || this.rendered.reach([...path[i - 1]], [...p]) >= Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) - .05))); } });
-    this.holdOn = [on.id, asked.id]; this.steadied = out.own;
+    this.holdOn = [on.id, asked.id]; this.steadied = out.own; if (out.cut) this.spaced = false;
     // (the lens on screen: a cut brings the planner's; else it stands, or goes with the planner's where that is the one on screen, coming into a room)
     if (!lens || out.cut) this.lens = { fov: out.view.fov, asked: view.fov, fills: size(out.view), badAt: null };
     else { if (!cut && !out.own && lens.fov === lens.asked && Math.abs(view.fov - lens.fov) < 1) lens.fov = view.fov; lens.asked = view.fov; }
