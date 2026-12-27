@@ -245,7 +245,10 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     let (said, _) = s.says("the board out of doors", &[Op::Move { node, at: away }]);
     assert_eq!(said, "", "one gets there now");
     let (said, _) = s.says("and back behind it", &[Op::Move { node, at }]);
-    assert!(said.starts_with("nobody can come to the chalkboard at (6.40, 2.50) m"), "{said}");
+    assert!(
+        said.starts_with("nobody can come to the chalkboard at (6.40, 2.50) m"),
+        "{said}"
+    );
     assert!(!said.contains("shuts off"), "{said}");
     assert_eq!(said.matches("chalkboard").count(), 1, "{said}");
 }
