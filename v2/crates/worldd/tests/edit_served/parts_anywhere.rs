@@ -91,6 +91,16 @@ pub(super) struct Came {
     pub(super) told: BTreeMap<String, usize>,
 }
 
+/// What else there is about a plan: things that belong to none of its places (each its kind and where it lies), and
+/// Souls who stand somewhere (mm from the plan's point) and never join. They go away once so many seconds of world time
+/// have passed since the builders joined.
+#[derive(Default)]
+pub(super) struct Beside<'a> {
+    pub(super) things: Vec<(&'a str, Lies)>,
+    pub(super) souls: Vec<(i64, i64)>,
+    pub(super) until: Option<i64>,
+}
+
 /// `crew` joins `plan`, whose parts lie as `lay` says, placed in its order (one it doesn't name isn't there), and the
 /// world runs until `enough` places hold their part or nothing more is set.
 pub(super) fn goes_up(
@@ -100,15 +110,29 @@ pub(super) fn goes_up(
     crew: &Crew,
     enough: usize,
 ) -> Came {
+    goes_up_beside(tag, plan, lay, crew, &Beside::default(), enough)
+}
+
+/// [`goes_up`] with `beside` about it.
+pub(super) fn goes_up_beside(
+    tag: &str,
+    plan: Plan,
+    lay: &[(String, Lies)],
+    crew: &Crew,
+    beside: &Beside<'_>,
+    enough: usize,
+) -> Came {
     let tall = &crew.tall;
-    let souls = tall.len() as u64;
+    let souls = (tall.len() + beside.souls.len()) as u64;
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();
-    for group in ["construction", "carpentry"] {
+    // A plan of a test's own lies with the kinds of its parts.
+    let own = Path::new(plan.file).parent().unwrap().to_str().unwrap();
+    for group in ["construction", "carpentry", own] {
         for f in std::fs::read_dir(kinds.join(group)).unwrap() {
             let f = f.unwrap();
             if f.path().extension().is_some_and(|x| x == "json") {
@@ -155,6 +179,9 @@ pub(super) fn goes_up(
         let (_, slot) = (slots.iter().find(|(l, _)| l == label)).expect("a place of the plan");
         ops.push(loose(slot_kind(slot), *at, ops.len() + 1));
     }
+    for (kind, at) in &beside.things {
+        ops.push(loose(kind, *at, ops.len() + 1));
+    }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {
         for dz in [-13_000, 11_000] {
@@ -168,11 +195,12 @@ pub(super) fn goes_up(
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (k, h) in (0i64..).zip(&mut hands) {
         // Each has its body from its first intent on.
-        let (dx, dz) = crew.from[k as usize];
+        let k = k as usize;
+        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k)).copied().unwrap();
         h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} to its place: {got:?}");
-        if tall[k as usize] != USUAL {
+        if tall.get(k).is_some_and(|high| *high != USUAL) {
             wear_preset(h, &format!("soul-{k}"));
         }
     }
@@ -181,7 +209,7 @@ pub(super) fn goes_up(
     // The heights as the world has them, never as they were asked for.
     let (seen, _) = served_copy(&w);
     let catalogue = Catalogue::read(&looks).unwrap();
-    let high: Vec<i64> = (bodies.iter())
+    let high: Vec<i64> = (bodies.iter().take(tall.len()))
         .map(|b| {
             let body = seen.tree().handle(*b).and_then(|h| seen.tree().node(h));
             built(Some(&catalogue), body.unwrap().fields()).unwrap().height_mm
@@ -204,7 +232,7 @@ pub(super) fn goes_up(
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
     let build = created_by(&w, &got.entries, "mars:carry_activity@");
-    for (k, h) in hands.iter_mut().enumerate() {
+    for (k, h) in hands.iter_mut().take(tall.len()).enumerate() {
         let wait = crew.after[k] - crew.after[k.saturating_sub(1)];
         if wait > 0 {
             pass(&w, Duration::from_millis(wait));
@@ -222,7 +250,18 @@ pub(super) fn goes_up(
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
+    let mut until = beside.until;
     loop {
+        if until.is_some_and(|s| (world_tick(&w) - from) * TICK_US >= s * 1_000_000) {
+            until = None;
+            for (h, (dx, dz)) in hands[tall.len()..].iter_mut().zip(&beside.souls) {
+                h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz - 6_000) * 1000));
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "who stood by goes: {got:?}");
+            }
+            // Counted from here: nothing was to be done before.
+            last = world_tick(&w);
+        }
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
