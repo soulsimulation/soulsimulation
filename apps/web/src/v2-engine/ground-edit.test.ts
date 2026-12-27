@@ -1,8 +1,8 @@
 // #11471: the ground a creator shapes on the page is the ground `land` makes, and is sent so that the world can check it.
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { patch } from '../../../../v2/tools/terrain/patch.ts';
 import { amountOf, bytesOf, cellsRow, circle, groundOps, inTheWay, landformOf, shapeSaid, tilesOf, toBe, type Shape } from './ground-edit.ts';
 import type { BuildNode } from './creator-build.ts';
 
@@ -17,6 +17,8 @@ const world = (tiles: Tiles, more: BuildNode[] = []) => new Map<string, BuildNod
   { id: id(2), kind: 'eden:ground', parent: id(1), pos: [0, 0, 0], rot: [Q, 0, 0, 0], tileSize: 64_000, tiles: tiles.map(([x, z, h]) => [x, z, bytesOf(h), new Uint8Array(64 * 64)]) } as unknown as BuildNode,
   ...more].map((n) => [n.id, n as BuildNode]));
 const thing = (n: number, kind: string, at: [number, number, number], more: Partial<BuildNode> = {}): BuildNode => ({ id: id(n), kind, parent: id(2), pos: at, rot: [Q, 0, 0, 0], ...more });
+/** What the client's `land` makes of the same ground: written and checked beside it (v2/tools/terrain/patch.test.ts). */
+const LAND = JSON.parse(readFileSync(new URL('../../../../v2/tools/terrain/by-hand.cases.json', import.meta.url), 'utf8')) as { shape: Shape; landform: unknown; tiles: Record<string, string> }[];
 const make = (nodes: Map<string, BuildNode>, shape: Shape, c: [number, number], r: number) => groundOps(nodes, tilesOf(nodes, null)!, shape, c, r, KIND, () => null, 'l_1');
 
 /** What `replica::edit::cells::apply` makes of a cells row. */
@@ -34,13 +36,13 @@ test('#11471: raised, lowered, flat and with water, over four tiles of rough gro
     const tiles = around(shape === 'water' ? () => flat(1234) : rough), nodes = world(tiles), a = await make(nodes, shape, [3.25, -5.5], 12);
     assert.ok('ops' in a, shape); const [place, rows, ...rest] = a.ops; assert.equal(rest.length, 0);
     assert.ok(place?.op === 'place' && place.kind === KIND && place.parent === id(2));
-    const l = JSON.parse(new TextDecoder().decode(place.fields!.get(28) as Uint8Array)) as unknown;
-    const want = patch(tiles.map(([tx, tz, heights]) => ({ tx, tz, heights, classes: new Uint8Array(64 * 64) })), 64_000, l);
+    const want = LAND.find((c) => c.shape === shape)!;
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(place.fields!.get(28) as Uint8Array)), want.landform, shape);
     assert.ok(rows?.op === 'rows' && rows.node === id(2) && rows.field === 25);
-    const got = rows.rows as Map<number, unknown>[]; assert.equal(got.length, 4, shape); assert.equal(want.length, 4);
+    const got = rows.rows as Map<number, unknown>[]; assert.equal(got.length, 4, shape); assert.equal(Object.keys(want.tiles).length, 4);
     for (const row of got) {
-      const [tx, tz] = [row.get(1), row.get(2)], w = want.find((t) => t.tx === tx && t.tz === tz)!, was = tiles.find((t) => t[0] === tx && t[1] === tz)![2];
-      assert.deepEqual(applied(was, row), w.heights, `${shape} ${tx},${tz}`);
+      const [tx, tz] = [row.get(1), row.get(2)], was = tiles.find((t) => t[0] === tx && t[1] === tz)![2];
+      assert.equal(createHash('sha256').update(bytesOf(applied(was, row))).digest('hex'), want.tiles[`${tx},${tz}`], `${shape} ${tx},${tz}`);
     }
     assert.equal(place.fields!.get(20), shape === 'water' ? 'eden:water' : 'eden:landform');
     assert.equal(place.fields!.get(18), shape === 'water' ? 1030 : undefined);
