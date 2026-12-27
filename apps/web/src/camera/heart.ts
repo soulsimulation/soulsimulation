@@ -1,23 +1,30 @@
 // #11376: the one picture a world opens on: a view from above of its heart, where the most is built.
 // 1. What stands (`standsOf`): a box for each thing as large as a hut or a post, how much it counts for, whether it was
 //    built or has grown. A thing somebody can carry is none of it: the view stays when a chair is moved.
-// 2. The heart (`heartOf`): the spot with the most built within NEAR m of it, lamps counting too, and how far round it
-//    reaches. Never the middle between two places: it is looked for where things stand, not between them. Who is about
+// 2. The heart (`heartOf`): of the world's settlements (places.ts) the one where the world itself has people arrive (its
+//    thing named `arrival`: so its owner can say which), else the one with the most built, lamps counting too. In that the
+//    spot with the most within NEAR m of it, and how far round it reaches. Never the middle between two places. Who is about
 //    just now doesn't count: the view stays the same from one visit to the next.
 // 3. The view (`heartView`): BEARINGS sides, a few heights and distances, each drawn as boxes on a small grid and judged by
-//    how much of the heart is to be seen, how full the picture is, water and bare ground, what stands large in front,
+//    how much of the heart is to be seen and how much of it is lit at night, how full the picture is, water and bare ground, what stands large in front,
 //    what is cut by the edge (much, in a small place), what lies behind (houses, hills, mountains, water). The horizon stands in the upper part of every one of them.
 // Numbers in, numbers out, no clock and no chance: the same world gives the same view, by day and by night.
+
+import { PLACE_GAP, settle } from './places.ts';
 
 export type Vec3 = [number, number, number];
 /** One thing that stands: the middle, half sizes and turn (cosine, sine) of its box on the ground, its foot and top, what it
  *  counts for (0: it only stands in the way). */
-export type Stand = { x: number; z: number; a: number; b: number; cos: number; sin: number; y0: number; y1: number; weight: number };
+export type Stand = { x: number; z: number; a: number; b: number; cos: number; sin: number; y0: number; y1: number; weight: number;
+  /** It is seen lit at night: a lamp that is on, a building's windows. */
+  lit?: boolean };
 export type Range = { from: number; to: number; h: number; d: number; profile: readonly number[] };
 export type Wood = { area: readonly (readonly number[])[]; high: number; box: readonly [number, number, number, number] };
 export type Heart = { x: number; z: number; r: number };
 export type HeartIn = {
   stands: readonly Stand[];
+  /** [x, z] where the world itself has people arrive, or null. */
+  arrival?: readonly [number, number] | null;
   ground: (x: number, z: number) => number | null;
   /** Where trees stand close by the area, and how high. */
   woods?: readonly Wood[];
@@ -48,7 +55,7 @@ const REACH = 170, THINGS = 240, CLOSELY = 14, LITTLE = 3.5;
 /** Things this light are props: no part of the picture that is judged. */
 const LIGHTEST = 1.4;
 
-type Def = { components: object; tags?: readonly string[]; size?: { box?: readonly number[] } };
+type Def = { components: object; make?: { gen?: string }; tags?: readonly string[]; size?: { box?: readonly number[] } };
 type Thing = { id: string; def: string; in: { parent: string }; state?: Record<string, unknown>; shape?: { area?: readonly (readonly number[])[] }; params?: Record<string, unknown> };
 type Obb = { c: readonly number[]; half: readonly number[]; yaw: number; y0: number; y1: number };
 /** What stands on the ground of a page's world model. */
@@ -70,7 +77,7 @@ export function standsOf<E extends Thing, D extends Def>(m: { entities: Readonly
     }
     const a = (a0 + a1) / 2, b = (b0 + b1) / 2;
     out.push({ x: at.x + a * cos + b * sin, z: at.z - a * sin + b * cos, a: (a1 - a0) / 2, b: (b1 - b0) / 2, cos, sin, y0, y1,
-      weight: grown ? 0 : Math.min(16, Math.sqrt((a1 - a0) * (b1 - b0))) * Math.min(1, (y1 - y0) / 3) + (lit ? 1.5 : 0) });
+      weight: grown ? 0 : Math.min(16, Math.sqrt((a1 - a0) * (b1 - b0))) * Math.min(1, (y1 - y0) / 3) + (lit ? 1.5 : 0), lit: lit || !!d.make?.gen?.startsWith('building/') || !!d.tags?.includes('building') && d.tags.includes('home') }); // (gen-mesh/building-windows.ts, home-windows.ts)
   } catch { /* no footprint to work out: it is not seen here */ }
   return out;
 }
@@ -94,9 +101,21 @@ const inside = (w: Wood, x: number, z: number) => { if (x < w.box[0] || x > w.bo
 /** The things in one order, whatever order a page got them in: the same world, the same view. */
 const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z - b.z || a.y1 - b.y1 || a.a - b.a || a.b - b.b);
 
+/** The things among which the heart is looked for: those of one settlement; in a world without one (a few houses) all. */
+function settlement(built: Stand[], arrival: HeartIn['arrival']): Stand[] {
+  const found = settle(built, 1).map(p => p.things), held = new Set(found.flat()), more = found.map((): number[] => []), all = (l: readonly Stand[]) => l.reduce((a, s) => a + s.weight, 0);
+  // (a house off by itself counts with the settlement it is nearest to, if that is near)
+  if (found.length) built.forEach((s, k) => { if (held.has(k)) return; let best = -1, off = 1.5 * PLACE_GAP; found.forEach((l, n) => { for (const o of l) { const d = Math.hypot(built[o].x - s.x, built[o].z - s.z); if (d < off) { off = d; best = n; } } }); if (best >= 0) more[best].push(k); });
+  const places = found.map((l, n) => [...l, ...more[n]].sort((a, b) => a - b).map(k => built[k]));
+  if (arrival) { // (no farther off than open ground parts two settlements; a few houses there do as well)
+    const off = (s: Stand) => Math.hypot(s.x - arrival[0], s.z - arrival[1]), near = built.filter(s => off(s) <= PLACE_GAP);
+    if (all(near) >= LITTLE) { const first = near.reduce((a, s) => off(s) < off(a) ? s : a); return places.find(p => p.includes(first)) ?? near; }
+  }
+  return places.reduce<Stand[] | null>((a, p) => a && all(a) >= all(p) ? a : p, null) ?? built;
+}
 /** Where the most is built, or null: next to nothing is (a lamp, a few posts: from above, an empty meadow). */
-export function heartOf(stands: readonly Stand[]): Heart | null {
-  const built = inOrder(stands.filter(s => s.weight >= LIGHTEST)); if (!built.length) return null;
+export function heartOf(stands: readonly Stand[], arrival: HeartIn['arrival'] = null): Heart | null {
+  const built = settlement(inOrder(stands.filter(s => s.weight >= LIGHTEST)), arrival); if (!built.length) return null;
   const cells = new Map<string, Stand[]>(), cell = (x: number) => Math.floor(x / (2 * NEAR)), key = (x: number, z: number) => `${cell(x)},${cell(z)}`;
   for (const s of built) { const k = key(s.x, s.z), l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); }
   const about = (x: number, z: number) => { const l: Stand[] = []; for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const c = cells.get(`${cell(x) + i},${cell(z) + j}`); if (c) l.push(...c); } return l; };
@@ -118,7 +137,7 @@ export function heartOf(stands: readonly Stand[]): Heart | null {
 }
 
 /** Every side, height and distance of the heart that has a clear place for the camera, judged, best first. */
-export function heartViews(i: HeartIn, h = heartOf(i.stands)): Judged[] {
+export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged[] {
   if (!h) return [];
   const woods = i.woods ?? [], grown = (x: number, z: number) => { let v = 0; for (const w of woods) if (w.high > v && inside(w, x, z)) v = w.high; return v; };
   const aspect = i.aspect > 0 ? i.aspect : 1, half = Math.tan(22.5 * DEG), wide = half * aspect, g = i.ground(h.x, h.z) ?? 0;
@@ -189,6 +208,8 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands)): Judged[] {
       if (pool(x, z)) { if (t * Math.hypot(f, u) > dist * Math.cos(pitch) + h.r) lake++; else water++; } else if (!held.has(at(x, z))) bare++;
     }
     let heart = 0; for (let k = 0; k < n; k++) if (mine[k]) heart += mine[k] * Math.min(1, seen[k] / Math.max(1, whole[k])) / all;
+    // (lit windows and lamps in it, day and night alike: of two views as good, the one that is no dark picture at night)
+    let lights = 0; for (let k = 0; k < n; k++) if (near[k].lit) lights += Math.min(1, seen[k] / Math.max(1, whole[k]));
     let middle = 0; if (mark >= 0 && mark < n && seen[mark]) { const s = near[mark], x = s.x - ex, z = s.z - ez, w = x * fx + z * fz; middle = Math.max(0, 1 - Math.abs((x * rx + z * rz) / w / wide) / .8) * Math.min(1, seen[mark] / Math.max(1, whole[mark])); }
     // what is behind it: houses farther on, water, hills; a flat horizon is the emptiest
     let hills = 0; for (let q = 0; q < 9; q++) { const u = (q - 4) / 4 * wide; hills += Math.min(1, Math.max(0, rise(fx * cp + rx * u, fz * cp + rz * u) - .008) / .03) / 9; }
@@ -196,7 +217,7 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands)): Judged[] {
     const W = (water + lake * .3) / cells, B = bare / cells, F = built / cells;
     // (the sun is low in the east or the west alone: a view that looks that way has it in the lens for an hour a day)
     const sun = Math.max(0, Math.abs(fx) - .85) / .15;
-    const score = 3 * heart + 1.6 * Math.min(1, F / .35) + .6 * middle + 1.3 * back - 1.4 * W - 1 * B - 4 * Math.min(1, front) - (2 + 4 * small * small) * cut - .25 * sun - .25 * (far - 1);
+    const score = 3 * heart + 1.6 * Math.min(1, F / .35) + .6 * middle + 1.3 * back + .5 * Math.min(1, lights / 8) - 1.4 * W - 1 * B - 4 * Math.min(1, front) - (2 + 4 * small * small) * cut - .25 * sun - .25 * (far - 1);
     return { score, bearing: b, up, heart, built: F, bare: B, water: (water + lake) / cells, back, cut, front, view: { id: HEART, label: 'The heart of the world', p: [ex, ey, ez], target: [ex + fx * cp * dist, ey - sp * dist, ez + fz * cp * dist] } };
   };
   // (all of them roughly, then the best of them closely)
