@@ -32,6 +32,8 @@ export class PhonePrograms {
   }
   /** The first picture is not whole yet. */
   get waiting(): boolean { return this.on && this.first.waiting; }
+  /** From `start` until the card may go. */
+  get holding(): boolean { return this.on && !this.dressed; }
   /** The card stays: for the first whole picture, and then a moment for the figures of Souls who are still plain markers (`plain` of them). */
   holds(plain: number): boolean {
     if (this.waiting) return true; if (!this.on || this.dressed) return false; this.whole ||= performance.now();

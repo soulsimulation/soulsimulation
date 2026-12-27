@@ -442,6 +442,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // #11010: where that look is off no picture waits for shader programs either, on a phone or a computer with a graphics card (?phoneOff=programs: as before);
     // the screen passes ask for theirs before the world does, or the first frame stands behind all of it
     if(!shotMode&&!lookNext.coming)post?.ask(renderer);
+    let viewStays=false,heldMs=0,heldAt=0;const stays=new URLSearchParams(location.search).get('stay')!=='0';  // TRIAL ONLY: the view chosen first stays while the card is up, and the director's clock stands still
     let phonePrograms:PhonePrograms|null=null;if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))void import('./rendering/look/phone-programs.ts').then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked,quality.tier==='phone'?{}:m.ON_A_COMPUTER);}).catch(()=>{});
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
@@ -1427,9 +1428,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
       const opening = { filling: entityLayer.filling, picture: !!firstPicture, live: liveAt !== null, past: !!past.current, card: !arrivalCardDone && !!context.current.publishSpeechAnchors };
       broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
-      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && staysOnArrival(opening)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
-        const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
+      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && staysOnArrival(opening)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current) && !(viewStays&&phonePrograms?.holding&&(heldMs+=now-heldAt,heldAt=now,true))) {
+        const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, (now - heldMs) / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
+          viewStays = stays && !!phonePrograms?.holding; heldAt = now;
           camera.position.fromArray(shot.pose.position);
           controls.target.fromArray(shot.pose.target);
           logicalFov = shot.pose.fov;
