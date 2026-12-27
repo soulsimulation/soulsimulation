@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { HumanoidKit } from '../../../../apps/web/src/humanoid/compose.ts';
+import { BODIES } from '../../../../apps/web/src/humanoid/look.ts';
 import { bodyShape, roomOf, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
@@ -111,7 +112,7 @@ test('whatever its build and whatever it carries, it stays in the room that is k
   setHumanGround(() => 0);
   const broad = { height: 2, build: 1.1, weight: 1.5, hips: 1.15, chest: 1.15 }, pack = { bag: 'backpack' };
   const builds = { average: {}, 'with a pack': pack, tallest: { height: 2 }, 'smallest, with a pack': { height: 1.5, ...pack }, 'broadest, with a pack': { ...broad, ...pack }, 'with a satchel': { bag: 'satchel' },
-    woman: { frame: 'fem' }, 'woman by name': { preset: 'woman' }, 'smallest woman': { frame: 'fem', height: 1.5 }, 'tall woman': { frame: 'fem', height: 2 }, 'tall woman with a pack': { frame: 'fem', height: 2, ...pack }, 'tall woman with a satchel': { frame: 'fem', height: 2, bag: 'satchel' }, 'broad woman with a pack': { frame: 'fem', ...broad, ...pack } };
+    woman: { frame: 'fem' }, 'woman by name': { preset: 'woman' }, 'smallest woman': { frame: 'fem', height: 1.5 }, 'tall woman': { frame: 'fem', height: 2 }, 'tall woman with a pack': { frame: 'fem', height: 2, ...pack }, 'tall woman with a satchel': { frame: 'fem', height: 2, bag: 'satchel' }, 'heavy, with a satchel': { ...BODIES.heavy, height: 2, bag: 'satchel' }, 'curvy, with a satchel': { ...BODIES.curvy, height: 2, bag: 'satchel' }, 'heavy woman with a satchel': { frame: 'fem', ...BODIES.heavy, height: 2, bag: 'satchel' }, 'broad woman with a pack': { frame: 'fem', ...broad, ...pack } };
   for (const [name, look] of Object.entries(builds)) {
     const own = roomOf({ family: 'humanoid', params: look }, 'x'), v = new HumanViews(); v.setTemplates([await kit.template(look as never)]);
     for (const [when, activity, was, ages] of [['asleep', 'sleep', 'idle', [20, 22]], ['down', 'sleep', 'idle', [.5, .8, 1.1, 1.4, 1.7, 2]], ['down', 'get-up', 'sleep', [.2, .5, .8, 1.1]]] as const) for (const age of ages) {
