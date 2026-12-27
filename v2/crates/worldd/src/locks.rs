@@ -8,7 +8,8 @@
 //!   something else (a key in the hand) is undone by that act first.
 //!
 //! It is read when a door comes to the map, or an effect sets a field of it; who may undo a locked one again when a link
-//! of it, or of a body to its Soul, is made or ended. A tick that does none of these reads nothing.
+//! of it, or of a body to its Soul, is made or ended, when anything is given to somebody (#11537), and when what the door
+//! is in comes to another place. A tick that does none of these reads nothing.
 
 use crate::acts::entry_as_written;
 use crate::passing::{self, list, opener, says, word};
@@ -17,6 +18,7 @@ use replica::ids::Id;
 use replica::kinds::{defined, parts};
 use replica::rules::json::Value as Json;
 use replica::tree::{NodeRef, Tree};
+use replica::who_may::{F_ACCESS, F_OWNER, owner_by_mark};
 use replica::world_model::plain;
 use sim::links::F_IN_PASSING;
 use sim::links::locks::{Lock, Locks};
@@ -45,12 +47,19 @@ impl Locking {
             let changes = match &e.body {
                 Body::Changes(changes) => changes,
                 Body::Transfer(TransferRec::Arrive { carried, .. }) => carried,
+                Body::Transfer(TransferRec::Leave { node, .. }) => {
+                    self.moved(tree, *node);
+                    continue;
+                }
                 _ => continue,
             };
             for c in changes {
                 match &c.change {
                     Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
-                        if self.known.contains(node) {
+                        if [F_OWNER, F_ACCESS].contains(field) {
+                            // Whose a thing is says whose the doors in it are.
+                            self.due.extend(self.known.iter().copied());
+                        } else if self.known.contains(node) {
                             self.due.insert(*node);
                         } else if *field == defined::ENTRY
                             && passing::node(tree, *node)
@@ -75,6 +84,16 @@ impl Locking {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// `node` came to be in something else: the doors in it are read again, for what is round them may be somebody's.
+    fn moved(&mut self, tree: &Tree, node: Id) {
+        let mut under: Vec<_> = tree.handle(node).into_iter().collect();
+        while let Some(h) = under.pop() {
+            let id = tree.node(h).map(|n| n.id());
+            self.due.extend(id.filter(|id| self.known.contains(id)));
+            under.extend(tree.children(h).unwrap_or(&[]));
         }
     }
 
@@ -249,6 +268,9 @@ impl Door<'_> {
         // Named by the entry's kind, as `sim::forms::part_of` has it: a thing may borrow another kind's entry (#7333).
         let kind = word(self.entry, "kind");
         let ty = replica::audience::link_type(kind.as_deref().unwrap_or(self.n.kind().as_str()), ty);
+        if let Some(owner) = owner_by_mark(self.tree, self.id, &ty) {
+            return owner.into_iter().collect();
+        }
         let links = self.tree.links_at(self.id).iter();
         let of = links.filter(|e| plain(self.tree.ty(e).as_str()) == ty);
         of.map(|e| e.other).collect()

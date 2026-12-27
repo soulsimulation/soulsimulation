@@ -35,9 +35,19 @@ fn flat() -> String {
     )
 }
 
-/// A hedge, a gate that opens and shuts, or with a `lock` one that whoever locked it unlocks, and a stool to sit on, as a
-/// creator defines them.
-fn records(lock: bool) -> [String; 3] {
+/// Whose the lock of the gates is.
+#[derive(Clone, Copy, PartialEq)]
+enum Lock {
+    /// They have none.
+    None,
+    /// Whoever locked it unlocks it.
+    Keeper,
+    /// Its owner's to lock and to unlock.
+    Owner,
+}
+
+/// A hedge, a gate that opens and shuts, with a `lock` or none, and a stool to sit on, as a creator defines them.
+fn records(lock: Lock) -> [String; 3] {
     let state = |name: &str, n: u64| {
         format!(
             r#""{name}":{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#
@@ -45,14 +55,30 @@ fn records(lock: bool) -> [String; 3] {
     };
     let (mut fields, mut links, mut forms, mut opens) =
         (state("open", OPENS), String::new(), String::new(), "");
-    if lock {
+    if lock != Lock::None {
+        let owned = lock == Lock::Owner;
+        let (who, link) = match owned {
+            true => (r#"{"link":"owner"}"#, "owner"),
+            false => (r#""anyone""#, "keeper"),
+        };
         fields = format!("{fields},{}", state("locked", LOCKED));
         opens = r#",{"need":"state","field":"locked","is":false,"says":"is_locked"}"#;
-        links = r#""links":{"keeper":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},"text":{"is_locked":"Knock, or go round."},"#.to_owned();
+        links = format!(
+            r#""links":{{"{link}":{{"n":1,"from":"soul","most":1,"audience":{{"rule":"everyone"}}}}}},"text":{{"is_locked":"Knock, or go round."}},"#
+        );
         let turned = |from: bool, needs: &str, change: &str| {
             let to = !from;
+            let (needs, kept) = match owned {
+                true => ("", String::new()),
+                false => (
+                    needs,
+                    format!(
+                        r#",{{"change":"{change}","link":"keeper","from":"actor","event":"kept"}}"#
+                    ),
+                ),
+            };
             format!(
-                r#"{{"who":"anyone","starts":"act","needs":[{{"need":"state","field":"locked","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"locked","to":{to},"event":"lock_turned"}},{{"change":"{change}","link":"keeper","from":"actor","event":"kept"}}]}}"#
+                r#"{{"who":{who},"starts":"act","needs":[{{"need":"state","field":"locked","is":{from}}}{needs}],"steps":[],"effects":[{{"change":"set","field":"locked","to":{to},"event":"lock_turned"}}{kept}]}}"#
             )
         };
         forms = format!(
@@ -109,6 +135,19 @@ fn until(w: &Seeded, gate: Id, open: bool) {
 
 /// Asks `verb` of `body` on its own socket and hears how it ends.
 fn does(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on: Option<Id>) {
+    let got = asks(s, w, body, sequence, verb, on);
+    assert_eq!(got.kind, 1, "{verb}: {got:?}");
+}
+
+/// [`does`], whatever the answer.
+fn asks(
+    s: &mut UnixStream,
+    w: &Seeded,
+    body: Id,
+    sequence: u64,
+    verb: &str,
+    on: Option<Id>,
+) -> Got {
     let i = Intent {
         actor: Actor::Soul(body),
         verb: Name::new(verb).unwrap(),
@@ -127,8 +166,7 @@ fn does(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on:
     s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
         .unwrap();
     s.write_all(&bytes).unwrap();
-    let got = socket_end(s);
-    assert_eq!(got.kind, 1, "{verb}: {got:?}");
+    socket_end(s)
 }
 
 /// A served world with a ring of hedge 8 m a side, the gate in its side toward +z, and the stool beside the gate, where its
@@ -140,10 +178,29 @@ struct Yard {
     /// The second gate, where the gates have locks.
     back: Option<Id>,
     stool: Id,
-    _served: Served,
+    /// The creator's own socket, who they are there, and the version their last edit made.
+    ws: Ws,
+    actor: Actor,
+    version: u64,
+    served: Served,
 }
 
-async fn yard(name: &str, lock: bool) -> Yard {
+impl Yard {
+    /// The creator gives `on` to `soul`, by their edit `sequence`.
+    async fn give(&mut self, sequence: u64, on: Id, soul: Id) {
+        let op = Op::Set {
+            node: Ref::Node(on),
+            field: replica::who_may::F_OWNER,
+            to: soul.to_value(),
+        };
+        let edit = edit_intent(&self.w, self.actor, sequence, self.version, op);
+        let (got, _) = send(&mut self.ws, edit).await;
+        assert_eq!(got.kind, 1, "given: {got:?}");
+        self.version = got.version;
+    }
+}
+
+async fn yard(name: &str, lock: Lock) -> Yard {
     let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let w = seed_entries(&d, &flat(), 2, (40, -30), Some(&entries));
@@ -209,7 +266,7 @@ async fn yard(name: &str, lock: bool) -> Yard {
         put(2, &kinds[1], w.ground, GATE, BTreeMap::new()),
         put(3, &kinds[2], w.ground, STOOL, BTreeMap::new()),
     ];
-    if lock {
+    if lock != Lock::None {
         ops.push(put(4, &kinds[1], w.ground, BACK, BTreeMap::new()));
     }
     let (got, _) = send(&mut ws, edit_batch_intent(&w, actor, 4, version, ops)).await;
@@ -222,13 +279,16 @@ async fn yard(name: &str, lock: bool) -> Yard {
         gate,
         back,
         stool,
-        _served: served,
+        version: got.version,
+        ws,
+        actor,
+        served,
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
-    let y = yard("i11383-sits", false).await;
+    let y = yard("i11383-sits", Lock::None).await;
     let (w, socket, gate, stool) = (&y.w, &y.socket, y.gate, y.stool);
     let [mut goes, mut sits] = [0, 1].map(|_| {
         let s = connect_socket(socket);
@@ -286,7 +346,7 @@ async fn i11383_a_gate_turns_through_nobody_who_sits_where_it_sweeps() {
 /// them.
 #[tokio::test(flavor = "multi_thread")]
 async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
-    let y = yard("i11442-locked", true).await;
+    let y = yard("i11442-locked", Lock::Keeper).await;
     let (w, gate, back) = (&y.w, y.gate, y.back.expect("a second gate"));
     let [mut keeps, mut comes] = [0, 1].map(|_| {
         let s = connect_socket(&y.socket);
@@ -360,4 +420,103 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
         until(w, back, false);
         assert_eq!(turns(w, back), (2, false), "it went round");
     }
+}
+
+/// The Soul whose body `body` is.
+fn soul_of(w: &Seeded, body: Id) -> Id {
+    let (copy, _) = served_copy_by(w, &mut |_, _| ());
+    let t = copy.tree();
+    let mut of = t.links_at(body).iter();
+    of.find(|e| t.ty(e).as_str() == "souls:body-of")
+        .expect("a Soul's body")
+        .other
+}
+
+/// Two Souls at the gates of a [`Yard`], each on a socket of its own.
+struct Two {
+    s: [UnixStream; 2],
+    who: [Id; 2],
+    n: [u64; 2],
+}
+
+impl Two {
+    fn at(y: &Yard, n: [u64; 2]) -> Two {
+        let s = [0, 1].map(|_| {
+            let s = connect_socket(&y.socket);
+            s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            s
+        });
+        let who = [y.w.souls[0], y.w.souls[1]];
+        Two { s, who, n }
+    }
+
+    /// Soul `k` walks to `to`: empty, or the refusal.
+    fn goes(&mut self, y: &Yard, k: usize, to: [i64; 2]) -> String {
+        self.n[k] += 1;
+        let (s, n) = (&mut self.s[k], self.n[k]);
+        walk(s, &y.w, self.who[k], n, to[0] * M, to[1] * M);
+        let got = socket_end(s);
+        println!("Soul {k} to {to:?}: {} {} {}", got.kind, got.reason, got.detail);
+        got.reason
+    }
+
+    /// Soul `k` does `verb` at `on`: empty, or the refusal.
+    fn acts(&mut self, y: &Yard, k: usize, verb: &str, on: Id) -> String {
+        self.n[k] += 1;
+        let got = asks(&mut self.s[k], &y.w, self.who[k], self.n[k], verb, Some(on));
+        println!("Soul {k} {verb}: {} {} {}", got.kind, got.reason, got.detail);
+        got.reason
+    }
+}
+
+/// #11537: whoever a creator gives a gate to locks it and goes in and out; given to another, the key is that one's at once,
+/// and after the world starts anew too. Before it is given to anybody nobody locks it.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11537_whoever_is_given_a_gate_has_its_key() {
+    const NO: &str = "not-permitted";
+    let mut y = yard("i11537-given", Lock::Owner).await;
+    let (gate, back) = (y.gate, y.back.expect("a second gate"));
+    let mut two = Two::at(&y, [0, 0]);
+    let souls = two.who.map(|b| soul_of(&y.w, b));
+    let (out, far, inside) = ([40, -32], [42, -26], [40, -40]);
+    assert_eq!(two.goes(&y, 0, out), "");
+    assert_eq!(two.goes(&y, 1, far), "");
+    assert_eq!(two.acts(&y, 0, "eden:lock", gate), NO, "nobody's yet");
+
+    // Both gates are given to the first, who locks them, and goes in and out alone.
+    y.give(5, gate, souls[0]).await;
+    y.give(6, back, souls[0]).await;
+    assert_eq!(two.acts(&y, 1, "eden:lock", gate), NO);
+    assert_eq!(two.acts(&y, 0, "eden:lock", gate), "");
+    assert_eq!(two.acts(&y, 0, "eden:lock", back), "");
+    assert_eq!(two.goes(&y, 1, inside), "walk.door-locked");
+    for to in [inside, out] {
+        assert_eq!(two.goes(&y, 0, to), "");
+        until(&y.w, gate, false);
+    }
+
+    // One gate is given to the other: at once it is no longer the first's, who goes round by the one they still have.
+    y.give(7, gate, souls[1]).await;
+    assert_eq!(two.acts(&y, 0, "eden:unlock", gate), NO);
+    let was = turns(&y.w, back).0;
+    assert_eq!(two.goes(&y, 0, inside), "");
+    until(&y.w, back, false);
+    assert_eq!(turns(&y.w, back).0, was + 2, "round by the back");
+    assert_eq!(two.goes(&y, 0, out), "");
+    until(&y.w, gate, false);
+    let was = turns(&y.w, gate).0;
+    for to in [inside, far] {
+        assert_eq!(two.goes(&y, 1, to), "");
+        until(&y.w, gate, false);
+    }
+    assert_eq!(turns(&y.w, gate).0, was + 4, "the other, in and out");
+
+    // And so it is after the world starts anew.
+    let n = two.n;
+    drop((two, y.served));
+    y.served = serve_with(&y.w, &y.socket, None);
+    y.served.line("listening ", 120);
+    let mut two = Two::at(&y, n);
+    assert_eq!(two.acts(&y, 0, "eden:unlock", gate), NO);
+    assert_eq!(two.acts(&y, 1, "eden:unlock", gate), "");
 }

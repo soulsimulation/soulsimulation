@@ -275,6 +275,51 @@ fn it_is_locked_while_somebody_is_on_the_way() {
     assert!(!w.says(OPENS) && w.says(LOCKED));
 }
 
+/// #11537: god mode's `own` says whose the lock is, on the gate or on what it is in, over any owner's link; the nearest
+/// counts, given to another the key is theirs at once, and what is private and nobody's is nobody's.
+#[test]
+fn whoever_it_is_given_to_has_the_key() {
+    use replica::who_may::{F_ACCESS, F_OWNER, owner_by_mark};
+    // Soul 1 has the owner's link.
+    let mut w = owned();
+    let (gate, ground) = (w.gate, w.w.ground);
+    let text = |t: &str| Value::Text(Name::new(t).unwrap());
+    let soul = |n| Walk::who(n).to_value();
+    // What is set on which, and which of the Souls 1 to 3 come in then.
+    let given: [(Id, u64, Value, &[u64]); 11] = [
+        (ground, F_OWNER, soul(2), &[2]),
+        (gate, F_OWNER, soul(3), &[3]),
+        (ground, F_OWNER, soul(1), &[3]),
+        (gate, F_OWNER, text("owner:god"), &[]),
+        (gate, F_OWNER, text("group:guild"), &[]),
+        (gate, F_OWNER, Value::Uint(0), &[1]),
+        (ground, F_OWNER, soul(2), &[2]),
+        (gate, F_ACCESS, Value::Uint(1), &[2]),
+        (gate, F_ACCESS, Value::Uint(2), &[]),
+        (gate, F_ACCESS, Value::Uint(0), &[2]),
+        (ground, F_OWNER, Value::Uint(0), &[1]),
+    ];
+    for (node, field, to, comes) in given {
+        let said = format!("{to:?} on {}", show(node));
+        w.change(vec![Change::Set {
+            node,
+            field,
+            to,
+            by: None,
+        }]);
+        w.step();
+        for n in 1..4 {
+            let way = w.plan_of(n, OUTSIDE, MIDDLE);
+            assert_eq!(way.is_ok(), comes.contains(&n), "{n}: {said}");
+        }
+        let keys: BTreeSet<Id> = comes.iter().map(|n| Walk::who(*n)).collect();
+        assert_eq!(w.t.locks.0[&gate].keys, keys, "{said}");
+    }
+    let tree = w.w.live.tree();
+    assert_eq!(owner_by_mark(tree, gate, "souls:owns"), None);
+    assert_eq!(owner_by_mark(tree, gate, "way:keeper"), None);
+}
+
 /// No tick reads an entry again while nothing of the gate changes.
 #[test]
 fn a_still_world_keeps_its_locks() {

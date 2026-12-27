@@ -1976,7 +1976,10 @@ swing: after a second whoever walks goes through it shut, and so does everybody 
 Such a door or gate is locked while each form that opens it has a `state` need of another field of the thing that does
 not hold (`{"need": "state", "field": "locked", "is": false}`; the field may have any name). It then stops whoever may not
 undo that: who may is read from the forms that set the field back, by their `who` (`{"link": "owner"}`) and a need
-`{"need": "linked", "link": "keeper", "end": "actor"}`. One that `anyone` may undo stops nobody, and one that takes
+`{"need": "linked", "link": "keeper", "end": "actor"}`. The `owner` is whoever god mode's `own` gave the thing to, or the
+nearest thing round it that is given to somebody ([#11537](https://github.com/soulsimulation/soulsimulation/issues/11537),
+`who_may::owner_by_mark`): whoever has the house has its doors, and given to another they are that one's at once. That holds
+wherever an entry's `who`, or a need of its links, names the `owner`; where nothing is given to anybody its links count. One that `anyone` may undo stops nobody, and one that takes
 something else (a key in the hand) is undone by its form first. For those it lets through it opens and shuts in passing and
 stays locked. On the way out it stops nobody: with every locked door shut, outside is the part of the map that
 reaches the rim of the ground on the most sides, and among equals the one with the most open ground. Everybody may go

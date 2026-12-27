@@ -287,6 +287,9 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
                     }),
                     Some("unlinked") => word(need, "link").is_some_and(|l| {
                         let ty = replica::audience::link_type(n.kind().as_str(), &l);
+                        if let Some(owner) = replica::who_may::owner_by_mark(tree, door, &ty) {
+                            return owner.is_empty();
+                        }
                         tree.links_at(door)
                             .iter()
                             .all(|e| tree.ty(e).as_str() != ty)

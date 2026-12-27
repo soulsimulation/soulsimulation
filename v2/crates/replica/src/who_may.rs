@@ -505,6 +505,34 @@ pub fn ownership(
     )
 }
 
+/// #11537: the ends that a thing's marks give its links of type `ty`: whoever `own` named, on the thing or on the nearest
+/// thing round it that names somebody, is the owner an entry's `owner` asks for, whatever links there are (none, where
+/// that is a group or the world's god: no Soul is). `None` where the links count: another type, or nobody is named.
+/// What is public inside keeps its owner; what is private and names nobody has none, as [`kept_from`] keeps all out.
+pub fn owner_by_mark(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    ty: &str,
+) -> Option<Vec<crate::ids::Id>> {
+    if ty != crate::audience::OWNS {
+        return None;
+    }
+    let n = |id| tree.handle(id).and_then(|h| tree.node(h));
+    std::iter::successors(Some(node), |id| n(*id)?.parent())
+        .take(crate::world_model::DEPTH_LIMIT as usize + 1)
+        .find_map(|id| {
+            let node = n(id)?;
+            let f = node.fields();
+            let owner = f.get(&F_OWNER).and_then(|v| Owner::read(v).ok()).flatten();
+            match owner {
+                Some(Owner::Soul(soul)) => Some(vec![soul]),
+                Some(_) => Some(Vec::new()),
+                None => matches!(f.get(&F_ACCESS), Some(crate::encode::Value::Uint(2)))
+                    .then(Vec::new),
+            }
+        })
+}
+
 /// [`ownership_by`] on a copy read through [`crate::read::Read`] (a checker's): a node's record keeps its fields at
 /// 6 and its parent at 3.
 pub fn ownership_read(

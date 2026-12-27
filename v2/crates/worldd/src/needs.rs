@@ -405,6 +405,7 @@ impl State<'_> {
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
+                let all = replica::who_may::owner_by_mark(self.tree, id, &ty).unwrap_or(all);
                 let ends =
                     |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
                 let made = Name::new(&ty)

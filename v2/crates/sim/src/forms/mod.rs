@@ -6079,8 +6079,8 @@ pub fn may(
     }
 }
 
-/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them), and whether
-/// `asker` may be told so: a member of every one's audience.
+/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them; its `owner`,
+/// whoever its marks name, [`who_may::owner_by_mark`]), and whether `asker` may be told so: a member of every one's audience.
 pub fn part_of(
     tree: &Tree,
     audiences: &BTreeMap<Id, BTreeSet<Id>>,
@@ -6099,6 +6099,10 @@ pub fn part_of(
         .and_then(replica::rules::json::Value::str)
         .unwrap_or(n.kind().as_str());
     let ty = audience::link_type(kind, link);
+    // #11537: whoever god mode's `own` gave it to. A mark is told to everyone, as a private thing's refusal tells it.
+    if let Some(owner) = who_may::owner_by_mark(tree, node, &ty) {
+        return (owner, true);
+    }
     let links: Vec<_> = tree
         .links_at(node)
         .iter()

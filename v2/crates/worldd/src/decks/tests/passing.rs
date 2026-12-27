@@ -147,6 +147,20 @@ impl Walk {
         Ok(())
     }
 
+    /// The way Soul `n` would have from `from` to `to`, mm; nobody is put there.
+    pub(super) fn plan_of(&self, n: u64, from: [i64; 2], to: [i64; 2]) -> Result<(), Refusal> {
+        let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+        let ground = self.w.ground;
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let surface = &self.t.surfaces[&ground];
+        let body = surface.place(Walk::who(n), frame, at(from), Quat::IDENTITY);
+        let way = self.t.plan(&body.expect("it stands"), ground, at(to));
+        way.map(|_| ())
+    }
+
     pub(super) fn at(&self, n: u64) -> [i64; 2] {
         let p = self.r.controller.body(Walk::who(n)).unwrap().pose.position;
         [p.x / 1000, p.z / 1000]
