@@ -9,7 +9,8 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { HumanoidKit } from '../../../../apps/web/src/humanoid/compose.ts';
 import { BODIES } from '../../../../apps/web/src/humanoid/look.ts';
-import { bodyShape, roomOf, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
+import { bodyShape, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
+import { roomOf } from '../../../../apps/web/src/v2-engine/sleeper-room.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();

@@ -4,7 +4,6 @@
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
 import type { WindDown } from './source/wind-down.ts';
-import { legacyPreset, resolveLook, type Look } from '../humanoid/look.ts';
 
 type P = readonly [number, number];
 /** A flat shape something takes up at the height of a sitting body, world metres: closed, or (`open`) a line; `r`: that much wider. */
@@ -19,20 +18,12 @@ export type Rest = { from: number; to: number; sits: boolean; faces?: number };
 
 /** What a body takes up, m: a line through its middle, from so far behind the point where it stood (`from`) to so far before it (`to`), and
  *  `round` it. SITS: asleep on the ground; SITS_DOWN: with all that its arms and legs pass through, for less than a second, as it sits
- *  down and gets up (asleep-pose.test.ts holds the drawn body to both). Both are for a figure of middle build; `roomOf` has everybody's. */
+ *  down and gets up (asleep-pose.test.ts holds the drawn body to both). Both are for a figure of middle build; `roomOf` (sleeper-room.ts) has everybody's. */
 export const SITS = { from: -.06, to: .09, round: .4 }, SITS_DOWN = { from: 0, to: .4, round: .57 };
 type Reach = typeof SITS;
-/** What this body takes up, asleep and as it sits down: a woman's figure and a tall one put their feet further out, and what one carries on
- *  the back, or a broad back, reaches behind; a satchel hangs beside the hips, and on broad ones far out (#11343; measured on the drawn figures). Without a look it is the default person its id picks. */
+/** What a body takes up asleep, and as it sits down (sleeper-room.ts has everybody's). */
 export type Room = { asleep: Reach; down: Reach };
-const MIDDLE: Room = { asleep: SITS, down: SITS_DOWN }, BAG: Partial<Record<Look['bag'], number>> = { backpack: .22, satchel: .2 };
-export function roomOf(look: unknown, entity: string): Room {
-  let l: Look; const own = look as { family?: string; params?: unknown } | undefined;
-  try { l = resolveLook(own?.params ?? { preset: legacyPreset(entity) }); } catch { return MIDDLE; }
-  const tall = l.height - 1.75, fem = l.frame === 'fem', back = (BAG[l.bag] ?? 0) * l.height / 1.75 + .4 * Math.max(0, l.weight - 1);
-  const beside = l.bag === 'satchel' ? .3 * Math.max(0, l.weight - 1) * l.height / 1.75 : 0;
-  return { asleep: { round: SITS.round + beside, from: SITS.from - back, to: Math.max(SITS.to, fem ? .34 + .56 * tall : .09 + .44 * tall) }, down: { ...SITS_DOWN, from: -Math.max(0, back + .32 * tall) } };
-}
+export const MIDDLE: Room = { asleep: SITS, down: SITS_DOWN };
 
 const inside = (p: P, poly: readonly P[]) => { let is = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) is = !is; } return is; };
 const toLine = (p: P, a: P, b: P) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz, u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dz); };

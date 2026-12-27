@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { V2Bridge } from './bridge.ts';
-import { roomFor, type Around } from './asleep-ground.ts';
+import { bodyShape, facesFor, roomFor, type Around } from './asleep-ground.ts';
+import { roomOf } from './sleeper-room.ts';
+import { BODIES } from '../humanoid/look.ts';
 import { TICK_US } from './takes.ts';
 import { activityScore } from '../WorldDirector.ts';
 
@@ -122,4 +124,9 @@ test('its room is its own: long legs and a pack keep clear of a wall, and turn i
   assert.equal(facing(both(700, 700, looks({ height: 1.75 }))), 0, 'middle build: it fits as it stands');
   assert.ok(facing(both(700, 700, looks({ frame: 'fem' }))) > .5, 'a woman turns: her feet would stand in the wall');
   assert.ok(facing(both(700, 700, looks({ bag: 'backpack' }))) > .5, 'a pack would hang in the wall behind');
+});
+test('two broad figures with satchels keep clear of each other: the second turns to where there is room for its bag', () => {
+  const room = roomOf({ family: 'humanoid', params: { ...BODIES.heavy, height: 2, bag: 'satchel' } }, 'x'), beside = (r: typeof room) => ({ within: null, ways: [], solid: [], bodies: [bodyShape([0, 0], 0, r.asleep)] });
+  assert.equal(Math.round(Math.abs(facesFor([.8, 1.1], 0, beside(room), room)!) * 180 / Math.PI), 45);
+  const bare = roomOf({ family: 'humanoid', params: { ...BODIES.heavy, height: 2 } }, 'x'); assert.equal(facesFor([.8, 1.1], 0, beside(bare), bare), 0, 'without the bags there is room as they stand');
 });
