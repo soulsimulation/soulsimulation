@@ -370,6 +370,108 @@ pub fn rest_as_kinds(
     }
 }
 
+/// How near a thing's height is to a surface to lie on it, µm: a page and a client read the ground's height in steps of
+/// their own.
+const RESTS: i64 = 10_000;
+
+/// Whether an entry says that its things float: a vehicle on deep water, or a look tagged as a boat (#11249).
+fn floats(entry: &Json) -> bool {
+    let at = |path: &[&str]| path.iter().try_fold(entry, |v, k| v.get(k));
+    at(&["vehicle", "ground"]).and_then(Json::str) == Some("deep_water")
+        || at(&["looks", "shape", "tags"])
+            .and_then(Json::arr)
+            .is_some_and(|tags| tags.iter().any(|t| t.str() == Some("boat")))
+}
+
+/// What floats lies on the water (#11249). Whoever places a thing gives the height of the ground where nothing else is
+/// said; in a pond that is its bed. So a thing whose entry says that it [`floats`], placed or moved on the open ground
+/// `ground` at the height of the ground there, is put at the level of the water that floats it
+/// ([`sim::courses::punts::level_at`]). A page, a client, an import and a program of a creator's own then need no rule
+/// of their own for it.
+///
+/// One that lay on the water and is moved as high over the ground as it was (a move by a distance keeps that) lies on
+/// the water of the new place too, and on dry land on the ground.
+///
+/// Left as stated: any other height (a wreck a little over the bed, a boat on a crane), a place into a slot or into
+/// another thing, and what is no longer or not yet there. The waters are those of `tree`, before the edit.
+pub fn float_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    tree: &Tree,
+    ground: Option<Id>,
+) {
+    use replica::edit::{Op, Ref};
+    use replica::encode::Value;
+    use replica::kinds::defined;
+    use sim::courses::punts::{level_at, waters_of};
+    let Some(ground) = ground else { return };
+    let mut made: BTreeMap<String, bool> = BTreeMap::new();
+    for op in &edit.ops {
+        if let Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let (Some(full), Some(Value::Bytes(b))) =
+                (defined::named(fields), fields.get(&defined::ENTRY))
+        {
+            let known = defined::stored(full, b).is_some_and(|d| floats(&d.entry));
+            made.insert(full.to_owned(), known);
+        }
+    }
+    let mut afloat = |kind: &str, fields: &BTreeMap<u64, Value>| {
+        if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
+            return floats(entry);
+        }
+        *made.entry(kind.to_owned()).or_insert_with(|| {
+            defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry))
+        })
+    };
+    // The ground is read once, and only for an edit that places or moves what floats.
+    let mut land = None;
+    for op in &mut edit.ops {
+        let (at, from) = match op {
+            Op::Place {
+                kind,
+                parent,
+                at,
+                fields,
+                ..
+            } if *parent == Ref::Node(ground) && afloat(kind.as_str(), fields) => (at, None),
+            Op::Move {
+                node: Ref::Node(id),
+                at,
+            } => {
+                let Some(n) = tree.handle(*id).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if n.parent() != Some(ground) || !afloat(n.kind().as_str(), n.fields()) {
+                    continue;
+                }
+                (at, n.place().map(|p| p.position))
+            }
+            _ => continue,
+        };
+        if at.slot.is_some() {
+            continue;
+        }
+        let Some((waters, terrain)) = land.get_or_insert_with(|| waters_of(tree, ground).ok())
+        else {
+            return;
+        };
+        let under = |p: Vec3| terrain.as_ref().and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0);
+        let level = |p: Vec3| level_at(waters, terrain.as_ref(), p.x, p.z);
+        let near = |a: i64, b: i64| (a - b).abs() <= RESTS;
+        let to = at.position;
+        let over = to.y - under(to);
+        if near(over, 0) {
+            at.position.y = level(to).unwrap_or(to.y);
+        } else if let Some(from) = from
+            && level(from).is_some_and(|l| near(l, from.y))
+            && near(over, from.y - under(from))
+        {
+            at.position.y = level(to).unwrap_or_else(|| under(to));
+        }
+    }
+}
+
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose

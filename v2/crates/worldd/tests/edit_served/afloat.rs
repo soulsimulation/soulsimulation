@@ -1,0 +1,246 @@
+//! #11249, served: what floats lies on the water wherever a creator puts it down, and nobody who places it works that out.
+//! In a world with a pond dug into its ground, a boat of the library and a boat whose kind the creator defined are placed
+//! at the height of the ground there, the pond's bed: they lie on the water. A stool stays on the bed. By the bank,
+//! where the water is a hand deep, a boat lies on the bed. Moved from the water to the land and back, also by a distance
+//! that keeps its height over the ground, it lies on the ground and on the water again; taken back, it is exactly where
+//! it was. A height a creator gives on purpose stays as given.
+use super::*;
+
+/// The pond's edges, least and most x and z, m; how far from them it is shallow, m; how deep its bed is, mm.
+const POND: [i32; 4] = [8, 48, -125, -80];
+const SHALLOW: i32 = 4;
+const BED: i64 = -1_000;
+const BANK: i64 = -250;
+/// The water's level, mm: it stands 800 mm over the bed and 50 mm over the shallow bank.
+const LEVEL: i64 = -200;
+
+/// A terrain tile's side, m.
+const SIDE: i32 = 64;
+
+/// How high the ground is at a whole metre, mm.
+fn ground_at([x, z]: [i32; 2]) -> i64 {
+    let [a, b, c, d] = POND;
+    let into = [x - a, b - x, z - c, d - z].into_iter().min().unwrap();
+    match into {
+        ..0 => 0,
+        n if n <= SHALLOW => BANK,
+        _ => BED,
+    }
+}
+
+/// A creator's own boat, known as one by its look alone.
+const SKIFF: &str = r#"{"format":"souls-entry/1","kind":"garden:skiff","owner":"thing",
+  "geometry":{"bounds_mm":[1400,600,3000]},
+  "looks":{"shape":{"shapes":[{"g":"box","s":[1400,600,3000],"p":[0,300,0],"c":"body"}],
+    "palette":{"body":"wood"},"tags":["boat"]}}}"#;
+
+struct Pond {
+    w: Seeded,
+    socket: PathBuf,
+    author: (Id, Actor),
+    next: std::cell::Cell<u64>,
+}
+
+/// The test world with a pond in its ground.
+fn dug(tag: &str) -> Pond {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for f in [
+        "body/humanoid.json",
+        "vehicles/rowing_boat.json",
+        "seating/stool.json",
+    ] {
+        let name = Path::new(f).file_name().unwrap();
+        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
+    }
+    let classes = b64(&vec![0_u8; (SIDE * SIDE) as usize]);
+    let tile = |tx: i32, tz: i32| {
+        let mut heights = Vec::new();
+        for j in 0..=SIDE {
+            for i in 0..=SIDE {
+                let h = ground_at([tx * SIDE + i, tz * SIDE + j]);
+                heights.extend_from_slice(&i32::try_from(h).unwrap().to_le_bytes());
+            }
+        }
+        format!(
+            r#"{{"tx":{tx},"tz":{tz},"heights":"{}","classes":"{classes}"}}"#,
+            b64(&heights)
+        )
+    };
+    let tiles: Vec<String> = (-2..2)
+        .flat_map(|x| (-3..2).map(move |z| (x, z)))
+        .map(|(x, z)| tile(x, z))
+        .collect();
+    let ground = format!(r#"{{"tileM":{SIDE},"tiles":[{}]}}"#, tiles.join(","));
+    let [a, b, c, e] = POND.map(|v| v * 1_000);
+    let water = format!(
+        r#"{{"id":"pond.water","of":"water","kind":"pond","name":"pond","level":{LEVEL},
+            "polygon":[[{a},{c}],[{b},{c}],[{b},{e}],[{a},{e}]]}}"#
+    );
+    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    top.retain(|(k, _)| k != "ground");
+    top.push(("ground".into(), json::parse(&ground).unwrap()));
+    let places = top.iter_mut().find(|(k, _)| k == "places");
+    let Some((_, json::Value::Arr(places))) = places else {
+        panic!("places")
+    };
+    places.push(json::parse(&water).unwrap());
+    let w = seed_entries(&d, &f.to_json(), 1, (0, -100), Some(&entries));
+    let author = creator(0xca);
+    static_creator(&w, author.0);
+    Pond {
+        socket: d.join("s"),
+        w,
+        author,
+        next: std::cell::Cell::new(1),
+    }
+}
+
+impl Pond {
+    fn seq(&self) -> u64 {
+        let n = self.next.get();
+        self.next.set(n + 20);
+        n
+    }
+
+    fn edit(&self, ops: &[Op]) {
+        let first = self.seq();
+        let got = member_bay::try_edit_from(&self.w, &self.socket, self.author, first, ops, true);
+        assert_eq!(got.kind, 1, "{got:?}");
+        pass(&self.w, Duration::from_millis(200));
+    }
+
+    /// A spot on the ground, mm, `y` as the creator gives it.
+    fn spot(&self, [x, y, z]: [i64; 3]) -> Spot {
+        Spot {
+            slot: None,
+            position: v3(x * 1_000, y * 1_000, z * 1_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: self.w.ground,
+                height: 0,
+            },
+        }
+    }
+
+    fn placing(&self, kind: &str, at: [i64; 3]) -> Op {
+        Op::Place {
+            name: 1,
+            kind: Name::new(kind).unwrap(),
+            parent: Ref::Node(self.w.ground),
+            at: self.spot(at),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    /// Every thing on the ground.
+    fn things(&self) -> BTreeSet<Id> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let on = t.children(t.handle(self.w.ground).unwrap()).unwrap();
+        on.iter().filter_map(|&h| t.node(h)).map(|n| n.id()).collect()
+    }
+
+    /// Puts down one of `kind` with these operations, and gives its id.
+    fn put(&self, ops: &[Op]) -> Id {
+        let before = self.things();
+        self.edit(ops);
+        let new: Vec<Id> = self.things().difference(&before).copied().collect();
+        assert_eq!(new.len(), 1, "one thing more on the ground");
+        new[0]
+    }
+
+    /// Where the world has it, µm.
+    fn at(&self, thing: Id) -> Vec3 {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        t.node(t.handle(thing).unwrap()).unwrap().place().unwrap().position
+    }
+
+    fn moved(&self, thing: Id, to: [i64; 3]) {
+        self.edit(&[Op::Move {
+            node: Ref::Node(thing),
+            at: self.spot(to),
+        }]);
+    }
+
+    fn undo(&self) {
+        let got = member_bay::undo_from(&self.w, &self.socket, self.author, self.seq());
+        assert_eq!(got.kind, 1, "taken back: {got:?}");
+        pass(&self.w, Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
+    use replica::kinds::defined;
+    let y = dug("afloat");
+    let s = serve_clocked(&y.w, &y.socket);
+    s.line("listening ", 120);
+    pass(&y.w, Duration::from_millis(200));
+    let (_, rules) = served_copy(&y.w);
+    let full = |kind: &str| {
+        let is = |k: &&String| replica::world_model::plain(k) == kind;
+        rules.kinds.keys().find(is).expect("pinned").clone()
+    };
+    let (boat, stool) = (full("eden:rowing_boat"), full("eden:stool"));
+    let up = |thing: Id| y.at(thing).y;
+    let mm = |v: i64| v * 1_000;
+
+    // On the pond, at the height of its bed: the library's boat, and the creator's own, defined by the same edit.
+    let rowing = y.put(&[y.placing(&boat, [20_000, BED, -110_000])]);
+    assert_eq!(up(rowing), mm(LEVEL), "the library's boat is on the water");
+    let skiff = defined::read(SKIFF.as_bytes(), &|_| false).unwrap().full;
+    let define = Op::Place {
+        name: 2,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(y.w.root),
+        at: Spot {
+            support: Support::None,
+            ..y.spot([0; 3])
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(SKIFF.as_bytes().to_vec()))]),
+    };
+    let own = y.put(&[define, y.placing(&skiff, [30_000, BED, -110_000])]);
+    assert_eq!(up(own), mm(LEVEL), "the creator's own boat is on the water");
+    let own = y.put(&[y.placing(&skiff, [36_000, BED, -110_000])]);
+    assert_eq!(up(own), mm(LEVEL), "and the next one of its kind");
+    let sunk = y.put(&[y.placing(&stool, [20_000, BED, -100_000])]);
+    assert_eq!(up(sunk), mm(BED), "a stool does not float");
+
+    // By the bank the water is 50 mm deep: too little to float a boat.
+    let beached = y.put(&[y.placing(&boat, [10_000, BANK, -100_000])]);
+    assert_eq!(up(beached), mm(BANK), "on the bed by the bank");
+
+    // From the water to the land and back, at the height of the ground.
+    y.moved(rowing, [-20_000, 0, -110_000]);
+    assert_eq!(up(rowing), 0, "on dry land");
+    y.moved(rowing, [20_000, BED, -110_000]);
+    assert_eq!(up(rowing), mm(LEVEL), "on the water again");
+    let was = y.at(rowing);
+    // By a distance: as high over the ground as it was, which over dry land is 800 mm in the air.
+    y.moved(rowing, [-20_000, LEVEL - BED, -110_000]);
+    assert_eq!(up(rowing), 0, "on dry land, not over it");
+    y.undo();
+    assert_eq!(y.at(rowing), was, "taken back: exactly where it was");
+    y.moved(rowing, [24_000, LEVEL, -110_000]);
+    assert_eq!(up(rowing), mm(LEVEL), "along the water");
+
+    // On purpose: a wreck that sticks out of the bed, and a boat that hangs over the water.
+    let wreck = y.put(&[y.placing(&boat, [20_000, BED + 300, -90_000])]);
+    assert_eq!(up(wreck), mm(BED + 300), "a wreck stays as it was given");
+    let was = y.at(wreck);
+    y.moved(wreck, [30_000, BED + 150, -90_000]);
+    assert_eq!(up(wreck), mm(BED + 150), "and where it is moved to on purpose");
+    y.undo();
+    assert_eq!(y.at(wreck), was, "taken back: exactly as it was given");
+    let hung = y.put(&[y.placing(&boat, [40_000, 2_000, -90_000])]);
+    assert_eq!(up(hung), mm(2_000), "one that hangs over the water stays there");
+}

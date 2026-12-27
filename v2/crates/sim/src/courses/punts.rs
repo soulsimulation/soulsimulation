@@ -430,6 +430,18 @@ pub fn floating(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> 
         .any(|w| w.ring.len() >= 3 && inside(&w.ring, [x, z]) && w.level - ground >= FLOAT_DEPTH)
 }
 
+/// The level, µm, of the water that floats a thing with its middle at (x, z) (#11249): standing water, or running water
+/// within its width, at least [`FLOAT_DEPTH`] deep there; the highest where several lie over each other. `None` on dry
+/// ground and in shallower water.
+pub fn level_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> Option<i64> {
+    let ground = terrain.and_then(|t| t.height_at(x, z)).unwrap_or(0);
+    waters
+        .iter()
+        .filter(|w| crate::ground::scene::wet([*w], [x, z]) && w.level - ground >= FLOAT_DEPTH)
+        .map(|w| w.level)
+        .max()
+}
+
 /// Where a punt at `from` can row toward `to` in a straight line over water (today's `waterReach`): `to` itself, or the
 /// last whole metre of floating water [`SHORT_OF_SHORE`] short of the first shore on the way; `None` when that leaves
 /// it less than 2 m to go. Within half a metre it stays where it is.
