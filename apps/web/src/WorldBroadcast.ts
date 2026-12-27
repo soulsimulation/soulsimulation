@@ -263,12 +263,12 @@ export class WorldBroadcast {
     if (!o || !over) { if (this.opener) this.settled(); return shot; }
     const since = this.uncovered(now); if (since === null) return shot;
     this.blank = null;
-    const filmed = !!shot && 'planned' in shot, place = filmed ? null : this.placeFor(now), film = this.framing as Framing | null;
+    const filmed = !!shot && 'planned' in shot, film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
-      scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : place, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
-        return this.rendered.drawn(() => run(this.stands({ clear: (p, r) => this.rendered.clear(p, r), open: (a, b) => this.rendered.reach(a, b) === Infinity }, filmed ? shot.pose.position : null))); } }) ?? (since !== null && now - since >= (this.wait.size && !this.choice ? FIGURE_WAIT : OVERVIEW_STANDS) ? { on: 'cut' as const, pose: over.pose, kept: false } : { on: 'over' as const, pose: over.pose });
+      scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : null, alone: !this.stirs, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
+        return this.rendered.drawn(() => run(this.stands({ clear: (p, r) => this.rendered.clear(p, r), open: (a, b) => this.rendered.reach(a, b) === Infinity }, filmed ? shot.pose.position : null))); } }) ?? (since !== null && now - since >= (!this.stirs ? ALONE_STANDS : this.wait.size && !this.choice ? FIGURE_WAIT : OVERVIEW_STANDS) ? { on: 'cut' as const, pose: over.pose, kept: false } : { on: 'over' as const, pose: over.pose });
     if (r.refuse) this.chosen = true;
-    if (r.refuse && !place) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; } else if (r.refuse) this.placed++;
+    if (r.refuse) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; }
     (globalThis as unknown as { __soulsFirstMove?: unknown }).__soulsFirstMove = { on: r.on, why: this.opener?.why ?? '', since, t: this.opener?.move?.t ?? 0, m: this.opener?.move?.m ?? null, met: this.opener?.move?.met ?? null, rounds: this.opener?.move?.rounds.length ?? 0 };
     this.leaving = r.on === 'move'; if (this.stage) this.stage.arriving = this.leaving ? 'going' : 'choosing';
     if (r.on === 'scene' || r.on === 'cut') {
@@ -304,13 +304,7 @@ export class WorldBroadcast {
   }
   private seen: number | null = null; private lit = -Infinity; private ready: number | null = null;
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
-  private leaving = false; private stays = -Infinity; private chosen = false; private placed = 0; private travels: ReadonlySet<string> = new Set();
-  /** Where the move goes when nobody is awake: one of the world's places, as it is shown. */
-  private placeFor(now: number): { key: string; pose: CameraPose; place: true } | null {
-    if (this.stirs) return null;
-    const hints = this.hints?.(), l = this.viewsOf(hints)?.landmarks.filter(l => l.id !== this.overview?.view.id)[this.placed]; if (!l) return null;
-    const at = landmarkPose(l, 0); return { key: 'place:' + l.id, pose: { position: at.position, target: liftHorizon(at.position, at.target), fov: at.fov }, place: true };
-  }
+  private leaving = false; private stays = -Infinity; private chosen = false; private travels: ReadonlySet<string> = new Set();
   /** Whether anybody there is awake. */
   private stirs = false;
   /** Whom the first move can't go to. */
@@ -520,7 +514,7 @@ export class WorldBroadcast {
 
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
-    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = false; this.placed = 0; this.behind = null; this.over = null;
+    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = false; this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
@@ -865,6 +859,8 @@ export class WorldBroadcast {
 type Shot = { pose: CameraPose; shot: string; planned?: PlannedMark; held?: true; round?: true; asShown?: true } | null;
 /** #11377: a page that never says its card is gone is taken to have none after so long (ms). */
 const CARD_AT_MOST = 90_000;
+/** How long the overview stands (s) where nobody is awake, as in first-move.ts (`OPENS.alone`), should that part not have come. */
+const ALONE_STANDS = 15;
 /** #11377: whether the arrival's light, the first paint's or a phone's poster is still over the world; and how long that is waited for (s). */
 const LIGHT_AT_MOST = 8;
 const covered = () => typeof document !== 'undefined' && !!document.querySelector?.('.viewer-arrival, #boot-arrival, .early-world-poster');
