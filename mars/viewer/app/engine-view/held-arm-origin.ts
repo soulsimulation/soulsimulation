@@ -7,7 +7,7 @@ export type HeldArmOrigin={
   history?:readonly {offset:number;age:number;hands:readonly ('left'|'right')[];sample:SampledHuman}[];
   context?:object;
   /** Internal collapsed poses for the isolated evaluator, never sampled from the previous painted frame: by hand, how long ago (s) it was given up, and the pose it had then. */
-  drawn?:readonly {hand:'left'|'right';age:number;origin:import('./humans.ts').DrawnOrigin}[];
+  drawn?:readonly {hand:'left'|'right';age:number;/** #11203: it was up, waving */raised?:boolean;origin:import('./humans.ts').DrawnOrigin}[];
 };
 /** Contents/tint changes do not manufacture another pickup. Native binding/local frame changes do. */
 export function heldArmBinding(sample:Pick<SampledHuman,'heldEntries'|'nativeHands'>):string|undefined {

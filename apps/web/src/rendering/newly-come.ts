@@ -11,6 +11,8 @@ const marked = (o: THREE.Object3D) => { let q: THREE.Object3D | null = o; while 
 export const comesNew = (o: THREE.Object3D) => { come.set(o, 0); };
 /** This one, and what hangs on it, takes the place of something that was seen. */
 export const takesPlace = (o: THREE.Object3D) => { come.set(o, OLD); };
+/** Was it said to take the place of something that was seen? */
+export const standsIn = (o: THREE.Object3D) => { const root = marked(o); return !!root && come.get(root) === OLD; };
 /** Nobody has asked to draw it, or what it hangs on, since it came. */
 export const unseen = (o: THREE.Object3D) => { const root = marked(o); return !!root && come.get(root) === 0; };
 /** `to` is there instead of `from`, and just as new. */

@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { V2Bridge } from './bridge.ts';
-import { roomFor, type Around } from './asleep-ground.ts';
+import { bodyShape, facesFor, roomFor, type Around } from './asleep-ground.ts';
+import { roomOf } from './sleeper-room.ts';
+import { BODIES } from '../humanoid/look.ts';
 import { TICK_US } from './takes.ts';
 import { activityScore } from '../WorldDirector.ts';
 
@@ -111,3 +113,20 @@ test('who came since keeps nobody standing on a page opened later', () => {
 });
 
 test('a sleeper is worth no more to Broadcast for sitting there', () => { assert.ok(activityScore('sleep').score <= activityScore('idle').score); });
+
+test('its room is its own: long legs and a pack keep clear of a wall, and turn it round where there is room the other way', () => {
+  const wall = (x: number) => ({ ...base, id: 'l.0', kind: 'eden:wall@1', parent: 'g.0', line: [[x, -5000], [x, 5000]] }), looks = (o: object) => ({ look: JSON.stringify(o) });
+  const turned = (x: number, look: object) => Math.abs(Math.atan2(Math.sin(yaws(page([wall(x), soul(1, 0, 0, { ...slept(T0 - S), ...look })]), 1).at(-1)!), Math.cos(yaws(page([wall(x), soul(1, 0, 0, { ...slept(T0 - S), ...look })]), 1).at(-1)!)));
+  // the wall is 15 cm to each side of its line; walls on both sides leave only the room asleep
+  const both = (front: number, behind: number, look: object) => page([wall(front), { ...wall(-behind), id: 'l.1' }, soul(1, 0, 0, { ...slept(T0 - S), ...look })]);
+  assert.equal(turned(1300, looks({ height: 1.75 })), 0); assert.ok(turned(850, looks({ height: 1.75 })) > .5);
+  const facing = (b: V2Bridge) => Math.round(Math.abs(Math.atan2(Math.sin(yaws(b, 1).at(-1)!), Math.cos(yaws(b, 1).at(-1)!))) * 100) / 100;
+  assert.equal(facing(both(700, 700, looks({ height: 1.75 }))), 0, 'middle build: it fits as it stands');
+  assert.ok(facing(both(700, 700, looks({ frame: 'fem' }))) > .5, 'a woman turns: her feet would stand in the wall');
+  assert.ok(facing(both(700, 700, looks({ bag: 'backpack' }))) > .5, 'a pack would hang in the wall behind');
+});
+test('two broad figures with satchels keep clear of each other: the second turns to where there is room for its bag', () => {
+  const room = roomOf({ family: 'humanoid', params: { ...BODIES.heavy, height: 2, bag: 'satchel' } }, 'x'), beside = (r: typeof room) => ({ within: null, ways: [], solid: [], bodies: [bodyShape([0, 0], 0, r.asleep)] });
+  assert.equal(Math.round(Math.abs(facesFor([.8, 1.1], 0, beside(room), room)!) * 180 / Math.PI), 45);
+  const bare = roomOf({ family: 'humanoid', params: { ...BODIES.heavy, height: 2 } }, 'x'); assert.equal(facesFor([.8, 1.1], 0, beside(bare), bare), 0, 'without the bags there is room as they stand');
+});
