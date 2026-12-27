@@ -321,13 +321,14 @@ test('#11302: who sits is greeted from the side: the seat and the legs stay, the
   for (const move of Object.keys(MET)) {
     // straight on: the partner is where the seat looks
     const ends = await phases(move), at = (ways: Ways[], s: number) => ways.reduce((a, b) => Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a), ahead = at(waysOf({ move, ends, seated: true }, -1, ends[0] + 0.1).ways, ends[0]);
-    for (const aside of [45, 90, 120, -45, -90]) await t.test(`${move}, ${aside}° to the left`, () => {
+    for (const aside of [45, 90, 120, 170, -45, -90, -120, -170]) await t.test(`${move}, ${aside}° to the left`, () => {
       const { fs, ways } = waysOf({ move, ends, seated: true, aside }, -1, ends.at(-1)! + 0.8), met = at(ways, ends[0]);
       for (const w of ways) assert.ok(Math.abs(TURN(ahead.legs - aside, w.legs)) < 5, `${w.s.toFixed(2)} s in, the legs are ${TURN(ahead.legs - aside, w.legs).toFixed(0)}° off the seat`);
       for (const part of ['trunk', 'head'] as const) for (let i = 1; i < ways.length; i++) assert.ok(Math.abs(TURN(ways[i - 1][part], ways[i][part])) < 12, `${ways[i].s.toFixed(2)} s in, the ${part} turns by ${TURN(ways[i - 1][part], ways[i][part]).toFixed(0)}° in one picture`);
       assert.ok(Math.abs(TURN(ahead.head, met.head)) < Math.max(5, Math.abs(aside) - 85), `the head is ${TURN(ahead.head, met.head).toFixed(0)}° off the partner`);
       assert.ok(TURN(ahead.trunk - aside, met.trunk) * Math.sign(aside) > 25, `the trunk has turned by ${TURN(ahead.trunk - aside, met.trunk).toFixed(0)}°`);
-      const gap = apart(near(fs, ends[0])); assert.ok(gap < MET[move] + 0.04, `the palms are ${(gap * 100).toFixed(0)} cm from each other`);
+      // (one who is behind them: no hand goes round there, it stops where the arm does)
+      const gap = apart(near(fs, ends[0])); assert.ok(gap < (Math.abs(aside) > 100 ? 0.4 : MET[move] + 0.04), `the palms are ${(gap * 100).toFixed(0)} cm from each other`);
       const far = furthest(fs); assert.ok(far.m < 0.13, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
     });
   }

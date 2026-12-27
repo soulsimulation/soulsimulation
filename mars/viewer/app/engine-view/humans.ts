@@ -2219,7 +2219,10 @@ export class HumanViews {
         const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
         // #11263: the hand of one who greets another goes to where the two meet, held as the act has it
         if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(toF,g[0]).addScaledVector(toR,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
-          const goal=way(m.off,m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position));meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
+          const place=m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position);
+          // (#11302: no hand goes round behind the back: the place as far round as the arm goes, short of the other's hand)
+          if(aside?.short)place.sub(h.position).applyAxisAngle(UP,-aside.short).add(h.position);
+          const goal=way(m.off,place);meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
         if (t.y < floor) t.y = floor;
