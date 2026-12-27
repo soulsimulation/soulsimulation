@@ -47,8 +47,8 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
   const burns = new Set((Array.isArray(table) ? (table as LookRow[]) : []).filter((r) => r?.do === 'flame').map((r) => r.part));
   const found: { at: [number, number, number]; rgb: number[]; side: number; weight: number; part: string | null }[] = [];
   for (const s of shapes as readonly Shape[]) {
-    const fire = typeof s.role === 'string' && burns.has(s.role), at = nums(s.at);
-    const glow = typeof s.glow === 'number' ? s.glow : fire || s.material === 'emissive' ? 1 : 0;
+    const fire = s.role === 'flame' || (typeof s.role === 'string' && burns.has(s.role)), at = nums(s.at);
+    const glow = fire ? 1 : typeof s.glow === 'number' ? s.glow : s.material === 'emissive' ? 1 : 0;
     if (glow <= 0 || at.length !== 3 || s.when !== undefined) continue;
     const named = typeof s.tint === 'string' ? palette[s.tint] : undefined, own = typeof s.color === 'string' ? s.color : undefined;
     const c = fire ? FIRE : [named, own].find((x) => x && HEX.test(x)) ?? '#ffe9c4';

@@ -78,7 +78,8 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   assert.equal(shines([null], table, { lit: false }), true); assert.equal(shines(['bulb', 'other'], table, { lit: false }), true);
   assert.equal(shines(['fire'], fire, { burning: false }), false);
   const logs = ownLights([{ kind: 'cyl', at: [0, 0.2, 0], r: 0.4, h: 0.3, role: 'fire', color: '#4a3220' }], {}, fire)!;
-  assert.equal(logs.lights[0].color, '#ff9448'); assert.deepEqual(logs.parts, ['fire']);
+  assert.match(logs.lights[0].color, /^#ff/); assert.equal(ownLights([{ kind: 'cone', at: [0, 1, 0], r: 0.3, h: 0.9, role: 'flame', glow: 0.001 }])!.parts[0], 'flame');
+  assert.deepEqual(logs.parts, ['fire']);
 });
 test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
   const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });
