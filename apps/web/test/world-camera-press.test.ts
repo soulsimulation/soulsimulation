@@ -9,12 +9,15 @@ import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
 // #10949, what you press is what you turn round: the page's own parts (WorldNavigation, OrbitControls, WorldRtsCamera, the ground
 // clamp), wired and stepped in LiveWorld's order. "The same place" is at most 1 px and 0.05 m from the point that was pressed.
 const W=1600,H=900,FRAME=1/60;
+// (#11223: a page has its own clock, one frame later each frame. The page's code works a number of ms a frame at a mesh's cells: by
+// the machine's clock a slow machine got less of them ready in a frame, and the wheel went to another point.)
+const machine=performance.now;
 type Ground=(x:number,z:number)=>number;
 type Box=readonly [x:number,z:number,w:number,h:number,d:number];
 const flat:Ground=()=>0,hills:Ground=(x,z)=>4*Math.sin(x*.06)*Math.cos(z*.05)+2*Math.sin(z*.11);
 const HOUSES:Box[]=[[6,4,9,6,8],[-22,-14,10,12,10],[26,-30,8,5,8]];
 function page({ground=flat,boxes=[],eye=[0,31,70],target=[0,0,0],mode='manual'}:{ground?:Ground;boxes?:Box[];eye?:number[];target?:number[];mode?:NavigationContext['mode']}={}){
-  cameraGround.bindGround(ground,ground);
+  let ms=0;performance.now=()=>ms;cameraGround.bindGround(ground,ground);
   const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,activeElement:null as unknown,hidden:false,querySelector:()=>null}),captured=new Set<number>();
   const canvas:any=Object.assign(new EventTarget(),{ownerDocument:doc,style:{},dataset:{},clientWidth:W,clientHeight:H,getRootNode:()=>doc,
     focus(){if(doc.activeElement===canvas)return;doc.activeElement=canvas;canvas.dispatchEvent(new Event('focus'));},blur(){doc.activeElement=null;canvas.dispatchEvent(new Event('blur'));},
@@ -35,7 +38,7 @@ function page({ground=flat,boxes=[],eye=[0,31,70],target=[0,0,0],mode='manual'}:
   let shot:(()=>void)|null=null;
   const f={camera,rts,now,canvas,send,things,get controls(){return controls;},
     /** One frame in LiveWorld's order; `shot` stands for Broadcast setting the camera. */
-    frame(n=1){for(let i=0;i<n;i++){navigation.update(FRAME);rts.update(FRAME);controls.update();rts.afterControls();if(now.mode==='broadcast')shot?.();
+    frame(n=1){for(let i=0;i<n;i++){ms+=FRAME*1000;navigation.update(FRAME);rts.update(FRAME);controls.update();rts.afterControls();if(now.mode==='broadcast')shot?.();
       const raised=cameraGround.apply(camera,scene);if(raised>0&&!rts.raised(raised))camera.lookAt(controls.target);camera.updateMatrixWorld();}},
     broadcast(s:()=>void){shot=s;},
     under(x:number,y:number){const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x/W*2-1,1-y/H*2),camera);return r.intersectObjects(things.children,false)[0]?.point??null;},
@@ -57,7 +60,7 @@ function page({ground=flat,boxes=[],eye=[0,31,70],target=[0,0,0],mode='manual'}:
       const d=rts.pivot.distanceTo(world);assert.ok(d<=.05,`${what}: ${d.toFixed(3)} m from the pressed point`);assert.ok(controls.target.distanceTo(rts.pivot)<1e-6,what);
       assert.ok(Math.abs(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).y)<1e-9,`${what}: level`);
       const g=ground(camera.position.x,camera.position.z);assert.ok(camera.position.y>=g+CAMERA_GROUND_MARGIN-1e-6,`${what}: never underground`);},
-    done(){rts.dispose();navigation.dispose();controls.dispose();cameraGround.bindGround(undefined);}};
+    done(){rts.dispose();navigation.dispose();controls.dispose();cameraGround.bindGround(undefined);performance.now=machine;}};
   f.frame(2);return f;
 }
 const still=(f:ReturnType<typeof page>,v:{q:THREE.Quaternion;p:THREE.Vector3},what:string)=>{assert.ok(f.turned(v)<1e-4,`${what}: the view turned ${f.turned(v)} degrees`);assert.ok(f.camera.position.distanceTo(v.p)<1e-9,`${what}: the eye moved`);};
@@ -303,7 +306,8 @@ test('#10950 a large mesh that changes every frame does not hold the wheel up: a
 });
 
 test('#10950 the wheel at a house of 1.5 million triangles, not prepared yet: its box stands in, the eye stops before it',()=>{
-  for(const n of [300,600]){const f=page({eye:[0,20,60],target:[0,4,0]});try{
+  for(const n of [300,600]){const f=page({eye:[0,20,60],target:[0,4,0]});let t=0;try{
+    performance.now=()=>t+=5;  // no frame finishes the house's cells
     const m=new THREE.Mesh(new THREE.BoxGeometry(20,12,10,n,n,8),new THREE.MeshBasicMaterial());m.position.set(0,6,0);f.things.add(m);f.things.updateMatrixWorld(true);
     for(let i=0;i<40;i++)f.wheel(W/2,H/2,-120,1,1);f.frame(60);assert.ok(f.camera.position.z>5&&f.camera.position.distanceTo(f.rts.pivot)>=NEAR_LIMIT-.01,`${n}: ${f.camera.position.toArray()}`);
   }finally{f.done();}}
@@ -316,6 +320,7 @@ test('#10950 a land mesh that is not prepared is no box: over a valley the wheel
     for(let i=0;i<60;i++){f.send(f.canvas,'wheel',W/2,H/2,{deltaY:-120});on();}for(let i=0;i<60;i++)on();assert.ok(f.rts.pivot.y<2&&f.camera.position.y<20,`eye ${f.camera.position.toArray()}, pivot ${f.rts.pivot.toArray()}`);
   }finally{performance.now=now;f.done();}
   const g=page({eye:[0,60,2],target:[0,0,0]});try{
+    performance.now=()=>t+=5;
     const m=new THREE.Mesh(new THREE.BoxGeometry(20,12,10,600,600,8),new THREE.MeshBasicMaterial());m.position.set(0,6,0);g.things.add(m);g.things.updateMatrixWorld(true);
     for(let i=0;i<40;i++)g.wheel(W/2,H/2,-120,1,1);g.frame(60);assert.ok(g.camera.position.y>12,`${g.camera.position.toArray()}`);
   }finally{g.done();}

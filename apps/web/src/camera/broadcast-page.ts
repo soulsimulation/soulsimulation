@@ -13,7 +13,7 @@ import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
-import { Moves, want, type MoveKind } from './broadcast-moves.ts';
+import { Moves, SlowLens, want, type MoveKind } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
@@ -51,6 +51,8 @@ export class BroadcastStage {
   /** #5765: the pans and gentle zooms on top of the planner's pose; the planner's own last pose (it is handed back
    *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
   private readonly moves: Moves;
+  /** #11216: the lens as drawn, on every path (WorldBroadcast.ts asks it last of all). */
+  readonly slow = new SlowLens();
   private planned: Pose | null = null; private moved: Pose | null = null;
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
   /** #6577: the last beat was a move round the story: the next planned beat starts from the planner's own last view. */

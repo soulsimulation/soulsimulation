@@ -267,7 +267,11 @@ pub(crate) fn start(
                     a.insert(wire::ASK, n);
                     names::attach(&mut a, &public_names);
                     // #3703: the public words of the text references these records hold.
-                    names::attach_words(&mut a, &|r| public_words(&library_words, &text, r));
+                    // #11111: and those of the file the world was opened from.
+                    names::attach_words(&mut a, &|r| {
+                        public_words(&library_words, &text, r)
+                            .or_else(|| names::given_words(&public_names, r))
+                    });
                     if let Ok(frame) = encode(&Value::Map(a)) {
                         let _ = reply.send(frame);
                     }

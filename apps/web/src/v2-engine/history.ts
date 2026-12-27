@@ -18,6 +18,7 @@ import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
+import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
@@ -288,14 +289,9 @@ export class V2History {
   stop(): void { this.worker?.terminate(); this.worker = null; }
 }
 
-/** K3: how fast the page plays recorded time (1, 2, 4 or 8 times the world's); LiveWorld's replay reads it. */
-let speed = 1;
-export const playSpeed = () => speed;
-export const setPlaySpeed = (x: number) => { speed = [1, 2, 4, 8].includes(x) ? x : 1; };
+export { playSpeed, setPlaySpeed, v2History } from './history-now.ts';
 
 /** The page's past-time source while it shows a moved world (LiveWorld's rewind asks it first), else null. */
-let current: V2History | null = null;
-export const setV2History = (h: V2History | null) => { current?.stop(); current = h; setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
-export const v2History = () => current;
+export const setV2History = (h: V2History | null) => { v2History()?.stop(); keepHistory(h); setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
 /** #5006 row 14: the world's history export, absolute (God Mode's edit log reads its event index), or null. */
-export const v2HistoryBase = () => (current ? new URL(current.base, location.href).href : null);
+export const v2HistoryBase = () => { const h = v2History(); return h ? new URL(h.base, location.href).href : null; };
