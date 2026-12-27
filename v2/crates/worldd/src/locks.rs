@@ -314,7 +314,8 @@ impl Door<'_> {
     fn ends(&self, ty: &str) -> BTreeSet<Id> {
         // Named by the entry's kind, as `sim::forms::part_of` has it: a thing may borrow another kind's entry (#7333).
         let kind = word(self.entry, "kind");
-        let ty = replica::audience::link_type(kind.as_deref().unwrap_or(self.n.kind().as_str()), ty);
+        let ty =
+            replica::audience::link_type(kind.as_deref().unwrap_or(self.n.kind().as_str()), ty);
         if let Some(owner) = owner_by_mark(self.tree, self.id, self.entry, &ty) {
             return owner.into_iter().collect();
         }
@@ -359,7 +360,9 @@ impl Door<'_> {
             Some("within_reach" | "not_in_hand") => true,
             // A hand that is free, not one with a key in it.
             Some("hand") => need.get("free").or(need.get("empty")).is_some(),
-            Some("linked") if actor => return link().map_or(May::These(BTreeSet::new()), May::These),
+            Some("linked") if actor => {
+                return link().map_or(May::These(BTreeSet::new()), May::These);
+            }
             Some("linked") => link().is_some_and(|l| !l.is_empty()),
             Some("unlinked") if !actor => link().is_some_and(|l| l.is_empty()),
             _ => false,

@@ -540,8 +540,9 @@ pub fn owner_by_mark(
             match owner {
                 Some(Owner::Soul(soul)) => Some(vec![soul]),
                 Some(_) => Some(Vec::new()),
-                None => matches!(f.get(&F_ACCESS), Some(crate::encode::Value::Uint(2)))
-                    .then(Vec::new),
+                None => {
+                    matches!(f.get(&F_ACCESS), Some(crate::encode::Value::Uint(2))).then(Vec::new)
+                }
             }
         })
 }

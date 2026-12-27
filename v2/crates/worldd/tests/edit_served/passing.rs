@@ -431,14 +431,13 @@ async fn i11442_a_locked_gate_keeps_out_whoever_may_not_unlock_it() {
     }
 }
 
-/// The Soul whose body `body` is.
+/// The Soul whose body `body` is; the body itself where the world was seeded with no Soul apart from it.
 fn soul_of(w: &Seeded, body: Id) -> Id {
     let (copy, _) = served_copy_by(w, &mut |_, _| ());
     let t = copy.tree();
     let mut of = t.links_at(body).iter();
-    of.find(|e| t.ty(e).as_str() == "souls:body-of")
-        .expect("a Soul's body")
-        .other
+    let soul = of.find(|e| replica::world_model::plain(t.ty(e).as_str()) == "souls:body-of");
+    soul.map_or(body, |e| e.other)
 }
 
 /// Two Souls at the gates of a [`Yard`], each on a socket of its own.
@@ -465,7 +464,10 @@ impl Two {
         let (s, n) = (&mut self.s[k], self.n[k]);
         walk(s, &y.w, self.who[k], n, to[0] * M, to[1] * M);
         let got = socket_end(s);
-        println!("Soul {k} to {to:?}: {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "Soul {k} to {to:?}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         got.reason
     }
 
@@ -473,7 +475,10 @@ impl Two {
     fn acts(&mut self, y: &Yard, k: usize, verb: &str, on: Id) -> String {
         self.n[k] += 1;
         let got = asks(&mut self.s[k], &y.w, self.who[k], self.n[k], verb, Some(on));
-        println!("Soul {k} {verb}: {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "Soul {k} {verb}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         got.reason
     }
 }

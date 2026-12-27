@@ -63,16 +63,16 @@ pub(super) fn gate_with(sections: &str, locks: &str) -> Vec<u8> {
 
 /// A gate of these `forms`, that counts how often it is `rung`, with its owner and whoever holds it open.
 pub(super) fn gate_of(forms: &str) -> Vec<u8> {
-    let state = |n: u64, of: &str| {
-        format!(r#"{{"n":{n},{of},"audience":{{"rule":"everyone"}}}}"#)
-    };
-    let link = |n: u64| {
-        format!(r#"{{"n":{n},"from":"soul","most":1,"audience":{{"rule":"everyone"}}}}"#)
-    };
+    let state = |n: u64, of: &str| format!(r#"{{"n":{n},{of},"audience":{{"rule":"everyone"}}}}"#);
+    let link =
+        |n: u64| format!(r#"{{"n":{n},"from":"soul","most":1,"audience":{{"rule":"everyone"}}}}"#);
     let text = format!(
         r#"{{"format":"souls-entry/1","kind":"way:gate","owner":"thing","state":{{"open":{},"rung":{}}},"links":{{"owner":{},"holder":{}}},"geometry":{{"bounds_mm":[1460,1320,160],"doorway":"open","parts":{{"door":{{"field":"open","axis":"y","pivot_mm":[-560,0,0],"edge_mm":[575,0,0],"turn_mdeg":{{"true":-90000,"false":0}}}}}}}},"text":{{"by_bells":"Ring the three bells, low to high."}},"forms":{{{forms}}},"looks":{{"model":"look:gate","table":[{{"part":"door","field":"open","do":"rotate","axis":"y","at":{{"true":-90000,"false":0}},"over_us":{OVER}}}]}}}}"#,
         state(OPENS, r#""type":"bool","default":false"#),
-        state(RUNG, r#""type":"int","unit":"count","default":0,"min":0,"max":9"#),
+        state(
+            RUNG,
+            r#""type":"int","unit":"count","default":0,"min":0,"max":9"#
+        ),
         link(1),
         link(2),
     );
@@ -169,7 +169,7 @@ impl Walk {
     }
 
     /// The way Soul `n` would have from `from` to `to`, mm; nobody is put there.
-    pub(super) fn plan_of(&self, n: u64, from: [i64; 2], to: [i64; 2]) -> Result<(), Refusal> {
+    pub(super) fn plan_of(&mut self, n: u64, from: [i64; 2], to: [i64; 2]) -> Result<(), Refusal> {
         let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         let ground = self.w.ground;
         let frame = replica::pose::Frame {

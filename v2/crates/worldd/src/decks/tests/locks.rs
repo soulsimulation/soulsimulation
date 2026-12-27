@@ -473,7 +473,11 @@ fn it_shuts_behind_whoever_it_let_through() {
         w.send(2, [-58_500, 58_500], [-58_000, 72_000]);
         w.go(4_000_000, |_| ());
         assert!(w.at(1)[1] < 61_000 && w.at(2)[1] > 69_000, "{shuts}");
-        assert!(!w.says(OPENS) && !w.turns.is_empty(), "{shuts}: {:?}", w.turns);
+        assert!(
+            !w.says(OPENS) && !w.turns.is_empty(),
+            "{shuts}: {:?}",
+            w.turns
+        );
         kept_out(&mut w, 2, OUTSIDE, MIDDLE);
         if !shuts.contains("holder") {
             continue;
