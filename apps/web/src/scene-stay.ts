@@ -342,8 +342,9 @@ export class SceneStay {
         const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
         if (backs) { back = BACK; is = { ...is, worth: is.worth - (1 - BACK) * is.seen }; }
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
+        // (nobody of them is left in the room: nothing to wait for there)
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
-        search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
+        search = was.badAt !== null && now - was.badAt >= (ids.length || room === OPEN ? WORSE : HOLD.lost) && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         if (search && !ids.length) { room = first(); ids = within(room); }

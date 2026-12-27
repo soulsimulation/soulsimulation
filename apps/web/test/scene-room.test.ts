@@ -194,9 +194,13 @@ test('somebody is hidden from everywhere: the place stands, a better one is aske
   w.play(5); const plain = w.inner.rendered.reach; w.inner.rendered.reach = (a, b) => (dark && Math.hypot(b[0]! - w.frame.ada!.p[0]!, b[2]! - w.frame.ada!.p[2]!) < .4 ? 0 : plain(a, b)); dark = true; asked = 0;
   assert.deepEqual(cuts(w.play(60)), []); assert.ok(asked >= 4 && asked <= 6, `${asked}`); dark = false; const p = w.at(), h = w.frame.ada!.p; w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); assert.equal(cuts(w.play(14)).length, 1); assert.ok(w.sees(w.at(), 'ada')); w.close();
 });
-test('they walk out of the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
+test('they walk out of the room: after 1 to 2 s, not on an empty room for longer, the picture is where they are, with a cut; the planner films again', async () => {
   const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
-  assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
+  assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 1 && at[0]! - t <= 2.2, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
+});
+test('one goes out and the other stays, or both are out for less than a second: the room is not left', async () => {
+  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); w.play(.9); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to); assert.deepEqual(cuts(w.play(5)), []);
+  w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); assert.ok(w.play(12).every((r) => w.inside(r.pose.position))); w.close();
 });
 // #11109: under the open sky, the same for several who stand or sit together
 const LAWN: Who = { ada: { at: [30, 30], to: [31, 30] }, bo: { at: [31.6, 30], to: [30, 30] }, cy: { at: [30.8, 31.4], to: [30.8, 30] } };
