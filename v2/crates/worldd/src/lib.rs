@@ -60,6 +60,7 @@ pub mod setdown;
 pub mod shipping;
 pub mod shuts;
 pub mod slides;
+mod slot_room;
 pub mod stalled;
 pub mod start;
 mod state_values;

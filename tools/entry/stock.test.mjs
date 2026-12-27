@@ -88,8 +88,8 @@ test('#8421: a stock fills from empty only by something other than its own take'
   assert.equal(F.refillFromEmpty(stall, 'apples', [orchard]), 'test:orchard:harvest', 'another kind\'s act that moves some into it fills it');
 });
 
-test('#8421: no kind and no world starts a copy empty of a stock that nothing but its take refills', () => {
-  const root = new URL('../../', import.meta.url);
+const root = new URL('../../', import.meta.url);
+function stockKinds() {
   const kinds = new Map();
   for (const fam of readdirSync(new URL('content/kinds/', root))) {
     const dir = new URL(`content/kinds/${fam}/`, root);
@@ -99,6 +99,11 @@ test('#8421: no kind and no world starts a copy empty of a stock that nothing bu
       if (typeof e.kind === 'string') kinds.set(e.kind, e);
     }
   }
+  return kinds;
+}
+
+test('#8421: no kind and no world starts a copy empty of a stock that nothing but its take refills', () => {
+  const kinds = stockKinds();
   const all = [...kinds.values()];
   const empty = [];
   for (const e of all) for (const [name, s] of Object.entries(e.stock ?? {})) {
@@ -115,4 +120,31 @@ test('#8421: no kind and no world starts a copy empty of a stock that nothing bu
     }
   }
   assert.deepEqual(empty, [], 'each would hold none for good, its take refused forever');
+});
+
+test('#11241: a kind that has stock cannot stay on a world’s waiting list', () => {
+  const kinds = stockKinds();
+  for (const world of readdirSync(new URL('content/worlds/', root))) {
+    const file = new URL(`content/worlds/${world}/stock.json`, root);
+    if (!existsSync(file)) continue;
+    const stock = JSON.parse(readFileSync(file, 'utf8'));
+    if (!stock.waiting?.length) continue;
+    const rows = stock.map ? JSON.parse(readFileSync(new URL(stock.map, root), 'utf8')).rows : [];
+    for (const {entry, def} of stock.waiting) {
+      const kind = entry ?? rows.find(row => row.def === def)?.entry;
+      if (!kind) continue; // A definition may still be waiting for its first entry.
+      assert.ok(!Object.keys(kinds.get(kind)?.stock ?? {}).length, `${world}: ${kind} already declares stock`);
+    }
+  }
+});
+
+test('#11241: every Eden book stack draws six readable books', () => {
+  const stock = JSON.parse(readFileSync(new URL('content/worlds/eden/stock.json', root), 'utf8'));
+  const stack = stockKinds().get('eden:book_stack');
+  const rows = stock.rows.filter(r => r.entry === stack.kind && r.stock === 'books');
+  assert.deepEqual(rows.map(r => [r.where, r.count, r.draw?.library]), [[{}, 6, 'books']]);
+  assert.equal(rows[0].count, stack.state[stack.stock.books.count].default);
+  assert.deepEqual(stack.stock.books.carries, ['title', 'first_page']);
+  const library = JSON.parse(readFileSync(new URL(stock.libraries.books, root), 'utf8'));
+  assert.ok(library.books.length >= 6 && library.books.every(row => row.title && row.first_page));
 });

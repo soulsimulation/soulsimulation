@@ -178,7 +178,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Counted, Tally};
+use sim::audit::{Auditor, Counted, Tally, Unchanged};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -2431,7 +2431,7 @@ struct Clock {
     tally: Tally,
     audit: usize,
     /// The auditor's faults, one counted line a name a pass, to the thread that prints them (#3422).
-    audit_out: SyncSender<Counted>,
+    audit_out: SyncSender<(u64, Counted)>,
     faults: u64,
     checkpoints: Option<Checkpoints>,
     /// Log records written, the input records included.
@@ -11388,6 +11388,39 @@ impl Clock {
                 }
             }
         }
+        // #10932: what the steps offered in this tick is each giver's own give, in the order the steps were done, asked
+        // of the same rules as one its client sends. Its entries are its act's: written, or refused, with them.
+        for o in self.forms.forms.take_offered() {
+            let Some(e) = self.engine.as_ref() else {
+                break;
+            };
+            let live = self.replica.tree();
+            let written = e.as_written(live);
+            let tree = written.as_ref().unwrap_or(live);
+            let Some(a) = e.give_of_step(tree, &o, now) else {
+                continue;
+            };
+            let made = match self.hidden_acted(tree, &a, false) {
+                Some(gone) => Err(acts::gone_words(gone)),
+                None => match (self.engine.as_mut(), self.bodies.as_mut()) {
+                    (Some(e), Some(b)) => e
+                        .act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        )
+                        .map(|()| e.give_made(o))
+                        .map_err(|t| t.refusal.to_string()),
+                    _ => continue,
+                },
+            };
+            if let Err(why) = made {
+                eprintln!("worldd: a step's offer was not made: {why}");
+            }
+        }
         acts.append(&mut self.engine_acts);
         for a in acts {
             let Some(o) = self.open.get_mut(&a.id) else {
@@ -11639,7 +11672,7 @@ impl Clock {
         }
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
-            e.gives_written();
+            e.gives_written(|b| self.forms.acting(b));
         }
         // #11331: what acts begun before the start still reserve, each in a part of its own as below.
         for e in self.forms.freed(self.replica.tree(), now) {
@@ -14196,7 +14229,7 @@ impl Clock {
         self.tally.add(&slice.faults);
         if slice.pass_ended {
             for c in self.tally.end() {
-                match self.audit_out.try_send(c) {
+                match self.audit_out.try_send((self.auditor.passes, c)) {
                     Ok(()) => AUDIT.sent(),
                     Err(_) => AUDIT.dropped(),
                 }
@@ -14605,13 +14638,17 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
 
 /// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
 /// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
-/// any line the clock dropped while this thread was behind, how many. A blocked stderr holds this thread, and the
-/// process's stderr lock with it. A write that fails is passed over, so this thread outlives a closed stderr. A drop
-/// happens only while the queue is full, so a line read after it always says it.
-fn print_audit(faults: Receiver<Counted>) {
+/// any line the clock dropped while this thread was behind, how many. A line that says what the pass before said is not
+/// written again ([`Unchanged`], #11380): a fault that stands is written once, and again when it changes. A blocked
+/// stderr holds this thread, and the process's stderr lock with it. A write that fails is passed over, so this thread
+/// outlives a closed stderr. A drop happens only while the queue is full, so a line read after it always says it.
+fn print_audit(faults: Receiver<(u64, Counted)>) {
     let mut said = 0;
-    for f in faults {
-        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+    let mut said_last = Unchanged::default();
+    for (pass, f) in faults {
+        if said_last.news(pass, &f) {
+            let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
+        }
         AUDIT.printed();
         let dropped = AUDIT.drops();
         if dropped > said {
@@ -17672,6 +17709,11 @@ fn edit_checker(
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
                                 .and_then(|c| {
                                     crate::made_things::checked(&c.edit, &entries, copy.tree())
+                                        .map(|()| c)
+                                })
+                                // No slot is left with more things than it holds (#11380).
+                                .and_then(|c| {
+                                    crate::slot_room::within(&c.edit, &physical, copy.tree())
                                         .map(|()| c)
                                 })
                                 .map(|c| (basis, update, physical, brought, c))

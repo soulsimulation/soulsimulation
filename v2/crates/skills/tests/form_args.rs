@@ -500,7 +500,7 @@ fn i10154_an_argument_left_out_has_the_value_its_entry_states() {
     let filled = |takes: &str, given: &[(&str, Arg)]| {
         let entry = format!(r#"{{"forms": {{"play": {{"takes": {takes}}}}}}}"#);
         let mut all = args(given);
-        fill_stated(&parse(&entry).expect("JSON"), "play", &mut all);
+        fill_stated(&parse(&entry).expect("JSON"), "play", fixture(7), &mut all);
         all
     };
     let takes = r#"{"from": {"type": "count"}, "piece": {"type": "count", "default": 0},
@@ -511,6 +511,11 @@ fn i10154_an_argument_left_out_has_the_value_its_entry_states() {
         filled(takes, &[]),
         args(&[("piece", Arg::Int(0)), ("for", Arg::Int(60)), side()])
     );
+    // #11272: a thing is who acts, also where a selector stands beside it; one named is kept.
+    let spot = r#"{"spot": {"type": "thing", "default": "me", "select": {"of": "things"}}}"#;
+    let on = |n| [("spot", Arg::Node(fixture(n)))];
+    assert_eq!(filled(spot, &[]), args(&on(7)));
+    assert_eq!(filled(spot, &on(3)), args(&on(3)));
     let given = [("piece", Arg::Int(5)), ("for", Arg::Int(1)), side()];
     assert_eq!(filled(takes, &given), args(&given));
     for wrong in [

@@ -75,6 +75,7 @@ use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
 use replica::intents::{Intent as WireIntent, Target};
+use replica::kinds::newer;
 use replica::kinds::sizes::Build;
 use replica::moves::{Effector, Move};
 use replica::pose::{Quat, Vec3};
@@ -8199,6 +8200,11 @@ impl Acts {
                 continue;
             };
             let entry: &Json = &entry;
+            // #11180: an act with a word this version doesn't know is refused before anybody walks to it.
+            if let Some(word) = newer::of_act(entry, form) {
+                first.get_or_insert(refusal(newer::REFUSED, newer::says(form, word)));
+                continue;
+            }
             // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
             // name before anything starts. One that writes nothing there (a wave) is done as before.
             if *node != body && writes_on_a_body(tree, *node, entry, form) {
@@ -8266,7 +8272,7 @@ impl Acts {
                 continue;
             }
             // #10154: an argument left out that states its value has it, for the needs, the steps and the effects alike.
-            skills::form_runner::fill_stated(entry, form, &mut all);
+            skills::form_runner::fill_stated(entry, form, body, &mut all);
             // A body's slot the caller left out, which the form selects from the thing's free slots, is the free one
             // whose stand point is nearest the body (C19's pick); a thing with none free is refused by name (#3802).
             // One the caller named that another body holds is refused `place-taken`, also before any walk. A seat
