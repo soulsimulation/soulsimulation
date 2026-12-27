@@ -67,7 +67,7 @@ function ownPick(id: string): LibraryPick | undefined {
 }
 
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-down', 'get-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
   ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
 keepOwn(CLIP_BODY, (d) => !!d.clip);
 
@@ -98,6 +98,7 @@ export function libraryPick(c: PickContext): LibraryPick | null {
   switch (a) {
     // #11075: falling asleep where one stands: sitting down on the ground (asleep-pose.ts has the rest), and up again
     case 'sleep': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' };
+    case 'get-down': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' }; // #11275: onto the ground, to sit there awake
     case 'get-up': return { clip: 'GroundSit_Exit', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
     case 'dance': return { clip: 'Dance_Loop', mode: 'loop', body: 'stand' };
     case 'cheer': return { clip: 'Celebration', mode: 'once', fit: 3, body: 'stand' };

@@ -7,6 +7,10 @@ import { UP, armTo, ankleLocal, legTo, place, setWorldQuat, turn, type Arm, type
 
 /** The activities of a sleeper on the ground: asleep, and getting up as it wakes. */
 export const ASLEEP = 'sleep', GETS_UP = 'get-up';
+/** #11275: sitting down on the ground, awake. */
+export const GETS_DOWN = 'get-down';
+/** On the way down to the ground or up from it, or asleep there: by a clip that is played once. */
+export const ONCE_DOWN: ReadonlySet<string> = new Set([ASLEEP, GETS_DOWN, GETS_UP]);
 export type AsleepBody = {
   spine: Spine; legs: Leg[]; arms: Arm[]; holder: THREE.Object3D;
   /** The way it faces, a turn about the vertical; each foot flat on the ground when it faces +x; the ankle's height then. */
@@ -33,7 +37,7 @@ const PRESSED = .03;
 export const asleepWeight = (age: number, up = false) => up ? 1 - S(age / OUT) : S((age - FROM) / CURL);
 
 /** How far the clip it goes down and gets up with is kept on the ground, `age` seconds into it: that clip alone hovers up to 9 cm. */
-export const groundedWeight = (activity: string, age: number) => activity === ASLEEP ? S(age / .3) : activity === GETS_UP ? 1 - S((age - ASLEEP_UP + .3) / .3) : 0;
+export const groundedWeight = (activity: string, age: number) => activity === ASLEEP || activity === GETS_DOWN ? S(age / .3) : activity === GETS_UP ? 1 - S((age - ASLEEP_UP + .3) / .3) : 0;
 
 /** One share per Soul in [0, 1), a different one for each `salt`. */
 const share = (id: string, salt: number) => { let h = 2166136261 ^ salt; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 4294967296; };
