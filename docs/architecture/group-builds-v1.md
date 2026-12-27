@@ -101,6 +101,19 @@ taken in hand, lifted, turned or lowered is something done, and so is a carrier 
 places count anew once the number of parts in it changes or it had other words. Its words change every 10 s at most. That
 only says it: nobody is moved and nothing is given up for it. The words go once something gets done.
 
+A build whose crew holds a part and gets nothing done with it finds its own way out, whatever stopped it and whatever it
+says of it (#11485). After 15 s its members with empty hands who stand where it works walk clear by any way there is for
+them, and the crew stands until they have, 20 s at most. After 30 s the crew carries the part, still held, back to where
+it lay, or to the nearest bare level ground within 10 m that the build doesn't need, and sets it down there. The place is
+passed over until something about it has changed, or for a minute, then for two, four and so on, half an hour at most.
+Another crew of the build is asked first. Where there
+is no such ground the build says so once, the crew holds the part and its ordinary step goes on being asked, and the
+ground is looked over again after a minute, then two, four and so on. None of it while the build waits
+for somebody who isn't in it or for more to join, nor while its crew is at something, however long that takes; one who
+holds a standing part and comes to stand elsewhere has got something done too. A crew that takes an assembly apart does
+the same, and its part then lies there, out of its place. Each time,
+`souls:member-waiting` says `member.backs-out`: what is done, how long nothing had got done, and which step had failed.
+
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
