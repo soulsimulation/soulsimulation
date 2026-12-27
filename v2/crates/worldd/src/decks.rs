@@ -32,18 +32,21 @@ use replica::kinds::ways::{Border, Deck};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{Handle, NodeRef, Tree};
+use replica::tree::{Handle, NodeRef, Rules, Tree};
 use replica::world_model::{Audience, plain};
 use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
-use sim::edit::safety::{self, Guard, Who};
+use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{
     F_DOORWAYS, F_LINE, F_OPEN_DOOR_LINK, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to,
 };
+use sim::links::Doors;
+use sim::walk::town::Town;
 use sim::walk::water::WALKER;
 use skills::wear::Catalogue;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 /// Where a floor stands in its thing.
 const ORIGIN: Spot = Spot {
@@ -466,11 +469,54 @@ pub fn at_start(
 /// The Souls of a world as a start finds them, and the size of each body that is not of the usual one.
 type Bodies<'a> = (&'a [Who], &'a BTreeMap<Id, Size>);
 
+/// What tells the service manager that a start goes on (the binary's `progress`, #4013), which ends one that says nothing for
+/// half a minute. Unset, as in a test, nobody is told.
+pub static GOES_ON: OnceLock<fn()> = OnceLock::new();
+
+fn goes_on() {
+    if let Some(say) = GOES_ON.get() {
+        say();
+    }
+}
+
+/// The ground of a world as a start judges what it gives it: cut whole once, as the start itself cuts it, for each size of
+/// body there is, and at each look only where that look changes it. A look that cuts both sides whole takes seconds in a
+/// large world, for each size, and a start takes several.
+struct Looks<'a> {
+    of: (&'a Tree, &'a Header),
+    town: Town,
+    sizes: BTreeSet<Size>,
+}
+
+impl<'a> Looks<'a> {
+    fn new(of: (&'a Tree, &'a Header), ground: Id, sizes: BTreeSet<Size>) -> Result<Self, String> {
+        goes_on();
+        // Nobody walks on it, so no door is asked of it.
+        let doors = Doors::new(of.1.clone(), Rules::default(), of.0.next());
+        let (tree, threads) = (of.0.frozen(), sim::ground::START_THREADS);
+        let all = sizes.iter().copied();
+        let (town, _) = Town::with_planner_classes_on(tree, ground, doors, threads, all)?;
+        goes_on();
+        Ok(Looks { of, town, sizes })
+    }
+
+    /// The guard of the world with `effects`, for each size of body.
+    fn at(&self, effects: Vec<Effect>) -> Result<BTreeMap<Size, Guard>, String> {
+        let (tree, header) = self.of;
+        let part = part_of(tree, header, effects)?;
+        let (known, sizes) = (Known::of(&self.town), self.sizes.iter().copied());
+        let (one, mut all, _) = safety::guard_kept_classes(tree, header, &part, &known, sizes)?;
+        all.insert(Size::Standard, one);
+        goes_on();
+        Ok(all)
+    }
+}
+
 /// How many of the things it gives boxes each look of a start ([`stand_up`]) leaves open for each who is shut in
 /// ([`leave_open`]): one, and one more where one ring stands in another. More only where those did not do, since who is
 /// shut in may be a bed, which never walks away: it is not to keep every other one in the world open. The most looks,
-/// too: each cuts the world's ground twice for each size of body there is.
-const LEFT_OPEN: [usize; 5] = [1, 1, 8, 64, 512];
+/// too.
+const LEFT_OPEN: [usize; 10] = [1, 1, 2, 4, 8, 16, 32, 64, 128, 512];
 /// The most boxes one start gives: they go into one record of the log, with whatever else that start writes.
 const GIVEN_MOST: usize = 20_000;
 
@@ -628,19 +674,22 @@ fn given_boxes(
         let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
         by_size.entry(size).or_default().push(w.clone());
     }
+    if given.is_empty() {
+        return Ok((given, left));
+    }
+    let sizes = by_size.keys().copied().collect();
+    let looks = Looks::new((tree, header), ground, sizes)?;
     for most in LEFT_OPEN {
         if given.is_empty() {
             return Ok((given, left));
         }
-        let effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
-        let part = part_of(tree, header, effects)?;
+        let guards = looks.at(standing(tree, &given, 0).map_err(|e| e.to_string())?)?;
         // Each that stays open, with why: one with somebody's home in it and a Soul does for the home.
         let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
-        for (size, bodies) in by_size.iter().filter(|b| !b.1.is_empty()) {
-            let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
-            let mut shut = guard.judge(bodies);
+        for (size, guard) in &guards {
+            let mut shut = guard.judge(by_size.get(size).map_or(&[][..], |b| b));
             shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
-            for (id, soul) in leave_open((tree, ground), &given, (&guard, *size), &shut, most) {
+            for (id, soul) in leave_open((tree, ground), &given, (guard, *size), &shut, most) {
                 let why = out.entry(id).or_default();
                 *why = why.or(home.contains(&soul).then_some(soul));
             }

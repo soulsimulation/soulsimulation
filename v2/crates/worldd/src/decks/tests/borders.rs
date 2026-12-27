@@ -366,6 +366,29 @@ fn a_start_shuts_nobodys_bed_in_while_its_soul_is_out() {
     assert_eq!((given, left), (vec![home, bare], BTreeMap::new()));
 }
 
+thread_local! {
+    /// How often a start on this thread said that it goes on.
+    static SAID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A start that looks says that it goes on, before its ground is cut whole and after that and each look, so nobody ends it
+/// for being silent; and each look cuts only what it changes. One with nothing to look at cuts nothing.
+#[test]
+fn a_start_says_that_it_goes_on_and_cuts_its_ground_whole_once() {
+    GOES_ON.get_or_init(|| || SAID.set(SAID.get() + 1));
+    let spent = |w: &W| {
+        let was = (SAID.get(), safety::cuts());
+        let left = starts(w, &[]).1.len();
+        (left, SAID.get() - was.0, safety::cuts() - was.1)
+    };
+    let mut w = W::new();
+    assert_eq!(spent(&w), (0, 0, 0));
+    w.old(&RING);
+    w.bed();
+    // Two looks: one finds the bed shut in, and one that nobody is.
+    assert_eq!(spent(&w), (1, 4, 2));
+}
+
 /// What shuts a bed in is what stays open, however many stand nearer to it, and one bed keeps no other thing of the world
 /// open: a garden with hedges round its bed, in one ring and in two.
 #[test]
