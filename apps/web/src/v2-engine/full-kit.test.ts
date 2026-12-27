@@ -56,6 +56,14 @@ test('a glow lights the ground in its colour, a pinprick does not, near ones are
   assert.ok(one.lights[0].range > 5 && one.lights[0].range <= 14);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }]), null);
   assert.equal(ownLights([{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1] }]), null);
+  // a hanging strand shines from where it hangs, not from where its thing stands
+  const strand = ownLights([{ kind: 'sweep', at: [0, 0, 0], path: [[2, 3, 0], [2, 1, 0]], r: 0.03, glow: 1 }])!;
+  assert.deepEqual(strand.lights[0].at, [2, 2, 0]);
+  // two dozen beads are not a floodlight
+  assert.ok(ownLights(Array.from({ length: 24 }, (_, i) => ({ kind: 'sphere', at: [0.01 * i, 0.8, 0], r: 0.015, glow: 1 })))!.lights[0].range < 6);
+  // two colours of neon are two lights, and beads are dimmer than a lamp's bulb
+  assert.deepEqual(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 1 }, { kind: 'sphere', at: [0.7, 1, 0], r: 0.3, color: '#2070ff', glow: 1 }])!.lights.map((l) => l.color).sort(), ['#2070ff', '#ff3c00']);
+  assert.ok(parseInt(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.05, color: '#ffffff', glow: 1 }])!.lights[0].color.slice(1, 3), 16) < 128);
   const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
   assert.ok(ownLights(row)!.lights.length <= 8);
   assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
