@@ -114,7 +114,7 @@ pub(crate) fn on_floor(
 /// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
 /// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
 /// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
-fn entry_of<'a>(
+pub(crate) fn entry_of<'a>(
     tree: &Tree,
     entries: &'a Json,
     kind: &str,
