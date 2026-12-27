@@ -437,6 +437,22 @@ test('two who talk: a beat that goes on from one to the other is not cut to from
   assert.ok(cuts > 20, `only ${cuts} cuts`); assert.deepEqual(bad, []);
 });
 
+test('two who talk, each filmed alone: the camera keeps its side of their line over the beats', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = []; let cuts = 0;
+  const souls = [[-0.7, 0, 0], [0.7, 0, Math.PI]];
+  for (const off of [30, 60, 90, 120, 150]) for (const up of [1, -1]) {
+    const a = (off * up * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30; let view = { eye: [Math.cos(a) * 5, 1.6, Math.sin(a) * 5] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, side = 0;
+    for (let i = 0; i < 80 * 30; i++) {
+      const on = Math.floor(i / 450) % 2, p: Vec3 = [souls[on][0], 0, souls[on][1]];
+      const pose = planner.update(i * dt, dt, { kind: 'soul', members: [{ id: `s${on}`, p, future: [], facing: souls[on][2] }], talk: { id: 's', line: 0, at: [0, 0] }, direct: true, lens: 45, first: { p, share: 0.42 } }, view);
+      const v = Math.sin(Math.atan2(pose.eye[2], pose.eye[0])), now = Math.abs(v) < Math.sin((20 * Math.PI) / 180) ? 0 : Math.sign(v);
+      if (pose.cut && i) { cuts++; if (now * side < 0) bad.push(`from ${off * up}, ${(i * dt).toFixed(1)} s`); }
+      side = now || side; view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+  }
+  assert.ok(cuts > 10, `only ${cuts} cuts`); assert.deepEqual(bad, []);
+});
+
 /** How many of `souls` (`[x, z, facing]`) turn their face to within 75 degrees of `eye`. */
 const facesTo = (eye: readonly number[], souls: readonly number[][]) => souls.filter(([x, z, f]) => { const d = Math.atan2(eye[2] - z, eye[0] - x) - f; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= (75 * Math.PI) / 180; }).length;
 

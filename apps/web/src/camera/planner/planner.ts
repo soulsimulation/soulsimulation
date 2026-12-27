@@ -33,7 +33,7 @@
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
+import { type Direct, INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
 import { onScreen } from '../broadcast-moves.ts';
 import { low, on, STANDS, type Stature } from '../stature.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
@@ -225,7 +225,7 @@ export class FollowPlanner {
   private arrivingSince: number | null = null; private roamSince: number | null = null; private coveredSince: number | null = null;
   /** C19: this frame's scene (`SubjectIn.scene`), its id, and the side of its line the camera took (-1, 1; 0 before
    *  one is taken). The side outlives a change of subject within the scene; a new scene id clears it. */
-  private sceneIn: SceneIn | null = null; private sceneId: string | null = null; private sceneSide = 0; private sceneRef = 0;
+  private sceneIn: SceneIn | null = null; private sceneId: string | null = null; private lineIn: Pick<SceneIn, 'id' | 'line' | 'at'> | null = null; private lineId: string | null = null; private sceneSide = 0; private sceneRef = 0;
   /** C21: this frame's subject was set down by Broadcast (`SubjectIn.direct`): no opening high wide of its own. */
   private direct = false;
   /** C21 fix round: this frame's subject has all its Souls in the picture (`SubjectIn.same`, with `direct` only). */
@@ -279,7 +279,7 @@ export class FollowPlanner {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.dull = []; this.blindSince = null;
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = this.blockedSince = null;
-    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.first = null; this.release();
+    this.sceneIn = null; this.sceneId = null; this.lineIn = null; this.lineId = null; this.sceneSide = 0; this.first = null; this.release();
   }
 
   /** #5389: the viewer's hand is let go of: the planner chooses alone again. */
@@ -337,10 +337,17 @@ export class FollowPlanner {
 
   /** C19: the side of the scene's line a shot's camera stands on, seen from the scene's centre (0 without a line). */
   private sceneSideOf(s: Subject, shot: Shot): number {
-    const sc = this.sceneIn;
+    const sc = this.lineIn;
     if (!sc || sc.line === null) return 0;
     const e = eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], tmp2);
     return sideAlong(sc.line, this.sceneSide ? this.sceneRef : sc.line, Math.atan2(e[2] - sc.at[1], e[0] - sc.at[0])).side;
+  }
+  /** #11385: the line of the talk, and the side of it the camera stands on now (nothing within 3 degrees of it): a room's place is
+   *  taken from there. */
+  private lineNow(): Pick<Direct, 'line'> {
+    const l = this.lineIn, e = this.rig.eye; if (!l || l.line === null) return {};
+    const v = Math.sin(Math.atan2(e[2] - l.at[1], e[0] - l.at[0]) - l.line);
+    return Math.abs(v) < Math.sin(3 * DEG) ? {} : { line: { at: l.at, along: l.line, side: Math.sign(v) } };
   }
   /** C19: a shot on the far side of the scene's line from the one the camera took. */
   private crosses(s: Subject, shot: Shot): boolean { return !!this.sceneSide && this.sceneSideOf(s, shot) === -this.sceneSide; }
@@ -475,9 +482,12 @@ export class FollowPlanner {
     this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
     this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
-    if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
+    this.sceneId = this.sceneIn?.id ?? null;
+    this.lineIn = this.sceneIn ?? (this.direct ? input.talk ?? null : null);
+    const talks = !!this.lineIn && this.lineIn.id === this.lineId;
+    if ((this.lineIn?.id ?? null) !== this.lineId) { this.lineId = this.lineIn?.id ?? null; this.sceneSide = 0; }
     // (the line turns as its members move: the side is read against the way along it the camera took its side)
-    if (this.sceneSide && this.sceneIn?.line != null) this.sceneRef = sideAlong(this.sceneIn.line, this.sceneRef, 0).ref;
+    if (this.sceneSide && this.lineIn?.line != null) this.sceneRef = sideAlong(this.lineIn.line, this.sceneRef, 0).ref;
     const s = this.subject = this.model.update(t, dt, input), lens = visibleLens(view);
     // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
@@ -501,7 +511,7 @@ export class FollowPlanner {
     if (only) this.borne = t + OPEN.after; else if (this.fresh || s.jumped) { this.borne = 0; this.dull = []; }
     if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), heads: input.members.map((m) => m.height ?? 1.75), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), heads: input.members.map((m) => m.height ?? 1.75), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut, ...(talks && this.room ? this.lineNow() : {}) } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) { this.only = false; if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
@@ -529,8 +539,8 @@ export class FollowPlanner {
     this.only = false;
     // C19: the camera takes the side of the scene's line its first shot off the line stands on, and keeps it (a high
     // wide is above the scene, and the way down from it chooses; a big scene's high wide is its shot, and takes it)
-    const sided = !!this.sceneIn && this.sceneIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big);
-    if (sided) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.sceneIn!.line!; }
+    const sided = !!this.lineIn && this.lineIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big);
+    if (sided) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.lineIn!.line!; }
     // (#11022: the first shot of other Souls, or after a town view or a stand-in, is cut to when it is farther than the
     // longest move goes at its own speed, whoever chose it: the camera flew there, at up to 31 m/s)
     if (this.abroad && shot !== this.standIn) {
