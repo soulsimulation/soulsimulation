@@ -74,7 +74,13 @@
         {"kind":"box","at":[0,20,0],"size":[2200,40,120],"round":0,"tint":"base"},
         {"kind":"torus","at":[-800,400,0],"r":320,"r2":25,"segments":8,"tint":"steel","yaw":90000,"arc":180000},
         {"kind":"torus","at":[0,400,0],"r":320,"r2":25,"segments":8,"tint":"steel","yaw":90000,"arc":180000},
-        {"kind":"torus","at":[800,400,0],"r":320,"r2":25,"segments":8,"tint":"steel","yaw":90000,"arc":180000}
+        {"kind":"torus","at":[800,400,0],"r":320,"r2":25,"segments":8,"tint":"steel","yaw":90000,"arc":180000},
+        {"kind":"cyl","at":[-800,200,-320],"r":25,"h":400,"segments":8,"tint":"steel"},
+        {"kind":"cyl","at":[-800,200,320],"r":25,"h":400,"segments":8,"tint":"steel"},
+        {"kind":"cyl","at":[0,200,-320],"r":25,"h":400,"segments":8,"tint":"steel"},
+        {"kind":"cyl","at":[0,200,320],"r":25,"h":400,"segments":8,"tint":"steel"},
+        {"kind":"cyl","at":[800,200,-320],"r":25,"h":400,"segments":8,"tint":"steel"},
+        {"kind":"cyl","at":[800,200,320],"r":25,"h":400,"segments":8,"tint":"steel"}
       ],
       "round": 15,
       "palette": {"base":"#5c625f","steel":"#7d8783"},
