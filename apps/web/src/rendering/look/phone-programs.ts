@@ -27,7 +27,7 @@ export class PhonePrograms {
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null, looks: () => boolean = dressed) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun;
     const how = typeof location === 'undefined' ? 'draw' : new URLSearchParams(location.search).get('ahead') ?? 'draw', dress = looks(); // TRIAL: ?ahead=no
     if (dress) try { performance.mark('sim:ahead-none-the-look-comes'); } catch { /* none */ }
-    if (this.first.attach(renderer) && !dress && how !== 'no') { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
+    if (!dress && this.first.attach(renderer) && how !== 'no') { this.ahead = new ProgramsAhead(renderer, scene, camera); this.ahead.go(); }
   }
   /** Until the near world stands: what comes to stand has its programs made meanwhile, and each is drawn with once. */
   private ahead: ProgramsAhead | null = null;
