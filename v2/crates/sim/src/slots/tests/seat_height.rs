@@ -215,6 +215,7 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
         [750_000, 1_500_000],
         [-750_000, 1_500_000],
     ];
+    let hull = hull.map(|[x, z]| [at.x + x, at.z + z]);
     w.slots.footprint(w.chair, vec![hull]);
     let n = get_in(&mut w, Stance::Sit);
     let contact = w.moves.record(n).expect("in progress").ends[0];
