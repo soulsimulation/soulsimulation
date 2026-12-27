@@ -822,17 +822,17 @@ test('#11242: through a give a thing with a handle stays turned beside the forea
 
 /** #11242: how straight a hand's four fingers are: 1 stretched out, less the more they close. */
 const straight = (arm: Arm) => { const at = arm.fingers.map((o) => o.getWorldPosition(new THREE.Vector3())); return [0, 1, 2, 3].reduce((sum, f) => { const [a, b, c, d] = at.slice(f * 4, f * 4 + 4); return sum + a.distanceTo(d) / (a.distanceTo(b) + b.distanceTo(c) + c.distanceTo(d)) / 4; }, 0); };
-test('#11242: a hand that holds something keeps its fingers round it as it reaches, and opens them only as it lets go', async (t) => {
+test('#11242: a hand that gives or takes from hand to hand keeps its fingers round the thing as it reaches, and opens them only as it lets go', async (t) => {
   setHumanGround(() => 0);
   try {
     for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box] of GRIPPED.filter(([, , b]) => b.max[0] - b.min[0] < .2)) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
       const seen: { ms: number; open: number }[] = [], aside = hand === 1 ? -160 : 160;
-      play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside } }, 5, (x) => {
+      play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside }, given: true }, 5, (x) => {
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
         seen.push({ ms: x.ms, open: straight(arm) });
       });
-      // (0.3 s after the take they are round it, and until 0.12 s before it is laid down; between, no picture shows them jump)
-      const round = seen.find((x) => x.ms > 1_000)!.open, held = Math.max(...seen.filter((x) => x.ms > 300 && x.ms < 1_670).map((x) => x.open)), step = Math.max(...seen.map((x, k) => x.ms > 0 && x.ms < 1_900 ? Math.abs(x.open - seen[k - 1].open) : 0));
+      // (a third of a second after it is taken they are round it, and until 0.12 s before it is given; between, no picture shows them jump)
+      const round = seen.find((x) => x.ms > 1_000)!.open, held = Math.max(...seen.filter((x) => x.ms > 330 && x.ms < 1_670).map((x) => x.open)), step = Math.max(...seen.map((x, k) => x.ms > 0 && x.ms < 1_900 ? Math.abs(x.open - seen[k - 1].open) : 0));
       t.diagnostic(`${name}, ${what}: ${round.toFixed(2)} round it, ${held.toFixed(2)} at most while it is held; ${step.toFixed(3)} at most in a frame`);
       assert.ok(held < round + .04, `the fingers open to ${held.toFixed(2)} with the thing in them, ${round.toFixed(2)} round it`);
       assert.ok(step < .07, `the fingers go ${step.toFixed(3)} in one frame`);

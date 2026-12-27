@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A hand that holds something keeps its fingers round it while the arm reaches out to lay it down or give it. A cup with a handle stays beside the forearm as it goes from hand to hand; before, it turned into it. (#11242)
+In a give, both hands keep their fingers round the thing while the arms reach out, and a cup with a handle stays beside the forearm; before, the fingers stood straight and the cup turned into the arm. (#11242)
