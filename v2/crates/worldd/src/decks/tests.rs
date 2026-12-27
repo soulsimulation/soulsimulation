@@ -297,15 +297,19 @@ impl W {
 
     /// The walkers' ground as the clock hands it to the checker, and a Soul on the middle plank of the thing's one floor.
     fn somebody_on(&self, thing: Id) -> (MapBasis, [BuildBasis; 1]) {
-        let town = self.town();
         let floor = self.floors(thing)[0];
         let planks = self.planks(thing);
+        self.somebody_at(floor, self.middle(floor, &planks[planks.len() / 2]))
+    }
+
+    /// The walkers' ground, and a Soul on the floor or ground `floor`, at `at` in its frame.
+    fn somebody_at(&self, floor: Id, at: Vec3) -> (MapBasis, [BuildBasis; 1]) {
+        let town = self.town();
         let frame = replica::pose::Frame {
             node: floor,
             slot: None,
         };
         let (soul, build) = (Id::new(Scope([0x5e; 16]), 2).unwrap(), Build::STANDARD);
-        let at = self.middle(floor, &planks[planks.len() / 2]);
         let moved = town.surfaces[&floor].place_built(soul, frame, at, Quat::IDENTITY, build);
         let family = Family {
             name: Name::new("souls:humanoid").unwrap(),
@@ -705,9 +709,43 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let claims = Value::Array(vec![Value::Array(row.to_vec())]);
     w.set(w.root, edit::claims::F_CLAIMS, claims).unwrap();
     is(
-        prepared(&mut w, &up, helper, Some(claim), &there).err().unwrap(),
+        prepared(&mut w, &up, helper, Some(claim), &there)
+            .err()
+            .unwrap(),
         nobody,
     );
+}
+
+/// A raised path no higher than a step is laid where somebody stands on the open ground, wherever its joints come (#11410):
+/// neither the rule about who an edit buries nor the walkers' ground is against it. One that humps higher there is refused.
+#[test]
+fn a_low_one_is_laid_under_who_stands_on_the_ground() {
+    let mut w = W::new();
+    let low = w.define("boards", Some(r#""deck":{"width_mm":2000}"#));
+    let humped = w.humped.clone();
+    let mut wrong = Vec::new();
+    for (kind, taken) in [(&low, true), (&humped, false)] {
+        for off in [0, 1, 250, 500] {
+            let x = -60_000 + off;
+            let who = borders::stands_at(&w, [-60_000, 56_000]);
+            let (source, there) = w.somebody_at(w.ground, who.pose.position);
+            let lay = w.lay(kind, &[[x - 5_000, 56_000], [x + 5_000, 56_000]]);
+            let by = (w.world.creator, None);
+            let planned = w.planned(vec![lay], by, true).expect("nothing else is against it");
+            let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
+            let buried = sim::edit::commit(&mut live, &mut ids, &planned, &[who], 7);
+            let buried = buried.err().map(|r| (r.name, r.detail));
+            let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
+            let maps = PreparedMaps::prepare_classes(
+                &w.live, &planned, None, ids, &[], &source, &sizes, &there,
+            );
+            let maps = maps.err().map(|r| (r.name, r.detail));
+            if (buried.is_none() && maps.is_none()) != taken {
+                wrong.push((taken, off, buried, maps));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A kind defined in the same edit that lays one gets its floor there and then.
