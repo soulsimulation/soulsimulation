@@ -570,9 +570,9 @@ export class Lens extends Moves {
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
-    // it looked, over `reframe`; a turn of over `snap`, in a room `room`, is a cut, `asked`, but not within `again` seconds of the last)
+    // it looked, over `reframe`; a turn of over `snap`, in a room at a new beat of over `room`, is a cut, `asked`, but not within `again` seconds of the last)
     const hops = !!this.wanted && apart(eye, this.wanted, look) > Math.max(SCALES.hop, SCALES.fast * dt); this.wanted = look;
-    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= (cap < Infinity ? SCALES.room : SCALES.snap))) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
+    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= (cap < Infinity ? turns ? SCALES.room : Infinity : SCALES.snap))) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
     const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
     // (what is left of the difference is added to the look of now, so the picture stays with a Soul that walks on)
     if (x >= 1) this.from = null; else { const w = 1 - ease(x), o = this.from!.off; look = [look[0] + o[0] * w, look[1] + o[1] * w, look[2] + o[2] * w]; }

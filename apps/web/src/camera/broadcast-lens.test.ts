@@ -202,6 +202,18 @@ test('in a room a beat that goes on to another Soul from the same place: up to 4
   }
 });
 
+test('in a room a Soul that runs past close to the camera, with no new beat: the picture does not swing after it', () => {
+  const lens = new Lens(), eye: Vec3 = [0, 1.7, 0], beat = {}; let on: Vec3 = [0.9, 1, -2.4], shown = 45, most = 0, wish = 0, was: Vec3 | null = null;
+  // (it stands for three seconds, and runs; once it is past, the picture turns to it gently)
+  for (let i = 0; i < 6 * FPS; i++) {
+    const p: Vec3 = [0.9, 0, -2.4 + (4 * Math.max(0, i - 3 * FPS)) / FPS], look: Vec3 = [p[0], 1, p[2]]; if (p[2] > 1.2) break;
+    const out = lens.apply({ t: i / FPS, pose: { eye, look, fov: 45, cut: i === 0 }, aspect: 16 / 9, beat, kind: 'member', wide: false, souls: [p], cue: false, most: 58, ...(i ? { shown, on } : {}), ask: { scale: 'M', move: 'still' } });
+    if (i) { most = Math.max(most, angle(eye, on, out.look)); wish += angle(eye, was!, look); }
+    was = look; on = out.look; shown = out.fov;
+  }
+  assert.ok(wish > 90, `it ran through ${wish.toFixed(0)} degrees`); assert.ok(most < 2.5, `at most ${most.toFixed(1)} degrees in one picture`);
+});
+
 test('a scene cut to from the same place, another Soul of it out of the picture, is cut to from a real place eight seconds later; not again where that has no room either', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   for (const room of [true, false]) {
