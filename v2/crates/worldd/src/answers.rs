@@ -463,6 +463,8 @@ pub enum Event {
     PlacesNoneTake(Vec<(Id, bool)>),
     /// The directory's Souls file as it now reads, and where the answers to the intents it causes go (W11b).
     Directory(Box<(Directory, Reply)>),
+    /// What came of the acts a creator had tried (#11555), or why nothing did.
+    Tried(Box<R<Value>>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
     States(Reply),
     /// #5378: a gateway connection's word of whose clients are connected ([`crate::away::PRESENCE`]): the connection,
@@ -1332,6 +1334,8 @@ pub struct Config {
     pub place_classes: Option<crate::place_classes::Served>,
     /// The crossings kept open with no room for a whole body (#9127, [`crate::kept_ways`]): made again after an edit.
     pub kept_ways: Option<crate::kept_ways::List>,
+    /// What a creator's acts are tried in (#11555, [`crate::tryout`]); none, and the world refuses to try any.
+    pub tries: Option<crate::tryout::Base>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// Called once at start with the log's durable mark; what it gives is handed each part record as it is appended
     /// (its number and bytes): a view tier's `offer`, so a stream writer follows the world (V1b).
@@ -1458,6 +1462,15 @@ pub fn notice_key(soul: Id) -> Vec<u8> {
 }
 /// The link from a body to its Soul (K10).
 const BODY_OF: &str = "souls:body-of";
+
+/// A creator's question whose acts are being tried (#11555): who waits for the answer.
+struct Trying {
+    key: Vec<u8>,
+    sequence: u64,
+    actor: Actor,
+    waiters: Vec<Reply>,
+    stamps: Stamps,
+}
 
 /// The spots births try round `at`, by `entry`: rings 1 m apart from 1 m out, eight of them and then
 /// [`sim::life::FAR_RINGS`] further (16 m in all).
@@ -1731,6 +1744,7 @@ impl Config {
             no_reach: Arc::default(),
             place_classes: None,
             kept_ways: None,
+            tries: None,
             library_words: Arc::default(),
             follow: None,
             rate: None,
@@ -2201,6 +2215,9 @@ struct Clock {
     check_next: u64,
     /// While a check's arrival is taken, `next_intent` holds `check_next`'s counter and this is set.
     checking: bool,
+    /// The thread that tries a creator's acts in a throwaway copy (#11555), and the question it is at.
+    tries: Option<Sender<crate::tryout::Ask>>,
+    trying: Option<Trying>,
     lineage: Scope,
     zone: Id,
     epoch: u64,
@@ -4595,6 +4612,40 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
+    /// Hands acts to the thread that tries them (#11555), or says why not.
+    fn ask_try(&self, actor: Actor, acts: Vec<Vec<u8>>, again: u64) -> Result<(), &'static str> {
+        let Some(tries) = &self.tries else {
+            return Err("try.unavailable");
+        };
+        if self.trying.is_some() {
+            return Err("try.busy");
+        }
+        let ask = crate::tryout::Ask {
+            actor,
+            acts,
+            again,
+            version: self.replica.version(),
+        };
+        tries.send(ask).map_err(|_| "try.unavailable")
+    }
+
+    /// Answers the creator whose acts were tried, him alone: nothing of it is logged or kept.
+    fn tried(&mut self, told: R<Value>) {
+        let Some(t) = self.trying.take() else {
+            return;
+        };
+        let (actor, sequence) = (t.actor, t.sequence);
+        let a = match told {
+            Ok(told) => Answer::Tried {
+                actor,
+                sequence,
+                told,
+            },
+            Err(r) => self.refused(actor, sequence, &r),
+        };
+        self.answered_as(true, t.key, sequence, None, None, &a, (t.waiters, t.stamps));
+    }
+
     /// Withdraw a placement or a lift before answering it. A map already with the checker can arrive later.
     fn stop_put(&mut self, id: Id, now: Micros) {
         if let Some(e) = self.engine.as_mut() {
@@ -4713,13 +4764,21 @@ impl Clock {
         let kept = edits
             .then(|| edit::wire::kept_asked(&intent.parameters))
             .flatten();
-        let check =
-            edits && (kept.is_some() || edit::wire::check_only(&intent.parameters) == Ok(true));
+        let tried = edits
+            .then(|| edit::wire::try_asked(&intent.parameters))
+            .flatten();
+        let asks = kept.is_some() || tried.is_some();
+        let check = edits && (asks || edit::wire::check_only(&intent.parameters) == Ok(true));
         if check {
             std::mem::swap(&mut self.next_intent, &mut self.check_next);
             self.checking = true;
         }
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
+        if let Some(t) = &mut self.trying
+            && (&t.key, t.sequence) == (&key, sequence)
+        {
+            return t.waiters.push(reply);
+        }
         if let Some(id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(id) {
                 o.waiters.push(reply);
@@ -4745,6 +4804,28 @@ impl Clock {
         // wakes its body: a check writes nothing.
         if check && !matches!(actor, Actor::Creator(_)) {
             let a = self.refusal(actor, sequence, "edit.not-the-creator");
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
+        // #11555: tried in a process of its own, to the world's creator alone; one try at a time.
+        if let Some((acts, again)) = tried {
+            let why = match self.creator.is(actor) {
+                Some(true) => match self.ask_try(actor, acts, again) {
+                    Ok(()) => {
+                        self.trying = Some(Trying {
+                            key,
+                            sequence,
+                            actor,
+                            waiters: vec![reply],
+                            stamps,
+                        });
+                        return;
+                    }
+                    Err(why) => why,
+                },
+                Some(false) => "edit.not-the-creator",
+                None => "edit.creator-not-read-yet",
+            };
+            let a = self.refusal(actor, sequence, why);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         // #8862: read from memory and answered at once, to the world's creator alone.
@@ -15830,6 +15911,13 @@ pub fn start<S: Storage + 'static>(
     // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
     // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
     let closed = Arc::new(crate::closed::Closed::of(rules.kinds.obj().unwrap_or(&[])));
+    let tries = (cfg.tries.take())
+        .map(|base| {
+            let read = (Arc::clone(&rules.kinds), Arc::clone(&closed));
+            crate::tryout::start(base, Arc::clone(&publisher), read, events.clone())
+        })
+        .transpose()
+        .map_err(io)?;
     let edits = walkers
         .clone()
         .map(|m| {
@@ -16009,6 +16097,8 @@ pub fn start<S: Storage + 'static>(
         next_intent,
         check_next: CHECK_IDS,
         checking: false,
+        tries,
+        trying: None,
         lineage: cfg.lineage,
         zone,
         epoch: cfg.epoch,
@@ -16433,6 +16523,7 @@ pub fn start<S: Storage + 'static>(
                         }
                         c.undone.push(*k);
                     }
+                    Event::Tried(told) => c.tried(*told),
                     Event::PlacesNoneTake(changed) => {
                         c.edit_job_back();
                         if !changed.is_empty() {

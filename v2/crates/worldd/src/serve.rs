@@ -176,7 +176,7 @@ use worldd::views::Tier;
 type R<T> = Result<T, String>;
 
 /// The log's epoch.
-const EPOCH: u64 = 1;
+pub(crate) const EPOCH: u64 = 1;
 
 /// When `serve` began (#3672): its start-up stages print their elapsed time from here. Unset outside `serve`, so
 /// `seed` and template checks print nothing.
@@ -768,6 +768,15 @@ fn build_id() -> String {
     .clone()
 }
 
+/// This program, to be started again as it runs now: on Linux by its own process, also after a deploy put another file
+/// in its place.
+fn this_program() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Some("/proc/self/exe".into());
+    }
+    std::env::current_exe().ok()
+}
+
 /// The cache key of `facts` and `entries` for this build.
 fn courses_key(facts: &str, entries: &[(String, Json)]) -> String {
     let build = build_id();
@@ -1032,9 +1041,12 @@ fn owners_text(built: &Built) -> String {
 
 /// [`owners_text`] read back. A missing or unreadable file gives none, and then no kind is paired.
 pub(crate) fn owners(dir: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(dir.join("header.kinds"))
-        .unwrap_or_default()
-        .lines()
+    owners_in(&std::fs::read_to_string(dir.join("header.kinds")).unwrap_or_default())
+}
+
+/// [`owners`] of the file's text.
+pub(crate) fn owners_in(text: &str) -> BTreeMap<String, String> {
+    text.lines()
         .filter_map(|l| l.split_once(' '))
         .map(|(k, o)| (k.to_owned(), o.to_owned()))
         .collect()
@@ -1243,7 +1255,7 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
 /// its line in the kinds text, and none is of the world until its creator has it defined by its pin (`replica::edit`).
 /// One of a name the world has already, by any pin, is the world's. A pin written in the world when a release knew
 /// the kind by another keeps its rules. `tree` is the world as its log leaves it.
-fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
+pub(crate) fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
     use replica::world_model::{known_kinds, take_known, things_admit};
     let defined: Vec<String> = replica::kinds::defined::nodes(tree)
         .into_iter()
@@ -1467,7 +1479,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
-fn recovered_towns(
+pub(crate) fn recovered_towns(
     built: &Built,
     initial: &Replica,
     records: &[Vec<u8>],
@@ -1584,7 +1596,7 @@ const KEPT_LINE: &str = "# souls-kind-kept ";
 /// A pin whose plain name this build makes by no other revision, or by several, has no one reading of this build: its
 /// rules are its kept line's, with what this build adds to a line of that name (the activities on it, a body on the
 /// ground), and its line is put in `built`'s kinds text in place of this build's other revisions of it (#7715).
-fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
+pub(crate) fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let missing: Vec<&Name> = header
         .kinds
         .iter()
@@ -1902,7 +1914,7 @@ pub(crate) fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
     Ok(())
 }
 
-fn humanoid() -> R<Family> {
+pub(crate) fn humanoid() -> R<Family> {
     let n = |s: &str| Name::new(s).ok_or_else(|| format!("a name: {s}"));
     let leg = |s: &str| -> R<Resource> {
         Ok(Resource {
@@ -2424,7 +2436,7 @@ fn imported_births(
 /// where the log last had it. The planner keeps its own town and all declared seats are registered. `entry` is where
 /// the world's Souls are born on its ground: a restart's last resort for a body it cannot place on its own ground.
 #[allow(clippy::too_many_arguments)]
-fn bodies(
+pub(crate) fn bodies(
     town: Town,
     planner: Town,
     ground: Id,
@@ -6500,6 +6512,20 @@ fn serve(args: &[String]) -> R<()> {
     cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
+    // #11555: what a creator's acts are tried in, each in a process of its own.
+    cfg.tries = this_program().map(|program| worldd::tryout::Base {
+        program,
+        facts: facts.clone(),
+        kept: dir.join(KEPT_KINDS),
+        owners: dir.join("header.kinds"),
+        moves: dir.join("moves.json"),
+        header: built.header.stored().to_vec(),
+        ground: built.ground,
+        body: plain(&built.body_kind).to_owned(),
+        activities: (built.activities.iter())
+            .map(|a| a.name.as_str().to_owned())
+            .collect(),
+    });
 
     // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
     // at those its root says.

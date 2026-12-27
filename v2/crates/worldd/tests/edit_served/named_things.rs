@@ -333,6 +333,14 @@ impl Room {
         }
     }
 
+    /// The world's creator asks `asked`: the answer's frame.
+    pub(super) async fn ask(&mut self, asked: &replica::edit::wire::Asked) -> Value {
+        let (ws, god, sequence, version) = &mut self.god;
+        *sequence += 1;
+        put(ws, asked_intent(&self.w, *god, *sequence, *version, asked)).await;
+        next(ws).await
+    }
+
     /// The world's creator defines the kind `record`: what the world answers.
     pub(super) async fn define(&mut self, record: &str) -> Got {
         let op = Op::Place {
