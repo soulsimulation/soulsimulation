@@ -14,7 +14,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
-      - run: cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- member_choice:: --test-threads 3 2>&1 | tail -60
+      - run: |
+          cd v2 && cargo test -p worldd --locked --no-fail-fast --test edit_served -- member_choice:: --test-threads 3 2>&1 | tail -60
   crowd:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -28,7 +29,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
       - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
-      - run: cd v2 && (tools/bench/crowd-gate/run.sh || echo "run.sh ended with $?"); node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)"
+      - run: |
+          cd v2 && (tools/bench/crowd-gate/run.sh || echo "run.sh ended with $?"); node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)"
   court:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
