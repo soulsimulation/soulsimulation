@@ -60,6 +60,11 @@ test('the world built, the camera goes to a Soul at once, or as soon as one has 
   filmed(p, 0, 4); first = null; assert.deepEqual(filmed(p, 4, 6), ['']);
 });
 
+test('who looks at the past while a phone still builds keeps the first picture until somebody can be seen, as before', async () => {
+  let first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] }, undrawn = new Set(['a']), past = false; const p = await page(['a'], () => ({ first, undrawn: () => undrawn, past, views: hall }));
+  const on = (from: number, to: number) => { for (let t = from; t < to; t += .1) assert.equal(p.at(t)!.shot, 'tour:push:' + FIRST, `at ${t.toFixed(1)}`); };
+  on(0, 2); past = true; on(2, 5); first = null; on(5, 6); undrawn = new Set(); assert.ok(filmed(p, 6.1, 40).includes('a'));
+});
 test('whose figure to fetch first: the Souls without one, the one in the busier scene first; nobody once all are drawn', async () => {
   let undrawn = new Set(['a', 'b']), first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] };
   const p = await page(['a', 'b', 'c'], () => ({ first, undrawn: () => undrawn, views: hall }), 'idle', { b: 'dance', c: 'dance' });
