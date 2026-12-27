@@ -571,12 +571,59 @@ async function train() {
   try { for (const k of Object.keys(about)) for (const [side, [eye, at]] of Object.entries(about[k])) { const w = (v) => { const [x, y, z] = from([AT[k][1], AT[k][2], R], v); return [x, y + 0.42, z]; }, o = await open({ eye: w(eye), at: w(at) }); if (side === 'left') say('drawn', { k, seen: await o.p.evaluate(([x, z]) => [...window.__soulsEntity.layer.model.entities.values()].filter((e) => e.p && Math.hypot(e.p[0] - x, e.p[2] - z) < 0.6).map((e) => e.def), AT[k].slice(1)), people: (await people(o.p)).filter((q) => q.p && Math.hypot(q.p[0] - AT[k][1], q.p[2] - AT[k][2]) < 6) }); await still(o.p, `train-${k}-${side}`); await o.close(); } }
   finally { turn?.release(); turn = null; }
 }
+/** #11337: Eden's old train exchanged for the open one while the world runs: one creator's edit (five taken away, five placed at the same poses, with Eden's colours). Asked first while Mia sits in a wagon, then with nobody in it; a loaf lies on another wagon. Then one undo, and one redo. A page that was open all along, and a page opened after. */
+async function swap() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), Z = -49;
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }), mia = await seat('mia');
+  const isTrain = (n) => /^eden:(rail_wagon|locomotive)@/.test(n.kind), near = (n) => n.pos && Math.abs(n.pos[2] / 1e6 - Z) < 1, xOf = (n) => +(n.pos[0] / 1e6).toFixed(2);
+  const train = () => [...viewer.nodes.values()].filter((n) => isTrain(n) && near(n) && !n.gone).sort((a, b) => xOf(b) - xOf(a));
+  const told = () => train().map((n) => ({ id: n.id, kind: n.kind.split('@')[0], x: xOf(n), old: n.def ?? null, solids: n.solids?.length ?? null }));
+  if (!await viewer.until(() => train().length === 5, 60_000)) say('the train is not whole', { there: told() });
+  say('the train as the world has it', { train: told() });
+  const [, first, second] = train(), file = join(dir, 'export.json');
+  // something lies on the second wagon
+  let loaf = null;
+  for (const kind of ['eden:loaf', 'eden:bread_roll', 'eden:apple']) { const r = await god('place', kind, '--on', second.id); say('the creator lays something on the second wagon', { kind, answer: brief(r), names: r?.names ?? null }); if (r?.ok) { loaf = Object.values(r.names ?? {})[0] ?? null; break; } }
+  const loafIs = () => { const n = loaf && viewer.nodes.get(loaf); return n && !n.gone ? { kind: n.kind.split('@')[0], parent: n.parent, onA: viewer.nodes.get(n.parent)?.kind?.split('@')[0] ?? null } : null; };
+  await sleep(2000); say('where it lies', { loaf: loafIs() });
+  const ops = async () => {
+    const r = await god('export', file); if (!r?.ok) say('no export', { answer: brief(r) });
+    const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => n.id)), out = []; let name = 0;
+    for (const n of nodes.filter((n) => ids.has(n.id))) {
+      const su = n.pose.support, rows = /locomotive/.test(n.kind) ? [['part:paint', 0x2f6b4f]] : [['part:body', 0xa8352d]];
+      out.push({ op: 'remove', node: n.id }, { op: 'place', name: ++name, kind: n.kind.split('@')[0], in: n.parent, atUm: n.pose.at.map(Number), orientation: n.pose.orientation.map(Number),
+        support: !su ? { which: 0 } : { which: su.which, ...(su.node ? { node: su.node } : {}), ...(su.height !== undefined ? { height: Number(su.height) } : {}) }, fields: { 145: rows } });
+    }
+    return out;
+  };
+  const under = async () => { const nodes = JSON.parse(readFileSync(file, 'utf8')).nodes, ids = new Set(train().map((n) => n.id)); return nodes.filter((n) => ids.has(n.parent)).map((n) => [n.kind.split('@')[0], n.parent]); };
+  const doing = async () => { const b = viewer.nodes.get(mia.is); return { in: viewer.nodes.get(b?.parent)?.kind?.split('@')[0] ?? null, slot: b?.slot ?? null, look: String((await mia.cli('look'))?.doing ?? '').slice(0, 120) }; };
+  const wait = async (words) => { let r = await mia.cli('act', words, '--wait'); for (let i = 0; i < 60 && r?.stillRunning; i++) { await sleep(3000); r = await mia.cli('receipt'); } return brief(r); };
+  say('mia boards the first wagon', { answer: await wait(`board:${clientKey(first.id)}`), mia: await doing() });
+  // the page that stays open through it all
+  const w = (v, x) => { const [a, b, c] = from([x, Z, Math.PI / 2], v); return [a, b + 0.42, c]; }, EYE = { eye: w([-4.6, 3, 5.2], 151.5), at: w([0, 1.2, 1.5], 153.5) };
+  await place(); await start(); const stays = await open(EYE);
+  const seen = (p) => p.evaluate(() => [...window.__soulsEntity.layer.model.entities.values()].filter((e) => e.p && /rail.?wagon|locomotive/i.test(String(e.def)) && Math.abs(e.p[2] + 49) < 1).map((e) => [e.def, +e.p[0].toFixed(1), e.state?.tint ?? null]));
+  const shot = async (name) => { await sleep(4000); await still(stays.p, `swap-${name}-open-page`); const fresh = await open(EYE); await still(fresh.p, `swap-${name}-new-page`); say(`pictures: ${name}`, { openPage: await seen(stays.p), newPage: await seen(fresh.p) }); await fresh.close(); };
+  await shot('0-before');
+  const plan = await ops(); say('what lies under the five', { under: await under(), operations: plan.length });
+  say('the edit while mia sits there', { answer: brief(await god('batch', JSON.stringify(plan))), mia: await doing(), train: told().length });
+  say('mia gets off', { answer: await wait('rise'), mia: await doing() });
+  const t = Date.now(), done = await god('batch', JSON.stringify(await ops())); say('the edit with nobody in it', { answer: brief(done), ms: Date.now() - t });
+  await sleep(3000); say('the train now', { train: told(), loaf: loafIs() }); await shot('1-after');
+  const now = train().find((n) => /rail_wagon/.test(n.kind)); say('mia boards a new wagon', { answer: await wait(`board:${clientKey(now.id)}`), mia: await doing() }); await shot('2-mia-in-it');
+  say('undo while mia sits there', { answer: brief(await god('undo')), mia: await doing() });
+  say('mia gets off again', { answer: await wait('rise'), mia: await doing() });
+  say('undo', { answer: brief(await god('undo')) }); await sleep(3000); say('the train after undo', { train: told(), loaf: loafIs() }); await shot('3-undone');
+  say('redo', { answer: brief(await god('redo')) }); await sleep(3000); say('the train after redo', { train: told(), loaf: loafIs() });
+  await stays.close(); turn?.release(); turn = null; await god.quit();
+}
 let bad = 0;
 try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, grips, seesaw, swing, rides, chime, floors, train }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, grips, seesaw, swing, rides, chime, floors, train, swap }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);

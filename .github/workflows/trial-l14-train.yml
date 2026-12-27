@@ -36,6 +36,7 @@ jobs:
           LOOKS_OUT=$PWD/films/after node .github/trial/scenes/play.mjs train || bad=1
           sed -i '' 's#core/rail-wagon@2#core/rail-wagon@1#; s#core/locomotive@2#core/locomotive@1#' worlds/templates/eden-2026.json content/worlds/eden/map.json; git diff --stat
           LOOKS_OUT=$PWD/films/before node .github/trial/scenes/play.mjs train || bad=1
+          mkdir -p films/swap; LOOKS_OUT=$PWD/films/swap node .github/trial/scenes/play.mjs swap || bad=1
           exit $bad
       - if: always()
         run: rm -f films/*/*.webm; ls -l films/*
