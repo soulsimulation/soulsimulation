@@ -3281,7 +3281,7 @@ function partOf(bone: string): BodyPart {
 }
 
 /** Skinned vertices of a rig in world space (every `stride`-th), each with its body part. */
-function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: BodyPart) => void) {
+function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: BodyPart, mesh: THREE.SkinnedMesh, i: number) => void) {
   rig.holder.updateMatrixWorld(true);
   const p = V(), idx = new THREE.Vector4(), wt = new THREE.Vector4();
   rig.model.traverse((o) => {
@@ -3295,7 +3295,7 @@ function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: B
       wt.fromBufferAttribute(sw, i);
       let k = 0;
       for (let j = 1; j < 4; j++) if (wt.getComponent(j) > wt.getComponent(k)) k = j;
-      out(p, partOf(m.skeleton.bones[idx.getComponent(k)]?.name ?? ''));
+      out(p, partOf(m.skeleton.bones[idx.getComponent(k)]?.name ?? ''), m, i);
     });
   });
 }
@@ -3472,15 +3472,29 @@ export function computeBodySphere(this:THREE.SkinnedMesh){
  * `chest` = how far the front of the chest (torso vertices within 0.25 m below the shoulders) is ahead of the shoulder
  * joints (lying flat, the shoulder joints this high); `foot` = a sample of the foot's surface about its ankle.
  */
-/** How thick a cut across the trunk is, m. */
+/** #11292: the outlines of what is given of each mesh (vertex → where it is), every BAND from `low` up. */
 const BAND = 0.05;
+function cutsOf(meshes: ReadonlyMap<THREE.SkinnedMesh, ReadonlyMap<number, THREE.Vector3>>, low: number): Trunk['cuts'] {
+  const cuts = new Map<number, [number, number][]>();
+  for (const [mesh, at] of meshes) {
+    const index = mesh.geometry.index, count = index?.count ?? mesh.geometry.attributes.position.count;
+    for (let t = 0; t < count; t += 3) {
+      const corners = [0, 1, 2].map((k) => at.get(index ? index.getX(t + k) : t + k)); if (corners.some((c) => !c)) continue;
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [corners[k]!, corners[(k + 1) % 3]!].sort((p, q) => p.y - q.y);
+        for (let n = Math.ceil(Math.max(low, a.y) / BAND); n * BAND < b.y; n++) { const m = (n * BAND - a.y) / (b.y - a.y); let cut = cuts.get(n); if (!cut) cuts.set(n, cut = []); cut.push([a.x + (b.x - a.x) * m, a.z + (b.z - a.z) * m]); }
+      }
+    }
+  }
+  return [...cuts].sort((a, b) => a[0] - b[0]).map(([n, points]) => ({ up: n * BAND, outline: outlineOf(points) })).filter((c) => c.outline.length > 2);
+}
 function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: THREE.Vector3, ankle: THREE.Vector3, legBones: [THREE.Vector3, THREE.Vector3][]) {
   const seg = new THREE.Line3(), q = V();
   let body = 0, chest = 0;
-  const foot: [number, number][] = [], bands = new Map<number, [number, number][]>(), head = { low: Infinity, xs: [] as number[] };
-  skinnedPoints(rig, 1, (p, part) => {
+  const foot: [number, number][] = [], worn = new Map<THREE.SkinnedMesh, Map<number, THREE.Vector3>>(), head = { low: Infinity, xs: [] as number[] };
+  skinnedPoints(rig, 1, (p, part, mesh, i) => {
     // (what is worn on the back goes with the trunk)
-    if (part === 'torso' && p.y >= pivot.y) { const n = Math.floor(p.y / BAND); let band = bands.get(n); if (!band) bands.set(n, band = []); band.push([p.x, p.z]); }
+    if (part === 'torso') { let of = worn.get(mesh); if (!of) worn.set(mesh, of = new Map()); of.set(i, p.clone()); }
     if (part === 'head' && p.y > shY + 0.08) { head.low = Math.min(head.low, p.y); head.xs.push(p.x); }
     if (part === 'foot' && p.z * ankle.z > 0) foot.push([+(p.x - ankle.x).toFixed(4), +(p.y - ankle.y).toFixed(4)]);
     if (part === 'torso') body = Math.max(body, p.x - hipX);
@@ -3489,7 +3503,7 @@ function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: TH
     if (part === 'torso' && p.y < shY + 0.02 && p.y > shY - 0.25) chest = Math.max(chest, p.x - shX);
   });
   const xs = head.xs.sort((a, b) => a - b), r = 0.11 * (shY / BODY_MODEL.shoulderHeight), trunk: Trunk = { f: pivot.x, head: { f: xs.length ? xs[xs.length >> 1] : shX, up: (xs.length ? head.low : shY + 0.1) + r, r },
-    cuts: [...bands].sort((a, b) => a[0] - b[0]).filter(([, q]) => q.length > 2).map(([n, q]) => ({ up: (n + 0.5) * BAND, outline: outlineOf(q) })) };
+    cuts: cutsOf(worn, pivot.y) };
   return { body: body + 0.005, chest, trunk, foot: foot.filter((_, i) => i % 3 === 0) };
 }
 

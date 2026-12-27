@@ -70,60 +70,78 @@ export function room(me: Hugger, you: Hugger, gap: number, leans: [number, numbe
   return least;
 }
 
+const add = (a: P3, b: P3, k = 1): P3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]], dot = (a: P3, b: P3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+type Edge = { a: P3; b: P3; /** its length and the way out of it, from above */ l: number; out: [number, number] };
+/** A cut across somebody's trunk, seen from who holds them: [ahead, right, up]. */
+type Cut = { points: P3[]; edges: Edge[]; middle: number; up: number; /** how far behind them their back is */ back: number };
+function cutOf(points: P3[]): Cut {
+  const mean = (n: 0 | 1 | 2) => points.reduce((m, p) => m + p[n], 0) / points.length, [x, middle, up] = [mean(0), mean(1), mean(2)];
+  const edges = points.map((a, n): Edge => {
+    const b = points[(n + 1) % points.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = (b[1] - a[1]) * (a[0] - x) - (b[0] - a[0]) * (a[1] - middle) < 0 ? -1 : 1;
+    return { a, b, l, out: [k * (b[1] - a[1]) / l, -k * (b[0] - a[0]) / l] };
+  }).filter((e) => e.l > 1e-4);
+  return { points, edges, middle, up, back: Math.max(...points.map((p) => p[0])) };
+}
+/** An arm: its shoulder, how long its upper arm, forearm and hand (wrist to palm) are, and its side. */
+type ArmOf = { from: P3; upper: number; fore: number; palm: number; s: -1 | 1 };
+/** Where the elbow is, from the shoulder, when the wrist is at `wrist` and the hand lies along `on`: out, or out and down, both bones
+ *  outside of the cut. Null: this arm doesn't get there so. */
+function elbowOf({ from, upper, fore, s }: ArmOf, wrist: P3, on: P3, cut: Cut): P3 | null {
+  const d = add(wrist, from, -1), l = Math.hypot(...d); if (l > (upper + fore) * 0.985) return null;
+  const outside = (p: P3) => cut.edges.reduce((m, e) => Math.max(m, (p[0] - e.a[0]) * e.out[0] + (p[1] - e.a[1]) * e.out[1]), -Infinity);
+  const u: P3 = [d[0] / l, d[1] / l, d[2] / l], a = (upper * upper - fore * fore + l * l) / (2 * l), h = Math.sqrt(Math.max(0, upper * upper - a * a));
+  for (let turn = 0; turn < 6; turn++) {
+    const c = turn * Math.PI / 12, out: P3 = [0, s * Math.cos(c), -Math.sin(c)]; if (Math.hypot(...add(out, u, -dot(out, u))) < 0.1) continue;
+    const elbow = add(add(from, u, a), square(out, u), h), along = add(wrist, elbow, -1);
+    if ((on[0] * along[0] + on[1] * along[1]) / fore < MOST_WRIST) continue;
+    let free = true;
+    for (let g = 0; free && g < 1; g += 0.1) free = outside(add(elbow, along, g)) > CLEAR * (1 - 0.5 * g) && (g < 0.4 || outside(add(from, add(elbow, from, -1), g)) > 0.02);
+    if (free) return add(elbow, from, -1);
+  }
+  return null;
+}
+/** The hand laid on a cut, from their side round to the middle of their back as far as the arm goes: flat, the wrist bent round the
+ *  corner. `tilt`: how far their back is bent there; `least`: no use if more than this is still to go. */
+function laidOn(arm: ArmOf, cut: Cut, tilt: number, past: number, least: number): { hand: Held; way: number } | null {
+  const { s } = arm; let best: { hand: Held; way: number } | null = null;
+  for (const { a, b, l, out } of cut.edges) {
+    const round = Math.abs(Math.atan2(s * out[1], -out[0])); if (round < Math.PI / 6) continue; // (0 faces me, a quarter is their side, a half their back)
+    const run = add(b, a, -1), k = (s * run[1] * Math.cos(round) + run[0] * Math.sin(round) < 0 ? -1 : 1) / Math.hypot(...run), on: P3 = [k * run[0], k * run[1], k * run[2]];
+    const n = square([out[0] * Math.cos(tilt), out[1], out[0] * Math.sin(tilt)], on), side = cross(n, on), rise = side[2] < 0 ? -1 : 1;
+    for (let t = 0; t <= l; t += 0.01) {
+      const at = add(add(a, run, t / l), n, PALM), left = s * (at[1] - cut.middle), way = left + Math.max(0, cut.back - at[0]); if (left < past || way >= (best?.way ?? least)) continue;
+      const wrist = add(at, on, -arm.palm), elbow = elbowOf(arm, wrist, on, cut); if (!elbow) continue;
+      best = { way, hand: { at, fingers: add(on, side, rise * clamp((wrist[2] - arm.from[2] - elbow[2]) / arm.fore, -0.4, 0.4)), faces: [-n[0], -n[1], -n[2]], elbow } };
+    }
+  }
+  return best;
+}
+
 /** How `me` holds `you`, who stands `gap` ahead and faces them. The same for both, each from their own side. */
 export function hugOf(me: Hugger, you: Hugger, gap: number): Hug {
   const shoulder = (d: Hugger) => d.pivotH + d.sh.up, taller = clamp((shoulder(me) - shoulder(you)) / 0.3, -1, 1);
   // the taller one bends further; both until their fronts touch
   const share = (l: number): [number, number] => [l * (1 + 0.75 * taller), l * (1 - 0.75 * taller)];
-  let lo = 0, hi = MOST_LEAN / (1 + 0.75 * Math.abs(taller)); if (room(me, you, gap, share(0)) <= APART) hi = 0;
+  let lo = 0, hi = room(me, you, gap, share(0)) <= APART ? 0 : MOST_LEAN / (1 + 0.75 * Math.abs(taller));
   for (let i = 0; i < 18 && hi; i++) { const l = (lo + hi) / 2; if (room(me, you, gap, share(l)) > APART) lo = l; else hi = l; }
   const [lean, yours] = share(hi);
   // the heads go past each other, each to its own right
-  const mine = bent(me, lean, 0, [me.trunk.head.f, 0, me.trunk.head.up]), other = bent(you, yours, 0, [you.trunk.head.f, 0, you.trunk.head.up]), clear = me.trunk.head.r + you.trunk.head.r;
-  const across = Math.sqrt(Math.max(0, clear * clear - (gap - other[0] - mine[0]) ** 2 - (other[2] - mine[2]) ** 2));
-  const waists = me.pivotH + me.chain[0].up + (you.pivotH + you.chain[0].up), side = clamp(Math.atan2(across, mine[2] + other[2] - waists), 0, MOST_SIDE);
-  const at = (l: number, s: number, d: Hugger, hand: -1 | 1) => bent(d, l, s, [d.trunk.f + d.sh.f, hand * d.shHalf, shoulder(d)]);
-  const top = at(yours, side, you, 1)[2] + at(yours, side, you, -1)[2], theirs = top / 2;
+  const head = (d: Hugger, l: number) => bent(d, l, 0, [d.trunk.head.f, 0, d.trunk.head.up]), mine = head(me, lean), other = head(you, yours), clear = me.trunk.head.r + you.trunk.head.r;
+  const across = Math.sqrt(Math.max(0, clear * clear - (gap - other[0] - mine[0]) ** 2 - (other[2] - mine[2]) ** 2)), waist = (d: Hugger) => d.pivotH + d.chain[0].up;
+  const side = clamp(Math.atan2(across, mine[2] + other[2] - waist(me) - waist(you)), 0, MOST_SIDE);
+  const joint = (d: Hugger, l: number, s: -1 | 1) => bent(d, l, side, [d.trunk.f + d.sh.f, s * d.shHalf, shoulder(d)]), theirs = (joint(you, yours, 1)[2] + joint(you, yours, -1)[2]) / 2;
+  const cuts = you.trunk.cuts.map((c) => cutOf(c.outline.map(([f, r]) => { const b = bent(you, yours, side, [f, r, c.up]); return [gap - b[0], -b[1], b[2]]; })));
+  const chest = bent(you, yours, 0, [you.trunk.f, 0, waist(you) + you.chain[1].up])[2], tall = you.sh.up / 0.5;
   const hand = (s: -1 | 1): Held => {
-    const from = at(lean, side, me, s), over = s === 1; // the right arm over the other's left shoulder, the left one under their right arm
-    const tall = you.sh.up / 0.5, up = over ? Math.min(theirs - 0.12 * tall, from[2]) : Math.min(theirs - 0.22 * tall, from[2] - 0.1);
-    // the other's trunk at that height, seen from here
-    const level = you.trunk.cuts.map((c) => c.outline.map(([f, r]) => { const b = bent(you, yours, side, [f, r, c.up]); return [gap - b[0], -b[1], b[2]] as P3; }));
-    const mean = (q: P3[], n: 0 | 1 | 2) => q.reduce((m, p) => m + p[n], 0) / q.length, behind = level.map((q) => Math.max(...q.map((p) => p[0])));
-    // (a hand is as wide as two cuts: not across the edge of what they wear)
-    const edge = (n: number) => Math.max(0, ...[n - 1, n + 1].map((m) => (level[m] ? Math.abs(behind[m] - behind[n]) - 0.03 : 0))), chest = bent(you, yours, 0, [you.trunk.f, 0, you.pivotH + you.chain[0].up + you.chain[1].up])[2];
-    const palm = me.armLen * PALM_LEN, upper = me.armLen * UPPER, fore = me.armLen - upper - palm; let best: Held | null = null, least = Infinity;
-    for (const [at, cut] of level.entries()) {
-    const middle = mean(cut, 1), height = mean(cut, 2), aside = 1.5 * Math.abs(height - up) + 2 * edge(at); if (Math.abs(height - up) > 0.13 || height > theirs - 0.05) continue;
-    const tilt = yours * BEND_SHARE[height > chest ? 2 : 1];
-    // round it from their side to the middle of their back, as far as this arm goes: the hand lies flat, its wrist bends round the
-    // corner, and forearm and upper arm stay outside of them
-    const edges = cut.map((a, n) => { const b = cut[(n + 1) % cut.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let n0 = (b[1] - a[1]) / l, n1 = -(b[0] - a[0]) / l; if (n0 * (a[0] - mean(cut, 0)) + n1 * (a[1] - middle) < 0) { n0 = -n0; n1 = -n1; } return { a, b, l, n: [n0, n1] as const }; }).filter((e) => e.l > 1e-4);
-    const off = (x: number, r: number) => edges.reduce((m, e) => Math.max(m, (x - e.a[0]) * e.n[0] + (r - e.a[1]) * e.n[1]), -Infinity);
-    for (const e of edges) {
-      const round = Math.atan2(s * e.n[1], -e.n[0]); if (Math.abs(round) < Math.PI / 6) continue; // (0 faces me, a quarter is their side, a half their back)
-      // along it, and out of it: their back is as steep as they stand bent
-      const way1 = s * (e.b[1] - e.a[1]) * Math.cos(round) + (e.b[0] - e.a[0]) * Math.sin(Math.abs(round)) < 0 ? -1 : 1, long = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]), on: P3 = [way1 * (e.b[0] - e.a[0]) / long, way1 * (e.b[1] - e.a[1]) / long, way1 * (e.b[2] - e.a[2]) / long];
-      const n = square([e.n[0] * Math.cos(tilt), e.n[1], e.n[0] * Math.sin(tilt)], on), rise = cross(n, on), high = rise[2] < 0 ? -1 : 1;
-      for (let t = 0; t <= e.l; t += 0.01) {
-        const x = mix(e.a[0], e.b[0], t / e.l) + PALM * n[0], r = mix(e.a[1], e.b[1], t / e.l) + PALM * n[1], z = mix(e.a[2], e.b[2], t / e.l) + PALM * n[2], left = s * (r - middle);
-        if (left < (over ? 0.04 : 0)) continue;
-        // (what is still to go: round to the middle of the back)
-        const way = left + Math.max(0, Math.max(...cut.map((q) => q[0])) - x) + aside; if (way >= least) continue;
-        const w: P3 = [x - palm * on[0], r - palm * on[1], z - palm * on[2]], d: P3 = [w[0] - from[0], w[1] - from[1], w[2] - from[2]], l = Math.hypot(...d); if (l > (upper + fore) * 0.985) continue;
-        // the elbow: on the circle that both bones leave it, out, or out and down
-        const a = (upper * upper - fore * fore + l * l) / (2 * l), h = Math.sqrt(Math.max(0, upper * upper - a * a)), u: P3 = [d[0] / l, d[1] / l, d[2] / l];
-        for (let turn = 0; turn < 6; turn++) {
-          const c = turn * Math.PI / 12; let q: P3 = [0, s * Math.cos(c), -Math.sin(c)]; const k = q[0] * u[0] + q[1] * u[1] + q[2] * u[2]; q = [q[0] - k * u[0], q[1] - k * u[1], q[2] - k * u[2]]; const m = Math.hypot(...q); if (m < 0.1) continue;
-          const elbow: P3 = [from[0] + u[0] * a + q[0] * h / m, from[1] + u[1] * a + q[1] * h / m, from[2] + u[2] * a + q[2] * h / m];
-          if ((on[0] * (w[0] - elbow[0]) + on[1] * (w[1] - elbow[1])) / fore < MOST_WRIST) continue;
-          let free = true; for (let g = 0; free && g < 1; g += 0.1) free = off(mix(elbow[0], w[0], g), mix(elbow[1], w[1], g)) > CLEAR * (1 - 0.5 * g) && (g < 0.4 || off(mix(from[0], elbow[0], g), mix(from[1], elbow[1], g)) > 0.02);
-          if (!free) continue;
-          least = way; const down = clamp((w[2] - elbow[2]) / fore, -0.4, 0.4);
-          best = { at: [x, r, z], fingers: [0, 1, 2].map((m) => on[m] + down * high * rise[m]) as P3, faces: [-n[0], -n[1], -n[2]], elbow: [elbow[0] - from[0], elbow[1] - from[1], elbow[2] - from[2]] }; break;
-        }
-      }
-    }
+    // the right arm goes over the other's left shoulder, the left one under their right arm
+    const from = joint(me, lean, s), over = s === 1, up = over ? Math.min(theirs - 0.12 * tall, from[2]) : Math.min(theirs - 0.22 * tall, from[2] - 0.1);
+    const palm = me.armLen * PALM_LEN, upper = me.armLen * UPPER, arm: ArmOf = { from, upper, fore: me.armLen - upper - palm, palm, s };
+    let best: Held | null = null, least = Infinity;
+    for (const [n, cut] of cuts.entries()) {
+      if (Math.abs(cut.up - up) > 0.13 || cut.up > theirs - 0.05) continue;
+      // (a hand is as wide as two cuts: not across the edge of what they wear)
+      const edge = Math.max(0, ...[cuts[n - 1], cuts[n + 1]].map((c) => (c ? Math.abs(c.back - cut.back) - 0.03 : 0))), aside = 1.5 * Math.abs(cut.up - up) + 2 * edge;
+      const laid = laidOn(arm, cut, yours * BEND_SHARE[cut.up > chest ? 2 : 1], over ? 0.04 : 0, least - aside); if (laid) { best = laid.hand; least = laid.way + aside; }
     }
     return best ?? { at: [gap, from[1], up], fingers: [0, -s, 0], faces: [-1, 0, 0], elbow: [0, s, -1] };
   };
