@@ -20,9 +20,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   process ends at once, exit 88, `clock-panicked`, the panic's words its last line. The auditor's fault lines (`worldd: audit: Fault { … }`) are
   printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
-  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
-  stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more
-  nodes>)` when there were more (souls#7956). Timers a checkpoint carried on nodes since gone are cleared once as
+  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A pass
+  has one line for each fault name, the first found, ending `(N <name> this pass; also on <two more nodes>)` when there
+  were more (souls#7956). A line that says what the pass before said is not printed again: a fault that stands is in the
+  journal once after a start, and again when it changes (#11380). Timers a checkpoint carried on nodes since gone are cleared once as
   the world starts, one line each: `worldd: timer-orphan-cleared: timer <id> on <node>, a node not in the zone, …`.
 - **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
   stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
@@ -183,7 +184,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   stays above 0 is a stream behind the world. `"stream_behind_ms":<ms>` is how far: the wall time now less the one at
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
-  its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
+  its step). `"stream_pause":{"now_ms":<ms>,"longest_ms":<ms>}` is how long nothing has been written though something
+  waits, now and at the longest, from 5 s on; the log says each such pause and its end in one line. `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
   "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
   thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
   generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;

@@ -171,6 +171,112 @@ impl Deck {
     }
 }
 
+/// How a thing laid along a line stands up from the ground and stops who comes to it (#11141, `geometry.border`): a hedge,
+/// a fence, a wall round a garden. The world gives it boxes along its line (`sim::borders`), as thick and as high as its
+/// kind says, whatever width its line was laid with. Lengths are whole mm: `thick_mm` and `high_mm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Border {
+    pub thick: i64,
+    pub high: i64,
+}
+
+impl Border {
+    /// How thick one may be, mm.
+    pub const THICK: std::ops::RangeInclusive<i64> = 50..=5_000;
+    /// How high one may be, mm.
+    pub const HIGH: std::ops::RangeInclusive<i64> = 50..=12_000;
+
+    /// The border `entry` states, none where it states none, or why it cannot be read.
+    pub fn read(entry: &Value) -> Result<Option<Border>, String> {
+        let geometry = entry.get("geometry");
+        let Some(b) = geometry.and_then(|g| g.get("border")) else {
+            return Ok(None);
+        };
+        let Some(stated) = b.obj() else {
+            return Err("geometry.border is an object".to_owned());
+        };
+        let keys = ["thick_mm", "high_mm"];
+        if let Some((k, _)) = stated.iter().find(|(k, _)| !keys.contains(&k.as_str())) {
+            return Err(format!(
+                "geometry.border.{k} is none of {}",
+                keys.join(", ")
+            ));
+        }
+        if geometry.is_some_and(|g| g.get("deck").is_some()) {
+            return Err("geometry states deck or border, not both".to_owned());
+        }
+        let read = |key: &str, within: std::ops::RangeInclusive<i64>| {
+            let what = format!("geometry.border.{key}");
+            match whole(b.get(key), &what)? {
+                v if within.contains(&v) => Ok(v),
+                _ => Err(format!(
+                    "{what} is {} to {} mm",
+                    within.start(),
+                    within.end()
+                )),
+            }
+        };
+        Ok(Some(Border {
+            thick: read("thick_mm", Border::THICK)?,
+            high: read("high_mm", Border::HIGH)?,
+        }))
+    }
+}
+
+/// A thing that is a doorway by itself (#11141, `geometry.doorway`): a gate between its two posts. The word names the
+/// state that says whether it stands open, a yes or no that begins as no (`"doorway": "open"`). One on the open ground
+/// has a doorway of its own from the world (`worldd::gateways`), as wide as the thing: shut, it stops who comes, and
+/// a body with hands walks through it, as through a house's door.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gateway {
+    /// The number of the state's field.
+    pub opens: u64,
+    /// How wide and how high it is, mm.
+    pub width: i64,
+    pub high: i64,
+}
+
+impl Gateway {
+    /// How wide one may be, mm: from what a body walks through.
+    pub const WIDTH: std::ops::RangeInclusive<i64> = 800..=20_000;
+
+    /// The doorway `entry` states, none where it states none, or why it cannot be read.
+    pub fn read(entry: &Value) -> Result<Option<Gateway>, String> {
+        let geometry = entry.get("geometry");
+        let Some(word) = geometry.and_then(|g| g.get("doorway")) else {
+            return Ok(None);
+        };
+        let state = word.str().and_then(|s| entry.get("state")?.get(s));
+        let yes_or_no = state.filter(|s| {
+            s.get("type").and_then(Value::str) == Some("bool")
+                && s.get("default") == Some(&Value::Bool(false))
+        });
+        let opens = match yes_or_no.and_then(|s| s.get("n")) {
+            Some(Value::Int(n)) => u64::try_from(*n).ok(),
+            _ => None,
+        };
+        let opens = opens
+            .ok_or("geometry.doorway names a state of the thing, a yes or no that begins as no")?;
+        if geometry.is_some_and(|g| g.get("deck").or(g.get("border")).is_some()) {
+            return Err("geometry states doorway, or deck or border, not both".to_owned());
+        }
+        let bounds = geometry.and_then(|g| g.get("bounds_mm"));
+        let side = |k: usize| {
+            let of = bounds.and_then(Value::arr).and_then(|b| b.get(k));
+            whole(of, "geometry.bounds_mm")
+        };
+        let (width, high) = (side(0)?, side(1)?);
+        if !Gateway::WIDTH.contains(&width) {
+            return Err(format!(
+                "a thing with geometry.doorway is {} to {} mm wide",
+                Gateway::WIDTH.start(),
+                Gateway::WIDTH.end()
+            ));
+        }
+        Ok(Some(Gateway { opens, width, high }))
+    }
+}
+
 /// Everything an entry declares a thing is walked on and up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ways {
