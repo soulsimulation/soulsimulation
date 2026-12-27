@@ -38,6 +38,18 @@ test('a move sets off and arrives softly, within its speed and turn, in 8 to 14 
   assert.ok(long > short || long === 14);
 });
 
+test('the goal is in the picture before half way and stays there, near the middle; the horizon goes for a moment at most', () => {
+  let n = 0;
+  for (const [dist, high] of [[45, 28], [70, 35], [110, 45]]) for (const off of [0, 30, 60]) for (const side of [0, 60, 120, 180]) for (const hand of [1, -1]) {
+    const o = off * hand * Math.PI / 180, e = side * Math.PI / 180, a: Look = { position: [0, high, dist], target: [Math.sin(o) * dist * 1.6, 0, dist - Math.cos(o) * dist * 1.6], fov: 45 }, b: Look = { position: [Math.sin(e) * 7, 2.4, Math.cos(e) * 7], target: [0, 1, 0], fov: 45 }, what = `${dist} m, ${off * hand} to the side, seen from ${side}`;
+    const s = new Search(a, b); s.go(air, () => false); assert.ok(s.found, what); const m = new FirstMove(s.found), many = Math.round(m.way.seconds * 30); let gone = 0;
+    for (let i = 1; i <= many; i++) { const q = m.picture(1 / 30, a, b), v = q.target.map((x, k) => x - q.position[k]); if (-Math.atan2(v[1], Math.hypot(v[0], v[2])) > 23 * Math.PI / 180) gone += 1 / 30;
+      const inside = (margin: number) => onScreen(q.position, q.target, 45, 16 / 9, b.target, margin); if (i >= many * .47) assert.ok(inside(.95), `${what}: out of the picture at ${(i / 30).toFixed(1)} s`); for (const [from, near] of [[.55, .7], [.7, .5]]) if (i >= many * from) assert.ok(inside(near), `${what}: far from the middle at ${(i / 30).toFixed(1)} s`); }
+    assert.ok(gone <= 3.5, `${what}: no horizon for ${gone.toFixed(1)} s`); n++;
+  }
+  assert.equal(n, 72);
+});
+
 test('it goes round what stands in the way, and there is none where no bow is free', () => {
   const b = scene([0, 0, 0], [6, 5]), plain = found(over, b)!.way, half = plain.eye(.5), wall = [half[0] - 6, 0, half[2] - 6, half[0] + 6, half[1] + 4, half[2] + 6], w = boxes([wall]);
   const f = found(over, b, w)!; assert.ok(f, 'another bow');

@@ -3,10 +3,11 @@
 // - Both ends are live: the overview's own picture and the scene's (which the stage films behind it from the start). At the end
 //   of the move its picture is the scene's, so the scene goes on with no cut and no stop. A scene that walks on takes the end of
 //   the way with it; one that is taken from elsewhere meanwhile (the planner's own change of place) is faded over to.
-// - The lens stands. The eye goes one bow, setting off and arriving softly, slower the nearer it is to what it looks at. The
-//   aim turns evenly from the heart to the Souls.
+// - The lens stands. The eye goes one bow round what the scene looks at, setting off and arriving softly, slower the nearer it is. The
+//   aim leads: it turns to the Souls evenly, never forth and back, and the height goes first, so that they are in the picture early and
+//   the camera comes in low behind its own aim, with the horizon over them.
 // - The way is looked at in the drawn scene before it sets off, a few ms a picture, and what is left of it again meanwhile. Not
-//   clear: another bow (higher, from a side, steeper). None: no move, a cut.
+//   clear: another bow (wider, higher, round the other side). None: no move, a cut.
 // Plain numbers: no page, no three.js, no clock of its own.
 
 type V3 = readonly [number, number, number];
@@ -24,8 +25,9 @@ export const FIRST_MOVE = {
   off: .25, on: .35,
   /** How much slower it goes the nearer it is (the power of the distance to what it looks at). */
   near: .6,
-  /** By this part of the time the aim is on the Souls. */
-  aim: .8,
+  /** By this part of the time the aim is on the Souls: the first that turns slowly enough, and never back. While the camera is high it looks
+   *  up to `lift` degrees over them. */
+  aim: [.45, .6, .8, 1] as const, lift: 9,
   /** Nothing within this of the eye (m): at most, and where it arrives. */
   room: 3, arrive: .6,
   /** A Soul's body is no nearer to the way than this (m), but for its last metres. */
@@ -47,37 +49,42 @@ const soft = (x: number) => { const k = clamp(x); return k * k * k * (k * (k * 6
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const yawOf = (d: readonly number[]) => Math.atan2(d[0], d[2]), pitchOf = (d: readonly number[]) => Math.atan2(d[1], Math.hypot(d[0], d[2]));
 /** How far it has come (0 to 1) at the part `x` of its time: it gathers way over `off`, goes evenly, and lets go over `on`. */
-export function gone(x: number): number {
-  const { off, on } = FIRST_MOVE, top = 1 / (1 - (off + on) / 2), k = clamp(x);
+export function gone(x: number, off: number = FIRST_MOVE.off, on: number = FIRST_MOVE.on): number {
+  const top = 1 / (1 - (off + on) / 2), k = clamp(x);
   // (the way made while the speed rises as a smoothstep over a part `w`: its integral)
   const rise = (q: number, w: number) => w * (q * q * q - q * q * q * q / 2);
   return k < off ? top * rise(k / off, off) : k <= 1 - on ? top * (off / 2 + k - off) : 1 - top * rise((1 - k) / on, on);
 }
 
-/** A bow from `a` to `b`: how it leaves and comes in (`side` to the left or right, `up`, and how far `back` of the scene it comes down). */
-export type Bow = { side: number; up: number; back: number };
-export const BOWS: readonly Bow[] = [{ side: 0, up: 0, back: .35 }, { side: 0, up: .3, back: .3 }, { side: .35, up: .1, back: .35 }, { side: -.35, up: .1, back: .35 }, { side: 0, up: .35, back: .08 }, { side: .3, up: .35, back: .15 }, { side: -.3, up: .35, back: .15 }];
-function bowOf(a: Look, b: Look, o: Bow): (u: number) => V3 {
-  const way = sub(b.position, a.position), d = len(way) || 1, flat = Math.hypot(way[0], way[2]) || 1;
-  const right: V3 = [-way[2] / flat, 0, way[0] / flat], v = sub(b.target, b.position), vf = Math.hypot(v[0], v[2]) || 1, fall = a.position[1] - b.position[1];
-  // it leaves keeping most of its height, and comes in along the line the scene is looked at
-  const p1 = add(add(add(a.position, [way[0], 0, way[2]], .35), right, o.side * d), [0, 1, 0], o.up * d - .12 * Math.max(0, fall));
-  const back = o.back * d, p2 = add(add(add(b.position, [-v[0] / vf, 0, -v[2] / vf], back), right, o.side * d * .6), [0, 1, 0], Math.max(back * .45, o.up * d * .9));
-  return (u) => { const w = 1 - u, c = [w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u]; return [0, 1, 2].map(i => c[0] * a.position[i] + c[1] * p1[i] + c[2] * p2[i] + c[3] * b.position[i]) as unknown as V3; };
+/** A bow from `a` to `b`, flown round what `b` looks at: its bearing, distance and height there each go their own way. `dip`: how much
+ *  sooner the height goes than the distance (1: with it), so that the camera comes in low behind its own aim, with the horizon in its
+ *  picture; `wide`: how far out it swings meanwhile; `up`: how far over what stands there; `other`: round the other side. */
+export type Bow = { dip: number; wide?: number; up?: number; other?: true };
+/** An even turn: by the part `x` of its time, with soft ends. */
+const even = (x: number) => gone(x, .25, .25);
+export const BOWS: readonly Bow[] = [{ dip: 2 }, { dip: 1.5 }, { dip: 3 }, { dip: 3, wide: .4 }, { dip: 2, wide: .3 }, { dip: 1.5, wide: .3 }, { dip: 1.2, up: .12 }, { dip: 1.5, wide: .6 }, { dip: 2, other: true }, { dip: 1.4, other: true }, { dip: 1.2, wide: .3, up: .15 }, { dip: 1.2, up: .15, other: true }, { dip: 1, up: .3 }, { dip: 1, up: .3, other: true }];
+/** (Where it is at the part `u` of its path; the bearing goes evenly by the part `x` of the time, for it turns the picture.) */
+function bowOf(a: Look, b: Look, o: Bow): (u: number, x: number) => V3 {
+  const g = b.target, p = sub(a.position, g), q = sub(b.position, g), r0 = Math.hypot(p[0], p[2]), r1 = Math.hypot(q[0], q[2]), d = len(sub(a.position, b.position));
+  const end = r1 > .1 ? yawOf(q) : yawOf(p), start = r0 > 1 ? yawOf(p) : end; let turn = wrap(end - start); if (o.other && turn) turn -= Math.sign(turn) * 2 * Math.PI;
+  return (u, x) => {
+    const w = 1 - u, t = start + turn * even(x), r = r1 + (r0 - r1) * w + (o.wide ?? 0) * d * 4 * u * w * w, h = q[1] + (p[1] - q[1]) * w ** o.dip + (o.up ?? 0) * d * 4 * u * w;
+    return [g[0] + Math.sin(t) * r, g[1] + h, g[2] + Math.cos(t) * r];
+  };
 }
 
-export type Measures = { seconds: number; metres: number; /** m a second */ speed: number; /** a second, for each metre to what it looks at */ pace: number; /** degrees a second */ turn: number; /** degrees turned back again */ swing: number };
+export type Measures = { seconds: number; metres: number; /** m a second */ speed: number; /** a second, for each metre to what it looks at */ pace: number; /** degrees a second */ turn: number; /** degrees turned back again */ swing: number; /** seconds without the horizon in the picture */ down: number };
 
 /** One way from `a` to `b`. */
 export class Way {
   readonly seconds: number; readonly metres: number; readonly from: Look; readonly to: Look;
-  private readonly at: (u: number) => V3;
+  private readonly at: (u: number, x: number) => V3; /** By this part of the time the aim is on the Souls. */ readonly aim: number;
   /** The curve's own parameter at even parts of the move. */
   private readonly table: number[] = [];
-  constructor(from: Look, to: Look, bow: Bow, seconds?: number) {
-    this.from = from; this.to = to; this.at = bowOf(from, to, bow);
-    let p = this.at(0), metres = 0; const cost = [0], end = len(sub(to.position, to.target)), first = Math.max(end, len(sub(from.position, to.target)), .1);
-    for (let i = 1; i <= SAMPLES; i++) { const q = this.at(i / SAMPLES), ds = len(sub(q, p)), r = Math.max(end, len(sub(q, to.target)), 2); metres += ds; cost.push(cost[i - 1] + ds / clamp((r / first) ** FIRST_MOVE.near, .12, 1)); p = q; }
+  constructor(from: Look, to: Look, bow: Bow, seconds?: number, aim: number = FIRST_MOVE.aim[0]) {
+    this.from = from; this.to = to; this.aim = aim; this.at = bowOf(from, to, bow);
+    let p = this.at(0, 0), metres = 0; const cost = [0], end = len(sub(to.position, to.target)), first = Math.max(end, len(sub(from.position, to.target)), .1);
+    for (let i = 1; i <= SAMPLES; i++) { const q = this.at(i / SAMPLES, i / SAMPLES), ds = len(sub(q, p)), r = Math.max(end, len(sub(q, to.target)), 2); metres += ds; cost.push(cost[i - 1] + ds / clamp((r / first) ** FIRST_MOVE.near, .12, 1)); p = q; }
     const all = cost[SAMPLES] || 1; let j = 0;
     for (let i = 0; i <= SAMPLES; i++) { const c = all * i / SAMPLES; while (j < SAMPLES - 1 && cost[j + 1] < c) j++; this.table.push(clamp((j + (c - cost[j]) / (cost[j + 1] - cost[j] || 1)) / SAMPLES)); }
     this.metres = metres;
@@ -85,30 +92,36 @@ export class Way {
     this.seconds = seconds ?? lo + (hi - lo) * clamp((metres - near) / (far - near));
   }
   /** Where the eye is at the part `x` of the time. */
-  eye(x: number): V3 { const g = gone(x) * SAMPLES, i = Math.min(SAMPLES - 1, Math.floor(g)); return this.at(this.table[i] + (this.table[i + 1] - this.table[i]) * (g - i)); }
+  eye(x: number): V3 { const g = gone(x) * SAMPLES, i = Math.min(SAMPLES - 1, Math.floor(g)); return this.at(this.table[i] + (this.table[i + 1] - this.table[i]) * (g - i), clamp(x)); }
 }
 
-/** The aim's part of a move: from where it looked to what the scene looks at, by even turns. It keeps count of whole turns, so it
- *  is asked picture by picture. */
+/** How far over its goal the camera looks (radians) from `steep` over it: what is gone to stands in the lower part of the picture as
+ *  long as the camera is high, so that the horizon stays in the upper. */
+const lift = (steep: number, x: number) => FIRST_MOVE.lift * D * soft((steep / D - 6) / 16) * (1 - soft((x - .5) / .5));
+
+/** The aim's part of a move. It follows what the scene looks at from the start, and what lies between that and where the overview looked
+ *  goes away by even turns until `by`: so the goal comes into the picture early and never leaves it. It keeps count of whole turns, so it is
+ *  asked picture by picture. */
 export class Aim {
-  private yaw: number | null = null;
+  private yaw: number | null = null; private off = 0; private readonly by: number;
+  constructor(by: number) { this.by = by; }
   /** The target seen from `eye` at the part `x` of the time, `from` and `to` being the two pictures now. */
   at(x: number, eye: readonly number[], from: Look, to: Look): V3 {
-    const a = sub(from.target, from.position), b = sub(to.target, eye), k = soft(x / FIRST_MOVE.aim), ya = yawOf(a);
+    const a = sub(from.target, from.position), b = sub(to.target, eye), left = 1 - even(x / this.by), ya = yawOf(a);
     // (straight down there is no bearing: the last one stands)
-    const flat = Math.hypot(b[0], b[2]) > .02 * len(b); this.yaw = this.yaw === null ? ya + wrap(yawOf(b) - ya) : flat ? this.yaw + wrap(yawOf(b) - this.yaw) : this.yaw;
-    if (k >= 1) return [to.target[0], to.target[1], to.target[2]];
-    const yaw = ya + (this.yaw - ya) * k, pitch = pitchOf(a) + (pitchOf(b) - pitchOf(a)) * k, d = len(a) + (len(b) - len(a)) * k, c = Math.cos(pitch) * d;
+    const flat = Math.hypot(b[0], b[2]) > .02 * len(b); if (this.yaw === null) { this.off = wrap(yawOf(b) - ya); this.yaw = ya + this.off; } else if (flat) this.yaw += wrap(yawOf(b) - this.yaw);
+    if (x >= 1) return [to.target[0], to.target[1], to.target[2]];
+    const down = -pitchOf(b), yaw = this.yaw - this.off * left, pitch = lift(down, x) * (1 - left) - down - (-down - pitchOf(a)) * left, d = len(b) + (len(a) - len(b)) * left, c = Math.cos(pitch) * d;
     return [eye[0] + Math.sin(yaw) * c, eye[1] + Math.sin(pitch) * d, eye[2] + Math.cos(yaw) * c];
   }
 }
 
 /** What a move does from picture to picture, both ends standing still. */
 export function measure(way: Way, fps = 30): Measures {
-  const aim = new Aim(), n = Math.ceil(way.seconds * fps), m: Measures = { seconds: way.seconds, metres: way.metres, speed: 0, pace: 0, turn: 0, swing: 0 };
+  const aim = new Aim(way.aim), n = Math.ceil(way.seconds * fps), m: Measures = { seconds: way.seconds, metres: way.metres, speed: 0, pace: 0, turn: 0, swing: 0, down: 0 };
   let eye: V3 | null = null, dir: V3 | null = null, yaw = 0, path = 0, net = 0;
   for (let i = 0; i <= n; i++) {
-    const x = i / n, e = way.eye(x), t = aim.at(x, e, way.from, way.to), v = sub(t, e), l = len(v) || 1, u: V3 = [v[0] / l, v[1] / l, v[2] / l], y = yawOf(u);
+    const x = i / n, e = way.eye(x), t = aim.at(x, e, way.from, way.to), v = sub(t, e), l = len(v) || 1, u: V3 = [v[0] / l, v[1] / l, v[2] / l], y = yawOf(u); if (-pitchOf(u) > way.from.fov / 2 * D) m.down += 1 / fps;
     if (eye && dir) {
       const speed = len(sub(e, eye)) * fps, turn = Math.acos(clamp(u[0] * dir[0] + u[1] * dir[1] + u[2] * dir[2], -1, 1)) / D * fps, dy = wrap(y - yaw);
       m.speed = Math.max(m.speed, speed); m.pace = Math.max(m.pace, speed / Math.max(2, len(sub(e, way.to.target)))); m.turn = Math.max(m.turn, turn); path += Math.abs(dy); net += dy;
@@ -119,13 +132,21 @@ export function measure(way: Way, fps = 30): Measures {
   return m;
 }
 
-/** A way by `bow` as long as it must be to be slow enough (`seconds`), or null when it can't be. */
+/** Pictures a second at which ways are compared (one after the other between two pictures of the page). */
+const COARSE = 8;
+/** A way by `bow` as long as it must be to be slow enough (`seconds`), its aim on the Souls as early as it can be for that, or null
+ *  when it can't be. */
 export function wayBy(from: Look, to: Look, bow: Bow): { way: Way; m: Measures } | null {
-  const { seconds: [, longest], turn, pace, most } = FIRST_MOVE;
-  let way = new Way(from, to, bow), m = measure(way);
-  const slow = Math.max(m.turn / turn, m.pace / pace);
-  if (slow > 1 && way.seconds < longest) { way = new Way(from, to, bow, Math.min(longest, way.seconds * slow)); m = measure(way); }
-  return Math.max(m.turn / turn, m.pace / pace) > most || m.swing > 25 ? null : { way, m };
+  const { seconds: [, longest], turn, pace, most, aim } = FIRST_MOVE; let last: { way: Way; m: Measures } | null = null;
+  for (const by of aim) {
+    let way = new Way(from, to, bow, undefined, by), m = measure(way, COARSE);
+    const slow = Math.max(m.turn / turn, m.pace / pace);
+    if (slow > 1 && way.seconds < longest) { way = new Way(from, to, bow, Math.min(longest, way.seconds * slow), by); m = measure(way, COARSE); }
+    if (Math.max(m.turn / turn, m.pace / pace) > most || m.swing > 25) continue;
+    if (m.turn <= turn * 1.1) return { way, m };
+    if (!last || m.turn < last.m.turn * .9) last = { way, m };
+  }
+  return last;
 }
 
 /** Whether the piece of a way between two places is free: the line, and the lines beside, above and under it. */
@@ -140,15 +161,17 @@ function pieceFree(p: V3, q: V3, room: number, drawn: Drawn, bodies: readonly (r
 /** Looks at the ways one after the other, a piece at a time (`go` until `over`): the first that is free, or none. */
 export class Search {
   found: { way: Way; m: Measures } | null = null; done = false;
-  private readonly list: { way: Way; m: Measures }[]; private i = 0; private x = 0;
+  private readonly list: { way: Way; m: Measures; cost: number }[] = []; private bows = 0; private readonly ends: readonly [Look, Look]; private i = 0; private x = 0;
   private readonly bodies: readonly (readonly number[])[];
   constructor(from: Look, to: Look, bodies: readonly (readonly number[])[] = []) {
-    this.bodies = bodies;
-    // (the one that turns least comes first, the plain bow before one much like it)
-    this.list = BOWS.flatMap((b, i) => { const w = wayBy(from, to, b); return w ? [{ ...w, cost: w.m.turn / FIRST_MOVE.turn + w.m.pace / FIRST_MOVE.pace + w.m.swing / 20 + i * .08 }] : []; }).sort((a, b) => a.cost - b.cost);
-    this.done = !this.list.length;
+    this.bodies = bodies; this.ends = [from, to];
   }
   go(drawn: Drawn, over: () => boolean): void {
+    // (the one that turns least and keeps the horizon comes first, the plain bow before one much like it)
+    while (this.bows < BOWS.length) {
+      const i = this.bows++, w = wayBy(...this.ends, BOWS[i]); if (w) this.list.push({ ...w, cost: w.m.turn / FIRST_MOVE.turn + w.m.pace / FIRST_MOVE.pace + w.m.swing / 20 + w.m.down / 8 + i * .04 });
+      if (this.bows === BOWS.length) { this.list.sort((a, b) => a.cost - b.cost); this.done = !this.list.length; } if (over()) return;
+    }
     while (!this.done) {
       const w = this.list[this.i], step = free(w.way, this.x, drawn, this.bodies);
       if (step === null) { this.i++; this.x = 0; if (this.i >= this.list.length) this.done = true; }
@@ -170,14 +193,14 @@ function free(way: Way, x: number, drawn: Drawn, bodies: readonly (readonly numb
 export class FirstMove {
   readonly way: Way; readonly m: Measures;
   /** Seconds into it, and into fading over to another place of the scene. */
-  t = 0; private readonly aim = new Aim();
+  t = 0; private readonly aim: Aim;
   private last: Look | null = null;
   /** What is still between the scene's place now and the one the move goes to: `eye` and `look`, let go over `seconds` from `at`. */
   private rest: { eye: V3; look: V3; at: number; seconds: number } | null = null;
   /** The scene was filmed from elsewhere with little of the way left: the move ends where it was going, and that change is a cut after it. */
   waits = false;
   private looked = 0; private bodies: readonly (readonly number[])[] = [];
-  constructor(found: { way: Way; m: Measures }) { this.way = found.way; this.m = found.m; }
+  constructor(found: { way: Way; m: Measures }) { this.way = found.way; this.m = found.m; this.aim = new Aim(this.way.aim); }
   private off(): { eye: V3; look: V3 } {
     const r = this.rest; if (!r) return { eye: [0, 0, 0], look: [0, 0, 0] };
     const k = this.waits ? 1 : 1 - soft((this.t - r.at) / r.seconds); return { eye: [r.eye[0] * k, r.eye[1] * k, r.eye[2] * k], look: [r.look[0] * k, r.look[1] * k, r.look[2] * k] };
