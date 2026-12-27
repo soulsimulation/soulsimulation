@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [1532, 50, 1429]},
+  "looks": { "model": "look:leaf_litter" },
   "text": {
     "card": "Fallen leaves on the ground.",
     "plant": "plant",

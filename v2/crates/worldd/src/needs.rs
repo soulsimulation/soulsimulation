@@ -219,11 +219,17 @@ impl State<'_> {
                     .handle(*id)
                     .and_then(|h| self.tree.node(h))
                     .and_then(|t| {
-                        self.entry(import_eden::entry_name(t.kind().as_str(), t.fields()))
-                            .and_then(|e| e.get("slots"))
-                            .and_then(Value::obj)
-                            .and_then(|o| o.get(usize::try_from(*n).ok()?.checked_sub(1)?))
-                            .map(|(name, _)| name.clone())
+                        // A kind the world defines is read from its record, as [`Self::record`] does (#11233).
+                        let entry = self
+                            .entry(import_eden::entry_name(t.kind().as_str(), t.fields()))
+                            .map(std::borrow::Cow::Borrowed)
+                            .or_else(|| {
+                                replica::kinds::defined::entry_named(self.tree, t.kind().as_str())
+                                    .map(std::borrow::Cow::Owned)
+                            })?;
+                        let at = usize::try_from(*n).ok()?.checked_sub(1)?;
+                        let (name, _) = entry.get("slots")?.obj()?.get(at)?;
+                        Some(name.clone())
                     })
                     .unwrap_or_else(|| n.to_string());
                 Value::Obj(vec![
