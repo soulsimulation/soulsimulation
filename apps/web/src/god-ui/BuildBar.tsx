@@ -44,7 +44,7 @@ const SHAPES: readonly (readonly [Shape, string])[] = [['raise', 'Raise'], ['low
 /** How long the ring waits for the changed ground to be drawn, ms. */
 const RING_WAITS_MS = 4000;
 
-export function BuildBar({ creator, start, onClose: closed }: { creator: Promise<V2Creator>; start: 'place' | 'select'; onClose: () => void }) {
+export function BuildBar({ creator, start, onClose: closed }: { creator: Promise<V2Creator>; start: 'place' | 'select' | 'ground'; onClose: () => void }) {
   // the God panel takes Build's place while it is open: what was selected is kept for the message sent there and for
   // Build when it comes back (message-about.ts); closing Build lets it go
   const onClose = () => { choose(null); closed(); };
