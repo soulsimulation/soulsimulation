@@ -46,3 +46,26 @@ test('#11183: every rider of a shipped ride or vehicle has room over the head an
   assert.deepEqual(wrong, []); assert.ok(seats >= 50, `${seats} seats`);
   assert.deepEqual([...closed].sort(), Object.keys(CLOSED).sort(), 'only seats that are closed in are on the list');
 });
+
+// One entry can stand behind two drawings: a world may draw its thing its own way (Eden's big wheel has closed cars whose floor is
+// higher than the library's). The feet rest where the entry says, whatever is drawn, so that has to be inside both. Looked at: what is
+// drawn under a seat as far down as a leg goes.
+test('#11183: where a world draws a thing its own way, the feet of whoever sits in it are not under what is drawn', () => {
+  const read = (p: string) => JSON.parse(readFileSync(new URL(p, root), 'utf8')), own = new Map<string, { make?: { args?: { shapes?: unknown[] } } }>();
+  for (const b of read('../../worlds/templates/eden-2026.json').batches) for (const { def: d } of b.ops) if (d?.schema === 'def/1') own.set(`${d.name}@${d.version}`, d);
+  const entries = new Map<string, unknown>(); for (const dir of readdirSync(root)) if (!dir.includes('.')) for (const f of readdirSync(new URL(dir, root))) if (f.endsWith('.json')) { const e = read(`${dir}/${f}`); entries.set(e.kind, e); }
+  const wrong: string[] = []; let seats = 0;
+  for (const row of read('../worlds/eden/map.json').rows as { def?: string; entry?: string }[]) {
+    const args = own.get(row.def ?? '')?.make?.args, said = args?.shapes ? bodySlotsOf(entries.get(row.entry ?? '')).filter((s) => s.feet !== undefined) : []; if (!said.length) continue;
+    // (a template's own drawing may have a rounder rim than the kit's 32 sides: no matter here)
+    const shapes = args!.shapes!.map((x) => ({ ...x as object, segments: Math.min(32, (x as { segments?: number }).segments ?? 8) }));
+    const at: number[] = []; for (const [, p] of partsOf({ ...args, shapes } as never, {}, undefined as never)) for (const t of p.tris) for (const v of t) at.push(...(v as number[]));
+    const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); geo.computeBoundingSphere();
+    const drawn = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    for (const s of said) {
+      const [n, x, y, z] = s.row, low = new THREE.Raycaster(new THREE.Vector3(x / 1000, y / 1000 - 0.1, z / 1000), new THREE.Vector3(0, -1, 0), 0, 0.5).intersectObject(drawn).at(-1);
+      if (!low) continue; seats += 1; const under = Math.round(low.point.y * 1000); if (s.feet! < under - 5) wrong.push(`${row.def} seat ${n}: feet at ${s.feet} mm, the lowest it draws under the seat is at ${under}`);
+    }
+  }
+  assert.deepEqual(wrong, []); assert.ok(seats >= 16, `${seats} seats`);
+});
