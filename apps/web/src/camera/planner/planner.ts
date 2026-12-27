@@ -151,9 +151,10 @@ const RECENT = 180;
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
 /** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
  *  shows its back, and half its width (metres).
- *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut; one of a scene in
+ *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
+ *  (`lively` s while something goes on); one of a scene in
  *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
-export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, stay: 45 };
+export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
 /** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
  *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about. */
 export const FRONT = { wide: 0.28, mid: 0.1, side: 0.45, larger: 1.25 };
@@ -698,8 +699,8 @@ export class FollowPlanner {
     if (best && glide && this.whom && !this.recut && !stale) { const calm = (c: { shot: Shot }) => !this.strays(input, s, c.shot, view); if (!calm(best)) best = pick((near ? closes : this.fresh && fresh.length ? fresh : rest).filter(calm)) ?? best; }
     // (#11298: a beat that goes on to a Soul right at the camera has no picture of it from there)
     const w = this.whom, beside = !!best && glide && !!w && ((Math.hypot(view.eye[0] - w[0], view.eye[2] - w[2]) < KEEP.beside && this.rig.cuts.urgent(t)) ||
-      // (#11369: nor of one another body stands in front of: a bad picture, `gap` seconds after the last cut)
-      (t - this.cutAt >= KEEP.gap && this.veiled(s, view.eye) === 4 && this.veiled(s, eyeOf(best.shot, c0[0], c0[1], c0[2], [0, 0, 0])) < 3));
+      // (#11369: nor of one another body stands in front of: a bad picture, `gap` seconds after the last cut, `lively` while something goes on)
+      (t - this.cutAt >= (this.busy ? FACES.lively : KEEP.gap) && this.veiled(s, view.eye) === 4 && this.veiled(s, eyeOf(best.shot, c0[0], c0[1], c0[2], [0, 0, 0])) < 3));
     if (best && this.direct) this.stood.push({ key: this.subjectKey, eye: eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), t, close: best.shot.kind === 'close' });
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
     else if (!near && this.fresh) this.beforeClose = null;
@@ -1089,7 +1090,7 @@ export class FollowPlanner {
     const age = t - this.since;
     // (#11369: another body has come between the camera and the one Soul the shot is about: another place is cut to)
     this.hid = !shot.high && this.veiled(s, eye) === 4 ? this.hid ?? t : null;
-    if (this.hid !== null && t - this.hid >= FACES.gone && t - this.cutAt >= FACES.again && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+    if (this.hid !== null && t - this.hid >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
       const c0 = s.centre, at = (c: { shot: Shot }) => eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]);
       const l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]]) && this.veiled(s, at(c)) < 3).map((c) => ({ ...c, n: this.facesFrom(s, at(c), this.aspect) })).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
       const to = l.length ? this.confirmed(t, s, l) : null;
@@ -1100,7 +1101,7 @@ export class FollowPlanner {
       const m = this.facesOf(s), alone = m.length === 4, mine = this.sees = this.facesFrom(s, [eye[0], eye[1], eye[2]], this.aspect, true);
       const from = alone && Math.abs(wrap(Math.atan2(eye[2] - m[1], eye[0] - m[0]) - m[2])) <= FACES.back;
       this.faceless = mine >= 1 || from || !m.length || s.moving || s.kind === 'ride' || s.roam ? null : this.faceless ?? t;
-      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= FACES.again && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
         const c0 = s.centre, l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, n: this.facesFrom(s, eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]), this.aspect, true) })).filter((c) => c.n >= mine + 1).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
         const to = l.length ? this.confirmed(t, s, l) : null;
         if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.faceless = null; return; }
