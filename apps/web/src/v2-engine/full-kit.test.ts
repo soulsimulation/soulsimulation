@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { kindDef } from './creator-kinds.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
+import { solidsDef } from './source/stream-scene.ts';
 import { ownLights, saidLights, shines } from './own-lights.ts';
 import { buildKit } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
@@ -30,7 +31,17 @@ test('geometry parts get it too, and their holes are in metres', () => {
   assert.ok(!d.def.name.endsWith('-box'));
 });
 test('the world\'s own kinds and the page\'s keep their look', () => {
-  assert.equal(args(looked({ shapes: [ball] }, {}, 'eden:thing')).v, undefined);
+  for (const kind of ['eden:thing', 'mars:thing']) {
+    const d = looked({ shapes: [ball] }, {}, kind);
+    assert.equal(args(d).v, undefined, kind); assert.equal(d.def.components.lights, undefined, kind);
+    const boxes = solidsDef(`${kind}@${rev}`, [[0, 0, 500, 500, 0, 0, 1000]])!;
+    assert.equal((boxes.make as unknown as { args: { v?: number } }).args.v, undefined, kind);
+  }
+});
+test('a face whose number has no unit is left out, the shape and its other faces stay', () => {
+  const faces = [{ side: 'front', text: 'THE SEA', lines: 3 }, { side: 'back', text: 'THE SEA' }];
+  const d = kindDef(`mine:board@${rev}`, bytes({ kind: 'mine:board', geometry: { bounds_mm: [1000, 1000, 100], parts: [{ kind: 'box', at: [0, 500, 0], size: [1000, 1000, 100], material: 'wood', faces }] } }))!;
+  assert.deepEqual(args(d).shapes[0].faces, [faces[1]]); assert.ok(!d.def.name.endsWith('-box'));
 });
 test('a coloured glow keeps its colour, metal shines, a wall has its hole, a board its words', () => {
   const glow = meshes(fullKit({ shapes: [{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 0.6 }] }))[0];

@@ -67,6 +67,8 @@ const UPLOAD = /^upload:(1220([0-9a-f]{64}))$/;
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** A kind's plain name: `ns:name`, without its revision. */
 const plain = (k: string) => k.split('@')[0];
+/** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
+const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
 /** Entry shape lengths in mm (kit/2: metres); angles in millidegrees (kit/2: radians); `scale` and `glow` in permille. */
 const LENGTH = new Set(['r', 'r2', 'h', 'round', 'width', 'depth', 'thickness', 'tube']);
@@ -90,7 +92,7 @@ export function kitShape(p: Json): Json | null {
   for (const [k, v] of Object.entries(s)) {
     if (k === 'at' || k === 'size' || k === 'pivot') out[k] = Array.isArray(v) ? v.map((x) => mm(Number(x))) : v;
     else if (POINTS.has(k) && Array.isArray(v)) out[k] = v.map((q) => (Array.isArray(q) ? q.map((x) => mm(Number(x))) : q));
-    else if (k === 'holes' || k === 'faces') out[k] = inMetres(v, k);
+    else if (k === 'holes' || k === 'faces') out[k] = Array.isArray(v) ? v.flatMap((x) => { try { return [inMetres(x, k)]; } catch { return []; } }) : v; // one with a number of no known unit is left out
     else if (LENGTH.has(k) && typeof v === 'number') out[k] = mm(v);
     else if (ANGLE.has(k) && typeof v === 'number') out[k] = (v / 1000) * (Math.PI / 180);
     else if ((k === 'scale' || k === 'glow') && (typeof v === 'number' || Array.isArray(v))) out[k] = Array.isArray(v) ? v.map((x) => Number(x) / 1000) : v / 1000;
@@ -245,7 +247,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
-  const whole = make.kind === 'gen' && !boxed && !ours && m[1] !== 'eden' && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
+  const whole = make.kind === 'gen' && !boxed && !ours && !LIBRARY.has(m[1]) && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
   if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
   const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours as Record<string, string>, (make.args as Json).looks_table) : null;
   if (shine && shine.gain > 1) make.args = { ...(make.args as Json), glow_gain: shine.gain };
