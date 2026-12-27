@@ -2237,6 +2237,8 @@ export class HumanViews {
           const place=m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position);
           // (#11302: no hand goes round behind the back: the place as far round as the arm goes, short of the other's hand)
           if(aside?.short)place.sub(h.position).applyAxisAngle(UP,-aside.short).add(h.position);
+          // (#11350: and sets out from where it lies in the lap of one who sits, and comes back there: hanging, it went through the thigh)
+          if(sitW>0)t.lerp(palm(arm,V()),sitW);
           const goal=way(m.off,place);meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k)).addScaledVector(ahead,Math.max(0,over)*.48*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
