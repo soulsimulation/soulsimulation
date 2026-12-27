@@ -1082,8 +1082,10 @@ export class WorldBroadcast {
    *  lifted. Null: there is none, or it is over. */
   private overviewShot(now: number, tick: number, dt: number, people: readonly string[], frame: Record<string, SampledEntity>, records: Record<string, Entity>) {
     const hints = this.hints?.(), late = hints?.undrawn?.(), filling = !!hints?.first; let cut = false; const heart = this.heart, view = heart ?? (hints?.first && !this.opened ? { id: FIRST, p: hints.first.eye, target: hints.first.target } : null);
+    // (a phone's first picture stands as ever for who looks at the past meanwhile: the ground they are on isn't there yet)
+    const past = !!hints?.past && !filling && this.overview?.view.id !== FIRST;
     // (a recording opens on its own people; a viewer who came here in Follow and changed over later has had their first picture)
-    if (hints?.past || heart && !this.overview && !filling && !this.picker.openingShown && now - this.cardAt > OVERVIEW_LATE) { if (heart) this.opening = null; if (hints?.past) this.overview = null; }
+    if (past || heart && !this.overview && !filling && !this.picker.openingShown && now - this.cardAt > OVERVIEW_LATE) { if (heart) this.opening = null; if (past) this.overview = null; }
     else if (view) { if (heart) { this.opened = true; this.opening = null; } if (!this.overview) { this.overview = { view, since: null, from: now }; this.built = null; this.lastPick = -Infinity; cut = true; if (view.id === FIRST) this.owed = Infinity; } }
     const o = this.overview, first = o?.view.id === FIRST; if (!o) return null;
     // (a phone's first picture ends as soon as somebody awake has their figure, or nobody is waited for)
