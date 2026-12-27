@@ -399,9 +399,8 @@ fn a_shut_gate_is_open_to_whoever_may_open_it() {
     );
     let bells = format!("{},{},{last},{shuts}", ring(0), ring(1));
     // A portcullis: an act that opens it in the second of its stages.
-    let stage = |sets: &str| {
-        format!(r#"{{"steps":[{{"step":"wait","us":1000000}}],"effects":[{sets}]}}"#)
-    };
+    let stage =
+        |sets: &str| format!(r#"{{"steps":[{{"step":"wait","us":1000000}}],"effects":[{sets}]}}"#);
     let wound = format!(
         r#""wind":{{"who":"anyone","starts":"act","stage":"rung","stages":[{},{}]}},{shuts}"#,
         stage(""),

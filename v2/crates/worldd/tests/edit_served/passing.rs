@@ -184,10 +184,9 @@ struct Yard {
     /// The second gate, where the gates have locks.
     back: Option<Id>,
     stool: Id,
-    /// The creator's own socket, who they are there, and the version their last edit made.
+    /// The creator's own socket, and who they are there.
     ws: Ws,
     actor: Actor,
-    version: u64,
     served: Served,
 }
 
@@ -202,10 +201,11 @@ impl Yard {
     async fn set(&mut self, sequence: u64, on: Id, field: u64, to: Value) {
         let node = Ref::Node(on);
         let op = Op::Set { node, field, to };
-        let edit = edit_intent(&self.w, self.actor, sequence, self.version, op);
+        // Planned on the world as it is: a gate that was opened and shut since the last edit has changed.
+        let seen = served_copy_by(&self.w, &mut |_, _| ()).0.version();
+        let edit = edit_intent(&self.w, self.actor, sequence, seen, op);
         let (got, _) = send(&mut self.ws, edit).await;
         assert_eq!(got.kind, 1, "set: {got:?}");
-        self.version = got.version;
     }
 }
 
@@ -288,7 +288,6 @@ async fn yard(name: &str, lock: Lock) -> Yard {
         gate,
         back,
         stool,
-        version: got.version,
         ws,
         actor,
         served,

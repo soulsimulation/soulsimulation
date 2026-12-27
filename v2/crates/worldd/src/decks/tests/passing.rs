@@ -204,9 +204,13 @@ impl Walk {
     /// Somebody's `changes` of the gate.
     pub(super) fn change(&mut self, changes: Vec<Change>) {
         let tree = self.w.live.tree();
+        let on = match changes.first() {
+            Some(Change::Set { node, .. }) => *node,
+            _ => self.gate,
+        };
         let one = crate::carrier::entry(
             tree,
-            self.gate,
+            on,
             changes,
             self.r.now,
             Cause::World,
