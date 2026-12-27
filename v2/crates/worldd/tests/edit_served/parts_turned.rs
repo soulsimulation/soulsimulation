@@ -4,6 +4,12 @@ use super::parts_anywhere::{
     Beside, Came, Crew, Lies, PLANS, Plan, SHADE, USUAL, goes_up, goes_up_beside,
 };
 
+/// Two gates of 3 m that are stood up where they were laid down, and two lintels across them: not a rack either.
+const GATEWAY: Plan = Plan {
+    file: "../../v2/crates/worldd/tests/edit_served/parts_turned/gateway",
+    hash: "5f4eac77b254c265e8dbf39d6696a2d6b8799dcf378198b48b506607bfa7b03f",
+};
+
 /// A row of three arches with a span between each two, the middle one facing the other way: neither a shade nor a rack.
 const ARCADE: Plan = Plan {
     file: "../../v2/crates/worldd/tests/edit_served/parts_turned/arcade",
@@ -130,17 +136,17 @@ fn i11488_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
     assert_eq!(came.set, 13, "{came:?}");
 }
 
-/// The same of a plan that is no rack: a rail of the shade lies on either side, right where an arch is laid down.
+/// The same of a plan that is no rack: a lintel lies right where each of a gateway's two gates is laid down, so nothing
+/// at all can be begun before they are out of the way.
 #[test]
-fn i11488_a_shade_takes_its_rails_out_of_the_way_of_its_arches() {
+fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
     let lay = lay(&[
-        ("bent_a", (-4_600, -1_500, 0)),
-        ("bent_b", (-4_600, 1_500, 0)),
-        ("rail_l", (0, -2_600, 90_000)),
-        ("rail_r", (0, 2_600, 90_000)),
-        ("cloth", (0, 6_500, 0)),
+        ("gate_1", (-5_500, 1_500, 0)),
+        ("gate_2", (5_500, 0, 90_000)),
+        ("lintel_1", (0, -3_000, 90_000)),
+        ("lintel_2", (0, 3_000, 90_000)),
     ]);
     let crew = Crew::of(vec![USUAL; 5]);
-    let came = goes_up("own-way-shade", SHADE, &lay, &crew, usize::MAX);
+    let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, usize::MAX);
     assert_eq!(came.set, came.of, "{came:?}");
 }
