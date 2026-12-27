@@ -483,7 +483,12 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since, arriving);
   const after = samples[start]?.at ?? -Infinity;
   const events: Event[] = [];
-  for (const native of turns) if (native.at > after) events.push({ at: native.at, native });
+  // #11366: the world turns whoever lies down to the place, not to the way it lies, and the page dates that by the part it came in: from the start
+  // until it is handed in, or broken off, the way it goes to lie is the drawing's. Broken off, it turns to where the world has it, or back
+  for (const native of turns) {
+    const m = moves.find(m => m.faces !== undefined && native.at > m.start && native.at <= Math.min(m.cut ?? Infinity, m.contact + TICK_US));
+    const at = !m ? native.at : m.cut !== undefined && m.cut < m.contact ? m.cut + 1 : -Infinity; if (at > after) events.push({ at, native });
+  }
   // #9637: the turn a walk to a thing ends with, begun over its last steps; they turn it no more, nor does the world's record of it
   for (const { turn, stop } of arriving) if (turn && turn.at > after) events.push({ at: turn.at, native: turn, until: stop });
   for (const e of ended) if (e.at > after) events.push(e);
@@ -510,7 +515,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   events.sort((a, b) => a.at - b.at || order(a) - order(b));
   const movingAfter = new Map(events.filter(e => order(e) > 1).map(e => [e.at, e.walking]));
   const plan: { at: number; turn: Turn & { by?: number } | null }[] = [];
-  let moving = false, ordinary = turns[0]?.from ?? heading, turn: Turn & { by?: number } | null = null, seated = false, seen = false, arrival: { turn: Turn; until: number } | null = null;
+  let moving = false, ordinary = turns[0]?.from ?? heading, turn: Turn & { by?: number } | null = null, seated = false, seen = false, arrival: { turn: Turn; until: number } | null = null, stood = ordinary; // (`stood`: how it faced before it went to lie)
   if (start >= 0) { moving = seen = true; ordinary = walkedAt(samples, glides, start)!; plan.push({ at: after, turn: null }); }
   const differ = (a: number, b: number, by = 1e-9) => apart(a, b) > by;
   for (const e of events) {
@@ -527,8 +532,9 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       const from: number = standingFacingAt(standing, e.at, attained) ?? attained;
       turn = { at: e.at, from, to: e.native.to }; ordinary = turn.to;
     } else if (e.back) {
-      ordinary = attained; turn = { at: e.at, from: attained, to: attained }; // (as far as they had turned)
+      ordinary = stood; turn = { at: e.at, from: attained, to: stood };
     } else if (e.sit !== undefined) {
+      stood = ordinary;
       if (!turn || differ(turn.to, e.sit)) turn = { at: e.at, from: standingFacingAt(standing, e.at, attained) ?? attained, to: e.sit };
       ordinary = e.sit;
     } else {
