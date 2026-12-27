@@ -1607,6 +1607,15 @@ pub fn definition_kind() -> String {
     defined::kind().0.clone()
 }
 
+/// The acts of a record that nobody can ever do (#11555, [`crate::kinds::never`]): `[{"act", "at", "why", "instead"}]`, `at`
+/// where in the act. Empty for a text that is no record: [`define_name`] says what is wrong with that.
+#[wasm_bindgen(js_name = kindNever)]
+pub fn kind_never(record: &str) -> String {
+    let entry = crate::rules::json::parse(record);
+    let rows = entry.map(|e| crate::kinds::never::as_json(&e).to_json());
+    rows.unwrap_or_else(|_| "[]".to_owned())
+}
+
 /// A record's full name and canonical bytes as the world would keep them (#3697): `{"ok": true, "kind": "<full>",
 /// "bytes": <n>}`, or the refusal `{"ok": false, "code": "kind.<name>", "detail": ".."}`. Checks no namespace a boot kind
 /// uses; the world does.
