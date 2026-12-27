@@ -2002,6 +2002,165 @@ fn a_platform_set_half_a_metre_from_another_cuts_its_treads_back_and_equals_the_
     assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
 }
 
+/// #11070: land dug under one end of a floor that the world laid along a line, and brought back: the floor stays one of
+/// its own along its whole length, the hollow's bottom is walked under it, and the town equals the whole each time.
+#[test]
+fn land_dug_under_one_end_of_a_floor_laid_along_a_line_equals_the_whole() {
+    use crate::ground::scene::F_TILES;
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let mut t = town_of(&with_terrain(&w.text, &|_, _| 0));
+    let (bk, fk, _) = building_kinds(&t);
+    let (b, f) = (new_id(&t, 20), new_id(&t, 21));
+    // 22 planks of a metre, 2 m wide, 120 mm over the ground.
+    let plank = |k: i64| {
+        let ring = polygon(k * 1000, (k + 1) * 1000, -1000, 1000);
+        Value::Array(vec![int(120), ring])
+    };
+    let laid = vec![
+        Change::Create {
+            node: b,
+            kind: bk,
+            pose: on_ground(&t, Vec3::new((x + 2) * M, 0, (z + 4) * M)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+        Change::Create {
+            node: f,
+            kind: fk,
+            pose: under(b),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_SURFACES, Value::Array((0..22).map(plank).collect())),
+                (crate::decks::F_LAID, int(1)),
+            ]),
+        },
+    ];
+    let (side, rows) = tile_rows(&t);
+    let hollow = |px: i64, pz: i64| {
+        let there = ((x + 17) * 1000..=(x + 21) * 1000).contains(&px)
+            && ((z + 1) * 1000..=(z + 7) * 1000).contains(&pz);
+        if there { -3_000 } else { 0 }
+    };
+    let (dug, _) = bumped(side, &rows, &hollow);
+    let tiles = |to: Value| Change::Set {
+        node: t.ground,
+        field: F_TILES,
+        to,
+        by: None,
+    };
+    let edits = [
+        (laid, false),
+        (vec![tiles(dug)], true),
+        (vec![tiles(Value::Array(rows))], false),
+    ];
+    for (changes, free) in edits {
+        let p = part(&t, changes);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "rebuilt locally ({why:?})");
+        assert!(t.surfaces.contains_key(&f), "a floor of its own");
+        let frame = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let who = Id::new(Scope([0x77; 16]), 1).unwrap();
+        let under = Vec3::new((x + 19) * M, 0, (z + 4) * M);
+        let stood = t.surfaces[&t.ground].place(who, frame, under, Quat::IDENTITY);
+        assert_eq!(stood.is_ok(), free, "on the ground under it: {stood:?}");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 300);
+        assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+    }
+}
+
+/// Whether the standard body comes from `a` to `b` on the open ground, both mm.
+fn comes(t: &mut Town, a: [i64; 2], b: [i64; 2]) -> bool {
+    let c = class_of(t, Size::Standard);
+    let at = |[x, z]: [i64; 2]| Vec3::new(x * 1000, 0, z * 1000);
+    let (from, to) = (c.map.spot(c.ground, at(a)), c.map.spot(c.ground, at(b)));
+    match (from, to) {
+        (Some(from), Some(to)) => c.map.route(c.tree, from, to, HANDS).is_ok(),
+        _ => false,
+    }
+}
+
+/// #11141: the boxes the world laid along a thing's line (a hedge in a ring) lie in the ground's frame, wherever the
+/// thing's own place is. Laid, given an opening, shut, moved by its own place and taken away: each time the town equals
+/// the whole, in every prepared class, and one comes to the ring's middle only through the opening.
+#[test]
+fn boxes_laid_along_a_line_cut_opened_shut_and_taken_away_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let [x0, x1, z0, z1] = [x + 3, x + 9, z + 1, z + 7].map(|v| v * 1000);
+    let (mx, mz) = ((x0 + x1) / 2, (z0 + z1) / 2);
+    let hedge = new_id(&t, 40);
+    let side = |x, z, half, yaw| row(&[x, z, half, 400, yaw, -300, 1200]);
+    let ring = |open: bool| {
+        let mut rows = vec![
+            side(mx, z0, 3000, 0),
+            side(mx, z1, 3000, 0),
+            side(x0, mz, 3000, 90_000),
+        ];
+        match open {
+            true => rows.extend([z0 + 1000, z1 - 1000].map(|z| side(x1, z, 1000, 90_000))),
+            false => rows.push(side(x1, mz, 3000, 90_000)),
+        }
+        Value::Array(rows)
+    };
+    let line = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]].map(|p| row(&p));
+    let place = |dx: i64| on_ground(&t, Vec3::new((x + dx) * M, 0, (z + 4) * M));
+    let set = |to: Value| Change::Set {
+        node: hedge,
+        field: F_SOLIDS,
+        to,
+        by: None,
+    };
+    let laid = Change::Create {
+        node: hedge,
+        kind: box_kind(&t),
+        pose: place(6),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([
+            (crate::ground::scene::F_LINE, Value::Array(line.to_vec())),
+            (F_LINE_WIDTH, int(1000)),
+            (F_SOLIDS, ring(false)),
+            (crate::decks::F_LAID, int(1)),
+        ]),
+    };
+    let moved = Change::Reparent {
+        node: hedge,
+        from: Frame {
+            node: t.ground,
+            slot: None,
+        },
+        pose: place(20),
+    };
+    let edits = [
+        (laid, false),
+        (set(ring(true)), true),
+        (set(ring(false)), false),
+        (moved, false),
+        (Change::Remove { node: hedge }, true),
+    ];
+    for (k, (change, open)) in edits.into_iter().enumerate() {
+        let on = if k == 0 { t.ground } else { hedge };
+        let p = part_on(&t, on, vec![change]);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "edit {k} is cut alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 300);
+        assert!(
+            d.is_empty(),
+            "edit {k}: the local rebuild equals the whole: {d:?}"
+        );
+        let out = comes(&mut t, [mx, mz], [x1 + 3000, mz]);
+        assert_eq!(out, open, "edit {k}: a way out of the ring");
+    }
+}
+
 /// `text` with one more open place, an area like the test world's square over `[x0, z0, x1, z1]`, mm: open ground
 /// cut with the rest.
 fn with_yard(text: &str, [x0, z0, x1, z1]: [i64; 4]) -> String {

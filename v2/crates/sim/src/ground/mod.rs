@@ -1368,7 +1368,7 @@ impl OpenGround {
             let parts: Vec<_> = squares
                 .chunks(chunk)
                 .map(|c| {
-                    s.spawn(move || {
+                    crate::threads::part(s, move || {
                         crate::pieces::take(rest);
                         c.iter()
                             .map(|&(i, j)| {
@@ -1381,7 +1381,7 @@ impl OpenGround {
                 .collect();
             parts
                 .into_iter()
-                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(crate::threads::Part::join)
                 .collect()
         })
     }

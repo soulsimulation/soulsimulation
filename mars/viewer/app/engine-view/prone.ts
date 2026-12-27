@@ -19,7 +19,7 @@
 // fields (the recorder does not carry them yet) falls back to W29's reading: the phase clocks (activity age) and a
 // search over the turn too (≤ 45°, only where the turned body still lies on an installed sheet).
 import { BEND_SHARE, KNEE_Y, type Dims, type Target } from './posture.ts';
-import { PRONE_ACTIVITY, PRONE_BACK, T as PHASE_T } from '../../engine/construction/handup.ts';
+import { PRONE_ACTIVITY, PRONE_BACK, T as PHASE_T } from '../../engine/construction/hold-points.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import { angleDelta } from '../../engine/core/math.ts';
 

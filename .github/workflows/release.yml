@@ -784,6 +784,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      nightly_read: ${{ needs.v2.outputs.nightly }}
       reads_anyway_reason: ${{ inputs.reads_anyway_reason }}
       front_door: ${{ inputs.front_door }}
 

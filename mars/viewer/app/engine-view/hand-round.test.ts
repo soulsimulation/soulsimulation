@@ -80,3 +80,16 @@ test('#11076: a driver of any body and size has both hands closed round what it 
     } finally { views.clear(); }
   } } finally { setHumanGround(null); }
 });
+
+test('#11134: whoever sits between the two ropes of a swing holds them with the elbows out at their sides, not folded before the chest', async () => {
+  setHumanGround(() => 0); const e = JSON.parse(await readFile(new URL('../../../../content/kinds/play/swings.json', import.meta.url), 'utf8')), seat = e.slots.swing_1.at_mm as P3;
+  const [left, right] = ['ropes_1_left', 'ropes_1_right'].map((n) => { const p = e.points[n].at_mm as P3, r = roundAt(e.looks.shape.shapes, p)!; return { at: [(r.at[0] - seat[0]) / 1000, r.at[1] / 1000, (r.at[2] - seat[2]) / 1000], along: r.along, r: r.r / 1000 } as Round; });
+  for (const [name, height] of [['casual', 1.45], ['casual', 1.75], ['punk', 2], ['woman', 1.75], ['woman', 1.95]] as const) {
+    const views = new HumanViews(); views.setTemplates([await template(name, height)]);
+    try {
+      views.setFrame([{ id: 'sitter', p: [0, 0, 0], yaw: Math.PI / 2, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: seat[1] / 1000, activityAge: 9, hands: { left: left.at, right: right.at }, rounds: { left, right }, carryWeight: 1 }], 9); views.render(1);
+      const root = views.bodyObject('sitter')!; root.updateMatrixWorld(true); const at = (n: string) => P(root.getObjectByName(n)!);
+      for (const [side, s] of [['L', 1], ['R', -1]] as const) assert.ok((at(`LowerArm${side}`).x - at(`UpperArm${side}`).x) * s > 0, `${name}, ${height}: the elbow ${side} is before the chest`);
+    } finally { views.clear(); }
+  }
+});

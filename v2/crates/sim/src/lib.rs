@@ -9,6 +9,7 @@ macro_rules! eprintln {
 pub mod activity;
 pub mod assembly;
 pub mod audit;
+pub mod borders;
 pub mod checkpoint;
 pub mod clock;
 pub mod commit;
@@ -48,6 +49,7 @@ pub mod speech;
 pub mod spots;
 pub mod structure;
 pub mod text;
+pub mod threads;
 pub mod timed;
 pub mod timers;
 pub mod tracks;
