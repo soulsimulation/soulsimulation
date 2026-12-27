@@ -72,18 +72,25 @@ export function asleepPose(b: AsleepBody, id: string, seconds: number, weight: n
 }
 
 /** #11290: lying, its clip holds its legs in the air, stiff from its head on: it tips about its head until its legs rest on the ground too. */
-function settle(b: AsleepBody, laid: number, need: (part: AsleepPart) => number, rise: (by: number) => void): void {
-  const { spine, legs } = b; if (!spine.head) return;
-  const at = (o: THREE.Object3D) => o.getWorldPosition(V()), whole = [spine.body, ...legs.map((x) => x.foot)];
+export function settle(b: Pick<AsleepBody, 'spine' | 'legs' | 'holder'>, laid: number, need: (part: AsleepPart) => number, rise: (by: number) => void): number {
+  let all = 0; if (!b.spine.head) return all;
   for (let i = 0; i < 3; i++) {
-    const head = at(spine.head), along = at(legs[0].foot).add(at(legs[1].foot)).multiplyScalar(.5).sub(head).setY(0), far = along.length(), gap = -need('limbs');
+    const far = tipped(b), gap = -need('limbs');
     if (far < .3 || !(gap > .002)) break;
-    const by = new THREE.Quaternion().setFromAxisAngle(V().crossVectors(UP, along).normalize(), Math.atan(gap / far) * (i ? 1 : laid));
-    const to = whole.map((o) => ({ o, p: at(o).sub(head).applyQuaternion(by).add(head), q: o.getWorldQuaternion(new THREE.Quaternion()).premultiply(by) }));
-    for (const x of to) { place(x.o, x.p); setWorldQuat(x.o, x.q); }
-    b.holder.updateMatrixWorld(true); rise(Math.max(need('limbs'), need('seat'))); b.holder.updateMatrixWorld(true);
+    const by = Math.atan(gap / far) * (i ? 1 : laid); tipped(b, by); all += by;
+    rise(Math.max(need('limbs'), need('seat'))); b.holder.updateMatrixWorld(true);
     if (laid < 1) break;
   }
+  return all;
+}
+/** Tips a lying body by `by` rad about its head, its feet down; how far they are from it, m. */
+export function tipped(b: Pick<AsleepBody, 'spine' | 'legs' | 'holder'>, by = 0): number {
+  const { spine, legs } = b, at = (o: THREE.Object3D) => o.getWorldPosition(V()), head = at(spine.head!), along = at(legs[0].foot).add(at(legs[1].foot)).multiplyScalar(.5).sub(head).setY(0), far = along.length();
+  if (!by) return far;
+  const q = new THREE.Quaternion().setFromAxisAngle(V().crossVectors(UP, along).normalize(), by);
+  const to = [spine.body, ...legs.map((x) => x.foot)].map((o) => ({ o, p: at(o).sub(head).applyQuaternion(q).add(head), q: o.getWorldQuaternion(new THREE.Quaternion()).premultiply(q) }));
+  for (const x of to) { place(x.o, x.p); setWorldQuat(x.o, x.q); }
+  b.holder.updateMatrixWorld(true); return far;
 }
 
 /** #11275: a foot hangs on the root, not on its shin, so between two poses the two part, by up to 34 cm as one sits down or gets up: each leg reaches for its foot. */

@@ -174,3 +174,15 @@ test('lying down given up on the way: they come back the way they went', async (
 test('a record that ends at the contact itself: back out if the world refused them, lying there if it has them in it', async () => {
   for (const kind of ['bed', 'hammock']) { const { most, when, height } = await steps(windows(entry(kind), UP, 0, false, { cut: .9, stays: true }), IN - .2, IN + 4), say = `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; assert.ok(most < .28, say); assert.ok(height.at(-1)! > .4 && height.at(-1)! < 1, `${say}: ${height.at(-1)}`); }
 });
+test('#11395: whoever lies on a mat lies on it with their legs too, and stays as they lie', async () => {
+  const mat = entry('sleeping_mat'), args = parseKitArgs({ shapes: shapeInMetres(mat.looks.shape).shapes, round: 0 }); assert.ok(args.success);
+  const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }), ray = new THREE.Raycaster(); obj.updateMatrixWorld(true);
+  const over = (p: THREE.Vector3) => { ray.set(new THREE.Vector3(p.x, 3, p.z), new THREE.Vector3(0, -1, 0)); const hit = ray.intersectObject(obj, true)[0]; return hit ? p.y - hit.point.y : Infinity; };
+  for (const name of ['plain', 'small', 'tall'] as const) {
+    const least: Record<string, number> = {}; for await (const { points, parts } of frames(windows(mat), LOOKS[name], 1, 7, 7.02, .1)) points.forEach((p, i) => { least[parts[i]] = Math.min(least[parts[i]] ?? Infinity, over(p)); });
+    console.log('MAT', name, Object.entries(least).map(([part, y]) => `${part} ${(y * 1000).toFixed(0)} mm`).join(', '));
+    for (const part of ['torso', 'leg']) assert.ok(least[part] > 0 && least[part] < .03, `${name}: the ${part} is ${(least[part] * 1000).toFixed(0)} mm over it`);
+    let was: THREE.Vector3[] = [], most = 0, when = 0; for await (const { s, points } of frames(windows(mat), LOOKS[name], 7, IN + 2.25, IN + 5.5, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    assert.ok(most < .03, `${name}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`);
+  }
+});
