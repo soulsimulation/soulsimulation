@@ -84,7 +84,7 @@ void test('things placed once: sorted per part, moved and removed by id, and bac
 });
 
 void test('a ray that hits a near one in its rounder shape learns whose it is', () => {
-  const inst = new EntityInstancer(), clear = glass(), proto = new THREE.Group(); proto.add(new THREE.Mesh(new THREE.SphereGeometry(), clear)); inst.ensure('lamp', proto); look(0, 0);
+  const inst = new EntityInstancer(), clear = glass(), proto = new THREE.Group(); proto.add(new THREE.Mesh(new THREE.SphereGeometry(), clear)); inst.ensure('lamp', proto); look(0, 0, 0);
   for (const [id, z] of [['a', 5], ['b', 30], ['c', 10], ['d', 3]] as const) inst.set('lamp', id, new THREE.Vector3(0, 0, -z), 0, 1);
   drawOrder.round.count = 2; drawOrder.round.within = 20; drawOrder.materials.add(clear); inst.updateBounds();
   const [pool, round] = inst.group.children as THREE.InstancedMesh[], who = (m: THREE.InstancedMesh) => [...Array(m.count).keys()].map((i) => { const c = inst.copyAt(m, i)!; return [c.id, Math.round(c.box.getCenter(new THREE.Vector3()).z)]; });
