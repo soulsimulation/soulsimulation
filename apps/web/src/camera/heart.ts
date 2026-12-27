@@ -13,6 +13,7 @@ export type Vec3 = [number, number, number];
 /** One thing that stands: the middle, half sizes and turn (cosine, sine) of its box on the ground, its foot and top, what it
  *  counts for (0: it only stands in the way). */
 export type Stand = { x: number; z: number; a: number; b: number; cos: number; sin: number; y0: number; y1: number; weight: number };
+export type Range = { from: number; to: number; h: number; d: number; profile: readonly number[] };
 export type Wood = { area: readonly (readonly number[])[]; high: number; box: readonly [number, number, number, number] };
 export type Heart = { x: number; z: number; r: number };
 export type HeartIn = {
@@ -20,6 +21,8 @@ export type HeartIn = {
   ground: (x: number, z: number) => number | null;
   /** Where trees stand close by the area, and how high. */
   woods?: readonly Wood[];
+  /** Mountains past the land's end: between two compass bearings, in degrees, how high and how far off. */
+  ranges?: readonly Range[];
   /** Whether there is water at a point. */
   water?: (x: number, z: number) => boolean;
   souls?: readonly { x: number; z: number }[];
@@ -29,7 +32,7 @@ export type HeartIn = {
   aspect: number;
 };
 export type HeartView = { id: string; label: string; p: Vec3; target: Vec3 };
-export type Judged = { view: HeartView; score: number; bearing: number; up: number; heart: number; built: number; bare: number; water: number; front: number };
+export type Judged = { view: HeartView; score: number; bearing: number; up: number; heart: number; built: number; bare: number; water: number; front: number; back: number; cut: number };
 
 /** Its id among Broadcast's views. */
 export const HEART = 'world:heart';
@@ -47,7 +50,7 @@ const REACH = 170, THINGS = 240, CLOSELY = 14;
 const LIGHTEST = 1.4;
 
 type Def = { components: object; tags?: readonly string[]; size?: { box?: readonly number[] } };
-type Thing = { id: string; def: string; in: { parent: string }; state?: Record<string, unknown>; shape?: { area?: readonly (readonly number[])[] } };
+type Thing = { id: string; def: string; in: { parent: string }; state?: Record<string, unknown>; shape?: { area?: readonly (readonly number[])[] }; params?: Record<string, unknown> };
 type Obb = { c: readonly number[]; half: readonly number[]; yaw: number; y0: number; y1: number };
 /** What stands on the ground of a page's world model. */
 export function standsOf<E extends Thing, D extends Def>(m: { entities: ReadonlyMap<string, E>; resolvedDef(ref: string): D | undefined; footprint(e: E): readonly Obb[]; worldPose(e: E): { x: number; y: number; z: number; yaw: number; s: number } }): Stand[] {
@@ -80,6 +83,12 @@ export function woodsOf<E extends Thing, D extends Def>(m: { entities: ReadonlyM
     const xs = area.map(p => p[0]), zs = area.map(p => p[1]); out.push({ area, high, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] }); }
   return out;
 }
+/** The mountains a page's world model says it has round it. */
+export function rangesOf<E extends Thing>(m: { entities: ReadonlyMap<string, E> }): Range[] {
+  const out: Range[] = [], ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  for (const e of m.entities.values()) if (e.in.parent === 'world' && Array.isArray(e.params?.ranges)) for (const q of e.params.ranges as Partial<Range>[]) if (q && ok(q.from) && ok(q.to) && ok(q.h) && ok(q.d) && q.d > 0) out.push({ from: q.from, to: q.to, h: q.h, d: q.d, profile: Array.isArray(q.profile) && q.profile.every(ok) ? q.profile : [] });
+  return out;
+}
 const inside = (w: Wood, x: number, z: number) => { if (x < w.box[0] || x > w.box[2] || z < w.box[1] || z > w.box[3]) return false; let v = false;
   for (let i = 0, j = w.area.length - 1; i < w.area.length; j = i++) { const a = w.area[i], b = w.area[j]; if (a[1] > z !== b[1] > z && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) v = !v; } return v; };
 
@@ -105,6 +114,7 @@ export function heartOf(stands: readonly Stand[], souls: HeartIn['souls'] = []):
   for (let k = 0; k < 4; k++) { let a = 0, b = 0, w = 0; for (const o of about(x, z)) { const v = o.weight * share(x, z, o.x, o.z) ** 2; a += v * o.x; b += v * o.z; w += v; } x = a / w; z = b / w; }
   const reach = about(x, z).map(o => ({ d: Math.hypot(o.x - x, o.z - z) + Math.max(o.a, o.b), w: o.weight * share(x, z, o.x, o.z) })).sort((a, b) => a.d - b.d);
   let left = .8 * reach.reduce((a, q) => a + q.w, 0), r = LEAST; for (const q of reach) { r = q.d; if ((left -= q.w) <= 0) break; }
+  for (const o of about(x, z)) if (Math.hypot(o.x - x, o.z - z) < LEAST) r = Math.max(r, Math.hypot(o.a, o.b)); // (one large building: to its corners)
   return { x, z, r: Math.min(MOST, Math.max(LEAST, r)) };
 }
 
@@ -126,6 +136,18 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.souls)): Judged[]
   // (what stands out: the thing most seen from afar)
   let mark = -1, stout = 0; near.forEach((s, k) => { const v = mine[k] * (s.y1 - s.y0); if (v > stout) { stout = v; mark = k; } });
   const tall = near.reduce((a, s, k) => mine[k] ? Math.max(a, s.y1 - g) : a, 0);
+  // how much of all that stands about is in the heart: near 1, a small place, which belongs into the picture whole
+  const small = all / Math.max(all, near.reduce((a, s) => a + s.weight, 0)), SKY = 72;
+  // how far hills and mountains rise over the horizon that way, by the angle's tangent
+  const rises = new Float32Array(SKY).fill(-1), rise = (dx: number, dz: number) => {
+    const k = ((Math.round(Math.atan2(dz, dx) / (2 * Math.PI) * SKY) % SKY) + SKY) % SKY; if (rises[k] >= 0) return rises[k];
+    const a = k / SKY * 2 * Math.PI, x = Math.cos(a), z = Math.sin(a), eye = g + 25; let v = 0;
+    for (let t = h.r + 60; t < 1500; t *= 1.25) { const y = i.ground(h.x + x * t, h.z + z * t); if (y !== null) v = Math.max(v, (y - eye) / t); }
+    const compass = Math.atan2(x, -z) / DEG; // (x is east, z south)
+    for (const q of i.ranges ?? []) { const span = ((q.to - q.from) % 360 + 360) % 360 || 360, on = ((compass - q.from) % 360 + 360) % 360; if (on > span) continue;
+      const w = on / span * (q.profile.length - 1), n = Math.floor(w); v = Math.max(v, q.h / q.d * (q.profile.length ? q.profile[n] + ((q.profile[n + 1] ?? q.profile[n]) - q.profile[n]) * (w - n) : 1)); }
+    return rises[k] = v;
+  };
   // one view, judged on a grid so many cells high, by so many of the things
   const judge = (up: number, far: number, b: number, rows: number, n: number): Judged | null => {
     const cols = Math.max(Math.round(rows / 2), Math.min(Math.round(rows * 5 / 3), Math.round(rows * aspect))), cells = cols * rows, depth = new Float32Array(cells).fill(Infinity), owner = new Int32Array(cells).fill(-1);
@@ -148,31 +170,35 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.souls)): Judged[]
         if (w < 1) { behind = true; break; }
         const u = (x * rx + z * rz) / w / wide, v = (y * cp + f * sp) / w / half; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); d = Math.min(d, w);
       }
-      if (behind) { if (Math.hypot(s.x - ex, s.z - ez) < 25 && s.y1 > ey - 2) front += .2; continue; }
+      if (behind) { if (mine[k]) cut += mine[k] / all; if (Math.hypot(s.x - ex, s.z - ez) < 25 && s.y1 > ey - 2) front += .2; continue; }
       whole[k] = Math.max(1e-6, (u1 - u0) * (v1 - v0)) * cells / 4;
+      // (in a small place also what is out of the picture, and a little air round it)
+      if (mine[k] && Math.max(-u0, u1, -v0, v1) > 1 - .06 * small) cut += mine[k] / all * Math.max(small * small, u1 < -1 || u0 > 1 || v1 < -1 || v0 > 1 ? 0 : Math.min(1, whole[k] / cells * 12));
       if (u1 < -1 || u0 > 1 || v1 < -1 || v0 > 1) continue;
       // (a house of the heart that the edge of the picture cuts through)
-      if (mine[k] && (u0 < -1 || u1 > 1 || v0 < -1 || v1 > 1)) cut += mine[k] / all * Math.min(1, whole[k] / cells * 12);
       const i0 = Math.max(0, Math.floor((u0 + 1) / 2 * cols)), i1 = Math.min(cols - 1, Math.floor((u1 + 1) / 2 * cols)), j0 = Math.max(0, Math.floor((v0 + 1) / 2 * rows)), j1 = Math.min(rows - 1, Math.floor((v1 + 1) / 2 * rows));
       for (let j = j0; j <= j1; j++) for (let q = i0; q <= i1; q++) { const c = j * cols + q; if (d < depth[c]) { depth[c] = d; owner[c] = k; } }
       if (whole[k] < 1) { seen[k] = .5; }
     }
-    let built = 0, water = 0, bare = 0, behind = 0;
+    let built = 0, water = 0, bare = 0, behind = 0, lake = 0;
     for (let j = 0; j < rows; j++) for (let q = 0; q < cols; q++) {
       const c = j * cols + q, k = owner[c];
       if (k >= 0) { seen[k]++; if (near[k].weight) built++; if (depth[c] > dist + h.r) behind++; if (depth[c] < dist * .45 && depth[c] < dist - h.r * .7) front += 1 / cells; continue; }
       const v = ((j + .5) / rows * 2 - 1) * half, drop = sp - v * cp; if (drop <= .01) continue; // (the sky)
       const t = (ey - g) / drop, u = ((q + .5) / cols * 2 - 1) * wide, f = cp + v * sp; if (t > 900) continue;
       const x = ex + (fx * f + rx * u) * t, z = ez + (fz * f + rz * u) * t;
-      if (pool(x, z)) water++; else if (!held.has(at(x, z))) bare++;
+      if (pool(x, z)) { if (t * Math.hypot(f, u) > dist * Math.cos(pitch) + h.r) lake++; else water++; } else if (!held.has(at(x, z))) bare++;
     }
     let heart = 0; for (let k = 0; k < n; k++) if (mine[k]) heart += mine[k] * Math.min(1, seen[k] / Math.max(1, whole[k])) / all;
     let middle = 0; if (mark >= 0 && mark < n && seen[mark]) { const s = near[mark], x = s.x - ex, z = s.z - ez, w = x * fx + z * fz; middle = Math.max(0, 1 - Math.abs((x * rx + z * rz) / w / wide) / .8) * Math.min(1, seen[mark] / Math.max(1, whole[mark])); }
-    const W = water / cells, B = bare / cells, F = built / cells;
+    // what is behind it: houses farther on, water, hills; a flat horizon is the emptiest
+    let hills = 0; for (let q = 0; q < 9; q++) { const u = (q - 4) / 4 * wide; hills += Math.min(1, Math.max(0, rise(fx * cp + rx * u, fz * cp + rz * u) - .008) / .03) / 9; }
+    const back = Math.min(1, behind / cells / .1 * .6 + lake / cells / .08 * .7 + hills);
+    const W = (water + lake * .3) / cells, B = bare / cells, F = built / cells;
     // (the sun is low in the east or the west alone: a view that looks that way has it in the lens for an hour a day)
     const sun = Math.max(0, Math.abs(fx) - .85) / .15;
-    const score = 3 * heart + 1.6 * Math.min(1, F / .35) + .6 * middle + .5 * Math.min(1, behind / cells / .1) - 1.4 * W - 1 * B - 4 * Math.min(1, front) - 2 * cut - .25 * sun - .25 * (far - 1);
-    return { score, bearing: b, up, heart, built: F, bare: B, water: W, front, view: { id: HEART, label: 'The heart of the world', p: [ex, ey, ez], target: [ex + fx * cp * dist, ey - sp * dist, ez + fz * cp * dist] } };
+    const score = 3 * heart + 1.6 * Math.min(1, F / .35) + .6 * middle + 1.3 * back - 1.4 * W - 1 * B - 4 * Math.min(1, front) - (2 + 4 * small * small) * cut - .25 * sun - .25 * (far - 1);
+    return { score, bearing: b, up, heart, built: F, bare: B, water: (water + lake) / cells, back, cut, front, view: { id: HEART, label: 'The heart of the world', p: [ex, ey, ez], target: [ex + fx * cp * dist, ey - sp * dist, ez + fz * cp * dist] } };
   };
   // (all of them roughly, then the best of them closely)
   type Rough = Judged & { far: number };
