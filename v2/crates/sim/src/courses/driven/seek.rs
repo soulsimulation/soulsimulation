@@ -5,7 +5,11 @@
 //! taut and out of the corners by as much as the thing's turning circle takes; and along it the thing's own way, with its
 //! bends and its backing, each pose of it judged whole, and at last each as its course goes. A place on the line where it
 //! does not come through is taken out and the next line tried, [`LINES`] in all: after those nothing is proven, and it is
-//! said so.
+//! said so, with the nearest place to the point that a way was found to ([`Seek::notes`]).
+//!
+//! What was read of the ground is kept for as long as the search goes on, from line to line and from place to place
+//! ([`Seek::elsewhere`]): the ground is that of the moment the search was asked for, whoever and whatever moves is asked
+//! about pose by pose, and the next search reads anew.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -23,6 +27,10 @@ const LINES: usize = 3;
 const STUCK: usize = 400;
 /// How many blocks a slice judges at most for each of its poses.
 pub(super) const BLOCKS_A_POSE: usize = 128;
+/// And from how many it goes on, all of them read already.
+const STEPS_A_POSE: usize = 64;
+/// How many of the poses tried nearest to the point are asked at most for one that the thing comes to as it goes.
+const NEAREST: usize = 8;
 /// How much what is left of a way counts, in hundredths of what is gone: twice as much, so the search goes on rather
 /// than about, and a way may be a little longer than the shortest.
 const ON: i64 = 200;
@@ -87,6 +95,8 @@ enum Stage {
 
 /// The lines where the ground ends about some square of it.
 type Ends = Arc<Vec<[Xz; 2]>>;
+/// By square of [`EASY`]: those within the thing's reach of it, and whether its middle is ground.
+type Easy = BTreeMap<(i64, i64), (Ends, bool)>;
 
 /// The search for a way, in slices ([`Seek::go`]).
 pub struct Seek {
@@ -94,11 +104,13 @@ pub struct Seek {
     pub make: Make,
     from: Pose,
     to: Xz,
+    /// The point asked for: `to` is another once no way there is proven.
+    point: Xz,
     pub(super) blocks: Blocks,
     /// How far from its origin the thing asks for ground at most, its riders' steps off it among it, µm.
     far: i64,
-    /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
-    easy: BTreeMap<(i64, i64), (Ends, bool)>,
+    /// Where the ground ends.
+    easy: Easy,
     stage: Stage,
     tried: Vec<Tried>,
     open: BinaryHeap<Reverse<(i64, usize)>>,
@@ -115,15 +127,37 @@ pub struct Seek {
     short: bool,
     /// Set once nothing more can be proven.
     cut: bool,
-    /// The pose tried with the least way left: how much, and where.
+    /// The place nearest to the point that a way was found to along the lines tried before, nearer than where the thing
+    /// stands: how far from the point it is, and where.
     nearest: Option<(i64, Xz)>,
-    /// The same along the line that is tried now, and the point of it that it goes toward.
+    /// The pose tried along this line with the least way left: how much, where, and the point of the line it goes toward.
     came: Option<(i64, Xz, usize)>,
 }
 
 impl Seek {
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
-        let mut blocks = Blocks::new(&make);
+        let blocks = Blocks::new(&make);
+        Seek::over((ground, blocks, BTreeMap::new()), make, from, to)
+    }
+
+    /// The search for a way from the same place to the point `to`: all that was read of the ground stays read.
+    pub(super) fn elsewhere(&mut self, to: Xz) {
+        let blocks = std::mem::replace(&mut self.blocks, Blocks::new(&self.make));
+        let known = (
+            self.ground.clone(),
+            blocks.untouched(),
+            std::mem::take(&mut self.easy),
+        );
+        *self = Seek::over(known, self.make.clone(), self.from, to);
+    }
+
+    /// The same, `blocks` and `easy` being what is known of the ground.
+    fn over(
+        (ground, mut blocks, easy): (Ground, Blocks, Easy),
+        make: Make,
+        from: Pose,
+        to: Xz,
+    ) -> Seek {
         let stage = Stage::Joined(Joined::new(&mut blocks, &ground, &make, from, to));
         let stands = make.stands.iter().map(|s| len(*s)).max();
         Seek {
@@ -132,8 +166,9 @@ impl Seek {
             make,
             from,
             to,
+            point: to,
             blocks,
-            easy: BTreeMap::new(),
+            easy,
             stage,
             tried: Vec::new(),
             open: BinaryHeap::new(),
@@ -151,20 +186,22 @@ impl Seek {
         }
     }
 
-    /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
-    /// that is known. Where a slice ends changes nothing of what is found.
+    /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each, or over
+    /// [`STEPS_A_POSE`] of those read before: what it came to, once that is known. Where a slice ends changes nothing of
+    /// what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
         let most = self.blocks.read + slice * BLOCKS_A_POSE;
-        let mut poses = slice;
-        while self.blocks.read < most && poses > 0 {
+        let (mut poses, mut steps) = (slice, slice * STEPS_A_POSE);
+        while self.blocks.read < most && poses > 0 && steps > 0 {
             if self.blocks.read >= self.most {
                 self.cut |= !self.short;
-                return Some(self.none(self.nearest.map(|n| n.1)));
+                return Some(self.none());
             }
             let found = if let Stage::Way(_) = self.stage {
                 poses -= 1;
                 self.tries_on()
             } else {
+                steps -= 1;
                 self.reads_on()
             };
             if found.is_some() {
@@ -197,12 +234,56 @@ impl Seek {
         self.asked = 0;
     }
 
-    fn none(&self, near: Option<Xz>) -> Found {
+    /// No way, and the nearest place one was found to: where the thing stands, if none is nearer to the point; none if it
+    /// was not tried from there at all.
+    fn none(&mut self) -> Found {
+        self.notes();
+        let near = self.nearest.map(|n| n.1);
+        self.told(near.or((self.lines > 0).then_some(self.from.at)))
+    }
+
+    fn told(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)
         } else {
             Found::None(near)
         }
+    }
+
+    /// What is known by now, for whoever waits no longer.
+    pub(super) fn so_far(&mut self) -> Found {
+        self.cut = true;
+        self.none()
+    }
+
+    /// Whether whoever steps off it has room beside it at `p`, also where that is so near the place it set off from that
+    /// its way was not asked for it.
+    pub(super) fn lets_off(&mut self, p: Pose) -> bool {
+        let (ground, blocks, axes) = (&self.ground, &mut self.blocks, axes(p.yaw));
+        let mut stands = self.make.stands.iter();
+        stands.all(|&s| blocks.open(ground, put(p.at, axes, s)))
+    }
+
+    /// Notes which of the poses tried along this line is nearest to the point, if it is nearer than where the thing stands
+    /// and than the nearest before: one that it comes to as its course goes, with room for its riders to step off.
+    fn notes(&mut self) {
+        let off = |p: Xz| len([p[0] - self.point[0], p[1] - self.point[1]]);
+        let least = (self.nearest).map_or(off(self.from.at) - SQUARE, |(by, _)| by);
+        let tried = self.tried.iter().enumerate();
+        let mut near: Vec<(i64, usize)> = tried
+            .map(|(k, t)| (off(t.pose.at), k))
+            .filter(|(by, _)| *by < least)
+            .collect();
+        near.sort_unstable();
+        near.retain(|(_, k)| self.lets_off(self.tried[*k].pose));
+        for (by, k) in near.into_iter().take(NEAREST) {
+            let way = self.way(k, Vec::new());
+            if self.slips(&way).is_none() {
+                self.nearest = Some((by, self.tried[k].pose.at));
+                break;
+            }
+        }
+        self.tried.clear();
     }
 
     /// Reads one block on.
@@ -230,7 +311,7 @@ impl Seek {
                     // No other line, the places taken out being shut: that is no proof.
                     None if blocks.plugged() => {
                         self.cut |= !self.short;
-                        Some(self.none(self.nearest.map(|n| n.1)))
+                        Some(self.none())
                     }
                     None => {
                         let all = !j.turn;
@@ -253,7 +334,7 @@ impl Seek {
             Stage::Near(n) => {
                 let near = n.on(blocks, ground, self.from.at, self.to)?;
                 let Some(b) = near else {
-                    return Some(self.none(None));
+                    return Some(self.told(None));
                 };
                 // Its middle, for a small one; else half a metre inside it.
                 let [lo, hi] = bounds(b);
@@ -378,12 +459,16 @@ impl Seek {
         } else {
             self.onward(k)?
         };
-        if self.short {
-            return Some(self.none(way.last().map(|p| p.at)));
-        }
         if let Some(p) = self.slips(&way) {
             self.came = Some((0, p.at, self.beside_line(p.at)));
             return self.other();
+        }
+        if self.short {
+            let off = |p: Pose| len([p.at[0] - self.point[0], p.at[1] - self.point[1]]);
+            let end = way.last().copied();
+            let nearer = end.filter(|p| off(*p) <= off(self.from) - SQUARE);
+            let nearer = nearer.filter(|p| self.lets_off(*p));
+            return Some(self.told(Some(nearer.unwrap_or(self.from).at)));
         }
         Some(Found::Way(way))
     }
@@ -421,13 +506,13 @@ impl Seek {
     /// The thing does not come through along this line: where it came to a stop is taken out, and another is looked for.
     fn other(&mut self) -> Option<Found> {
         self.cut |= !self.short;
-        let near = self.nearest.map(|n| n.1);
+        if self.tries == 0 || self.asked >= self.asks || self.lines >= LINES {
+            return Some(self.none());
+        }
+        self.notes();
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.asked >= self.asks || self.lines >= LINES {
-            return Some(self.none(near));
-        }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
         let (at, next) = (self.came).map_or((self.from.at, 1), |(_, at, next)| (at, next));
         let far = 2 * self.make.reach() + self.make.turn;
@@ -438,7 +523,7 @@ impl Seek {
         let room = points.map(|p| (blocks.room(ground, p, most), p));
         let narrow = room.collect::<Vec<_>>();
         let Some((room, p)) = narrow.into_iter().min_by_key(|r| r.0) else {
-            return Some(self.none(near));
+            return Some(self.none());
         };
         self.blocks
             .plug(p, (room - self.blocks.round()).max(0) + 2 * LEAST);
@@ -588,18 +673,19 @@ impl Seek {
         let near = self.easy.get(&(at[0], at[1])).cloned();
         let (ends, open) = near.unwrap_or_else(|| self.eases(at));
         let axes = axes(p.yaw);
-        let (ground, make) = (&self.ground, &self.make);
+        let (ground, make, blocks) = (&self.ground, &self.make, &mut self.blocks);
         if !ground.apart(make, p) {
             return false;
         }
+        let mut stands = |q| blocks.open(ground, q);
         let room = if ground.own_near(p.at, self.far) {
-            ground.room(make, p, axes)
+            ground.room(make, p, axes, stands)
         } else if ends.is_empty() && open {
             true
-        } else if ends.iter().any(|e| make.meets(p, axes, e)) || !ground.open(make.mid(p)) {
-            ground.room(make, p, axes)
+        } else if ends.iter().any(|e| make.meets(p, axes, e)) || !stands(make.mid(p)) {
+            ground.room(make, p, axes, stands)
         } else {
-            ground.beside(make, p, axes)
+            ground.beside(make, p, axes, stands)
         };
         room && ground.level(make, p, axes)
     }
@@ -644,9 +730,6 @@ impl Seek {
                 self.since = 0;
             }
             self.came = Some((left, end.at, next));
-        }
-        if self.nearest.is_none_or(|(l, _)| left < l) {
-            self.nearest = Some((left, end.at));
         }
         self.tried.push(Tried {
             pose: end,

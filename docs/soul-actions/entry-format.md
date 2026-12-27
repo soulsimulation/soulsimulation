@@ -580,8 +580,9 @@ steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs
 the nearest place a way was found to, and nothing moves; at a point where it has no room whichever way it faces it is refused
 so at once, before any way is looked for, and named the nearest place that has, on the same side of a wall or a fence where
 there is one, or the road beside it. A point on a road is come to in the lane beside it: there this is asked only once no way
-was found by the roads. Where none was found by the act's deadline, or within what one search may read, it is refused
-`no-way-in-time`, which says that there may be one all the same. A steer that also says how far from the point another place
+was found by the roads. Where none was found by half a second before the act's deadline, or within what one search may read,
+it is refused `no-way-in-time`, which says that there may be one all the same, and names the place nearest to the point that a
+way was found to by then, with how far that still is from there; or it says that none is nearer than where it stands. A steer that also says how far from the point another place
 will do (parameter 2, µm, 8 m at most) is not refused for want of room at the point: it comes to the point where it can,
 else to the nearest place that near with room for it, and it leaves whatever stands or comes to stand there room to let
 everybody out and to drive off again. So two steered to one place both come there, also when they set off at the same moment.

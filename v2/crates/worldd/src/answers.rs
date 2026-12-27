@@ -13661,6 +13661,11 @@ impl Clock {
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it, as it ended: a body
         // that is seated is never told its act ran out of time. What was only being prepared off the clock is dropped
         // (#9477).
+        // #11434: a steer whose way is still searched is answered while it waits, with what is known by then.
+        if let Some(e) = self.engine.as_ref() {
+            let by = now.saturating_add(engine::driven::SAYS);
+            e.steers_say(|id| self.deadlines.of(id).is_some_and(|due| due <= by));
+        }
         while let Some(id) = self.deadlines.due(now) {
             let Some(o) = self.open.get(&id) else {
                 continue;

@@ -5,7 +5,8 @@
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
 //!   the clock ([`DriveAsk`], [`sim::courses::driven::Search`]) and is one it has room for and that is level enough, all
 //!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to; at a point with no room
-//!   for it that is said before any way is looked for ([`way::Stand`]). Asked under way, it brakes
+//!   for it that is said before any way is looked for ([`way::Stand`]). None found though there may be one, or none yet a
+//!   little before the act's deadline ([`SAYS`]): `no-way-in-time`, with the nearest place by then. Asked under way, it brakes
 //!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
 //!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
 //!   ([`way::join`]). One that comes back too late for that is as any asked under way, and one asked so late that it comes
@@ -253,11 +254,19 @@ pub struct DriveAsk {
     to: Xz,
     /// What is searched; nothing once that is known: all it read is let go of by whoever searches, not by the clock.
     seek: Option<Search>,
-    /// Nobody asks for it any more: the search ends where it is.
-    over: Arc<AtomicBool>,
+    ends: Arc<Ends>,
     /// How often the way thread took it up, each time for a [`SLICE`]: what it cost, the same on any machine.
     #[cfg(debug_assertions)]
     turns: u32,
+}
+
+/// What the clock says to whoever searches a way.
+#[derive(Default)]
+struct Ends {
+    /// Nobody asks for it any more: the search ends where it is.
+    over: AtomicBool,
+    /// Its steer waits hardly longer: what is known of it by now is asked for.
+    now: AtomicBool,
 }
 
 /// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
@@ -272,8 +281,10 @@ impl DriveAsk {
             self.turns += 1;
         }
         let found = match &mut self.seek {
-            Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
-            _ => Found::Unsure(None),
+            Some(_) if self.ends.over.load(Ordering::Relaxed) => Found::Unsure(None),
+            Some(seek) if self.ends.now.load(Ordering::Relaxed) => seek.so_far(),
+            Some(seek) => seek.go(SLICE)?,
+            None => Found::Unsure(None),
         };
         self.seek = None;
         // For a test that asks what a search costs (#11214).
@@ -386,7 +397,7 @@ pub(super) struct Road {
     places: Option<(Arc<Json>, Places)>,
     asked: Vec<DriveAsk>,
     /// The steers whose ways are searched, each with its thing and what ends its search.
-    searched: BTreeMap<Id, (Id, Arc<AtomicBool>)>,
+    searched: BTreeMap<Id, (Id, Arc<Ends>)>,
     /// The ways come back, by the steer that asked, with where the thing stood; and those the world asked for.
     found: BTreeMap<Id, (Pose, Found)>,
     /// How often another place near the point was looked for for a steer whose way is searched ([`AGAIN`]).
@@ -437,7 +448,11 @@ fn waits_on_for(since: &mut Micros, now: Micros) -> bool {
     now - *since <= WAITS_IN
 }
 
-/// What a steer is told whose way was not found by its act's deadline.
+/// How long before its act's deadline a steer whose way is still searched is answered with what is known of it by then,
+/// µs: enough for the search to end the slice it is at and for the answer to come back.
+pub const SAYS: Micros = 500_000;
+
+/// What a steer is told that has nothing back from its search by its act's deadline.
 pub fn late() -> Refusal {
     refusal(
         "no-way-in-time",
@@ -692,6 +707,13 @@ impl Engine {
         self.waiting
             .get(&id)
             .is_some_and(|a| a.verb == super::Verb::Steer)
+    }
+
+    /// The searches for the ways of steers that are `nearly_late` say what they know by now.
+    pub(crate) fn steers_say(&self, nearly_late: impl Fn(Id) -> bool) {
+        for (_, (_, ends)) in self.road.searched.iter().filter(|(i, _)| nearly_late(**i)) {
+            ends.now.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Whether any thing is on its way: the world stays awake.
@@ -2304,20 +2326,22 @@ impl Engine {
                 }
             }
             Found::Unsure(near) => {
-                let next = near.filter(|p| *p != asked.at).map_or_else(
-                    || "steer to a nearer place on the way first".to_owned(),
-                    |p| {
-                        format!(
-                            "steer to a nearer place on the way first; it can come to ({:.1}, {:.1}) m",
-                            m(p[0]),
-                            m(p[1])
-                        )
-                    },
-                );
+                let next = match near {
+                    None => "; next: steer to a nearer place on the way first".to_owned(),
+                    Some(p) if p == asked.at => {
+                        ", but no way nearer than where it stands was found; next: rise, and go on on foot".to_owned()
+                    }
+                    Some(p) => format!(
+                        "; next: steer to a nearer place on the way first; it can come to ({:.1}, {:.1}) m, the nearest place a way was found to, still {:.0} m from there",
+                        m(p[0]),
+                        m(p[1]),
+                        m(p[0] - to[0]).hypot(m(p[1] - to[1])),
+                    ),
+                };
                 refusal(
                     "no-way-in-time",
                     format!(
-                        "no way from ({:.1}, {:.1}) m to ({:.1}, {:.1}) m was found in time; there may be one all the same; next: {next}",
+                        "no way from ({:.1}, {:.1}) m to ({:.1}, {:.1}) m was found in time; there may be one all the same{next}",
                         m(asked.at[0]),
                         m(asked.at[1]),
                         m(to[0]),
@@ -2550,16 +2574,16 @@ impl Road {
         self.found.remove(&intent);
         self.again.remove(&intent);
         self.over.remove(&intent);
-        if let Some((_, over)) = self.searched.remove(&intent) {
-            over.store(true, Ordering::Relaxed);
+        if let Some((_, ends)) = self.searched.remove(&intent) {
+            ends.over.store(true, Ordering::Relaxed);
         }
     }
 
     /// A way for thing `id` is to be searched, for the steer `intent` or for the world itself.
     fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), mut seek: Search) {
-        let over = Arc::new(AtomicBool::new(false));
+        let ends = Arc::<Ends>::default();
         if let Some(intent) = intent {
-            self.searched.insert(intent, (thing, over.clone()));
+            self.searched.insert(intent, (thing, ends.clone()));
             seek = seek.asks_room();
         }
         self.asked.push(DriveAsk {
@@ -2568,7 +2592,7 @@ impl Road {
             from,
             to,
             seek: Some(seek),
-            over,
+            ends,
             #[cfg(debug_assertions)]
             turns: 0,
         });
@@ -2591,9 +2615,9 @@ impl Road {
                 _ => {}
             }
         }
-        for (&intent, (thing, over)) in &self.searched {
+        for (&intent, (thing, ends)) in &self.searched {
             if *thing == id && intent != later {
-                over.store(true, Ordering::Relaxed);
+                ends.over.store(true, Ordering::Relaxed);
                 self.over.insert(intent);
             }
         }

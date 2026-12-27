@@ -1026,7 +1026,7 @@ pub struct Search {
 #[derive(Clone, Copy, Debug, Default)]
 struct Failed {
     places: usize,
-    /// The nearest to the point that a way was found to instead.
+    /// The nearest to the point that a way was found to instead, over the ground or by the roads.
     came: Option<Xz>,
     /// Whether there may be a way to one of them all the same ([`Found::Unsure`]).
     unsure: bool,
@@ -1048,6 +1048,19 @@ impl Search {
             others: None,
             failed: Failed::default(),
         }
+    }
+
+    /// The same, that keeps nothing of the ground it read ([`super::blocks::Blocks::forgets`]).
+    #[cfg(test)]
+    pub(super) fn forgets(mut self) -> Search {
+        self.seek.blocks.forgets = true;
+        self
+    }
+
+    /// How many blocks of the ground were judged for the place it looks for a way to now.
+    #[cfg(test)]
+    pub(super) fn read(&self) -> usize {
+        self.seek.blocks.read
     }
 
     /// The same, that says [`Found::Full`] of a point where the thing has no room, and looks for no way there.
@@ -1083,8 +1096,7 @@ impl Search {
         };
         let room = self.room.take();
         if at != self.to {
-            let (ground, make) = (self.seek.ground.clone(), self.seek.make.clone());
-            self.seek = Seek::new(ground, make, self.from, at);
+            self.seek.elsewhere(at);
             (self.to, self.others) = (at, room);
         }
         None
@@ -1096,17 +1108,54 @@ impl Search {
         let (Found::None(came) | Found::Unsure(came)) = found else {
             return Some(found);
         };
+        self.comes_to(came);
+        let unsure = matches!(found, Found::Unsure(_));
         let Some(mut others) = self.others.take() else {
-            return Some(found);
+            return Some(match unsure {
+                true => Found::Unsure(self.failed.came),
+                false => Found::None(self.failed.came),
+            });
         };
-        let (asked, failed) = (self.asked, &mut self.failed);
-        failed.places += 1;
-        failed.unsure |= matches!(found, Found::Unsure(_));
-        let came = failed.came.into_iter().chain(came);
-        failed.came = came.min_by_key(|p| apart(*p, asked));
+        self.failed.places += 1;
+        self.failed.unsure |= unsure;
         others.fails(self.to);
         self.room = Some(others);
         (self.failed.places >= PLACES).then(|| self.cut_off())
+    }
+
+    /// A way was found to `at`: kept, if it is nearer to the point than any before.
+    fn comes_to(&mut self, at: Option<Xz>) {
+        let came = self.failed.came.into_iter().chain(at);
+        self.failed.came = came.min_by_key(|p| apart(*p, self.asked));
+    }
+
+    /// It came by the roads as far as `way` leads, and no farther.
+    fn came_by_road(&mut self, way: &[Pose]) {
+        let off = |p: &Pose| apart(p.at, self.asked);
+        let nearer = (way.last()).filter(|p| off(p) <= off(&self.from) - SQUARE);
+        if let Some(end) = nearer
+            && self.seek.lets_off(*end)
+            && self.seek.slips(way).is_none()
+        {
+            self.comes_to(Some(end.at));
+        }
+    }
+
+    /// What is known by now, for whoever waits no longer: the way by the roads, where a shorter one was still looked for; or
+    /// the nearest place it can come to.
+    pub fn so_far(&mut self) -> Found {
+        if let Some((way, _)) = self.way.take() {
+            return Found::Way(way);
+        }
+        if let Some(road) = self.road.take() {
+            self.came_by_road(&road.way);
+        }
+        if let Found::Unsure(came) = self.seek.so_far() {
+            self.comes_to(came);
+        }
+        self.failed.unsure = true;
+        self.room = self.others.take().or(self.room.take());
+        self.cut_off()
     }
 
     /// No way leads to any place near the point: the nearest to it that the thing can come to is named, never one that
@@ -1143,10 +1192,11 @@ impl Search {
             return None;
         }
         let step = self.road.as_mut()?.step(&mut self.seek, slice);
-        if !matches!(step, Step::On) {
-            self.road = None;
-            self.over = true;
-        }
+        let road = match step {
+            Step::On => return None,
+            _ => self.road.take()?,
+        };
+        self.over = true;
         match step {
             Step::On => None,
             Step::Way(way) => {
@@ -1154,6 +1204,7 @@ impl Search {
                 self.judges(way)
             }
             Step::Not => {
+                self.came_by_road(&road.way);
                 self.seek.afresh();
                 None
             }

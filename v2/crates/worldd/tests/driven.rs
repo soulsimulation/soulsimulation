@@ -41,6 +41,7 @@ use worldd::engine::driven::{Does, order_of};
 
 mod body_steps;
 use body_steps::{Row, flat, jumps, parts, rows};
+mod in_time;
 mod one_place;
 mod world_child;
 use world_child::SpawnWorld;
@@ -57,6 +58,17 @@ impl Client {
     }
 
     fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.send_by(answers::now() + 300_000_000, verb, target, parameters);
+    }
+
+    /// The same, of an act that is to be answered by the world's time `expiry`.
+    fn send_by(
+        &mut self,
+        expiry: Micros,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
@@ -71,7 +83,7 @@ impl Client {
                 sequence: 0,
             }
             .to_value(),
-            expiry: answers::now() + 300_000_000,
+            expiry,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,
@@ -199,6 +211,18 @@ const HUTS: [(&str, [i64; 2], [i64; 2]); 3] = [
     ("hut-north", [40_000, -20_000], [1_000, 1_000]),
     ("hut-long", [70_000, -50_000], [1_500, 1_000]),
     ("hut-far", [25_000, -80_000], [800, 1_200]),
+];
+
+/// A yard 18 m a side with three gates 2.7 m wide, in a world with a [`in_time::YARD_CAR`]: it fits through each, and has no
+/// room there beside it for whoever steps off, so no way into the yard is found.
+const YARD: [(&str, [i64; 2], [i64; 2]); 7] = [
+    ("yard-north", [55_000, -31_000], [9_200, 200]),
+    ("yard-south-west", [49_725, -49_000], [3_925, 200]),
+    ("yard-south-east", [60_275, -49_000], [3_925, 200]),
+    ("yard-west-north", [46_000, -34_725], [200, 3_925]),
+    ("yard-west-south", [46_000, -45_275], [200, 3_925]),
+    ("yard-east-north", [64_000, -34_725], [200, 3_925]),
+    ("yard-east-south", [64_000, -45_275], [200, 3_925]),
 ];
 
 /// Two roads 8 m wide that meet, in a world with [`ROAD_CAR`]: their lines, mm. Both are driven in both directions, on the
@@ -387,7 +411,10 @@ fn world(driven: &[Thing]) -> String {
                 let street = driven.iter().any(|d| d.name == STREET_CARS[0].name);
                 let street = STREET.into_iter().filter(|_| street);
                 let huts = HUTS.into_iter().filter(|_| by_huts(driven[0].name));
-                for (id, at, half) in BOXES.into_iter().chain(far).chain(street).chain(huts) {
+                let yard = driven.iter().any(|d| d.name == in_time::YARD_CAR.name);
+                let yard = YARD.into_iter().filter(|_| yard);
+                let boxes = BOXES.into_iter().chain(far).chain(street).chain(huts);
+                for (id, at, half) in boxes.chain(yard) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", (at, 0), &solid));
                 }
