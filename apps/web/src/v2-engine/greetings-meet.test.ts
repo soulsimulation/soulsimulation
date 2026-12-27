@@ -170,6 +170,13 @@ test('#11382: so does one who sits, whichever side the other stands on: the arm 
   });
 });
 
+test('#11403: a wave right after a broken-off greeting sets out from where the hand is', async (t) => {
+  for (const move of Object.keys(MET)) for (const [what, g] of [['standing', {}], ['sitting, the other ahead', { seated: true, gap: 0.69 }], ['sitting, the other at the right', { seated: true, gap: 0.69, aside: -90 }], ['sitting, the other at the left', { seated: true, gap: 0.69, aside: 90 }]] as const) await t.test(`${move}, ${what}`, async () => {
+    const ends = await phases(move), cut = ends[0] + 0.05, far = furthest(film({ move, ends, cut, next: 'wave', ...g }, cut - 0.2, cut + 0.8));
+    assert.ok(far.m < 0.15, `a hand goes ${far.m.toFixed(2)} m in one picture, ${(far.s - cut).toFixed(2)} s after the cut`);
+  });
+});
+
 test('#11263: one who stands and one who sits meet between the two, no higher than the one who sits reaches', async () => {
   for (const move of ['handshake', 'high_five']) {
     const ends = await phases(move), f = near(film({ move, ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);

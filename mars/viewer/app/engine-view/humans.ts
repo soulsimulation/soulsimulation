@@ -1592,11 +1592,15 @@ export class HumanViews {
     const clipLeft = v.heldArmOrigin?.sample.activity === v.prevAct && CLIP_BODY.has(v.prevAct ?? 'idle') && !!lib.prev;
     const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
       && postureKind(v.prevAct, v.prevBase) === postureKind(v.activity, v.base) ? v.prevAct : null;
-    let act: ActivityFrame | null = !own ? act0
+    const before = (activity: string) => handed(activityFrame(activity, v.prevBase ?? 'idle', tSec, phaseOf(activity), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since!, ...left }),activity,v.prevMoveHand ?? v.gestureHand);
+    // #11403: a wave out of a greeting that was broken off sets out from where the hand is, not from hanging
+    const waves = (f: ActivityFrame): [number, number] => f.hands?.[0] && !f.hands[1] ? [waveBlend, 0] : [0, waveBlend];
+    const outOfMeet = act0 && v.activity === 'wave' && !waveClip && left?.meets && into !== undefined && into < ACT_BLEND ? smooth(into / ACT_BLEND) : 1;
+    let act: ActivityFrame | null = outOfMeet < 1 ? blendFrames(before(v.prevAct!), { ...act0!, handW: waves(act0!) }, outOfMeet) : !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
       : pn?.flat ? pn.frame ?? blendFrames(null, activityFrame(pn.flat.act, v.base, tSec - (pn.flat.ago ?? 0), phaseOf(pn.flat.act), { actorId: h.name }), pn.flat.k)
       : pn ? blendFrames(null, act0, pn.settle)
-      : blendFrom ? blendFrames(blendFrom === 'reach' && v.prevReach?.every((l) => l.ran !== undefined) ? reachFrame(tSec, h.name, Object.fromEntries(v.prevReach.map((l) => [l.hand, { age: l.ran! + l.age }]))) : handed(activityFrame(blendFrom, v.prevBase ?? 'idle', tSec, phaseOf(blendFrom), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since!, ...left }),blendFrom,v.prevMoveHand ?? v.gestureHand), act0, smooth(into! / ACT_BLEND))
+      : blendFrom ? blendFrames(blendFrom === 'reach' && v.prevReach?.every((l) => l.ran !== undefined) ? reachFrame(tSec, h.name, Object.fromEntries(v.prevReach.map((l) => [l.hand, { age: l.ran! + l.age }]))) : before(blendFrom), act0, smooth(into! / ACT_BLEND))
       : act0;
     // #8439: a reach by a hand that holds the thing starts (a put) or ends (a take) at the carry point on its own envelope
     // (below), so that arm is never crossfaded with the plain posture, which would drop it, and the thing, to the side and
@@ -1614,7 +1618,7 @@ export class HumanViews {
     if (blendFrom && act && (v.activity === 'reach' || blendFrom === 'reach')) act = {...act, reach: v.activity === 'reach' ? act0?.reach : undefined};
     const tilt = pn?.tilt ? pn.tilt.k : 1;
     if(act&&pn?.tilt)act={...act,handW:[(act.handW?.[0]??1)*tilt,(act.handW?.[1]??1)*tilt]};
-    if(act && waveActive && !waveClip)act.handW=act.hands?.[0]&&!act.hands[1]?[waveBlend,0]:[0,waveBlend];
+    if(act && waveActive && !waveClip && outOfMeet===1)act.handW=waves(act);
     h.rotation.z = 0; h.rotation.x = 0;
     let lieFloor = h.position.y;
     if (act?.lying) {
@@ -2258,7 +2262,7 @@ export class HumanViews {
       if (act.fist) v.arms.forEach((arm, i) => targets[i] && closeFist(arm, act.fist![armSide(v, i) === 'left' ? 0 : 1]));
       fingerBase?.forEach((bones,i)=>{const k=act.handW![armSide(v,i)==='left'?0:1];for(const b of bones)b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),k);});
       // #11159: a posed wave is the clip's on the other arm, or seated: its palm to the front too
-      if (waveActive && !waveClip) v.arms.forEach((arm, i) => { if (targets[i]) palmToward(arm, _fwd, act.handW?.[armSide(v, i) === 'left' ? 0 : 1] ?? 1); });
+      if (waveActive && !waveClip) v.arms.forEach((arm, i) => { if (targets[i]) palmToward(arm, _fwd, (act.handW?.[armSide(v, i) === 'left' ? 0 : 1] ?? 1) * outOfMeet); });
       if (act.lying?.face === 'front' || act.pitch) v.arms.forEach((arm, i) => {
         const target = targets[i]; if (!target) return;
         const support = groundUnder(target.x, target.z, lieFloor);
