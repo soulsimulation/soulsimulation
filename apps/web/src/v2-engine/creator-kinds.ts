@@ -47,6 +47,7 @@ import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
 import { ownLights, saidLights, shines } from './own-lights.ts';
+import { drawable } from '../../../../packages/form-rules/src/gives-off.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -269,8 +270,11 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
       ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
+  // what it gives off (steam, smoke, sparks, drops: fx/given-off.ts), with the state its rows read, for a model of its own too
+  const gives = boxed ? [] : drawable(obj(entry.looks)?.gives_off), told = pictured(entry.state), asked = new Set(gives.map((r) => r.field));
+  if (gives.length) Object.assign(def, { gives_off: { rows: gives, units: Object.fromEntries(told.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) } }, own ? {} : { state: Object.fromEntries(told.filter(([k]) => asked.has(k)).map(([k, f]) => [k, { default: drawnValue(f, defaultOf(f)), ...(f.type === 'timed' ? { min: (f as Json).min, max: (f as Json).max } : {}) }])) });
   const { budget: _b, ...hashable } = def;
-  const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
+  const fields = own ? Object.fromEntries(told) : asked.size ? Object.fromEntries(told.filter(([k]) => asked.has(k))) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
   const followed = followKind(entry), following = new Set((followed.follows ?? []).map((f) => f.key));
   const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows) && f.shows !== 'board').map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
@@ -363,7 +367,7 @@ const looksText = new WeakMap<object, string>();
 const reads = (d: Drawn, k: string): boolean => {
   const make = d.def.make as unknown as { args?: Record<string, unknown> };
   let text = looksText.get(make);
-  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify(args)); }
+  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify([args, (d.def as { gives_off?: unknown }).gives_off])); }
   return !!d.def.tags?.length || k === 'on' || k === 'lit' || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
 };
 

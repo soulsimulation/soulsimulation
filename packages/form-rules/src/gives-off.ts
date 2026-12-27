@@ -1,0 +1,84 @@
+// What a thing gives off: steam from a spout, smoke from a chimney, sparks from a forge, drops from an eave. A creator says
+// it in the kind's record (`looks.gives_off`), a list of rows beside `looks.table`, for a thing drawn from shapes and for one
+// with a model of its own alike:
+//
+//   { "like": "steam", "from": [180, 240, 0], "field": "heat", "range": [80000, 100000], "to": [0, 1000] }
+//
+//   like       steam, smoke, sparks or drops: how one of them looks, and what every value left out is
+//   from       the spot on the thing, mm (x, y up, z; the record's own frame, as `looks.shape` and `looks.lights`)
+//   over       [x, z] mm: it comes off a patch this large around the spot, a bath's water or an eave's edge, not a point
+//   part       a part (its role) the spot moves with
+//   amount     permille, always the same; or, as in `looks.table`, `field` with `at`, or with `range` and `to`
+//   color      #rrggbb, by day; glow: permille of a light of its own, so 0 is as dark as the night
+//   size_mm    how large one is as it leaves; spread_mm: how far they wander apart; lasts_ms: how long one is seen
+//   rise_mm_s  up, or below 0 down. Drops and sparks fall as things do; with a speed given they keep it (petals, bubbles)
+//   out_mm_s   [x, y, z]: thrown this way at first, soon slowed for steam and smoke
+//
+// Plain functions, whole numbers in and out: the page draws the answer (apps/web/src/fx/given-off.ts).
+
+import { checkTable, looks, NAME, type LookRow, type Value } from './looks.ts';
+
+export const LIKES = Object.freeze(['steam', 'smoke', 'sparks', 'drops'] as const);
+export type Like = (typeof LIKES)[number];
+export const MAX_GIVES_OFF = 8;
+export type GivesOffRow = {
+  like: Like; from: [number, number, number]; over?: [number, number]; part?: string;
+  amount?: number; field?: string; at?: Record<string, number>; range?: [number, number]; to?: [number, number];
+  color?: string; glow?: number; size_mm?: number; spread_mm?: number; rise_mm_s?: number; out_mm_s?: [number, number, number]; lasts_ms?: number;
+};
+/** One row as it is drawn, every value there; `amount` in permille for the state asked, `falls`: by its own weight. */
+export type GivenOff = Required<Omit<GivesOffRow, 'part' | 'field' | 'at' | 'range' | 'to'>> & { part?: string; falls: boolean };
+
+const V0: [number, number, number] = [0, 0, 0];
+const START: Record<Like, Omit<GivenOff, 'like' | 'from' | 'over' | 'amount' | 'part'>> = {
+  steam: { color: '#eef2f7', glow: 0, size_mm: 70, spread_mm: 130, rise_mm_s: 260, out_mm_s: V0, lasts_ms: 2400, falls: false },
+  smoke: { color: '#bdbdba', glow: 0, size_mm: 350, spread_mm: 700, rise_mm_s: 420, out_mm_s: V0, lasts_ms: 10000, falls: false },
+  sparks: { color: '#ffa640', glow: 1000, size_mm: 16, spread_mm: 300, rise_mm_s: 0, out_mm_s: [0, 1800, 0], lasts_ms: 1100, falls: true },
+  drops: { color: '#cfe0ec', glow: 0, size_mm: 14, spread_mm: 10, rise_mm_s: 0, out_mm_s: V0, lasts_ms: 1200, falls: true },
+};
+const KEYS = ['like', 'from', 'over', 'part', 'amount', 'field', 'at', 'range', 'to', 'color', 'glow', 'size_mm', 'spread_mm', 'rise_mm_s', 'out_mm_s', 'lasts_ms'];
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const whole = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isSafeInteger(v) && v >= lo && v <= hi;
+const list = (v: unknown, n: number, lo: number, hi: number) => Array.isArray(v) && v.length === n && v.every((x) => whole(x, lo, hi));
+type StateFields = Parameters<typeof checkTable>[1];
+
+/** Everything wrong with one row, as readable lines (none: it is drawn). `fields`: the kind's state fields, when known. */
+export function checkRow(r: unknown, p: string, fields?: StateFields): string[] {
+  if (!isObj(r)) return [`${p}: a row is an object`];
+  const errs: string[] = [], bad = (k: string, what: string) => { errs.push(`${p}.${k}: ${what}`); };
+  for (const k of Object.keys(r)) if (!KEYS.includes(k)) bad(k, `not a word of gives_off; it has ${KEYS.join(', ')}`);
+  if (!LIKES.includes(r.like as Like)) bad('like', `one of ${LIKES.join(', ')}`);
+  if (!list(r.from, 3, -1e6, 1e6)) bad('from', 'the spot on the thing, [x, y, z] in whole mm');
+  if (r.over !== undefined && !list(r.over, 2, 0, 50_000)) bad('over', '[x, z] in whole mm, 0 to 50000 each');
+  if (r.part !== undefined && (typeof r.part !== 'string' || !NAME.test(r.part))) bad('part', 'the role of a part');
+  if (r.color !== undefined && (typeof r.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(r.color))) bad('color', 'a colour #rrggbb');
+  if (r.out_mm_s !== undefined && !list(r.out_mm_s, 3, -20_000, 20_000)) bad('out_mm_s', '[x, y, z] in whole mm a second, 20000 at most each way');
+  for (const [k, lo, hi] of [['amount', 0, 1000], ['glow', 0, 1000], ['size_mm', 1, 5000], ['spread_mm', 0, 20_000], ['rise_mm_s', -20_000, 20_000], ['lasts_ms', 100, 30_000]] as const)
+    if (r[k] !== undefined && !whole(r[k], lo, hi)) bad(k, `a whole number, ${lo} to ${hi}`);
+  if (r.field === undefined) { for (const k of ['at', 'range', 'to']) if (r[k] !== undefined) bad(k, 'only with a field'); }
+  else {
+    if (r.amount !== undefined) bad('amount', 'always the same, or by a field, not both');
+    errs.push(...checkTable([asTable(r as GivesOffRow, 'x')], fields).map((e) => e.replace('looks.table.0', p)));
+  }
+  return errs;
+}
+/** Everything wrong with a kind's `looks.gives_off`. */
+export function checkGivesOff(rows: unknown, fields?: StateFields): string[] {
+  if (!Array.isArray(rows)) return ['looks.gives_off is a list of rows'];
+  return [...(rows.length > MAX_GIVES_OFF ? [`looks.gives_off has more than ${MAX_GIVES_OFF} rows`] : []), ...rows.flatMap((r, i) => checkRow(r, `looks.gives_off.${i}`, fields))];
+}
+/** The rows that can be drawn, at most as many as a thing has: one that can't be leaves the others and the thing as they are. */
+export const drawable = (rows: unknown): GivesOffRow[] => (Array.isArray(rows) ? rows.filter((r) => !checkRow(r, '').length).slice(0, MAX_GIVES_OFF) : []);
+
+const asTable = (r: GivesOffRow, part: string): LookRow => ({ part, do: 'steam', field: r.field!, ...(r.at ? { at: r.at } : {}), ...(r.range ? { range: r.range } : {}), ...(r.to ? { to: r.to } : {}) });
+
+/** What each row gives in a state, in the rows' order; `now_us` and `fields` as in `looks`, for a field that changes with time. */
+export function givesOff(rows: readonly GivesOffRow[], input: { state: Record<string, Value>; now_us?: number | bigint; fields?: Record<string, { min?: number | bigint; max?: number | bigint }> }): GivenOff[] {
+  const placed = looks({ ...input, table: rows.flatMap((r, i) => (r.field === undefined ? [] : [asTable(r, String(i))])) });
+  return rows.map((r, i) => {
+    const s = START[r.like], amount = r.field === undefined ? r.amount ?? 1000 : placed[String(i)]?.steam_permille ?? 0;
+    return { like: r.like, from: r.from, over: r.over ?? [0, 0], ...(r.part !== undefined ? { part: r.part } : {}), amount: Math.max(0, Math.min(1000, amount)),
+      color: r.color ?? s.color, glow: r.glow ?? s.glow, size_mm: r.size_mm ?? s.size_mm, spread_mm: r.spread_mm ?? s.spread_mm, rise_mm_s: r.rise_mm_s ?? s.rise_mm_s,
+      out_mm_s: r.out_mm_s ?? s.out_mm_s, lasts_ms: r.lasts_ms ?? s.lasts_ms, falls: s.falls && r.rise_mm_s === undefined };
+  });
+}
