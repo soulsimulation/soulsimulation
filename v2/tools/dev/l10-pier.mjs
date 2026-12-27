@@ -37,8 +37,13 @@ for (const [what, ...words] of [
   ['a lantern, --in the ground, a metre over the deck', 'eden:oil_lantern', '--in', G, '--at', `3,${y + 1},6`, '--state', 'lit=true'],
   ['a bench on land, --in the ground', 'eden:bench', '--in', G, '--at', '-8,-6', '--facing', 'n'],
 ]) { const id = await put(what, ...words); if (!id) continue; ids[what] = id; act('  from land', 'walk', '-8,0'); const does = /stall/.test(what) ? 'take_apple' : /lantern/.test(what) ? 'walk' : 'sit'; act(`  ${does} there`, 'act', `${does}:${id}`); act('  up', 'walk', '-8,0'); }
+// #11503: what the ground holds on the deck is as solid there as what the deck holds: the old bench at (2, 18), the old stall at (-2, 20).
+act("walk into the ground's old bench", 'walk', '2,18'); act('  back', 'walk', '-8,0'); act("walk into the ground's old stall", 'walk', '-2,20'); act('  back', 'walk', '-8,0'); act('between the two', 'walk', '0,19'); act('  back', 'walk', '-8,0');
 act('walk into the bench on the deck', 'walk', `2,10`); act('back', 'walk', '-8,0');
 act('walk into the stall on the deck', 'walk', '-2,16'); act('back', 'walk', '-8,0'); act('past the bench', 'walk', '0,10'); act('back', 'walk', '-8,0');
+// The stocked stall once more with free hands: what was in the hand from before is put down first.
+{ const held = soul('look').holding; say('in the hand', held); for (const h of [held].flat().filter(Boolean)) act('put down', 'set-down', typeof h === 'string' ? h : h.id, 'here'); say('in the hand then', soul('look').holding ?? null);
+  act('the stocked stall again', 'act', `take_apple:${ids['a stocked stall, --in the ground, at its height']}`); act('  back', 'walk', '-8,0'); }
 { const id = ids['a bench, --in the ground, at its height']; say('that bench moved onto the lawn', god('move', id, '--at', '-9,0,6'), 900); await sleep(1500); act('  where it stood', 'walk', '2,10'); act('  back', 'walk', '-8,0'); act('  sit on it on the lawn', 'act', `sit:${id}`); act('  up', 'walk', '-8,0'); act('  into it there', 'walk', '-9,6'); act('  back', 'walk', '-8,0'); }
 say('no way at all', god('check').no_way ?? null);
 { const r = god('remove', P); say('the pier taken away', r, 900); await sleep(1500); for (const [k, id] of Object.entries(old)) act(`  old, no pier: ${k}`, 'act', `${k}:${id}`); }

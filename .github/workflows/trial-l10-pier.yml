@@ -11,7 +11,7 @@ env:
   CLIENT_WITH: ''
 jobs:
   pier:
-    strategy: { fail-fast: false, matrix: { engine: [agent/11484-on-a-deck, trial/l10-all] } }
+    strategy: { fail-fast: false, matrix: { engine: [agent/11484-on-a-deck, agent/11503-solid-on-a-deck] } }
     name: pier ${{ matrix.engine }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
