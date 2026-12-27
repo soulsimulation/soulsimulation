@@ -1,6 +1,6 @@
-# Trial, never merged (#11249): Build puts a boat on a pond, on a built page, on a hosted Mac.
-name: trial l17 pond
-on: { push: { branches: [trial/l17-pond] } }
+# Trial, never merged (#11075): sleepers on a local world's built page, filmed on a hosted Mac.
+name: trial l17 sleepers
+on: { push: { branches: [trial/l17-sleepers-near] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pond, ref: 5ccb070b997da48a3f4aea34f75abaf3bb8cf77c, worlds: 'hello-hamlet:pond:off hello-hamlet:pond:on' }
+          - { name: sleepers, ref: d6df46946f61c9d79db608435ba8e423c3904c20, worlds: 'mars-camp:sleepers:off' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -38,11 +38,11 @@ jobs:
         run: cd .local/client; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -2
       - name: scenes
         run: |
-          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
+          unset CI; ulimit -n 10240 || true; export WORLDD_WIND_DOWN=45,1,1,1,3 TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
           mkdir -p tools/look-proof films; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/; R=0; K=0
           for j in ${{ matrix.worlds }}; do
             IFS=: read -r w what hour <<< "$j"; q=hour=12:00; [ $hour = on ] && q="boxes=1&$q"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
-            printf '{"template":"worlds/templates/%s.json","pond":true,"query":"%s","size":[1280,720]}' $w "$q" > .local/job-$K.json
+            printf '{"template":"worlds/templates/%s.json","sleepers":true,"query":"%s","size":[1280,720]}' $w "$q" > .local/job-$K.json
             node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job-$K.json $o .local/work-$K || R=1
             K=$((K + 1))
           done; exit $R
