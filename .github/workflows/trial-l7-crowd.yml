@@ -1,0 +1,31 @@
+# Trial, never merged: v2-crowd-gate alone, as the full run has it, on the commit before this one.
+name: trial l7 gate
+on: { push: { branches: [trial/l7-crowd] } }
+permissions: { contents: read }
+concurrency: { group: trial-l7-crowd, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  crowd-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { include: [ { n: main, v: plain, sha: 2568c828a9ca44f4e8f407f247c4dbc73624466c }, { n: head, v: plain, sha: 73acb0aa2eae5de3876a3a575cf4b281c615b864 }, { n: fixa, v: a, sha: 73acb0aa2eae5de3876a3a575cf4b281c615b864 } ] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          git fetch -q origin ${{ matrix.sha }} && git checkout -q --detach ${{ matrix.sha }}
+          git show ${{ github.sha }}:.github/trial_patch.py > /tmp/p.py; (cd v2 && python3 /tmp/p.py ${{ matrix.v }})
+          git log -1 --format='%H %s'
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: one scene, one seed, with its events
+        run: |
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+          cd v2; export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json CROWD_GATE_SCENES=indoors-12 CROWD_GATE_SEED_FROM=2 CROWD_GATE_SEEDS=1 CROWD_GATE_TRACE=rest CROWD_GATE_EVENTS=0,3,9:11700:13300
+          cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > /tmp/out.log 2>&1 || true
+          grep -aE '^(crowd-gate|  |ev |trace|error|thread)' /tmp/out.log | cut -c1-420 | head -6000
