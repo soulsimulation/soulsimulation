@@ -109,13 +109,19 @@ export function tilesOf(nodes: Nodes, land: { tileAt(tx: number, tz: number): Fl
 }
 
 const plain = (k: string) => k.split('@')[0]!;
+const isBody = (n: BuildNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** Whether `n` holds a floor: a building, under which the world changes no ground. */
 const buildings = (nodes: Nodes): Set<string> => { const out = new Set<string>(); for (const n of nodes.values()) if (n.parent && /:floor$/.test(plain(n.kind))) out.add(n.parent); return out; };
-/** What stands on the ground nearest to the middle of a circle: a building the world refused the shape for, to be shown. */
-export function buildingAt(nodes: Nodes, c: Point): string | null {
-  const ground = groundOf(nodes), held = buildings(nodes); let best: string | null = null, near = Infinity;
-  for (const id of held) { const n = nodes.get(id); if (!n?.pos || n.parent !== ground) continue; const d = Math.hypot(n.pos[0] / 1e6 - c[0], n.pos[2] / 1e6 - c[1]); if (d < near) { near = d; best = id; } }
-  return best;
+/** What the world refused a shape round `c` for, to be named and shown: the building or the Soul nearest to its middle. */
+export function inTheWay(nodes: Nodes, refusal: string | undefined, c: Point): { id: string; says: string } | null {
+  const soul = refusal === 'edit.terrain-under-soul', held = soul ? null : refusal === 'edit.terrain-under-building' ? buildings(nodes) : new Set<string>(), ground = groundOf(nodes);
+  let best: BuildNode | null = null, near = Infinity;
+  for (const n of nodes.values()) {
+    if (!n.pos || n.parent !== ground || (held ? !held.has(n.id) : !isBody(n))) continue;
+    const d = Math.hypot(n.pos[0] / 1e6 - c[0], n.pos[2] / 1e6 - c[1]); if (d < near) { near = d; best = n; }
+  }
+  if (!best) return null;
+  return { id: best.id, says: soul ? `Not now: a Soul stands on that ground, ${near.toFixed(1)} m from the middle. Try again when it has moved.` : `The ground can't change there: the ${shortKind(best.kind)} stands on it, its middle ${near.toFixed(1)} m away.` };
 }
 
 const NOT_HERE = 'Part of that ground lies outside this world, or too far from the camera to be shaped. Go nearer, or make it smaller.';
@@ -138,7 +144,7 @@ export async function groundOps(nodes: Nodes, ground: { id: string; tile: TileOf
   if (!rows.length) return { why: 'The ground is so already: nothing would change.' };
   const moves: Op[] = [], held = buildings(nodes); let way: { id: string; far: number } | null = null, moved = 0;
   for (const n of nodes.values()) {
-    if (n.parent !== ground.id || !n.pos || n.slot != null || plain(n.kind) === 'eden:place' || n.soul || /:(humanoid|body)$/.test(plain(n.kind))) continue;
+    if (n.parent !== ground.id || !n.pos || n.slot != null || plain(n.kind) === 'eden:place' || isBody(n)) continue;
     const [x, y, z] = n.pos, far = Math.hypot(x / 1e6 - c[0], z / 1e6 - c[1]);
     if (level !== undefined && isThing(n)) { const s = size(n), half = s ? Math.min(s[0]!, s[2]!) / 2 : 0.25; if (far < r + half && (!way || far < way.far)) way = { id: n.id, far }; }
     let tx = Math.floor(x / 1e6 / TILE_M), tz = Math.floor(z / 1e6 / TILE_M);

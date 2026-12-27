@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { patch } from '../../../../v2/tools/terrain/patch.ts';
-import { amountOf, buildingAt, bytesOf, cellsRow, circle, groundOps, landformOf, shapeSaid, tilesOf, type Shape } from './ground-edit.ts';
+import { amountOf, bytesOf, cellsRow, circle, groundOps, inTheWay, landformOf, shapeSaid, tilesOf, type Shape } from './ground-edit.ts';
 import type { BuildNode } from './creator-build.ts';
 
 const W = 65, S = '1a'.repeat(16), Q = 1 << 30, KIND = 'eden:place@1220' + 'ab'.repeat(32);
@@ -78,10 +78,13 @@ test('#11471: at the edge of the world only the ground that is there changes; gr
   assert.equal(tilesOf(large, null), null);
 });
 
-test('#11471: nothing is sent where nothing would change; the building in the way is named', async () => {
+test('#11471: nothing is sent where nothing would change; the building or the Soul in the way is named', async () => {
   assert.match((await make(world(around(() => flat(500))), 'flat', [0, 0], 8) as { why: string }).why, /nothing would change/);
   const nodes = world(around(() => flat(0)), [thing(3, 'eden:hut@x', [5e6, 0, 0]), thing(4, 'eden:hut:floor@x', [0, 0, 0], { parent: id(3) }), thing(5, 'eden:hut@x', [50e6, 0, 0]), thing(6, 'eden:hut:floor@x', [0, 0, 0], { parent: id(5) })]);
-  assert.equal(buildingAt(nodes, [0, 0]), id(3)); assert.equal(buildingAt(world([]), [0, 0]), null);
+  nodes.set(id(7), thing(7, 'eden:humanoid@x', [3e6, 0, 4e6], { soul: 'soul-a' }));
+  assert.deepEqual(inTheWay(nodes, 'edit.terrain-under-building', [0, 0]), { id: id(3), says: 'The ground can\'t change there: the hut stands on it, its middle 5.0 m away.' });
+  assert.deepEqual(inTheWay(nodes, 'edit.terrain-under-soul', [0, 0]), { id: id(7), says: 'Not now: a Soul stands on that ground, 5.0 m from the middle. Try again when it has moved.' });
+  assert.equal(inTheWay(nodes, 'edit.stale', [0, 0]), null); assert.equal(inTheWay(world([]), 'edit.terrain-under-building', [0, 0]), null);
 });
 
 test('#11471: the size is said before it is made', () => {

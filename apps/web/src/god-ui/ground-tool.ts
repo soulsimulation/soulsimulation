@@ -2,10 +2,10 @@
 // the size lies on the ground as it is drawn, and is interface only; what is asked of the world is `ground-edit.ts`'s.
 import * as THREE from 'three';
 import { placeKind, type BuildNode } from '../v2-engine/creator-build.ts';
-import { buildingAt, groundOps, RADIUS, shapeSaid, tilesOf, type Asking, type Shape } from '../v2-engine/ground-edit.ts';
+import { groundOps, inTheWay, RADIUS, shapeSaid, tilesOf, type Asking, type Shape } from '../v2-engine/ground-edit.ts';
 import { kindSize, thingSize } from './edit-preview.ts';
 
-export { buildingAt, shapeSaid };
+export { inTheWay, shapeSaid };
 export type { Shape };
 type Point = [number, number];
 /** What the tool reads of the entity layer: the ground as it is drawn, and what is held of a large world's. */

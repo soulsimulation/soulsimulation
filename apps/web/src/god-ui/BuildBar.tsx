@@ -250,8 +250,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const a = await g.ask(nodes, w.layer, s, c, r, live.current.pinned ?? [], live.current.entries).catch(() => ({ why: 'The page could not work this out. Nothing changed.' }) as Awaited<ReturnType<Ground['ask']>>);
       if ('why' in a) { setBusy(false); setNote({ text: a.why, bad: true }); if (a.at) setSelected(a.at); stopShape(); return; }
       const names = await send(a.ops, g.done(s, r, a.moved), (name) => {
-        const id = name === 'edit.terrain-under-building' ? g.buildingAt(nodes, c) : null; if (!id) return;
-        setSelected(id); return `The ground can't change there: the ${shortKind(nodes.get(id)!.kind)} stands on it.`;
+        const w = g.inTheWay(buildNodes() ?? nodes, name, c); if (w) setSelected(w.id); return w?.says; // named, and ringed
       });
       // the ring stays until the ground is drawn as it is now
       const until = performance.now() + RING_WAITS_MS;
@@ -414,15 +413,17 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     };
   }, [send]);
 
+  /** What Ground had ringed (what was in its way) is not chosen for the next tool. */
+  const go = (to: typeof mode) => { setNote(null); if (mode === 'ground' || to === 'ground') setSelected(null); setMode(to); };
   const nodes = buildNodes(), sel = selected ? nodes?.get(selected) : undefined;
   return <div className="gp-card gp-build" data-build-bar={mode} role="toolbar" aria-label="Build">
     <div className="gp-head">
       <b className="gp-title">Build</b>
       <div className="gm-tool-group" role="group" aria-label="Build mode">
-        <button type="button" className={'gp-btn gp-small' + (mode === 'place' ? ' gp-armed' : '')} data-build-mode="place" aria-pressed={mode === 'place'} onClick={() => { setNote(null); setMode('place'); }}>Place</button>
-        <button type="button" className={'gp-btn gp-small' + (mode === 'select' ? ' gp-armed' : '')} data-build-mode="select" aria-pressed={mode === 'select'} onClick={() => { setNote(null); setMode('select'); }}>Select</button>
-        <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => { setNote(null); setMode('name'); }}>Name</button>
-        {groundOn && <button type="button" className={'gp-btn gp-small' + (mode === 'ground' ? ' gp-armed' : '')} data-build-mode="ground" aria-pressed={mode === 'ground'} onClick={() => { setNote(null); setSelected(null); setMode('ground'); toolRef.current(); }}>Ground</button>}
+        <button type="button" className={'gp-btn gp-small' + (mode === 'place' ? ' gp-armed' : '')} data-build-mode="place" aria-pressed={mode === 'place'} onClick={() => go('place')}>Place</button>
+        <button type="button" className={'gp-btn gp-small' + (mode === 'select' ? ' gp-armed' : '')} data-build-mode="select" aria-pressed={mode === 'select'} onClick={() => go('select')}>Select</button>
+        <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => go('name')}>Name</button>
+        {groundOn && <button type="button" className={'gp-btn gp-small' + (mode === 'ground' ? ' gp-armed' : '')} data-build-mode="ground" aria-pressed={mode === 'ground'} onClick={() => { go('ground'); toolRef.current(); }}>Ground</button>}
       </div>
       <button className="gp-icon" data-build-close="1" onClick={onClose} title="Close Build (Escape)" aria-label="close build">×</button>
     </div>
