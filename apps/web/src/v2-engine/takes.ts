@@ -8,6 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
+import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -640,7 +641,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -761,6 +762,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #11068: or its hands on the levers it drives its thing by, while that goes
       const pulled = nextProp || nextHeldSet?.entries.length ? null : leveredBy(b, t), leversNow = JSON.stringify(pulled);
       if (k < ticks && leversNow !== (leversKey ?? 'null')) { changes.push([k, b.entity, 'levers', pulled]); leversKey = leversNow; }
+      // #11134: or goes to and fro in a place that hangs
+      const hung = hungIn(b, t), hungNow = JSON.stringify(hung);
+      if (k < ticks && hungNow !== (hangsKey ?? 'null')) { changes.push([k, b.entity, 'hangs', hung]); hangsKey = hungNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
@@ -867,6 +871,15 @@ function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: numbe
   if (pulls.to !== undefined && pulls.to <= pulls.from) return null;
   const m = seatMoveRec(b.seatMoves, t);
   return { at: own.at, seat: own.seat, ...(own.r ? { r: own.r } : {}), pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
+}
+
+/** #11134: the hanging place a body is in, from when it sat down there (0: before anything known) and, as it gets up, from when until it is
+ *  out of it (hanging.ts). Pure. */
+function hungIn(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Hangs | null {
+  const hang = seatAt(b.samples, t)?.hang; if (!hang) return null;
+  const { most, ...own } = hang, m = seatMoveRec(b.seatMoves, t), up = m?.kind === 'rise' && (m.cut === undefined || t < m.cut + STAYS) ? m : null; if (up && up.cut === undefined && t >= up.contact) return null;
+  const sat = (b.seatMoves ?? []).filter((x) => x.kind === 'sit' && x.cut === undefined && x.contact <= t).at(-1), room = most(t);
+  return { ...own, ...(Number.isFinite(room) ? { most: +room.toFixed(4) } : {}), since: sat?.contact ?? 0, ...(up ? { until: up.start, off: up.contact, ...(up.cut !== undefined ? { back: up.cut } : {}) } : {}) };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's
