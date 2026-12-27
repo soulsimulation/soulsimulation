@@ -297,15 +297,19 @@ impl W {
 
     /// The walkers' ground as the clock hands it to the checker, and a Soul on the middle plank of the thing's one floor.
     fn somebody_on(&self, thing: Id) -> (MapBasis, [BuildBasis; 1]) {
-        let town = self.town();
         let floor = self.floors(thing)[0];
         let planks = self.planks(thing);
+        self.somebody_at(floor, self.middle(floor, &planks[planks.len() / 2]))
+    }
+
+    /// The walkers' ground, and a Soul on the floor or ground `floor`, at `at` in its frame.
+    fn somebody_at(&self, floor: Id, at: Vec3) -> (MapBasis, [BuildBasis; 1]) {
+        let town = self.town();
         let frame = replica::pose::Frame {
             node: floor,
             slot: None,
         };
         let (soul, build) = (Id::new(Scope([0x5e; 16]), 2).unwrap(), Build::STANDARD);
-        let at = self.middle(floor, &planks[planks.len() / 2]);
         let moved = town.surfaces[&floor].place_built(soul, frame, at, Quat::IDENTITY, build);
         let family = Family {
             name: Name::new("souls:humanoid").unwrap(),
@@ -705,9 +709,53 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let claims = Value::Array(vec![Value::Array(row.to_vec())]);
     w.set(w.root, edit::claims::F_CLAIMS, claims).unwrap();
     is(
-        prepared(&mut w, &up, helper, Some(claim), &there).err().unwrap(),
+        prepared(&mut w, &up, helper, Some(claim), &there)
+            .err()
+            .unwrap(),
         nobody,
     );
+}
+
+/// A platform no higher than a step is placed where somebody stands on the open ground (#11410): neither the rule about who
+/// an edit buries nor the walkers' ground is against it. A deck is a floor of its own however low it lies ([`F_LAID`]), so
+/// who stands on the ground under it would have to change floors: it is refused, as is a platform higher than a step.
+#[test]
+fn a_low_platform_is_placed_under_who_stands_and_a_deck_is_not() {
+    let mut w = W::new();
+    let platform = |w: &mut W, high: i64| {
+        let text = format!(
+            r#"{{"format":"souls-entry/1","kind":"way:stage{high}","owner":"thing","geometry":{{"bounds_mm":[4000,900,4000],"solids_mm":[[1900,1900,50,50,0,0,900]],"floors":[{{"top_mm":{high},"size_mm":[4000,4000]}}]}}}}"#
+        );
+        let bytes = defined::read(text.as_bytes(), &|_| false).expect("a platform");
+        w.define_as(bytes.bytes)
+    };
+    let kinds = [120, sim::ground::STEP, sim::ground::STEP + 1].map(|high| platform(&mut w, high));
+    let deck = w.define("boards", Some(r#""deck":{"width_mm":2000}"#));
+    let who = borders::stands_at(&w, [-60_000, 56_000]);
+    let (source, there) = w.somebody_at(w.ground, who.pose.position);
+    let mut said = Vec::new();
+    for kind in kinds.iter().chain([&deck]) {
+        let mut put = w.place((1, w.ground), kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut put {
+            at.position = who.pose.position;
+        }
+        if *kind == deck {
+            put = w.lay(kind, &[[-65_000, 56_000], [-55_000, 56_000]]);
+        }
+        let planned = w.planned(vec![put], (w.world.creator, None), true);
+        let planned = planned.expect("nothing else is against it");
+        let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
+        let buried = sim::edit::commit(&mut live, &mut ids, &planned, &[who], 7);
+        let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
+        let maps = PreparedMaps::prepare_classes(
+            &w.live, &planned, None, ids, &[], &source, &sizes, &there,
+        );
+        said.push([buried.err().map(|r| r.name), maps.err().map(|r| r.name)]);
+    }
+    assert_eq!(said[..2], [[None, None], [None, None]], "{said:?}");
+    for refused in &said[2..] {
+        assert!(refused.iter().any(|r| r.is_some()), "{said:?}");
+    }
 }
 
 /// A kind defined in the same edit that lays one gets its floor there and then.

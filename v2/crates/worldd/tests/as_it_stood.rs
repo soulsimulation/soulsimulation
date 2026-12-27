@@ -472,7 +472,8 @@ fn a_low_thing_set_where_a_soul_stands_buries_who_is_not_free_on_their_feet() {
         (step + 1, true, BURIES),
         (150, false, BURIES),
     ] {
-        let entries = format!(r#"{{"eden:beach_sign":{{"geometry":{{"bounds_mm":[820,{high},2000]}}}}}}"#);
+        let entries =
+            format!(r#"{{"eden:beach_sign":{{"geometry":{{"bounds_mm":[820,{high},2000]}}}}}}"#);
         let entries = json::parse(&entries).expect("the entries");
         let ops = vec![v.block(1, [10, 0], 400)];
         let plan = sim::edit::plan(v.checked(ops), &v.live, Some(v.ground)).expect("planned");
