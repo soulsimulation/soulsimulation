@@ -1,0 +1,36 @@
+# Trial, never merged: three open changes about gives and movements in one copy (#10932, #11243) on a hosted runner.
+name: trial-L13-three-1
+on: { push: { branches: [trial/L13-three-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-three-1, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: fmt
+        run: cd v2 && cargo fmt --all -- --check
+      - name: sim
+        if: always()
+        run: cd v2 && cargo test --locked -p sim --lib activity:: && cargo test --locked -p sim --lib forms::
+      - name: replica
+        if: always()
+        run: cd v2 && cargo test --locked -p replica --lib kinds:: && cargo test --locked -p replica --lib own_moves
+      - name: the give as a step, and who turns
+        if: always()
+        run: cd v2 && cargo test --locked -p worldd --test acts -- --nocapture hand_on turns_to_the_giver && cargo test --locked -p worldd --lib i11243
+      - name: movements and activities
+        if: always()
+        run: cd v2 && cargo test --locked -p worldd --test own_moves --test join --test together --test defined_activity --test offers_view --test seat_turns
+      - name: clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -p replica -p sim -p worldd --lib --test own_moves --test join --test together --test offers_view --test acts -- -D warnings
