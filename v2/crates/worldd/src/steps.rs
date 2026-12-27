@@ -12861,7 +12861,7 @@ impl Engine {
         let (c, at) = (&b.runner.controller, (front, back));
         // #9142: from where its walk ended off a pose of its way, it goes on to the next.
         if let Some(pose) = ended_off {
-            self.past_off(tree, c, crew, errand, at, pose);
+            self.past_off(tree, c, (crew, now), errand, at, pose);
         }
         match self.on_route(tree, c, crew, errand, at, now) {
             Next::Free => {}
@@ -13114,7 +13114,7 @@ impl Engine {
         match self.way_there(
             tree,
             &b.runner.controller,
-            crew,
+            (crew, now),
             errand,
             (front, back),
             (point, face),
@@ -13393,7 +13393,7 @@ impl Engine {
             .filter(|n| c.body(n.id()).is_none() && self.activities.everyone(n.id()).is_none())
             .filter(|n| n.place().is_some_and(|p| apart(p.position, site) <= far))
             .map(|n| n.id());
-        let bodies = (self.standing(tree, c, crew, ground).into_iter())
+        let bodies = (self.standing(tree, c, (crew, now), ground).into_iter())
             .map(|(id, s)| (id, Vec3::new(s.at[0], 0, s.at[1])))
             .collect();
         let members = member_parent(tree, crew).and_then(|b| self.activities.everyone(b));
