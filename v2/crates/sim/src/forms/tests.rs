@@ -3063,7 +3063,8 @@ fn i4187_a_waiting_act_cancelled_or_timed_out_never_starts() {
 
 /// E11b: a Soul that leaves its sit is never left half sat. Left mid-sit, the run ends `left` at the sit's contact with
 /// the body in the slot and seated still, so a later rise is taken and completes, and the seat is free after it. Left
-/// before the body reaches the slot (the sit's deadline passes first), the seat is given back and the body stands.
+/// before the body reaches the slot (its act expires, and the sit's deadline passes, first), the seat is given back and
+/// the body stands.
 #[test]
 fn e11b_a_leave_mid_sit_leaves_the_body_seated_or_the_seat_free() {
     use skills::form_runner::Step;
@@ -3082,14 +3083,16 @@ fn e11b_a_leave_mid_sit_leaves_the_body_seated_or_the_seat_free() {
                 ..Limits::default()
             },
         };
-        b.steps(
-            body,
-            chair,
-            vec![sit, Step::Wait(500_000)],
-            intent(body, 0),
-            limits,
-        )
-        .expect("started");
+        // A sit that has begun is cut by its step's time only once its act has expired (#11287).
+        let asked = Intent {
+            expiry: match when {
+                "in-slot" => 600_000_000,
+                _ => limits.step_move,
+            },
+            ..intent(body, 0)
+        };
+        b.steps(body, chair, vec![sit, Step::Wait(500_000)], asked, limits)
+            .expect("started");
         b.until_moving(body, 0);
         let now = b.now;
         {
