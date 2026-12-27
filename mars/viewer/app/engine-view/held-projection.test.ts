@@ -74,7 +74,7 @@ test('#9658: a thing whose grip is on its far side is turned a quarter in the ha
   for(const [hand,side] of [['left',1],['right',-1]] as const){
     placeHeld(cup,asHeld(cup,entry,hand),palm,body,new THREE.Group());
     const middle=cup.object.position.clone().sub(palm).applyQuaternion(body.clone().invert());
-    assert(middle.distanceTo(new THREE.Vector3(-.01,-.05,side*.08))<1e-6,`its middle is beside the ${hand} hand, towards the other, and its handle where the fingers close`);
+    assert(middle.distanceTo(new THREE.Vector3(-.02,-.05,side*.085))<1e-6,`its middle is beside the ${hand} hand, towards the other, and its handle where the fingers close`);
     // #11345: by the arm, whichever way that points off the body's: all of it goes round with the arm
     for(const lean of [-.6,.4]){
       placeHeld(cup,asHeld(cup,entry,hand,1,lean),palm,body,new THREE.Group());

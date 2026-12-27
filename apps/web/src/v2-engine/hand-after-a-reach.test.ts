@@ -792,7 +792,7 @@ test('#9658: a thing with its grip on its far side is held beside the forearm, n
       });
       const off = Math.max(...seen.map((x) => x.off)), rests = seen.filter((x) => x.ms > 950 && x.ms < 1350), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn)));
       t.diagnostic(`${name}, ${side}, ${what}: turned ${rests[0].turn.toFixed(0)} degrees, ${rests[0].across.toFixed(0)} to the arm, ${step.toFixed(1)} at most in a frame, ${seen[0].turn.toFixed(1)} when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down; the forearm ${(Math.max(...rests.map((x) => x.inside)) * 1000).toFixed(0)} mm in it`);
-      assert.ok(off < (turns ? .0225 : .001) && seen[0].off < .001 && seen.at(-1)!.off < .002, `the grip is ${(off * 1000).toFixed(1)} mm from the palm, ${(seen[0].off * 1000).toFixed(1)} when taken, ${(seen.at(-1)!.off * 1000).toFixed(1)} when laid down`);
+      assert.ok(off < (turns ? .0325 : .001) && seen[0].off < .001 && seen.at(-1)!.off < .002, `the grip is ${(off * 1000).toFixed(1)} mm from the palm, ${(seen[0].off * 1000).toFixed(1)} when taken, ${(seen.at(-1)!.off * 1000).toFixed(1)} when laid down`);
       assert.ok(Math.abs(seen[0].turn) < 3 && Math.abs(seen.at(-1)!.turn) < 6, `turned ${seen[0].turn.toFixed(1)} degrees when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down`);
       assert.ok(step < 8, `it turns ${step.toFixed(1)} degrees in a frame`);
       for (const x of rests) assert.ok(turns ? Math.abs(x.across - 90) < 5 : Math.abs(x.turn) < .5, `turned ${x.turn.toFixed(0)} degrees, ${x.across.toFixed(0)} to the arm`);
@@ -814,7 +814,7 @@ test('#11242: through a give a thing with a handle stays turned beside the forea
         if (!held || x.ms > 1_799) return;
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
         const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3()), along = Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20)));
-        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, across: acrossArm(arm, held, at), inside: along.filter((p) => body.containsPoint(p)).length });
+        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, across: acrossArm(arm, held, at), inside: along.filter((p) => body.containsPoint(p) && !(what === 'a handle on the far side' && p.x > .045 && Math.abs(p.z) > .015)).length }); // (beside a handle there is nothing, though its box is as wide as the cup)
       });
       const off = Math.max(...seen.map((x) => turns ? Math.abs(x.across - 90) : Math.abs(x.turn))), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn))), through = seen.filter((x) => x.inside > 0);
       t.diagnostic(`${name}, ${what}: ${seen.length} pictures from ${seen[0].ms.toFixed(0)} to ${seen.at(-1)!.ms.toFixed(0)} ms, at most ${off.toFixed(1)} degrees from ${turns ? 'beside the arm' : 'as it was'}, ${step.toFixed(1)} in a frame; the forearm goes through it in ${through.length}`);
@@ -898,7 +898,7 @@ test('#11345: the hand is round the handle of a cup, not inside the cup: while i
       const most = seen.reduce((a, b) => b.deep > a.deep ? b : a);
       t.diagnostic(`${name}, ${hand === 1 ? 'left' : 'right'}, ${given ? 'a give' : 'held'}: ${(most.deep * 1000).toFixed(0)} mm of the hand in the cup at most, at ${most.ms.toFixed(0)} ms (${seen.length} pictures, ${points} points)`);
       assert.ok(seen.length > (given ? 100 : 20) && points > 300, 'the hand is looked at');
-      assert.ok(most.deep < .015, `the hand is ${(most.deep * 1000).toFixed(0)} mm inside the cup at ${most.ms.toFixed(0)} ms`);
+      assert.ok(most.deep < .008, `the hand is ${(most.deep * 1000).toFixed(0)} mm inside the cup at ${most.ms.toFixed(0)} ms`);
     }); }
   } finally { setHumanGround(null); }
 });

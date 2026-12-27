@@ -83,7 +83,7 @@ export function asHeld(picture: HeldPicture, entry: HeldEntry, hand: 'left' | 'r
 }
 /** #11345: how far beside the palm, to the thing's own side, and how far back along the arm the grip of such a thing is, mm (a listed
  *  stand-in: the world says which hand, not where in it). */
-const HELD_OFF = [20, 10];
+const HELD_OFF = [25, 20];
 /** How much of a quarter a thing is turned to stand beside its hand, by its shape, 0 to 1: all of it where it reaches nine times as far
  *  back from the grip as ahead, none up to three times, and none for one 0.3 m wide or more, which a wrist does not turn. */
 export function heldBeside(picture: HeldPicture, entry: HeldEntry): number {

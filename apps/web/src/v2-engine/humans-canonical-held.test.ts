@@ -18,8 +18,8 @@ import {CreatorKinds,setHeldKinds,entityId} from './creator-kinds.ts';
 import '../gen-mesh/kit.mesh.ts';
 
 const Q=2**30;
-/** #11345: a bowl held by its rim stands beside the hand, the rim where the fingers close: 20 mm beside the palm and 10 mm back, m. */
-const BESIDE=Math.hypot(.02,.01);
+/** #11345: a bowl held by its rim stands beside the hand, the rim where the fingers close: 25 mm beside the palm and 20 mm back, m. */
+const BESIDE=Math.hypot(.025,.02);
 test('canonical held quantity, owner and arrival controls follow production palms without moving the rig',async()=>{
   const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
   const manifest=JSON.parse(readFileSync(new URL('../../../../tools/assets/manifest.json',import.meta.url),'utf8'));
