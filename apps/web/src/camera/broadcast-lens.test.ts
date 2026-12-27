@@ -6,7 +6,7 @@ import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
-import { headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
+import { bustInView, headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
 import { INTERIOR } from './interior.ts';
 
@@ -211,20 +211,8 @@ test('a scene on a phone, in a room: the lens opens past the indoor limit of a w
   assert.ok(film(0.46, INTERIOR.direct.upright, [far[0]]).fov < INTERIOR.direct.fov);
 });
 
-test('a Soul of a scene with a shoulder out of the picture is not in it', async () => {
-  const { BroadcastStage, sequences } = await page(), seen: number[] = [];
-  // (the picture ends 1.5 m to the side of the first Soul, from 6 m; the other one's middle is 0.1 m inside, or 0.4 m)
-  for (const x of [1.4, 1.1]) {
-    const stage = new BroadcastStage(1, await sequences(1)), planner = stage.follow.planner, update = planner.update.bind(planner); let bad = 0, scenes = 0, cutAt = -Infinity, eye: Vec3 = [0, 1.6, 6], look: Vec3 = [0, 1.3, 0];
-    planner.update = (t, dt, input, view) => { if (input.kind === 'group') { scenes++; if (input.first?.out) bad++; } return update(t, dt, input, view); };
-    for (let i = 0; i < 60 * 30; i++) {
-      (stage as unknown as { moved: unknown }).moved = { eye: [0, 1.4, 6], look: [0, 1.4, 0], fov: (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI };
-      const o = stage.shot({ key: 'scene:a,b', focus: 'a', members: ['a', 'b'] }, { id: 'a', entities: { a: { p: [0, 0, 0], yaw: Math.PI / 2, activity: 'talk' }, b: { p: [x, 0, 0], yaw: -Math.PI / 2, activity: 'talk' } }, chunks: [], tick: i / 1.5, dt: 1 / 30, step: 1 / 30, fov: 45, shown: 45, aspect: 16 / 9, roots: [] }, eye, look, i / 30, cutAt, () => true);
-      if (!o || o === 'reject' || 'round' in o) continue;
-      if (o.pose.cut) cutAt = i / 30;
-      eye = o.pose.eye; look = o.pose.look;
-    }
-    assert.ok(scenes > 30, `${scenes} pictures of both`); seen.push(bad / scenes);
-  }
-  assert.ok(seen[0] > 0.9 && seen[1] < 0.1, JSON.stringify(seen));
+test('a Soul with a shoulder out of the picture is not in it', () => {
+  // (the picture ends 1.5 m to the side, from 6 m)
+  const fov = (2 * Math.atan(1.5 / 6 / (16 / 9)) * 180) / Math.PI, sees = (x: number) => bustInView([0, 1.4, 6], [0, 1.4, 0], fov, 16 / 9, [x, 0, 0]);
+  assert.deepEqual([0, 1.2, 1.4, 1.6, -1.2, -1.4].map(sees), [true, true, false, false, true, false]);
 });

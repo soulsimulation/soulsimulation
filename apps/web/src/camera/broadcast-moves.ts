@@ -111,6 +111,12 @@ export function soulInView(eye: readonly number[], look: readonly number[], fov:
   return onScreen(eye, look, fov, aspect, [p[0], p[1] + CROWN, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
 }
 
+/** #11298: a Soul standing at `p` has its head and both its shoulders (0.22 m from its middle) in the picture. */
+export function bustInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  const x = p[0] - eye[0], z = p[2] - eye[2], n = 0.22 / (Math.hypot(x, z) || 1);
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.55, p[2]], 1) && [n, -n].every((k) => onScreen(eye, look, fov, aspect, [p[0] - z * k, p[1] + 1.2, p[2] + x * k], 1));
+}
+
 /** `look` turned round the vertical through `eye` by `a` radians. */
 export function turned(eye: Vec3, look: Vec3, a: number): Vec3 {
   const x = look[0] - eye[0], z = look[2] - eye[2], c = Math.cos(a), s = Math.sin(a);

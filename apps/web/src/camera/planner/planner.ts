@@ -938,7 +938,9 @@ export class FollowPlanner {
       // cuts a minute, `recoverGap` seconds after the last such cut at the earliest. Where nothing is confirmed, it
       // is set down behind the subject on the ground it has just walked, travelling with it, if the map has that
       // place free and in sight. The log's reason is `recover`.
-      if (t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
+      // (#11298: in Broadcast not so soon after a cut while the shot's first Soul is in sight)
+      const w = this.whom, soon = !!w && t - this.cutAt < KEEP.gap && this.space.sight(eye[0], eye[1], eye[2], w[0], w[1] + 1.5, w[2]) !== 1;
+      if (!soon && t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
         const cut = cutTo(() => true);
         const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
         const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);
