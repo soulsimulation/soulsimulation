@@ -2576,9 +2576,10 @@ export class HumanViews {
       const at = v.layBy ? besideThem(p, feet, v.layBy, g ? g.high && 'high' : 'low') : undefined, up = v.bench ?? 0, seen = v.layBeside && packBeside(...v.layBeside, overAnEdge(up, 0) ? undefined : up < 1 ? 'low' : 'high');
       const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at, seen } : null;
       h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, lies ? undefined : at); placePack(pack, v.packOff, groundUnder);
-      // the near hand sets it down and takes it up, if it has nothing else to do
-      if (v.packOff.hand && freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
-        const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), i = far[0] <= far[1] ? 0 : 1, arm = v.arms[i];
+      // the near hand sets it down and takes it up, if it has nothing else to do: the same one from when it goes there until it has let go
+      if (!v.packOff.hand) pack.userData.arm = undefined;
+      else if (freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
+        const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), arm = v.arms[pack.userData.arm ??= far[0] <= far[1] ? 0 : 1];
         armTo(arm, top, smooth(v.packOff.hand), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
       }
     }

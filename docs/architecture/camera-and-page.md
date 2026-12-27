@@ -106,7 +106,7 @@ v2 adapter turns the engine's public stream into that frame's input.
    A backpack is off for as long as its body lies on its back (`pack.ts`): it stands on the ground beside them, where they get
    up, and the near hand is drawn on it as it goes down and up.
    **A stand-in:** it is part of the look, and the world knows neither of it nor of where it stands, so it may stand in something
-   that is close to the foot of a bed.
+   that is close to that side of a bed.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
