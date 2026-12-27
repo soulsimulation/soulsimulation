@@ -634,7 +634,8 @@ impl Engine {
         let from = c
             .body(body)
             .filter(|_| leads_to(b, body, node, at))
-            .map(|m| m.pose.position);
+            // In `node`'s frame, also from another floor: the way from there is compared with who stands by it.
+            .map(|m| feet_on(tree, node, m).unwrap_or(m.pose.position));
         let low = c.body(body).is_some_and(|m| b.town.low_at(m, node, at));
         let size = body_class(c, body);
         let members = self.activities.members(build).unwrap_or_default();
