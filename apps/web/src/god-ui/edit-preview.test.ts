@@ -17,7 +17,7 @@ function page() {
   return { p, scene, drawn, stand, state: () => p.group.userData.state as string, shown: () => p.group.children.filter((c) => c.visible).length, go: (ms: number) => { t += ms; turn(); } };
 }
 
-test('every creator sees the boxes, and the address decides for one page', () => {
+test('the address decides for one page, the switch for the others', () => {
   assert.equal(PREVIEW_BOXES, true); assert.equal(previewBoxes(''), true); assert.equal(previewBoxes('?a=1'), true); assert.equal(previewBoxes('?boxes=1'), true); assert.equal(previewBoxes('?boxes=0'), false);
 });
 test("the boxes' code is asked for only where they are shown, and one that does not come is no fault", async () => {
