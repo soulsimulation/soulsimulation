@@ -2717,23 +2717,24 @@ fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
     );
 }
 
-/// #11181: the lake's rowing boat (at (-128.25, 26.0) m), 2.15 m below the platform of its jetty.
+/// #11181: the lake's rowing boat (at (-132.54, 36.42) m) lies beside the punt at the lowest of the steps down to the water
+/// (#10448): the jetty's platform is 2.15 m above the lake, too far to step down from.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn a_soul_boards_the_lakes_rowing_boat_from_its_jetty_and_gets_off_onto_it() {
+fn a_soul_boards_the_lakes_rowing_boat_from_its_steps_and_gets_off_onto_them() {
     boards_from_the_bank_and_rises_onto_it(
-        "-118.0,26.0",
+        "-131.1,42.7",
         "land-west-lake-rowboat",
         "seatlake",
-        -127.1..=-121.9,
+        -134.1..=-130.3,
     );
 }
 
 /// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
-/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four that lie at a pier.
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the steps.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
-fn i11181_edens_boats_at_a_pier_lie_within_a_step_of_it() {
+fn i11181_edens_moored_boats_lie_within_a_step() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
     let im = import_eden::load(&text).expect("Eden loads");

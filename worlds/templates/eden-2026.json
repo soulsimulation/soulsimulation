@@ -67590,9 +67590,10 @@
           "def": "core/rowing-boat@1",
           "name": "land-west-lake-rowboat",
           "p": [
-            -128.25,
-            26
+            -132.54,
+            36.42
           ],
+          "r": 0.3927,
           "params": {
             "hull": "#3f6f8a"
           }
