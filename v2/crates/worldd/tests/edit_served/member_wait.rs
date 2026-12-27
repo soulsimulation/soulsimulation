@@ -356,7 +356,8 @@ fn i11082_a_member_too_short_for_the_part_stands_back_from_the_station_it_shuts(
         |w, stock, opener, _| {
             let (at, axis, end) = end_of(w, stock["sheet_1_2"]);
             let [dx, dz] = Load::stand_at([0, 0], axis, [end, 0]);
-            stand_at(w, opener, tag, Vec3::new(at.x + dx, 0, at.z + dz));
+            opener.walk_to(w.ground, Vec3::new(at.x + dx, 0, at.z + dz));
+            assert_eq!(socket_end(&mut opener.s).kind, 1, "{tag}: to the station");
         },
     );
     let (w, parent) = (&b.w, b.parent);
