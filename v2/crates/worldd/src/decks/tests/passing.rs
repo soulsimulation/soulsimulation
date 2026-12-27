@@ -65,6 +65,8 @@ struct Walk {
     leaf: Swung,
     /// When the gate was opened and shut, in the world's record.
     turns: Vec<(i64, bool)>,
+    /// Somebody's act that is going on will open it or shut it.
+    acted: bool,
 }
 
 impl Walk {
@@ -96,6 +98,7 @@ impl Walk {
             turning: Turning::default(),
             leaf,
             turns: Vec::new(),
+            acted: false,
         }
     }
 
@@ -155,6 +158,9 @@ impl Walk {
             let tree = self.w.live.tree();
             self.turning
                 .committed(&entries, tree, &part.effects, self.r.now);
+            if let Some(p) = &mut self.passing {
+                p.committed(&part.effects);
+            }
         }
     }
 
@@ -168,7 +174,8 @@ impl Walk {
                 &*self.w.entries,
                 &self.turning.drawn[..],
             );
-            let out = p.tick(world, &mut self.t, &self.r, now);
+            let acted = |door, field| self.acted && (door, field) == (self.gate, OPENS);
+            let out = p.tick(world, &mut self.t, &self.r, &acted, now);
             self.write(out);
         }
         if self.says(OPENS) != was {
@@ -347,6 +354,38 @@ fn what_somebody_did_to_it_counts() {
     }
     w.go(4_000_000, |_| ());
     assert!(told && !w.says(OPENS) && !w.says(F_IN_PASSING));
+}
+
+/// While it stands open in passing: opened by somebody it stays open, and for as long as an act on it goes on it doesn't
+/// shut before that act is done.
+#[test]
+fn whoever_acts_on_it_has_the_last_word() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    while !w.says(OPENS) {
+        w.step();
+    }
+    w.acted = true;
+    w.go(6_000_000, never_through_a_leaf);
+    assert!(w.says(OPENS) && w.says(F_IN_PASSING), "it waits for the act");
+    let one = crate::carrier::entry(
+        w.w.live.tree(),
+        w.gate,
+        vec![Change::Set {
+            node: w.gate,
+            field: OPENS,
+            to: Value::Uint(1),
+            by: None,
+        }],
+        w.r.now,
+        Cause::World,
+        Actor::World,
+    );
+    w.write(vec![one.unwrap()]);
+    w.acted = false;
+    w.go(6_000_000, never_through_a_leaf);
+    assert!(w.says(OPENS) && !w.says(F_IN_PASSING), "it stays open");
+    assert_eq!(w.turns.len(), 1, "{:?}", w.turns);
 }
 
 /// A world that stops while it stands open in passing shuts it after its next start.
