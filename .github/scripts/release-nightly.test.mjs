@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIELDS, MAX_AGE_HOURS, fullRun, standDown, verdict } from './release-nightly.mjs';
+import { FIELDS, MAX_AGE_HOURS, SUM_JOB, fullRun, standDown, stoppedByHand, verdict } from './release-nightly.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./release-nightly.mjs', import.meta.url));
 const NOW = '2026-12-08T14:00:00Z';
@@ -76,7 +76,7 @@ test('#8017: scheduled runs that stood down are skipped and counted; the day\'s 
   assert.match(red.lines[0], /^Nightly: failure .* \(1 newer run stood down, skipped\): \S+\/7$/);
   // stood down for a run that is still going: the last completed full run is judged, by its own age
   const going = [run(9, 'schedule', 'cancelled', '2026-12-13T21:56:46Z'), run(8, 'schedule', '', '2026-12-13T21:40:00Z'), run(6, 'schedule', 'success', '2026-12-12T21:00:00Z', 31)];
-  assert.deepEqual(fullRun(going), { run: going[2], skipped: 1 });
+  assert.deepEqual(fullRun(going), { run: going[2], skipped: 1, byHand: [] });
 });
 
 test('#8017: a run cancelled for any other reason is judged, not skipped, and skipping never lifts the age limit', () => {
@@ -144,6 +144,71 @@ test('release-v2.yml\'s preflight pipes main\'s scheduled and hand-started ci ru
   const release = readFileSync(fileURLToPath(new URL('../workflows/release.yml', import.meta.url)), 'utf8');
   assert.match(release, /^      nightly_red_reason:/m);
   assert.equal((release.match(/^      nightly_red_reason: \$\{\{ inputs\.nightly_red_reason \}\}$/gm) ?? []).length, 2, 'passed to both calls');
+});
+
+// The night of 0.201: the fallback cancelled by hand for a run on the release commit, the green one before it.
+const night = (newest = '') => [
+  { ...runAt('success', '2026-12-08T03:40:00Z')[0], databaseId: 5 },
+  { ...runAt('cancelled', '2026-12-08T05:10:00Z')[0], databaseId: 6, event: 'workflow_dispatch' },
+  { ...runAt(newest, '2026-12-08T06:05:00Z')[0], databaseId: 7, event: 'workflow_dispatch', status: newest ? 'completed' : 'in_progress' },
+];
+const HAND = [{ name: 'web', conclusion: 'success' }, { name: 'memory-flat', conclusion: 'cancelled', notes: ['The run was canceled by @someone.', 'The operation was canceled.'] }, { name: SUM_JOB, conclusion: 'failure' }];
+
+test('#11358: a run cancelled by hand with nothing red in it is told from one that was red or cut off', () => {
+  assert.equal(stoppedByHand(HAND), true);
+  assert.equal(stoppedByHand([...HAND, { name: 'web', conclusion: 'failure' }]), false, 'a job of it was red');
+  assert.equal(stoppedByHand([...HAND, { name: 'facts', conclusion: 'cancelled', notes: ['The job has exceeded the maximum execution time of 45m0s', 'The operation was canceled.'] }]), false, 'a leg of it was cut off');
+  assert.equal(stoppedByHand([{ name: 'web', conclusion: 'cancelled', notes: [] }]), false, 'nobody is named');
+  assert.equal(stoppedByHand([{ name: 'web', conclusion: 'success' }]), false);
+});
+
+test('#11358: it is passed over only while a newer run is going, and the older one is judged', () => {
+  const now = new Date(NOW), judge = (runs, by) => verdict(runs, { now, dryRun: false, handStopped: () => by });
+  const passed = judge(night(), true);
+  assert.equal(passed.stop, false);
+  assert.match(passed.lines[0], /^Nightly: success .* \(cancelled by hand, passed over while a newer run is going: 6\)/);
+  assert.equal(judge(night(), false).stop, true, 'red or cut off: judged, as before');
+  assert.equal(judge(night().slice(0, 2), true).stop, true, 'no newer run: judged, as before');
+  assert.equal(judge(night('failure'), true).run.databaseId, 7, 'the newer one is over: it is the one judged');
+  assert.equal(judge([{ ...night()[0], conclusion: 'failure' }, ...night().slice(1)], true).stop, true, 'the older one was red');
+});
+
+test('#11358: the second part of a release judges the run the first part read, and its age', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-nightly-')), out = join(dir, 'out');
+  writeFileSync(out, '');
+  step([night()[0]], { DRY_RUN: 'false', GITHUB_OUTPUT: out });
+  const read = /^nightly=(.*)\n$/.exec(readFileSync(out, 'utf8'))[1];
+  rmSync(dir, { recursive: true });
+  const second = step(night('failure'), { DRY_RUN: 'false', NIGHTLY_READ: read });
+  assert.equal(second.status, 0);
+  assert.match(second.stdout, /^Nightly: success at 1dea6f56d, 10\.3 h old \(as this release read it at its start\)/m);
+  assert.equal(step([], { DRY_RUN: 'false', NIGHTLY_READ: read, NOW: '2026-12-09T15:41:00Z' }).status, 1, 'over 36 h old by then');
+  const red = JSON.stringify({ ...JSON.parse(read), conclusion: 'failure' });
+  assert.equal(step([], { DRY_RUN: 'false', NIGHTLY_READ: red }).status, 1);
+  assert.equal(step([], { DRY_RUN: 'false', NIGHTLY_READ: red, NIGHTLY_RED_REASON: 'why' }).status, 0);
+});
+
+test('#11358: the step asks GitHub for the jobs of the cancelled run, and judges it when they can\'t be read', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'release-nightly-gh-')), gh = join(bin, 'gh');
+  const lines = HAND.map((j, i) => JSON.stringify({ id: i + 1, name: j.name, conclusion: j.conclusion })).join('\n');
+  const at = (body) => { writeFileSync(gh, `#!/bin/sh\n${body}\n`); chmodSync(gh, 0o755); return step(night(), { DRY_RUN: 'false', GITHUB_REPOSITORY: 'o/r', PATH: `${bin}:${process.env.PATH}` }); };
+  const ok = at(`case "$*" in *actions/runs/6/jobs*) echo '${lines}';; *check-runs/2/annotations*) echo '"The run was canceled by @someone."';; *) exit 1;; esac`);
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /passed over while a newer run is going: 6/);
+  const none = at('exit 1');
+  assert.equal(none.status, 1);
+  assert.match(none.stdout, /^The jobs of the cancelled run 6 could not be read, so it is judged/m);
+  rmSync(bin, { recursive: true });
+});
+
+test('#11358: release.yml hands the first part\'s run to the second', () => {
+  const at = (f) => readFileSync(fileURLToPath(new URL(`../workflows/${f}`, import.meta.url)), 'utf8');
+  const v2 = at('release-v2.yml'), move = /^  v2-move:[\s\S]*?(?=^  \S)/m.exec(at('release.yml'))[0];
+  assert.match(v2, /^      nightly: \$\{\{ steps\.nightly\.outputs\.nightly \}\}$/m);
+  assert.match(v2, /value: '\$\{\{ jobs\.preflight\.outputs\.nightly \}\}'/);
+  assert.match(v2, /NIGHTLY_READ: \$\{\{ inputs\.nightly_read \}\}/);
+  assert.match(move, /needs: \[preflight, v2\]/);
+  assert.match(move, /^      nightly_read: \$\{\{ needs\.v2\.outputs\.nightly \}\}$/m);
 });
 
 test('the script runs as the step runs it, from a pipe', () => {
