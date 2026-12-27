@@ -15,6 +15,7 @@
 // camera ends there, but the rose only scores the background here; where a camera may stand is `clearance` and `sight`.
 import { CLEAR, SOFT } from '../space-map/space-map.ts';
 import { HORIZON, STEP, type Subject, type SubjectKind, type Vec3 } from './subject.ts';
+import { low } from '../stature.ts';
 
 /** The space map's queries the planner uses (space-map.ts SpaceMap has them; a tool may give its own). */
 export type Space = {
@@ -200,11 +201,14 @@ const SOLO_WIDE = 0.7;
 export const UPRIGHT_FRAME = { span: 1.6, heights: 2 };
 const sizeOf = (s: Subject, aspect: number) => {
   const wide = (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6;
-  return Math.max(s.height, aspect < 1 ? Math.min(wide, UPRIGHT_FRAME.span * s.height) : wide);
+  const tall = s.size ?? s.height;
+  return Math.max(tall, aspect < 1 ? Math.min(wide, UPRIGHT_FRAME.span * tall) : wide);
 };
 /** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
  *  part that shows is short, and a lead stood 10 to 15 m off). */
 const UPRIGHT = 1.25;
+/** #11381: the camera comes down with a Soul that sits or lies: its heights over the ground, as a share of those for a standing one. */
+const down = (s: Subject) => 0.5 + 0.5 * low(s.height);
 /** The distance at which the subject takes `fill` of the frame's height. */
 export const distanceFor = (s: Subject, fill: number, fov: number, aspect: number) => sizeOf(s, aspect) / (2 * Math.tan((fov * DEG) / 2) * fill);
 
@@ -246,7 +250,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   const dists = (ride ? RIDE.fills : s.rider ? RIDER_FILLS : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
   // (and a rider sat in an open car is looked at over the car's side: from `rider.down` above it, and a little more)
   const into = s.rider?.down ? [s.rider.down, s.rider.down + INTO] : null;
-  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : (aspect < 1 ? HEIGHTS.slice(0, UPRIGHT_FRAME.heights) : HEIGHTS).map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
+  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : (aspect < 1 ? HEIGHTS.slice(0, UPRIGHT_FRAME.heights) : HEIGHTS).map((h) => Math.min(Math.max(h * down(s), aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low * down(s) && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
     for (const dist of dists) for (const height of heights(dist)) {
@@ -284,7 +288,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   if (ctx.close && !s.moving) {
     const dist = Math.max(CLOSE.least, distanceFor(s, Math.min(0.8, CLOSE.fill * up), fov, aspect));
     for (const a of s.kind === 'group' || s.company.length ? ctx.past ? CLOSE.past : CLOSE.pair : ctx.past ? CLOSE.past : CLOSE.azs) for (const sign of a ? [1, -1] : [1]) for (const h of CLOSE.heights) {
-      const height = Math.min(Math.max(h, aim + MIN_RISE * dist), BAND.high);
+      const height = Math.min(Math.max(h * down(s), aim + MIN_RISE * dist), BAND.high);
       place({ kind: 'close', az: sign * a, frame: s.front, dist, height, fov, anchor: null });
     }
   }
@@ -297,7 +301,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   if (ctx.vista) {
     const dist = distanceFor(s, VISTA.fill * up, fov, aspect);
     for (let i = 0; i < VISTA.bearings; i++) {
-      const az = wrap(((i + 0.5) * 2 * Math.PI) / VISTA.bearings), shot: Shot = { kind: kindOf(az, s.moving), az, frame: s.front, dist, height: Math.max(VISTA.height, aim + MIN_RISE * dist), fov, anchor: null, drop: VISTA.drop };
+      const az = wrap(((i + 0.5) * 2 * Math.PI) / VISTA.bearings), shot: Shot = { kind: kindOf(az, s.moving), az, frame: s.front, dist, height: Math.max(VISTA.height * down(s), aim + MIN_RISE * dist), fov, anchor: null, drop: VISTA.drop };
       if (s.moving) out.push(shot); else place(shot);
     }
   }

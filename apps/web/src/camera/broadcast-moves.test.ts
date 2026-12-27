@@ -132,7 +132,7 @@ test('a cut of the planner ends a move at once: the next shot starts on the plan
 });
 
 test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of the frame, W opens wider, with the move asked', () => {
-  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  const share = (fov: number, z: number) => 1.75 / (2 * z * Math.tan((fov * Math.PI) / 360));
   const soul = [[0, 0, 0]] as const, pose = (cut: boolean) => ({ eye: [0, 0.875, 6] as [number, number, number], look: [0, 0.875, 0] as [number, number, number], fov: 45, cut });
   const run = (scale: 'W' | 'M' | 'C', move: 'still' | 'pan' | 'push-in' | 'pull-out', souls: readonly (readonly number[])[] = soul, kind: 'soul' | 'scene' = 'soul') => {
     const m = new Lens(), beat = {}, out = [];
@@ -193,7 +193,7 @@ test('#11216: a body of 1.95 m keeps its hair in the picture while the camera co
 test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   const { SpaceMap } = await import('./space-map/space-map.ts');
-  const share = (eye: readonly number[], fov: number) => SCALES.body / (2 * Math.hypot(eye[0], eye[2]) * Math.tan((fov * Math.PI) / 360));
+  const share = (eye: readonly number[], fov: number) => 1.75 / (2 * Math.hypot(eye[0], eye[2]) * Math.tan((fov * Math.PI) / 360));
   /** The stage's part (broadcast-page.ts): the planner asked for its close on the C beat (`close`, `fresh` on the
    *  beat's first frame), then the asked lens; `cAt`: when the C beat opens; before it, a medium of what is shown. */
   const film = (cAt: number, seconds: number, backAt = Infinity) => {
@@ -247,7 +247,7 @@ test('#6977: a second close of a Soul within three minutes is from another side 
 });
 
 test('#7926: in an upright frame the lens never opens past the one at which the first Soul fills a fifth of the frame; a landscape frame is as before', () => {
-  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  const share = (fov: number, z: number) => 1.75 / (2 * z * Math.tan((fov * Math.PI) / 360));
   // (two Souls 8 m apart, 12 m off: fitting both into a phone's narrow frame opened the lens until each was a tenth of it)
   const pose = (cut: boolean) => ({ eye: [0, 0.875, 12] as [number, number, number], look: [0, 0.875, 0] as [number, number, number], fov: 45, cut });
   const run = (aspect: number, scale: 'W' | 'M') => {

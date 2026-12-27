@@ -20,6 +20,7 @@
 // (the same framing, another scale) keeps the lens on screen.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
+import { ends, on, type Stature } from './stature.ts';
 
 export type MoveKind = 'pan' | 'push-in' | 'pull-out';
 
@@ -43,8 +44,8 @@ export const CLOSE = { from: 0.7, to: 0.55 };
 /** The top of a tall Soul's hair, metres: nobody tells the camera how tall a body is drawn, and some are 1.95 m. */
 export const CROWN = 2.05;
 /** #6507: a close shot keeps the Soul's head and chest in the picture (its feet may leave it: that is what close is). */
-export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], top = 1.75): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + top, p[2]], 0.9) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.2, p[2]], 0.9);
+export function headInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], top = 1.75, s?: Stature): boolean {
+  return ends(s, p).every((q) => onScreen(eye, look, fov, aspect, [q[0], q[1] + on(s, top), q[2]], 0.9) && onScreen(eye, look, fov, aspect, [q[0], q[1] + on(s, 1.2), q[2]], 0.9));
 }
 /** #6507 bound 3: what the shot that opens now should be, from the two shots before it: `move` it moves from its first
  *  frame; `not` the move it must not repeat; `close` it opens closer than medium. */
@@ -64,6 +65,8 @@ export type MoveIn = {
   beat: object; kind: 'soul' | 'scene' | 'member'; wide: boolean;
   /** Where the shot's Souls stand (feet): the lead's alone for a Soul's shot, every member's for a scene. */
   souls: readonly (readonly number[])[];
+  /** #11381: how each of them sits, lies or stands (standing without). */
+  how?: readonly Stature[];
   /** The shot's Soul started speaking or acting this frame (a Soul's shot only). */
   cue: boolean;
   /** #6507: what the programme asks of a shot that opens this frame (bound 3). */
@@ -110,15 +113,15 @@ export function onScreen(eye: readonly number[], look: readonly number[], fov: n
   return Math.abs((hx * rx + hz * rz) / (z * half * aspect)) <= margin && Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)) <= margin;
 }
 
-/** A Soul standing at `p` is in the picture: its head and its feet. */
-export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + CROWN, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+/** A Soul at `p` (standing, or as `s` says) is in the picture: its head and its feet. */
+export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], s?: Stature): boolean {
+  return ends(s, p).every((q) => onScreen(eye, look, fov, aspect, [q[0], q[1] + on(s, CROWN), q[2]]) && onScreen(eye, look, fov, aspect, [q[0], q[1] + 0.1, q[2]]));
 }
 
-/** #11298: a Soul standing at `p` has its head and both its shoulders (0.22 m from its middle) in the picture. */
-export function bustInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+/** #11298: a Soul at `p` has its head and both its shoulders (0.22 m from its middle) in the picture. */
+export function bustInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], s?: Stature): boolean {
   const x = p[0] - eye[0], z = p[2] - eye[2], n = 0.22 / (Math.hypot(x, z) || 1);
-  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.55, p[2]], 1) && [n, -n].every((k) => onScreen(eye, look, fov, aspect, [p[0] - z * k, p[1] + 1.2, p[2] + x * k], 1));
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + on(s, 1.55), p[2]], 1) && [n, -n].every((k) => onScreen(eye, look, fov, aspect, [p[0] - z * k, p[1] + on(s, 1.2), p[2] + x * k], 1));
 }
 
 /** `look` turned round the vertical through `eye` by `a` radians. */
@@ -167,12 +170,12 @@ export class Moves {
    *  else a push-in), never as the shot before did, and opens closer when asked; whether a move began. */
   private opening(m: MoveIn, w: Want): boolean {
     const { t, pose } = m;
-    if (w.close && pose.cut && m.kind !== 'scene' && w.not !== 'push-in' && m.souls.length === 1 && headInView(pose.eye, pose.look, pose.fov * CLOSE.from, m.aspect, m.souls[0])) {
+    if (w.close && pose.cut && m.kind !== 'scene' && w.not !== 'push-in' && m.souls.length === 1 && headInView(pose.eye, pose.look, pose.fov * CLOSE.from, m.aspect, m.souls[0], undefined, m.how?.[0])) {
       this.spent = true; this.run = { kind: 'push-in', scale: CLOSE.from, last: t, to: CLOSE.to, close: true }; return true;
     }
     if (!w.move) return false;
     if (m.kind === 'scene' && pose.cut && !m.wide) { this.start(m, w.not); if (this.run) return true; this.spent = false; }
-    if (w.not === 'push-in' || !m.souls.length || !m.souls.every((p) => soulInView(pose.eye, pose.look, pose.fov, m.aspect, p))) return false;
+    if (w.not === 'push-in' || !m.souls.length || !m.souls.every((p, i) => soulInView(pose.eye, pose.look, pose.fov, m.aspect, p, m.how?.[i]))) return false;
     this.spent = true; this.run = { kind: 'push-in', scale: 1, last: t, to: MOVES.zoom }; return true;
   }
 
@@ -189,7 +192,7 @@ export class Moves {
       if (deg >= MOVES.panMin && deg <= MOVES.panMax && not !== 'pan') {
         // that member must be in the picture where the pan starts
         const p = m.souls.find((s) => Math.abs(bearing(pose.eye, pose.look, [s[0], s[1] + 1.2, s[2]]) - far) < 1e-9)!;
-        if (soulInView(pose.eye, turned(pose.eye, pose.look, far), pose.fov, m.aspect, p)) {
+        if (soulInView(pose.eye, turned(pose.eye, pose.look, far), pose.fov, m.aspect, p, m.how?.[m.souls.indexOf(p)])) {
           this.run = { kind: 'pan', from: t, turn: far, for: Math.max(MOVES.panFor, deg / MOVES.panSpeed) };
           return;
         }
@@ -197,13 +200,13 @@ export class Moves {
       // no pan: a pull-out, from the closest lens that keeps every member in the picture (#6507: not after a pull-out)
       if (not === 'pull-out') return;
       for (let k = MOVES.zoom; k <= 0.9 + 1e-9; k += 0.05) {
-        if (m.souls.every((p) => soulInView(pose.eye, pose.look, pose.fov * k, m.aspect, p))) { this.run = { kind: 'pull-out', from: t, start: k }; return; }
+        if (m.souls.every((p, i) => soulInView(pose.eye, pose.look, pose.fov * k, m.aspect, p, m.how?.[i]))) { this.run = { kind: 'pull-out', from: t, start: k }; return; }
       }
       return;
     }
     // a Soul's shot: a push-in when it starts speaking or acting, once it has settled after the cut
     if (t - this.cueAt > MOVES.cue || t - this.lastCut < MOVES.settle || m.souls.length !== 1) return;
-    if (!soulInView(pose.eye, pose.look, pose.fov, m.aspect, m.souls[0])) return;
+    if (!soulInView(pose.eye, pose.look, pose.fov, m.aspect, m.souls[0], m.how?.[0])) return;
     this.spent = true;
     this.run = { kind: 'push-in', scale: 1, last: t, to: MOVES.zoom };
   }
@@ -228,7 +231,7 @@ export class Moves {
     const dt = Math.max(0, Math.min(0.1, t - r.last)), rate = (1 - MOVES.zoom) / MOVES.push;
     r.last = t;
     // (#6507: every Soul of the shot stays in the picture; a close opening goes deeper, to its own `to`)
-    const seen = (k: number) => m.souls.length > 0 && m.souls.every((p) => (r.close ? headInView : soulInView)(eye, pose.look, pose.fov * k, m.aspect, p));
+    const seen = (k: number) => m.souls.length > 0 && m.souls.every((p, i) => (r.close ? headInView(eye, pose.look, pose.fov * k, m.aspect, p, undefined, m.how?.[i]) : soulInView(eye, pose.look, pose.fov * k, m.aspect, p, m.how?.[i])));
     const next = Math.max(r.to, r.scale - rate * dt);
     if (seen(next)) r.scale = next;
     else if (!seen(r.scale)) r.scale = Math.min(1, r.scale + 4 * rate * dt);

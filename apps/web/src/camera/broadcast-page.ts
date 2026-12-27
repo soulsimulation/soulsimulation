@@ -16,6 +16,7 @@ import { freshOpening, inView, Programme, Trajectories, type Beat, type Programm
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor, spanLens } from './interior.ts';
+import { Statures } from './stature.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
@@ -67,6 +68,8 @@ export class BroadcastStage {
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
   constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
+  /** #11381: how high the Souls filmed are now. */
+  private readonly statures = new Statures();
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
@@ -213,6 +216,9 @@ export class BroadcastStage {
       input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: faces(scene, b.lead) } } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
+    const how = (id: string) => this.statures.of(id, f.entities[id], this.t);
+    let tall = 0; for (const m of input.members) if (f.entities[m.id]) tall = Math.max(tall, how(m.id).head);
+    input = { ...input, members: input.members.map((m) => { const s = f.entities[m.id] ? how(m.id) : null; return { ...m, ...(s ? { height: s.head, size: s.size } : tall ? { height: tall, size: Math.max(tall, 1.2) } : {}) }; }) };
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear
     // change of framing (planner.ts `same`)
     // (#5708: a fresh beat, made because the framing was held too long, is a cut to a clearly different one: on its
@@ -226,19 +232,19 @@ export class BroadcastStage {
     // (a beat that began with no cut: a member of the scene the lens on screen was not chosen for, or the feet of one who
     // moves with the whole body)
     const on = this.moved, does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
-    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
+    const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p, f.entities[m.id] ? how(m.id) : undefined)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
     // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
     const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
     // (a wide of several, or of one who does something, is about people; one of a place, or of a Soul at rest, keeps its size)
     const going = asked?.scale === 'W' && asked.why !== 'place' && (busy || input.members.length > 1);
-    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}), ...(busy ? { busy: true } : {}), ...(this.spoilt ? { bad: true } : {}) };
+    if (asked && first) input.first = { p: first, how: how(b.kind === 'scene' ? choice.focus : b.lead), share: SHARES[asked.scale], ...(lost ? { out: true } : {}), ...(busy ? { busy: true } : {}), ...(this.spoilt ? { bad: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
     if (close) input.close = true;
     if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
-    else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
+    else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p, how(m.id)))) input.same = true;
     // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
     const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
     const ask = this.traj.ask(b, asked, input, this.follow.planner.last, typeof doing === 'string' && WALKING.test(doing), eye, now, prior, this.follow.space);
@@ -254,7 +260,7 @@ export class BroadcastStage {
     // #5765: the Souls of the shot, and whether its Soul started speaking or acting this frame
     // (#6509: the Soul the scale is measured on first: a scene's focus, as the rundown records it)
     const ids = b.kind === 'scene' ? input.members.map((m) => m.id).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
-    const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
+    const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p), as = ids.filter((id) => !!f.entities[id]?.p).map(how);
     // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
     // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
     const near = this.follow.interior.beside; this.follow.interior.beside = null;
@@ -266,7 +272,7 @@ export class BroadcastStage {
     let aimed = out;
     if (!other || !at.length || spanLens(out.eye, [...at, other] as unknown as Vec3[], f.aspect) > INTERIOR.direct.fov) this.with = null;
     else {
-      at.push(other);
+      at.push(other); as.push(how(this.with!.id));
       // (a wide keeps the look it is given)
       aimed = { ...out, look: [(at[0][0] + other[0]) / 2, out.look[1], (at[0][2] + other[2]) / 2] };
     }
@@ -275,7 +281,7 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), ...(this.arriving ? { still: true } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move, ...(going ? { least: SHARES.going } : {}) } } : {}) };
+    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, how: as, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), ...(this.arriving ? { still: true } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move, ...(going ? { least: SHARES.going } : {}) } } : {}) };
     // #11377: the lens on screen stays, so a scene that would have had a narrower one is filmed from nearer, until the next cut
     if (this.arriving && this.near?.beat !== b && at.length && given.ask && 'nearer' in this.moves) this.near = { beat: b, k: (this.moves as Lens).nearer(given, given.ask) };
     else if (out.cut) this.near = null;

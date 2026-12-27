@@ -60,6 +60,7 @@ import { BLOCKED, CELL, DOOR, inRing, N, TILE, type Rooms, type Tile, type TileU
 import { DEG, type Shot, type Space } from './planner/shots.ts';
 import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
 import { bodyPoints, EMPTY } from '../broadcast-empty.ts';
+import { low, SOUGHT, STANDS } from './stature.ts';
 
 export const INTERIOR = {
   /** The cut inside is made when the forecast has the Soul in the room in `lead` seconds and still at `stay`. */
@@ -148,7 +149,7 @@ export const INTERIOR = {
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
-export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
+export type Direct = { bodies: readonly Vec3[]; /** #11381: how high the head of each is. */ heads?: readonly number[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -311,12 +312,15 @@ export class RoomPlans {
     return { share, too, by };
   }
 
+  /** #11381: Broadcast: whom it films, and how high the head of a body at `b` is. */
+  direct: Direct | null = null;
+  private tall(b: Vec3): number { const D = this.direct, i = D?.heads ? D.bodies.findIndex((q) => Math.hypot(q[0] - b[0], q[1] - b[1], q[2] - b[2]) < 0.3) : -1; return i < 0 ? STANDS.head : D!.heads![i]; }
   /** Broadcast: whether a camera at `e` in room plan `p` shows the body at `b` (feet): `least` of its points in clear
    *  sight (broadcast-empty.ts `bodyPoints`; a point is looked at to just short of the body, as `shows` does), and
    *  (`near`) no large thing of the room near the lens before it. It stops asking once it knows. */
-  open(p: RoomPlan, e: Vec3, b: Vec3, least = EMPTY.clear, near = true): boolean {
-    if (this.floorBetween(e, b[0], b[1] + 1.5, b[2])) return false;
-    const u = Math.max(0.1, 1 - 0.3 / (Math.hypot(b[0] - e[0], b[2] - e[2]) || 1)), points = bodyPoints(b, 1.75, e);
+  open(p: RoomPlan, e: Vec3, b: Vec3, least = EMPTY.clear, near = true, tall = this.tall(b)): boolean {
+    if (this.floorBetween(e, b[0], b[1] + 1.5 * low(tall), b[2])) return false;
+    const u = Math.max(0.1, 1 - 0.3 / (Math.hypot(b[0] - e[0], b[2] - e[2]) || 1)), points = bodyPoints(b, tall, e);
     let need = Math.ceil(least * points.length - 1e-9);
     for (const [k, [x, y, z]] of points.entries()) {
       if (need <= 0) break;
@@ -465,7 +469,7 @@ export class RoomPlans {
       list.push({ e: [x, y, z], score: -1.2 * Math.abs(off - I.nearTurns[0]) - 0.6 * Math.max(0, off - 50 * DEG) - 0.6 * Math.abs(d - I.nearDists[0]) + 0.3 * Math.min(0.6, toEdge(p.ring, x, z).d) + (side * turn > 0 ? 0.15 : 0) });
     }
     list.sort((a, b) => b.score - a.score);
-    for (const c of list.slice(0, 14)) if (this.shows(c.e, feet, seated ? [1.2, 0.95] : [1.5, 1.15])) return hold(c.e, feet, I.nearFill, 'near', I.nearFov);
+    for (const c of list.slice(0, 14)) if (this.shows(c.e, feet, seated ? SOUGHT.sits : SOUGHT.stands)) return hold(c.e, feet, I.nearFill, 'near', I.nearFov);
     return null;
   }
 
@@ -797,7 +801,7 @@ export class Interior {
     const feet: Vec3 = [c[0], c[1], c[2]], g = this.goal, uses = !!g && Math.hypot(g[0] - c[0], g[2] - c[2]) < I.uses;
     const still = !s.moving && now === want && this.stillSince !== null && t - this.stillSince >= (uses ? I.settle : I.idle);
     // Broadcast: the place the camera takes in this room (a settled or lost Soul: from where it stands)
-    const D = this.direct, turned = s.moving ? null : s.front;
+    const D = P.direct = this.direct, turned = s.moving ? null : s.front;
     P.spent = 0;
     const view = (why: string, bodies: readonly Vec3[], entry: Vec3 | null, now = false, from: Vec3 | null = null, clear: readonly number[] | null = null) => this.place(t, want, why, now, bodies, entry, entry ? null : turned, s.others, from, clear);
     if (this.held && want === this.room && !this.used) return this.held;
@@ -811,7 +815,7 @@ export class Interior {
       const blocked = !small && (space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]));
       // (Broadcast: the lead's body, and what stands near the lens, whatever the map says, and the stage's word on the
       // place; of a Soul on the move, which walks out from behind a thing, only that some of it shows)
-      if ((small || blocked || D) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = D ? !D.avoid.some((a) => Math.hypot(e[0] - a.x, e[1] - a.y, e[2] - a.z) < a.r) && P.open(P.of(want)!, e, D.bodies[0], s.moving ? I.direct.walker : undefined, !s.moving) : P.shows(e, feet, [uses ? 1.2 : 1.5]); this.shown ||= this.seen; }
+      if ((small || blocked || D) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = D ? !D.avoid.some((a) => Math.hypot(e[0] - a.x, e[1] - a.y, e[2] - a.z) < a.r) && P.open(P.of(want)!, e, D.bodies[0], s.moving ? I.direct.walker : undefined, !s.moving, STANDS.head) : P.shows(e, feet, [(uses ? SOUGHT.sits : SOUGHT.stands)[0]]); this.shown ||= this.seen; }
       const hidden = P.look ? (small || blocked || !!D) && !this.seen : blocked;
       const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
       // Broadcast: a Soul that has come so near the lens that it fills the picture, and stays: another place, at once
