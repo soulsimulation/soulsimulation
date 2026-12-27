@@ -55,9 +55,13 @@ struct World {
 }
 
 fn world(p: &Plan) -> World {
+    world_of(p, WORLD)
+}
+
+fn world_of(p: &Plan, text: &str) -> World {
     let kinds = parse_kinds(&format!("{OTHERS}\n{}", OLD.replace('\n', " "))).expect("kinds");
     let (tree, mut rules) =
-        Tree::load(&parse_world(&kinds, WORLD).expect("a world")).expect("loads");
+        Tree::load(&parse_world(&kinds, text).expect("a world")).expect("loads");
     rules.kinds.extend(p.kinds.admits());
     let root = id(1);
     let v = Value::Map(BTreeMap::from([
@@ -147,6 +151,24 @@ impl World {
 
 fn plan_ok() -> Plan {
     plan(OLD, NEW).unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail))
+}
+
+/// #11327: a thing somebody only moves at waits for them as one reserved does.
+#[test]
+fn i11327_a_thing_somebody_only_moves_at_waits_for_them() {
+    let p = plan_ok();
+    let mut w = world_of(&p, &WORLD.replace("souls:reserves", "souls:moves-at"));
+    let mut job = Job::start(&mut w.writer(), &p, id(100), id(1), Actor::World).expect("started");
+    let s = job.slice(&mut w.writer(), 100).expect("a slice");
+    assert!(
+        s.deferred.contains(&(id(3), "reserved")),
+        "{:?}",
+        s.deferred
+    );
+    w.write(id(7), Change::Unlink { link: id(12) });
+    let s = job.slice(&mut w.writer(), 100).expect("a slice");
+    assert!(!s.deferred.iter().any(|(thing, _)| *thing == id(3)));
+    assert_eq!(w.kind(3), Some(p.to.clone()));
 }
 
 #[test]
