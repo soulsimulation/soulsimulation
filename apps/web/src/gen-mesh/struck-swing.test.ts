@@ -57,6 +57,17 @@ test('looking back it swings the same, by the strokes of the time shown; a secon
   } finally { none(); }
 });
 
+test('rung again while it still swings, it swings on without a jump; one ring told by the past and live counts once', async () => {
+  const g = await garden();
+  try {
+    live([ring(3)]); const once = [3.3, 3.6, 4.1].map((s) => g.at(s)[0]);
+    past([ring(3)]); assert.deepEqual([3.3, 3.6, 4.1].map((s) => g.at(s)[0]), once, 'told twice');
+    past(null); live([ring(3), ring(3.4), ring(4.3)]);
+    let was = g.at(3)[0], most = 0; for (let s = 3 + DT; s < 10; s += DT) { const is = g.at(s)[0]; most = Math.max(most, Math.abs(is - was)); was = is; }
+    assert.ok(most < .16, `no jump: ${most.toFixed(3)} rad at most from one picture to the next`); assert.equal(was, 0, 'at rest');
+  } finally { none(); }
+});
+
 test('on a phone, where still things are frozen, it swings too and rests where it hung', async () => {
   const g = await garden(); g.inner.freezeSettled = true; let now = 1000;
   const frame = (s: number) => { (g.layer as unknown as { update(dt: number, now: number): void }).update(DT, now += 50); g.at(s); g.inner.drawn.get('a')!.obj.updateMatrixWorld(); return g.pendant('a').matrixWorld.elements[9]; };

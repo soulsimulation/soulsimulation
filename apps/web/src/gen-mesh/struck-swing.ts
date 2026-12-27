@@ -14,11 +14,13 @@ export function ropeSwing(s: number): number {
 let told: ((now: number) => Struck[]) | null = null, asked: Promise<void> | null = null;
 export const strokesTold = (): Promise<void> => asked ??= Promise.all([import('../v2-engine/history-now.ts'), import('./link-ends.ts')]).then(([past, live]) => {
   told = (now) => [...past.v2History()?.struck?.(now) ?? [], ...live.linkEnds()?.struck?.() ?? []];
-  (globalThis as unknown as { __trialTold?: unknown }).__trialTold = told;
 }, () => { asked = null; });
 
-/** The strokes whose swing is under way at world time `now` (µs), the earlier first. */
+/** Whether two strokes are one, told by the past and live: a hand strikes a thing far less often than this (µs). */
+const one = (a: Struck, b: Struck) => Math.abs(a.at - b.at) < 1e5 && a.place.every((v, i) => Math.abs(v - b.place[i]) < .5);
+
+/** The strokes whose swing is under way at world time `now` (µs), the earlier first, each once. */
 export function swinging(now: number): Struck[] {
   if (!told) { void strokesTold(); return []; }
-  return told(now).filter((s) => s.at < now && now - s.at < STILL * 1e6).sort((a, b) => a.at - b.at);
+  return told(now).filter((s) => s.at < now && now - s.at < STILL * 1e6).sort((a, b) => a.at - b.at).filter((s, i, all) => !all.slice(0, i).some((o) => one(o, s)));
 }
