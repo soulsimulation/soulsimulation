@@ -46,7 +46,7 @@ async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof
   const args = parseKitArgs({ shapes: shapeInMetres(entry.looks.shape).shapes, round: 0 }); assert.ok(args.success);
   const obj = buildKit(args.data, { materials: new MaterialLib(), tint: (_k, f) => f }); obj.position.set(...at); obj.rotation.y = yaw; obj.updateMatrixWorld(true); hangRoles(obj, 'e_thing');
   const v = () => new THREE.Vector3(), m = () => new THREE.Matrix4();
-  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
+  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { past: new Map(), carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
   const list = [...got.values()], people = new TakePeople(list[0].take as unknown as Take), humans = people.humans as any, set = humans.setFrame.bind(humans), templates = await Promise.all([sits, pushes].map((k) => kit.template(LOOKS[k] as never)));
   people.setTemplates(templates as never); templates.forEach((t, i) => humans.bodyTemplates.set(['sits', 'pushes'][i], t)); humans.setFrame = (s: { id: string }[], ...rest: unknown[]) => set(s.map((p) => ({ ...p, bodyModel: /b_7/.test(p.id) ? 'sits' : 'pushes' })), ...rest);
   return { obj, draw: (s: number) => {
@@ -74,11 +74,11 @@ for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'p
 });
 
 test('who stood with folded arms, or a hand at the head, lets that be for the push: the other arm hangs, and neither jumps', async () => {
-  // (moments of this body's idle turns: folded arms, a look around. That the whole body turns in one picture as an act begins and ends is #11307's)
+  // (moments of this body's idle turns: folded arms, a look around. The hand comes down from the head to the back in the 0.3 s the act gives it, and goes round with the body's turn, #11307: 25 cm in a picture)
   for (const [when, turn] of [[42, 'folded arms'], [5.5, 'a hand at the head']] as const) {
     const { draw } = await pushed(swings, 'plain', 'tall', when, { stand: 'behind_1', back: 'back_1' }), before = draw(when - .1); assert.ok(Math.max(before.free.y, before.hand.y) > 1.3, turn);
-    let high = 0, jump = 0, was = before; for (let s = when; s < when + ENDS[2] + 1.5; s += 1 / 30) { const now = draw(s), turns = s < when + 1 / 60 || Math.abs(s - when - ENDS[2]) < 1 / 20; if (!turns) jump = Math.max(jump, now.free.distanceTo(was.free), now.hand.distanceTo(was.hand)); was = now; if (s > when + .6 && s < when + ENDS[2]) high = Math.max(high, now.free.y); }
-    const say = `${turn}: the other palm up to ${high.toFixed(2)} m, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say); assert.ok(high < 1, say); assert.ok(jump < .24, say);
+    let high = 0, jump = 0, was = before; for (let s = when; s < when + ENDS[2] + 1.5; s += 1 / 30) { const now = draw(s); jump = Math.max(jump, now.free.distanceTo(was.free), now.hand.distanceTo(was.hand)); was = now; if (s > when + .6 && s < when + ENDS[2]) high = Math.max(high, now.free.y); }
+    const say = `${turn}: the other palm up to ${high.toFixed(2)} m, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say); assert.ok(high < 1, say); assert.ok(jump < .26, say);
   }
 });
 
