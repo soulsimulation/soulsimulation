@@ -42,6 +42,21 @@ fn put_down(l: &Line, thing: Id, from: usize) -> usize {
         .count()
 }
 
+/// What was put down since part `from` of the log, and into what, in the log's order.
+fn put_in_order(l: &Line, from: usize) -> Vec<(Id, Id)> {
+    let log = logged_all(&l.w);
+    let effects = log[from..].iter().flat_map(|p| &p.effects);
+    let changes = effects.flat_map(|e| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    });
+    let put = changes.filter_map(|c| match &c.change {
+        Change::Reparent { node, pose, .. } => Some((*node, pose.frame.node)),
+        _ => None,
+    });
+    put.collect()
+}
+
 /// Every place `body` has had since part `from` of the log.
 fn places(l: &Line, body: Id, from: usize) -> BTreeSet<(Id, Option<u64>)> {
     let mut out = BTreeSet::from([(l.seat(body).0, l.seat(body).1)]);
@@ -73,10 +88,14 @@ fn boarded_turned(l: &Line, ada: &mut Hand, by: i64) -> (Id, usize) {
     });
     assert!(stands, "it stands");
     boards(l, ada, a);
+    let order = put_in_order(l, from);
+    // The turn itself is the first of them.
+    let mut then = order.iter().skip_while(|(n, _)| *n != l.bus).skip(1);
+    let first = then.find(|(n, to)| *n == l.bus || (*n == a && *to == l.bus));
     assert_eq!(
-        put_down(l, l.bus, from) - 1,
-        usize::from(!facing(l, l.bus, 180_000 + by)),
-        "not put back before she was in it"
+        first.map(|(n, _)| *n),
+        Some(a),
+        "she was in it before anything put it back: {order:?}"
     );
     (a, from)
 }
@@ -196,4 +215,34 @@ fn i11250_one_that_nobody_is_in_is_put_back_with_riders_in_the_others() {
     assert_eq!(places(&l, a, aboard).len(), 1, "never off her seat");
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets off: {rose:?}");
+}
+
+/// The first of a train is turned a step with somebody in the last: it is put back once it is left so, and all go on.
+#[test]
+fn i11250_an_empty_first_is_put_back_with_riders_behind_it() {
+    let l = hauled::seeded("i11250-first");
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    l.at("near");
+    let last = hauled::all(&l)[2];
+    boards_on(&l, last, &mut ada, a);
+    let (seat, aboard) = (l.seat(a), logged_all(&l.w).len());
+    let stood = where_is(&l.w, last).2;
+    turns(&l, 1, l.bus, 105_000);
+    let from = l.now();
+    let back = (0..200).any(|_| {
+        pass(&l.w, Duration::from_millis(100));
+        facing(&l, l.bus, 90_000)
+    });
+    let after = (l.now() - from) / 1_000;
+    println!("#11250 the first along the rails after {after} ms: {back}");
+    assert!(back, "along the rails: {:?}", l.says());
+    assert!(after > 3_000, "left for a while as it was turned");
+    let is = where_is(&l.w, last).2;
+    let moved = [is.x - stood.x, is.z - stood.z];
+    assert!(moved.iter().all(|d| d.abs() < 50_000), "hers: {moved:?}");
+    l.at("far");
+    assert_eq!(l.seat(a), seat, "in her seat");
+    assert_eq!(places(&l, a, aboard).len(), 1, "never off her seat");
 }
