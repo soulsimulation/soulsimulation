@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-An act you define for your own thing now does what it says, or you are told what to mend as you define it: a slip like "stepps" is answered with "did you mean steps?", and an act in stages also works with something you name.
+When you define an act for a thing of your own, it now does what it says, or you are told at once what to mend: "stepps" is answered with "did you mean steps?". What you defined earlier stays as it is.

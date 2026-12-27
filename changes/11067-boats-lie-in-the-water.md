@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A boat lies in the water with about a third of its hull under the surface, and no water is seen inside it; it stood on top of the lake. It also lies where the world has it: the page let it wander by up to 6 m, so a Soul who got in sat down beside it and was then put into it (#11067).
+Boats lie in the water with about a third of their hull below it, rock on it and stay where the world has them, also a boat you made yourself; they stood on top of the lake. Whoever rows sits in the boat all the way; it could stay at its mooring and leave its rider on the water. (#10758, #11067, #11074)
