@@ -2,7 +2,7 @@
 //! for it.
 
 use super::*;
-use crate::edit_places::{on_decks_of, on_floor};
+use crate::edit_places::{Decks, on_decks_of, on_floor};
 use replica::schedule::F_COURSE;
 use skills::form_runner::REACH;
 
@@ -50,6 +50,8 @@ impl W {
         let view = town.view();
         let found = view.on_floor(thing, FRONT).expect("over a floor");
         assert_eq!(Some(found), on_floor(tree, Some(self.ground), thing, FRONT));
+        let many = Decks::of(tree, Some(self.ground));
+        assert_eq!(Some(found), many.on_floor(thing, FRONT));
         let (floor, at, _) = found;
         (floor, view.stand_near(floor, at, REACH, None).is_some())
     }
@@ -119,16 +121,18 @@ fn a_thing_under_a_bridge_or_beside_it_stays_the_grounds() {
     assert_eq!(w.come_to(over), (floor, true));
     assert_eq!(w.come_to(under), (w.ground, true), "from below");
     assert_eq!(w.come_to(beside), (w.ground, true));
-    // A deck that goes somewhere leaves behind what is not its own.
-    let course = Value::Map(BTreeMap::new());
-    w.edit_with(
-        vec![Op::Set {
-            node: Ref::Node(bridge),
+    let course = |w: &mut W, thing: Id| {
+        let set = Op::Set {
+            node: Ref::Node(thing),
             field: F_COURSE,
-            to: course,
-        }],
-        false,
-    )
-    .expect("on a course");
+            to: Value::Map(BTreeMap::new()),
+        };
+        w.edit_with(vec![set], false).expect("on a course");
+    };
+    // One that was driven once stands where it was left: its course is written empty as it ends.
+    course(&mut w, over);
+    assert_eq!(w.come_to(over), (floor, true));
+    // A deck that goes somewhere leaves behind what is not its own.
+    course(&mut w, bridge);
     assert_eq!(w.come_to(over).0, w.ground);
 }
