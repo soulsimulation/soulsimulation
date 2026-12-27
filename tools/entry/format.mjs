@@ -1521,7 +1521,7 @@ function form(f, path, ctx, err) {
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) || a.type === 'thing' ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
     // #10154: the value the argument has when the act leaves it out, of its own type: only a Soul's act leaves one out.
@@ -1529,6 +1529,11 @@ function form(f, path, ctx, err) {
       if (NUMBER_TYPES.includes(a.type)) { if (!(Number.isSafeInteger(a.default) && a.default >= 0)) err(`${p}.default`, `the ${a.type} it is when the act leaves it out: a whole number, zero or more`); }
       else if (!(Array.isArray(a.of) && a.of.includes(a.default))) err(`${p}.default`, 'the choice it is when the act leaves it out: one of its "of"');
       if (a.select !== undefined) err(`${p}.default`, 'an argument is chosen by its "select" or states its value, not both');
+      if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
+    }
+    // #11272: a thing left out may be who acts. Its `select` stays beside it, for a world from before that reads no `me`.
+    if (a.default !== undefined && a.type === 'thing') {
+      if (a.default !== 'me') err(`${p}.default`, 'the thing it is when the act leaves it out: only "me", the body of who acts; any other is chosen by its "select"');
       if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
     }
     // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused

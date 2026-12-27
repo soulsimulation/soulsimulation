@@ -1116,6 +1116,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   is `from` and `to`. Only a form that `starts: act` may state one. One that states none, and that no `select`
   chooses, must be given: `arg-missing` names it. A world of 0.197 or before reads the entry, passes over `default`
   and asks for the argument as it did.
+  A `thing` may state one value, `"default": "me"`: left out, it is the body of who acts, so a `sit_down` with no `spot`
+  is done where the Soul is (#11272). A `select` may stand beside it, for a world of 0.201 or before: that one passes
+  over `me` and picks by the `select`. Any other thing is chosen by a `select` alone.
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.

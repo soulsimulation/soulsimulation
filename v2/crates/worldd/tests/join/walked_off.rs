@@ -194,3 +194,33 @@ fn a_walk_cut_short_has_ended_it() {
     assert_eq!((by("world"), posture(&run, body)), (1, "stand".to_owned()));
     run.stop();
 }
+
+/// #11272: told to sit, kneel or lie down with no place named, a Soul does it where it is; named a thing, it goes there.
+#[test]
+fn i11272_with_no_place_named_it_is_done_where_the_soul_is() {
+    let (run, mut a, body) = born("here");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z - 1_000_000).expect("walks to where the others talk");
+    for (form, is) in [
+        ("sit_down", "sit"),
+        ("kneel", "kneel"),
+        ("lie_down", "lie"),
+    ] {
+        let from = last_at(&run, body);
+        a.act(&format!("eden:{form}"), Some(body), BTreeMap::new())
+            .expect(form);
+        let moved = flat(last_at(&run, body), from);
+        println!("{form}: {moved} µm from where it was");
+        assert_eq!(posture(&run, body), is, "{form}");
+        assert!(moved < 300_000, "{form}: it stays, moved {moved} µm");
+        a.act("eden:stand", Some(body), BTreeMap::new())
+            .expect("stands");
+    }
+    let from = last_at(&run, body);
+    a.act("eden:sit_down", Some(body), thing("spot", mat()))
+        .expect("sits by the mat");
+    let moved = flat(last_at(&run, body), from);
+    println!("by the mat: {moved} µm");
+    assert!(moved > 1_000_000, "the thing it is told is gone to");
+    run.stop();
+}
