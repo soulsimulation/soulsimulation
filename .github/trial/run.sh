@@ -20,6 +20,7 @@ case "$PART" in
     E="63.5,0,0:53,57.5 63.5,0,0:57.5,-26.5 63.5,0,0:24,-7 63.5,0,0:92,-28 63.5,0,0:23,6 63.5,0,0:57,-10 63.5,0,0:57.2,-21.5"
     for n in 0 200; do for k in 1 2 3; do for side in old new; do echo "== $side, $n about, round $k"; t /tmp/probe-$side $F ../content/kinds 1 6 $n $E; done; done; done | tee /tmp/late/probe.txt ;;
   quick) t bash tools/ci.sh quick; t cargo clippy -p worldd -p sim --all-targets -- -D warnings; t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; } ;;
+  compare) W=it_says_no_way_only_where; t cargo test -p sim --lib $W -- --nocapture; git checkout -q $MAIN -- crates/sim/src; t cargo test -p sim --lib $W -- --nocapture; grep -a 'driven: DIFFERS\|driven: before and now' /tmp/said.txt | cut -c1-420 ;;
   *) t cargo test -p worldd --test "$PART" ;;
 esac
 grep -a "^test .*FAILED\|panicked\|^error\|^test result" /tmp/said.txt | head -80
