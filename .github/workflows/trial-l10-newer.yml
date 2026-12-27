@@ -1,0 +1,65 @@
+# Trial, never merged: #11180's tests, first red without the change, then with it.
+name: trial-l10-newer
+on: { push: { branches: [trial/l10-newer] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-newer, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RED: 21a09748dd1db882b487c16880c9c2152af6a11f
+jobs:
+  newer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Red without the change
+        working-directory: v2
+        run: |
+          git checkout -q "$RED" -- crates
+          if cargo test --locked -p replica --lib kinds::newer 2>&1 | tee "$RUNNER_TEMP/red.log"; then echo "not red"; exit 1; fi
+          grep -F 'a_word_of_one_need_or_step_is_unknown_at_another ... FAILED' "$RUNNER_TEMP/red.log"
+          git checkout -q HEAD -- crates; git status --short
+      - name: Format, the patch in the log
+        if: always()
+        working-directory: v2
+        run: cargo fmt --all; git diff | cat
+      - name: kinds
+        if: always()
+        working-directory: v2
+        run: cargo test --locked -p replica --lib kinds:: 2>&1 | tail -80
+      - name: The served world
+        if: always()
+        working-directory: v2
+        run: cargo test --locked -p worldd --test newer_words --test defined_activity --test own_moves 2>&1 | tail -80
+      - name: activity
+        if: always()
+        working-directory: v2
+        run: cargo test --locked -p sim --lib activity:: 2>&1 | tail -40
+      - name: clippy
+        if: always()
+        working-directory: v2
+        run: |
+          cargo clippy --locked -p replica -p sim -p skills -p worldd -p import-eden --all-targets -- -D warnings 2>&1 | tail -80
+          cargo clippy --locked -p replica --target wasm32-unknown-unknown -- -D warnings 2>&1 | tail -20
+      - name: import-eden
+        if: always()
+        working-directory: v2
+        run: cargo test --locked -p import-eden 2>&1 | tail -40
