@@ -2017,12 +2017,12 @@ field is named:
 | The forms that open it | Who walks through it shut |
 |---|---|
 | `"who": "anyone"`, and their needs hold | everybody |
-| none | everybody: its record says nothing of it |
+| none | everybody: its record says nothing of it. One that another thing opens (a lever) says so with a form of the `world` that opens it |
 | `"who": {"link": "owner"}` | its owner |
 | `"who": "world"` (a timer, something that happens) | nobody |
 | wait for a `state` that does not hold, a yes or no or a name (`"locked", "is": false`) | whoever may set that field so: the `who` of the forms that do, and a need `{"need": "linked", "link": "keeper", "end": "actor"}` |
 | wait for a number (`"rung", "at_least": 3`), a key in the hand, a thing at the other end of a link | nobody, until the act is done |
-| change another field of it too (the last of three bells) | nobody, until the act is done |
+| change another field of it too (the last of three bells), or open it in one of their `stages` (a portcullis wound up) | nobody, until the act is done |
 
 The `owner` is whoever god mode's `own` gave the thing to, or the nearest thing round it that is given to somebody
 ([#11537](https://github.com/soulsimulation/soulsimulation/issues/11537), `who_may::owner_by_mark`): whoever has the

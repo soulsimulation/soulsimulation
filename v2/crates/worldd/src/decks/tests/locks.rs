@@ -103,7 +103,8 @@ fn it_keeps_nobody_in() {
 fn who_may_undo_it_is_what_its_entry_says() {
     let keeper = r#",{"need":"linked","link":"keeper","end":"actor"}"#;
     let no_keeper = r#",{"need":"unlinked","link":"keeper"}"#;
-    let key = r#",{"need":"held_by_actor"}"#;
+    let key = r#",{"need":"hand","holds":"way:key"}"#;
+    let free = r#",{"need":"hand","free":true}"#;
     let anyone = r#""anyone""#;
     // Whether Soul 2, who keeps it, and Soul 3 come in.
     for (who, needs, two, three) in [
@@ -112,7 +113,9 @@ fn who_may_undo_it_is_what_its_entry_says() {
         (anyone, no_keeper, false, false),
         (OWNER, "", false, false),
         (anyone, key, false, false),
+        (anyone, free, true, true),
     ] {
+        let all = who == anyone && (needs.is_empty() || needs == free);
         let mut w = Walk::with(gate(who, needs));
         let keeps = tie(&mut w, 1, "way:keeper", 2);
         w.set(LOCKED, 1);
@@ -125,15 +128,12 @@ fn who_may_undo_it_is_what_its_entry_says() {
         w.change(vec![Change::Unlink { link: keeps }]);
         w.step();
         let way = w.try_send(4, OUTSIDE, MIDDLE);
-        assert_eq!(
-            way.is_ok(),
-            needs.is_empty() && who == anyone || needs == no_keeper
-        );
+        assert_eq!(way.is_ok(), all || needs == no_keeper);
         // And another takes it.
         tie(&mut w, 2, "way:keeper", 5);
         w.step();
         let way = w.try_send(6, [OUTSIDE[0], OUTSIDE[1] - 1_500], MIDDLE);
-        assert_eq!(way.is_ok(), needs.is_empty() && who == anyone, "{needs}");
+        assert_eq!(way.is_ok(), all, "{needs}");
     }
 }
 
@@ -374,7 +374,9 @@ fn a_shut_gate_is_open_to_whoever_may_open_it() {
     let least = r#",{"need":"state","field":"rung","at_least":3,"says":"by_bells"}"#;
     let most = r#",{"need":"state","field":"rung","at_most":3,"says":"by_bells"}"#;
     let not = r#",{"need":"state","field":"rung","not":3,"says":"by_bells"}"#;
-    let key = r#",{"need":"held_by_actor","says":"by_bells"}"#;
+    let key = r#",{"need":"hand","holds":"way:key","says":"by_bells"}"#;
+    let no_key = r#",{"need":"hand","holds_none":"way:key","says":"by_bells"}"#;
+    let free = r#",{"need":"hand","free":true},{"need":"not_in_hand"}"#;
     let reach = r#",{"need":"within_reach","point":"leaf"}"#;
     let shuts = turns("close", anyone, "");
     let opens = |who: &str, needs: &str| format!("{},{shuts}", turns("open", who, needs));
@@ -396,6 +398,15 @@ fn a_shut_gate_is_open_to_whoever_may_open_it() {
         set(0)
     );
     let bells = format!("{},{},{last},{shuts}", ring(0), ring(1));
+    // A portcullis: an act that opens it in the second of its stages.
+    let stage = |sets: &str| {
+        format!(r#"{{"steps":[{{"step":"wait","us":1000000}}],"effects":[{sets}]}}"#)
+    };
+    let wound = format!(
+        r#""wind":{{"who":"anyone","starts":"act","stage":"rung","stages":[{},{}]}},{shuts}"#,
+        stage(""),
+        stage(r#"{"change":"set","field":"open","to":true,"event":"turned"}"#)
+    );
     // The gate's forms, how often it is rung, whether Soul 1 and Soul 2 come in, and what the other is told.
     for (forms, rung, [one, two], told) in [
         (opens(anyone, ""), 0, [true, true], ""),
@@ -414,6 +425,9 @@ fn a_shut_gate_is_open_to_whoever_may_open_it() {
         (opens(anyone, not), 4, [true, true], ""),
         (opens(OWNER, least), 4, [true, false], ELSE),
         (opens(anyone, key), 0, [false, false], BELLS),
+        (opens(anyone, no_key), 0, [false, false], BELLS),
+        (opens(anyone, free), 0, [true, true], ""),
+        (wound, 0, [false, false], "do its act wind first"),
         (both, 0, [true, true], ""),
         (bells.clone(), 0, [false, false], BELLS),
         (bells.clone(), 1, [false, false], BELLS),

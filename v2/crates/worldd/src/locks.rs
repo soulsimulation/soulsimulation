@@ -232,7 +232,7 @@ fn asks(need: &Json, now: &str) -> bool {
 }
 
 impl Door<'_> {
-    /// The forms that set `field` to what `so` takes.
+    /// The forms that set `field` to what `so` takes, at once or in one of their stages.
     fn sets<'b>(
         &'b self,
         field: &'b str,
@@ -243,9 +243,12 @@ impl Door<'_> {
             _ => &[],
         };
         forms.iter().filter(move |(_, f)| {
-            list(f, "effects").iter().any(|e| {
-                word(e, "change").as_deref() == Some("set")
-                    && word(e, "field").as_deref() == Some(field)
+            let stages = list(f, "stages");
+            let parts = std::iter::once(f).chain(&stages);
+            let mut effects = parts.flat_map(|f| list(f, "effects"));
+            effects.any(|e| {
+                word(&e, "change").as_deref() == Some("set")
+                    && word(&e, "field").as_deref() == Some(field)
                     && e.get("to").and_then(parts::words).is_some_and(|to| so(&to))
             })
         })
@@ -266,10 +269,10 @@ impl Door<'_> {
             }
             may = may.and(met);
         }
-        // Whoever walks through does no more than open it: what changes another field of it too (the last of three bells) is
-        // done by its act alone.
+        // Whoever walks through does no more than open it: what changes another field of it too (the last of three bells), or
+        // is done in stages (a portcullis that is wound up), is done by its act alone.
         let more = |e: &Json| word(e, "field").is_some_and(|field| field != self.opens);
-        if list(f, "effects").iter().any(more) {
+        if f.get("stages").is_some() || list(f, "effects").iter().any(more) {
             if matches!(may, May::All) {
                 told = Some(Arc::from(format!("do its act {name} first")));
             }
@@ -333,6 +336,9 @@ impl Door<'_> {
 
     /// Who may do `f` as things stand, once they are at the door: `field` is what it changes.
     fn may(&self, f: &Json, field: &str) -> May {
+        if f.get("stages").is_some() {
+            return May::These(BTreeSet::new());
+        }
         let needs = list(f, "needs");
         needs.iter().fold(self.who(f), |may, need| {
             may.and(match word(need, "need").as_deref() {
@@ -349,7 +355,10 @@ impl Door<'_> {
         let link = || word(need, "link").map(|l| self.ends(&l));
         let actor = word(need, "end").as_deref() == Some("actor");
         let met = match word(need, "need").as_deref() {
-            Some("within_reach" | "hand") => true,
+            // It stands in its doorway, in nobody's hand.
+            Some("within_reach" | "not_in_hand") => true,
+            // A hand that is free, not one with a key in it.
+            Some("hand") => need.get("free").or(need.get("empty")).is_some(),
             Some("linked") if actor => return link().map_or(May::These(BTreeSet::new()), May::These),
             Some("linked") => link().is_some_and(|l| !l.is_empty()),
             Some("unlinked") if !actor => link().is_some_and(|l| l.is_empty()),
