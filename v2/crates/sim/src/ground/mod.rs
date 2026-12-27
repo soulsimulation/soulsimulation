@@ -973,7 +973,7 @@ fn prepare_on(
         ));
     }
     Ok(Grown {
-        headroom: Headroom::prepare(s, &boxes, only)?,
+        headroom: Headroom::prepare(s, &boxes, &waters, only)?,
         levels,
         boxes,
         never,

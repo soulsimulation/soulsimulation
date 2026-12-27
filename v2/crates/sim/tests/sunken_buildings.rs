@@ -338,3 +338,111 @@ fn i11408_a_house_on_a_pier_over_a_deep_bed_is_read_as_before() {
     };
     assert!(walked(0, low, &bed, [0, 20_000], To::Inside).is_err());
 }
+
+/// A thing at (0, 0, 0) of these boxes `[cx, cz, hx, hz, yaw, y0, y1]` and level decks `[x0, z0, x1, z1, y]`, mm, alone
+/// on `land`; how a walk over the open ground `from` one spot `to` another is answered.
+fn crossed(
+    boxes: &[[i64; 7]],
+    decks: &[[i64; 5]],
+    land: &Land,
+    [from, to]: [[i64; 2]; 2],
+) -> Result<(), String> {
+    let deck = |[x0, z0, x1, z1, y]: &[i64; 5]| {
+        format!(
+            r#"{{"level":0,"y":{y},"polygon":[[{x0},{z0}],[{x1},{z0}],[{x1},{z1}],[{x0},{z1}]]}}"#
+        )
+    };
+    let decks: Vec<String> = decks.iter().map(deck).collect();
+    let text = format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[{{"ref":"core-rail@1","hash":"{}","name":"core:rail","form":"point"}}],
+        "things":[{{"id":"rail","def":"core-rail@1","ref":"core-rail@1","parent":null,"pose":[0,0,0,0],
+        "world":[0,0,0,0],"scale_ppm":1000000,"name":"rail","solids":{boxes:?},"floors":[{}],"rooms":[],"openings":[]}}],
+        "doors":[],"places":[{{"id":"p","name":"yard","kind":"zone","of":"area",
+        "polygon":[[-30000,-30000],[30000,-30000],[30000,30000],[-30000,30000]]}}],"bake":{{}},"byRef":{{}},"ground":{}}}"#,
+        "ab".repeat(32),
+        decks.join(","),
+        ground(land)
+    );
+    let im = import_eden::load(&text).expect("the rail loads");
+    let (mut t, nodes) = common::town_of(im, b"souls/sunken-rails/1");
+    let on = nodes["ground"];
+    let me = stand(
+        &t,
+        id(1),
+        on,
+        Vec3::new(from[0] * 1_000, 0, from[1] * 1_000),
+    );
+    let at = Vec3::new(to[0] * 1_000, 0, to[1] * 1_000);
+    let went = walk(&mut Runner::new(50_000), &mut t, me, 1_400_000, on, at);
+    went.map(|_| ())
+        .map_err(|e| format!("{}: {}", e.name, e.detail))
+}
+
+/// Four rails 100 mm thick round the middle, 3 m from it, their undersides at `y`.
+fn pen(y: i64) -> [[i64; 7]; 4] {
+    [
+        [0, 3_000, 3_100, 50, 0, y, y + 100],
+        [0, -3_000, 3_100, 50, 0, y, y + 100],
+        [3_000, 0, 50, 3_100, 0, y, y + 100],
+        [-3_000, 0, 50, 3_100, 0, y, y + 100],
+    ]
+}
+
+/// A rail at the hip stops a body in a dry hollow of any depth, and one overhead lets it by, as on level ground.
+#[test]
+fn i11437_a_single_rail_stops_a_body_in_a_hollow_as_on_level_ground() {
+    let mut wrong = Vec::new();
+    for foot in [0, -300, -500, -700, -1_000, -1_500, -2_000, -3_000, -4_300] {
+        let land = level_to(foot as i32);
+        for (over, open) in [(100, false), (900, false), (1_700, false), (1_900, true)] {
+            let went = crossed(&pen(foot + over), &[], &land, [YARD, [0, 0]]);
+            if went.is_ok() != open {
+                wrong.push(format!(
+                    "a rail {over} mm over ground at {foot} mm: {went:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A beam across a hollow with its ends in the banks takes nothing from the ground over them.
+#[test]
+fn i11437_the_ends_of_a_beam_in_the_banks_are_walked_over() {
+    for foot in [-1_000, -2_000, -3_000] {
+        let beam = [0, 0, 20_000, 100, 0, -400, -200];
+        let over = [[15_000, 3_000], [15_000, -3_000]];
+        assert_eq!(
+            crossed(&[beam], &[], &level_to(foot), over),
+            Ok(()),
+            "{foot}"
+        );
+    }
+}
+
+/// A footbridge over a dry ravine is crossed whatever bears it: beams under its deck, out past its sides and into the
+/// banks; and a rail across it stops a body.
+#[test]
+fn i11437_a_bridge_over_a_dry_ravine_is_crossed_over_its_beams() {
+    for deep in [-600, -1_000, -2_000, -4_000] {
+        // 8 m wide with upright sides, from edge to edge of the land.
+        let ravine = move |x: i32, _: i32| if x.abs() <= 4 { deep } else { 0 };
+        let deck = [-6_000, -900, 6_000, 900, 100];
+        let mut bearers = vec![
+            [0, -900, 6_500, 100, 0, -300, 50],
+            [0, 900, 6_500, 100, 0, -300, 50],
+            [0, 0, 100, 1_400, 0, -500, -300],
+        ];
+        let ends = [[-9_000, 0], [9_000, 0]];
+        assert_eq!(
+            crossed(&bearers, &[deck], &ravine, ends),
+            Ok(()),
+            "over {deep}"
+        );
+        bearers.push([0, 0, 50, 1_000, 0, 1_000, 1_100]);
+        assert!(
+            crossed(&bearers, &[deck], &ravine, ends).is_err(),
+            "over {deep}"
+        );
+    }
+}
