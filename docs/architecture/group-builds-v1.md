@@ -52,9 +52,11 @@ elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
 Somebody outside the build who stands where it needs the ground is asked aside, once where they stand, after 5 s, by the
 walkers' `souls:make-way` with where to step (#11082). They answer that they stay by declining the build. They have a minute
 to answer: an agent has to be woken, to think and to act. The first thing their agent does meanwhile gives them the minute
-once more; after that only the answer or going does. One who is idle and still there then is led off by the world, 1.5 m at
-most, and `souls:step-aside` says why. Nobody is moved who holds something, sits, lies, moves or is at other work: the
-world waits for the end of that. A question that nobody has needed an answer to for three minutes lapses, and they are
+once more; after that only the answer or going does. One who is idle and still there then is led off by the world, and
+`souls:step-aside` says why: 1.5 m at most where such ground is clear, up to 8 m where it is not, and up to 12 m to get past
+the whole site of a build that goes up. Nobody is moved who holds something by a claim or with others (a load, a rope, a
+hand), sits, lies, moves or is at other work: the
+world waits for the end of that. What one only has in its hand goes with it. A question that nobody has needed an answer to for three minutes lapses, and they are
 asked anew. 10 s after the asking, or as soon as they say
 that they stay, the build does without that ground: it takes another part first, sets the part in hand down where its crew
 stands, and says on its own node what it goes without, whom it waits for and for how long. All of this holds for a build

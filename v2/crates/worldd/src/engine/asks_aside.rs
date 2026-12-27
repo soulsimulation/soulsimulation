@@ -1,7 +1,8 @@
 //! #11082: somebody who has nothing to do with a joined build stands where it needs the ground. They are asked aside
 //! first, once where they stand, by name, with a place to step to. They have a minute to answer. The first
 //! thing their agent does meanwhile shows that somebody is there, and gives them the minute once more; only the answer or
-//! going gives them longer. One who is idle after it is led there by the world, a step or two, and told why; one who is
+//! going gives them longer. One who is idle after it is led there by the world, a step or two where such ground is clear and
+//! some metres where it isn't ([`LED_FAR`], [`LED_PAST`]), and told why; one who is
 //! at something of its own, once that has ended. Whoever sits, holds something by a claim or with others (a load, a rope,
 //! a hand), or says that it stays is left alone. What one only has in its hand, a mug say, goes with it.
 //! Meanwhile the build does without that ground, sooner than it would for something that may move by itself, and says
@@ -21,7 +22,7 @@ const ASKS: Micros = 5_000_000;
 /// How long one who is asked has to answer before it is led off when it is idle and still there: an agent has to be woken,
 /// to think and to act. Counted anew once, from the first thing its agent does after the asking.
 const LEADS: Micros = 60_000_000;
-/// How long a question that nobody waits on any more still counts, µm of world time: whoever is in the way again later is
+/// How long a question that nobody waits on any more still counts, µs of world time: whoever is in the way again later is
 /// asked anew, for what is needed then.
 const LAPSES: Micros = 180_000_000;
 /// How far one on the ground goes for it to have gone, µm: a shift of its feet is none.
@@ -31,7 +32,7 @@ const DOES_WITHOUT: Micros = 10_000_000;
 /// One that was not asked yet and is not found in the way for this long is in nobody's way any more: a crew that tries
 /// another place meanwhile comes back to it sooner.
 const LET_GO: Micros = 30_000_000;
-/// How far anybody is led at once, µm: a step or two.
+/// How far anybody is led where ground that near is clear, µm: a step or two.
 const LED_MOST: i64 = 1_500_000;
 /// How far where a build goes up or nothing as near is clear of it, µm: as far as one who leaves a build steps clear.
 const LED_FAR: i64 = STEP_CLEAR_MOST;
