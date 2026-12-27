@@ -12209,18 +12209,24 @@ impl Engine {
         }
         tries.way_shut = None;
         let (why, places) = refused.swap_remove(way);
-        // Whoever is farthest from its place goes there first.
+        // Whoever is farthest from its place goes there first, or if one stands in its way who has to go as well, that one.
         let c = &b.runner.controller;
-        let mut last: Option<(i64, usize, Vec3, Vec3)> = None;
+        let mut goes: Vec<(i64, usize, Vec3, Vec3)> = Vec::new();
         for (k, to) in places {
             let here = stands(c, hands[k].body)?.1;
             let point = Vec3::new(to.x, here.y, to.z);
-            let far = apart(here, point);
-            if last.is_none_or(|(most, ..)| far > most) {
-                last = Some((far, k, here, point));
-            }
+            goes.push((apart(here, point), k, here, point));
         }
-        let (far, k, here, point) = last.ok_or_else(stale)?;
+        goes.sort_by_key(|(far, ..)| std::cmp::Reverse(*far));
+        let class = |k: usize| body_class(c, hands[k].body);
+        let is_shut = |&(_, k, here, point): &(i64, usize, Vec3, Vec3)| {
+            goes.iter().any(|&(far, o, at, _)| {
+                let room = class(k).apart_mm(class(o)) * 1000;
+                o != k && far > skills::route::AT_SPOT && bars(here, point, at, room)
+            })
+        };
+        let first = goes.iter().find(|g| !is_shut(g) && g.0 > skills::route::AT_SPOT);
+        let (far, k, here, point) = *first.or(goes.first()).ok_or_else(stale)?;
         if far <= skills::route::AT_SPOT {
             return Err(why);
         }
