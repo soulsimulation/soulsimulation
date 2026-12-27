@@ -2479,6 +2479,49 @@ mod checker_town_tests {
         assert_eq!(kept, Some(next - 1), "the seed's");
     }
 
+    /// #11473: a part that can't be put on the checker's town has it built whole from the copy at hand. One older than
+    /// the parts still waiting does not hold them, so they go on waiting: none is lost, whatever is judged next.
+    #[test]
+    fn a_town_built_whole_from_an_older_copy_still_gets_the_parts_committed_since() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let t = &imported.tree;
+        let thing = t
+            .children(t.handle(ground).unwrap())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
+            .map(|n| n.id())
+            .expect("a thing with solids on the open ground");
+        // The published copy, from before both parts below.
+        let old = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree.frozen(), ground, doors).unwrap();
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        moving.1.lock().unwrap().seed = Some((next - 1, town));
+        // A part on a thing the checker's town was never told of, and with it an edit.
+        let theirs = Id::new(ground.scope(), 0x7000_0000).unwrap();
+        let edit = Arc::new(crate_box(&header, thing, next, 1_234));
+        moving.committed(Arc::new(crate_box(&header, theirs, next, 90)), next + 1, None);
+        moving.committed(Arc::clone(&edit), next + 1, None);
+        checker.add(moving.take());
+        assert!(checker.on(&old, Some(ground), true).is_some());
+        // The next check waits for the copy that holds both.
+        let mut new = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        new.apply(&edit).unwrap();
+        assert_eq!(new.version(), next + 1);
+        checker.add(moving.take());
+        let built = checker.on(&new, Some(ground), false).expect("the town");
+        let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
+        let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
+        assert!(format!("{solids:?}").contains("1234"), "the edit is in it");
+    }
+
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
     /// checker's town takes it although its own version has passed them meanwhile, and leaves out one it holds.
     #[test]
