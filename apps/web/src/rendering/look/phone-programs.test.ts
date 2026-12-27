@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { comesNew, takesPlace } from '../newly-come.ts';
-import { CARD_WAITS_MS, PhonePrograms } from './phone-programs.ts';
+import { CARD_WAITS_MS, ON_A_COMPUTER, PhonePrograms } from './phone-programs.ts';
 
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
 function canvas(parallel = true) {
@@ -47,6 +47,15 @@ void test('a program that never comes holds the card for so long at most, and th
   let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera); p.start();
   const from = now; while (p.waiting && now < 60_000) { frame(); now += 50; } assert.ok(now - from <= CARD_WAITS_MS + 200, `${now - from} ms`); assert.ok(seen.drawn > 0, 'with a whole picture'); p.dispose();
+});
+
+void test('a second start behind the same card: a computer counts from the first one, a phone anew', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  for (const [what, options, again, most] of [['a computer', ON_A_COMPUTER, 7000, ON_A_COMPUTER.longest + 500], ['a phone', {}, 2500, 2500 + CARD_WAITS_MS + 200]] as const) {
+    const { renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, options), frame = framesOf(p, renderer, scene, camera), from = now; p.start();
+    while (now - from < again) { frame(); now += 50; } assert.equal(p.waiting, true, what); p.start();
+    while (p.waiting && now - from < 60_000) { frame(); now += 50; } assert.ok(now - from <= most, `${what}: ${now - from} ms`); if (what === 'a phone') assert.ok(now - from > again + CARD_WAITS_MS, `${now - from} ms`); p.dispose();
+  }
 });
 
 void test('the card stays a moment more for Souls who are still plain markers, so long at most, and for nobody once it was let go', (t) => {

@@ -119,10 +119,11 @@ export class FirstPicture {
     if (this.threw.has(object)) return false; if (!object.userData.lookLater) return this.mayCome(object, this.cutShade, this.cuttingShade);
     const since = this.noShade.get(object); if (since === undefined) this.noShade.set(object, this.frameAt); return since === undefined || this.frameAt - since < LEFT_OUT_MS;
   }
-  /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
-  start(): boolean {
+  /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. `goesOn`: the cover has been waiting since an
+   *  earlier start, and `longest` still counts from there. */
+  start(goesOn = false): boolean {
     if (!this.undo) return false;
-    this.from = 0; this.most = FIRST; this.waited = this.out = this.paid = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    if (!goesOn) this.from = 0; this.most = FIRST; this.waited = this.out = this.paid = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     this.shows = false; this.there = new WeakMap(); return this.waiting = true;
   }
   /** May this program be drawn with now? */
