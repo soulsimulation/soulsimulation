@@ -31,8 +31,9 @@ fn offered(tag: &str, plan: usize, souls: u64, asked: &[usize]) -> Offered {
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     // A Soul has its body with its first act: each steps to a place of its own, beside the site.
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    for (h, dx) in hands.iter_mut().zip([-4_000, -5_000, -6_000, -7_000]) {
-        h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z - 5_000) * 1000));
+    for (k, h) in hands.iter_mut().enumerate() {
+        let (dx, dz) = (4_000 + 1_000 * (k as i64 % 4), 5_000 + 1_000 * (k as i64 / 4));
+        h.walk_to(w.ground, v3((x - dx) * 1000, 0, (z - dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "a step beside the site: {got:?}");
     }
@@ -78,6 +79,15 @@ impl Offered {
         Some((begun, members.members.len()))
     }
 
+    /// Whether the build says that it waits.
+    fn waits(&self) -> bool {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let node = t.node(t.handle(self.build).unwrap()).unwrap();
+        let said = node.fields().get(&sim::activity::F_MEMBER_WAIT);
+        said.is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+    }
+
     /// How many parts stand in the site's places.
     fn placed(&self) -> usize {
         let (copy, _) = served_copy(&self.w);
@@ -112,39 +122,45 @@ impl Offered {
     }
 }
 
-/// One accepts, the world gives both their work, and a part goes in.
+/// The first accept begins it: from then it is a build that waits for the hands its parts take, and says so. With two
+/// more it goes up.
 #[test]
 fn i11433_an_offered_build_begins_when_one_accepts() {
-    let mut o = offered("11433-accepted", 1, 3, &[1, 2]);
+    let mut o = offered("11433-accepted", 1, 4, &[1, 2, 3]);
     assert_eq!(o.state(), Some((false, 1)));
     o.ok(1, "activity:accept");
-    o.until(240, "a part goes in", |o| o.placed() > 0);
-    assert_eq!(o.state(), Some((true, 2)));
-    // One who says yes to a build that has begun is in it as the others.
-    if !o.lapsed() {
-        o.ok(2, "activity:accept");
-        assert_eq!(o.state(), Some((true, 3)));
-    }
-}
-
-/// The same with a plan of racks, whose first part takes four: three accept.
-#[test]
-fn i11433_an_offered_rack_is_built_by_those_who_accept() {
-    let mut o = offered("11433-rack", 0, 4, &[1, 2, 3]);
-    for k in 1..4 {
+    o.until(10, "the world begins it", |o| o.state() == Some((true, 2)));
+    o.until(10, "it says what it waits for", |o| o.waits());
+    for k in [2, 3] {
         o.ok(k, "activity:accept");
     }
     o.until(240, "a part goes in", |o| o.placed() > 0);
     assert_eq!(o.state(), Some((true, 4)));
 }
 
-/// Nobody answers the offer, but somebody joins the build: the offer lapses and the build goes on.
+/// The same with a plan of racks, which others joined before the one who was asked says yes: the yes is the fourth pair
+/// of hands its first part takes.
+#[test]
+fn i11433_an_offered_rack_goes_up_once_the_one_asked_accepts() {
+    let mut o = offered("11433-rack", 0, 4, &[3]);
+    for k in [1, 2] {
+        o.ok(k, "activity:join");
+    }
+    o.until(10, "the world begins it", |o| o.state() == Some((true, 3)));
+    o.ok(3, "activity:accept");
+    o.until(240, "a part goes in", |o| o.placed() > 0);
+    assert_eq!(o.state(), Some((true, 4)));
+}
+
+/// Nobody answers the offer, but others join the build: the offer lapses and the build goes on.
 #[test]
 fn i11433_a_lapsed_offer_leaves_the_build_to_those_in_it() {
-    let mut o = offered("11433-lapsed", 1, 3, &[1]);
-    o.ok(2, "activity:join");
+    let mut o = offered("11433-lapsed", 1, 5, &[1]);
+    for k in [2, 3, 4] {
+        o.ok(k, "activity:join");
+    }
     o.until(90, "the offer lapses", |o| o.lapsed());
-    assert_eq!(o.state(), Some((true, 2)), "the build goes on");
+    assert_eq!(o.state(), Some((true, 4)), "the build goes on");
     let before = o.placed();
     o.until(240, "a part goes in after the lapse", |o| {
         o.placed() > before
