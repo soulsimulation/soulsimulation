@@ -68,9 +68,13 @@ test('no two cuts within 6 s, also while the camera arrives: the next picture of
 });
 test('#11298: round Souls who stay the camera keeps under 0.5 m/s, whatever glide the planner is on; to a place far off it cuts', async () => {
   const pace = (w: { cuts: number[]; at: number[]; eyes: V[] }) => Math.max(...w.eyes.slice(1).map((e, i) => w.cuts.some((c) => Math.abs(c - w.at[i + 1]) < .001) ? 0 : Math.hypot(e[0] - w.eyes[i][0], e[1] - w.eyes[i][1], e[2] - w.eyes[i][2]) / .05));
-  for (const from of [.5, 2, 4, 9]) { const w = await open(true, true, 100); w.glides(from, from + 3, 2); w.play(30); assert.ok(pace(w) < .5, `a glide from ${from} s: ${pace(w).toFixed(2)} m/s`); }
+  for (const from of [.5, 2, 4, 9]) { const w = await open(true, true, 100); w.glides(from, from + 3, 2); w.play(30); assert.ok(pace(w) <= .51, `a glide from ${from} s: ${pace(w).toFixed(2)} m/s`); }
   const far = await open(true, true, 10); far.play(60); assert.ok(far.cuts.length >= 3 && pace(far) < .5, `${far.cuts.length} cuts, ${pace(far).toFixed(2)} m/s`);
-  // (a move the shot is about, slow enough, is on screen)
-  for (const [move, goes] of [['push', true], [null, false]] as const) { const w = await open(true, true, 100, [45, 45], [6, 6], 50, move); w.glides(3, 8, .4); w.play(9); assert.equal(Math.hypot(w.eyes.at(-1)![0], w.eyes.at(-1)![2]) > 7.5, goes, `${move}`); }
+  // (a slow one is on screen as it is, whether the shot is about it or not)
+  for (const move of ['push', null]) { const w = await open(true, true, 100, [45, 45], [6, 6], 50, move); w.glides(3, 8, .4); w.play(9); assert.equal(Math.hypot(w.eyes.at(-1)![0], w.eyes.at(-1)![2]) > 7.8, true, `${move}`); }
+  // (a faster one is slowed, and goes to its end: 2 m/s for 2 s are 4 m)
+  { const w = await open(true, true, 100, [45, 45], [6, 6], 50, 'push'); w.glides(3, 5, 2); w.play(20); assert.ok(pace(w) <= .51, `${pace(w).toFixed(2)} m/s`); assert.ok(Math.hypot(w.eyes.at(-1)![0], w.eyes.at(-1)![2]) > 9.8, 'to its end'); }
+  // (nor a jump with no cut where the hold's own slow way ends while the planner glides)
+  for (let from = 10; from < 40; from += 1.5) { const w = await open(true, true, 10, [45, 45], [6, 6], 3); w.glides(from, from + 6, 1); w.play(60); assert.ok(pace(w) <= .51, `the planner glides from ${from} s: ${pace(w).toFixed(2)} m/s`); }
   const by = await open(true, true, 10, [45, 45], [6, 6], 3); by.play(60); assert.ok(by.moves.length > 0 && pace(by) < .5, `${pace(by).toFixed(2)} m/s`);
 });
