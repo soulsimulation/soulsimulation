@@ -127,8 +127,8 @@ impl Leaf {
         far.max().unwrap_or(IN_IT)
     }
 
-    /// Whether somebody of `c` but those of `through` stands where the leaf sweeps, or will be there before it is drawn
-    /// turned. `ends` are its doorway's.
+    /// Whether somebody but those of `through` stands, sits or lies where the leaf sweeps, or will be there before it is
+    /// drawn turned. `ends` are its doorway's.
     fn holds(
         &self,
         tree: &Tree,
@@ -142,7 +142,8 @@ impl Leaf {
             let there = ends.iter().filter(|(f, _)| *f == on);
             there.map(|(_, e)| len([p.x - e[0], p.z - e[1]])).min()
         };
-        c.bodies().filter(|m| !through.contains(&m.id)).any(|m| {
+        let all = c.bodies().chain(c.resting());
+        all.filter(|m| !through.contains(&m.id)).any(|m| {
             let held = m.pose.frame.slot.is_some();
             let place = if held {
                 // Only where its thing is near is it looked up where on it the body is: that reads the thing's entry.

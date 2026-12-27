@@ -21,6 +21,17 @@ const TICK: i64 = 50_000;
 /// How long its leaf is drawn turning.
 const OVER: i64 = 900_000;
 
+fn walker() -> Family {
+    Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: vec![Resource {
+            name: Name::new("souls:legs").unwrap(),
+            class: Class::Locomotion,
+            slot: None,
+        }],
+    }
+}
+
 fn gate() -> Vec<u8> {
     let state = |n: u64| {
         format!(r#"{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#)
@@ -113,15 +124,7 @@ impl Walk {
         if !new {
             return self.r.start(who, walk).unwrap();
         }
-        let family = Family {
-            name: Name::new("souls:humanoid").unwrap(),
-            resources: vec![Resource {
-                name: Name::new("souls:legs").unwrap(),
-                class: Class::Locomotion,
-                slot: None,
-            }],
-        };
-        self.r.add(family, body, walk).unwrap();
+        self.r.add(walker(), body, walk).unwrap();
     }
 
     fn at(&self, n: u64) -> [i64; 2] {
@@ -435,17 +438,21 @@ fn it_opens_through_nobody_on_a_seat() {
     let ground = w.w.ground;
     let on = |node, slot| replica::pose::Frame { node, slot };
     let stands = Vec3::new(BEFORE[0] * 1000, 0, BEFORE[1] * 1000);
-    let mut sits = w.t.surfaces[&ground]
+    let there = w.t.surfaces[&ground]
         .place(Walk::who(9), on(ground, None), stands, Quat::IDENTITY)
         .expect("it stands");
-    sits.pose.frame = on(stool, Some(1));
-    sits.pose.position = Vec3::ZERO;
-    sits.pose.support = Support::Slot;
-    let family = Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: Vec::new(),
+    w.r.add_body(walker(), there).unwrap();
+    // As the world seats a body: handed into the place, no more among those that walk.
+    let c = &mut w.r.controller;
+    let sit = replica::bodies::SkillShape {
+        name: Name::new("way:sit").unwrap(),
+        claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
     };
-    w.r.add_body(family, sits).unwrap();
+    let driver = c.claim(Walk::who(9), &sit).unwrap();
+    c.slot_in(Walk::who(9), driver, on(stool, Some(1)), 0)
+        .unwrap();
     w.send(1, MIDDLE, [-63_000, 70_000]);
     w.go(4_000_000, |_| ());
     assert!(w.turns.is_empty(), "{:?}", w.turns);
