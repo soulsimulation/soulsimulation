@@ -259,9 +259,9 @@ export class WorldBroadcast {
    *  overview); the scene's picture while another is on screen; whom it can't go to: asleep, afloat, aboard or in a room. */
   private opener: Opener | null = null; private asked = false; private readonly firstModule: NonNullable<StageLoader['first']>; private behind: CameraPose | null = null;
   private setOff(shot: Shot, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[]): Shot {
-    const o = this.overview, over = this.over; this.behind = null;
+    const o = this.overview, over = this.over; this.behind = null; this.unseen = false;
     if (!o || !over) { if (this.opener) this.settled(); return shot; }
-    const since = this.uncovered(now); if (since === null) return shot;
+    this.unseen = true; const since = this.uncovered(now); if (since === null) return shot;
     this.blank = null;
     const filmed = !!shot && 'planned' in shot, film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
@@ -270,6 +270,8 @@ export class WorldBroadcast {
     if (r.refuse) this.chosen = true;
     if (r.refuse) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; }
     (globalThis as unknown as { __soulsFirstMove?: unknown }).__soulsFirstMove = { on: r.on, why: this.opener?.why ?? '', since, t: this.opener?.move?.t ?? 0, m: this.opener?.move?.m ?? null, met: this.opener?.move?.met ?? null, rounds: this.opener?.move?.rounds.length ?? 0 };
+    const f = r.on === 'move' && this.choice?.kind === 'subjects' ? frame[this.choice.focus]?.p : null, e = r.pose.position;
+    this.unseen = r.on !== 'scene' && r.on !== 'cut' && !(f && 1.7 / (2 * Math.hypot(e[0] - f[0], e[1] - f[1] - 1, e[2] - f[2]) * Math.tan(r.pose.fov * Math.PI / 360)) >= KNOWN);
     this.leaving = r.on === 'move'; if (this.stage) this.stage.arriving = this.leaving ? 'going' : 'choosing';
     if (r.on === 'scene' || r.on === 'cut') {
       broadcastLog('first-move', `${r.on} ${this.opener?.why ?? ''}`); this.overview = null; this.settled(); this.picker.arrived(now); this.cutClock = now;
@@ -305,12 +307,21 @@ export class WorldBroadcast {
   private seen: number | null = null; private lit = -Infinity; private ready: number | null = null;
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
   private leaving = false; private stays = -Infinity; private chosen = false; private travels: ReadonlySet<string> = new Set();
+  /** The Soul it is about can't be recognised yet: smaller than KNOWN of the picture's height, from the overview or on the way. */
+  private unseen = false;
   /** Whether anybody there is awake. */
   private stirs = false;
   /** Whom the first move can't go to. */
   private unfit(b: DirectorBody, asleep: ReadonlySet<string> | undefined): boolean {
     const map = (this.stage?.follow as { world?: { space?: { map?: { roomAt?(x: number, y: number, z: number): number } } } } | undefined)?.world?.space?.map;
     return !!asleep?.has(b.id) || !!b.riding || !!b.inWater || /sleeping|swimming/.test(activityScore(b.activity).label) || !!map?.roomAt?.(b.p[0], b.p[1] + 1, b.p[2]);
+  }
+  /** Where each was half a second ago or more, and whether it was on its way somewhere. Whoever walks is gone when the camera comes, or behind
+   *  something: gone to only where nobody stays. */
+  private readonly went = new Map<string, { p: readonly number[]; at: number; walks: boolean }>();
+  private walks(b: DirectorBody, now: number): boolean {
+    const w = this.went.get(b.id), dt = w ? now - w.at : 0; if (w && dt >= 0 && dt < .5) return w.walks;
+    const walks = !!w && Math.hypot(b.p[0] - w.p[0], b.p[2] - w.p[2]) > .7 * dt; this.went.set(b.id, { p: [...b.p], at: now, walks }); return walks;
   }
   /** #6511: the found views' module once loaded; what was drawn at the last pick (its Souls, scene, roots and clock); and
    *  the found views made from it (remade once a second), with the tour that films them where nothing is named. */
@@ -510,11 +521,11 @@ export class WorldBroadcast {
   openingShown() { this.picker.openingShown = true; }
 
   /** #892: the body the current shot is about (its focus), or null for a landmark or no shot. */
-  get subject(): string | null { return this.staged ?? (this.choice?.kind === 'subjects' ? this.choice.focus : null); }
+  get subject(): string | null { return this.unseen ? null : this.staged ?? (this.choice?.kind === 'subjects' ? this.choice.focus : null); }
 
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
-    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = false; this.behind = null; this.over = null;
+    this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = this.unseen = false; this.went.clear(); this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
@@ -667,7 +678,7 @@ export class WorldBroadcast {
       const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water));
       // #11377: behind the overview a scene is looked for that the camera can travel to
       const asleep = this.souls ? new Set(people.filter(id => this.souls!.get(id))) : undefined; // (#11099)
-      if (this.overview && !this.leaving) { this.stirs = bodies.some(b => !asleep?.has(b.id) && awake(frame[b.id])); this.travels = new Set(bodies.filter(b => !this.unfit(b, asleep)).map(b => b.id)); }
+      if (this.overview && !this.leaving) { this.stirs = bodies.some(b => !asleep?.has(b.id) && awake(frame[b.id])); const fit = bodies.filter(b => !this.unfit(b, asleep)), stay = fit.filter(b => !this.walks(b, wallSeconds)); this.travels = new Set((stay.length ? stay : fit).map(b => b.id)); }
       const to = this.overview ? this.travels : null;
       this.want = late?.size ? wantedOf({ bodies, speaking, now: wallSeconds, landmarks }, late) : [];
       this.wait = wait; this.people = here; for (const id of wait) speaking.delete(id);
@@ -861,6 +872,8 @@ type Shot = { pose: CameraPose; shot: string; planned?: PlannedMark; held?: true
 const CARD_AT_MOST = 90_000;
 /** How long the overview stands (s) where nobody is awake, as in first-move.ts (`OPENS.alone`), should that part not have come. */
 const ALONE_STANDS = 15;
+/** From this share of the picture's height on a Soul can be recognised. */
+const KNOWN = .08;
 /** #11377: whether the arrival's light, the first paint's or a phone's poster is still over the world; and how long that is waited for (s). */
 const LIGHT_AT_MOST = 8;
 const covered = () => typeof document !== 'undefined' && !!document.querySelector?.('.viewer-arrival, #boot-arrival, .early-world-poster');

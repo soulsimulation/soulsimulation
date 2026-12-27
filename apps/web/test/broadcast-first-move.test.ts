@@ -159,6 +159,23 @@ test('not to a sleeper while somebody is awake; where nobody is, or nobody is th
   }
 });
 
+test('somebody who walks is no first scene while somebody stays; where all walk, one of them is gone to', async () => {
+  const walk = (p: V3, t: number): V3 => [p[0] + 1.4 * t, 0, p[2]];
+  const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'talk' }, b: { p: [30, 0, 10] } }, page1 = await page(souls), f = await film(page1, 0, 20, t => { souls.a.p = walk([0, 0, 0], t); });
+  assert.ok(f.some(q => q.shot === 'first-move')); assert.deepEqual(cuts(f), []); assert.ok(apart(f.at(-1)!.pose.position, [36, 2, 16]) < 1e-6, 'at the one who stays');
+  // (the one it is about to go to sets off: the other one)
+  const later: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [30, 0, 10] } }, g = await film(await page(later), 0, 20, t => { if (t > 1.2) later.a.p = walk([0, 0, 0], t - 1.2); });
+  assert.deepEqual(cuts(g), []); assert.ok(apart(g.at(-1)!.pose.position, [36, 2, 16]) < 1e-6, 'at the one who stayed');
+  const alone: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0] } }, h = await film(await page(alone), 0, 12, t => { alone.a.p = walk([0, 0, 0], t); }); assert.ok(h.some(q => q.shot === 'first-move'), 'better than nobody');
+});
+
+test('the page says whom it shows once that Soul can be recognised: not over the overview, and before the camera is there', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), said: { t: number; who: string | null; far: number; shot: string }[] = [];
+  for (let t = 0; t < 22; t += 1 / 30) { const s = await p.at(t); if (s?.pose) said.push({ t, who: p.b.subject, far: apart(s.pose.position, [0, 1, 0]), shot: s.shot }); }
+  assert.ok(said.filter(q => q.shot === OVER).every(q => q.who === null)); const way = said.filter(q => q.shot === 'first-move'); assert.ok(way.length > 200);
+  for (const q of way) assert.equal(q.who, 1.7 / (2 * q.far * Math.tan(Math.PI / 8)) >= .08 ? 'a' : null, `${q.far.toFixed(1)} m off`); assert.equal(said.at(-1)!.who, 'a');
+});
+
 test('nobody there, and a Soul comes in while the overview stands: the usual opening begins from there, a travel or, too far off, a cut', async () => {
   for (const [at, how] of [[[0, 0, 0], 'first-move'], [[-150, 0, -150], 'cut']] as [V3, string][]) {
     const souls: Record<string, { p: V3; activity?: string }> = {}, p = await page(souls), f = await film(p, 0, 34, t => { if (t > 12) souls.a ??= { p: at, activity: 'dance' }; });
