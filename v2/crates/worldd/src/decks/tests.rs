@@ -627,8 +627,26 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let mut w = W::new();
     w.stream();
     let bridge = w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap()[&1];
-    let up = w.earth([-55, 50, -48, 66], 800);
+    // The bank so much higher that the plank they stand on goes up by more than a step: its hump gets flatter as its ends
+    // lie at other heights, so this is much less than the bank's own rise.
+    let up = w.earth([-55, 50, -48, 66], 1_200);
     let (source, there) = w.somebody_on(bridge);
+    let under = |w: &W| {
+        let planks = w.planks(bridge);
+        planks[planks.len() / 2].0
+    };
+    let mut rises = |to: i32| {
+        let before = under(&w);
+        let raised = w.earth([-55, 50, -48, 66], to);
+        w.edit(vec![raised]).unwrap();
+        let by = under(&w) - before;
+        w.undo(false);
+        by
+    };
+    let by = [200, 800, 1_200].map(&mut rises);
+    println!("the plank under them, the bank 200, 800 and 1,200 mm higher: {by:?}");
+    let step = sim::ground::STEP;
+    assert!(by[0] > 0 && by[1] <= step && by[2] > step, "{by:?}");
     let prepared = |w: &mut W, up: &Op, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
         let planned = w.planned(vec![up.clone()], (by, claim), true);
         let planned = planned.expect("nothing else is against it");
