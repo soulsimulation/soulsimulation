@@ -27,7 +27,7 @@ use sim::activity::carry::room::{self, Ask, Standing, Stop};
 use sim::activity::carry::trail::trailing;
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Carry, Fixed, Quad};
-use sim::controller::Controller;
+use sim::controller::{Controller, Stance};
 
 use crate::assembly::Stated;
 use crate::bodies::ON_PLACE;
@@ -211,8 +211,11 @@ impl Engine {
                 let (who, _) = *self.routes.get(&ask.crew)?.read.2.get(k)?;
                 let on = self.activities.holder(who);
                 let holds = on.and_then(|a| holds_on(tree, a)).is_some();
-                let does = if holds { "holding" } else { "and stays" };
-                let said = format!("{} stands there, {does}", show(who));
+                let does = match holds {
+                    true => "stands there, holding",
+                    false => "is in its way",
+                };
+                let said = format!("{} {does}", show(who));
                 Some((said, Tested::Body(who)))
             }
         }
@@ -226,7 +229,8 @@ impl Engine {
     }
 
     /// The bodies on `ground` that hold something in place and stand still while they do, or that keep their place in the
-    /// way of `crew`'s build after it asked them aside, but those of `crew`.
+    /// way of `crew`'s build after it asked them aside, or that lie, awake or asleep, but those of `crew`. Of one in a place
+    /// of a thing, where that is on the ground.
     pub(super) fn standing(
         &self,
         tree: &Tree,
@@ -253,27 +257,27 @@ impl Engine {
                 .and_then(|a| holds_on(tree, a))
                 .is_some_and(|h| h.of(b).is_some())
         };
-        c.bodies()
-            .filter(|b| {
-                b.pose.frame.node == ground
-                    && b.pose.frame.slot.is_none()
-                    && b.linear == Vec3::ZERO
-                    && !mine.iter().any(|m| m.body == b.id)
-                    && (keeps(b.id) || holds(b.id))
-            })
-            .map(|b| {
-                let room = Standing {
-                    at: [b.pose.position.x, b.pose.position.z],
-                    load: class_radius(c, b.id) * 1000,
-                    carrier: mine
-                        .iter()
-                        .map(|m| body_class(c, m.body).apart_mm(body_class(c, b.id)) * 1000)
-                        .max()
-                        .unwrap_or(0),
-                };
-                (b.id, room)
-            })
-            .collect()
+        let lies = |b: Id| c.input(b).is_some_and(|i| i.stance == Stance::Lie);
+        let stands = |b: &sim::mover::Body| {
+            let still = b.linear == Vec3::ZERO && !mine.iter().any(|m| m.body == b.id);
+            if !still || !(keeps(b.id) || holds(b.id) || lies(b.id)) {
+                return None;
+            }
+            let (on, mut points) = sim::host::met(c, b)?;
+            let at = points.next().filter(|_| on == ground)?;
+            // As much room as each step of the crew keeps from them.
+            let beyond = super::carry_room::beyond(c, b)?;
+            let near = (mine.iter())
+                .map(|m| body_class(c, m.body).apart_mm(body_class(c, b.id)) * 1000)
+                .max();
+            let room = Standing {
+                at: [at.x, at.z],
+                load: class_radius(c, b.id) * 1000 + beyond,
+                carrier: near.unwrap_or(0) + beyond,
+            };
+            Some((b.id, room))
+        };
+        c.bodies().filter_map(stands).collect()
     }
 
     /// What crew `crew` asks, its ends at `from` (their feet) and sent to `to`; none while its ground is not read.
