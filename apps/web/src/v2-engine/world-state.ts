@@ -19,6 +19,7 @@ import { KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
+import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
@@ -494,6 +495,7 @@ export class WorldState {
       this.nodes.set(n.id, n); this.changed.add(n.id);
       wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
+      if (n.parent === null) setWeatherRule(n.sky);
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = this.stateOf(n);

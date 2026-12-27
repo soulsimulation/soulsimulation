@@ -25,8 +25,8 @@
 //   An activity's members are the union of both. Its node may be private while the links are not: then `kind` is
 //   null and the roles unknown. `started` is its field 2 (1 proposed, 2 started), null when the node is not public.
 // - **reserved**: the thing a body is walking to use or using (a bench, a load, a ride), from its `souls:reserves`
-//   link (`sim::forms`), written when the form is accepted, so it is known before the body arrives. A form that only
-//   takes a seat still links the whole thing.
+//   or `souls:moves-at` link (`sim::forms`), written when the form is accepted, so it is known before the body
+//   arrives. A form that only takes a seat still links the whole thing.
 // - **ride**: the thing whose frame holds the body (a balloon's or a wheel's seat, a bench's, a group's carried
 //   rider), from the tree, never from a footprint. `moving` is true for a thing on a course or with moving seats
 //   (fields 80 and 88): `course` says the thing itself travels, `seat` that the body's own seat moves with its cabin.
@@ -41,7 +41,7 @@
 // Positions are kept from node records and motion samples, so `place` follows a walk between parts; `roomAt` answers
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
-import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { USES, type NodeRec, type PartRec, type SampleRec, type SaidRec, type SnapshotRec } from '../v2-engine/source/source.ts';
 import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
@@ -109,7 +109,7 @@ type Node = {
   fields?: Fields;
 };
 
-const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
+const MEMBER = 'souls:member';
 /** `eden:floor@…` → `floor`. */
 const plainOf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
 const nameOf = (kind: string) => plainOf(kind) || null;
@@ -370,7 +370,7 @@ export class WorldFacts {
         else if (isBody(id) !== isBody(other)) [body, end] = isBody(id) ? [id, other] : [other, id];
         if (!body || !end) continue;
         if (type === MEMBER) add(end, { body, role: null, soul: this.nodes.get(body)?.soul ?? null });
-        else if (type === RESERVES) this.reservedBy.set(body, end);
+        else if (USES.has(type)) this.reservedBy.set(body, end);
       }
     }
     for (const a of this.byActivity.values()) {

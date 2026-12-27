@@ -27,7 +27,11 @@
       3000,
       1200,
       800
-    ]
+    ],
+    "border": {
+      "thick_mm": 800,
+      "high_mm": 1200
+    }
   },
   "forms": {
     "hide_behind": {
