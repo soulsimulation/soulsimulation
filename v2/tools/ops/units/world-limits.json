@@ -4,6 +4,6 @@
   "worlds": {
     "eden": { "memory_max": "4G", "memory_low": "2G", "start_within_s": 600 },
     "bombay-beach": { "memory_max": "4G" },
-    "mars-college-2027": { "memory_max": "3G" }
+    "mars-college-2027": { "memory_max": "4G" }
   }
 }
