@@ -105,14 +105,14 @@ const P = (o: THREE.Object3D) => o.getWorldPosition(V());
 /**
  * The hand's frame from its own bones, in world space: f = wrist → palm centre, across = little-finger knuckle → index
  * knuckle (square to f), n = out of the palm by the hand's side (a right hand palm down, fingers ahead, has its index on
- * the left: n = f × across; a left hand, across × f). Built from the knuckles, never from how the clip bends a finger:
+ * the left: n = across × f; a left hand, f × across; #11299: it was the other way round, out of the hand's back). Built from the knuckles, never from how the clip bends a finger:
  * the live client's woman rig rests its fingers so that the clip-derived curl axis (rig.ts bendAxis) twists them into
  * a claw (take 2).
  */
 function handGeom(arm: Arm) {
   const f = palm(arm, V()).sub(P(arm.hand)).normalize(), across = P(arm.fingers[1]).sub(P(arm.fingers[13]));
   across.addScaledVector(f, -across.dot(f)).normalize();
-  const n = arm.side > 0 ? V().crossVectors(across, f) : V().crossVectors(f, across);
+  const n = arm.side > 0 ? V().crossVectors(f, across) : V().crossVectors(across, f);
   return { f, across, n: n.normalize() };
 }
 /** The palm frame in the wrist's local frame: finger direction, palm normal (out of the palm), and their cross. */
@@ -202,7 +202,9 @@ export function poseHandGames(v: HandGameView, arms: Arm[], side: (i: number) =>
     // an offered hand: out in front, a little toward them (never into their side: take 5 reached her hip), palm up and
     // a little toward them, fingers forward and toward them
     const offerGoal = V().copy(P).addScaledVector(u, 0.2).addScaledVector(fwd, 0.32).setY(floor + 0.96), offerN = V().copy(UP).multiplyScalar(0.85).addScaledVector(u, 0.5), offerF = V().copy(fwd).multiplyScalar(0.75).addScaledVector(u, 0.6);
-    const goal = V().copy(offerGoal).lerp(holdGoal, mix), q = handQuat(arm, offerF, offerN).slerp(handQuat(arm, holdF, Nh), mix);
+    const goal = V().copy(offerGoal).lerp(holdGoal, mix), held = handQuat(arm, holdF, Nh);
+    // (a hand that nobody was offered turns straight to how it is held: by way of an offer, the shorter way round changes sides)
+    const q = hh.offered === undefined ? held : handQuat(arm, offerF, offerN).slerp(held, mix);
     const pole = V().copy(fp).multiplyScalar(-0.7).addScaledVector(UP, -0.5).addScaledVector(u, -0.15);
     const from = bonesOf(arm);
     placeHand(arm, holder, goal, q, pole);
