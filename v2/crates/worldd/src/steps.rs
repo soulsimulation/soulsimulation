@@ -11450,7 +11450,7 @@ impl Engine {
                     if let Some(asm) = self.asm.as_mut() {
                         asm.ask_again(crew);
                     }
-                    if why.name == replica::edit::BURIES {
+                    if carried_aside::rests_elsewhere(&why) {
                         let stood = self.stood_in_way(tree, b, parent, (tested, given_up), now);
                         let held = crate::assembly::Stated { refusal: r, tested };
                         let cause = Because::Refused(0);

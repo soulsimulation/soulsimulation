@@ -115,6 +115,15 @@ fn i9242_a_part_over_a_body_that_stays_is_carried_aside_and_set_down() {
     waits("member-wait-fixed-refused-stays", stays);
 }
 
+/// #9242: nobody is in the way, but something lies under the held part and the part would tip on it. Its crew carries it
+/// aside, sets it down there and has its hands free; the place is passed over as ever.
+#[test]
+fn i9242_a_part_that_would_tip_once_its_place_is_given_up_is_carried_aside_and_set_down() {
+    let clear = waits("member-wait-clear-tips", None);
+    let tips = Some((Blocker::Fixed, clear));
+    waits("member-wait-fixed-refused-tips", tips);
+}
+
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
 /// answered once the body has gone and the part rests, and the place is not passed over.
 #[test]
@@ -704,6 +713,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::write(entries.join("yard_post.json"), POST).unwrap();
     fs::write(entries.join("yard_wall.json"), WALL).unwrap();
+    fs::write(entries.join("yard_stone.json"), STONE).unwrap();
     fs::copy(kinds.join("food/apple.json"), entries.join("apple.json")).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
@@ -2244,10 +2254,25 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
                         assert_eq!(got.kind, 1, "{got:?}");
                     }
-                    let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
-                    stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
-                    let got = socket_end(&mut stranger_hand.s);
-                    assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
+                    let tips = tag.ends_with("-tips");
+                    if tips {
+                        // Nobody comes: a stone is laid under the part, 350 mm from its middle toward one carrier.
+                        let (dx, dz) = (x / 1000 - testworld::SITE_X, z / 1000 - testworld::YARD_Z);
+                        let mut stone = match (k.x - f.x).abs() > (k.z - f.z).abs() {
+                            true => ground("yard:stone", dx + 350, dz),
+                            false => ground("yard:stone", dx, dz + 350),
+                        };
+                        let Op::Place { name, .. } = &mut stone else {
+                            unreachable!()
+                        };
+                        *name = 1;
+                        edit_more(&w, &socket, author, &[stone]);
+                    } else {
+                        let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
+                        stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
+                        let got = socket_end(&mut stranger_hand.s);
+                        assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
+                    }
                     assert!(
                         world_since(&w, blocked_at) < Duration::from_secs(9),
                         "it stands there before the ten seconds are up"
@@ -2276,7 +2301,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         replayed_state(&w, &served_copy(&w).0);
                         return blocked_by.expect("a blocked build").1;
                     }
-                    if tag.ends_with("-stays") {
+                    if tips || tag.ends_with("-stays") {
                         let mut decided = None;
                         while where_is(&w, stock).0 != Some(w.ground) || decided.is_none() {
                             let now = looked(served_copy(&w).0.tree());
@@ -2300,7 +2325,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             world_since(&w, blocked_at),
                             flat(lies, Vec3::new(x, 0, z)) / 1000
                         );
-                        assert!(aside.is_some(), "{said:?}");
+                        let words = &aside.unwrap_or_else(|| panic!("{said:?}")).1.words;
+                        assert_eq!(words.contains("it would tip"), tips, "{words}");
                         assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
                         assert_eq!(decided.unwrap().thing, thing, "passed over for the thing");
                         replayed_state(&w, &served_copy(&w).0);
@@ -3805,6 +3831,11 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 /// A post 2.4 m tall that no crew can carry.
 const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
   "geometry": {"bounds_mm": [200, 2400, 200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A stone too high to step over: a long part put down on it off its middle would tip.
+const STONE: &str = r#"{"format": "souls-entry/1", "kind": "yard:stone", "owner": "thing",
+  "geometry": {"bounds_mm": [300, 240, 300]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A low wall, as long as the places beside a body are searched along one line.
