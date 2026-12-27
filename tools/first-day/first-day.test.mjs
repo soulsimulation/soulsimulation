@@ -113,7 +113,7 @@ test('#11402: a greeting counts over the head, on the Soul\'s own open card or a
 test('a part of the stream asked for before it is written is named as that in the report, with the end of its address', () => {
   const heard = {}, w = watchConsole({ on: (what, fn) => { heard[what] = fn; } }), part = `/s/w/x/views/${'a'.repeat(180)}/g/${'b'.repeat(64)}/12`;
   heard.response({ status: () => 404, url: () => `https://x${part}` });
-  assert.match(w.errors[0], /^404 \/s\/w\/x\/views\/a+…a*\/g\/b+\/12$/);
+  assert.match(w.errors[0], /^404 \/s\/w\/x\/views\/a+…b+\/12$/);
   const said = (consoleErrors) => findingsOf([{ id: 'S6', title: 'x', checks: [], consoleErrors }], { repro: () => 'r' }).find((x) => /console error/.test(x.title)).expected;
   assert.match(said(w.errors), /404 on \/views\/.*still missing after 10 s/);
   assert.equal(said(['404 /things.json']), 'No console errors.');

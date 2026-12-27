@@ -29,7 +29,7 @@ export function watchConsole(page) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e.message ?? e).slice(0, 300)}`));
   // which address failed, its path only (a console 404 does not say); a long one keeps its end, which names the part
-  const cut = (path) => (path.length > 160 ? `${path.slice(0, 80)}…${path.slice(-79)}` : path);
+  const cut = (path) => (path.length > 160 ? `${path.slice(0, 100)}…${path.slice(-59)}` : path);
   page.on('response', (r) => { if (r.status() >= 400) { try { errors.push(`${r.status()} ${cut(new URL(r.url()).pathname)}`); } catch { /* not a URL */ } } });
   return { errors, since: (n) => errors.slice(n) };
 }
@@ -49,16 +49,16 @@ export function pageState(page) {
     const speech = (v?.speech ?? []).slice(-12).map((x) => ({ soul: x.from?.soulId ?? null, who: x.from?.name ?? null, text: x.text ?? null, tick: x.tick }));
     // #11402: what of it can be read on the screen, and where (a bubble over the head, the open card, a subtitle), and over whose head a
     // mark says that they speak (the bubble itself, else the dot)
-    const readable = (el, within = null) => {
-      const r = el.getBoundingClientRect(), w = within?.getBoundingClientRect() ?? { top: 0, left: 0, bottom: innerHeight, right: innerWidth };
-      return r.height > 0 && r.bottom > Math.max(0, w.top) && r.top < Math.min(innerHeight, w.bottom) && r.right > Math.max(0, w.left) && r.left < Math.min(innerWidth, w.right)
-        && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const readable = (el, ...within) => {   // at least half a line of it, inside the screen and every box it scrolls in
+      const r = el.getBoundingClientRect(), boxes = [{ top: 0, left: 0, bottom: innerHeight, right: innerWidth }, ...within.map((w) => w.getBoundingClientRect())];
+      const high = Math.min(r.bottom, ...boxes.map((b) => b.bottom)) - Math.max(r.top, ...boxes.map((b) => b.top)), wide = Math.min(r.right, ...boxes.map((b) => b.right)) - Math.max(r.left, ...boxes.map((b) => b.left));
+      return r.height > 0 && wide > 0 && high > Math.min(r.height, 16) / 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     };
     const over = (what) => [...document.querySelectorAll(`.world-speech-bubble > ${what}`)].filter((el) => readable(el)).map((el) => ({ soul: el.parentElement.dataset.soulId, text: el.textContent }));
     const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim(), bubbles = over('[data-speech-popup]');
     const shown = {
       words: [...bubbles.map((x) => ({ where: 'above', ...x })),
-        ...[...document.querySelectorAll('.human-panel .dlg-lines > li')].filter((li) => readable(li, li.parentElement)).map((li) => ({ where: 'card',
+        ...[...document.querySelectorAll('.human-panel .dlg-lines > li')].filter((li) => readable(li, li.parentElement, li.closest('.human-panel'))).map((li) => ({ where: 'card',
           of: li.closest('.human-panel').querySelector('#soul-card-name')?.textContent?.trim() ?? null, who: li.querySelector('b')?.textContent ?? null, text: own(li) })),
         ...[...document.querySelectorAll('.subtitles p > span')].filter((el) => readable(el)).map((el) => ({ where: 'subtitle',
           who: el.querySelector('b') ? own(el.querySelector('b')).replace(/:$/, '') : null, text: own(el) }))],

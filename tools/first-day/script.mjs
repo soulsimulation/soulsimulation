@@ -37,7 +37,7 @@ export const EXPLORE = [
   { id: 'E6', simple: true, ask: 'Sit in an armchair.', expect: 'The Soul is sitting in an armchair (seated, in the chair).', checks: ['moved', 'seated'] },
   { id: 'E7', ask: 'Dance for a minute.', expect: 'The Soul dances (moving its body to a rhythm) and keeps dancing for about a minute.', checks: ['activity'], watchSec: 70 },
   { id: 'E8', ask: 'Exercise.', expect: 'The Soul exercises: at the outdoor gym (pull-up bar, dumbbells, mat) or doing a visible workout.', checks: ['activity'] },
-  { id: 'E9', simple: true, ask: 'Say hello to someone.', expect: 'The Soul greets another Soul nearby: a speech bubble with a greeting, ideally facing them.', checks: ['spoke'] },
+  { id: 'E9', simple: true, ask: 'Say hello to someone.', expect: 'The Soul greets another Soul nearby, ideally facing them. Words such as "hello" can be read in one place: in a bubble above the Soul, on the Soul\'s open card at the side, or as a subtitle with the Soul\'s name. While it speaks, the bubble or a small coloured dot stands over its head.', checks: ['spoke', 'shown'] },
   { id: 'E10', ask: 'Go explore the town.', expect: 'The Soul walks off through the town, clearly a long way from where it started.', checks: ['moved', 'far'] },
   { id: 'E11', ask: 'Look around a building.', expect: 'The Soul walks to a building and goes inside or around it.', checks: ['moved'] },
 ];
