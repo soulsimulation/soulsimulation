@@ -597,15 +597,21 @@ fn a_timer_never_swings_it_through_a_soul(t: Hinged) {
 
 /// #8354: a walk sent, while the page still draws the leaf turning (its looks' `over_us` after the open lands), to end
 /// in its swing is refused `in-the-swing`, saying when to walk there again; once the drawn turn is over, the same walk
-/// goes.
-fn a_walk_into_the_drawn_turn_is_refused(t: Hinged) {
+/// goes. #11383: only one that would be there before that turn is over: from `far` off it sets out at once, and ends
+/// there.
+fn a_walk_into_the_drawn_turn_is_refused(t: Hinged, far: bool) {
     let edge = (0..2_000)
         .rev()
         .step_by(10)
         .find(|k| in_swing(t, off_hinge(*k, *k), true))
         .unwrap();
     let into = off_hinge(edge - 300, edge - 300);
-    let (run, _) = door_world_as(t, "drawn", off_hinge(900, -700), at2(), true);
+    // Clear of the swing, 0.6 m from there; or 2.4 m off, more than a walk goes in 0.9 s.
+    let (tag, second) = match far {
+        false => ("drawn", off_hinge(edge + 150, edge + 150)),
+        true => ("drawn-far", at2()),
+    };
+    let (run, _) = door_world_as(t, tag, off_hinge(900, -700), second, true);
     let world = run.world.as_ref().unwrap();
     let send = |tick, sequence, soul, verb: &str, target, parameters| {
         let (reply, rx) = std::sync::mpsc::channel();
@@ -642,6 +648,13 @@ fn a_walk_into_the_drawn_turn_is_refused(t: Hinged) {
     run_to(tick + 25);
     let early = ended(&walk);
     println!("#8354 {} walk into the drawn turn: {early:?}", t.kind);
+    if far {
+        assert!(!matches!(early, Some(Err(_))), "it sets out: {early:?}");
+        run_to(tick + 120);
+        let there = early.or_else(|| ended(&walk));
+        assert!(matches!(there, Some(Ok(_))), "it goes: {there:?}");
+        return;
+    }
     let Some(Err(name)) = early else {
         panic!("refused: {early:?}")
     };
@@ -776,12 +789,22 @@ fn i8354_garden_gate_a_timer_never_swings_it_through_a_soul() {
 
 #[test]
 fn i8354_door_a_walk_into_the_drawn_turn_is_refused_until_it_has_turned() {
-    a_walk_into_the_drawn_turn_is_refused(DOOR);
+    a_walk_into_the_drawn_turn_is_refused(DOOR, false);
+}
+
+#[test]
+fn i11383_door_a_walk_from_farther_off_than_the_turn_lasts_goes() {
+    a_walk_into_the_drawn_turn_is_refused(DOOR, true);
 }
 
 #[test]
 fn i8354_garden_gate_a_walk_into_the_drawn_turn_is_refused_until_it_has_turned() {
-    a_walk_into_the_drawn_turn_is_refused(GATE);
+    a_walk_into_the_drawn_turn_is_refused(GATE, false);
+}
+
+#[test]
+fn i11383_garden_gate_a_walk_from_farther_off_than_the_turn_lasts_goes() {
+    a_walk_into_the_drawn_turn_is_refused(GATE, true);
 }
 
 /// The tick the second Soul's walk into the swing arrives at, 50 ms each: after the open's move starts, with the leaf
