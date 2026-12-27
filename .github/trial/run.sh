@@ -20,13 +20,13 @@ case "$PART" in
     E="63.5,0,0:53,57.5 63.5,0,0:57.5,-26.5 63.5,0,0:24,-7 63.5,0,0:92,-28 63.5,0,0:23,6 63.5,0,0:57,-10 63.5,0,0:57.2,-21.5"
     for n in 0 200; do for k in 1 2 3; do for side in old new; do echo "== $side, $n about, round $k"; t /tmp/probe-$side $F ../content/kinds 1 6 $n $E; done; done; done | tee /tmp/late/probe.txt ;;
   goals) (cd ..; npm i -g pnpm@10 >/dev/null 2>&1; pnpm install --frozen-lockfile >/tmp/pnpm.log 2>&1 || { a=1; tail -20 /tmp/pnpm.log; })
-    P=tools/walk-gate/src/bin/drive-probe.rs; mkdir -p tools/walk-gate/src/bin; cp ../.github/trial/drive-probe.rs $P
-    t cargo build -q --release -p walk-gate --bin drive-probe; cp target/release/drive-probe /tmp/probe-new
+    P=tools/walk-gate/src/bin/drive-probe.rs; K=crates/sim/src/courses/driven/seek.rs; mkdir -p tools/walk-gate/src/bin; cp ../.github/trial/drive-probe.rs $P
+    for l in 3 8 20; do sed -i "s/^const LINES: usize = .*/const LINES: usize = $l;/" $K; grep '^const LINES' $K; t cargo build -q --release -p walk-gate --bin drive-probe; cp target/release/drive-probe /tmp/probe-new$l; done
     git checkout -q $MAIN -- crates/sim/src crates/worldd/src; t cargo build -q --release -p walk-gate --bin drive-probe; cp target/release/drive-probe /tmp/probe-old
     node ../.github/trial/facts.mjs $(cd ..; pwd) /tmp/facts eden-2026; F=$(ls /tmp/facts/eden-2026.facts.json)
     H=$(python3 -c "import json;print(next('%s,%s'%(t['pose'][0],t['pose'][2]) for t in json.load(open('$F'))['things'] if t.get('id')=='suburb-house-7'))"); echo "suburb-house-7 at $H"
-    E="63.5,0,0:72,16.2 63.5,0,0:120,60 63.5,0,0:$H 63.5,0,0:63.5,-12 63.5,0,90:72,16.2 63.5,0,90:120,60 63.5,0,180:72,16.2 63.5,0,180:120,60 63.5,0,180:$H 63.5,0,270:72,16.2 38,4,0:63.5,0"
-    for k in 1 2; do for side in old new; do echo "== $side, round $k"; t /tmp/probe-$side $F ../content/kinds 1 6 0 $E; done; done | tee /tmp/late/probe.txt ;;
+    E="63.5,0,0:72,16.2 63.5,0,0:120,60 63.5,0,0:$H 63.5,0,0:63.5,-12 63.5,0,0:53,57.5 63.5,0,90:72,16.2 63.5,0,90:120,60 63.5,0,90:53,57.5 63.5,0,180:72,16.2 63.5,0,180:120,60 63.5,0,180:$H 63.5,0,180:53,57.5 63.5,0,270:72,16.2 38,4,0:63.5,0"
+    for side in old new3 new8 new20; do echo "== $side"; t /tmp/probe-$side $F ../content/kinds 1 6 0 $E; done | tee /tmp/late/probe.txt ;;
   quick) t bash tools/ci.sh quick; t cargo clippy -p worldd -p sim --all-targets -- -D warnings; t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; } ;;
   edennew) cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;
   edenold) git checkout -q $MAIN -- crates; cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;
