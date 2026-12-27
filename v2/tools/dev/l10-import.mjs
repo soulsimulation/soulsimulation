@@ -11,13 +11,13 @@ const last = (r) => { try { return JSON.parse(r.stdout.trim().split('\n').at(-1)
 let nth = 0, wrong = 0;
 const running = []; process.on('exit', () => { for (const p of running) if (p.exitCode === null) p.kill('SIGTERM'); });
 // Where the Soul of an empty world stands: nothing may be built on it, so it is where a Soul of the place itself arrives.
-const AT = { 'l10-littlemartians-two': '0,0' };
+const AT = { 'l10-littlemartians-two': '0,0' }, AWAY = { 'l10-littlemartians-two': '15,-25' };
 async function open(of, at = '95,95') {
   const p = spawn('bash', ['v2/tools/dev/run.sh', '--copy', of, ...(of.endsWith('bare.souls.json') ? ['--at', at] : []), '--port', String(Number(base) + 10 * nth++), '--client', client], { stdio: ['ignore', 'pipe', 'pipe'] });
   running.push(p); let said = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { said += d; });
   while (!/^end /m.test(said)) { assert.equal(p.exitCode, null, said.slice(-3000)); await sleep(200); }
   const dir = /^soul {2}(\S+)\/soul look/m.exec(said)[1];
-  return { god: (...w) => last(spawnSync(join(dir, 'god'), w, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28 })), end: async () => { p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); } };
+  return { soul: (...w) => spawnSync(join(dir, 'soul'), w, { encoding: 'utf8', timeout: 300_000, maxBuffer: 1 << 28 }), god: (...w) => last(spawnSync(join(dir, 'god'), w, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28 })), end: async () => { p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); } };
 }
 const plain = (k) => k.split('@')[0];
 const all = (w, k) => { const f = join(out, `${k}.json`); rmSync(f, { force: true }); const a = w.god('export', f); assert.ok(a.ok, JSON.stringify(a).slice(0, 800)); return JSON.parse(readFileSync(f, 'utf8')); };
@@ -33,6 +33,11 @@ for (const name of names) try {
   console.log(`\n== ${name}: ${file.nodes.length} things in the file, ${kinds(file)} kinds, ${looks(file)} looks`);
   const dry = w.god('import', f, '--dry'); console.log('dry ', JSON.stringify({ ok: dry.ok, code: dry.code, say: dry.say }));
   must('a dry run changes nothing', w.god('describe').nodes.length, before);
+  if (AWAY[name]) { // somebody stands where the garden's middle goes: refused whole and named; they walk off, and the same command brings it in
+    const no = w.god('import', f); console.log('stood in the way', JSON.stringify({ ok: no.ok, code: no.code, placed: no.placed, edits: no.edits, detail: no.detail }));
+    must('refused while somebody stands there, and nothing went in', [no.ok, no.placed ?? 0, w.god('describe').nodes.length], [false, 0, before]);
+    const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status, (went.stdout + went.stderr).trim().slice(-400));
+  }
   const t = Date.now(), a = w.god('import', f); console.log(`real ${((Date.now() - t) / 1000).toFixed(1)} s`, JSON.stringify({ ok: a.ok, code: a.code, detail: a.detail, edits: a.edits, placed: a.placed, no_look: a.no_look, no_room: a.no_room?.length, off_land: a.off_land?.length, say: a.say }));
   must('it went through', a.ok, true); must('as many as the dry run said', a.placed, dry.placed);
   const now = all(w, `${name}-now`), have = new Map(); for (const [, p] of places(now)) have.set(p, (have.get(p) ?? 0) + 1);

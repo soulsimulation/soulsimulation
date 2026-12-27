@@ -9,7 +9,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
   ENGINE_WITH: ''
-  CLIENT_WITH: '6dac25d51768d1085c64f4bd9f958b340e85a277'
+  CLIENT_WITH: '5bfb210ca8c391ebb491328363864cdc75b61a25'
 jobs:
   import:
     runs-on: ubuntu-24.04
@@ -64,19 +64,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      - name: The rule, red without its mend and green with it
-        if: ${{ !cancelled() }}
-        working-directory: v2
-        run: |
-          cargo fmt --all -- --check || echo "FORMAT differs"
-          cp crates/worldd/src/buildsafe.rs /tmp/mended.rs; git show e7e319a91aa0fafd45a4c855c63440661104a221:v2/crates/worldd/src/buildsafe.rs > crates/worldd/src/buildsafe.rs
-          if cargo test --locked -p worldd --test as_it_stood > /tmp/red.log 2>&1; then echo "WRONG: green without the mend"; exit 1; fi
-          grep -E "^test |panicked|left|right" /tmp/red.log | tail -14; echo "RED ABOVE, GREEN BELOW"
-          cp /tmp/mended.rs crates/worldd/src/buildsafe.rs
-          cargo test --locked -p worldd --test as_it_stood --test shaped_places 2>&1 | grep -E "^test |panicked|error"
-          cargo test --locked -p gatewayd --test edit_buildsafe 2>&1 | grep -E "^test |panicked|error"
-          cargo test --locked -p worldd --test edit_served along_a_line 2>&1 | grep -E "^test |panicked|error"
-          rustup component add clippy; cargo clippy --locked -p worldd --lib --test as_it_stood -- -D warnings 2>&1 | tail -3
       - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The client, with its own kit and with this engine's replica
         run: |
@@ -93,3 +80,12 @@ jobs:
           done
       - name: Import, the client with its own kit
         run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" pond-village l10-littlemartians-two
+      - name: Under a Soul, this engine
+        if: ${{ !cancelled() }}
+        run: node v2/tools/dev/l10-under.mjs "$RUNNER_TEMP/pinned/client" 9400 "$RUNNER_TEMP/out-under"
+      - name: Under a Soul, with the ground cover let through
+        if: ${{ !cancelled() }}
+        run: |
+          sed -i 's|^        if let Some(shape) = shape {$|&\n            if h <= sim::ground::STEP { continue; }|' v2/crates/worldd/src/buildsafe.rs; git diff --stat; git diff v2/crates | grep '^[+]'
+          (cd v2; cargo build --locked -p worldd -p gatewayd 2>&1 | tail -2)
+          node v2/tools/dev/l10-under.mjs "$RUNNER_TEMP/pinned/client" 9600 "$RUNNER_TEMP/out-under-2"

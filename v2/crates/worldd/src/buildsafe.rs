@@ -590,8 +590,7 @@ pub fn with_buildings(
 /// no box onto a Soul: there is none, and one set later is judged where it stands.
 ///
 /// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
-/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs. One no
-/// higher than a step ([`sim::ground::STEP`]: a path, a painted patch, a lawn) is walked on and buries nobody (#11240).
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
 ///
 /// A set of a thing's part field that would turn the part through a Soul is refused `edit.in-the-swing` first
 /// (#8354, [`crate::swing::edit_clear`]).
@@ -749,9 +748,6 @@ pub fn bounds_clear(
             .filter(|n| n.parent() == ground)
             .and_then(|n| Shape::of(n.fields()));
         if let Some(shape) = shape {
-            if h <= sim::ground::STEP {
-                continue;
-            }
             for (who, at) in &feet {
                 if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
                     let u = Unsafe {
