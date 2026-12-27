@@ -3883,8 +3883,11 @@ fn steer_point(
         (Some(_), _) => (body_where(tree, kinds, to, pose, now)?, 0),
         (None, Some(at)) => (at, 0),
         (None, None) => {
-            let own = (thing.as_ref()).and_then(|n| kinds.get(entry_of(n)));
-            (node_where(tree, kinds, to, now)?, own.map_or(0, half_um))
+            let own = (thing.as_ref()).and_then(|n| entry_in(kinds, tree, n));
+            (
+                node_where(tree, kinds, to, now)?,
+                own.map_or(0, |e| half_um(&e)),
+            )
         }
     };
     let ground = tree.node(tree.handle(vehicle)?)?.parent();
