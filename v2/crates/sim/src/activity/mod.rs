@@ -39,7 +39,8 @@
 //! - **A held move lasts while both stay (0.134 T2).** A role's move whose last phase holds (`hold_hand`) holds until
 //!   a member leaves: then every member's held move is released, so both hands come free, each release goes out
 //!   for viewers as its record again, ended `released`, and the others leave the hold too ([`Activities::leave`]). A walk sent by a member ends it the same
-//!   way ([`Activities::walk_leaves`] names the activity; worldd sends the leave).
+//!   way ([`Activities::walk_leaves`] names the activity; worldd sends the leave). A touch of two ends for both the same
+//!   way while its moves run (#11409).
 //! - **Walking hand in hand (0.135 R1).** In a hold, the first member to walk leads ([`Activities::lead`]): its walk
 //!   does not let go, and the other keeps its place beside it, the width of the kind's two stands apart
 //!   (`v2/docs/moving-group.md`, a walker steering to its place), by its own `souls:follow` order, as a follower
@@ -3225,10 +3226,13 @@ impl Activities {
         // is over and the next hold between them starts.
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
+        // #11409: a touch of two is over for both while its moves run: the other's hand would be out to nobody.
+        let touching = self.touching(moves, activity);
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
                 && (kind.follows.is_some()
+                    || touching
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;
@@ -3401,7 +3405,8 @@ impl Activities {
     }
 
     /// The started activity holding `body` that a walk `body` sends leaves, as a leave does, if any: one in which a
-    /// member's move holds (0.134 T2: holding hands), or one on the beat (T3: a dance).
+    /// member's move holds (0.134 T2: holding hands), one on the beat (T3: a dance), or a touch of two whose moves are
+    /// running (#11409).
     pub fn walk_leaves(&self, moves: &Moves, body: Id) -> Option<Id> {
         let a = *self.holding.get(&body)?;
         let l = self.live.get(&a)?;
@@ -3413,7 +3418,8 @@ impl Activities {
                 .iter()
                 .any(|m| m.body == body && m.role == *f)
         });
-        (kind.beat || follower || l.moves.values().any(|n| held(moves, *n))).then_some(a)
+        let holds = l.moves.values().any(|n| held(moves, *n));
+        (kind.beat || follower || holds || self.touching(moves, a)).then_some(a)
     }
 
     /// Whether a walk `body` sends leads the hold it is in (0.135 R1, walking hand in hand): a hold of two whose
@@ -3472,8 +3478,28 @@ impl Activities {
             .collect()
     }
 
-    /// Releases every member's held move in `activity` (0.134 T2), or only those of `only` (#6491: a pair's), so both
-    /// hands come free, each written for viewers as its record again, ended `released`, caused by `ask`.
+    /// Whether two are in `activity` and nobody else, and what moves of theirs run reach for the other (not a wave, that
+    /// only aims), the activity being over once they are (#11409).
+    fn touching(&self, moves: &Moves, activity: Id) -> bool {
+        let Some(l) = self.live.get(&activity) else {
+            return false;
+        };
+        let [a, b] = &l.node.members[..] else {
+            return false;
+        };
+        let mut run = [(a.body, b.body), (b.body, a.body)]
+            .into_iter()
+            .filter_map(|(of, at)| {
+                let n = *l.moves.get(&of)?;
+                Some(moves.record(n)?.target == at && moves.reaches(n))
+            })
+            .peekable();
+        self.ending.contains(&activity) && run.peek().is_some() && run.all(|r| r)
+    }
+
+    /// Releases every member's held move in `activity` (0.134 T2), or only those of `only` (#6491: a pair's), and both
+    /// moves of a touch of two ([`Activities::touching`]), so both hands come free, each written for viewers as its record
+    /// again, ended `released`, caused by `ask`.
     #[allow(clippy::too_many_arguments)]
     fn let_go(
         &mut self,
@@ -3489,10 +3515,11 @@ impl Activities {
             return Ok(());
         };
         let audience = l.audience;
+        let touching = self.touching(moves, activity);
         let held: Vec<(Id, Instance)> = l
             .moves
             .iter()
-            .filter(|(b, n)| held(moves, **n) && only.is_none_or(|o| o.contains(b)))
+            .filter(|(b, n)| (touching || held(moves, **n)) && only.is_none_or(|o| o.contains(b)))
             .map(|(b, n)| (*b, *n))
             .collect();
         for (body, n) in held {

@@ -313,6 +313,84 @@ fn t2_hands_held_while_both_stay_and_freed_when_either_leaves() {
     );
 }
 
+/// #11409: a touch of two is over as one of them leaves it, or walks off, while the moves run: both moves end then, written
+/// so, and both begin another at once.
+#[test]
+fn i11409_a_touch_broken_off_ends_for_both() {
+    let mut w = touching(2, 0x79);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let greet = |w: &mut World, at: Micros| {
+        let offer = w.offer_to(0, 1, at);
+        let ask = w.ask(1, at);
+        let pair = w
+            .acts
+            .accept(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                &mut w.due,
+                ask,
+                b1,
+                offer,
+            )
+            .expect("accepted");
+        assert_eq!(w.acts.walk_leaves(&w.moves, b0), None, "no move runs yet");
+        let refused = w.begin(at);
+        assert!(refused.is_empty(), "{refused:?}");
+        pair
+    };
+    let mut at = 1_000;
+    for leaver in [0, 1] {
+        let pair = greet(&mut w, at);
+        let last = w.touches().split_off(w.touches().len() - 2);
+        // Before the hands meet.
+        let left = at + (last[0].1 - at) / 2;
+        let _ = w.run(left);
+        assert_eq!(w.acts.walk_leaves(&w.moves, b0), Some(pair));
+        assert_eq!(w.acts.walk_leaves(&w.moves, b1), Some(pair));
+        let before = w.endings().len();
+        let ask = w.ask(leaver, left);
+        let let_go = w
+            .acts
+            .leave(
+                &mut w.tree,
+                &mut w.c,
+                &mut w.moves,
+                &mut w.due,
+                &mut w.mint,
+                ask,
+                [b0, b1][leaver],
+                pair,
+            )
+            .expect("a leave is always accepted");
+        assert_eq!(let_go, left, "let go at once");
+        let ended: Vec<_> = w.endings().split_off(before);
+        let released = |b| (b, Some("released".to_owned()));
+        assert_eq!(
+            ended.iter().cloned().collect::<BTreeSet<_>>(),
+            BTreeSet::from([released(b0), released(b1)]),
+            "both moves are written as ended, each once"
+        );
+        assert_eq!(ended.len(), 2);
+        assert!(w.moves.is_empty() && w.acts.members(pair).is_none());
+        assert!(w.free(b0) && w.free(b1), "both arms free");
+        at = left + 1;
+    }
+    let pair = greet(&mut w, at);
+    let _ = w.run(at + LASTS);
+    let refused = w.acts.finish(
+        &mut w.tree,
+        &mut w.c,
+        &mut w.moves,
+        &mut w.due,
+        &mut w.mint,
+        at + LASTS,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert!(w.acts.members(pair).is_none(), "a whole one ends by itself");
+    assert_eq!(w.endings().len(), 6 + 4, "and no end of it is written");
+}
+
 /// 0.135 R1, walking hand in hand: in a hold, the first member to walk leads (its walk does not let go), and the other
 /// follows beside it, half a metre to its side, by its own order (`following`); the other's walk still lets go. A
 /// restart ends the hold for both at its first tick (its hands came apart: moves are not stored), each member leaving

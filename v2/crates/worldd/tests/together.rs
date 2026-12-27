@@ -3940,3 +3940,42 @@ fn two_dance_on_after_a_restart_without_an_order() {
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
     run.stop();
 }
+
+/// #11409: Souls 1 and 2 shake hands, and Soul 2 breaks it off: it leaves, and the next time it walks off. Soul 1's hand is
+/// not out for the rest of it: its move is written as ended with the other's, and the next handshake begins at once.
+#[test]
+fn i11409_a_handshake_broken_off_ends_for_both() {
+    let run = serve("broken-off");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let both = BTreeSet::from([soul(1), soul(2)]);
+    let stood = at(2);
+    for walks in [false, true] {
+        let (ended, lefts, touches) = (run.ended().len(), run.lefts(), run.touches().len());
+        let greeting = run.created(&a.offer(HANDSHAKE, 2).expect("offered"));
+        b.act("activity:accept", Some(greeting), &[])
+            .expect("accepted");
+        assert_eq!(run.touches().len(), touches + 2, "both hands go out");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(run.ended().len(), ended, "it goes on");
+        let to = walk_to(stood.x, stood.z + 200_000);
+        let off = match walks {
+            false => b.act("activity:leave", Some(greeting), &[]),
+            true => b.act("eden:walk", Some(ground()), &[(1, to)]),
+        };
+        off.expect("Soul 2 breaks it off");
+        let over = run.ended().split_off(ended);
+        println!("i11409: broken off, walking {walks}: {over:?}");
+        let who: BTreeSet<Id> = over.iter().map(|e| e.0).collect();
+        assert_eq!(who, both, "both moves end");
+        assert!(over.iter().all(|(_, how)| how == "released"));
+        assert_eq!(run.lefts(), lefts + 2, "it is over for both");
+    }
+    let (ended, touches) = (run.ended().len(), run.touches().len());
+    let again = run.created(&a.offer(HANDSHAKE, 2).expect("offered again"));
+    b.act("activity:accept", Some(again), &[])
+        .expect("accepted again");
+    assert_eq!(run.touches().len(), touches + 2, "both hands go out again");
+    std::thread::sleep(Duration::from_millis(2_600));
+    assert_eq!(run.ended().len(), ended, "a whole one is not cut short");
+    run.stop();
+}
