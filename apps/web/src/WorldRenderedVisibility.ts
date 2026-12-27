@@ -44,6 +44,11 @@ export class WorldRenderedVisibility {
     for(const root of this.roots){flushMatrices(root);if(root.parent&&!this.visible(root.parent))continue;root.traverseVisible(o=>{if((o as THREE.Mesh).isMesh&&o.userData.cameraTransparent!==true&&!seen.has(o)){seen.add(o);this.objects.push(o);}});}
     this.instances.retain(this.objects);
   }
+  /** #11356: `prepare` with the meshes already found (WorldSceneNear.ts): what is asked meets `objects` alone; what is kept of
+   * any mesh of `all` stays kept. */
+  list(roots:readonly THREE.Object3D[],objects:readonly THREE.Object3D[],all?:readonly THREE.Object3D[]){
+    this.clearDecisions();this.gridded=false;this.hits.length=0;this.roots=[...new Set(roots)];this.objects=[...objects];if(all)this.instances.retain(all);
+  }
   /** A fresh speech batch owns no visibility decision from the previous frame.
    * Keep only geometry accelerators, which revalidate their inputs on every
    * query. A replaced root set releases even those old geometry references. */

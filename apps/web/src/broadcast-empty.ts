@@ -46,6 +46,13 @@ export const EMPTY = {
   floor: .7,
   /** Seconds between measures, and how long a shot may have nothing to see before it is left. */
   every: .25, hold: 2,
+  /** #11356: on a page that draws few pictures a second, seconds between measures: `few` of its slow frame times, within
+   *  these bounds; the shorter one after a bad measure. */
+  few: 15, slow: [.5, 1],
+  /** #11356: ms of one picture after which a measure begins no further piece (what is left is done in the next ones; the
+   *  last piece makes it about 4), and the frame time (s) after
+   *  which a picture is left out, never two running. */
+  ms: 3, late: .05,
   /** #7964: a Soul is in view when it spans this share of the frame's height (a body a viewer can make out); a frame with
    *  none in view is an establishing beat of at most `establish` s. */
   least: .04, establish: 4,
@@ -138,9 +145,10 @@ export class EmptyWatch {
   private since: number | null = null;
   private at = -Infinity;
   /** Whether a measure is due at `now` (seconds). */
-  due(now: number): boolean { return now - this.at >= EMPTY.every || now < this.at; }
+  due(now: number, every = EMPTY.every): boolean { return now - this.at >= every || now < this.at; }
+  /** A measure begins at `now`. */
+  begins(now: number): void { this.at = now; }
   update(now: number, key: string, why: EmptyWhy | null): boolean {
-    this.at = now;
     if (key !== this.key) { this.key = key; this.since = null; }
     if (!why) { this.since = null; return false; }
     this.since ??= now;
@@ -149,8 +157,9 @@ export class EmptyWatch {
   reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
 }
 
-/** #7924: whether the page keeps time: the p95 of its frame times over the last `window` s is at most `p95` s. The
- *  empty-shot check (and its gathering of the drawn meshes) runs only while it does, so a slow device never pays it. */
+/** #7924: whether the page keeps time: the p95 of its frame times over the last `window` s is at most `p95` s. #11356: a page
+ *  that does not is measured less often. What spares a slow device the cost is the time a measure may take of one picture
+ *  (EMPTY.ms); until then such a page, and any of 30 pictures a second, was never measured. */
 export const PACE = { window: 2, p95: .033, least: 10 };
 export class FramePace {
   private readonly at: number[] = [];
@@ -158,10 +167,13 @@ export class FramePace {
   private last: number | null = null;
   /** The p95 frame time over the window at the last frame (seconds; 0 before there are `least` frames). */
   p95 = 0;
+  /** Whether this picture is one to do no work in: the last one took over EMPTY.late s, and work was done in it. */
+  spare = false;
   /** Each frame's clock (seconds); returns whether the page keeps time now. */
   frame(now: number): boolean {
     if (this.last !== null && now > this.last) { this.at.push(now); this.dt.push(now - this.last); }
     else if (this.last !== null && now < this.last) { this.at.length = this.dt.length = 0; }
+    this.spare = this.last !== null && now - this.last > EMPTY.late && !this.spare;
     this.last = now;
     let k = 0; while (k < this.at.length && now - this.at[k] > PACE.window) k++;
     if (k) { this.at.splice(0, k); this.dt.splice(0, k); }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
+import { SceneNear } from '../src/WorldSceneNear.ts';
 import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
@@ -94,7 +95,7 @@ test('#7924: the rule on the drawn scene\'s depths', () => {
   assert.equal(w.update(3.6, 'other', 'near'), false, 'another framing starts again');
 });
 
-test('#7924: the check runs only while the page keeps time (frame-time p95 over the last 2 s at most 33 ms)', async () => {
+test('#7924, #11356: a page keeps time while the p95 of its frame times over the last 2 s is at most 33 ms; one that does not still leaves a covered shot', async () => {
   const p = new FramePace();
   for (let i = 0; i <= 120; i++) assert.equal(p.frame(i / 60), true, '60 fps keeps time');
   let slowAt = NaN;
@@ -104,13 +105,33 @@ test('#7924: the check runs only while the page keeps time (frame-time p95 over 
   let back = NaN;
   for (let i = 1; i <= 240; i++) if (p.frame(6 + i / 60) && Number.isNaN(back)) back = i / 60;
   assert.ok(back > 0 && back <= PACE.window + .05, `back to 60 fps: open again within the window (${back})`);
-  // a Soul behind a wall on a page at 15 fps: never measured, never left; the gate's state is on the page
+  // a Soul behind a wall: left at 30 and at 15 pictures a second, too; the gate's state is on the page
   const g = globalThis as unknown as { __soulsBroadcastEmptyGate?: { paced: boolean; p95Ms: number } };
-  const r = await film([wall()], 8, 15);
-  assert.ok(r.on !== null, 'the planner filmed the Soul');
-  assert.equal(r.left, null, 'a slow page is not asked for the check');
-  assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
-  assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms > 33);
+  for (const fps of [30, 15]) {
+    const r = await film([wall()], 12, fps);
+    assert.ok(r.on !== null, 'the planner filmed the Soul');
+    assert.ok(r.left !== null && r.left - r.on! < EMPTY.hold + 3, `${fps} fps: left ${r.left === null ? 'never' : (r.left - r.on!).toFixed(1) + ' s after it began'}`);
+    assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
+    assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms >= 33);
+  }
+  // (a picture after a late one is left out, never two running)
+  const q = new FramePace(), spared: boolean[] = [];
+  for (let i = 0; i < 8; i++) { q.frame(i < 4 ? i / 60 : 1 + i / 10); spared.push(q.spare); }
+  assert.deepEqual(spared, [false, false, false, false, true, false, true, false]);
+});
+
+test('#11356: the scene near a shot is listed in pieces that end in time, and answers as the whole scene does', () => {
+  // (a town of 4,000 things, a few of them between the lens and the Soul)
+  const root = new THREE.Group(), box = new THREE.BoxGeometry(1, 1, 1), stuff = new THREE.MeshBasicMaterial();
+  for (let i = 0; i < 4000; i++) { const m = new THREE.Mesh(box, stuff); m.position.set((i % 80) * 3 - 118.6, 1 + i % 3, Math.floor(i / 80) * 3 - 74.3); root.add(m); }
+  root.updateMatrixWorld(true);
+  const eye = [4, 1.6, 6], far = 9, soul = [-1, 0, 0], pose = { position: eye, target: [-1, 1.2, 0], fov: 45 } as never, near = new SceneNear(), whole = new WorldRenderedVisibility(); whole.prepare([root]);
+  const real = performance.now; let clock = 0, pieces = 0; performance.now = () => (clock += 0.5);
+  try { near.begin([root], eye, far, [[soul[0], 1.2, soul[2]]], 1.2); while (!near.ready(clock + EMPTY.ms)) pieces++; } finally { performance.now = real; }
+  assert.ok(pieces >= 3, `${pieces} pieces`);
+  assert.deepEqual(near.seen.depths(pose, 16 / 9, COVER_GRID, far), whole.depths(pose, 16 / 9, COVER_GRID, far));
+  const points = { a: { p: soul, yaw: 0, points: bodyPoints(soul, 1.75, eye) } } as never;
+  assert.equal(near.seen.seen(pose, ['a'], points), whole.seen(pose, ['a'], points));
 });
 
 // #7964: a speaker on its stand between the lens and the Soul, covering its body with its head beside it (the studio shot

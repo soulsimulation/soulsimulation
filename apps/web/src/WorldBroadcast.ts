@@ -20,6 +20,7 @@ import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
+import { SceneNear } from './WorldSceneNear.ts';
 import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
@@ -229,6 +230,9 @@ const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownR
 /** The camera's cost per frame is kept for this many frames; with `?camera-log=1` (the reel) a five-minute take whole. */
 const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-log') === '1' ? 20_000 : 600;
 
+/** One measure of the picture on screen (broadcast-empty.ts emptyWhy; `all`: no Soul filmed but the first is hidden). */
+interface Measured { depths: number[]; lead: boolean | null; souls: boolean; cover: number; across: number; all: boolean; subject: number }
+const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
 /** A presentation-only camera over the same public take frame the viewer draws.
  * Recorded activities nominate shots; selection/private intention never does.
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
@@ -328,10 +332,15 @@ export class WorldBroadcast {
   private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
   private readonly empty = new EmptyWatch();
-  private emptyPrepared = -Infinity; private emptyRoots = 0;
+  /** #11356: the measure going on, over as many pictures as its time takes: of which framing, begun with the lens where, how far
+   *  that may have moved since, and what is left of it once the scene near it is listed (`near`). */
+  private measuring: { key: string; eye: readonly number[]; room: number; who: ReadonlySet<string>; rest: Generator<void, Measured> | null } | null = null;
+  /** The scene near the lens as listed last, used again for up to a second. */
+  private around: { key: string; eye: readonly number[]; room: number; who: ReadonlySet<string>; far: number; t: number } | null = null;
+  private readonly near = new SceneNear(); private lensAt: { p: readonly number[]; t: number } | null = null; private bad = false; private bareAt = -Infinity;
   /** #7964: the Souls drawn this frame (their page ids), for whether any is in view. */
   private people: readonly string[] = [];
-  /** #7924: the page's frame times: the check runs only while it keeps time. */
+  /** #7924: the page's frame times: one that does not keep time is measured less often. */
   private readonly pace = new FramePace();
   /** P7f: the view the arrival camera already shows (arrival-shot.ts: the phone's poster, LiveWorld's first frames), or null.
    *  The first tour shot is then that view's opening push from k = 0 (WorldTour.openingMove), even when the arrival is
@@ -455,7 +464,7 @@ export class WorldBroadcast {
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
-    this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
+    this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.measuring = this.around = this.lensAt = null; this.bad = false; this.near.reset(); this.round = null; this.trackPrepared = -Infinity;
   }
 
   /** The shot for this frame, its aim lifted toward the horizon (C1, broadcast-horizon.ts). */
@@ -499,51 +508,84 @@ export class WorldBroadcast {
     if (out?.pose && e && wallSeconds - this.sharedAt >= .5) { this.sharedAt = wallSeconds;
       const l = ((globalThis as unknown as { __soulsBroadcastShare?: { t: number; key: string; beat: string; aspect: number; share: number }[] }).__soulsBroadcastShare ??= []);
       l.push({ t: Date.now() / 1000, key: this.framing!.key, beat: this.framing!.beat ?? this.framing!.path, aspect: Math.round(aspect * 100) / 100, share: Math.round(heightShare(out.pose, aspect, e.p, e.activity === 'sit' ? 1.35 : 1.75) * 1000) / 1000 }); if (l.length > 600) l.shift(); }
-    // (#7924: only while the page keeps time; its state in `__soulsBroadcastEmptyGate`)
+    // (#7924: its state in `__soulsBroadcastEmptyGate`)
     const paced = this.pace.frame(wallSeconds);
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
-    // (#7964: a page that does not keep time still measures where the Souls are on the frame, with no ray: an empty wide
-    // costs it nothing to leave)
-    if (out?.pose && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
-      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced ? renderRoots : []);
+    if (out?.pose && this.framing && emptyMode() !== 'off') {
+      const t = performance.now(), worked = this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, renderRoots, paced);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
-      const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
+      if (worked) { const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift(); }
     }
     return out;
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
    *  s is left at once: the director rejects its choice and draws the next, with no MIN_CUT hold on a blank frame. */
-  private watchEmpty(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]) {
+  private watchEmpty(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[], paced: boolean): boolean {
     // (#7964: with nobody in the world a view is all there is)
-    if (!this.people.length) return;
-    // (cost, #7924: the drawn meshes are gathered again at most once a second, on a frame of their own; a measure is
-    // then one query (one bounds pass, its dear part) for its 15 rays and the lines to the lead's body and the Souls in
-    // view, on the matrices of the frame last drawn, not a fresh walk of the whole scene. A shot of Souls asks only what
-    // is near the lens: its rays end at EMPTY.near; a view's reach for a facade. With no roots (a page that does not keep
-    // time) only where the Souls fall on the frame is measured.)
-    const rays = roots.length > 0;
-    if (rays && (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
-    const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
-    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
-    const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
-    // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
-    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
-    const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined;
-    const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
-    // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
-    // Souls casts its rays that far, no further than EMPTY.near short of it)
-    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const far = framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
+    if (!this.people.length) return false;
+    // (cost, #11356: the part of the scene the lens can meet is listed first, then its rays are cast, on the matrices of the
+    // frame last drawn; both in pieces, EMPTY.ms of a picture at most and none in one that follows a late one)
+    const at = pose.position, was = this.lensAt, away = (p: readonly number[]) => Math.hypot(at[0] - p[0], at[1] - p[1], at[2] - p[2]);
+    const pace = was && now > was.t ? Math.min(10, away(was.p) / (now - was.t)) : 0; this.lensAt = { p: [at[0], at[1], at[2]], t: now };
+    if (this.measuring && (this.measuring.key !== framing.key || away(this.measuring.eye) > this.measuring.room)) this.measuring = null;
+    // (#7964: that nobody is in the frame costs no ray: a slow page finds it as soon as another)
+    if (!paced && roots.length && (now - this.bareAt >= EMPTY.every || now < this.bareAt)) { this.bareAt = now;
+      if (!this.inFrame(pose, frame, aspect).length) { this.measuring = null; this.judged(this.measure(pose, framing, frame, aspect, null).next().value as Measured, pose, framing, now, paced); return true; } }
+    if (!this.measuring) {
+      const [least, most] = EMPTY.slow;
+      if (!this.empty.due(now, paced || !roots.length ? EMPTY.every : this.bad ? least : Math.min(most, Math.max(least, EMPTY.few * this.pace.p95)))) return false;
+      this.empty.begins(now);
+      // (with no roots only where the Souls fall on the frame is measured)
+      if (!roots.length) { this.judged(this.measure(pose, framing, frame, aspect, null).next().value as Measured, pose, framing, now, paced); return true; }
+      const who = new Set([...this.inFrame(pose, frame, aspect).slice(0, EMPTY.look).map(f => f.x), ...framing.souls.filter(x => frame[x])]), room = 1 + pace;
+      const far = this.reachOf(pose, framing, frame).far, old = this.around;
+      if (old && old.key === framing.key && now >= old.t && now - old.t < 1 && away(old.eye) <= old.room && far <= old.far && [...who].every(x => old.who.has(x)) && this.near.again()) this.measuring = { ...old, rest: null };
+      else {
+        this.measuring = { key: framing.key, eye: this.lensAt.p, room, who, rest: null }; this.around = { ...this.measuring, far: far + room, t: now };
+        this.near.begin(roots, at, far + 2 * room, [...who].map(x => [frame[x].p[0], frame[x].p[1] + 1.2, frame[x].p[2]]), 1.2 + room);
+      }
+    }
+    if (this.pace.spare) return false;
+    const until = performance.now() + EMPTY.ms, look = this.measuring;
+    if (!look.rest) { if (!this.near.ready(until)) return true; look.rest = this.measure(pose, framing, frame, aspect, look.who); }
+    do { const r = look.rest.next(); if (r.done) { this.measuring = null; this.judged(r.value, pose, framing, now, paced); return true; } } while (performance.now() < until);
+    return true;
+  }
+  /** #7964: the Souls a viewer can make out on the frame, the largest first. */
+  private inFrame(pose: CameraPose, frame: Record<string, SampledEntity>, aspect: number) {
+    return this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
+  }
+  /** How far off the subject is, and how far the measure's rays go. (#7980: what stands between the lens and the subject is
+   *  measured against the subject's own distance; a shot of Souls casts its rays that far, no further than EMPTY.near short
+   *  of it; a view's reach for a facade.) */
+  private reachOf(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>) {
+    const e = framing.souls[0] ? frame[framing.souls[0]] : undefined, p = pose.position;
+    const subject = e ? Math.hypot(e.p[0] - p[0], e.p[1] + tall(e) * .6 - p[1], e.p[2] - p[2]) : Math.hypot(pose.target[0] - p[0], pose.target[1] - p[1], pose.target[2] - p[2]);
+    return { subject, far: framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1 };
+  }
+  /** The measure of one picture, in pieces (`who`: the Souls whose sight is looked for; null: no ray at all). */
+  private *measure(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, who: ReadonlySet<string> | null): Generator<void, Measured> {
+    const { subject, far } = this.reachOf(pose, framing, frame), framed = this.inFrame(pose, frame, aspect);
+    if (!who) return { depths: [], lead: null, souls: framed.length > 0, cover: 0, across: 0, all: true, subject };
+    const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined, head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
+    const sighted = (x: string, b: SampledEntity, short = 0) => this.near.seen.seen(pose, [x], { [x]: { p: [b.p[0], b.p[1], b.p[2]], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } }) >= EMPTY.clear;
+    // (#11329: what lies on the ground they stand on is not in the way)
+    const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
+    const near = this.near.seen, planes: number[] = [], grid = function* (points: typeof EMPTY_GRID, row: number, into?: number[]): Generator<void, number[]> {
+      const out: number[] = []; for (let i = 0; i < points.length; i += row) { const own: number[] = []; out.push(...near.depths(pose, aspect, points.slice(i, i + row), far, ground, own)); into?.push(...own); yield; } return out; };
+    const depths = yield* grid(EMPTY_GRID, 9);
     // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
     // solid in a shot of Souls: most frames meet none and cast no more rays)
-    // (#11329: nor is what lies on the ground they stand on in the way)
-    const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
-    const planes: number[] = [];
-    const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
-      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground, planes) : [];
-      return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
-        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x], EMPTY.about))] as const;
-    });
+    const c = framing.souls.length && acrossShare(depths, subject) > 0 ? yield* grid(COVER_GRID, 12, planes) : [];
+    const lead = !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e); yield;
+    // (#7964: the first few in the frame are looked for on the scene)
+    let souls = false; for (const f of framed.slice(0, EMPTY.look)) { if (who.has(f.x) && sighted(f.x, f.b)) { souls = true; break; } yield; }
+    let all = true; for (const x of filmed) if (x !== id) { if (!sighted(x, frame[x], EMPTY.about)) { all = false; break; } yield; }
+    return { depths, lead, souls, cover: coverShare(depths, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, across: acrossShare(c, subject, planes), all, subject };
+  }
+  /** What a measure of the picture leads to. */
+  private judged({ depths, lead, souls, cover, across, all, subject }: Measured, pose: CameraPose, framing: Framing, now: number, paced: boolean) {
+    const id = framing.souls[0] ?? null;
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
     const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover, across);
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
@@ -551,7 +593,10 @@ export class WorldBroadcast {
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
     // #11329: covered, or another Soul of the shot than its first hidden: the planner cuts away from it as from any bad
     // picture, where it finds a better one
-    if (this.stage) this.stage.spoilt = framing.path === 'planner' && emptyMode() !== 'keep' && (why === 'cover' || !all);
+    // (#11356: where measures are far apart, two running: somebody who walks past is no reason)
+    const bad = why === 'cover' || !all;
+    if (this.stage) this.stage.spoilt = framing.path === 'planner' && emptyMode() !== 'keep' && bad && (paced || this.bad);
+    this.bad = bad;
     const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string; cover: number }[] }).__soulsBroadcastEmpty ??= []);
     log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '', cover: Math.round(cover * 100) / 100 }); if (log.length > 4000) log.shift();
     if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;
