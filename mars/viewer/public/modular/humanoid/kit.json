@@ -956,23 +956,23 @@
      "masc": {
       "file": "parts/top-woman-adventurer.masc.glb",
       "bytes": 247724,
-      "sha256": "8bdfe36d2e398b00f40161c900afc745add2b26559c3ca98356945d8daa41418"
+      "sha256": "3a95fb849d7d3178cba65965b8c683702a1bcdc196909dbe2b09ff58fd2feab6"
      },
      "fem": {
       "file": "parts/top-woman-adventurer.fem.glb",
       "bytes": 247720,
-      "sha256": "c8f5be42df99cc9ca01f2df171f2a7a2493f3dc99c25379f65a35015cc5ca991"
+      "sha256": "5ee4923b0582f68024f1ee3c31e9b067555948c282cd200553d16259cda21c00"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0401,
        -0.2012
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5688,
        0.193
       ],
@@ -981,12 +981,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1456,
        -0.2012
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5688,
        0.195
       ],
@@ -1006,23 +1006,23 @@
      "masc": {
       "file": "parts/top-woman-formal.masc.glb",
       "bytes": 164968,
-      "sha256": "596900a8b4ef38e24084fefa92ec020bd664a5f9af5a8603f250789d2a29a4b1"
+      "sha256": "bd540e1dfff53b3414390b912b60044caf9b9994d495003cc386026d50ce60d7"
      },
      "fem": {
       "file": "parts/top-woman-formal.fem.glb",
       "bytes": 164964,
-      "sha256": "e9c2c3278492d83b58d035b2ffca078bfcb7ac3e7abb34ef7afb8aa860f9cab9"
+      "sha256": "10e540048b178fb9b0786e0e727af2aa7f764d15229c1cd2603177ee540e90d2"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0219,
        -0.011
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5405,
        0.193
       ],
@@ -1031,12 +1031,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1201,
        -0.0163
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5405,
        0.195
       ],
@@ -1056,23 +1056,23 @@
      "masc": {
       "file": "parts/top-woman-medieval.masc.glb",
       "bytes": 201992,
-      "sha256": "2c1cfa3f0fd82658ed842b9bb7f6a9fd79cf67487d304aeabe111f292ba38947"
+      "sha256": "d0ab0e6422dbfcaf615ac15bb25bb98052be91819fbf894a4dc8a8f20d13347a"
      },
      "fem": {
       "file": "parts/top-woman-medieval.fem.glb",
       "bytes": 201992,
-      "sha256": "b3e2b3942d397eaddc992a4c45c1e6ba993b075e2568a558fd9d34f31ff238f1"
+      "sha256": "0d3b425594f961d78855bfce636c7284f3dc5157d06946232e2e08cb481b6c85"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        0.9457,
        -0.0497
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5507,
        0.193
       ],
@@ -1081,12 +1081,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.0586,
        -0.0477
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5541,
        0.2055
       ],
@@ -1106,23 +1106,23 @@
      "masc": {
       "file": "parts/top-woman-punk.masc.glb",
       "bytes": 190316,
-      "sha256": "44cc340726903a70942d9014ae0e444a205b82c04263279816fb7eed42b4cc96"
+      "sha256": "57c201238833b845e346ef9f46c98fdc95f3b95d4142dc4a5bdc84ebd3bc1402"
      },
      "fem": {
       "file": "parts/top-woman-punk.fem.glb",
       "bytes": 190316,
-      "sha256": "d3573da2f2ab824a0a960813f5d73cbcce3117164fba8f68cbdca3919724fa12"
+      "sha256": "9c7eca5fe2743d1b083c8802f2bd62135179dc6b81603d77ba84a92f53e33bb2"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0288,
        -0.0157
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5403,
        0.193
       ],
@@ -1131,12 +1131,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.132,
        -0.0214
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5403,
        0.195
       ],
@@ -1156,23 +1156,23 @@
      "masc": {
       "file": "parts/top-woman-scifi.masc.glb",
       "bytes": 203248,
-      "sha256": "ea2b37ed971cf04b30b93bb560489fe29560b206e88a60357733b6cfb765d260"
+      "sha256": "225f475e0e872dfedff5ae4409a1452e23376b84212d036d8629360c9ff879fa"
      },
      "fem": {
       "file": "parts/top-woman-scifi.fem.glb",
       "bytes": 203248,
-      "sha256": "ac318347d156ce9478bf69892dc11ad76da3a32bb26dcae6f715310b47d27c5a"
+      "sha256": "699a98730edec54d30e58e42fe651bd9180edcd1ab21007a65b71e3592d009d0"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0193,
        -0.0241
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5405,
        0.193
       ],
@@ -1181,12 +1181,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1245,
        -0.0302
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5423,
        0.195
       ],
@@ -1206,23 +1206,23 @@
      "masc": {
       "file": "parts/top-woman-soldier.masc.glb",
       "bytes": 170336,
-      "sha256": "d5eb482ad03ab6824c154975cca2d3707c124610201cda115f7c31e2df41e825"
+      "sha256": "38d5ad735bff0deed6ebadebb4d3536cca6d19ee948db904539b9f60b964bdcb"
      },
      "fem": {
       "file": "parts/top-woman-soldier.fem.glb",
       "bytes": 170336,
-      "sha256": "52640c4ee8e405a04284bbf3fbbc693ea9d689357fa026cc223fffce4e337db9"
+      "sha256": "8651008f9b898fb2d8016acbebc57352d344a96a64d0a0afe13a91a800db8304"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0223,
        -0.0135
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5402,
        0.193
       ],
@@ -1231,12 +1231,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1331,
        -0.0163
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5476,
        0.195
       ],
@@ -1256,23 +1256,23 @@
      "masc": {
       "file": "parts/top-woman-suit.masc.glb",
       "bytes": 172288,
-      "sha256": "4703bc4775c3585a4b707a9b1211ea1291f98220656cf72c9745804cbd373821"
+      "sha256": "40dfe52e6956129b7eb3f36228b4ec97c59a3929c600a615b020a7b5b90633a9"
      },
      "fem": {
       "file": "parts/top-woman-suit.fem.glb",
       "bytes": 172288,
-      "sha256": "8181d930f9b1e1293f0bb489aa245d1b45af1d09fddea6cac16566f4786ce55a"
+      "sha256": "dbbdf11ff00193f3ee020b9b9aca7fa1b891a79d23b7f2c34be650f536790bbf"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0262,
        -0.024
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5405,
        0.193
       ],
@@ -1281,12 +1281,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1309,
        -0.0262
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5405,
        0.195
       ],
@@ -1306,23 +1306,23 @@
      "masc": {
       "file": "parts/top-woman-witch.masc.glb",
       "bytes": 176936,
-      "sha256": "c4eb36075a0c09cacc23dc562f44769d2bc4b06f95a90d2fe73a651efe5f4ea1"
+      "sha256": "0c79c484918de51bac80325ac1630f92acaa4995a2ba32406cc72bf324c24d17"
      },
      "fem": {
       "file": "parts/top-woman-witch.fem.glb",
       "bytes": 176936,
-      "sha256": "ed65a2c57fd54bc6a2eeab30bc2845981cf96b810272ff7fc5abab185e91ff0d"
+      "sha256": "62f29f43e6a546f15fe0ac26f01cf26b5372194cfcfcc0d760b0b72586bcd6f8"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7922,
+       -0.8321,
        1.0222,
        -0.011
       ],
       "max": [
-       0.7922,
+       0.8321,
        1.5405,
        0.1931
       ],
@@ -1331,12 +1331,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8247,
        1.1313,
        -0.0163
       ],
       "max": [
-       0.786,
+       0.8247,
        1.5405,
        0.195
       ],
@@ -1356,23 +1356,23 @@
      "masc": {
       "file": "parts/top-woman-worker.masc.glb",
       "bytes": 163392,
-      "sha256": "88942abc9ee99745301a66ca0e4d31e38d886d12bbc7361f4c3c051e3aa7992d"
+      "sha256": "f238f320e36546ebef8ce917ba56a8bd969d8e576abf6683c90427571521f4ed"
      },
      "fem": {
       "file": "parts/top-woman-worker.fem.glb",
       "bytes": 163388,
-      "sha256": "93cf4a198cebd628d4c82aba3b58f047da939d7a3165f20c4a92561884ae514a"
+      "sha256": "bf5492369c4a29043d224117afebff7e60fc637b2c0bfcb2641658907aceee6e"
      }
     },
     "landmarks": {
      "masc": {
       "min": [
-       -0.7921,
+       -0.832,
        1.0402,
        -0.0191
       ],
       "max": [
-       0.7921,
+       0.832,
        1.5405,
        0.193
       ],
@@ -1381,12 +1381,12 @@
      },
      "fem": {
       "min": [
-       -0.786,
+       -0.8246,
        1.1456,
        -0.0197
       ],
       "max": [
-       0.786,
+       0.8246,
        1.5405,
        0.195
       ],
