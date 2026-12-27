@@ -83,6 +83,15 @@ void test('things placed once: sorted per part, moved and removed by id, and bac
   inst.dispose();
 });
 
+void test('a ray that hits a near one in its rounder shape learns whose it is', () => {
+  const inst = new EntityInstancer(), clear = glass(), proto = new THREE.Group(); proto.add(new THREE.Mesh(new THREE.SphereGeometry(), clear)); inst.ensure('lamp', proto); look(0, 0);
+  for (const [id, z] of [['a', 5], ['b', 30], ['c', 10], ['d', 3]] as const) inst.set('lamp', id, new THREE.Vector3(0, 0, -z), 0, 1);
+  drawOrder.round.count = 2; drawOrder.round.within = 20; drawOrder.materials.add(clear); inst.updateBounds();
+  const [pool, round] = inst.group.children as THREE.InstancedMesh[], who = (m: THREE.InstancedMesh) => [...Array(m.count).keys()].map((i) => { const c = inst.copyAt(m, i)!; return [c.id, Math.round(c.box.getCenter(new THREE.Vector3()).z)]; });
+  assert.deepEqual([who(pool), who(round)], [[['b', -30], ['c', -10]], [['a', -5], ['d', -3]]]);
+  drawOrder.round.count = 0; drawOrder.materials.clear(); inst.dispose();
+});
+
 void test('a rounder copy: a coarse ball comes nearer to a ball, a flat face stays flat, colours carry over', () => {
   const ball = new THREE.SphereGeometry(1, 10, 6).toNonIndexed(), box = new THREE.BoxGeometry(2, 2, 2);
   ball.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ball.attributes.position.count * 3).fill(0.25), 3));
