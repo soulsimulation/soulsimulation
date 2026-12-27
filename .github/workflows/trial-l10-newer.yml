@@ -40,19 +40,23 @@ jobs:
       - name: Format, the patch in the log
         if: always()
         working-directory: v2
-        run: cargo fmt --all; git diff | cat
+        run: |
+          cargo fmt --all; git diff | cat
       - name: kinds
         if: always()
         working-directory: v2
-        run: cargo test --locked -p replica --lib kinds:: 2>&1 | tail -80
+        run: |
+          cargo test --locked -p replica --lib kinds:: 2>&1 | tail -80
       - name: The served world
         if: always()
         working-directory: v2
-        run: cargo test --locked -p worldd --test newer_words --test defined_activity --test own_moves 2>&1 | tail -80
+        run: |
+          cargo test --locked -p worldd --test newer_words --test defined_activity --test own_moves 2>&1 | tail -80
       - name: activity
         if: always()
         working-directory: v2
-        run: cargo test --locked -p sim --lib activity:: 2>&1 | tail -40
+        run: |
+          cargo test --locked -p sim --lib activity:: 2>&1 | tail -40
       - name: clippy
         if: always()
         working-directory: v2
@@ -62,4 +66,5 @@ jobs:
       - name: import-eden
         if: always()
         working-directory: v2
-        run: cargo test --locked -p import-eden 2>&1 | tail -40
+        run: |
+          cargo test --locked -p import-eden 2>&1 | tail -40
