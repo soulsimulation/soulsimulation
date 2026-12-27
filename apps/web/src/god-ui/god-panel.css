@@ -119,6 +119,13 @@
 /* 0.133 item 6: Build (BuildBar.tsx), at the foot of the view so the world stays clickable */
 /* world-chrome.css pins every panel card under the HUD; Build sits at the foot instead */
 .gp-card.gp-build { top: auto !important; right: auto; left: 50%; bottom: calc(84px + var(--sa-b, 0px)); transform: translateX(-50%); width: min(420px, calc(100% - 32px)); max-height: none; }
+/* #11117: where both do not fit beside each other (a phone, upright or on its side; a small touch screen) the card of the Soul
+   in view steps aside while Build is open, and comes back as it was when Build closes. The Soul stays followed. */
+@media (max-width: 700px), (pointer: coarse) and (max-width: 1120px) { .human-world:has([data-build-bar]) #soul-panel { display: none; } }
+/* so does the chip that names the Soul, where it stands at the bar's height (world-chrome.css .soul-chip, wide touch screens) */
+@media (min-width: 701px) and (pointer: coarse) { .human-world:has([data-build-bar]) .soul-chip { display: none; } }
+/* a phone on its side: Build at the very foot, with all the height there is under the bar at the top */
+@media (pointer: coarse) and (max-height: 480px) { .human-world:not(.has-advanced) .world-viewer > .gp-card.gp-build { bottom: calc(8px + var(--sa-b, 0px)); max-height: calc(100% - var(--app-hud-bottom, 50px) - 16px - var(--sa-b, 0px)); box-sizing: border-box; } }
 .gp-build .gp-head { display: flex; align-items: center; gap: 8px; }
 .gp-build .gp-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .gp-build select { max-width: 200px; }

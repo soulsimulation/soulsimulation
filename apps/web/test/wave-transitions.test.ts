@@ -7,6 +7,12 @@ import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-vi
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
 const DT=.05,ID='wave_boundary';
+/** #11159: an arm goes up, and comes down, along a smoothstep of half a second. How far up it is at `t`, 0 to 1, by the times of the waves alone. */
+const smooth=(x:number)=>{const k=Math.max(0,Math.min(1,x));return k*k*(3-2*k);};
+const raised=(t:number,waves:readonly (readonly [number,number])[])=>Math.min(1,waves.reduce((sum,[from,to])=>sum+smooth((Math.min(t,to)-from)/.5)*(1-smooth((t-to)/.5)),0));
+/** The most a palm may move from `t0` to `t1`, m: 0.08 in a tick, as ever, and its share of the arm's way up, 1.5 m (an arm of 0.7 m through
+ *  120 degrees). The steepest tick is 0.15 of the way: 0.30 m, measured 0.27. A tick left out there is 0.5 m, a wave without its way over 1 m. */
+const allowed=(t0:number,t1:number,waves:readonly (readonly [number,number])[])=>.08+1.5*Math.abs(raised(t1,waves)-raised(t0,waves));
 async function glb(file:string){
  const source=readFileSync(new URL('../../../mars/viewer/public/modular/environment/'+file,import.meta.url));
  const len=source.readUInt32LE(12),j=JSON.parse(source.subarray(20,20+len).toString()),bin=source.subarray(20+len);
@@ -23,7 +29,7 @@ async function views(rig:string){
  const v=new HumanViews();v.setTemplates([templates.get(rig)!]);return v;
 }
 const dist=(a:number[],b:number[])=>Math.hypot(...a.map((x,i)=>x-b[i]));
-for(const rig of (process.env.WAVE_RIGS??'casual,punk,woman,kit-masc,kit-fem,kit-masc-low,kit-masc-high,kit-fem-low,kit-fem-high,fallback').split(','))for(const start of [0, .35,1.1,10])for(const duration of [.1,.3,.8,2.4,5])for(const rest of [0,30])test(`wave ${rig} start ${start}s duration ${duration}s rest ${rest}s: full path <=0.08m/50ms`,async()=>{
+for(const rig of (process.env.WAVE_RIGS??'casual,punk,woman,kit-masc,kit-fem,kit-masc-low,kit-masc-high,kit-fem-low,kit-fem-high,fallback').split(','))for(const start of [0, .35,1.1,10])for(const duration of [.1,.3,.8,2.4,5])for(const rest of [0,30])test(`wave ${rig} start ${start}s duration ${duration}s rest ${rest}s: no palm jumps`,async()=>{
  const v=await views(rig),end=start+duration,rows:{t:number;palms:number[][];weight:number}[]=[];
  for(let k=-10;k<=Math.round((duration+2.1)/DT);k++){
   const t=start+k*DT,active=k>=0&&t<end-1e-8;
@@ -32,9 +38,9 @@ for(const rig of (process.env.WAVE_RIGS??'casual,punk,woman,kit-masc,kit-fem,kit
   if(process.env.WAVE_DEBUG)console.log('frame',t-start,'clip',w?.getClip()?.duration,'w',w?.getEffectiveWeight(),v.bones(ID)[ID].arms.map(a=>a.palm));
   rows.push({t,palms:v.bones(ID)[ID].arms.map(a=>a.palm),weight:w?.isRunning()?w.getEffectiveWeight():0});
  }
- let max=0,at=0;for(let i=1;i<rows.length;i++)for(let j=0;j<2;j++){const d=dist(rows[i-1].palms[j],rows[i].palms[j]);if(d>max){max=d;at=rows[i].t-start;}}
- console.log(JSON.stringify({rig,start,duration,rest,maxPalmStep:max,at,firstWeight:rows.find(r=>Math.abs(r.t-start)<1e-8)!.weight}));
- assert.ok(max<=.08,`actual palm step ${max}m/50ms at ${at}s`);
+ let max=0,at=0,over=-1,overAt=0;for(let i=1;i<rows.length;i++)for(let j=0;j<2;j++){const d=dist(rows[i-1].palms[j],rows[i].palms[j]),o=d-allowed(rows[i-1].t,rows[i].t,[[start,end]]);if(d>max){max=d;at=rows[i].t-start;}if(o>over){over=o;overAt=rows[i].t-start;}}
+ console.log(JSON.stringify({rig,start,duration,rest,maxPalmStep:max,at,over,firstWeight:rows.find(r=>Math.abs(r.t-start)<1e-8)!.weight}));
+ assert.ok(over<=0,`a palm moves ${over}m/50ms more than the arm's way at ${overAt}s`);
  assert.equal(rows.find(r=>Math.abs(r.t-start)<1e-8)!.weight,0,'wave begins at zero attained weight');
 });
 
@@ -45,6 +51,8 @@ import {emptyWorld,human} from '../../../mars/viewer/engine/world/factory.ts';
 import {TakeRecorder} from '../../../mars/viewer/engine/take/recorder.ts';
 import {openGround} from '../../../mars/viewer/engine/test/frame-fixtures.ts';
 import type {Take} from '../../../mars/viewer/engine/take/types.ts';
+/** A wave set before step `from` and taken away before step `to` is in the recording a tick later. */
+const drawnWave=(from:number,to:number):[number,number]=>[(from+1)*DT,(to+1)*DT];
 function recordedWave(duration:number){
  const scene=openGround(),w=emptyWorld('wave-history',scene),e=human(ID,0,0);w.entities[e.id]=e;
  const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),all=new TakeRecorder(rt,{rulesVersion:'wave-history'});let rec=new TakeRecorder(rt,{rulesVersion:'wave-history'});const chunks:Take[]=[];
@@ -54,15 +62,15 @@ function recordedWave(duration:number){
 }
 for(const duration of [.1,.3,.8,2.4,5])test(`actual recorded wave ${duration}s: arbitrary seeks, chunks and attained release match full replay`,async()=>{
  await views('casual');const {take,chunks}=recordedWave(duration),full=new TakePeople(take),chunked=new TakePeople(chunks[0]);full.setTemplates([templates.get('casual')!]);chunked.setTemplates([templates.get('casual')!]);
- let max=0,prev:number[][]|undefined;
+ let max=0,over=-1,prev:number[][]|undefined;const waves=[drawnWave(17,17+Math.round(duration/DT))];
  for(let k=10;k<155;k++){
   const t=k*DT,c=chunks.find(c=>k>=c.startTick&&k<=c.startTick+c.ticks)!;full.show(t);chunked.setTake(c);chunked.setWaterHistory(chunks);chunked.show((k-c.startTick)*DT,t);
   const a=full.bones(ID)[ID].arms.map(a=>a.palm),b=chunked.bones(ID)[ID].arms.map(a=>a.palm);
   assert.ok(a.every((p,i)=>dist(p,b[i])<.0003),`chunk matches whole recording at tick${k}`);
-  if(prev)for(let j=0;j<2;j++)max=Math.max(max,dist(prev[j],a[j]));prev=a;
+  if(prev)for(let j=0;j<2;j++){const d=dist(prev[j],a[j]);max=Math.max(max,d);over=Math.max(over,d-allowed(t-DT,t,waves));}prev=a;
   if(k%7===0){const fresh=new TakePeople(c);fresh.setTemplates([templates.get('casual')!]);fresh.setWaterHistory(chunks);fresh.show((k-c.startTick)*DT,t);const f=fresh.bones(ID)[ID].arms;assert.ok(a.every((p,i)=>dist(p,f[i].palm)<.0003),'fresh random seek matches sequential');}
  }
- console.log(JSON.stringify({recordedDuration:duration,fullPathMax:max}));assert.ok(max<=.08,`actual recorded full path ${max}m/50ms`);
+ console.log(JSON.stringify({recordedDuration:duration,fullPathMax:max,over}));assert.ok(over<=0,`a palm of the recording moves ${over}m/50ms more than the arm's way`);
 });
 
 function waveSequence(spans:[number,number][]){
@@ -72,14 +80,14 @@ function waveSequence(spans:[number,number][]){
  return{take:all.finish(),chunks};
 }
 for(const rig of ['casual','woman','kit-masc','kit-fem','fallback'])for(const gap of [2,16,34])test(`rapid wave re-entry ${rig}, gap ${gap*DT}s: no lost outgoing pose, exact chunks and seeks`,async()=>{
- await views(rig);const {take,chunks}=waveSequence([[17,65],[65+gap,113+gap]]),full=new TakePeople(take),part=new TakePeople(chunks[0]);full.setTemplates([templates.get(rig)!]);part.setTemplates([templates.get(rig)!]);let max=0,prev:number[][]|undefined;
+ await views(rig);const spans:[number,number][]=[[17,65],[65+gap,113+gap]],waves=spans.map(s=>drawnWave(...s)),{take,chunks}=waveSequence(spans),full=new TakePeople(take),part=new TakePeople(chunks[0]);full.setTemplates([templates.get(rig)!]);part.setTemplates([templates.get(rig)!]);let max=0,over=-1,prev:number[][]|undefined;
  for(let k=10;k<220;k++){
   const t=k*DT,c=chunks.find(c=>k>=c.startTick&&k<=c.startTick+c.ticks)!;full.show(t);part.setTake(c);part.setWaterHistory(chunks);part.show((k-c.startTick)*DT,t);
   const a=full.bones(ID)[ID].arms.map(a=>a.palm),b=part.bones(ID)[ID].arms.map(a=>a.palm);assert.ok(a.every((p,i)=>dist(p,b[i])<.0003),`rapid chunks equal at${k}`);
-  if(prev)for(let j=0;j<2;j++)max=Math.max(max,dist(prev[j],a[j]));prev=a;
+  if(prev)for(let j=0;j<2;j++){const d=dist(prev[j],a[j]);max=Math.max(max,d);over=Math.max(over,d-allowed(t-DT,t,waves));}prev=a;
   if(k%13===0){const fresh=new TakePeople(c);fresh.setTemplates([templates.get(rig)!]);fresh.setWaterHistory(chunks);fresh.show((k-c.startTick)*DT,t);assert.ok(a.every((p,i)=>dist(p,fresh.bones(ID)[ID].arms[i].palm)<.0003),`rapid random seek equals sequential at${k}, ${rig}, gap${gap}: ${JSON.stringify(a.map((p,i)=>dist(p,fresh.bones(ID)[ID].arms[i].palm)))}`);}
  }
- console.log(JSON.stringify({rapidRig:rig,gap:gap*DT,fullPathMax:max}));assert.ok(max<=.08,`rapid full path ${max}m/50ms`);
+ console.log(JSON.stringify({rapidRig:rig,gap:gap*DT,fullPathMax:max,over}));assert.ok(over<=0,`a palm moves ${over}m/50ms more than the arms' ways`);
 });
 for(const boundary of ['version','gap','ambiguous'])test(`wave history rejects ${boundary} predecessor without inheriting its wave`,()=>{
  const {chunks}=recordedWave(.1),own=structuredClone(chunks[1]),prev=structuredClone(chunks[0]);

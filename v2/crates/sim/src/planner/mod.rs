@@ -768,6 +768,7 @@ enum Input {
         before: Arc<crate::ground::Versions>,
         rebuilt: Box<Rebuilt>,
         part: Arc<Part>,
+        left: crate::walk::town::Left,
     },
 }
 
@@ -810,7 +811,9 @@ impl Thread {
                             before,
                             rebuilt,
                             part,
+                            left,
                         } => {
+                            drop(left);
                             if let Err(name) = planner.install(&before, *rebuilt, &part) {
                                 eprintln!("planner: committed map not installed: {name}");
                             }
@@ -862,13 +865,21 @@ impl Thread {
         }
     }
 
-    /// FIFO map control, before later wants and without an answer batch.
-    pub fn install(&self, before: Arc<crate::ground::Versions>, rebuilt: Rebuilt, part: Arc<Part>) {
+    /// FIFO map control, before later wants and without an answer batch. What the clock's own install `left` goes with
+    /// it, to be let go of on the planner's thread.
+    pub fn install(
+        &self,
+        before: Arc<crate::ground::Versions>,
+        rebuilt: Rebuilt,
+        part: Arc<Part>,
+        left: crate::walk::town::Left,
+    ) {
         if let Some(tx) = &self.wants {
             let _ = tx.send(Input::Map {
                 before,
                 rebuilt: Box::new(rebuilt),
                 part,
+                left,
             });
         }
     }

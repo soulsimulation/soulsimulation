@@ -37,10 +37,12 @@
 //! lifetime, a place's line) is read by that task and already renames the kind. A thing whose kind is missing or bad
 //! still loads, as "unknown kind", keeping its generic state; the store keeps why each refused kind was refused.
 
+pub mod act_words;
 pub mod body;
 pub mod crew;
 pub mod defined;
 pub mod entry;
+pub mod own_moves;
 pub mod parts;
 pub mod place;
 pub mod roams;

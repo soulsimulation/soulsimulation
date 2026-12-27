@@ -67,9 +67,11 @@ ordinary edit.
 
 - **One batch is one edit.** Each verb becomes operations of the world's edit (`replica::edit`, `place`, `move`,
   `set`, `remove`, `link` and the rest), sent as an edit intent and answered once: its `sequence`, or a refusal with
-  its code, the operation that failed and a fix. An edit holds at most 256 operations (`replica::edit::OPS_MOST`,
-  `edit.too-many-operations`) and applies all or none. `batch '<json list>'` sends several operations as one edit; a
-  larger plan (`apply-batch`) is sent as several, in order.
+  its code, the operation that failed and a fix. An edit asks for at most 256 operations (`replica::edit::OPS_MOST`,
+  `edit.too-many-operations`) and applies all or none; the floors, rooms and doors the world adds to its buildings
+  count against a bound of their own (`OPS_WITH_PARTS_MOST`), and that refusal says how many of its operations fit.
+  `batch '<json list>'` sends several operations as one edit; a larger plan (`apply-batch`) is sent as several, in
+  order.
 - **Large edits.** The agents' socket takes no frame over 4,096 bytes (`v2/crates/replica/src/intent_limits.txt`).
   A creator's edit over that (ground tiles, an import) goes by `POST /v2/creator-edit` with the creator's token, up
   to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
@@ -100,6 +102,12 @@ under 5 cm tall, a pair that stood through each other before the edit, parts of 
 world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule. The overlap is
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
+
+The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
+intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
+here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged
+as ever: against a thing the edit doesn't name, `edit.overlaps-thing` stands. From a Soul, a helper or an operator the
+parameter is refused `edit.not-as-it-stood` (`v2/crates/worldd/tests/as_it_stood.rs`).
 
 ## Uploads
 

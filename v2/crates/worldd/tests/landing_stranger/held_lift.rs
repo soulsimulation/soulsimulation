@@ -1,0 +1,88 @@
+// #11174: a lift that somebody holds up ends when its crew asks.
+
+/// Souls 0 and 1 take up the crate, which lies a quarter of a metre beside them, so it is drawn in to them as it goes up.
+/// Soul 2 stands there and does not move. Returned once the world says that the lift waits.
+fn held_up() -> (Case, Id) {
+    let mut c = Case::setup_souls("held-up", |_, text| text, 5, &[], &[]);
+    let at = p(0, 8 * M);
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places();
+    for (i, z) in [(0, front), (1, back)] {
+        c.walk(i, Vec3::new(at.x + 2 * M, 0, at.z + z));
+        c.walk(i, Vec3::new(at.x + M / 4, 0, at.z + z));
+    }
+    let to = Vec3::new(at.x + 600_000, 0, at.z);
+    c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
+    c.aim(2, to);
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    let crew = c.lift_between("crate", invited, false);
+    let waits = Value::Text(Name::new("souls:lift-waiting").unwrap());
+    let end = Instant::now() + Duration::from_secs(10);
+    while !logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .any(|e| e.fields.get(&1) == Some(&crew.to_value()) && e.fields.get(&3) == Some(&waits))
+    {
+        assert!(Instant::now() < end, "Soul 2 holds the lift up");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (c, crew)
+}
+
+/// The crate comes down on nobody, and Soul 2 stands where it `stood`. Where it lies.
+fn lies_clear(c: &Case, stood: Vec3) -> Vec3 {
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the crate never came down");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for hand in 0..3 {
+        assert!(!under(c.at(hand), rest), "on Soul {hand}: {rest:?}");
+    }
+    assert_eq!(c.at(2), stood, "nobody moved Soul 2");
+    rest
+}
+
+/// Souls 0 and 1 walk off, and two others take the crate up from where it lies and carry it away.
+fn others_carry_it(c: &mut Case, rest: Vec3) {
+    for (hand, z) in [(0, 4 * M), (1, 12 * M)] {
+        c.walk(hand, p(6 * M, z));
+    }
+    for (a, b) in [(0, 3), (1, 4)] {
+        c.hands.swap(a, b);
+        c.w.souls.swap(a, b);
+    }
+    c.crew("crate", rest, &crate_entry());
+    c.carry(Vec3::new(-2 * M, 0, 0));
+}
+
+/// #11174: a lift that somebody holds up ends when one of its crew asks to set the load down, however long they stand
+/// there. Before, the set-down waited for them.
+#[test]
+fn a_lift_somebody_holds_up_is_set_down_when_its_crew_asks() {
+    let mut refused = Vec::new();
+    for secs in [62, 6] {
+        let (mut c, crew) = held_up();
+        std::thread::sleep(Duration::from_secs(secs));
+        let stood = c.at(2);
+        assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
+        let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+        if got.kind != 1 {
+            refused.push((secs, got));
+            continue;
+        }
+        let rest = lies_clear(&c, stood);
+        for hand in [1, 0] {
+            let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{secs} s: Soul {hand} leaves: {got:?}");
+        }
+        others_carry_it(&mut c, rest);
+    }
+    assert!(refused.is_empty(), "after so many seconds: {refused:?}");
+}

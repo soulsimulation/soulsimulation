@@ -12,7 +12,7 @@ import {SHEEN} from './atmosphere/chunks.ts';
  *    colour from the atmosphere, so it follows day and night); rings and a wake around boats afloat, not only
  *    Souls; offscreen sources culled and the shader loop stops at the last used slot; a camera below a drawn water
  *    surface sees the scene fade gradually into the water colour (fog and a tint that deepen with depth);
- *    phones draw no glitter or sheen and at most PHONE_SOURCES sources.
+ *    phones draw no glitter and no fine ripples, and at most PHONE_SOURCES sources; the sky lies on their water too (#11131).
  * Render-time only: positions, poses, water datum and contact inputs are read, never changed. Time is the
  * displayed world time, so pause, seek and reset show the same water. */
 export const SWIMMERS=8,REGIONS=6,PHONE_SOURCES=3;
@@ -28,7 +28,7 @@ export const WATER_DETAIL={
  uSwimTime:{value:0},
  /** Slots in use (the shader loop stops here). */
  uSwimN:{value:0},
- /** 1 desktop: glitter and sky sheen; 0 phones: neither. */
+ /** 1 desktop: glitter and fine moving ripples; 0 phones: neither. The sky sheen is on both. */
  uWaterShimmer:{value:1},
  /** min x, min z, max x, max z of a flat water surface. */
  uWaterRect:{value:v4(REGIONS)},
@@ -139,7 +139,7 @@ vWaterBodyW=(modelMatrix*edenWp).xyz;}`);
 const SURFACE_KEY='w11-surface-v2';
 /** Sky sheen (standard water): the lit normal (waves, shimmer, ripples) reflects the atmosphere's sky colour at
  * grazing angles, so the surface glints and darkens as it moves; day and night come with the sky colour. */
-const SHEEN_GLSL=`if(uWaterShimmer>.5){vec3 edenV=normalize(vViewPosition);float edenFr=pow(1.-clamp(dot(normal,edenV),0.,1.),4.);
+const SHEEN_GLSL=`{vec3 edenV=normalize(vViewPosition);float edenFr=pow(1.-clamp(dot(normal,edenV),0.,1.),4.);
 gl_FragColor.rgb=mix(gl_FragColor.rgb,uEdenWaterSky.xyz*(.55+.45*uWaterDay),clamp(edenFr,0.,1.)*.35);}
 `;
 const surfaces=new WeakSet<THREE.Material>();
@@ -183,15 +183,21 @@ export type WaterSwimmer={id:string;root:THREE.Object3D|null;p:readonly [number,
 const SWIM=/swim|tread|wade|float|paddle/;
 /** Water bodies drawn as flat surfaces: named water meshes whose world bounds are (nearly) level. */
 const WATER_NAME=/water|lake surface|river surface|entity-sea|calmlake/i,NOT_WATER=/ bed\b|bed ;|riverreach bed|calmlake bed|fountain|basin|falls|waterfall|bank|shore appearance/i;
-export function findWaterRegions(root:THREE.Object3D):WaterRegion[]{
+export function findWaterRegions(root:THREE.Object3D,of=''):WaterRegion[]{
  const out:WaterRegion[]=[],box=new THREE.Box3();
  root.traverseVisible(o=>{const mesh=o as THREE.Mesh;if(!mesh.isMesh||!mesh.geometry)return;
-  const names=`${mesh.name} ${mesh.parent?.name??''}`;if(!WATER_NAME.test(names)||NOT_WATER.test(names))return;
+  const names=`${mesh.name} ${mesh.parent?.name??of}`;if(!WATER_NAME.test(names)||NOT_WATER.test(names))return;
   if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
   const sx=box.max.x-box.min.x,sz=box.max.z-box.min.z,sy=box.max.y-box.min.y;
   if(sy>.25||Math.max(sx,sz)<1.5||!Number.isFinite(sx+sz))return;  // sloped rivers and tiny basins are out of scope
   out.push({minX:box.min.x,minZ:box.min.z,maxX:box.max.x,maxZ:box.max.z,level:box.max.y,mesh});});
  return out;
+}
+/** Water has its ripples from the moment it is made, by the same rule as the scan: found by the scan, up to 3 s later, it had its
+ * shader programs built twice, once without them and once more with them. `of`: the name of what the mesh will be part of. */
+export function detailFromTheStart(mesh:THREE.Mesh,of=''):void{
+ if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('water')==='0')return;  // ?water=0, as in LiveWorld.tsx
+ for(const r of findWaterRegions(mesh,of))for(const m of ([] as THREE.Material[]).concat(r.mesh!.material))patchWaterSurface(m);
 }
 const probe=new THREE.Raycaster(),down=new THREE.Vector3(0,-1,0),from=new THREE.Vector3();
 /** Is this point in the water: below a drawn water surface that lies directly above it (recorded contact, never

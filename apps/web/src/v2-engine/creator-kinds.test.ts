@@ -1,5 +1,7 @@
 // 0.133 V1: a creator's kind that exists only in the new format becomes the old page's def and entity, drawn by the
 // entity layer like any other (creator-kinds.ts).
+import { isBoat } from '../gen-mesh/motion.ts';
+import { setPreviewed } from './previewed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
@@ -38,6 +40,15 @@ test('a kind record is the old page\'s def: kit parts in metres and radians, or 
   m.defs.set(kit.def.ref, kit.def);
   const baked = m.bake(m.resolvedDef(kit.def.ref)!, {}, 0);
   assert.ok(baked.colliders.length > 0, 'its kit parts are solid, as a kit def\'s are');
+});
+
+test('#11074: a kind whose look says boat is a boat of the page, by its shape, its parts or an uploaded model; its box alone is not', () => {
+  const def = (e: object) => kindDef('atelier:hull@1a2b3c4d5e6f7a8b', bytes({ format: 'souls-entry/1', kind: 'atelier:hull', geometry: { bounds_mm: [1000, 500, 3000] }, ...e }))!.def;
+  const shapes = [{ kind: 'box', at: [0, 250, 0], size: [1000, 500, 3000], color: '#995b32' }], tagged = (tags: string[], more = {}) => ({ looks: { ...more, shape: { tags, shapes } } });
+  const drawn = { shape: tagged(['boat', 'water']), parts: { ...KIT, looks: { shape: { tags: ['boat'] } } }, model: { ...MODEL, looks: { ...MODEL.looks, shape: { tags: ['transport', 'boat'] } } } };
+  for (const [name, e] of Object.entries(drawn)) assert.ok(isBoat(def(e)), name);
+  assert.deepEqual([drawn.shape, drawn.parts, drawn.model].map((e) => def(e).tags), [['boat', 'water'], ['boat'], ['boat']]);
+  for (const e of [tagged([]), tagged(['water']), KIT, MODEL, { looks: { shape: { tags: ['boat'] } } }]) { const d = def(e); assert.ok(!isBoat(d) && d.anchor === 'base', JSON.stringify(e).slice(0, 90)); }
 });
 
 test('things of a defined kind become entities at their world pose, once; a removed thing is removed', () => {
@@ -95,6 +106,10 @@ test('#8653: a thing made in a place of a thing the layer already draws says so;
   assert.equal(next().inPlace, undefined, 'the holder came in the same diff: both drop in together');
   k.apply([made('aa11.5', { parent: 'aa11.3', slot: 1 }), made('aa11.6')], []);
   assert.deepEqual(next().inPlace, [entityId('aa11.5')], 'in its place at once; the one on the ground drops in');
+  setPreviewed([4, 0, 1]);
+  k.apply([node('aa11.7', 'atelier:birdbath@aa', [4e6, 0, 1e6]), node('aa11.8', 'atelier:birdbath@aa', [6e6, 0, 1e6])], []);
+  assert.deepEqual(next().inPlace, [entityId('aa11.7')], 'where Build showed its box: at once; another drops in');
+  setPreviewed(null);
 });
 
 test('what the world carries is named as gliding to its next place; a thing\'s first record, and one a creator moves, is not', () => {
@@ -266,6 +281,21 @@ test('a road a creator lays (place --path) is drawn along its line by its librar
   const d2 = k2.next(layer2, 1)!;
   assert.deepEqual(d2.diff.defs, []);
   assert.deepEqual((d2.diff.upserts as { def: string }[]).map((u) => u.def), ['core-footpath@1']);
+});
+
+test('#11008: in a world whose own scene has a bridge, a creator\'s at a point is drawn by its entry\'s shape; one along a line by the scene\'s def', () => {
+  const scenes = { id: 'e_bridge01', def: 'core-bridge@2', in: { parent: 'world' }, shape: { path: [[0, 5], [5, 5]] } };
+  const entry = { format: 'souls-entry/1', kind: 'eden:bridge', geometry: { bounds_mm: [10000, 3000, 4000] }, looks: { shape: { round: 4, palette: { deck: '#8a6a48' }, tags: [], shapes: [{ kind: 'box', at: [0, 900, 0], size: [10000, 100, 4000], tint: 'deck' }] } } };
+  const drawn = (id: string, extra: object) => {
+    const k = new CreatorKinds(), layer = { seq: 1, model: { entities: new Map<string, { id: string; def?: string }>([['e_bridge01', scenes]]), defs: new Map<string, unknown>() } };
+    k.apply([root, node('ab.1', 'eden:bridge@1220ab', [0, 0, 0], { origin: 'e_bridge01', line: [[0, 5000], [5000, 5000]] }),
+      { ...node('entry:eden:bridge@1220ab', 'souls:kind', [0, 0, 0]), parent: null, defines: 'eden:bridge@1220ab', entry: bytes(entry) }, node(id, 'eden:bridge@1220ab', [30_000_000, 0, 0], extra)] as never, []);
+    return (k.next(layer, 1)!.diff.upserts as { id: string; def: string; p?: number[]; shape?: object }[]).find((u) => u.id === entityId(id))!;
+  };
+  const at = drawn('ee44.1', {});
+  assert.match(at.def, /^v2-eden-bridge/); assert.deepEqual(at.p, [30, 0, 0]);
+  const along = drawn('ee44.2', { line: [[0, 0], [9000, 0]], lineWidth: 2000 });
+  assert.equal(along.def, 'core-bridge@2'); assert.deepEqual(along.shape, { path: [[0, 0], [9, 0]], width: 2 });
 });
 
 test('a piece furnish places in a room (named `<room>-<item>` in field 1, as today names it) is drawn, at its world pose; the building\'s rooms and windows are not', () => {

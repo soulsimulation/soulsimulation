@@ -83,14 +83,16 @@
         {"kind":"cyl","at":[0,300,-205],"r":240,"h":10,"color":"#efe9dc","collide":false,"pitch":90000},
         {"kind":"cyl","at":[200,660,-20],"r":120,"h":140,"color":"#8a2a2a","collide":false},
         {"kind":"cyl","at":[-200,660,-20],"r":120,"h":140,"color":"#8a2a2a","collide":false},
-        {"kind":"cyl","at":[-450,300,-150],"r":12,"h":550,"color":"#222222","collide":false},
+        {"kind":"cyl","at":[-450,288,-150],"r":12,"h":576,"color":"#222222","collide":false},
         {"kind":"cyl","at":[-450,600,-150],"r":180,"h":150,"color":"#dddddd","collide":false},
         {"kind":"cyl","at":[500,500,0],"r":12,"h":1000,"color":"#222222","collide":false},
         {"kind":"cyl","at":[500,1000,0],"r":220,"h":10,"color":"#c9a227","collide":false},
         {"kind":"cyl","at":[-600,450,100],"r":12,"h":900,"color":"#222222","collide":false},
         {"kind":"cyl","at":[-600,900,100],"r":170,"h":10,"color":"#c9a227","collide":false},
         {"kind":"cyl","at":[0,240,600],"r":170,"h":60,"color":"#2a2a2a","collide":false},
-        {"kind":"cyl","at":[0,110,600],"r":25,"h":220,"color":"#222222","collide":false}
+        {"kind":"cyl","at":[0,110,600],"r":25,"h":220,"color":"#222222","collide":false},
+        {"kind":"cyl","at":[0,605,-20],"r":12,"h":80,"segments":8,"color":"#222222"},
+        {"kind":"box","at":[0,640,-20],"size":[180,20,20],"round":0,"color":"#222222"}
       ],
       "tags": ["music","drum-kit"]
     }
