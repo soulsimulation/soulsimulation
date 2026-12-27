@@ -213,7 +213,7 @@
           "select": {
             "of": "things",
             "kind": "eden:book",
-            "in": "here",
+            "in": "held",
             "anchor": "me",
             "order": "nearest",
             "rank": 1
@@ -222,8 +222,8 @@
       },
       "needs": [
         {
-          "need": "hand",
-          "holds": "eden:book"
+          "need": "held_by_actor",
+          "thing": { "arg": "book" }
         },
         {
           "need": "state",

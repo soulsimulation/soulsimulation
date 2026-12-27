@@ -15,7 +15,7 @@
     "side_b_1": { "admits": "body", "most": 1, "at_mm": [12500, 0, -2500], "stand": "by_side_b_1" },
     "side_b_2": { "admits": "body", "most": 1, "at_mm": [12500, 0, 2500], "stand": "by_side_b_2" }
   },
-  "geometry": { "bounds_mm": [36000, 3000, 18000] },
+  "geometry": { "bounds_mm": [36000, 3000, 18000], "solids_mm": [[0, 0, 50, 6435, 0, 0, 1070]] },
   "forms": {
     "play": {
       "who": "anyone",
