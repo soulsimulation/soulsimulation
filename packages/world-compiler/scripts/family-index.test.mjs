@@ -20,7 +20,15 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #4932 adds core-open-car: one kind more, the others' bytes as they were.
   // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
   // #4932 gave the same three two more: drive and side.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '1caeb59e4e92b77f1f414685540664dd80a832a2b390d58e44e24b743e6e49bb');
+  // #10926 gave core-open-bus a driver's seat at the front, in place of its fourth row, a steering wheel, and headlamps that are lit while it is driven.
+  // #11071 set core-bicycle's basket 35 mm back, against the handlebar post: it hung before it.
+  // #11068 gave core-rowing-boat its kind entry's benches and oars, each oar a lever about its rowlock.
+  // #11134 gave core-swings and core-hammock the parts that hang, and the swings' seats and ropes their entry's places.
+  // #11071 gave 25 more their kind entries' mended parts (authoring/as-entry.mjs): nothing of them hangs, and they block what they blocked.
+  // #11283 took the solids off core-rowing-boat's oars: they closed the front seat of a canoe moored beside it.
+  // #11269: ten drawings whose parts hung in the air or lay in one plane with another part.
+  // #11281: six more, and the fox, whose tail was tilted the wrong way like the squirrel's.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '388e93935c48e8cf6ee545f14eeef2e9104c52d4f90a7c333abd37fe622f7978');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

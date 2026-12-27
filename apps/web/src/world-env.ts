@@ -7,6 +7,7 @@ import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
+import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -40,6 +41,18 @@ export function entryWorldSouls(): number | null {
 export function shotClockAt(clock: string | null, hour: number | null): string | null {
   if (hour === null || !clock || !Number.isInteger(hour) || hour < 0 || hour >= 1440 || !/^\d{4}-\d{2}-\d{2}T/.test(clock)) return clock;
   return `${clock.slice(0, 10)}T${String(Math.floor(hour / 60)).padStart(2, '0')}:${String(hour % 60).padStart(2, '0')}:00`;
+}
+
+/** The hour a creator stages the sky at (`god time HH:MM`, field 91 on the world's own node: µs after local midnight), in whole
+ *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone: the world's clock goes on.
+ *  Of now; a moment looked back to has the hour of its own time (v2-engine/pinned-hour.ts). Remembers which node is the world's. */
+export function stagedHours(): (nodes: ReadonlyMap<string, object> | null) => number | null {
+  let root = '';
+  return (nodes) => {
+    let world = nodes?.get(root);
+    if (nodes && !isWorldNode(world)) { world = undefined; for (const [id, n] of nodes) if (isWorldNode(n)) { root = id; world = n; break; } }
+    return pinnedHour(world);
+  };
 }
 
 /** r2.1: `?shot=1` readiness waits for the first world clock to reach the lights. Takes (and so the clock) arrive a few

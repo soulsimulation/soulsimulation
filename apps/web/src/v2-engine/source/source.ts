@@ -11,6 +11,7 @@ import type { DefaultFamily } from './family-record.ts';
 import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
 import type { MovedRows, Roam } from './moving.ts';
+import type { WindDown } from './wind-down.ts';
 import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
@@ -29,9 +30,11 @@ export type NodeRec = {
   origin?: string;
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
+  /** #10989: how far a Soul's body has wound down, as it says itself (wind-down.ts); absent where the world does not say. */
+  windDown?: WindDown;
   /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
-   *  to its activity's node and `souls:reserves` to the thing it is using; and (#6484) its kinds' own links (a band's
-   *  `eden:player`), which the soundscape reads. Absent when it has none. */
+   *  to its activity's node and `souls:reserves` or `souls:moves-at` to the thing it is using; and (#6484) its kinds'
+   *  own links (a band's `eden:player`), which the soundscape reads. Absent when it has none. */
   links?: [string, string][];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
@@ -58,6 +61,9 @@ export type NodeRec = {
   tint?: [string, number][];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
+  /** #11141: the openings of a thing that stands in the way along its line (field 172, `sim::borders::F_OPENINGS`):
+   *  `[how far along the line its middle lies, how wide]` mm. */
+  openings?: number[][];
   lineWidth?: number;
   /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
   doorways?: number[][];
@@ -246,8 +252,11 @@ export function publicSoul(links: unknown): string | null {
   return souls.size === 1 ? [...souls][0] : null;
 }
 
+/** The links from a body to the thing it is on its way to or using: the second is of an act that only moves there and
+ *  takes no place of it (a push of a swing, #11327). A body has one of them at a time. */
+export const USES = new Set(['souls:reserves', 'souls:moves-at']);
 /** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
-export const WORLD_LINKS = new Set(['souls:member', 'souls:reserves']);
+export const WORLD_LINKS = new Set(['souls:member', ...USES]);
 
 /** C05: the public links of `WORLD_LINKS` types and (#6484) of kinds' own (`<namespace>:<link>`, a band's `player`) in a
  *  query node's key 9, `[type, other end]` (the other end as `key` names a node); undefined when there are none. A row not

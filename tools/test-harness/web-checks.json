@@ -24,8 +24,10 @@
   ],
   "browser": [
     "boot-failure.browser.mjs",
+    "build-tray-card.browser.mjs",
     "dialogue-dock.browser.mjs",
     "public-soul-record.browser.mjs",
+    "scene-line.browser.mjs",
     "subtitles.browser.mjs",
     "top-bar-still.browser.mjs",
     "world-navigation.browser.mjs"

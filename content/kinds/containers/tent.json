@@ -206,25 +206,27 @@
           "roll": 41253
         },
         {
-          "kind": "box",
+          "kind": "wedge",
           "at": [
-            0,
-            620,
+            -490,
+            605,
             -1200
           ],
           "size": [
-            1950,
-            1200,
-            40
+            40,
+            1130,
+            980
           ],
           "round": 0,
-          "tint": "canvas2"
+          "tint": "canvas2",
+          "yaw": -90000,
+          "collide": true
         },
         {
           "kind": "cyl",
           "at": [
             0,
-            1300,
+            1200,
             0
           ],
           "r": 30,
@@ -237,12 +239,12 @@
           "kind": "box",
           "at": [
             0,
-            550,
+            315,
             1120
           ],
           "size": [
             1000,
-            1050,
+            580,
             30
           ],
           "round": 0,
@@ -278,7 +280,70 @@
           "segments": 5,
           "tint": "valve",
           "roll": 90000
-        }
+        },
+        {
+          "kind": "wedge",
+          "at": [
+            490,
+            605,
+            -1200
+          ],
+          "size": [
+            40,
+            1130,
+            980
+          ],
+          "round": 0,
+          "tint": "canvas2",
+          "yaw": 90000,
+          "collide": true
+        },
+        {
+          "kind": "wedge",
+          "at": [
+            -250,
+            845,
+            1120
+          ],
+          "size": [
+            30,
+            500,
+            500
+          ],
+          "round": 0,
+          "tint": "flap",
+          "yaw": -90000,
+          "role": "door",
+          "pivot": [
+            -500,
+            0,
+            1150
+          ]
+        },
+        {
+          "kind": "wedge",
+          "at": [
+            250,
+            845,
+            1120
+          ],
+          "size": [
+            30,
+            500,
+            500
+          ],
+          "round": 0,
+          "tint": "flap",
+          "yaw": 90000,
+          "role": "door",
+          "pivot": [
+            -500,
+            0,
+            1150
+          ]
+        },
+        {"kind": "cyl", "at": [0, 1250, -1180], "r": 20, "h": 160, "segments": 5, "tint": "pole", "collide": false},
+        {"kind": "cyl", "at": [0, 1250, 1180], "r": 20, "h": 160, "segments": 5, "tint": "pole", "collide": false}
       ],
       "palette": {
         "canvas": "#d06a3a",

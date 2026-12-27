@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [1220, 560, 2400]},
+  "looks": { "model": "look:timber_pile" },
   "text": {
     "card": "A pile of timber.",
     "supplies": "supplies",

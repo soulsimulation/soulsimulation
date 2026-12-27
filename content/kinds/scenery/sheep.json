@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:sheep" },
   "text": {
     "card": "A sheep in a field.",
     "animal": "animal",

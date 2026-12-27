@@ -182,7 +182,7 @@ pub fn watch(
     mark: Option<Mark>,
     backup: Arc<Mutex<Option<BackupDrain>>>,
 ) {
-    std::thread::Builder::new()
+    let watching = std::thread::Builder::new()
         .name("sleep".into())
         .spawn(move || {
             let mut spell = Spell::new(awake_after(&socket, &name, took_us));
@@ -229,8 +229,12 @@ pub fn watch(
                     }
                 }
             }
-        })
-        .expect("the sleep thread");
+        });
+    if let Err(e) = watching {
+        eprintln!(
+            "worldd: threads.none: no thread for `sleep` ({e}); this world stays awake until its next start"
+        );
+    }
 }
 
 #[cfg(test)]

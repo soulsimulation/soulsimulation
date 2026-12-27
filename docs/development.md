@@ -153,8 +153,13 @@ uses no floating-point numbers. The command tries it for every day of a year and
   seed, and sees nothing else of the world, the network or your machine.
 - It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
   world's log and `--state` say since when and why. A creator's weather still goes before it.
-- The world writes on its root which rule it goes by and since when, so its history says so. The rule's file stays in the
-  world's folder: a fork does not take it along and goes by the engine's own weather until it is given the rule itself.
+- The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
+  the time panel has a line with the rule's name.
+- A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
+  which rule stayed behind, and has it again once you give it the rule's file with the command above. So a program somebody
+  else wrote never starts by itself in your world.
+- A world's whole folder is another matter: copied by hand or unpacked from an archive, it brings its `world.json` along,
+  and with it the wish for the rule. Run `worldd addon --dir <the folder> --clear` first if you do not want that program.
 - Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
 
 Others may want yours too: [an add-on is handed in](../CONTRIBUTING.md#an-add-on-a-change-for-the-worlds-that-want-it) as
@@ -304,11 +309,20 @@ To see your change in a world of your own, made at whatever release, give `--cop
 v2/tools/dev/run.sh --copy mine.souls.json
 ```
 
-Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
+Its things stand where the file has them, each by this checkout's entry for its kind. The kinds and activities its
+creator made come with it, under the names they have there and with the models uploaded for them: a Soul uses them, and
+`<folder>/god` can change them and make more. A file an older client wrote has no models; its
+kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one:
+the copy's page loads it, and any music, from the web.
+Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
 To keep what you built in a throwaway copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short
 name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
+`node ~/.souls/soul.mjs god import mine.souls.json --dry` says what would come into the served world your client is
+paired with and what would stay away; without `--dry` it is built there. In an empty world it comes with its land. In one
+that has things already, they stay as they are, land included: the file's come in beside them, and one that stands there
+already isn't built twice. What can't stand there is left out and named, and one `god undo --build` takes the whole import
+back. With a thing of a kind that world does not have, nothing is built until you say `--without-them`.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
@@ -322,7 +336,7 @@ for (the file is from a newer release, say) nobody can tell. What is in such a t
 the kind. Look at that line before you show the copy, or anything from it, to somebody else.
 
 A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
-or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+or the field, never a value, an id or a path. A copy takes a file of 400 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What a build costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain

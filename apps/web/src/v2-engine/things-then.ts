@@ -49,7 +49,7 @@ const NEAR_M = 0.01, NEAR_RAD = 0.01, MAKE_MS = 6, AGAIN_MS = 500, KEPT = 300, S
 const list = (a: readonly number[] | undefined, b: readonly number[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
 /** What says where a record stands in its frame, and what says its shape. */
 const stands = (a: NodeRec, b: NodeRec) => a.parent === b.parent && (a.slot ?? null) === (b.slot ?? null) && list(a.pos, b.pos) && list(a.rot, b.rot);
-const SHAPE = ['outline', 'line', 'lineWidth', 'waterLevel', 'scale', 'def'] as const;
+const SHAPE = ['outline', 'line', 'lineWidth', 'openings', 'waterLevel', 'scale', 'def'] as const;
 const shaped = (a: NodeRec, b: NodeRec) => plain(a.kind) === plain(b.kind) && SHAPE.every((k) => a[k] === b[k] || JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
 /** A record that is somewhere in the world (`gone`: out of it for now, take-parts.ts). */
 const there = (n: NodeRec | undefined) => (n && !(n as { gone?: true }).gone ? n : undefined);
@@ -99,11 +99,13 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never)) return;
     const like = !!a && !!b && shaped(a, b);
     // on a course then: the takes move today's picture. Without one of it (gone since, or made another) it is made as it was
-    if (a?.course && like) return;
+    const goes = !!a && !!goingOf(then, id), taken = goes && like && !inHand(now as never, id);
+    if (taken && a!.course) return;
     // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
     const eid = layerId(n), alike = like && !a?.roam === !b?.roam;
     const state = alike ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !alike || elsewhere(id);
-    if (!moved && !state) return;
+    // what stands in one likewise, unless it looked another: a lamp in a boat, lit then, is shown lit, on the boat's way
+    if (!state && (!moved || taken)) return;
     const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !r.roam && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
     if (!p && !q) return;
     const turn = (x: number, y: number) => Math.abs(((x - y) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
@@ -111,7 +113,7 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     if (still && !state) return;
     // two records of one thing (removed, and put back under its name): the one that is somewhere then
     if (out.has(eid) && !p) return;
-    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(a?.course ? { way: true as const } : {}), ...(state ? { state, still } : {}) });
+    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(goes ? { way: true as const } : {}), ...(state ? { state, still } : {}) });
   };
   let k = 0;
   for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }
@@ -133,7 +135,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   }
   if (own.size) {
     // a building's size is read from its floors, a thing's def from the records that carry the world's own
-    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || (n.parent !== null && own.has(n.parent)))).map(as);
+    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || n.defines || (n.parent !== null && own.has(n.parent)))).map(as);
     const byOrigin = new Map([...own].map((id) => [then.get(id)!.origin!, as(then.get(id)!)]));
     const s = streamSnapshot(nodes, 'then'), defs = new Map(s.defs.map((d) => [d.ref, d]));
     for (const e of s.entities) {
@@ -159,12 +161,18 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   return out;
 }
 
-/** Where a thing on a course was at `us`: its place on it, in the frame it goes in. */
+/** What goes on a course and takes `id` along: the thing itself, or the one it stands in or on (a bicycle, for the loaf in its
+ *  basket); not one it is on in its rider's hand. */
+function goingOf(then: Nodes, id: string): NodeRec | null {
+  for (let n = then.get(id), d = 0; n && !isBody(n as never) && d < 32; n = n.parent === null ? undefined : then.get(n.parent), d++) if (n.course) return n;
+  return null;
+}
+/** Where a thing on a course, or taken along by one, was at `us`: from the course's place, in the frame it goes in. */
 function wayOf(then: Nodes, t: Differs, us: number, way: PastWindow['way']): Pose | null {
-  const at = way?.(t.node, us), n = then.get(t.node);
+  const n = goingOf(then, t.node), at = n && way?.(n.id, us);
   if (!at || !n) return null;
   const half = (at.yaw ?? 0) / 2, rot = at.yaw === null ? n.rot : [Math.cos(half) * 2 ** 30, 0, Math.sin(half) * 2 ** 30, 0];
-  const there = { ...n, pos: at.p, rot } as NodeRec, p = placedOf({ get: (id: string) => (id === n.id ? there : then.get(id)) } as never, n.id);
+  const there = { ...n, pos: at.p, rot } as NodeRec, p = placedOf({ get: (id: string) => (id === n.id ? there : then.get(id)) } as never, t.node);
   return p && { p: p.p, q: quat(p.yaw, p.tilt) };
 }
 
@@ -232,6 +240,13 @@ export class ThingsPast {
       else { out[id] = { pose: null }; if (pose && made) out[`${id}@then`] = { pose: made.object.userData.laid ? { p: [0, 0, 0], q: [1, 0, 0, 0] } : pose, made, ...(e ? { e } : {}), ...(t.still ? { inPlaceOf: id } : {}) }; }
     }
     return { ...out, ...held };
+  }
+
+  /** What today's thing `id` (the layer's) was like at the moment its pictures show: the state it had where that was another, null where it
+   *  was not there; undefined where today's says it. */
+  was(id: string): Readonly<Record<string, unknown>> | null | undefined {
+    const s = this.shown, t = s?.things.get(id);
+    return !t ? undefined : there(s!.then.get(t.node)) ? t.state as Record<string, unknown> | undefined ?? undefined : null;
   }
 
   /** What differs is worked out again when the moment shown passes a change, and twice a second for what today's stream says.

@@ -107,7 +107,8 @@ use replica::world_model::{Audience, End, plain, show};
 use replica::bodies::SkillShape;
 
 use crate::controller::{Controller, Driver};
-use crate::moves::{Instance, Moves, Reach};
+use crate::moves::{Instance, Moves, Reach, made_at, named};
+use crate::slots::hands;
 use crate::structure::Structure;
 use crate::timers::{DueList, Timer};
 
@@ -573,6 +574,8 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
+    resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
     ending: BTreeSet<Id>,
     /// Members still taking their places, by activity (0.135 G3); each activity's frame once set, with the node its
@@ -784,6 +787,7 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            resumed: false,
             ending: BTreeSet::new(),
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
@@ -2653,6 +2657,18 @@ impl Activities {
             .collect()
     }
 
+    /// Whether a member's taking of its place has ended with it left where it stands, since [`Activities::turns`] was
+    /// last read (#11347): its activity's moves may begin now.
+    pub fn any_left(&self) -> bool {
+        !self.unplaced.is_empty()
+    }
+
+    /// Whether the restart brought back an activity whose moves go on the beat, read once (#11349): no move is stored
+    /// ([`Activities::restore`]), so its members begin again with the next [`Activities::begin_moves`].
+    pub fn resumed(&mut self) -> bool {
+        std::mem::take(&mut self.resumed)
+    }
+
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
     /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
@@ -2758,7 +2774,7 @@ impl Activities {
             let mut held_any = false;
             let touches = !aims.is_empty();
             for (m, other, mv) in aims {
-                let Some(found) = library.iter().find(|x| x.name == mv) else {
+                let Some(found) = named(library, tree, &mv) else {
                     refused.push((
                         m.body,
                         Refusal {
@@ -2771,6 +2787,16 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
+                let (found, target) = (&*found, made_at(&found, m.body, target));
+                let kept = match hands::empty_for(tree, &self.rules, c, m.body, found) {
+                    Ok(kept) => kept,
+                    Err(r) => {
+                        refused.push((m.body, r));
+                        continue;
+                    }
+                };
+                let written = hands::as_written(tree, c, m.body, found, &kept);
+                let found = written.as_ref().unwrap_or(found);
                 // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
                 // declared hand or an empty one, as a form's move is.
                 let empty: Vec<Name> = c
@@ -2861,9 +2887,18 @@ impl Activities {
                 if let Some(l) = self.live.get_mut(&activity) {
                     l.moves.remove(&m.body);
                 }
-                let found = library.iter().find(|x| x.name == mv);
-                let aimed = match found {
-                    Some(f) => self.aim(c, moves, due, mint, geo, m.body, f, target, start),
+                let aimed = match named(library, tree, &mv) {
+                    Some(f) => {
+                        let target = made_at(&f, m.body, target);
+                        let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
+                        empty.and_then(|empty| {
+                            let written = hands::as_written(tree, c, m.body, &f, &empty);
+                            let mv = written.as_ref().unwrap_or(&f);
+                            self.aim_with_empty(
+                                c, moves, due, mint, geo, m.body, mv, target, start, &empty,
+                            )
+                        })
+                    }
                     None => refuse("move-unknown", mv.as_str()),
                 };
                 let n = match aimed {
@@ -3854,6 +3889,7 @@ impl Activities {
                 },
             );
         }
+        a.resumed = !a.dancing().is_empty();
         Ok(a)
     }
 

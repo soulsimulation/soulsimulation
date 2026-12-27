@@ -252,13 +252,17 @@ pub fn run(args: &[String]) -> i32 {
     let hard = arg("--watchdog-hard-ms")
         .and_then(|m| m.parse().ok())
         .unwrap_or(crate::watchdog::HARD_MS);
-    crate::watchdog::watch_to(
+    let watched = crate::watchdog::watch_to(
         world.beat.clone(),
         world.clock_end.clone(),
         world.real,
         limit,
         hard,
     );
+    if let Err(e) = watched {
+        eprintln!("worldd: the world did not start: {e}");
+        return 1;
+    }
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
@@ -276,7 +280,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     for stream in listener.incoming().flatten() {
         let door = world.door();
-        std::thread::spawn(move || answers::serve(door, stream));
+        sim::threads::for_one("gateway", move || answers::serve(door, stream));
     }
     0
 }
