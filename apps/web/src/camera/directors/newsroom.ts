@@ -29,7 +29,7 @@ export type Director = {
   arrived(now: number): void;
   /** WorldDirector's own: whether the shot on screen is to be begun again. */
   readonly anew?: boolean;
-  /** WorldDirector's own: what it chose from last (scene-stay.ts asks anew where there is none). */
+  /** What WorldDirector chose from in this picture; null: it was not asked. */
   readonly offered?: readonly SubjectChoice[] | null;
 };
 /** The page's facts of the world, and its bodies' ids in them (follow-page.ts `Shared`). */
@@ -125,15 +125,18 @@ export class Newsroom implements Director {
   private shunned = new Map<string, number>(); private asleep = new Set<string>(); private wet = new Set<string>();
   /** Since when each Soul has done something without being shown, and when it last did. */
   private waits = new Map<string, { from: number; last: number }>();
-  /** #11377: the camera has only just come to the choice: its time begins. */
-  private landed = false;
+  /** #11377: when the camera came to the choice by travelling: its time began then. */
+  private landed: number | null = null;
   /** #10946: whom the viewer stayed on till now. */
   private stayed: readonly string[] | null = null;
 
-  reset(): void { this.on = this.stayed = null; this.landed = false; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.shunned.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
+  reset(): void { this.offered = null; this.on = this.stayed = this.landed = null; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.shunned.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
   noteCut(now: number): void { this.cutAt = Math.max(this.cutAt, now); this.plain.noteCut(now); }
   noteMove(now: number): void { this.movedAt = now; }
-  arrived(now: number): void { this.cutAt = now; this.landed = true; this.plain.arrived(now); }
+  /** Its own scenes are no choices of WorldDirector's; the channels then ask for those anew. */
+  offered: readonly SubjectChoice[] | null = null;
+  private lend(input: DirectorInput): DirectorChoice | null { const c = this.plain.choose(input); this.offered = this.plain.offered ?? null; return c; }
+  arrived(now: number): void { this.cutAt = now; this.landed = now; this.plain.arrived(now); }
   noteFresh(now: number): void { this.plain.noteFresh(now); }
   restViews(now: number): void { this.viewsRest = now + RULES.rest; this.plain.restViews(now); }
   remember(r: ShotRecord): void { this.plain.remember(r); }
@@ -147,20 +150,21 @@ export class Newsroom implements Director {
 
   choose(input: DirectorInput): DirectorChoice | null {
     // (#10946: the viewer stays on a scene: it is on screen at once, and has been seen when automatic goes on)
-    if (input.stay) { this.on = null; this.stayed = input.stay.members; if (input.us !== undefined) this.step = Math.floor(input.us / 1e6 / RULES.grid + 1e-6); return this.plain.choose(input); }
+    if (input.stay) { this.on = null; this.stayed = input.stay.members; if (input.us !== undefined) this.step = Math.floor(input.us / 1e6 / RULES.grid + 1e-6); return this.lend(input); }
+    this.offered = null;
     const w = input.past || input.us === undefined ? null : this.world();
-    if (!w || !w.facts.version) { this.on = null; return this.plain.choose(input); }
+    if (!w || !w.facts.version) { this.on = null; return this.lend(input); }
     const step = Math.floor(input.us! / 1e6 / RULES.grid + 1e-6);
     // (who is on screen has left the page: decided at once)
     const on = this.on, lost = !!on?.scene && !on.scene.members.some((id) => input.bodies.some((b) => b.id === id));
     if (step !== this.step || !on || lost) {
       // (a jump in time, back or far ahead: another world than the one it remembers)
-      if (Number.isFinite(this.step) && (step < this.step || step - this.step > 60 / RULES.grid && !this.landed)) this.reset();
+      if (Number.isFinite(this.step) && (step < this.step || step - this.step > 60 / RULES.grid && this.landed === null)) this.reset();
       this.step = step; this.banned = this.banned.filter((b) => b.until > input.now); for (const [id, until] of this.shunned) if (until <= input.now) this.shunned.delete(id);
       this.decide(step * RULES.grid, input, w);
     }
     // (nobody it knows is there: the facts of who has just come are a moment late, or they are bodies without a Soul)
-    return this.shown(input) ?? this.plain.choose(input);
+    return this.shown(input) ?? this.lend(input);
   }
 
   private bodies(input: DirectorInput, w: World, t: number): SceneBody[] {
@@ -182,13 +186,11 @@ export class Newsroom implements Director {
     this.asleep = new Set(bodies.filter((b) => b.asleep).map((b) => b.id));
     // sleepers are shown only where nobody is awake, and nobody alone in the water; who has left the page is not waited for
     const some = up.length ? up : all, dry = some.filter((s) => s.core.length > 1 || !this.wet.has(s.core[0])), scenes = this.name === 'plain' || !dry.length && !input.landmarks.length ? some : dry;
-    if (this.landed && on) { on.since = t; if (on.lively !== null) on.lively = t; }
-    this.landed = false;
-    const was = this.stayed; this.stayed = null;
-    if (was && !on) {
-      const s = scenes.reduce<Scene | null>((a, b) => shared(b.core, was) > (a ? shared(a.core, was) : 0) ? b : a, null);
-      if (s) { this.set({ scene: s, focus: s.lead, side: false, returning: false, why: 'stay' }, t); on = this.on!; on.who = was; on.refused = true; }
-    }
+    if (this.landed !== null && on) { on.since = t - Math.max(0, input.now - this.landed); if (on.lively !== null) on.lively = Math.max(on.lively, on.since); }
+    // (after a stay it goes on elsewhere, and does not come straight back)
+    const was = this.stayed, stay = was && scenes.reduce<Scene | null>((a, b) => shared(b.core, was) > (a ? shared(a.core, was) : 0) ? b : a, null);
+    if (was && stay && !on) { this.set({ scene: stay, focus: stay.lead, side: false, returning: false, why: 'stay' }, t); on = this.on!; on.who = was; on.refused = true; }
+    this.landed = this.stayed = null;
     const gone = !!on?.scene && !on.scene.members.some((id) => bodies.some((b) => b.id === id && (!b.asleep || !up.length)));
     const here = on?.scene ? this.same(on.scene, scenes) : null, lively = (s: Scene) => t - s.stirred <= R.silent, happens = (s: Scene) => t - s.stirred <= R.now, says = (s: Scene) => goes(s) && t - s.said <= R.breath;
     if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(here.worth, on.worth * R.fades); if (here.stirred - on.stirred > R.silent) on.woke = t; on.stirred = here.stirred; if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
@@ -373,7 +375,7 @@ export class Newsroom implements Director {
     return true;
   }
   private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
-    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `scene:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
+    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `news:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
   }
 
   /** What is on, as Broadcast takes it. */

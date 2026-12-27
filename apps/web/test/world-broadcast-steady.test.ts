@@ -44,6 +44,8 @@ test('its director hears of a slow move round them on every frame of it, and of 
   const w = await open(true, true, 10, [45, 45], [6, 6], 3); w.play(60); assert.ok(w.moves.length > 40, `${w.moves.length} frames`);
   const goes = w.eyes.slice(1).map((e, i) => ({ t: w.at[i + 1], far: Math.hypot(e[0] - w.eyes[i][0], e[2] - w.eyes[i][2]) })).filter((x) => x.far > .001 && x.far < 1), told = new Set(w.moves.map((t) => t.toFixed(2)));
   assert.ok(goes.length > 40, `${goes.length} frames`); assert.ok(goes.every((x) => told.has(x.t.toFixed(2))), 'the camera goes and nobody is told');
+  // (nor once it has come to a place of another lens, where the shot goes on with the one it had: one of the two keeps the lens, not both)
+  const other = await open(true, true, 40, [45, 50], [6, 6], 3); other.play(75); assert.ok(other.moves.length > 40 && other.moves.length < 150, `${other.moves.length} frames`);
   const cuts = await open(true, false, 10); cuts.play(60); assert.equal(cuts.moves.length, 0, 'cuts only: no move');
 });
 /** The lenses shown between two cuts, each once. */

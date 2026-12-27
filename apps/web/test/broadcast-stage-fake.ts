@@ -8,11 +8,13 @@ type Entities = Record<string, { p: readonly number[] } | undefined>;
 export type FakeStage = { answer: 'shot' | 'reject' | null; calls: number; screens?: number; moves?: boolean;
   /** #7991: the places Broadcast gave up for a subject, and whether the stand-in films from the other side when its
    *  place for the subject was given up (`places`), else from the same (as a stage that does not keep them). */
-  given?: { subject: string; eye: number[]; until: number }[]; places?: boolean };
+  given?: { subject: string; eye: number[]; until: number }[]; places?: boolean;
+  /** #10945: the facts of the world, for a director that asks for them. */ world?: unknown };
 
 export function fakeStage(stage: FakeStage = { answer: 'shot', calls: 0 }): StageLoader & { stage: FakeStage } {
   class BroadcastStage {
     private away = true;
+    follow = { world: stage.world ?? null };
     get filming() { return !this.away; }
     leave() { this.away = true; }
     stories() { return []; }
