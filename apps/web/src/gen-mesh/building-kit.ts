@@ -8,6 +8,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { MaterialLib } from './materials.ts';
 import { applyBuildingFinish } from '../WorldEdenRealism.ts';
 import { nightWindows } from './building-windows.ts';
+import { DRIP } from './drip.ts';
 
 /** wall: walls, partitions · floor: slabs, boards, decks · roof · trim: frames, sills, rails, details · glass · glow (lamps, lit lantern). */
 export type Layer = 'wall' | 'floor' | 'roof' | 'trim' | 'glass' | 'glow';
@@ -32,7 +33,7 @@ class F32 {
   view() { return this.a.subarray(0, this.n); }
 }
 /** W2b: vertex ranges [from, to) of a buffer that are a building's outer face (its finish pattern goes there). */
-type Buf = { p: F32; n: F32; c: F32; face?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+type Buf = { p: F32; n: F32; c: F32; face?: number[]; /** Where under-an-edge pieces of it begin: six corners each, a sill or the eaves on top (`DRIP`). */ drip?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 /** E2C: a glass buffer's per-vertex window pane (u, v metres from the pane's lower left, signed width (sign = which side of the
  *  face is outdoors, 0 = not a window pane), sill height above its storey floor), padded with zeros to the vertex count. */
 function paneOf(b: Buf, verts: number): Float32Array {
@@ -45,8 +46,14 @@ const paneView = (b: { p: F32; pane?: Float32Array }) => { const n = (b.p.length
  *  roof 0 clay tile, 1 slate, 2 shingle. */
 export type Finish = { wall: number; roof: number };
 const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewash'], ROOFS = ['clay tile', 'slate', 'shingle'];
+/** #11531: `edenFace` is 1 on an outer face. On a piece under a sill or the eaves it is 2 at that edge and falls by 1 in `DRIP` metres, so the
+ *  drawing knows how far down the wall a point lies from there. No number more a corner than before. */
+function underEdge(f: Float32Array, p: Float32Array, at: number) {
+  let top = -Infinity; for (let i = at; i < at + 6; i++) top = Math.max(top, p[i * 3 + 1]);
+  for (let i = at; i < at + 6; i++) f[i] = Math.max(2 - (top - p[i * 3 + 1]) / DRIP, 0.6); // a piece higher than that keeps one even fall: more than .5 is outside
+}
 /** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). */
-export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; drip?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 export class Builder {
   readonly buf = new Map<string, Buf>();
   group = 'level-0';
@@ -133,8 +140,11 @@ export class Builder {
   wallSlab(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, plus: Col, minus: Col, opts: { top?: Col; bottom?: Col; ends?: Col; endL?: boolean; endR?: boolean; /** W2b: which side is the outer face (1 plus, -1 minus); its reveals go with it */ outer?: number } = {}, layer: Layer = 'wall') {
     if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) return this;
     const out = opts.outer ?? 0, was = this.facade;
+    // with a top of its own the piece ends under a sill or the eaves: rain runs down it from there
+    const from = out && opts.top && layer === 'wall' && this.enabled ? this.bufOf(layer).p.length / 3 + (out > 0 ? 0 : 6) : -1;
     this.facade = was || out > 0; this.face([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], plus, layer);
     this.facade = was || out < 0; this.face([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], minus, layer);
+    if (from >= 0) (this.bufOf(layer).drip ??= []).push(from);
     this.facade = was || out !== 0;
     if (opts.top) this.face([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], opts.top, layer);
     if (opts.bottom) this.face([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], opts.bottom, layer);
@@ -183,11 +193,11 @@ export class Builder {
   markTopCeiling() { const b = this.buf.get(`${this.group}|wall`); if (b) b.topCeilingVertices = b.p.length / 3; }
   tris(): number { let n = 0; for (const b of this.buf.values()) n += b.p.length / 9; return n; }
   /** Lane W1: the accumulated soups as plain arrays (to cross to or from a worker), in the order emit takes them. */
-  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => ({ k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
+  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => ({ k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.drip ? { drip: b.drip.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
   /** A builder holding soups made elsewhere (raw()), ready to emit exactly as the builder that made them would. */
   static fromRaw(raw: readonly RawSoup[]): Builder {
     const b = new Builder(), f = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
-    for (const r of raw) b.buf.set(r.k, { p: f(r.p), n: f(r.n), c: f(r.c), ...(r.face ? { face: r.face.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
+    for (const r of raw) b.buf.set(r.k, { p: f(r.p), n: f(r.n), c: f(r.c), ...(r.face ? { face: r.face.slice() } : {}), ...(r.drip ? { drip: r.drip.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
   /** One mesh per (group, layer) under one THREE.Group per group. */
@@ -200,7 +210,7 @@ export class Builder {
       const g = sharedGeometry(soupKey(b, face, pane), () => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(b.p.view(), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n.view(), 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.c.view(), 3));
-        if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
+        if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); for (const at of b.drip ?? []) underEdge(f, b.p.view(), at); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
         if (pane) g.setAttribute('edenPane', new THREE.Float32BufferAttribute(pane, 4));
         g.computeBoundingBox(); g.computeBoundingSphere();
         return g;

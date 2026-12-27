@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DRIP } from './gen-mesh/drip.ts';
+import { MEAN_NOISE } from './gen-mesh/mean-noise.ts';
 import {surfaceKit} from './WorldEdenSurfaceKit.ts';
 /** Presentation-only surface realism. Patches the fragment colour/roughness of
  * existing MeshStandardMaterials with cheap world-space procedural variation
@@ -106,6 +108,20 @@ varying vec2 vEdenKS;
 uniform float edenPattern;
 #endif
 varying float vEdenFace;
+uniform vec2 edenLived; // how much rain and dust have left on houses' walls, 0: nothing; how far down a wall below an edge edenFace falls by 1
+${MEAN_NOISE}
+// #11531: q: metres along the wall and up it; up: over the house's own ground; under: below the sill or the eaves over this place. Far off it is
+// the mean of itself, so it has no edge anywhere and nothing in it flickers.
+vec3 edenWeather(vec2 q,float up,float under,float px){
+ float big=oldNoise(q,vec2(1.7,1.1),px),mid=oldNoise(q+31.,vec2(.43,.31),px),small=oldNoise(q+7.,vec2(.09,.07),px),m=.55*big+.3*mid+.15*small;
+ // damp drawn up from the ground, its upper edge ragged; dust splashed on the lowest hand's breadth
+ float high=.12+.95*m,damp=1.-smoothstep(high*.45,high+.1+px,up),dust=1.-smoothstep(.04,.3+.25*mid,up);
+ vec3 c=mix(vec3(1.),vec3(.70,.71,.66),damp*.62);c=mix(c,vec3(1.02,.92,.78),dust*.3);
+ // thin runs of rain, each of its own length, strongest at the edge they come from
+ float thin=oldNoise(vec2(q.x,3.),vec2(.055,9.),px),lane=oldNoise(vec2(q.x,11.),vec2(.37,9.),px),far=smoothstep(.35,1.,px/.055);
+ float run=mix(smoothstep(.52,.86,thin)*smoothstep(.25,.7,lane),.13,far),reach=.25+1.3*lane*lane;
+ return c*(1.-.34*run*(1.-smoothstep(reach*.15,reach,under))*smoothstep(-.01,.03,under));
+}
 `;
 /** Y1 / XP7: explicit god kit patterns in shape-local metres (1 marble, 2 ashlar, 3 planks, 4 shingles, 5 stripes).
  * They replace the material class's tint; fine lines fade with pixel size, so distance never shimmers. */
@@ -319,6 +335,7 @@ ${GOD_PATTERNS}
        else c=paint*(.66+.42*A.a);}
       else c=paint*(.82+.3*texture2D(edenPatB,q/tile).b);
       col=mix(c,mean,far);}
+     if(edenLived.x>0.){vec3 dx=dFdx(w),dy=dFdy(w);col*=mix(vec3(1.),edenWeather(q,w.y-vEdenO.y,(2.-face)*edenLived.y,sqrt(max(dot(dx,dx),dot(dy,dy)))),edenLived.x);}
      diffuseColor.rgb=col;
     }
    }
@@ -355,6 +372,8 @@ ${GOD_PATTERNS}
 
 export type BuildingStyle={role:1|2|3|4|5|6|7;wall:number;roof:number;baseY:number;paint:THREE.Color;trim:THREE.Color;mural?:{centre:THREE.Vector3;right:THREE.Vector2;width:number;height:number}};
 const realismTime={value:0};
+/** #11531: how much rain and dust have left on houses' walls (rendering/look/groups/weather.ts); 0: as always. */
+export const edenLived={value:new THREE.Vector2(0,DRIP)};
 /** Scene seconds for animated finishes (water ripples). Wraps to keep float precision. */
 export function setRealismTime(seconds:number){if(Number.isFinite(seconds))realismTime.value=seconds%3600;}
 /** Derivative bump from the procedural height (three's bumpmap formulation), no tangents or maps needed. A triangle without a width
@@ -363,7 +382,7 @@ const BUMP=/* glsl */`if(edenBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-v
  vec3 grad=sign(det)*(dFdx(edenBump)*r1+dFdy(edenBump)*r2);vec3 bent=abs(det)*normal-grad*edenBumpAmt;if(dot(bent,bent)>0.)normal=normalize(bent);}`;
 type CompileShader=Parameters<THREE.Material['onBeforeCompile']>[0];
 function patchShader(shader:CompileShader,uniforms:Record<string,THREE.IUniform>,god=false,facade=false){
- Object.assign(shader.uniforms,uniforms);shader.uniforms.edenTime=realismTime;shader.uniforms.edenRealismU=shader.uniforms.edenRealism;shader.uniforms.edenStyleU=shader.uniforms.edenStyle;const head=(god?'#define EDEN_GOD_SURFACE\n':'')+(facade?'#define EDEN_FACADE\n':'');
+ Object.assign(shader.uniforms,uniforms);shader.uniforms.edenTime=realismTime;shader.uniforms.edenLived=edenLived;shader.uniforms.edenRealismU=shader.uniforms.edenRealism;shader.uniforms.edenStyleU=shader.uniforms.edenStyle;const head=(god?'#define EDEN_GOD_SURFACE\n':'')+(facade?'#define EDEN_FACADE\n':'');
  shader.vertexShader=head+VERTEX_HEAD+shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n'+VERTEX_BODY);
  shader.fragmentShader=head+FRAGMENT_HEAD+shader.fragmentShader
   .replace('#include <color_fragment>','#include <color_fragment>\n'+FRAGMENT_BODY)
