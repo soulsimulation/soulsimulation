@@ -14,7 +14,8 @@ import type { Generator, Opening, Shape, Vec2 } from './types.ts';
 const pathOf = (shape: Shape | undefined): Vec2[] => shape?.path ?? [[-5, 0], [5, 0]];
 export { roadGen, footpathGen };
 
-type Gate = { at: number; width: number; state?: 'open' | 'closed' };
+/** `leaf: false`: a gap with nothing hung in it, which a wall's pillars alone mark. */
+type Gate = { at: number; width: number; state?: 'open' | 'closed'; leaf?: false };
 export function gatesOf(v: unknown): Gate[] { return Array.isArray(v) ? (v as Gate[]).filter((g) => g && typeof g.at === 'number' && typeof g.width === 'number' && g.width > 0) : []; }
 /** Gates as openings at their arc-length positions. A gate is an open gap unless it says `state: 'closed'` (SEALED
  *  2026-10-21: doorblock made a bare gate 'closed' by default, so every god-built wall or fence with gates trapped
