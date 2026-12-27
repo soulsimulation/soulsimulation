@@ -6,7 +6,8 @@
 //   node v2/tools/dev/engine-build.mjs [--checkout <dir>] [--key | --trees | --env]
 //
 // The version (the key) is the git tree hash of the checkout's v2/ as it is on disk, committed or not, and of content/,
-// which the programs embed (`include_str!`). The shared folder is `.local/engine-builds/<key>/` beside the main
+// which the programs embed (`include_str!`). An add-on of one's own in v2/addons, which no release and no kit has, does
+// not count: no program holds a rule, a world takes its module as a file. The shared folder is `.local/engine-builds/<key>/` beside the main
 // checkout (the folder holding the git common directory; SOULS_ENGINE_BUILDS names another): `bin/` holds worldd,
 // gatewayd, directoryd, testworld, assets-check and register-world (release), `pkg/` replica's wasm-bindgen package.
 // A key the folder has is cloned into this checkout's Cargo target (`release/` and `wasm-load/pkg/`, where every tool
@@ -16,8 +17,8 @@
 // checkout asking for the same key waits for it. Before it asks here, `run.sh` looks for a published kit of the same
 // sources and puts its programs in that folder (ready.mjs), so nothing is built; this file itself fetches nothing.
 //
-// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --trees both hashes whole, as {v2, content} (a world kit
-// names them, tools/kit/pack.mjs); neither of the two builds; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
+// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --trees both hashes whole, as {v2, content}, every add-on
+// counted (a world kit names them, tools/kit/pack.mjs); neither of the two builds; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
 // (run.sh reads them). In CI (CI set) nothing is built or shared here: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -35,9 +36,23 @@ export const SCCACHE_SIZE = '20G';
 const git = (cwd, args, env = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const say = (line) => process.stderr.write(`engine-build: ${line}\n`);
 
+/** The folders in v2/addons that are somebody's own: the newest release or kit this checkout comes from has none of that
+ *  name, committed here or not. Without such a tag, those the last commit has not. A shipped add-on that was changed is
+ *  not one: it counts as any file does. */
+export function ownAddons(checkout = HERE_CHECKOUT, env = {}) {
+  const folders = (args) => new Set(git(checkout, [...args, '-z', '--', 'v2/addons/'], env).split('\0').map((f) => /^v2\/addons\/([^/]+)\//.exec(f)?.[1]).filter(Boolean));
+  const here = folders(['ls-files', '--cached', '--others', '--exclude-standard']);
+  if (!here.size) return [];
+  let from = 'HEAD';
+  try { from = git(checkout, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--match', 'kit-*']); } catch { /* no release and no kit in this clone's history */ }
+  const shipped = folders(['ls-tree', '-r', '--name-only', '--full-tree', from]);
+  return [...here].filter((name) => !shipped.has(name));
+}
+
 /** The trees of `checkout`'s v2/ and content/ as they are on disk, from a scratch index (the checkout's own index is
- *  never written; untracked files count, ignored ones do not). The trees are written to the repository's objects. */
-export function engineTrees(checkout = HERE_CHECKOUT) {
+ *  never written; untracked files count, ignored ones do not, nor one's own add-ons unless `whole`). The trees are
+ *  written to the repository's objects. */
+export function engineTrees(checkout = HERE_CHECKOUT, { whole = false } = {}) {
   const index = join(tmpdir(), `engine-key-${process.pid}-${Date.now()}.index`);
   try {
     const real = resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'index']));
@@ -49,6 +64,8 @@ export function engineTrees(checkout = HERE_CHECKOUT) {
     }
     const env = { GIT_INDEX_FILE: index };
     git(checkout, ['add', '-A', '--', 'v2', 'content'], env);
+    const own = whole ? [] : ownAddons(checkout, env);
+    if (own.length) git(checkout, ['--literal-pathspecs', 'rm', '-rfq', '--cached', '--', ...own.map((name) => `v2/addons/${name}`)], env);
     return { v2: git(checkout, ['write-tree', '--prefix=v2/'], env), content: git(checkout, ['write-tree', '--prefix=content/'], env) };
   } finally { rmSync(index, { force: true }); }
 }
@@ -223,7 +240,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), at = args.indexOf('--checkout');
   const checkout = at >= 0 ? resolve(args[at + 1]) : HERE_CHECKOUT;
   if (args.includes('--key')) console.log(engineKey(checkout));
-  else if (args.includes('--trees')) console.log(JSON.stringify(engineTrees(checkout)));
+  else if (args.includes('--trees')) console.log(JSON.stringify(engineTrees(checkout, { whole: true })));
   else {
     const r = engineBuild({ checkout });
     console.log(args.includes('--env') ? `V2_BIN=${r.bin}\nV2_REPLICA_PKG=${r.pkg}` : JSON.stringify(r));
