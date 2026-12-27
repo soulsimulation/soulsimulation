@@ -430,7 +430,7 @@ export function arrivals(b: Pick<Body, 'samples' | 'gestures' | 'seatMoves' | 't
  *  and while it `stays` where it let go it keeps that facing until the world turns it or it walks.
  *  Read from the carry feed, for the holds that begin in or after the chunk [from, to] and those that ended up to a turn's length
  *  before it. */
-type LetGo = { at: number; held: number; stays: boolean };
+type LetGo = { at: number; held: number; stays: boolean; /** until when what it does is no walk, world µs (#11400) */ climbs?: number };
 function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | 'standing' | 'seatMoves'>, carryHeading: ReturnType<typeof carryHeadings>, arriving: readonly Arrival[], from: number, to: number, drawnTo: Frame['drawnTo']): { begun: Arrival[]; ended: LetGo[] } {
   const begun: Arrival[] = [], ended: LetGo[] = [];
   let before = carryHeading(b.entity, from - TURN_MOST), free = -Infinity;
@@ -506,7 +506,7 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
  * `since`: the earliest time it will be asked for (µs); the plan is then made from no further back than it must be. */
 export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing: readonly StandingFacing[] = [], moves: readonly SeatMove[] = [], since = -Infinity, arriving: readonly Arrival[] = [], ended: readonly LetGo[] = []): (t: number) => number | null {
   type Event = { at: number; held?: number; stays?: boolean; native?: Pick<Turn, 'at' | 'to'> & { by?: number }; until?: number; toward?: number; walking?: boolean; seat?: Seat; left?: number; sit?: number; back?: boolean };
-  const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since, arriving);
+  const glides = [...glidesOf(moves), ...ended.flatMap((e): [number, number][] => e.climbs === undefined ? [] : [[e.at, e.climbs]])], start = facesTravel(samples, glides, standing, moves, since, arriving);
   const after = samples[start]?.at ?? -Infinity;
   const events: Event[] = [];
   // #11366: the world turns whoever lies down to the place, not to the way it lies, and the page dates that by the part it came in: from the start
