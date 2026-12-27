@@ -155,7 +155,7 @@ if ( uGroundLightOn > 0.0 ) {
 
 let mine: GroundLight | null = null, rough = false;
 registerLookFrame({
-  id: 'floor-light', order: 62,   // after the ground's own pictures, one of which carries it
+  id: 'floor-light', order: 45,   // after the ground's own pictures, one of which carries it, and before the mirrors that show the ground
   start: () => () => {},
   frame({ renderer, light, record: { bounce: tuning } }) { mine?.lightFloor({ renderer, light, tuning }); },
 });
