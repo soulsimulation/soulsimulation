@@ -572,23 +572,26 @@ export const AFLOAT = new Set<THREE.Object3D>();
 /** The water under a boat that rests at height `y`: how deep it is (none on land; endless with no world to ask) and how
  *  far the boat lies in it, by its own hull (afloat.ts), never into the bed. Looked up when it has moved, and once a
  *  second for an edit of the ground or the water under it. */
-type Under = { x: number; z: number; y: number; at: number; deep: number; atLevel: boolean };
+type Under = { x: number; z: number; y: number; at: number; deep: number; level: number | null };
 function under(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number, t: number): Under {
   const ud = obj.userData as { under?: Under }, d = ud.under;
   if (d && Math.abs(d.x - x) <= 0.05 && Math.abs(d.z - z) <= 0.05 && Math.abs(d.y - y) <= 0.01 && Math.abs(t - d.at) < 1) return d;
   const level = model && waterAt(model, x, z);
-  return ud.under = { x, z, y, at: t, deep: !model ? Infinity : level === null ? 0 : Math.max(0, level - model.terrain.peek(x, z)), atLevel: level !== null && Math.abs(y - level) <= 0.2 };
+  return ud.under = { x, z, y, at: t, deep: !model ? Infinity : level === null ? 0 : Math.max(0, level - model.terrain.peek(x, z)), level };
 }
-const draught = (obj: THREE.Object3D, w: Under) => w.atLevel && w.deep > 0 ? Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, w.deep) : 0;
+const atLevel = (w: Under, y: number) => w.level !== null && Math.abs(y - w.level) <= 0.2;
+const draught = (obj: THREE.Object3D, w: Under, y: number) => atLevel(w, y) && w.deep > 0 ? Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, w.deep) : 0;
 /** In less water than this (m) a boat is drawn up on the shore: it is still. */
 const BEACHED = 0.15;
+/** Whether a boat at this place lies at the water, deep enough to float in: not on the shore, on a deck or in somebody's hands over it. */
+export function atWater(obj: THREE.Object3D, [x, y, z]: readonly number[], t: number): boolean { const w = under(obj, boundModel, x, z, y, worldSeconds(t)); return w.deep >= BEACHED && (atLevel(w, y) || !boundModel); }
 /** How far a boat goes to and fro where it lies (m): so little that nobody who gets in is seen to jump into it. */
 const SURGE = 0.03;
 
 /** Bob on the swell, roll and pitch, a short surge and a slow swing of the bow, where the world has the boat and nowhere
  *  else. A pure function of world time and the entity's seed, like every motion here. */
 function boatStep(obj: THREE.Object3D, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
-  const x0 = obj.position.x, z0 = obj.position.z, rest = routed ? obj.position.y : base.y, w = under(obj, model, x0, z0, rest, t), down = draught(obj, w);
+  const x0 = obj.position.x, z0 = obj.position.z, rest = routed ? obj.position.y : base.y, w = under(obj, model, x0, z0, rest, t), down = draught(obj, w, rest);
   if (w.deep < BEACHED) { AFLOAT.delete(obj); obj.position.y = rest - down; obj.rotation.set(0, base.yaw, 0); return; }
   const box = def.size?.box ?? [2, 1, 3], size = Math.max(box[0], box[2]) * obj.scale.x, ud = obj.userData as { boat?: { size: number } }; if (ud.boat?.size !== size) ud.boat = { size };
   if (!AFLOAT.has(obj)) { AFLOAT.add(obj); const off = () => { AFLOAT.delete(obj); obj.removeEventListener('removed', off); }; obj.addEventListener('removed', off); }

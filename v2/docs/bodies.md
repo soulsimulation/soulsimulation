@@ -331,8 +331,13 @@ Neither is a jump (P4d). Over the sit's start-up the world glides the body from 
 seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
 long as a sit's lowering), or for a longer step 1.5 times as long as a walk takes over it, so at its fastest it moves
-at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
-support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing.
+A seat far below or above the floor it is taken from (a boat's bench below its jetty, #11089) is gone down or up to on
+the way, no faster than a walk climbs (`slots::climb_glide`), so the start-up or the step off lasts as long as the
+longer of the two; each glide ends or begins where the feet are on the seat: at its thing's foot, or
+`slots::LEGS_HANG` below a higher seat. Where the floor ends on the way down to a seat more than a step below it, the
+way goes level to the floor's rim first and then down, and comes back by the same rim (`slots::rim`), so nobody sinks
+into a deck. The feet's support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
 handed over at once (#5669): at the rise's contact it is on the floor's frame at the slot's point, its height kept,
@@ -653,7 +658,12 @@ state); a restart rebuilds the rule from those records. Choices come from a hash
 random source. It never moves a body something else holds (an open act, an order, a carry). A sleeping body is on no
 due list. BUILDSAFE judges it as any body on the ground, so an edit cannot bury it. `WORLDD_WIND_DOWN=wander,zombie,
 leg_min,leg_max,bound` (seconds) shortens the clocks in a test world. The page's Soul card reads its word from the
-records. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
+records. The body says it too (#10989): field 171 (`replica::wind_down::F_AWAKE`), `[state, since]`, 0 awake, 1 idle, 2
+zombie, 3 asleep, and the world time that state began. It is set in the record whose event says the word, once a state,
+so every copy of the world holds it, also one made long after. No field, or a state a reader does not know: awake. A
+start sets it, in a record without an event, on each body that does not say what the rule holds of it (a world from
+before the field; an hour that ran out while the world was down); one already asleep then says since when it went to
+lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
 
 ## The code hatch, shape only

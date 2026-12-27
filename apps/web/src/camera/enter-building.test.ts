@@ -211,6 +211,12 @@ function page(s: ReturnType<typeof scene>, from: V3, at: V3, nodes: ReadonlyMap<
 }
 /** The shed above as a building of the world's own, with its door in the front. */
 const hut = new Map([node('world', 'place', null, [0, 0, 0]), node('land', 'ground', 'world', [0, 0, 0]), node('house', 'cabin', 'land', [0, 0, 0]), node('f0', 'floor', 'house', [0, 0, 0]), node('one', 'room', 'f0', [0, 0, 0], { outline: oblong(4.9, 3.9), fields: { 9: 2600 }, doorways: [[0, 2000, 0, 1000, 2100]] } as Partial<MapNode>)].map((n) => [n.id, n]));
+test("#11104: out of Broadcast's 58 degrees one lands in a building as from the page's 45, the lens one has there", () => {
+  for (const [from, at] of [[[1.5, 1.7, 9], [0, 1.2, 0]], [[3, 7, 14], [0, 1.1, 2]], [[1.5, 1.7, 9], [0, 0.1, -0.5]], [[0.8, 1.6, -1.2], [0, 1.4, 2.1]], [[1.8, 1.6, 1.2], [-1.6, 0.05, -0.6]]] as [V3, V3][]) {
+    const ends = [45, 58].map((lens) => { const { rts, camera, frame, end } = page(scene(shed(5, 4, 2.6, 1)), from, at, hut); try { camera.fov = lens; camera.updateProjectionMatrix(); frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 240; n++) frame(); return [...camera.position.toArray(), ...camera.quaternion.toArray()].map((v) => Math.round(v * 1e4)); } finally { end(); } });
+    assert.deepEqual(ends[1], ends[0], `from ${from} to ${at}`);
+  }
+});
 test('an open door is flown through in the light, in and out, on foot and from above; shut, or from behind the house, the picture goes dark', () => {
   const shut = mesh([0, 0, 2, 1, 2.6, 0.1]);
   for (const [what, from, at, more, inTheLight, ends] of [

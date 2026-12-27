@@ -82,12 +82,19 @@ export const different = (lists) => new Set(lists.map((l) => firstOnes(l))).size
 const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)}${Number.isFinite(d.give) ? ` ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}` : ' (one list: no noise known)'}`;
 /** At how many different moments an opening on or off one's own scene was judged (its list says when it opened), and the fewest that judge anything. */
 const MOMENTS = 6, momentsOf = (m) => new Set((m?.took ?? []).flatMap((x, i) => x === null ? [] : [String(m.list[i]).split(' ')[0]])).size;
+/** Of openings (`list`: when, with whose Soul, which list): the share that took it, by moment and Soul. */
+const openings = (m) => { const by = new Map(); (m?.took ?? []).forEach((x, i) => { if (x === null || x === undefined) return; const [at, whose] = String(m.list[i]).split(' '), k = `${at} ${whose}`; by.set(k, [...by.get(k) ?? [], x]); }); return new Map([...by].map(([k, v]) => [k, middleOf(v)])); };
+/** How a's openings lie to b's: moment by moment, only where both were judged with the same Soul, each moment one value however many different lists it gave. */
+export function openingsAgainst(a, b) {
+  const x = openings(a), y = openings(b), at = new Map(); for (const [k, v] of x) if (y.has(k)) { const t = k.split(' ')[0]; at.set(t, [...at.get(t) ?? [], v - y.get(k)]); }
+  const d = [...at.values()].map((v) => middleOf(v)); if (d.length < MOMENTS) return null;
+  const { by, give, clear } = against(d, d.map(() => 0)); return { by, give, wins: middleOf(d.map((v) => v > 0 ? 1 : v === 0 ? .5 : 0)), clear };
+}
 /** The rule for a winner on one recording: a against b by the owner's questions. */
 export function duel(a, b) {
   const by = Object.fromEntries(WINNER.map((q) => {
-    const of = (t) => q.startsWith('mine') ? viewings(t.mine?.[q]?.took, t.mine?.[q]?.list) : viewings(t[q], t.list), x = of(a), y = of(b);
-    if (!x.length || !y.length || (q.startsWith('mine') && Math.min(momentsOf(a.mine?.[q]), momentsOf(b.mine?.[q])) < MOMENTS)) return [q, null];
-    const d = against(x, y); return [q, q === 'mineWorse' ? { ...d, by: -d.by, wins: 1 - d.wins } : d]; // (of `mineWorse` less is better)
+    if (q.startsWith('mine')) { const d = openingsAgainst(a.mine?.[q], b.mine?.[q]); return [q, d && q === 'mineWorse' ? { ...d, by: 0 - d.by, wins: 1 - d.wins } : d]; } // (of `mineWorse` less is better)
+    const x = viewings(a[q], a.list), y = viewings(b[q], b.list); return [q, x.length && y.length ? against(x, y) : null];
   }));
   return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, // (behind: clearly; or by AHEAD where one of the two has one list only and no noise is known)
     behind: WINNER.filter((q) => q !== 'best' && by[q] && by[q].by < 0 && (by[q].clear || (!Number.isFinite(by[q].give) && by[q].by <= 1e-9 - AHEAD))), camera: a.camera?.length && b.camera?.length ? [a, b].map((x) => middleOf(x.camera.map((s) => 60 / s))) : null, camps: middleOf(viewings(a.camped, a.list)) > middleOf(viewings(b.camped, b.list)) + 1e-9, quick: middleOf(viewings(a.view, a.list), Infinity) < VIEW_S };
@@ -112,6 +119,13 @@ const ranLine = (r) => r ? `${r.commit}${r.query ? ` ?${r.query}` : ', no query'
 /** What a director ran with over several contests, and whether that is one director: the same code and query everywhere, switched on. */
 export const ranIn = (contests, d) => ({ line: [...new Set(contests.map((c) => ranLine(c.ran?.[d])))].join(' / '), one: new Set(contests.map((c) => c.ran?.[d] ? `${c.ran[d].code} ${c.ran[d].query}` : 'unknown')).size === 1 && !!contests[0].ran?.[d] && !contests.some((c) => c.like?.includes(d)) });
 
+/** What the random directors draw from: the shot lengths of these viewings within the hard rules, and how many bodies a framing has. Where they never cut or show nobody: the shortest length, one body. */
+export function drawnFrom(viewings) {
+  const lengths = viewings.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = viewings.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
+  return { lengths: lengths.length ? lengths : [RULES.least], sizes: sizes.length ? sizes : [1] };
+}
+/** What `--again` can't use: the directors of a stored contest whose code, query or recording is another one now, so that all their viewings are held anew. */
+export const notTaken = (old, ran) => Object.keys(ran).flatMap((d) => { const apart = old?.[d] ? ['code', 'query', 'rec'].filter((q) => old[d][q] !== ran[d][q]) : []; return apart.length ? [`NOTHING OF ${d} IS TAKEN FROM BEFORE: ${apart.map((q) => `its ${q} was "${old[d][q]}" and is "${ran[d][q]}"`).join(', ')}`] : []; });
 /** Why these contests can't be compared, or null: counted by other sums, or by an unknown one. `now`: this checkout's. */
 export const countedApart = (contests, now) => contests.every((c) => c.counted === now) ? null : `not all of these were counted by this checkout's rules (${now}): ${contests.map((c) => `${c.name} by ${c.counted ?? 'nobody knows which'}`).join(', ')}. Count their lists anew with --again, then ask for the verdict`;
 
@@ -150,6 +164,7 @@ async function main() {
   const old = opt('again') ? JSON.parse(readFileSync(opt('again'), 'utf8')) : null, before = new Map((old?.lists ?? []).map((l) => [sameKey(l, old.ran?.[l.director]), l])); before.delete(null);
   for (const j of jobs) { const l = before.get(sameKey({ what: j.what, ...j.options }, ran[j.d])); if (l) { j.shots = l.shots; j.views = l.views; } }
   const todo = jobs.filter((j) => !j.shots); if (old) console.error(`${jobs.length - todo.length} viewings taken from before, ${todo.length} held now${old.ran ? '' : ': the lists of before do not say what code they ran with'}`);
+  for (const line of notTaken(old?.ran, ran)) console.error(line);
   if (todo.length) { const done = await runAll(todo, n, (s) => console.error(s)); todo.forEach((j, i) => { j.shots = done[i].shots; j.views = done[i].views; }); }
   const changed = changedSince(ran, directors); if (changed.length) throw new Error(`the code or the recording of ${changed.join(' and ')} was changed while the contest ran: its lists are not kept`);
   const keep = (ref) => { mkdirSync(out_, { recursive: true }); writeFileSync(join(out_, 'shots.json'), JSON.stringify({ name, ran, reference: ref, lists: jobs.map((j) => ({ director: j.d, what: j.what, ...j.options, shots: j.shots, ...(j.what === 'camera' ? { views: j.views } : {}) })) })); };
@@ -158,7 +173,7 @@ async function main() {
   const span = { from: 0, to: seconds }, ceiling = mostInterest(truth, span).interest, search = { ...span, ceiling, tries: 30_000, rounds: 6 };
   const many = (lists) => { const all = lists.map((l) => score(l, truth, { ceiling })), o = {}; for (const a of all) for (const [k, v] of Object.entries(a)) (o[k] ??= []).push(v); return o; };
   const wholes = new Map(names.map((d) => [d, jobs.filter((j) => j.d === d && j.what === 'whole')])), todays = (wholes.get('today') ?? []).map((j) => pictures(j.shots)); if (!todays.length) throw new Error('the random directors take their shot lengths and framings from today: have it among the directors');
-  const lengths = todays.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = todays.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
+  const { lengths, sizes } = drawnFrom(todays);
   const bodies = Object.entries(shown.frame(shown.first).records).filter(([, r]) => r.kind === 'human').map(([id]) => id), table = {}, distinct = {}, ALL = 'random, all bodies', SOULS = 'random, Souls', PLAIN = 'random, held 60 s';
   for (const [d, who] of [[ALL, [...new Set([...truth.ids, ...bodies])]], [SOULS, truth.ids]]) { const l = Array.from({ length: seeds }, (_, s) => randomDirector(truth, s + 1, { lengths, sizes, bodies: who, seconds })); table[d] = { ...many(l), list: listNumbers(l) }; distinct[d] = different(l); }
   { const l = Array.from({ length: seeds }, (_, s) => plainDirector(truth, s + 1, { seconds })); table[PLAIN] = { ...many(l), list: listNumbers(l) }; distinct[PLAIN] = different(l); }
