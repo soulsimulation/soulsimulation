@@ -17,7 +17,7 @@ import type { FramePose, Limb, V3 } from './frame-gait.ts';
 export type HoldLineTake = { from: number; to: number; keep: boolean; line: V3[]; contacts: [number, string, number | null][] };
 
 /** Seconds a limb swings from one hold to the next, at most (the gap between its contacts, at least). */
-const SWING = { foot: 0.45, hand: 0.35 };
+export const SWING = { foot: 0.45, hand: 0.35 };
 /** Seconds the layer blends in before the record starts and out after its last contact. */
 export const RAMP = 0.3;
 /** Across the facing (m): each foot and hand from the hold's point (a stand-in for the rung's width). */
@@ -82,7 +82,7 @@ export function holdLinePose(r: HoldLineTake, at: number, p: V3, yaw: number): F
   const feet: [Limb, Limb] = [{ p: across(p, -FOOT_LAT), planted: true }, { p: across(p, FOOT_LAT), planted: true }];
   const hands: [V3 | null, V3 | null] = [null, null];
   // who steps off at the foot of the line takes the hands off with the last step: the holds are over their reach by then
-  const off = r.contacts.some((c) => c[0] === r.to && c[2] === null && limbOf(c[1])?.part === 'foot');
+  const off = !r.keep && r.contacts.some((c) => c[0] === r.to && c[2] === null) && !r.contacts.some((c) => c[0] === r.to && c[2] !== null) && ![...new Set(r.contacts.map((c) => c[1]))].some((name) => limbOf(name)?.part === 'foot' && r.contacts.filter((c) => c[1] === name).at(-1)![2] !== null);
   for (const name of new Set(r.contacts.map((c) => c[1]))) {
     const l = limbOf(name);
     if (!l) continue;
