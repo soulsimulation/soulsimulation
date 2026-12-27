@@ -18,7 +18,7 @@ use replica::rules::json::Value as Json;
 use replica::tree::Tree;
 use sim::walk::town::Town;
 
-use crate::edit_places::{kind_in_words, metres};
+use crate::edit_places::{Decks, kind_in_words, metres, places_of};
 use crate::shuts::{Filed, Points, still};
 
 /// What a receipt or a check names beside its words.
@@ -51,12 +51,13 @@ pub fn of(after: &mut Town, put: &[Id], entries: &Json, points: &mut Points) -> 
     let (tree, ground) = (after.tree.frozen(), after.ground);
     let mut filed = Filed::default();
     let mut out = Vec::new();
+    let decks = Decks::of(&tree, Some(ground));
     for &thing in put {
         let Some(n) = still(&tree, thing) else {
             continue;
         };
         let used = points.of_thing(n.kind().as_str(), n.fields());
-        let places = crate::edit_places::places_of(&tree, Some(ground), thing, entries);
+        let places = places_of(&decks, thing, entries);
         if used.is_empty() && places.is_empty() || places.iter().any(|(_, reach)| *reach > 0) {
             continue;
         }

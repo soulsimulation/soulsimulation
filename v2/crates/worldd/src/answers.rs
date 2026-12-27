@@ -17836,14 +17836,16 @@ fn edit_checker(
                                 t.enter_anew(entry);
                                 after.enter_anew(entry);
                                 let guard = p.guard();
-                                let shuts = crate::shuts::of(t, after, &guard, &entries, &mut points);
-                                let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
-                                t.enter(None);
-                                said = crate::undo::said::and(said, shuts);
-                                // #11484: and what it puts where nobody can come to it.
+                                let mut shuts =
+                                    crate::shuts::of(t, after, &guard, &entries, &mut points);
+                                // #11484: and what it puts where nobody can come to it, said once.
                                 let mut put = crate::unreached::put_by(&places_part, &after.tree);
                                 put.retain(|id| !hidden(*id));
                                 let none = crate::unreached::of(after, &put, &entries, &mut points);
+                                shuts.but_for(&none);
+                                let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
+                                t.enter(None);
+                                said = crate::undo::said::and(said, shuts);
                                 let none = crate::unreached::said(&none, after);
                                 said = crate::undo::said::and(said, none);
                             }

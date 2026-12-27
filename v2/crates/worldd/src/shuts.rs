@@ -188,6 +188,13 @@ impl Shuts {
             && self.links.is_empty()
             && self.floors.is_empty()
     }
+
+    /// Takes out what it says of `things`: one the edit moved to where nobody comes at all is said as that
+    /// ([`crate::unreached`]).
+    pub fn but_for(&mut self, things: &[Id]) {
+        self.forms.retain(|f| !things.contains(&f.thing));
+        self.places.retain(|(thing, _)| !things.contains(thing));
+    }
 }
 
 /// What the edit shuts whose guard is `guard`: `before` the ground it is made on, `after` the ground it leaves, each with
