@@ -16,7 +16,7 @@ import { cameraShot, historyCovering, namedShot, rangeShot } from '../../../tool
 const what = process.argv[2] ?? 'easel', dir = resolve(`.local/scene-${what}`), OUT = process.env.LOOKS_OUT ?? dir;
 rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
 const t0 = Date.now(), facts = [];
-const say = (note, more = {}) => { const o = { at: +((Date.now() - t0) / 1000).toFixed(1), note, ...more }; facts.push(o); console.log(JSON.stringify(o).slice(0, 1800)); writeFileSync(join(OUT, 'facts.json'), JSON.stringify(facts, null, 1)); };
+const say = (note, more = {}) => { const o = { at: +((Date.now() - t0) / 1000).toFixed(1), note, ...more }; facts.push(o); console.log(JSON.stringify(o).slice(0, 9000)); writeFileSync(join(OUT, 'facts.json'), JSON.stringify(facts, null, 1)); };
 const brief = (a) => (a?.ok === true ? 'ok' : JSON.stringify(a).slice(0, 500));
 
 const FLOWERS = '🟡\n　　　　🟡🟤🟡\n　🟣　　　🟡　　　🟠\n🟣🟡🟣　　🟩　　🟠🟡🟠\n　🟣　🩷　🟩　⚪　🟠\n🍃🟩🩷🟡🩷🟩⚪🟡⚪🟩🍃\n　🍃🟩🩷🟩🟩🟩⚪🟩🍃\n　　🟫🟧🟧🟧🟧🟧🟫\n　　　🟧🟧🟧🟫🟫\n　　　🟧🟧🟧🟫🟫\n　　　　🟫🟫🟫';
@@ -81,7 +81,7 @@ async function film(name, fromMs, toMs, cam, fps, hour = '13:00', step = true) {
   const fromUs = fromMs * 1000, toUs = toMs * 1000;
   await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs, toUs, waitS: 200 });
   await place();
-  try { const clip = await capture({ url: page.page, out: join(OUT, `${name}.mp4`), size: '1280x720', fps, hour, preset: 'veryfast', step, shot: cam.follow ? namedShot(cam, { fromUs, toUs }) : rangeShot(cam, { fromUs, toUs, aspect: 1280 / 720 }), log: () => {} }); say('filmed from history', { name, seconds: clip.seconds, frames: clip.pacing?.frames, errors: clip.pageErrors?.length }); }
+  try { const clip = await capture({ url: page.page, out: join(OUT, `${name}.mp4`), size: '1280x720', fps, hour, preset: 'veryfast', step, shot: cam.follow ? namedShot(cam, { fromUs, toUs }) : rangeShot(cam, { fromUs, toUs, aspect: 1280 / 720 }), log: () => {} }); say('filmed from history', { name, seconds: clip.seconds, frames: clip.pacing?.frames, errors: clip.pageErrors }); }
   catch (e) { say('not filmed', { name, why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
 }
 const seat = async (label) => { const Name = label[0].toUpperCase() + label.slice(1), s = await pairSeat({ world: page.world, dir: join(dir, 'seats'), label, name: Name }); seats.push(s); await s.cli('profile', 'name', Name); const j = await s.join(); s.is = j.body; say(`${Name} is in the world`, { body: !!j.body }); return s; };
@@ -512,9 +512,10 @@ async function chime() {
   await mia.cli('act', `walk:8,${Z + 1}`, '--wait'); const t = Date.now(); say('rings', { answer: brief(await ring('chime')) }); await sleep(6500); say('rings again', { answer: brief(await ring('chime')) }); await sleep(6500); const t2 = Date.now();
   await mia.cli('act', `walk:14,${Z + 1.2}`, '--wait'); const b = Date.now(); say('rings the bell', { answer: brief(await ring('bell')) }); await sleep(6000); const b2 = Date.now();
   await god.quit(); await sleep(4000);
-  await film('chime-back', t - 1000, t2, cam, 30); await film('bell-back', b - 1000, b2, { fixed: { position: [16.6, 1.8, Z + 2.2], target: [14, 1.4, Z], fov: 45 } }, 30);
-  const seconds = 18; await place(); let on = true; const rung = [];
-  const ringing = (async () => { while (on) { const sent = Date.now(), a = await ring('chime'); rung.push({ sent, ended: Date.now(), answer: brief(a) }); await sleep(6000); } })();
+  await film('chime-back', t - 1000, t + 8000, cam, 20); await film('chime-back-early', t - 12_000, t + 8000, cam, 20);
+  await mia.cli('act', `walk:9,${Z + 1}`, '--wait');
+  const seconds = 18; await place(); let on = true; const wait = sleep(25_000); const rung = [];
+  const ringing = (async () => { await wait; while (on) { const sent = Date.now(), a = await ring('other'); rung.push({ sent, ended: Date.now(), answer: brief(a) }); await sleep(6000); } })();
   try { const clip = await capture({ url: page.page, out: join(OUT, 'chime-live.mp4'), size: '1280x720', fps: 30, seconds, hour: '13:00', preset: 'veryfast', shot: cameraShot(cam, seconds, 1280 / 720), log: () => {} }); say('filmed live', { ended: Date.now(), seconds: clip.seconds, errors: clip.pageErrors }); }
   catch (e) { say('not filmed live', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
   on = false; await ringing; say('rung', { rung });

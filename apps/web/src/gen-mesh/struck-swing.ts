@@ -14,6 +14,7 @@ export function ropeSwing(s: number): number {
 let told: ((now: number) => Struck[]) | null = null, asked: Promise<void> | null = null;
 export const strokesTold = (): Promise<void> => asked ??= Promise.all([import('../v2-engine/history.ts'), import('./link-ends.ts')]).then(([past, live]) => {
   told = (now) => [...past.v2History()?.struck?.(now) ?? [], ...live.linkEnds()?.struck?.() ?? []];
+  (globalThis as unknown as { __trialTold?: unknown }).__trialTold = told;
 }, () => { asked = null; });
 
 /** The strokes whose swing is under way at world time `now` (µs), the earlier first. */
