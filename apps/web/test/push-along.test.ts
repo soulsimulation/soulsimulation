@@ -53,23 +53,23 @@ async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof
     const t = T0 + s * 1e6, tick = t / TICK_US, w = list.find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory(list.filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take));
     people.show((tick - w.fromTick) * TICK_US / 1e6, t / 1e6); const all = sampleTake(w.take as unknown as Take, (tick - w.fromTick) * TICK_US / 1e6).entities, ids = [...humans.views.keys()] as string[], sat = ids.find((id) => /b_7/.test(id))!, up = ids.find((id) => /b_8/.test(id))!;
     for (const [id, e] of Object.entries(all)) { const r = rideOf(e.state, e.p as V3, t), d = r && layer.drawnMoveAt(r.thing, r.at), h = d && people.bodyObject(id); if (h) carry(h, bodyMove(d, r, layer.drawnMoveOf(r.thing), 0)); }
-    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), of = (side: number) => palm(humans.views.get(up).arms.find((a: { side: number }) => a.side === side), new THREE.Vector3()) as THREE.Vector3, [free, hand] = uses === 'right' ? [of(1), of(-1)] : [of(-1), of(1)];
-    return { hand, free, sitter: () => skin(sat), pusher: () => skin(up) };
+    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), arm = (side: number) => humans.views.get(up).arms.find((a: { side: number }) => a.side === side), of = (side: number) => palm(arm(side), new THREE.Vector3()) as THREE.Vector3, [free, hand] = uses === 'right' ? [of(1), of(-1)] : [of(-1), of(1)];
+    return { way: arm(uses === 'right' ? -1 : 1).hand.getWorldQuaternion(new THREE.Quaternion()) as THREE.Quaternion, hand, free, sitter: () => skin(sat), pusher: () => skin(up) };
   } };
 }
 
-for (const uses of ['right', 'left'] as const) for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'plain']] as const) test(`${sits} on a swing, pushed by ${pushes} with the ${uses} hand: the palm is on the back while it comes and goes, never in it, and does not jump`, async () => {
+for (const uses of ['right', 'left'] as const) for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'plain']] as const) test(`${sits} on a swing, pushed by ${pushes} with the ${uses} hand: the palm is on the back while it comes and goes, never in it, and neither jumps nor turns over`, async () => {
   // two moments of the beat to begin at
   for (const when of [2, 3.4]) {
-    const { draw } = await pushed(swings, sits, pushes, when, { stand: 'behind_1', back: 'back_1', uses }); let on = 0, deep = 0, went = [Infinity, -Infinity], was: THREE.Vector3 | null = null, jump = 0;
+    const { draw } = await pushed(swings, sits, pushes, when, { stand: 'behind_1', back: 'back_1', uses }); let on = 0, deep = 0, went = [Infinity, -Infinity], was: THREE.Vector3 | null = null, jump = 0, faced: THREE.Quaternion | null = null, turns = 0;
     for (let s = when; s < when + ENDS[2]; s += 1 / 30) {
-      const { hand, sitter, pusher } = draw(s), cell = (p: V3) => `${Math.round(p[0] / CELL)},${Math.round(p[1] / CELL)}`, back = new Map<string, number>(); for (const p of sitter()) back.set(cell(p), Math.min(back.get(cell(p)) ?? Infinity, p[2]));
+      const { hand, way, sitter, pusher } = draw(s), cell = (p: V3) => `${Math.round(p[0] / CELL)},${Math.round(p[1] / CELL)}`, back = new Map<string, number>(); for (const p of sitter()) back.set(cell(p), Math.min(back.get(cell(p)) ?? Infinity, p[2]));
       let gap = Infinity; for (const p of pusher()) gap = Math.min(gap, (back.get(cell(p)) ?? Infinity) - p[2]);
       deep = Math.max(deep, -gap); if (gap < .03) { on += 1 / 30; went = [Math.min(went[0], hand.z), Math.max(went[1], hand.z)]; }
-      if (was) jump = Math.max(jump, hand.distanceTo(was)); was = hand.clone();
+      if (was) jump = Math.max(jump, hand.distanceTo(was)); was = hand.clone(); if (faced) turns = Math.max(turns, way.angleTo(faced)); faced = way;
     }
-    const say = `${sits} by ${pushes}, ${uses}, from ${when} s: on the back ${on.toFixed(2)} s, going ${(went[1] - went[0]).toFixed(2)} m along, ${deep.toFixed(3)} m deep, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say);
-    assert.ok(on > .4, say); assert.ok(went[1] - went[0] > .05, say); assert.ok(deep < .03, say) /* (one picture: the fingertips on their way there) */; assert.ok(jump < .23, say);
+    const say = `${sits} by ${pushes}, ${uses}, from ${when} s: on the back ${on.toFixed(2)} s, going ${(went[1] - went[0]).toFixed(2)} m along, ${deep.toFixed(3)} m deep, ${jump.toFixed(2)} m and ${turns.toFixed(2)} rad from one picture to the next`; if (process.env.SHOW) console.log(say);
+    assert.ok(turns < .9, say); assert.ok(on > .4, say); assert.ok(went[1] - went[0] > .05, say); assert.ok(deep < .02, say); assert.ok(jump < .23, say);
   }
 });
 

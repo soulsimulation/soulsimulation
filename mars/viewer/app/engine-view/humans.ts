@@ -2406,7 +2406,7 @@ export class HumanViews {
           const round = 4*k*(1-k)*Math.max(0,-a.dot(b));
           from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
         } else from.lerp(target,k);
-        if (goes) from.addScaledVector(_fwd,-Math.max(0,V().copy(from).sub(target0).dot(_fwd))); // #11213: nor further than the back is on its way there and back
+        if (goes) from.addScaledVector(_fwd,-Math.max(0,V().copy(from).sub(target0).dot(_fwd)+.16*4*k*(1-k))); // #11213: nor further than the back is on its way there and back, with room for the fingers, which point at it halfway
         armTo(arm,from,k,.98,h,pole);
         // #11213: on a back the palm lies flat, the fingers up along it
         if (goes) for (const f of [...arm.fingers, ...arm.thumb]) { const made = v.made?.get(f); if (made) f.quaternion.slerp(made.q,k); }
@@ -4110,9 +4110,11 @@ function proneBody(v: View, pr: ProneState) {
 function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number, pole: THREE.Vector3, way?: { F: THREE.Vector3; N: THREE.Vector3 }) {
   if (!arm.curlAxis) return;
   const fl = V().copy(arm.palmLocal).normalize(), nl = V().crossVectors(arm.curlAxis, fl).normalize(), bl = V().crossVectors(fl, nl);
-  const F = way?.F ?? V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = way?.N ?? V().set(0, -1, 0), B = V().crossVectors(F, N);
-  const flatQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, N, B).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose()));
-  const lay = () => setWorldQuat(arm.hand, arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(flatQ, w));
+  const F = way?.F ?? V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = way?.N ?? V().set(0, -1, 0);
+  const laid = (F: THREE.Vector3, N: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, N, V().crossVectors(F, N)).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose())), flatQ = laid(F, N);
+  // (from hanging down to upright it turns by the front, the palm down: half round, the shorter way changes sides from one picture to the next)
+  const front = way && laid(V().copy(_fwd), V().set(0, -1, 0));
+  const lay = () => { const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()); setWorldQuat(arm.hand, front ? q.slerp(front, w).slerp(front.clone().slerp(flatQ, w), w) : q.slerp(flatQ, w)); };
   if (way) { // (the arm brings the wrist to where the palm, turned so, is on the point)
     lay(); const wrist = arm.hand.getWorldPosition(V()), to = V().copy(t).add(wrist).sub(palm(arm, V()));
     ik(arm.upper, arm.lower, wrist, to, pole, 1, BODY_MODEL.maxExtension); lay(); return;
