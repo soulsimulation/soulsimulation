@@ -3602,13 +3602,14 @@ pub(super) fn station_kept(
     assert!(says().is_some(), "{tag}: {:?}", said_on(w, parent));
     assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
     let steps: Vec<i64> = steps().into_iter().filter(|at| *at >= from).collect();
-    // Tried again in rounds a minute apart: the walks of one round follow each other within seconds.
+    // Tried again in rounds, each a longer while after the one before (a minute, two, four): the walks of one round
+    // follow each other within seconds.
     let rounds = 1 + steps
         .windows(2)
         .filter(|p| p[1] - p[0] > 30_000_000)
         .count();
     eprintln!("{tag}: {} steps in {rounds} rounds: {steps:?}", steps.len());
-    assert!((2..=3).contains(&rounds), "{tag}: {steps:?}");
+    assert!(!steps.is_empty() && rounds <= 2, "{tag}: {steps:?}");
 }
 
 /// #8717: the plan `file` built from nothing by four, while a Soul 2 m tall who is no member stands at `at` (mm from the

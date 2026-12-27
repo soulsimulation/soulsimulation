@@ -6674,7 +6674,8 @@ impl Engine {
             (short, hand_up::frame_of(&b.runner.controller, m.body))
         };
         let all: Vec<hand_up::Asks> = free.iter().map(of).collect();
-        let asks = self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, &all, now);
+        let asks =
+            self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, &all, now);
         if !asks {
             return None;
         }
