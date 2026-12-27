@@ -1,9 +1,11 @@
 // #11071: which parts of a drawing touch nothing that stands. A drawing's parts are held together by touching: a seat with
 // no leg under it, or a hoop above its bar, is drawn in the air. This measures the triangles the page draws, part by part.
 import * as THREE from 'three';
-import { kitWhen } from '@souls/generators';
+import { KIT_OWN_PIVOT, kitWhen } from '@souls/generators';
 import type { KitShape } from '@souls/generators';
 import { buildKit } from './kit.mesh.ts';
+import { applyLook } from './vocab-look.ts';
+import type { MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 
 /** Nearer than this (metres) two parts are seen as touching: the width of a finger, from a few steps away. */
@@ -62,27 +64,35 @@ function between(a: Part, b: Part, enough: number, most: number): number {
 }
 
 const materials = new MaterialLib();
-/** The parts of a kit's `args` (metres) as drawn in `state`, each by its place in `args.shapes`. */
-export function partsOf(args: { shapes: KitShape[] }, state: Record<string, unknown>): Map<number, Part> {
-  const parts = new Map<number, Part>();
+/** A drawing to measure: a kit's `args` (metres) and, for one whose table turns or slides its parts by state, the def it is of. */
+type Drawing = { shapes: KitShape[] };
+type Def = MeshCtx['def'];
+/** The parts of a kit's `args` as drawn in `state`, turned and slid as the page does, each by its place in `args.shapes`. */
+export function partsOf(args: Drawing, state: Record<string, unknown>, def?: Def): Map<number, Part> {
+  const parts = new Map<number, Part>(), whole = def && buildKit(args, { materials, state, tint: (_k, c) => c });
+  const params = Object.fromEntries(Object.entries(def?.params ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default]));
   for (const [i, sh] of args.shapes.entries()) {
     if (sh.when && !kitWhen(sh.when, {}, state)) continue;
-    const { when: _when, ...always } = sh, root = buildKit({ ...args, shapes: [always] }, { materials, state, tint: (_k, c) => c }), tris: P[][] = [];
+    const { when: _when, ...always } = sh, turns = sh.role && !KIT_OWN_PIVOT.has(sh.role) ? whole?.children.find((o) => o.userData.role === sh.role) : undefined;
+    if (turns) always.pivot = turns.position.toArray(); // a part turns about the point all parts of its role share
+    const root = buildKit({ ...args, shapes: [always] }, { materials, state, tint: (_k, c) => c }), tris: P[][] = [];
+    if (def) applyLook(root, { entity: { id: 'hanging', def: def.name, state }, def: { ...def, components: def.components ?? {} }, args, baked: def.size, params, state, materials, preview: true } as unknown as MeshCtx);
     root.updateMatrixWorld(true);
-    root.traverse((o) => {
+    root.traverseVisible((o) => {
       const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null; if (!g) return;
       const at = g.getAttribute('position'), v = new THREE.Vector3(), p = (k: number): P => { v.fromBufferAttribute(at, g.index ? g.index.getX(k) : k).applyMatrix4(o.matrixWorld); return [v.x, v.y, v.z]; };
       for (let k = 0; k + 2 < (g.index?.count ?? at.count); k += 3) tris.push([p(k), p(k + 1), p(k + 2)]);
     });
-    if (tris.length) parts.set(i, { tris, ...boxOf(tris.flat()) });
+    const box = tris.length ? boxOf(tris.flat()) : null;
+    if (box && far(box.lo, box.hi) > 0.005) parts.set(i, { tris, ...box }); // a part drawn at nothing (an empty bowl's food) is not seen
   }
   return parts;
 }
 
 /** The groups of parts of a drawing that touch neither the ground (`y` 0, as near as `near` metres) nor what stands on it.
  *  Of a drawing with no part on the ground (a lamp on a wall) the largest group is taken to be the one that is held. */
-export function hanging(args: { shapes: KitShape[] }, state: Record<string, unknown> = {}, near = NEAR): Hanging[] {
-  const parts = partsOf(args, state), ids = [...parts.keys()], group = new Map(ids.map((i) => [i, i]));
+export function hanging(args: Drawing, state: Record<string, unknown> = {}, def?: Def, near = NEAR): Hanging[] {
+  const parts = partsOf(args, state, def), ids = [...parts.keys()], group = new Map(ids.map((i) => [i, i]));
   const root = (i: number): number => { while (group.get(i) !== i) i = group.get(i)!; return i; };
   for (const [k, i] of ids.entries()) for (const j of ids.slice(k + 1)) {
     const a = parts.get(i)!, b = parts.get(j)!;

@@ -1,6 +1,6 @@
 /* A thing's card is a Soul's card (SoulCard.css) with a name that may take two lines and words kept in their own lines. */
 .human-world .human-panel .soul-card.thing-card h1{white-space:normal;overflow-wrap:anywhere}
-.thing-text{white-space:pre-line;overflow-wrap:anywhere}
+.thing-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .thing-what{margin:0 0 12px;font-size:13.5px;line-height:1.5}
 .thing-words{margin-bottom:4px}.thing-words .thing-text{margin:0}
 .human-world .thing-card .soul-pill{margin:0 0 12px}.human-world .thing-words .soul-pill{margin:6px 0 0}

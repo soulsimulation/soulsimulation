@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [600, 900, 509]},
+  "looks": { "model": "look:sandwich_board" },
   "text": {
     "card": "A folding board that stands before a shop and says what it has.",
     "sign": "sign",
