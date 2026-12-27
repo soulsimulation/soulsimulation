@@ -600,12 +600,13 @@ export class WorldEntityLayer {
   /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
    *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). */
   private swingRopes(now:number){
+    const swung=new Set<THREE.Object3D>(); // rung again while it swings, it swings by both
     for(const s of swinging(now)){
       let near:Drawn|null=null,best=1,rope:THREE.Object3D|undefined;
       for(const d of this.drawn.values()){const p=d.to.p,far=Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);if(far>=best||d.removing)continue;const r=d.obj.getObjectByName('role:rope');if(r){best=far;near=d;rope=r;}}
       if(!near||!rope)continue;
       if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);
-      rope.rotation.x=ropeSwing((now-s.at)/1e6);this.tugged.add(rope);
+      rope.rotation.x=(swung.has(rope)?rope.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(rope);this.tugged.add(rope);
     }
   }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
