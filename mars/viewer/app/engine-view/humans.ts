@@ -1593,10 +1593,10 @@ export class HumanViews {
     const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
       && postureKind(v.prevAct, v.prevBase) === postureKind(v.activity, v.base) ? v.prevAct : null;
     const before = (activity: string) => handed(activityFrame(activity, v.prevBase ?? 'idle', tSec, phaseOf(activity), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since!, ...left }),activity,v.prevMoveHand ?? v.gestureHand);
-    // #11403: a wave out of a greeting that was broken off sets out from where the hand is, not from hanging
+    // #11403: a wave, a point or a bow out of a greeting that was broken off sets out from where the hand is, not from hanging
     const waves = (f: ActivityFrame): [number, number] => f.hands?.[0] && !f.hands[1] ? [waveBlend, 0] : [0, waveBlend];
-    const outOfMeet = (act0 || waveClip) && v.activity === 'wave' && left?.meets && into !== undefined && into < ACT_BLEND ? smooth(into / ACT_BLEND) : 1;
-    let act: ActivityFrame | null = outOfMeet < 1 ? blendFrames(before(v.prevAct!), act0 && { ...act0, handW: waves(act0) }, outOfMeet) : !own ? act0
+    const outOfMeet = (act0 || waveClip) && ['wave', 'point', 'bow'].includes(v.activity) && left?.meets && into !== undefined && into < ACT_BLEND ? smooth(into / ACT_BLEND) : 1;
+    let act: ActivityFrame | null = outOfMeet < 1 ? blendFrames(before(v.prevAct!), act0 && v.activity === 'wave' ? { ...act0, handW: waves(act0) } : act0, outOfMeet) : !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
       : pn?.flat ? pn.frame ?? blendFrames(null, activityFrame(pn.flat.act, v.base, tSec - (pn.flat.ago ?? 0), phaseOf(pn.flat.act), { actorId: h.name }), pn.flat.k)
       : pn ? blendFrames(null, act0, pn.settle)

@@ -170,9 +170,9 @@ test('#11382: so does one who sits, whichever side the other stands on: the arm 
   });
 });
 
-test('#11403: whoever waves or claps right after a broken-off greeting sets out from where the hand is', async (t) => {
+test('#11403: whoever waves, claps, points or bows right after a broken-off greeting sets out from where the hand is', async (t) => {
   const ways = [['standing', {}], ['sitting, the other ahead', { seated: true, gap: 0.69 }], ['sitting, the other at the right', { seated: true, gap: 0.69, aside: -90 }], ['sitting, the other at the left', { seated: true, gap: 0.69, aside: 90 }]] as const;
-  for (const move of [...Object.keys(MET), 'hug']) for (const [what, g] of move === 'hug' ? ways.slice(0, 1) : ways) for (const next of ['wave', 'clap']) await t.test(`${move}, ${what}, then ${next}`, async () => {
+  for (const move of [...Object.keys(MET), 'hug']) for (const [what, g] of move === 'hug' ? ways.slice(0, 1) : ways) for (const next of ['wave', 'clap', 'point', 'bow']) await t.test(`${move}, ${what}, then ${next}`, async () => {
     const ends = await phases(move), cut = ends[0] + 0.05, far = furthest(film({ move, ends, cut, next, ...g }, cut - 0.2, cut + 0.8));
     assert.ok(far.m < 0.15, `a hand goes ${far.m.toFixed(2)} m in one picture, ${(far.s - cut).toFixed(2)} s after the cut`);
   });
