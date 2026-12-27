@@ -18,6 +18,8 @@ import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 import { floats, movedTo, restsAt } from '../v2-engine/on-water.ts';
+import { handEdits } from './hand-edits.ts';
+import { HandUndo } from './hand-undo.tsx';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
 import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
 import { buildWords } from './build-words.ts';
@@ -127,7 +129,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
   useEffect(() => { if (!draft) boxRef.current(false); }, [draft]);
   const send = useRef(async (ops: Op[] | Asked, done: string, refused?: (name: string | undefined) => string | void) => {
     setBusy(true); setNote(null);
-    try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); setNote({ text: r.said }); return r.names; }
+    try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); handEdits(creator).did(r.entries); setNote({ text: r.said }); return r.names; }
     catch (e) { const said = (e as Error).message; const name = refusedName(said); setNote({ text: refused?.(name) || refusedPlainly(said), bad: true, name }); return null; }
     finally { setBusy(false); }
   }).current;
@@ -426,6 +428,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => go('name')}>Name</button>
         {groundOn && <button type="button" className={'gp-btn gp-small' + (mode === 'ground' ? ' gp-armed' : '')} data-build-mode="ground" aria-pressed={mode === 'ground'} onClick={() => { go('ground'); toolRef.current(); }}>Ground</button>}
       </div>
+      <HandUndo creator={creator} busy={busy} setBusy={setBusy} setNote={setNote} />
       <button className="gp-icon" data-build-close="1" onClick={onClose} title="Close Build (Escape)" aria-label="close build">×</button>
     </div>
     {mode === 'name'
