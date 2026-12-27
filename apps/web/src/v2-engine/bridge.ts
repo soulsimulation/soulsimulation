@@ -1113,11 +1113,13 @@ export class V2Bridge {
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
     let best = Infinity, goes: SeatMove['goes'];
     for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
-      if (s.posture !== 'lie') continue;
+      // the world hands them the free one whose stand is nearest to them
+      if (s.posture !== 'lie' || m.kind === 'lie' && [...this.nodes.childrenOf(thing)].some((o) => o.id !== id && o.slot === s.row[0] && isBody(o))) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); if (!m.goes) continue;
-      const { p, seat } = m.goes as WorldSample, off = Math.hypot(p[0] - at[0], p[2] - at[2]); if (off >= best) continue;
+      const { p, seat } = m.goes as WorldSample, stand = s.by && point(f, s.by.map((v) => v * 1000)), to = m.kind === 'lie' && stand ? stand.map((v) => v * 1000) : p;
+      const off = Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] - at[1] : 0, to[2] - at[2]); if (off >= best) continue;
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
-      const stand = s.by && point(f, s.by.map((v) => v * 1000)), [a, b] = [stand && out(stand), other && out(other)];
+      const [a, b] = [stand && out(stand), other && out(other)];
       const by = a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
       best = off; m.by = by; goes = overAnEdge(seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }

@@ -150,8 +150,8 @@ function blendDrawn(holder:THREE.Object3D,joints:THREE.Object3D[],target:{bones:
 export type SeatGlide = { kind: 'sit' | 'rise'; key: string; u: number; after: number; ages: [number, number]; from: { p: [number, number, number]; yaw: number }; to: { p: [number, number, number]; yaw: number }; seatHeight?: number; startSample?: SampledHuman };
 type Spot = { p: [number, number, number]; yaw: number };
 /** #11264: a body on its way between standing beside a raised place and lying in it (take-replay.ts `layGlide`), `age` s after the change: over the edge
- *  towards the point `by`; `stand`: where it was as it began. */
-export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; by: [number, number, number]; stand: Spot; place: Spot };
+ *  towards the point `by`; `stand`: where it was as it began. `back`: lying down given up on the way, which `age` now goes back through; how much of that is done, 0–1. */
+export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; by: [number, number, number]; stand: Spot; place: Spot; back?: number };
 /** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is quicker, as a walk may follow it; how far in front of
  *  the hips the feet stand, m; how much the hips lift as the legs swing, m; when in the swing the hips begin to straighten; how much faster than it sits the body turns; LAY_END, how long a change of posture without a height is drawn, s.
  *  The world has no record of the edge or of the way over it: a listed stand-in. */
@@ -2702,15 +2702,19 @@ export class HumanViews {
         const evaluator = new HumanViews(false); evaluator.setTemplates([v.rig.template]);
         try { evaluator.setFrame([{ id: h.name, ...f } as SampledHuman], time - g.age - age); const old = evaluator.views.get(h.name)!; evaluator.pose(old, 1, undefined, true); return taken(old); } finally { evaluator.clear(); }
       };
-      const was = GAIT_ACTS.has(pc.from) ? 'idle' : pc.from, from = g.kind === 'lie' ? g.stand : g.place;
-      ends = [drawn({ p: [...from.p], yaw: from.yaw, walk: 0, activity: was, baseActivity: pc.fromBase, ...(g.kind === 'rise' ? { seatHeight: g.up } : {}) } as unknown as SampledHuman, 0),
-        drawn({ p: [g.place.p[0] + dx * k, g.stand.p[1], g.place.p[2] + dz * k], yaw: Math.atan2(dz, dx), walk: 0, activity: 'sit', baseActivity: 'sit', seatHeight: g.up } as unknown as SampledHuman, 0)];
+      const was = GAIT_ACTS.has(pc.from) ? 'idle' : pc.from, lying = g.kind === 'rise' || g.back !== undefined, from = lying ? g.place : g.stand;
+      ends = [drawn({ p: [...from.p], yaw: from.yaw, walk: 0, activity: was, baseActivity: pc.fromBase, ...(lying ? { seatHeight: g.up } : {}) } as unknown as SampledHuman, 0),
+        drawn({ p: [g.place.p[0] + dx * k, g.stand.p[1], g.place.p[2] + dz * k], yaw: Math.atan2(dz, dx), walk: 0, activity: 'sit', baseActivity: 'sit', seatHeight: g.up } as unknown as SampledHuman, 0),
+        ...(g.back !== undefined ? [drawn({ p: [...g.stand.p], yaw: g.stand.yaw, walk: 0, activity: 'idle', baseActivity: 'idle' } as unknown as SampledHuman, 0)] : [])];
       if (!sourcePose) v.layEnds = { key: g.key, ends };
     }
     // `up`: 0 standing beside it, 1 sitting on its edge, 2 lying; what is drawn now is the end the body goes to
     const live = taken(v), sit = LAY_SIT[g.kind], swing = LAY_SWING[g.kind], up = g.kind === 'lie' ? g.age < sit ? g.age / sit : 1 + (g.age - sit) / swing : g.age < swing ? 2 - g.age / swing : 1 - (g.age - swing) / sit;
     if (g.kind === 'lie' ? up >= 2 : up <= 0) return;
-    const swings = up > 1, q = swings ? up - 1 : up, stand = g.kind === 'lie' ? ends[0] : live, lie = g.kind === 'lie' ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];
+    const swings = up > 1, q = swings ? up - 1 : up, undone = g.back === undefined ? 1 : smooth(g.back);
+    // given up: from where it stood as it began to where the world has it now
+    const stand = g.kind === 'rise' ? live : g.back === undefined ? ends[0] : { bones: live.bones.map((o, i) => ({ p: ends[2].bones[i].p.clone().lerp(o.p, undone), q: ends[2].bones[i].q.clone().slerp(o.q, undone) })), p: ends[2].p.clone().lerp(live.p, undone), q: ends[2].q.clone().slerp(ends[1].q, undone).slerp(live.q, undone), hip: ends[2].hip.clone().lerp(live.hip, undone).setY(ends[2].hip.y + (live.hip.y - ends[2].hip.y) * undone ** 4) };
+    const lie = g.kind === 'lie' && g.back === undefined ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];
     // the knees are straight before the legs come in over the edge, and bend once they are out again; the hips stay bent until they are in
     const u = swings ? smooth((q - 0.25) / 0.75) : smooth(q), knee = swings ? smooth(q * 2) : u, hip = swings ? smooth((q - LAY_HIP) / (1 - LAY_HIP)) : u;
     const pace = new Map<THREE.Object3D, number>(v.legs.flatMap((leg) => [[leg.lower, knee], [leg.upper, hip]]));

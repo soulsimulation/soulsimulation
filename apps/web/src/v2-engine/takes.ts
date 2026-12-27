@@ -479,7 +479,7 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
  * timestamps once per chunk; sampling this plan never depends on an earlier draw or the chunk's loop fallback.
  * `since`: the earliest time it will be asked for (µs); the plan is then made from no further back than it must be. */
 export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing: readonly StandingFacing[] = [], moves: readonly SeatMove[] = [], since = -Infinity, arriving: readonly Arrival[] = [], ended: readonly LetGo[] = []): (t: number) => number | null {
-  type Event = { at: number; held?: number; stays?: boolean; native?: Pick<Turn, 'at' | 'to'> & { by?: number }; until?: number; toward?: number; walking?: boolean; seat?: Seat; left?: number; sit?: number };
+  type Event = { at: number; held?: number; stays?: boolean; native?: Pick<Turn, 'at' | 'to'> & { by?: number }; until?: number; toward?: number; walking?: boolean; seat?: Seat; left?: number; sit?: number; back?: boolean };
   const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since, arriving);
   const after = samples[start]?.at ?? -Infinity;
   const events: Event[] = [];
@@ -500,10 +500,11 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
+    if (seat === m.goes && m.cut !== undefined && m.cut < m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
     sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
-  const order = (e: Event) => e.native || e.held !== undefined ? 0 : e.sit !== undefined ? 1 : 2;
+  const order = (e: Event) => e.native || e.held !== undefined ? 0 : e.sit !== undefined || e.back ? 1 : 2;
   events.sort((a, b) => a.at - b.at || order(a) - order(b));
   const movingAfter = new Map(events.filter(e => order(e) > 1).map(e => [e.at, e.walking]));
   const plan: { at: number; turn: Turn & { by?: number } | null }[] = [];
@@ -523,6 +524,8 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       if (moving && movingAfter.get(e.at) !== false) continue; // travel owns a turn made during its ongoing segment
       const from: number = standingFacingAt(standing, e.at, attained) ?? attained;
       turn = { at: e.at, from, to: e.native.to }; ordinary = turn.to;
+    } else if (e.back) {
+      ordinary = attained; turn = { at: e.at, from: attained, to: attained }; // (as far as they had turned)
     } else if (e.sit !== undefined) {
       if (!turn || differ(turn.to, e.sit)) turn = { at: e.at, from: standingFacingAt(standing, e.at, attained) ?? attained, to: e.sit };
       ordinary = e.sit;
