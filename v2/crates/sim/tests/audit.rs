@@ -515,6 +515,36 @@ fn a_repeated_fault_is_one_counted_line_a_pass() {
     assert!(tally.end().is_empty(), "the next pass counts afresh");
 }
 
+/// #11380: a fault that stands is written once. It is written again when anything in its line changes, when it comes
+/// back after a pass without it, and after a pass whose line was lost; one name's line says nothing of another's.
+#[test]
+fn a_standing_fault_is_written_once_and_again_when_it_changes() {
+    use sim::audit::{Standing, Tally};
+    let line = |name, nodes: &[u64]| {
+        let mut t = Tally::default();
+        for &n in nodes {
+            t.add(&[Fault {
+                name,
+                node: gone(n),
+                detail: format!("the fault on {}", show(gone(n))),
+            }]);
+        }
+        t.end().remove(0)
+    };
+    let mut s = Standing::default();
+    let one = line("slot-over-full", &[1]);
+    assert!(s.news(7, &one), "found");
+    let again = (8..100).filter(|p| s.news(*p, &one)).count();
+    assert_eq!(again, 0, "it stands, pass after pass");
+    assert!(s.news(100, &line("timer-orphan", &[1])), "another name");
+    assert!(!s.news(100, &one));
+    assert!(s.news(101, &line("slot-over-full", &[1, 2])), "one more");
+    assert!(s.news(102, &line("slot-over-full", &[2])), "another thing");
+    assert!(s.news(103, &one), "the first again");
+    assert!(!s.news(104, &one));
+    assert!(s.news(106, &one), "a pass without it, or its line lost");
+}
+
 /// A tree read back from a checkpoint whose public record carries one more timer, on `node`, which the zone does
 /// not hold: what a world's checkpoint held after a restart lost the timers' index (souls#7956).
 fn with_orphan(tree: &Tree, timer: Id, node: Id) -> Tree {

@@ -95,6 +95,22 @@ impl Tally {
     }
 }
 
+/// #11380: what each fault name's line said last, and in which pass, so that a fault that stands unchanged is written
+/// once and not on every pass.
+#[derive(Clone, Debug, Default)]
+pub struct Standing {
+    by_name: BTreeMap<&'static str, (u64, Counted)>,
+}
+
+impl Standing {
+    /// Whether `c`, found in pass `pass`, is to be written: not when the pass before said the very same. One that was
+    /// gone for a pass, or whose line of the pass before was lost, is.
+    pub fn news(&mut self, pass: u64, c: &Counted) -> bool {
+        let last = self.by_name.insert(c.first.name, (pass, c.clone()));
+        last.is_none_or(|(p, l)| p.saturating_add(1) < pass || l != *c)
+    }
+}
+
 /// What the auditor reads of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {

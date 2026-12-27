@@ -4345,6 +4345,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/one_place.rs"]
+mod one_place;
 #[path = "edit_served/operator.rs"]
 mod operator;
 #[path = "edit_served/room_in_a_place.rs"]
