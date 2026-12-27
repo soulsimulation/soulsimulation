@@ -268,7 +268,7 @@ impl Door<'_> {
         // Named by the entry's kind, as `sim::forms::part_of` has it: a thing may borrow another kind's entry (#7333).
         let kind = word(self.entry, "kind");
         let ty = replica::audience::link_type(kind.as_deref().unwrap_or(self.n.kind().as_str()), ty);
-        if let Some(owner) = owner_by_mark(self.tree, self.id, &ty) {
+        if let Some(owner) = owner_by_mark(self.tree, self.id, self.entry, &ty) {
             return owner.into_iter().collect();
         }
         let links = self.tree.links_at(self.id).iter();

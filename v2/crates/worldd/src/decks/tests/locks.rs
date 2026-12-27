@@ -315,9 +315,39 @@ fn whoever_it_is_given_to_has_the_key() {
         let keys: BTreeSet<Id> = comes.iter().map(|n| Walk::who(*n)).collect();
         assert_eq!(w.t.locks.0[&gate].keys, keys, "{said}");
     }
-    let tree = w.w.live.tree();
-    assert_eq!(owner_by_mark(tree, gate, "souls:owns"), None);
-    assert_eq!(owner_by_mark(tree, gate, "way:keeper"), None);
+    let (tree, none) = (w.w.live.tree(), replica::rules::json::Value::Null);
+    assert_eq!(owner_by_mark(tree, gate, &none, "souls:owns"), None);
+    assert_eq!(owner_by_mark(tree, gate, &none, "way:keeper"), None);
+}
+
+/// A gate that is claimed by an act of its own is theirs who claimed it, in anybody's house, and nobody's until then; one
+/// that is itself given to somebody is that one's.
+#[test]
+fn a_gate_that_is_claimed_is_the_claimers() {
+    use replica::who_may::F_OWNER;
+    let claim = r#""claim":{"who":"anyone","starts":"act","needs":[{"need":"unlinked","link":"owner"}],"effects":[{"change":"link","link":"owner","from":"actor","event":"claimed"}]}"#;
+    let undo = r#""unlock":{"who":{"link":"owner"},"starts":"act","needs":[{"need":"state","field":"bolted","is":true}],"effects":[{"change":"set","field":"bolted","to":false,"event":"unlocked"}]}"#;
+    let mut w = Walk::with(gate_with(LINKS, &format!(",{undo},{claim}")));
+    let (gate, ground) = (w.gate, w.w.ground);
+    let give = |w: &mut Walk, node, n| {
+        w.change(vec![Change::Set {
+            node,
+            field: F_OWNER,
+            to: Walk::who(n).to_value(),
+            by: None,
+        }]);
+        w.step();
+    };
+    let keys = |w: &Walk| w.t.locks.0[&gate].keys.clone();
+    give(&mut w, ground, 2);
+    w.set(LOCKED, 1);
+    w.step();
+    assert!(keys(&w).is_empty(), "unclaimed");
+    tie(&mut w, 1, "souls:owns", 1);
+    w.step();
+    assert_eq!(keys(&w), BTreeSet::from([Walk::who(1)]));
+    give(&mut w, gate, 3);
+    assert_eq!(keys(&w), BTreeSet::from([Walk::who(3)]));
 }
 
 /// No tick reads an entry again while nothing of the gate changes.
