@@ -68,7 +68,9 @@ export type SubjectIn = {
   lens?: number;
   /** #11216: where the shot's first Soul stands (Broadcast), and the share of the frame's height its beat asks for. The lens
    *  stands until the next cut, so the camera keeps its distance to that Soul (planner.ts `KEEP`). */
-  first?: { p: readonly number[]; share: number; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true };
+  first?: { p: readonly number[]; share: number; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true;
+    /** Something goes on there: one of the scene's Souls speaks, tells or listens, or moves with the whole body. */ busy?: true;
+    /** #11329: the drawn scene stands before the picture, or before one of its Souls. */ bad?: true };
   /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
    *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
    *  to its shot from the view in hand. */
@@ -87,7 +89,7 @@ export type SubjectIn = {
   prefer?: Prefer;
 };
 export type Prefer = { kind?: ShotKind; side?: 'left' | 'right'; move?: 'arc' | 'push' };
-export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean; /** #11346: its Souls, the filmed one first, `[x, z, facing, 1]` each (a group's first member is no Soul: it is its middle). */ faces?: number[] };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;

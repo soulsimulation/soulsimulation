@@ -507,28 +507,37 @@ export class Sequences {
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
-// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees))
+// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently)
 // (#11216: `near`: a Soul on its way to the camera fills at most this share where it comes nearest, its hair above it)
-export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
+export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
 
 /** #11216: the one change of lens within a shot: a wide lens a camera brings into a room closes by `soft` degrees a second. */
 export const ZOOM = { soft: 2.5 };
+
+/** The angle between two looks from `e`, in degrees. */
+function apart(e: Vec3, a: Vec3, b: Vec3): number {
+  const u = [a[0] - e[0], a[1] - e[1], a[2] - e[2]], v = [b[0] - e[0], b[1] - e[1], b[2] - e[2]];
+  return Math.acos(Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1))) / D;
+}
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): on a cut the lens is set
  *  so the shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and an
  *  asked pan is made. The lens belongs to the shot: until the next cut it stands, whoever comes nearer or goes and whatever
  *  beat begins. The camera moves, or cuts. */
 export class Lens extends Moves {
-  /** The look drawn last; indoors, the one a turn to a new subject began from. */
-  private drawn: Vec3 | null = null; private from: { look: Vec3; at: number } | null = null;
-  override reset(): void { super.reset(); this.drawn = this.from = null; }
+  /** The look drawn last, the one wanted then, and how far from the new one (metres) a turn to a new subject began. */
+  private drawn: Vec3 | null = null; private wanted: Vec3 | null = null; private from: { off: Vec3; at: number } | null = null;
+  override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
+  /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
+  private count = 0;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
+    // (after a `reset`, the stage having let go for a frame: where the picture on screen looks)
+    if (!m.pose.cut) this.drawn ??= m.on ?? null;
     const was = this.drawn, e = m.pose.eye, out = this.film(m, a);
     if (m.pose.cut || !was) return out;
-    const u = [was[0] - e[0], was[1] - e[1], was[2] - e[2]], v = [out.look[0] - e[0], out.look[1] - e[1], out.look[2] - e[2]];
-    if (u[0] * v[0] + u[1] * v[1] + u[2] * v[2] >= Math.cos(SCALES.snap * D) * Math.hypot(...u) * Math.hypot(...v)) return out;
+    if (apart(e, was, out.look) <= SCALES.snap) return out;
     return { ...this.film({ ...m, nearer: undefined, pose: { ...m.pose, cut: true } }, a), cut: true }; // (`nearer`: the forecast of the Soul before)
   }
   /** #6509: a beat that asks a scale and a movement. */
@@ -537,7 +546,7 @@ export class Lens extends Moves {
     if (!pose.cut && m.shown! > 0) this.lens ??= m.shown!;
     const sets = pose.cut || this.lens === null;
     if (pose.cut) this.lastCut = t;
-    const opens = m.beat !== this.beat, turns = opens && !sets;
+    const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
     if (sets && (opens || t - this.beatAt <= MOVES.late && !this.run)) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
@@ -558,14 +567,15 @@ export class Lens extends Moves {
     // (indoors never wider than `most`: a body or a group that does not fit is cropped; a camera that travels into a room
     // with a wider lens closes it slowly)
     const cap = this.cap(m), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
-    if (cap < Infinity) {
-      // (indoors, a new subject with no cut: the camera turns to it from where it looked, over `reframe`)
-      if (pose.cut) this.from = null; else if (turns && this.drawn && move !== 'pan') this.from = { look: this.drawn, at: t };
-      const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
-      if (x >= 1) this.from = null; else { const w = ease(x), f = this.from!.look; look = [f[0] + (look[0] - f[0]) * w, f[1] + (look[1] - f[1]) * w, f[2] + (look[2] - f[2]) * w]; }
-    }
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
+    // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
+    // it looked, over `reframe`; outdoors a turn of over `snap` is a cut, `asked`, but not within `again` seconds of the last)
+    const hops = !!this.wanted && apart(eye, this.wanted, look) > Math.max(SCALES.hop, SCALES.fast * dt); this.wanted = look;
+    if (pose.cut) this.from = null; else if ((turns || hops) && this.drawn && move !== 'pan' && (cap < Infinity || t - this.lastCut < SCALES.again || apart(eye, this.drawn, look) <= SCALES.snap)) this.from = { off: [this.drawn[0] - look[0], this.drawn[1] - look[1], this.drawn[2] - look[2]], at: t };
+    const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
+    // (what is left of the difference is added to the look of now, so the picture stays with a Soul that walks on)
+    if (x >= 1) this.from = null; else { const w = 1 - ease(x), o = this.from!.off; look = [look[0] + o[0] * w, look[1] + o[1] * w, look[2] + o[2] * w]; }
     this.drawn = look;
     return { eye, look, fov, move };
   }
@@ -622,7 +632,8 @@ export class Lens extends Moves {
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
     // (indoors never wider than leaves it the share `tall`; a Soul that would be cropped opens it: `right`)
-    if (a.scale === 'W') return Math.min(this.cap(m), m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max, m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
+    // (where something goes on they are large enough to see what: `least`)
+    if (a.scale === 'W') return Math.min(this.cap(m), a.least && m.souls.length ? this.fill(m, a.least, look) : SCALES.max, m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max, m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
     return a.scale === 'C' ? this.fill(m, SCALES.C, look, SCALES.close) : this.fill(m, SCALES.M, look);
   }
   /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
