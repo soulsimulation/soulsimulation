@@ -20,8 +20,8 @@ const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next()
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import './groups/bounce.ts';
 import { chooseSubjects } from './groups/reflections.ts';
-import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
-import { resolveLook } from './record.ts';
+import { lookFrames, lookPatches, type LookFrameContext, type LookPatchContext, type LookShader } from './registry.ts';
+import { entryFor, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
 import { GroundDetail, LAYER } from './ground/detail.ts';
@@ -103,6 +103,21 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);
   for (const name of Object.keys(groundUniforms)) assert.ok(shader.fragmentShader.includes(name), name);
   assert.equal(patch.patch!({ vertexShader: '', fragmentShader: 'void main() {}', uniforms: {} } as unknown as LookShader, {} as LookPatchContext), false);
+});
+
+void test('on a phone tended ground, laid over the land at the very same height, is drawn a hair nearer, and nothing else of the ground changes', () => {
+  // two sheets that share a material, as the world's painted grounds do
+  const own = new THREE.MeshStandardMaterial(), scene = new THREE.Scene(), sheet = (name: string) => { const m = mesh(name, own); scene.add(m); return m; }, soil = sheet('lawn garden-soil'), sand = sheet('lawn regolith-5'), land = sheet('entity-terrain 0,0');
+  const frame = lookFrames().find((f) => f.id === 'ground')!, world = WORLD_LOOKS['verdelis-eden-1'], record = resolveLook('phone', entryFor('phone', world)), rises = (what: () => void) => { const before = dressing.count; what(); return dressing.count - before; };
+  const ctx = { scene, record, tier: 'phone', changed: true, renderer: {} } as unknown as LookFrameContext, height = soil.position.y;
+  let early: (() => void) | void; assert.equal(rises(() => { early = frame.beforeLink!(ctx); }), 1, 'before the first picture');
+  const worn = soil.material as THREE.MeshStandardMaterial; assert.notEqual(worn, own); assert.deepEqual([worn.polygonOffset, worn.polygonOffsetFactor, worn.polygonOffsetUnits], [true, -1, -4]);
+  assert.deepEqual([sand.material, land.material, own.polygonOffset, soil.position.y], [own, own, false, height]); assert.equal(scene.children.length, 3, 'no stones, no gathered sand');
+  assert.equal(lookPatches().find((p) => p.id === 'ground')!.applies(worn, soil, record, 'phone'), false, 'no sand is drawn on it');
+  const undo = frame.start!(ctx) as () => void; assert.equal(rises(() => frame.frame!(ctx)), 0, 'it has it already');
+  const later = sheet('lawn garden-soil'); frame.frame!(ctx); assert.equal(later.material, worn, 'laid while the page is open');
+  assert.equal(rises(() => frame.frame!({ ...ctx, record: resolveLook('phone') })), 1); assert.deepEqual([soil.material, later.material], [own, own], 'a world that names none');
+  frame.frame!(ctx); assert.notEqual(soil.material, own); undo(); early!(); assert.deepEqual([soil.material, later.material], [own, own], 'the look goes off');
 });
 
 /** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
