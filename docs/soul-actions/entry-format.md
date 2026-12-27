@@ -1965,7 +1965,20 @@ A door that stands in a doorway, and a gate that is one (`geometry.doorway`), op
 sets the field that opens it so early that the leaf is drawn open before the body comes where it sweeps, and sets it back
 0.7 s after nobody is in it, in its sweep or on the way to it. Whoever sets out right beside it stands until it is drawn
 open. One that a form or an edit opened stays open. The entry has the last word: where the forms that set the field are
-not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (`locked` on a door, a `holder`
-as it would shut), the world leaves it as it is, and the walk goes through all the same. It opens through no other body
+not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (a `holder` as it would shut),
+the world leaves it as it is, and the walk goes through all the same, but for a lock (next). It opens through no other body
 that stands or sits in its
 swing: after a second whoever walks goes through it shut, and so does everybody behind, until that one has gone.
+
+**A lock** ([#11442](https://github.com/soulsimulation/soulsimulation/issues/11442), `v2/crates/worldd/src/locks.rs`).
+Such a door or gate is locked while each form that opens it has a `state` need of another field of the thing that does
+not hold (`{"need": "state", "field": "locked", "is": false}`; the field may have any name). It then stops whoever may not
+undo that: who may is read from the forms that set the field back, by their `who` (`{"link": "owner"}`) and a need
+`{"need": "linked", "link": "keeper", "end": "actor"}`. One that `anyone` may undo stops nobody, and one that takes
+something else (a key in the hand) is undone by its form first. For those it lets through it opens and shuts in passing and
+stays locked. On the way out it stops nobody: with every locked door shut, outside is the part of the map with the most
+open ground, and everybody may go through a lock toward it, so nobody is shut in, behind two locks or in a yard with a
+locked gate either. Whoever it stops goes round by another way, or their walk is refused `walk.door-locked`, which names
+the door and says the words the need `says`: write there what to do. A door locked while somebody is on the way to it is
+met there: they are planned again from it. One who is in the doorway goes on. An open door stops nobody, and a form that
+opens it for its owner alone, with no such field, is no lock.
