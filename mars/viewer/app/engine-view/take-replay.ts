@@ -7,7 +7,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
-import {PIANO_FADE,activityFrame} from './activity-poses.ts';
+import {PIANO_FADE,activityFrame,formPresses} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {RISE_LEAN, seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
@@ -438,7 +438,7 @@ export class TakePeople {
     const k = this.runAt(a, tick);
     const rest = { ...this.restAge(id, a, k, tick, act), ...this.walkStart(id, tick, walk),
       // #8856: how long it had stood when this reach began, for the idle turn it was in to fade out from (unknown: long)
-      ...(a && k >= 1 && a.v[k] === 'reach' && a.v[k - 1] === 'idle' && this.reachesOut(id, a, k) ? { restAgeAtReach: this.restAge(id, a, k - 1, a.t[k], 'idle').restAge ?? Infinity } : {}) };
+      ...(a && k >= 1 && a.v[k - 1] === 'idle' && this.quiets(id, a, k) ? { restAgeAtReach: this.restAge(id, a, k - 1, a.t[k], 'idle').restAge ?? Infinity } : {}) };
     const wave:Pick<SampledHuman,'waveSamples'|'waveRestAge'|'waveClock'>={};
     const wa=this.waveActs.get(id),wk=this.runAt(wa,tick);
     if(wa){
@@ -628,6 +628,10 @@ export class TakePeople {
     return places?.filter(x=>x.t>=a.t[k]&&x.t<=end)??[];
   }
   private reachesOut(id:string,a:Pick<ActStreams,'t'|'v'>,k:number):boolean{return this.touching.has(id)&&this.reachPlaces(id,a,k).length>0;}
+  /** Whether the `k`th thing body `id` does lets no idle turn go on beside it: such a reach (#8856), or a hand that goes along with somebody (#11213). */
+  private quiets(id:string,a:Pick<ActStreams,'t'|'v'>,k:number):boolean{
+    return a.v[k]==='reach'?this.reachesOut(id,a,k):a.v[k]==='operate'&&!!this.goingAlong.get(id)?.some(t=>t>=a.t[k]&&t<(a.t[k+1]??Infinity));
+  }
   /** #8856: whether at `tick` body `id` reaches on its feet for a place the world names, or did within the arms' ease before. */
   private reachNear(id:string,tick:number):boolean{
     const a=this.acts.get(id);if(!a||!this.touching.has(id))return false;
@@ -807,8 +811,8 @@ export class TakePeople {
         continue;
       }
       // #8856: an idle turn is gone by the moment of a reach at the world's place (humans.ts `restAgeAtReach`) and comes
-      // back from the reach's end: counted on through it, folded arms were back in the first frame after it
-      if (!REST_ACTS.has(v) || v === 'reach' && this.reachesOut(id, a, j)) return age(j === k ? tick : a.t[j + 1]);
+      // back from the reach's end: counted on through it, folded arms were back in the first frame after it (#11213: a push along too)
+      if (!REST_ACTS.has(v) || this.quiets(id, a, j)) return age(j === k ? tick : a.t[j + 1]);
     }
     // before the first change this take records (or none at all): a full stride on the track still restarts it
     const t1 = a && k >= 0 ? a.t[0] : tick, f = seg && seg.t.length ? (a && k >= 0 ? this.stride(`${id}#pre`, () => lastFullStride(seg, seg.t[0], t1, dt, 60, false)) : lastFullStride(seg, seg.t[0], t1, dt, 60, false)) : null;
@@ -822,8 +826,10 @@ export class TakePeople {
   /** #8856: the bodies on their feet whose reaches go to a place the world names (`handAt`), with those places and the hands; an older
    *  recording's reach has none. */
   private readonly touching=new Map<string,ReachPlace[]>();
+  /** #11213: when each body's hand was said to go along with somebody (FormPress `along`), ticks. */
+  private readonly goingAlong=new Map<string,number[]>();
   private indexActs() {
-    this.acts.clear();this.seatMoves.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();this.touching.clear();
+    this.acts.clear();this.seatMoves.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();this.touching.clear();this.goingAlong.clear();
     const pointStarts=new Map<string,number>(),hands=new Map<string,'left'|'right'>();
     const windows: [Take, number][] = [[this.take, 0]];
     const ending = new Map<number, Take[]>();
@@ -841,7 +847,7 @@ export class TakePeople {
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
     const add=(take:Take,offset:number)=>{
       let parsed=this.activityStreams.get(take);
-      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
+      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand'||c[2]==='formPress'&&!!formPresses(c[3])?.some(p=>p.along));parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
       const {activityAt}=parsed;
       // #10503: a take names the hand of a move under way at its start, and says nothing where there is none: one from the take before is over
       for(const a of this.acts.values())if(a.ht){a.ht.push(offset);a.hv!.push(null);}
@@ -862,6 +868,7 @@ export class TakePeople {
             if(same&&samePlace(same.at,r.at)&&Math.abs(same.start-start!)<1){same.start=start!;same.own=true;}else m.push({t,at:r.at,hand,start:start!,own:true,...sits});}
           continue;
         }
+        if(field==='formPress'){this.goingAlong.set(id,[...this.goingAlong.get(id)??[],tick+offset]);continue;}
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
         if(field==='moveHand'){let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.ht??=[]).push(tick+offset);(a.hv??=[]).push(value==='left'||value==='right'?value:null);continue;}
         if(field!=='activity'&&field!=='baseActivity'&&field!=='instrument')continue;

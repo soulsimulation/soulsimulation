@@ -53,8 +53,8 @@ async function pushed(entry: any, sits: keyof typeof LOOKS, pushes: keyof typeof
     const t = T0 + s * 1e6, tick = t / TICK_US, w = list.find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take); people.setWaterHistory(list.filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take));
     people.show((tick - w.fromTick) * TICK_US / 1e6, t / 1e6); const all = sampleTake(w.take as unknown as Take, (tick - w.fromTick) * TICK_US / 1e6).entities, ids = [...humans.views.keys()] as string[], sat = ids.find((id) => /b_7/.test(id))!, up = ids.find((id) => /b_8/.test(id))!;
     for (const [id, e] of Object.entries(all)) { const r = rideOf(e.state, e.p as V3, t), d = r && layer.drawnMoveAt(r.thing, r.at), h = d && people.bodyObject(id); if (h) carry(h, bodyMove(d, r, layer.drawnMoveOf(r.thing), 0)); }
-    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), hand = palm(humans.views.get(up).arms.find((a: { side: number }) => a.side < 0), new THREE.Vector3()) as THREE.Vector3;
-    return { hand, sitter: () => skin(sat), pusher: () => skin(up) };
+    const skin = (id: string) => (humans.meshPoints(id, 1) as { p: V3 }[]).map((q) => q.p), of = (side: number) => palm(humans.views.get(up).arms.find((a: { side: number }) => a.side === side), new THREE.Vector3()) as THREE.Vector3, hand = of(-1);
+    return { hand, free: of(1), sitter: () => skin(sat), pusher: () => skin(up) };
   } };
 }
 
@@ -70,6 +70,15 @@ for (const [sits, pushes] of [['small', 'tall'], ['tall', 'small'], ['plain', 'p
     }
     const say = `${sits} by ${pushes}, from ${when} s: on the back ${on.toFixed(2)} s, going ${(went[1] - went[0]).toFixed(2)} m along, ${deep.toFixed(3)} m deep, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say);
     assert.ok(on > .4, say); assert.ok(went[1] - went[0] > .05, say); assert.ok(deep < .015, say); assert.ok(jump < .22, say);
+  }
+});
+
+test('who stood with folded arms, or a hand at the head, lets that be for the push: the other arm hangs, and neither jumps', async () => {
+  // (moments of this body's idle turns: folded arms, a look around. That the whole body turns in one picture as an act begins and ends is #11307's)
+  for (const [when, turn] of [[42, 'folded arms'], [5.5, 'a hand at the head']] as const) {
+    const { draw } = await pushed(swings, 'plain', 'tall', when, { stand: 'behind_1', back: 'back_1' }), before = draw(when - .1); assert.ok(Math.max(before.free.y, before.hand.y) > 1.3, turn);
+    let high = 0, jump = 0, was = before; for (let s = when; s < when + ENDS[2] + 1.5; s += 1 / 30) { const now = draw(s), turns = s < when + 1 / 60 || Math.abs(s - when - ENDS[2]) < 1 / 20; if (!turns) jump = Math.max(jump, now.free.distanceTo(was.free), now.hand.distanceTo(was.hand)); was = now; if (s > when + .6 && s < when + ENDS[2]) high = Math.max(high, now.free.y); }
+    const say = `${turn}: the other palm up to ${high.toFixed(2)} m, ${jump.toFixed(2)} m from one picture to the next`; if (process.env.SHOW) console.log(say); assert.ok(high < 1, say); assert.ok(jump < .24, say);
   }
 });
 
