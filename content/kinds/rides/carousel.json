@@ -119,7 +119,7 @@
     "play": "play",
     "merry_go_round": "merry-go-round",
     "roundabout": "roundabout",
-    "howto_ride": "Climb onto a free horse while it stands still; it goes round and lets you off at the exit.",
+    "howto_ride": "Climb onto a free horse while it stands still. It goes twice round and stands again: get off then, where you got on.",
     "fairground_ride": "fairground ride"
   },
   "card": { "text": "card", "category": "play", "synonyms": ["merry_go_round", "roundabout", "fairground_ride"] },
