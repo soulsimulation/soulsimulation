@@ -611,6 +611,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
     match e {
         Bound::Set { .. }
         | Bound::Add { .. }
+        | Bound::AddWithin { .. }
         | Bound::Link { .. }
         | Bound::Unlink { .. }
         | Bound::Timer { .. }
@@ -827,6 +828,7 @@ impl Cx<'_> {
             e,
             Bound::Set { .. }
                 | Bound::Add { .. }
+                | Bound::AddWithin { .. }
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
@@ -1199,6 +1201,25 @@ impl Cx<'_> {
                     rest: Rest::new(),
                 }]),
             )]),
+            // One moved as far as its least and its capacity let it (#2853).
+            Bound::AddWithin { field, by } => {
+                let l = self.limit(self.node, *field)?;
+                let has = self.view.amount(self.node, *field).unwrap_or(l.default);
+                let to = has.saturating_add(*by).max(l.min.unwrap_or(0));
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(vec![ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: value(l.max.map_or(to, |m| to.min(m))),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    }]),
+                )])
+            }
             // A count moved by a whole number (C22): its value now (or its default) plus `by`, within its least and
             // its capacity, written as a plain set, as today's engine writes it; nothing balances it.
             Bound::Add { field, by } => {

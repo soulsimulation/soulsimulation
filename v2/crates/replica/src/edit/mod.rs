@@ -39,7 +39,7 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::{defined, own_moves};
+use crate::kinds::{defined, own_moves, reactions};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
@@ -911,6 +911,30 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             name,
             detail,
         })?;
+    }
+    // Nor do its reactions and those of the kinds there set each other off without end (#2853).
+    if made
+        .values()
+        .any(|(_, _, _, e)| e.get(reactions::SECTION).is_some())
+    {
+        let there = defined::nodes(tree);
+        let there = there.iter().filter_map(|(_, full, bytes)| {
+            let d = defined::stored(full, bytes)?;
+            d.entry.get(reactions::SECTION)?;
+            Some((full.clone(), d.entry.clone()))
+        });
+        let new = made
+            .values()
+            .map(|(full, _, _, e)| (full.clone(), e.clone()));
+        let all: Vec<(String, crate::rules::json::Value)> = there.chain(new).collect();
+        let all: Vec<_> = all.iter().map(|(full, e)| (full.as_str(), e)).collect();
+        for (i, (full, ..)) in &made {
+            reactions::no_ring(&all, full).map_err(|(name, detail)| Refused {
+                op: Some(*i),
+                name,
+                detail,
+            })?;
+        }
     }
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op

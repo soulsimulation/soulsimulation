@@ -926,6 +926,9 @@ pub enum Effect {
     Set { field: u64, to: encode::Value },
     /// Field `field` of the node moved by `by` (`set ... by`, C22): refused when that leaves the kind's bounds.
     Add { field: u64, by: i64 },
+    /// Field `field` of the node moved by `by`, as far as the kind's bounds let it (`add`, #2853's word): one that is at
+    /// its end stays as it is.
+    AddWithin { field: u64, by: i64 },
     /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
     /// above its least (more than the room the target has left is refused, never moved in part), written as the
     /// source's and the target's sets in one part.
@@ -1514,6 +1517,17 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 .ok_or_else(|| Refusal {
                     name: "effect-malformed",
                     detail: "set.by: a whole number".into(),
+                })?,
+            },
+            ("add", _) => Effect::AddWithin {
+                field: field_n(entry, text(e.get("field"), "add.field")?)?,
+                by: match e.get("by") {
+                    Some(Value::Int(n)) => i64::try_from(*n).ok(),
+                    _ => None,
+                }
+                .ok_or_else(|| Refusal {
+                    name: "effect-malformed",
+                    detail: "add.by: a whole number".into(),
                 })?,
             },
             ("transfer", _) if e.get("from").and_then(|f| f.get("held")).is_some() => {

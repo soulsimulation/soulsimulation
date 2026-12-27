@@ -387,6 +387,7 @@ impl Touch {
         match e {
             Effect::Set { field: n, .. }
             | Effect::Add { field: n, .. }
+            | Effect::AddWithin { field: n, .. }
             | Effect::Timed { field: n, .. } => {
                 self.writes.insert(field(*n)?);
             }

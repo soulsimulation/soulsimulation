@@ -10555,6 +10555,18 @@ impl Clock {
     /// After the tick's acts: the refill of each stock that is low and has none on its way ([`crate::refill`]).
     fn set_refills(&mut self, now: Micros) {
         let timers = (self.forms).refills(self.replica.tree(), &self.effects, now);
+        self.set_timers(timers, "a stock's refill");
+    }
+
+    /// After the tick's acts: what the things that begin something by themselves begin ([`crate::reacts`]).
+    fn set_reactions(&mut self, now: Micros) {
+        let (tree, bodies) = (self.replica.tree(), self.bodies.as_ref());
+        let timers = (self.forms).reactions(tree, bodies, &self.effects, now);
+        self.set_timers(timers, "a reaction");
+    }
+
+    /// Writes `timers`, the world's own for `what`, and has the forms fire them.
+    fn set_timers(&mut self, timers: Vec<Effect>, what: &str) {
         if timers.is_empty() {
             return;
         }
@@ -10566,7 +10578,7 @@ impl Clock {
         for one in timers.chunks(1) {
             match self.try_own(one.to_vec()) {
                 Ok(()) => self.forms.effect_timers(one),
-                Err(r) => eprintln!("worldd: a stock's refill was not set: {r}"),
+                Err(r) => eprintln!("worldd: {what} was not set: {r}"),
             }
         }
     }
@@ -13951,6 +13963,8 @@ impl Clock {
         self.untie(now);
         // The things the world itself moves (#10179), on the ground and among the bodies as the tick leaves them.
         self.roams(now);
+        // What all of it begins on the things that react (#2853).
+        self.set_reactions(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
