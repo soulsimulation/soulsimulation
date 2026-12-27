@@ -83,15 +83,133 @@ fn body_clear(
     id: Id,
     places_at: &carry_room::PlacesAt,
 ) -> bool {
-    let body = |b| carry_room::body_path(tree, ground, c, path, b, Some(places_at));
-    let Some(p) = body(id) else {
-        return false;
-    };
-    c.ids().all(|b| {
-        b == id
-            || carry_room::place_unknown(c, places_at, b)
-            || body(b).is_some_and(|q| carry_room::apart(p, q))
+    carry_room::body_path(tree, ground, c, path, id, Some(places_at))
+        .is_some_and(|p| body_met(p, others(tree, ground, c, path, id, places_at)).is_none())
+}
+
+/// Another body, and the way it goes meanwhile: none when that can't be read, and it is in the way of every step.
+type Other = (Id, Option<carry_room::Path>);
+
+/// Every body but `id`, in order.
+fn others<'a>(
+    tree: &'a Tree,
+    ground: Id,
+    c: &'a Controller,
+    path: &'a dyn Fn(Id) -> Option<[Body; 2]>,
+    id: Id,
+    places_at: &'a carry_room::PlacesAt,
+) -> impl Iterator<Item = Other> + 'a {
+    let known = move |b: &Id| *b != id && !carry_room::place_unknown(c, places_at, *b);
+    c.ids().filter(known).map(move |b| {
+        let way = carry_room::body_path(tree, ground, c, path, b, Some(places_at));
+        (b, way)
     })
+}
+
+/// The first of `others` in the way of a step.
+fn body_met(step: carry_room::Path, others: impl IntoIterator<Item = Other>) -> Option<Id> {
+    let meets = |(_, way): &Other| way.is_none_or(|q| !carry_room::apart(step, q));
+    others.into_iter().find(meets).map(|(b, _)| b)
+}
+
+/// The bodies that `body`, who holds a part, can meet from anywhere its hands still reach it, each standing where it
+/// stands now: read once for all the ways judged at one moment, however many bodies the world has.
+pub(super) fn standing_near(
+    tree: &Tree,
+    ground: Id,
+    c: &Controller,
+    body: Id,
+    places_at: &carry_room::PlacesAt,
+) -> Vec<Other> {
+    // Where it stands and where it goes both lie within reach of the same hold.
+    const ABOUT: i64 = 2 * sim::activity::carry::GRIP_REACH + carry_room::SWEEP_ROUNDING;
+    let still = |b: Id| Some([*c.body(b)?; 2]);
+    let own = carry_room::body_path(tree, ground, c, &still, body, Some(places_at));
+    let far = |(_, way): &Other| {
+        (own.as_ref().zip(way.as_ref())).is_some_and(|(a, b)| carry_room::apart_by(a, b, ABOUT))
+    };
+    others(tree, ground, c, &still, body, places_at)
+        .filter(|o| !far(o))
+        .collect()
+}
+
+/// What keeps a holder from a stand, or from the way there (#11474).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::engine) enum Kept {
+    /// Its hands don't reach the part from there.
+    Reach,
+    /// It can't walk there: no ground for it, or none that leads there.
+    Ground,
+    /// Something at rest is in its way.
+    Thing,
+    /// This body is in its way.
+    Body(Id),
+}
+
+/// One holder where it stands, and all its steps are judged against: the one judge of a holder's way, for the stance
+/// the world gives it and for the list of its stands ([`super::holder_stands`]).
+pub(super) struct Holder<'a> {
+    pub(super) tree: &'a Tree,
+    pub(super) c: &'a Controller,
+    pub(super) town: &'a Town,
+    pub(super) walls: &'a Fixed,
+    pub(super) places_at: &'a carry_room::PlacesAt,
+    /// Who stands near it ([`standing_near`]).
+    pub(super) others: Vec<Other>,
+    pub(super) dt: Micros,
+    pub(super) now: Micros,
+    pub(super) body: Id,
+    pub(super) build: Build,
+    pub(super) ground: Id,
+    pub(super) feet: Vec3,
+    /// Its hands on the part, on `ground`.
+    pub(super) hands: [Vec3; 2],
+}
+
+impl Holder<'_> {
+    /// Its way along `line`, and each place on it, the last first; or what keeps it from it.
+    pub(super) fn way(&self, line: Vec<Vec3>) -> Result<(Track, Vec<Vec3>), Kept> {
+        let (c, body) = (self.c, self.body);
+        if !stance_reaches(self.feet, &line, self.hands) {
+            return Err(Kept::Reach);
+        }
+        let line = line
+            .into_iter()
+            .map(|p| root_at(c, body, p).map_err(|_| Kept::Ground))
+            .collect::<Result<Vec<_>, _>>()?;
+        let track = Track {
+            link: None,
+            line,
+            speed: crate::assembly::SET_IN_PACE,
+            to: self.ground,
+            arrive: None,
+            hold: false,
+        };
+        let trace = turning::check_track_support(c, body, &track, self.town, self.dt, self.now)
+            .map_err(|_| Kept::Ground)?;
+        for w in trace.windows(2) {
+            let (from, to) = (w[0].pose.position, w[1].pose.position);
+            if !stance_reaches(to, &[], self.hands) {
+                return Err(Kept::Reach);
+            }
+            if !clear(self.walls, self.build, from, to) {
+                return Err(Kept::Thing);
+            }
+            let step = |_| Some([w[0], w[1]]);
+            let at = Some(self.places_at);
+            let met = match carry_room::body_path(self.tree, self.ground, c, &step, body, at) {
+                Some(step) => body_met(step, self.others.iter().copied()),
+                None => Some(body),
+            };
+            if let Some(met) = met {
+                return Err(Kept::Body(met));
+            }
+        }
+        Ok((
+            track,
+            trace.into_iter().rev().map(|m| m.pose.position).collect(),
+        ))
+    }
 }
 
 /// The controller alone moves the holder. Keep the supported trace for comparison
@@ -111,6 +229,35 @@ pub(super) struct Stance {
 }
 
 impl Stance {
+    /// The stance of holder `h`, whose `hold` is on `part` as it stands at `pose`: along `trace` (its end first), facing
+    /// `face` once there.
+    pub(super) fn of(
+        h: &Holder<'_>,
+        (activity, part, grip): (Id, Id, grips::Hold),
+        (pose, face): (Xform, Vec3),
+        trace: Vec<Vec3>,
+    ) -> Self {
+        Stance {
+            activity,
+            part,
+            grip,
+            build: h.build,
+            ground: h.ground,
+            pose,
+            version: h.town.versions.of(h.ground),
+            face,
+            trace,
+            stopped: false,
+            generation: 0,
+        }
+    }
+
+    /// The world has taken it up: the track it drives is `generation`.
+    pub(super) fn taken(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
+    }
+
     pub(super) fn check_ground(&mut self, v: &sim::ground::Versions) {
         self.stopped |= self.version != v.of(self.ground);
     }
@@ -246,44 +393,22 @@ impl Approach<'_> {
         {
             return None;
         }
-        let preview = |line: Vec<Vec3>| {
-            if !stance_reaches(feet, &line, [a, b]) {
-                return None;
-            }
-            let line = line
-                .into_iter()
-                .map(|p| root_at(c, body, p).ok())
-                .collect::<Option<Vec<_>>>()?;
-            let track = Track {
-                link: None,
-                line,
-                speed: crate::assembly::SET_IN_PACE,
-                to: ground,
-                arrive: None,
-                hold: false,
-            };
-            let trace =
-                turning::check_track_support(c, body, &track, self.town, self.dt, self.now).ok()?;
-            for w in trace.windows(2) {
-                let path = |id| {
-                    if id == body {
-                        Some([w[0], w[1]])
-                    } else {
-                        Some([*c.body(id)?; 2])
-                    }
-                };
-                if !stance_reaches(w[1].pose.position, &[], [a, b])
-                    || !clear(walls, build, w[0].pose.position, w[1].pose.position)
-                    || !body_clear(self.tree, ground, c, &path, body, self.places_at)
-                {
-                    return None;
-                }
-            }
-            Some((
-                track,
-                trace.into_iter().rev().map(|m| m.pose.position).collect(),
-            ))
+        let holder = Holder {
+            tree: self.tree,
+            c,
+            town: self.town,
+            walls,
+            places_at: self.places_at,
+            others: standing_near(self.tree, ground, c, body, self.places_at),
+            dt: self.dt,
+            now: self.now,
+            body,
+            build,
+            ground,
+            feet,
+            hands: [a, b],
         };
+        let preview = |line: Vec<Vec3>| holder.way(line).ok();
         let (track, trace) = if self.side.out != 0 {
             let r = build.size.radius_mm() * 1000;
             let contact = grip.hands[0].x;
@@ -323,19 +448,8 @@ impl Approach<'_> {
         } else {
             preview(vec![to]).or_else(|| preview(vec![round, to]))?
         };
-        let stance = Stance {
-            activity: self.activity,
-            part: self.part,
-            grip,
-            build,
-            ground,
-            pose: x,
-            version: self.town.versions.of(ground),
-            face,
-            trace,
-            stopped: false,
-            generation: 0,
-        };
+        let hold = (self.activity, self.part, grip);
+        let stance = Stance::of(&holder, hold, (x, face), trace);
         Some((track, stance))
     }
 }
@@ -426,7 +540,7 @@ impl Engine {
     /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
     /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
     /// refused by name, never held from a second place (#9091).
-    fn hold_said(
+    pub(super) fn hold_said(
         &self,
         t: &Tree,
         part: Id,
@@ -633,7 +747,7 @@ impl Engine {
     }
 
     /// Whether crew `activity` works for a take-apart.
-    fn of_take_apart(&self, t: &Tree, activity: Id) -> bool {
+    pub(super) fn of_take_apart(&self, t: &Tree, activity: Id) -> bool {
         super::steps::member_parent(t, activity)
             .and_then(|a| t.node(t.handle(a)?))
             .is_some_and(|a| self.member_takes_apart(a.kind()))
@@ -774,6 +888,10 @@ impl Engine {
                 if c.carried(body) || !members.iter().any(|m| m.body == body) {
                     continue;
                 }
+                // #11474: one its own build was refused for is moved by [`Engine::holders_give_way`] alone from then on.
+                if self.stands_tried.contains_key(&body) {
+                    continue;
+                }
                 let Ok((ground, feet)) = stands(c, body) else {
                     continue;
                 };
@@ -790,12 +908,11 @@ impl Engine {
                 else {
                     continue;
                 };
-                if let Some((track, mut stance)) = approach.preview(c, grip, walls)
+                if let Some((track, stance)) = approach.preview(c, grip, walls)
                     && c.carry_for_activity(body, activity, track).is_ok()
                     && let Some(generation) = c.activity_track_generation(body, activity)
                 {
-                    stance.generation = generation;
-                    self.stance_face.insert(body, stance);
+                    self.stance_face.insert(body, stance.taken(generation));
                 }
             }
         }
@@ -1031,6 +1148,54 @@ mod tests {
         );
         assert!(clear(&at(Some(Vec3::new(0, 0, 6_000_000)))), "6 m off");
         assert!(clear(&at(None)), "where it is is not known");
+    }
+
+    /// Whoever is left out of [`standing_near`] can't be met anywhere the holder's hands still reach its hold; one it
+    /// could meet there is in it, and one some metres off is not, or every step would be judged against a whole world.
+    #[test]
+    fn i11474_who_a_holder_cannot_meet_is_left_out_of_its_steps() {
+        let (mut left, mut kept) = (0, 0);
+        for k in 0..60 {
+            let far = 1_000_000 + 40_000 * k;
+            for at in [(far, 0), (far, far), (0, -far)] {
+                let first = fixture(None, 400_000);
+                let feet = first.2.body(first.3.body).unwrap().pose.position;
+                let third = Vec3::new(feet.x + at.0, feet.y, feet.z + at.1);
+                let (_, tree, c, act) = fixture(Some(third), 400_000);
+                let b = act.body;
+                let ground = c.body(b).unwrap().pose.frame.node;
+                let other = c.ids().find(|o| {
+                    let p = c.body(*o).unwrap().pose.position;
+                    (p.x, p.z) == (third.x, third.z)
+                });
+                let other = other.unwrap();
+                let near = standing_near(&tree, ground, &c, b, &Default::default());
+                let near = near.iter().any(|o| o.0 == other);
+                // From one side of a hold it can just reach to the other.
+                let reach = 2 * sim::activity::carry::GRIP_REACH;
+                let mut meets = false;
+                for to in [(reach, 0), (reach, reach), (0, -reach)] {
+                    let step = |id| {
+                        let m = *c.body(id)?;
+                        let mut n = m;
+                        if id == b {
+                            n.pose.position.x += to.0;
+                            n.pose.position.z += to.1;
+                        }
+                        Some([m, n])
+                    };
+                    let step = carry_room::body_path(&tree, ground, &c, &step, b, None).unwrap();
+                    let still = |id: Id| Some([*c.body(id)?; 2]);
+                    let still = carry_room::body_path(&tree, ground, &c, &still, other, None);
+                    meets |= body_met(step, [(other, still)]).is_some();
+                }
+                assert!(near || !meets, "{at:?}");
+                assert!(!near || far < 3_000_000, "{at:?}");
+                left += usize::from(!near);
+                kept += usize::from(near && meets);
+            }
+        }
+        assert!(left > 0 && kept > 0, "{left} {kept}");
     }
 
     #[test]
