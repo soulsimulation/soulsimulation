@@ -71,10 +71,13 @@ impl Engine {
         let still = (l.still).for_how_long(parts, at.iter().copied().chain(holders), now);
         let quiet = self.quiets.entry(build);
         quiet.or_insert_with(|| Quiet::new(parts, now)).lift = Some(l);
-        // A part's place that is still being searched for room is something being done.
+        // A part's place that is still being searched for room is something being done, and so is the judging of where a
+        // part comes down whose carry was broken off; not that somebody stands there, or that no ground near takes it.
+        let judged = (self.kept_from(crew)).is_some_and(|on| on.is_empty())
+            && !self.no_ground.contains(&crew);
         let busy = self.working(c, crew, now)
             || self.room_checks.contains_key(&build)
-            || self.kept.contains_key(&crew)
+            || judged
             || self.raise_parked(crew);
         Some(InHand {
             crew,
@@ -143,8 +146,9 @@ impl Engine {
             });
             let goes = idle.into_iter().filter_map(|m| {
                 let at = c.body(m.body)?.pose.position;
-                let step = self.stand_back(tree, b, (build, plan), &[m], now).pop()?;
-                let off = way.map_or(0, |way| off_way(at, way));
+                let step = self.stand_back_off(tree, b, (build, plan), (&[m], way), now);
+                let step = step.into_iter().next()?;
+                let off = way.map_or(0, |(way, _)| off_way(at, way));
                 (apart(at, step.1.to.0) >= GOES)
                     .then_some(((named != Some(m.body), off, m.body), step))
             });
@@ -159,13 +163,15 @@ impl Engine {
         }
     }
 
-    /// The way of `crew`'s part to its place, from its middle; for one with no place to go to, along the part.
-    fn part_way(&self, tree: &Tree, crew: Id) -> Option<[Vec3; 2]> {
+    /// The way of `crew`'s part to its place, from its middle and with room for all of it; for one with no place to go
+    /// to, along the part.
+    fn part_way(&self, tree: &Tree, crew: Id) -> Option<Way> {
         if let Some((_, ways)) = self.carried_way(tree, crew) {
-            return ways.first().map(|(way, _)| *way);
+            return ways.first().copied();
         }
         let (f, b) = self.carries.get(&crew)?.ends().ok()??;
-        Some([f, b].map(|p| Vec3::new(p[0], 0, p[1])))
+        let along = [f, b].map(|p| Vec3::new(p[0], 0, p[1]));
+        Some((along, STEP_CLEAR_WORK))
     }
 
     /// What `crew` waits for while a member of its build stands back for it.

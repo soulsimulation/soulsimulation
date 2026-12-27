@@ -2820,10 +2820,23 @@ impl Engine {
         who: &[&Member],
         now: Micros,
     ) -> Vec<(Id, StepClear)> {
+        self.stand_back_off(tree, b, (activity, plan), (who, None), now)
+    }
+
+    /// The same, clear of `over` as well: where a crew has to go with its part (#11485).
+    fn stand_back_off(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (activity, plan): (Id, Id),
+        (who, over): (&[&Member], Option<Way>),
+        now: Micros,
+    ) -> Vec<(Id, StepClear)> {
         let (c, town) = (&b.runner.controller, &b.town);
-        let Some((ground, ways, middle)) = self.site_ways(tree, plan) else {
+        let Some((ground, mut ways, middle)) = self.site_ways(tree, plan) else {
             return Vec::new();
         };
+        ways.extend(over);
         let level = (tree.handle(plan))
             .and_then(|h| tree.node(h)?.place())
             .map(|p| p.position.y);

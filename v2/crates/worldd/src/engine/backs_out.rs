@@ -189,7 +189,7 @@ impl Engine {
         (still, now): (Micros, Micros),
     ) {
         let goes = |e: &Self| e.asides.get(&crew).and_then(Aside::goes);
-        if goes(self).is_some() || now < s.again {
+        if goes(self).is_some() || now < s.again || !self.walks_on(crew) {
             return;
         }
         let why = self.stopped_by(build);
@@ -199,6 +199,7 @@ impl Engine {
         if let Some(said) = goes(self) {
             s.says = None;
             self.say_backs_out(tree, build, still, &said.detail, now);
+            self.held_as_before(crew);
         } else if self.asides.get(&crew).is_some_and(Aside::looked_through) {
             s.looks = false;
             s.again = now + minutes_after(s.rounds) * 60_000_000;
@@ -214,6 +215,29 @@ impl Engine {
                 let words = format!("{}; {does}", why.refusal.detail.trim_end_matches('.'));
                 s.says = Some((why.refusal.name, words));
             }
+        }
+    }
+
+    /// Whether `crew` can walk on with its part: also with one whose walk was broken off and which is kept in its hands,
+    /// as somebody stands where it would come down or no ground near takes it ([`Engine::kept_from`]). Not with one on
+    /// its way up or down, or that a restart holds.
+    fn walks_on(&self, crew: Id) -> bool {
+        self.kept.get(&crew).is_none_or(|(why, _)| {
+            *why != RESTARTED
+                && !self.owed.contains(&crew)
+                && !self.probe_out(crew)
+                && (self.carries.get(&crew)).is_some_and(|k| k.hoist.is_none() && k.span != 0)
+        })
+    }
+
+    /// `crew` has its part as it had it on its walk, if it was kept in its hands since that was broken off.
+    fn held_as_before(&mut self, crew: Id) {
+        if self.kept.remove(&crew).is_some() {
+            self.waiting_said.remove(&crew);
+            self.load_said.remove(&crew);
+            self.between.remove(&crew);
+            self.no_ground.remove(&crew);
+            self.no_break_off(crew);
         }
     }
 
