@@ -1,0 +1,340 @@
+//! Things that begin something by themselves (`worldd::reacts`, #11548), on a served world (lockstep, 50 ms a tick): a
+//! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
+//! their order, a statue that answers a wave, a store that counts who is there, and a chain that ends. And 770 lamps at
+//! dusk, looked at alone.
+//! `cargo test -p worldd --test acts reacts -- --nocapture`.
+use replica::kinds::reactions;
+use worldd::reacts::{Now, Reacts};
+
+use super::*;
+
+/// One second, in ticks.
+const S: i64 = 20;
+const N: u64 = 28;
+
+/// A thing's entry of `kind` with `state` and `more` sections.
+fn entry(kind: &str, state: &str, more: &str) -> (String, Json) {
+    let e = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing",
+      "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }},
+        "by": {{ "role": "stand", "at_mm": [1500, 0, 600] }} }},
+      "slots": {{ "hook_1": {{ "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" }},
+        "hook_2": {{ "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" }},
+        "nook": {{ "admits": "body", "most": 1, "at_mm": [1500, 0, 0], "stand": "by" }} }},
+      "geometry": {{ "bounds_mm": [1000, 1400, 100] }}, "state": {{ {state} }}, {more} }}"#
+    );
+    (kind.to_owned(), parse(&e).expect("an entry"))
+}
+
+fn flag(name: &str, n: u64) -> String {
+    format!(
+        r#""{name}": {{ "n": {n}, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }}"#
+    )
+}
+
+fn count(name: &str, n: u64) -> String {
+    format!(
+        r#""{name}": {{ "n": {n}, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 99,
+          "audience": {{ "rule": "everyone" }} }}"#
+    )
+}
+
+/// [`with_these`], these kinds being `made`.
+fn kinds_with(made: Vec<(String, Json)>) -> Json {
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    for (kind, e) in made {
+        all.iter_mut().find(|(k, _)| *k == kind).expect("a kind").1 = e;
+    }
+    Json::Obj(all)
+}
+
+fn served(made: &Replica, store: &Mem, kinds: &Json) -> Laid {
+    Laid::of_kinds(made.frozen(), store.clone(), town, kinds.clone())
+}
+
+/// What `node` holds in its field `n`: a flag is 0 or 1; 0 when nothing was written.
+fn value(w: &Laid, node: Id, n: u64) -> i64 {
+    let r = w.now();
+    let t = r.tree();
+    let has = t.handle(node).and_then(|h| t.node(h)).expect("the thing");
+    has.fields().get(&n).and_then(replica::sky::as_int).unwrap_or(0)
+}
+
+/// `who` walks to `to` from tick `at`, and is there `s` seconds later.
+fn walks(w: &mut Laid, who: Id, at: i64, s: i64, to: Vec3) {
+    w.one(at, at + s * S, who, "eden:walk", ground(), point(to))
+        .expect("walked");
+}
+
+/// A fountain that runs while somebody is within 2 m, and 4 s longer.
+fn fountain() -> Json {
+    let state = [flag("running", N), flag("visited", N + 1)].join(", ");
+    let more = r#""forms": { "falls_silent": { "who": "world", "starts": "timer", "steps": [],
+        "needs": [{ "need": "state", "field": "visited", "is": false }],
+        "effects": [{ "change": "set", "field": "running", "to": false, "event": "fell_silent" }] } },
+      "reactions": {
+        "wakes": { "when": { "on": "body_entered", "within_mm": 2000 },
+          "do": [{ "change": "set", "field": "running", "to": true, "event": "woke" },
+            { "change": "set", "field": "visited", "to": true }] },
+        "is_left": { "when": { "on": "body_left", "within_mm": 2000 },
+          "do": [{ "change": "set", "field": "visited", "to": false },
+            { "change": "timer", "form": "falls_silent", "after_us": 4000000 }] } }"#;
+    kinds_with(vec![entry(PEGS, &state, more)])
+}
+
+/// The fountain wakes as somebody comes near and sleeps 4 s after the last one has gone, also when the world is started
+/// again in between; one who comes back meanwhile keeps it awake; and it wakes once for two who come.
+#[test]
+fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_gone() {
+    let (made, store, kinds) = (
+        laid_out(false, &[], Vec::new()),
+        Mem::with(Vec::new()),
+        fountain(),
+    );
+    let (near, off) = (spot(-100_000, 3_500_000), spot(-100_000, 1_000_000));
+    let mut w = served(&made, &store, &kinds);
+    ran_to(&w, 10);
+    let (runs, visited) = (N, N + 1);
+    let has = |w: &Laid| (value(w, pegs(), runs), value(w, pegs(), visited));
+    assert_eq!(has(&w), (0, 0), "both stand 2.8 m off");
+    walks(&mut w, w1(), 11, 5, near);
+    assert_eq!(has(&w), (1, 1), "awake");
+    walks(&mut w, w1(), 120, 5, off);
+    assert_eq!(has(&w), (1, 0), "left, and still running");
+    // Back before the 4 s are over, and gone again later.
+    walks(&mut w, w1(), 221, 4, near);
+    ran_to(&w, 500);
+    assert_eq!(has(&w), (1, 1), "somebody is there: it goes on");
+    walks(&mut w, w1(), 501, 3, off);
+    assert_eq!(w.now().tree().timers_on(pegs()).count(), 1, "4 s to go");
+    let sent = w.sent;
+    w.run.stop();
+
+    let mut w = served(&made, &store, &kinds);
+    w.sent = sent;
+    ran_to(&w, 700);
+    assert_eq!(has(&w), (0, 0), "asleep, over a restart");
+    // The world stops while somebody is there, and starts with nobody near.
+    walks(&mut w, w1(), 701, 5, near);
+    walks(&mut w, w2(), 801, 5, spot(400_000, 3_600_000));
+    assert_eq!(has(&w), (1, 1), "awake again");
+    assert_eq!(said(&w.run, "test:woke").len(), 2, "once for each time");
+    w.run.stop();
+    let w = served(&made, &store, &kinds);
+    ran_to(&w, 1_000);
+    assert_eq!(has(&w), (0, 0), "nobody was there at the start");
+    w.run.stop();
+}
+
+/// A bell of `kind` that counts its rings.
+fn bell(kind: &str) -> (String, Json) {
+    let ring = r#""forms": { "ring": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "set", "field": "rings", "by": 1, "event": "rang" }] } }"#;
+    entry(kind, &count("rings", N), ring)
+}
+
+/// A gate that opens to the cart's bell, the sign's and the tray's, in this order, and begins again at a wrong one.
+#[test]
+fn i11548_a_gate_opens_to_three_bells_in_their_order() {
+    const BELLS: [&str; 3] = [CART, SIGN, TRAY];
+    let at = |i: u64| id(180 + i);
+    let hears = |bell: &str, need: &str, does: &str| {
+        format!(
+            r#"{{ "when": {{ "on": "near_changed", "kind": "{bell}", "field": "rings", "within_mm": 9000 }},
+          "needs": [{{ "need": "state", "field": "open", "is": false }}, {{ "need": "state", "field": "step", {need} }}],
+          "do": [{does}] }}"#
+        )
+    };
+    let step = |to: u64| format!(r#"{{ "change": "set", "field": "step", "to": {to} }}"#);
+    let opens = format!(
+        r#"{}, {{ "change": "set", "field": "open", "to": true, "event": "opened" }}"#,
+        step(3)
+    );
+    let reactions = [
+        ("first", hears(BELLS[0], r#""at_least": 0"#, &step(1))),
+        ("second", hears(BELLS[1], r#""is": 1"#, &step(2))),
+        ("second_wrong", hears(BELLS[1], r#""not": 1"#, &step(0))),
+        ("third", hears(BELLS[2], r#""is": 2"#, &opens)),
+        ("third_wrong", hears(BELLS[2], r#""not": 2"#, &step(0))),
+    ];
+    let reactions = reactions.map(|(n, r)| format!(r#""{n}": {r}"#)).join(", ");
+    let state = [count("step", N), flag("open", N + 1)].join(", ");
+    let gate = entry(PEGS, &state, &format!(r#""reactions": {{ {reactions} }}"#));
+    let kinds = kinds_with(std::iter::once(gate).chain(BELLS.map(bell)).collect());
+    let bells = (0..3).map(|i| {
+        let dx = 1_500_000 * (i64::try_from(i).unwrap() - 1);
+        create(at(i), BELLS[usize::try_from(i).unwrap()], ground(), spot(dx, 3_500_000))
+    });
+    let made = laid_out(false, &[], bells.collect());
+    let played = |rung: &[u64]| {
+        let store = Mem::with(Vec::new());
+        let mut w = served(&made, &store, &kinds);
+        let (mut t, mut steps) = (10, Vec::new());
+        for i in rung {
+            w.one(t, t + 10, w1(), "test:ring", at(*i), none()).expect("rung");
+            t += 11;
+            steps.push(value(&w, pegs(), N));
+        }
+        let open = value(&w, pegs(), N + 1);
+        let version = w.now().version();
+        w.run.stop();
+        (steps, open, version)
+    };
+    let right = played(&[0, 1, 2]);
+    assert_eq!((&right.0[..], right.1), (&[1, 2, 3][..], 1), "in their order");
+    assert_eq!(played(&[0, 1, 2]), right, "the same acts, the same world");
+    let wrong = played(&[1, 0, 2, 0, 0, 1, 1, 2]);
+    assert_eq!((&wrong.0[..], wrong.1), (&[0, 1, 0, 1, 1, 2, 0, 0][..], 0));
+    let at_last = played(&[2, 0, 1, 2, 1]);
+    assert_eq!((&at_last.0[..], at_last.1), (&[0, 1, 2, 3, 3][..], 1), "and it stays open");
+}
+
+/// A statue answers a wave made near it by a ring of its bell: not a jump there, nor a wave far off.
+#[test]
+fn i11548_a_statue_answers_a_wave_made_near_it() {
+    let more = r#""reactions": { "rings_back": {
+        "when": { "on": "gestured", "gesture": "wave", "within_mm": 4000 },
+        "do": [{ "change": "add", "field": "rings", "by": 1, "event": "rang" }] } }"#;
+    let kinds = kinds_with(vec![entry(PEGS, &count("rings", N), more)]);
+    let made = laid_out(false, &[], Vec::new());
+    let mut w = served(&made, &Mem::with(Vec::new()), &kinds);
+    let mut does = |t: i64, who: Id, verb: &str| {
+        w.one(t, t + 5 * S, who, verb, who, none()).expect("done");
+        value(&w, pegs(), N)
+    };
+    assert_eq!(does(10, w1(), "test:jump"), 0, "a jump is no wave");
+    assert_eq!(does(120, w1(), "test:wave"), 1);
+    assert_eq!(does(230, w2(), "test:wave"), 2);
+    walks(&mut w, w1(), 340, 8, spot(-100_000, -2_000_000));
+    w.one(510, 610, w1(), "test:wave", w1(), none()).expect("waved");
+    assert_eq!(value(&w, pegs(), N), 2, "7 m off");
+    w.run.stop();
+}
+
+/// What begins once two are there begins as the second comes, and again only after one has left and somebody has come.
+#[test]
+fn i11548_what_waits_for_two_begins_as_the_second_comes() {
+    let more = r#""reactions": { "starts": { "when": { "on": "body_entered", "within_mm": 2000, "at_least": 2 },
+        "do": [{ "change": "add", "field": "nights", "by": 1, "event": "started" }] } }"#;
+    let kinds = kinds_with(vec![entry(PEGS, &count("nights", N), more)]);
+    let made = laid_out(false, &[], Vec::new());
+    let mut w = served(&made, &Mem::with(Vec::new()), &kinds);
+    walks(&mut w, w1(), 10, 5, spot(-300_000, 3_500_000));
+    assert_eq!(value(&w, pegs(), N), 0, "one is there");
+    walks(&mut w, w2(), 120, 5, spot(500_000, 3_500_000));
+    assert_eq!(value(&w, pegs(), N), 1, "both");
+    walks(&mut w, w2(), 230, 5, stands()[1]);
+    walks(&mut w, w2(), 340, 5, spot(500_000, 3_500_000));
+    assert_eq!(value(&w, pegs(), N), 2, "both again");
+    w.run.stop();
+}
+
+/// A reaction that begins itself again (no creator can define one) ends after eight, and says so; the world goes on.
+#[test]
+fn i11548_a_chain_of_reactions_ends() {
+    let more = r#""forms": { "ring": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+        "effects": [{ "change": "set", "field": "rings", "by": 1, "event": "rang" }] } },
+      "reactions": { "echoes": { "when": { "on": "changed", "field": "rings" },
+        "do": [{ "change": "add", "field": "rings", "by": 1, "event": "echoed" }] } }"#;
+    let kinds = kinds_with(vec![entry(PEGS, &count("rings", N), more)]);
+    let made = laid_out(false, &[], Vec::new());
+    let mut w = served(&made, &Mem::with(Vec::new()), &kinds);
+    let rung = |w: &mut Laid, t: i64| w.one(t, t + 30, w1(), "test:ring", pegs(), none());
+    rung(&mut w, 10).expect("rung");
+    assert_eq!(value(&w, pegs(), N), 9, "one ring and eight echoes");
+    let why = said(&w.run, worldd::acts::TIMER_REFUSED);
+    assert_eq!(why.len(), 1, "{why:?}");
+    let text = Value::Bytes(b"too-many-steps".to_vec());
+    assert_eq!(why[0].get(&2), Some(&text), "{why:?}");
+    rung(&mut w, 60).expect("rung again");
+    assert_eq!(value(&w, pegs(), N), 18, "the next ring echoes as well");
+    w.run.stop();
+}
+
+/// 770 lamps that light at dusk: 64 begin in one tick, those past them in the next ones, each once; a tick where nothing
+/// happens looks at nothing.
+#[test]
+fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
+    const LAMPS: usize = 770;
+    let more = r#""reactions": {
+        "lights": { "when": { "on": "world", "field": "light", "is": "dusk" },
+          "do": [{ "change": "set", "field": "lit", "to": true }] },
+        "goes_out": { "when": { "on": "world", "field": "light", "is": "day" },
+          "do": [{ "change": "set", "field": "lit", "to": false }] } }"#;
+    let (_, mut lamp) = entry(SIGN, &flag("lit", N), more);
+    assert_eq!(reactions::take_in(&mut lamp), Vec::<String>::new());
+    let lamps = (0..LAMPS).map(|i| {
+        let (n, of) = (i64::try_from(i).unwrap(), 2_000_000);
+        let at = spot(n % 40 * of, 10_000_000 + n / 40 * of);
+        create(id(2_000 + u64::try_from(i).unwrap()), SIGN, ground(), at)
+    });
+    let mut made = laid_out(false, &[], lamps.collect());
+    let light = |r: &mut Replica, to: &str| {
+        let node = r.tree().node(r.tree().root()).expect("the world").id();
+        let set = Effect {
+            envelope: Envelope {
+                sequence: r.version(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node,
+                    field: replica::sky::F_LIGHT,
+                    to: Value::Text(name(to)),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        sim::commit::write(r, std::slice::from_ref(&set)).expect("written");
+        vec![set]
+    };
+    let mut mint = replica::ids::Minter::new(Scope([7; 16]));
+    let mut reacts = Reacts::default();
+    let mut due = |r: &Replica, effects: &[Effect]| {
+        let entry = |n: &replica::tree::NodeRef<'_>| {
+            (replica::world_model::plain(n.kind().as_str()) == SIGN).then(|| lamp.clone())
+        };
+        let now = Now {
+            tree: r.tree(),
+            bodies: None,
+            entry: &entry,
+            ready: &|_, _, _| true,
+            at: 1_000_000,
+        };
+        let began = std::time::Instant::now();
+        let out = reacts.due(&now, effects, &mut mint);
+        (out, began.elapsed())
+    };
+    light(&mut made, "souls:evening");
+    let (none, first) = due(&made, &[]);
+    assert_eq!(none.len(), 0);
+    let dusk = light(&mut made, "souls:dusk");
+    let (set, all) = due(&made, &dusk);
+    assert_eq!(set.len(), LAMPS);
+    let mut ticks = BTreeMap::<i64, usize>::new();
+    for e in &set {
+        let Body::Timers(t) = &e.body else {
+            panic!("{e:?}")
+        };
+        let [replica::effects::TimerRec::Set { due, .. }] = t[..] else {
+            panic!("{t:?}")
+        };
+        *ticks.entry(due).or_default() += 1;
+    }
+    assert_eq!(ticks.len(), LAMPS.div_ceil(64), "{ticks:?}");
+    assert!(ticks.values().all(|n| *n <= 64), "{ticks:?}");
+    let same = light(&mut made, "souls:dusk");
+    assert_eq!(due(&made, &same).0.len(), 0, "dusk already");
+    let (still, idle) = due(&made, &[]);
+    assert_eq!(still.len(), 0);
+    println!("#11548 {LAMPS} lamps: taken up in {first:?}, begun at dusk in {all:?}, a still tick {idle:?}");
+}
