@@ -220,7 +220,7 @@ test('#11183: a rider on the big wheel has the feet on the floor of its car, in 
   const e = JSON.parse(new TextDecoder().decode(kind.entry)) as { slots: Record<string, { at_mm: [number, number, number] }>; points: Record<string, { at_mm: number[] }> };
   const seats = Object.values(e.slots).map((x) => x.at_mm), hub = (seats[0][1] + seats[8][1]) / 2, half = Math.PI / 16;
   const on = ([x, y]: readonly number[]): [number, number] => [x * Math.cos(half) - (y - hub) * Math.sin(half), x * Math.sin(half) + (y - hub) * Math.cos(half) + hub];
-  const run: CourseAt = (f) => { const [x, y] = on(seats[f[0]]); return [BigInt(Math.round(x * 1000)), BigInt(Math.round(y * 1000)), 0n, 0n, 0n, 1_000_000n]; };
+  const run: CourseAt = (f) => { const [x, y] = on(seats[f[0]]); return [BigInt(Math.round(x * 1000)), BigInt(Math.round(y * 1000)), BigInt(seats[f[0]][2] * 1000), 0n, 0n, 1_000_000n]; };
   const wheel = { id: 'w.11', kind: 'eden:big_wheel@1', parent: 'w.0', slot: null, pos: [40_000_000, 0, 0] as [number, number, number], rot, at: null, origin: 'e_wheel',
     slots: seats.map((p, i) => [i + 1, ...p, 0, 2]), seats: Object.fromEntries(seats.map((_, i) => [i + 1, new Uint8Array([i])])) };
   for (const slot of [1, 5, 9, 16]) {
