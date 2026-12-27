@@ -420,8 +420,9 @@ impl Afloat {
 
 /// What floats lies on the water (#11249). Whoever places a thing gives the height of the ground where nothing else is
 /// said; in a pond that is its bed. So a thing whose entry says that it [`floats`], placed or moved on the open ground
-/// `ground`, gets the height [`Afloat::put`] says. A page, a client, an import and a program of a creator's own then
-/// need no rule of their own for it.
+/// `ground`, gets the height [`Afloat::put`] says. A page, a client and a program of a creator's own then need no rule of
+/// their own for it. Not asked of an edit that brings things in as they stood ([`replica::edit::Stood`]): a file's
+/// things are found again by the exact place it says.
 ///
 /// Left as stated: a height given on purpose (a wreck a little over the bed, a boat on a crane), one that is only
 /// turned, a place into a slot or into another thing, and what is not there. The waters are those of `tree`, before the

@@ -3,7 +3,7 @@
 //! at the height of the ground there, the pond's bed: they lie on the water. A stool stays on the bed. By the bank,
 //! where the water is a hand deep, a boat lies on the bed. Moved from the water to the land and back, also by a distance
 //! that keeps its height over the ground, it lies on the ground and on the water again; taken back, it is exactly where
-//! it was. A height a creator gives on purpose stays as given.
+//! it was. A height a creator gives on purpose stays as given, and so does one that a file brings in as it stood.
 use super::*;
 use sim::ground::scene::{F_PLACE_OF, F_WATER_LEVEL};
 use std::collections::BTreeSet;
@@ -117,6 +117,48 @@ impl Pond {
         pass(&self.w, Duration::from_millis(200));
     }
 
+    /// The same, as an import sends it: these things as they stood, none of them here yet.
+    fn bring_in(&self, ops: &[Op]) {
+        use replica::edit::Stood;
+        use replica::edit::wire::with_stood;
+        let mut maker = connect_socket(&self.socket);
+        maker
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let (first, mut planned) = (self.seq(), 0);
+        for sequence in first..first + 20 {
+            let intent = Intent {
+                actor: self.author.1,
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters: with_stood(parameters(ops), Some(&Stood::default())),
+                sequence,
+                basis: basis(self.w.root.scope(), planned),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            let bytes = encode(&intent.to_value()).unwrap();
+            let long = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+            maker.write_all(&long).unwrap();
+            maker.write_all(&bytes).unwrap();
+            let clock = clock_of(&self.w.dir);
+            clock_sent(&maker, clock.as_ref(), self.author.0, sequence);
+            let got = socket_end(&mut maker);
+            if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+                planned = got.version;
+                continue;
+            }
+            assert_eq!(got.kind, 1, "{got:?}");
+            pass(&self.w, Duration::from_millis(200));
+            return;
+        }
+        panic!("the world went on at each")
+    }
+
     /// A spot on the ground, mm, `y` as the creator gives it.
     fn spot(&self, [x, y, z]: [i64; 3]) -> Spot {
         Spot {
@@ -167,8 +209,13 @@ impl Pond {
 
     /// Puts down one of `kind` with these operations, and gives its id.
     fn put(&self, ops: &[Op]) -> Id {
+        self.new_after(|| self.edit(ops))
+    }
+
+    /// The one thing that is on the ground after `done` and was not before.
+    fn new_after(&self, done: impl FnOnce()) -> Id {
         let before = self.things();
-        self.edit(ops);
+        done();
         let new: Vec<Id> = self.things().difference(&before).copied().collect();
         assert_eq!(new.len(), 1, "one thing more on the ground");
         new[0]
@@ -240,6 +287,11 @@ fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
     // By the bank the water is 50 mm deep: too little to float a boat.
     let beached = y.put(&[y.placing(&boat, [10_000, BANK, -100_000])]);
     assert_eq!(up(beached), mm(BANK), "on the bed by the bank");
+
+    // A file's boat that lies on the bed comes in as it stood: a second import finds it by that place.
+    let filed = [y.placing(&boat, [36_000, BED, -100_000])];
+    let filed = y.new_after(|| y.bring_in(&filed));
+    assert_eq!(up(filed), mm(BED), "as its file says");
 
     // From the water to the land and back, at the height of the ground.
     y.moved(rowing, [-20_000, 0, -110_000]);
