@@ -80,7 +80,7 @@ fn seed_entries(
     let im = import_eden::load(text).expect("loads");
     let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(rd_bin());
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -130,7 +130,7 @@ fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
 }
 
 fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(rd_bin());
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -536,4 +536,14 @@ fn v3(x: i64, y: i64, z: i64) -> Vec3 {
 fn refused_as(got: &Got, reason: &str, what: &str) {
     assert_eq!(got.kind, 2, "{what}: {got:?}");
     assert_eq!(got.reason, reason, "{what}: {got:?}");
+}
+
+static RD_OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn rd_bin() -> String {
+    if RD_OLD.load(std::sync::atomic::Ordering::SeqCst) {
+        std::env::var("RD_OLD_WORLDD").expect("RD_OLD_WORLDD")
+    } else {
+        env!("CARGO_BIN_EXE_worldd").to_owned()
+    }
 }
