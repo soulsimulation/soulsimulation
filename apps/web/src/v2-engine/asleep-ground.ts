@@ -4,21 +4,35 @@
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
 import type { WindDown } from './source/wind-down.ts';
+import { legacyPreset, resolveLook, type Look } from '../humanoid/look.ts';
 
 type P = readonly [number, number];
 /** A flat shape something takes up at the height of a sitting body, world metres: closed, or (`open`) a line; `r`: that much wider. */
 export type Shape = { at: P[]; open?: true; r?: number };
+/** A body asleep: `least`, what it takes up when others sit so close that it is that or stand. */
+export type BodyShape = Shape & { least?: Shape };
 /** What is around a sleeper. `within`: the faces of the floor it stands on, one of which it must sit in whole (a room, a deck);
  *  `ways`: where nobody sleeps (roads, paths, stairs, water); `solid`: what it may not touch; `bodies`: whom. */
-export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[]; bodies?: Shape[] };
+export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[]; bodies?: BodyShape[] };
 /** One sleep on the ground: from and until when (world µs), and whether there is room to sit down for it (else it stands), facing so. */
 export type Rest = { from: number; to: number; sits: boolean; faces?: number };
 
 /** What a body takes up, m: a line through its middle, from so far behind the point where it stood (`from`) to so far before it (`to`), and
  *  `round` it. SITS: asleep on the ground; SITS_DOWN: with all that its arms and legs pass through, for less than a second, as it sits
- *  down and gets up (asleep-pose.test.ts holds the drawn body to both). */
+ *  down and gets up (asleep-pose.test.ts holds the drawn body to both). Both are for a figure of middle build; `roomOf` has everybody's. */
 export const SITS = { from: -.06, to: .09, round: .4 }, SITS_DOWN = { from: 0, to: .4, round: .57 };
 type Reach = typeof SITS;
+/** What this body takes up, asleep and as it sits down: a woman's figure and a tall one put their feet further out, and what one carries on
+ *  the back, or a broad back, reaches behind; a satchel hangs beside the hips, and on broad ones far out (#11343; measured on the drawn figures). Without a look it is the default person its id picks. */
+export type Room = { asleep: Reach; down: Reach };
+const MIDDLE: Room = { asleep: SITS, down: SITS_DOWN }, BAG: Partial<Record<Look['bag'], number>> = { backpack: .22, satchel: .2 };
+export function roomOf(look: unknown, entity: string): Room {
+  let l: Look; const own = look as { family?: string; params?: unknown } | undefined;
+  try { l = resolveLook(own?.params ?? { preset: legacyPreset(entity) }); } catch { return MIDDLE; }
+  const tall = l.height - 1.75, fem = l.frame === 'fem', back = (BAG[l.bag] ?? 0) * l.height / 1.75 + .4 * Math.max(0, l.weight - 1);
+  const beside = l.bag === 'satchel' ? .3 * Math.max(0, l.weight - 1) * l.height / 1.75 : 0;
+  return { asleep: { round: SITS.round + beside, from: SITS.from - back, to: Math.max(SITS.to, fem ? .34 + .56 * tall : .09 + .44 * tall) }, down: { ...SITS_DOWN, from: -Math.max(0, back + .32 * tall) } };
+}
 
 const inside = (p: P, poly: readonly P[]) => { let is = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) is = !is; } return is; };
 const toLine = (p: P, a: P, b: P) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz, u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dz); };
@@ -30,21 +44,22 @@ const touches = (a: P, b: P, r: number, s: Shape) => (!s.open && s.at.length > 2
 
 const lineOf = (p: P, heading: number, w: Reach): [P, P] => { const at = (d: number): P => [p[0] + d * Math.cos(heading), p[1] + d * Math.sin(heading)]; return [at(w.from), at(w.to)]; };
 /** What a sleeper takes up, for the next one that looks for room. */
-export const bodyShape = (p: P, heading: number, w: Reach = SITS): Shape => ({ at: lineOf(p, heading, w), open: true, r: w.round });
+export const bodyShape = (p: P, heading: number, w: Reach = SITS): BodyShape => ({ at: lineOf(p, heading, w), open: true, r: w.round, ...(w === SITS ? {} : { least: { at: lineOf(p, heading, SITS), open: true, r: SITS.round } }) });
 
 /** Whether there is room for it there, facing so: `w` is what it takes up beside things; beside another body it is itself, asleep. */
-export function roomFor(p: P, heading: number, around: Around, w: Reach = SITS_DOWN): boolean {
-  const [a, b] = lineOf(p, heading, w), [c, d] = lineOf(p, heading, SITS);
+export function roomFor(p: P, heading: number, around: Around, w: Reach = SITS_DOWN, asleep: Reach = SITS, close = false): boolean {
+  const own = close ? SITS : asleep, [a, b] = lineOf(p, heading, w), [c, d] = lineOf(p, heading, own);
   if (around.within && !around.within.some((f) => inside(a, f) && inside(b, f) && toEdge(a, b, f) >= w.round)) return false;
-  return ![...around.ways, ...around.solid].some((s) => touches(a, b, w.round, s)) && !around.bodies?.some((s) => touches(c, d, SITS.round, s));
+  return ![...around.ways, ...around.solid].some((s) => touches(a, b, w.round, s)) && !around.bodies?.some((s) => touches(c, d, own.round, close && s.least || s));
 }
 
 /** Eight ways to face, the nearest to how it stands first. */
 const TURNS = [0, 1, -1, 2, -2, 3, -3, 4].map((k) => k * Math.PI / 4);
-/** How it faces to sit down where it stands; null: it has no room, whichever way. First come the ways in which it touches nothing even as it sits down. */
-export function facesFor(p: P, heading: number, around: Around): number | null {
+/** How it faces to sit down where it stands; null: it has no room, whichever way. First come the ways in which it touches nothing even as it sits down, last those
+ *  in which its feet come close to another sleeper's; never to a wall or a thing. */
+export function facesFor(p: P, heading: number, around: Around, room: Room = MIDDLE): number | null {
   if (around.ways.some((s) => touches(p, p, .1, s))) return null;
-  for (const w of [SITS_DOWN, SITS]) for (const by of TURNS) if (roomFor(p, heading + by, around, w)) return heading + by;
+  for (const [w, close] of [[room.down, false], [room.asleep, false], [room.asleep, true]] as const) for (const by of TURNS) if (roomFor(p, heading + by, around, w, room.asleep, close)) return heading + by;
   return null;
 }
 

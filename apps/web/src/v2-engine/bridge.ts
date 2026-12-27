@@ -22,7 +22,7 @@ import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
-import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
+import { aroundOf, bodyShape, facesFor, roomOf, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -1182,8 +1182,8 @@ export class V2Bridge {
           // (who came since has kept nobody standing: only where a body is known to have stood then)
           for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
             if (!at || Math.abs(at.p[1] - x.p[1]) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
-            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
-          const faces = facesFor(p, faced(b, s.from), around); if (faces !== null) rest = { ...rest, sits: true, faces };
+            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!, roomOf(o.look, o.entity).asleep) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
+          const faces = facesFor(p, faced(b, s.from), around, roomOf(b.look, b.entity)); if (faces !== null) rest = { ...rest, sits: true, faces };
         }
       }
       rest = { ...rest, to: s.to }; this.rests.set(key, rest); b.rests = [...b.rests ?? [], rest];

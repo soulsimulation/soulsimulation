@@ -8,7 +8,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { HumanoidKit } from '../../../../apps/web/src/humanoid/compose.ts';
-import { bodyShape, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
+import { BODIES } from '../../../../apps/web/src/humanoid/look.ts';
+import { bodyShape, roomOf, SITS_DOWN } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
@@ -105,10 +106,28 @@ test('asleep: on the ground, the feet flat before it, the head down over the kne
   }
 });
 
+const media = fileURLToPath(new URL('../../public/modular/', import.meta.url)), kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url) => { const b = await readFile(url.startsWith('humanoid/') ? media + url : `${root}/${url.split('/').pop()}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+// #11343: the room was one size for everybody, and a woman's shoes and a pack stood in the wall
+test('whatever its build and whatever it carries, it stays in the room that is kept for it', async () => {
+  setHumanGround(() => 0);
+  const broad = { height: 2, build: 1.1, weight: 1.5, hips: 1.15, chest: 1.15 }, pack = { bag: 'backpack' };
+  const builds = { average: {}, 'with a pack': pack, tallest: { height: 2 }, 'smallest, with a pack': { height: 1.5, ...pack }, 'broadest, with a pack': { ...broad, ...pack }, 'with a satchel': { bag: 'satchel' },
+    woman: { frame: 'fem' }, 'woman by name': { preset: 'woman' }, 'smallest woman': { frame: 'fem', height: 1.5 }, 'tall woman': { frame: 'fem', height: 2 }, 'tall woman with a pack': { frame: 'fem', height: 2, ...pack }, 'tall woman with a satchel': { frame: 'fem', height: 2, bag: 'satchel' }, 'heavy, with a satchel': { ...BODIES.heavy, height: 2, bag: 'satchel' }, 'curvy, with a satchel': { ...BODIES.curvy, height: 2, bag: 'satchel' }, 'heavy woman with a satchel': { frame: 'fem', ...BODIES.heavy, height: 2, bag: 'satchel' }, 'broad woman with a pack': { frame: 'fem', ...broad, ...pack } };
+  for (const [name, look] of Object.entries(builds)) {
+    const own = roomOf({ family: 'humanoid', params: look }, 'x'), v = new HumanViews(); v.setTemplates([await kit.template(look as never)]);
+    for (const [when, activity, was, ages] of [['asleep', 'sleep', 'idle', [20, 22]], ['down', 'sleep', 'idle', [.5, .8, 1.1, 1.4, 1.7, 2]], ['down', 'get-up', 'sleep', [.2, .5, .8, 1.1]]] as const) for (const age of ages) {
+      v.setFrame([sample('Mina', activity, age, was)], 100 + age); v.render(1); let out = 0; const { at: [a, b], r } = bodyShape([0, 0], 0, own[when]);
+      skin(v, 'Mina', (p) => { if (p.y < .7) out = Math.max(out, Math.hypot(p.x - Math.max(a[0], Math.min(b[0], p.x)), p.z)); });
+      if (process.env.WIDE) console.log(name, activity, age, out.toFixed(3), r);
+      assert.ok(out <= r! + (when === 'down' ? .015 : 0), `${name}, ${activity} ${age} s: ${((out - r!) * 100).toFixed(1)} cm out of its room`);
+    }
+    v.clear();
+  }
+});
+
 // its knees stood behind its shoulders and higher than they, beside its back: from the side they grew out of it
 test('asleep, whatever its build, its knees are up before its chest: before its shoulders, under them, no wider, and no thigh in its trunk', async () => {
   setHumanGround(() => 0);
-  const media = fileURLToPath(new URL('../../public/modular/', import.meta.url)), kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url) => { const b = await readFile(url.startsWith('humanoid/') ? media + url : `${root}/${url.split('/').pop()}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
   const builds = { average: {}, tallest: { height: 2 }, smallest: { height: 1.5, build: .88 }, broadest: { height: 1.95, build: 1.1, weight: 1.5, hips: 1.15, chest: 1.15, shoulders: 1.06 }, thinnest: { build: .94, weight: .86 }, woman: { frame: 'fem' }, 'broad woman': { frame: 'fem', hips: 1.18, weight: 1.1, chest: 1.12 }, 'in a long skirt': { frame: 'fem', skirt: 'maxi' } };
   for (const [name, look] of Object.entries(builds)) for (const id of ['Wren', 'Juno']) {
     const v = new HumanViews(); v.setTemplates([await kit.template(look as never)]); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1);
