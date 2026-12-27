@@ -1391,12 +1391,12 @@ const FROM_BEFORE: [(i64, i64); 6] = [
     (3_000, -5_200),
 ];
 const FROM_LEFT: [(i64, i64); 6] = [
-    (-9_000, -5_000),
-    (-9_000, -3_000),
-    (-9_000, -1_000),
-    (-9_000, 1_000),
-    (-9_000, 3_000),
-    (-9_000, 5_000),
+    (-6_500, -3_000),
+    (-6_500, -1_800),
+    (-6_500, -600),
+    (-6_500, 600),
+    (-6_500, 1_800),
+    (-6_500, 3_000),
 ];
 const FROM_BEHIND: [(i64, i64); 6] = [
     (-3_000, 9_500),
@@ -1441,6 +1441,14 @@ fn i9142_six_alike_build_and_take_down_from_behind() {
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i9142_six_joins_take_two_bays_of_two_storeys_down() {
     row_comes_down("9142-down", 43, false);
+}
+
+/// The third and fourth of them, who go up first, are 1.75 and 1.70 m tall: the sheets of the upper deck are out of the
+/// shorter one's reach, so another goes up in their stead.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i9142_six_of_different_heights_take_two_bays_of_two_storeys_down() {
+    row_comes_down("9142-down-mixed", 43, false);
 }
 
 /// The lower storey with its deck, on the same tall frames: no part of it goes past a floor.
