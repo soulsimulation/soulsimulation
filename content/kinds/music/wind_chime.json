@@ -105,7 +105,12 @@
         {"kind":"sphere","at":[0,1250,0],"r":30,"segments":5,"tint":"wood","role":"rope","pivot":[0,1600,0]},
         {"kind":"cyl","at":[0,1375,0],"r":4,"h":450,"segments":3,"tint":"cord","role":"rope","pivot":[0,1600,0]},
         {"kind":"box","at":[0,1150,0],"size":[80,100,5],"tint":"wood","role":"rope","pivot":[0,1600,0]},
-        {"kind":"cyl","at":[0,20,-350],"r":60,"h":40,"segments":5,"tint":"iron"}
+        {"kind":"cyl","at":[0,20,-350],"r":60,"h":40,"segments":5,"tint":"iron"},
+        {"kind":"cyl","at":[0,1550,90],"r":3,"h":80,"segments":5,"tint":"cord"},
+        {"kind":"cyl","at":[86,1515,28],"r":3,"h":150,"segments":5,"tint":"cord"},
+        {"kind":"cyl","at":[52,1480,-73],"r":3,"h":220,"segments":5,"tint":"cord"},
+        {"kind":"cyl","at":[-54,1520,-72],"r":3,"h":140,"segments":5,"tint":"cord"},
+        {"kind":"cyl","at":[-85,1485,29],"r":3,"h":210,"segments":5,"tint":"cord"}
       ],
       "palette":{"cord":"#c9b48a","wood":"#8a6a48","brass":"#c9a85a","iron":"#3b3d40"},"tags":["sound", "garden", "object"]},
     "table": [

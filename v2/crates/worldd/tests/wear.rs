@@ -167,17 +167,25 @@ fn header(zone: Id) -> Header {
     Header::read(&encode(&v).unwrap()).unwrap()
 }
 
+/// The middle of a place with room for a body of the usual size alone, all round as far as a birth looks: lanes 0.8 m
+/// wide between walls along x.
+const LANES: Vec3 = Vec3 {
+    x: 30_000_000,
+    y: 0,
+    z: -30_000_000,
+};
+
 /// The world as built: the zone, the open ground in it, and on the ground two walls along x, their inner faces 0.4 m
-/// either side of the first birth's spot.
+/// either side of the first birth's spot, and the walls of [`LANES`].
 fn world() -> Replica {
     let (z, g) = (Id::new(LINEAGE, 0).unwrap(), ground());
     let h = header(z);
     let mut r = Replica::start(h.stored()).expect("a replica");
     let s = first_spot();
     let (cx, cz) = (s.x / 1000, s.z / 1000);
-    let wall = |dz: i64| {
+    let wall = |x: i64, z: i64, half: i64| {
         Value::Array(
-            [cx, cz + dz, 3_000, 250, 0, 0, 2_500]
+            [x, z, half, 250, 0, 0, 2_500]
                 .iter()
                 .map(|v| match u64::try_from(*v) {
                     Ok(u) => Value::Uint(u),
@@ -222,7 +230,10 @@ fn world() -> Replica {
         }
         .to_value()
     };
-    let walls = BTreeMap::from([(12, Value::Array(vec![wall(650), wall(-650)]))]);
+    let mut walls = vec![wall(cx, cz + 650, 3_000), wall(cx, cz - 650, 3_000)];
+    let lanes = (-14..14).map(|k| LANES.z / 1000 + 650 + 1_300 * k);
+    walls.extend(lanes.map(|z| wall(LANES.x / 1000, z, 18_000)));
+    let walls = BTreeMap::from([(12, Value::Array(walls))]);
     let effects = vec![
         create(0, g, GROUND, z, BTreeMap::new()),
         create(1, Id::new(Scope([0x7e; 16]), 1).unwrap(), WALL, g, walls),
@@ -280,17 +291,27 @@ struct Client(UnixStream, Id, u64);
 impl Client {
     /// Sends `verb` with `words` in parameter 1 (a wear's body) and returns a receipt's entries or the refusal.
     fn act(&mut self, verb: &str, words: Option<&str>) -> Result<Vec<u64>, String> {
+        answer_of(&self.sent(verb, words))
+    }
+
+    /// As [`Client::act`], the answer's whole frame.
+    fn sent(&mut self, verb: &str, words: Option<&str>) -> Vec<u8> {
         self.2 += 1;
         let bytes = intent(self.1, self.2, verb, words, answers::now() + 60_000_000);
+        self.raw(&bytes)
+    }
+
+    /// Sends an intent's bytes as they are; the answer's whole frame.
+    fn raw(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.0
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
-        self.0.write_all(&bytes).unwrap();
+        self.0.write_all(bytes).unwrap();
         let mut len = [0u8; 4];
         self.0.read_exact(&mut len).expect("an answer");
         let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
         self.0.read_exact(&mut frame).unwrap();
-        answer_of(&frame)
+        frame
     }
 }
 
@@ -423,7 +444,15 @@ fn serve_made(
     store: Mem,
     plain: bool,
 ) -> (Run, Client, Client) {
-    let (cfg, started) = config(wearing, entry_at, plain);
+    serve_config(tag, config(wearing, entry_at, plain), first, store)
+}
+
+fn serve_config(
+    tag: &str,
+    (cfg, started): (Config, Started),
+    first: Id,
+    store: Mem,
+) -> (Run, Client, Client) {
     let world = answers::start(world(), rules(), store.clone(), cfg).expect("the world starts");
     let root = std::path::PathBuf::from("../../../.local");
     std::fs::create_dir_all(&root).unwrap();
@@ -1042,3 +1071,7 @@ fn recorded_late(store: &Mem) -> BTreeMap<u64, u64> {
     }
     out
 }
+
+/// #11034: a Soul that leaves and comes back wears what it wore.
+#[path = "wear/comes_back.rs"]
+mod comes_back;

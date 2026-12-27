@@ -4,6 +4,12 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [8000, 50, 3500]},
+  "looks": { "model": "look:track", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 10, 0], "size": [8000, 20, 3500], "tint": "dirt"},
+    {"kind": "box", "at": [0, 22, -800], "size": [8000, 8, 500], "tint": "rut"},
+    {"kind": "box", "at": [0, 22, 800], "size": [8000, 8, 500], "tint": "rut"}
+  ], "palette": {"dirt": "#a38a66", "rut": "#87704f"} } },
   "text": {
     "card": "A track worn into the ground by feet or wheels.",
     "road": "road",
