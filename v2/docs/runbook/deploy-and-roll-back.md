@@ -235,7 +235,8 @@ rollback <world> <to hash> --from <hash>`. `deploy <world> <build hash> --rehear
 it reads no pin, restarts nothing, takes no step lock and writes only under `$WORLDS_ROOT/rehearsals/`, so a staged
 build can be rehearsed against every live world before a release moves any. It ends with
 the kinds of the world that have words the build doesn't know, or `none` (`kinds with words this build doesn't know:
-...`): that build refuses an act or a role with such a word, by its name. `world-deploy.sh` takes the build from the install
+...`): that build refuses an act or a role with such a word, by its name. A build from before that line (0.201 and
+older) never says it: for one of those `none` means not asked. `world-deploy.sh` takes the build from the install
 (`/usr/local/lib/souls/worldd`, staged under its hash) and the build it leaves from the world's pin (`deploy pinned
 <world>`), which it keeps in `$WORLDS_ROOT/deploys/<world>` for `world-rollback.sh`. The install puts `deploy` in
 `/usr/local/lib/souls`. `release.sh` uses the same probe.
