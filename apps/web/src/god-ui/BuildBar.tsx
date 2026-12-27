@@ -16,6 +16,8 @@ import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 import { floats, movedTo, restsAt } from '../v2-engine/on-water.ts';
+import { handEdits } from './hand-edits.ts';
+import { HandUndo } from './hand-undo.tsx';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
 import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
 import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
@@ -110,7 +112,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
   useEffect(() => { if (!draft) boxRef.current(false); }, [draft]);
   const send = useRef(async (ops: Op[] | Asked, done: string) => {
     setBusy(true); setNote(null);
-    try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); setNote({ text: r.said }); return r.names; }
+    try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); handEdits(creator).did(r.entries); setNote({ text: r.said }); return r.names; }
     catch (e) { const said = (e as Error).message; setNote({ text: refusedPlainly(said), bad: true, name: refusedName(said) }); return null; }
     finally { setBusy(false); }
   }).current;
@@ -364,6 +366,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         <button type="button" className={'gp-btn gp-small' + (mode === 'select' ? ' gp-armed' : '')} data-build-mode="select" aria-pressed={mode === 'select'} onClick={() => { setNote(null); setMode('select'); }}>Select</button>
         <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => { setNote(null); setMode('name'); }}>Name</button>
       </div>
+      <HandUndo creator={creator} busy={busy} setBusy={setBusy} setNote={setNote} />
       <button className="gp-icon" data-build-close="1" onClick={onClose} title="Close Build (Escape)" aria-label="close build">×</button>
     </div>
     {mode === 'name'

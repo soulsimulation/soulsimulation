@@ -409,10 +409,10 @@ export class V2Creator {
     return (await this.answer(asked, done)).said;
   }
 
-  /** One edit and its receipt's names (a place's new id), or the refusal as `edit` throws it. */
-  async answer(asked: Asked, done: string): Promise<{ said: string; names: Map<number, string> }> {
+  /** One edit and its receipt's names (a place's new id) and log entries, or the refusal as `edit` throws it. */
+  async answer(asked: Asked, done: string): Promise<{ said: string; names: Map<number, string>; entries: number[] }> {
     const f = await (await this.open()).edit(asked);
-    if (f.t === 'receipt') return { said: done, names: f.names };
+    if (f.t === 'receipt') return { said: done, names: f.names, entries: f.entries };
     throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
   }
 
@@ -435,13 +435,16 @@ export class V2Creator {
   /** This creator's newest edit undone, or newest undo redone, and what that took back or brought back, by name (#8862);
    *  the general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). `of`: the
    *  kept edit of that `first` instead, whoever made it: an operator's of the site is turned only so. */
-  async undo(which: 'undo' | 'redo', of?: number): Promise<string> {
+  async undo(which: 'undo' | 'redo', of?: number): Promise<string> { return (await this.turn(which, of)).said; }
+
+  /** `undo`, with the log entries it wrote: none when all of the edit stayed as it is. */
+  async turn(which: 'undo' | 'redo', of?: number): Promise<{ said: string; entries: number[] }> {
     const s = await this.open(), f = await s.edit({ undo: which, ...(of === undefined ? {} : { of }) });
     const done = of !== undefined ? `${which === 'undo' ? 'Undid' : 'Redid'} that edit.` : which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
     const a = f.entries.length ? await keptPage(s, null) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
     const left = f.left ? ` ${f.left[0]!.toUpperCase()}${f.left.slice(1)}.` : '';
-    return (e ? turnedNote(e, which, buildNodes()) : done) + left;
+    return { said: (e ? turnedNote(e, which, buildNodes()) : done) + left, entries: f.entries };
   }
 
   /** #8862: this creator's edits the world still keeps for undo, newest first, back to world time `from` (µs), or null
