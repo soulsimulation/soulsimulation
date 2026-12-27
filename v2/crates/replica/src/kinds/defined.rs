@@ -1924,7 +1924,11 @@ fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
     if rows.len() > 1 + LOW_PARTS {
         rows = vec![[0, 0, w / 2, d / 2, 0, 0, highest]];
     }
-    if entry.get("geometry").and_then(|g| g.get("floors")).is_some() {
+    if entry
+        .get("geometry")
+        .and_then(|g| g.get("floors"))
+        .is_some()
+    {
         rows.truncate(1);
     }
     rows.retain(|r| r[6] > 0);
@@ -3014,7 +3018,8 @@ mod tests {
             );
         }
         // With floors of its own it keeps one box, which the import cuts away where they are.
-        let floors = r#", "floors": [{"top_mm": 100, "size_mm": [400, 600], "at_mm": [-250, 700]}]"#;
+        let floors =
+            r#", "floors": [{"top_mm": 100, "size_mm": [400, 600], "at_mm": [-250, 700]}]"#;
         assert_eq!(
             boxes(&[slab, step].join(","), floors),
             Some(solids(&format!("[{low}]")).unwrap())
