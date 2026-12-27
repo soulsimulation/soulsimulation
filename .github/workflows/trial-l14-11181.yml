@@ -1,0 +1,37 @@
+# Trial, never merged: stepping into a boat (#11181) joined with #11449, its tests by name on hosted machines.
+name: trial-l14-11181
+on: { push: { branches: [trial/l14-11181-tests] } }
+permissions: { contents: read }
+concurrency: { group: trial-l14-11181, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_TERM_COLOR: never }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: places, run: 'cargo test --locked -p sim --lib slots:: && cargo test --locked -p worldd --lib edit_places && cargo test --locked -p worldd --lib closed' }
+          - { name: served, run: 'cargo test --locked -p worldd --test edit_served undo_places && cargo test --locked -p worldd --test edit_served roams::placed' }
+          - { name: eden, run: 'EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test eden boat -- --ignored --nocapture && EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test eden canoe -- --ignored' }
+          - { name: walk, run: 'cd .. && node v2/tools/walk-gate/walk.mjs --template eden-2026 || true; node v2/tools/walk-gate/walk.mjs --template eden-2026 --write && git diff --stat && cp v2/tools/walk-gate/baseline/eden-2026.json "$RUNNER_TEMP/baseline.json"' }
+          - { name: style, run: 'cargo fmt --check && cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings' }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - run: node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -3
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+          ${{ matrix.run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.name == 'walk'
+        with: { name: baseline, path: '${{ runner.temp }}/baseline.json', retention-days: 5, if-no-files-found: error }
