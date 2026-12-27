@@ -66,6 +66,9 @@ export type SubjectIn = {
   direct?: true;
   /** Broadcast: the lens drawn in the last frame (degrees tall): what a body near the camera takes of the picture. */
   lens?: number;
+  /** #11216: where the shot's first Soul stands (Broadcast), and the share of the frame's height its beat asks for. The lens
+   *  stands until the next cut, so the camera keeps its distance to that Soul (planner.ts `KEEP`). */
+  first?: { p: readonly number[]; share: number; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true };
   /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
    *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
    *  to its shot from the view in hand. */
