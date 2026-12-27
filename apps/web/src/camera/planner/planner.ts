@@ -35,6 +35,7 @@ import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
 import { onScreen } from '../broadcast-moves.ts';
+import { low, on, STANDS, type Stature } from '../stature.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
@@ -382,7 +383,7 @@ export class FollowPlanner {
   /** #11216: the shot's first Soul (Broadcast), the camera's distance to it at the last cut, the shot the camera carries out,
    *  for how long the picture has been bad, and whether the last cut was made from a place not chosen here, or from one that
    *  has no room for them all. */
-  private whom: readonly number[] | null = null; private held = 0; private going: Shot | null = null; private goingKey = ''; private strayed = 0; private dimmed = 0; private elsewhere = false; private narrow = false;
+  private how: Stature = STANDS; private whom: readonly number[] | null = null; private held = 0; private going: Shot | null = null; private goingKey = ''; private strayed = 0; private dimmed = 0; private elsewhere = false; private narrow = false;
   /** The share of the frame's height the beat asks for, the one the last cut's asked for, and the one that cut showed (0
    *  until it is seen); a way the map calls blocked; a cut away from this picture, on this frame. */
   private asks = 0; private asked = 0; private filled = 1; private shut = false; private recut = false; private busy = false;
@@ -399,9 +400,10 @@ export class FollowPlanner {
     if (!this.shot?.anchor) return;
     for (let i = 0; i + 2 < s.path.length; i += 3) this.nearer = Math.min(this.nearer, Math.hypot(eye[0] - this.whom[0] - s.path[i] + s.path[0], eye[2] - this.whom[2] - s.path[i + 2] + s.path[2]) / (this.held || 1));
   }
-  /** The share of the frame's height the shot's first Soul fills, through the lens on screen. */
+  /** The share of the frame's height the shot's first Soul fills, through the lens on screen, or would if it stood: a running
+   *  shot is not too small because its Soul sits (#11381). */
   private fills(input: SubjectIn, e: readonly number[]): number {
-    const p = this.whom!; return 1.75 / (2 * Math.max(0.3, Math.hypot(e[0] - p[0], e[1] - p[1] - 0.9, e[2] - p[2])) * Math.tan((input.lens! * DEG) / 2));
+    const p = this.whom!; return STANDS.size / (2 * Math.max(0.3, Math.hypot(e[0] - p[0], e[1] - p[1] - 0.9, e[2] - p[2])) * Math.tan((input.lens! * DEG) / 2));
   }
   /** Whether a camera at `eye` keeps the distance of the last cut to a Soul at `p`; or is no further from it than `now`. */
   private keeps(eye: readonly number[], p: readonly number[], now = this.held): boolean {
@@ -426,9 +428,11 @@ export class FollowPlanner {
     if (long(this.coveredSince, T.covered) || long(this.blockedSince, T.covered)) return false;
     const own = input.members.find((m) => m.p[0] === p[0] && m.p[2] === p[2])?.facing ?? s.front;
     if (Math.abs(wrap(Math.atan2(e[2] - p[2], e[0] - p[0]) - own)) > T.back) return false;
-    if (fills && (fills > KEEP.big || fills < KEEP.small * this.asks)) return false;
-    return [1.2, 1.7].every((h) => onScreen(view.eye, view.look, input.lens ?? view.fov, view.aspect, [p[0], p[1] + h, p[2]], 1)) && this.shows(s, e);
+    if (fills && (this.large(fills) || fills < KEEP.small * this.asks)) return false;
+    return [1.2, 1.7].every((h) => onScreen(view.eye, view.look, input.lens ?? view.fov, view.aspect, [p[0], p[1] + on(this.how, h), p[2]], 1)) && this.shows(s, e);
   }
+  /** Whether the first Soul, which `fills` so much, is too large, as it is: sitting low it may be nearer. */
+  private large(fills: number): boolean { return (fills * this.how.size) / STANDS.size > KEEP.big; }
   /** Whether the map has the first Soul's head in sight from `e`; the thing it uses is no wall. */
   private shows(s: Subject, e: readonly number[]): boolean {
     const p = this.whom!, x = e[0] - p[0], z = e[2] - p[2], u = Math.min(0.9, s.shell / (Math.hypot(x, z) || 1));
@@ -446,9 +450,9 @@ export class FollowPlanner {
     // (whoever is whole in the picture stays so)
     if (input.lens) {
       const all = input.members, n = all.length, m: Vec3 = [0, 0, 0];
-      for (const x of all) { m[0] += x.p[0] / n; m[1] += (x.p[1] + 0.9) / n; m[2] += x.p[2] / n; }
-      const whole = (eye: readonly number[], p: readonly number[]) => [0.1, 1.7].every((h) => onScreen(eye, m, input.lens!, view.aspect, [p[0], p[1] + h, p[2]], 1));
-      if (all.some((x) => whole(e, x.p) && !whole(to, x.p))) return true;
+      for (const x of all) { m[0] += x.p[0] / n; m[1] += (x.p[1] + 0.9 * low(x.height ?? 1.75)) / n; m[2] += x.p[2] / n; }
+      const whole = (eye: readonly number[], p: readonly number[], tall = 1.75) => [0.1, 1.7 * low(tall)].every((h) => onScreen(eye, m, input.lens!, view.aspect, [p[0], p[1] + h, p[2]], 1));
+      if (all.some((x) => whole(e, x.p, x.height) && !whole(to, x.p, x.height))) return true;
     }
     // (a shot that goes along with its subject is ridden round it, and never fast: executor.ts MOTION)
     if (!shot.anchor) return !this.keeps(to, f, now);
@@ -479,11 +483,11 @@ export class FollowPlanner {
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
     // (#11216: a picture bad for a second is cut away from, to a fresh shot)
-    this.whom = this.direct ? input.first?.p ?? null : null; this.asks = input.first?.share ?? 0; this.busy = !!input.first?.busy; this.aspect = view.aspect;
+    this.whom = this.direct ? input.first?.p ?? null : null; this.how = input.first?.how ?? STANDS; this.asks = input.first?.share ?? 0; this.busy = !!input.first?.busy; this.aspect = view.aspect;
     const fills = this.whom && this.shot && !s.jumped && input.lens ? this.fills(input, this.rig.eye) : 0;
     const out = !!input.first?.out;
     if (fills && t > this.cutAt && this.filled === 0) { this.filled = fills; this.narrow = out && !this.elsewhere; } // (as the cut began it: whom it had no room for, no cut helps)
-    const sized = !!fills && (fills > KEEP.big || fills < Math.min(KEEP.tiny, 0.6 * this.filled)), bad = !!input.first?.bad && t >= this.borne;
+    const sized = !!fills && (this.large(fills) || fills < Math.min(KEEP.tiny, 0.6 * this.filled)), bad = !!input.first?.bad && t >= this.borne;
     this.strayed = bad || sized ? this.strayed + dt : 0;
     this.heads = this.direct ? input.members : []; this.lookedAt = 0;
     const other = !!fills && this.asks !== this.asked && (fills < KEEP.small * this.asks || fills > KEEP.large * this.asks) && this.spare(t, 2 * KEEP.quiet);
@@ -497,7 +501,7 @@ export class FollowPlanner {
     if (only) this.borne = t + OPEN.after; else if (this.fresh || s.jumped) { this.borne = 0; this.dull = []; }
     if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), heads: input.members.map((m) => m.height ?? 1.75), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) { this.only = false; if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
@@ -588,7 +592,7 @@ export class FollowPlanner {
     const I = this.interior;
     if (!I) return null;
     // (Broadcast: from where, and through what, the subject before was filmed)
-    const was = s.jumped && I.direct && this.room ? this.rig.eye.slice() as Vec3 : null, seen = !!was && onScreen(view.eye, view.look, I.direct!.lens!, view.aspect, [s.centre[0], s.centre[1] + 1.2, s.centre[2]], 0.9);
+    const was = s.jumped && I.direct && this.room ? this.rig.eye.slice() as Vec3 : null, seen = !!was && onScreen(view.eye, view.look, I.direct!.lens!, view.aspect, [s.centre[0], s.centre[1] + 1.2 * low(s.height), s.centre[2]], 0.9);
     if (s.jumped) { I.reset(); this.room = null; }
     const asked = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
     // (#5389: the vantage the viewer's hand turned the camera from is the hand's shot while the room keeps it; another
@@ -747,7 +751,7 @@ export class FollowPlanner {
    *  in the middle of the picture. (0 for every other shot.) */
   private veiled(s: Subject, eye: readonly number[]): number {
     const f = this.facesOf(s), F = FRONT; if (!this.direct || s.moving || s.faces.length !== 4 || f.length <= 4) return 0;
-    const dx = f[0] - eye[0], dz = f[1] - eye[2], d = Math.hypot(dx, dz) || 1e-3, share = Math.max(this.asks, 0.2), half = (1.75 / (2 * share * d)) * this.aspect, off = Math.abs(wrap(Math.atan2(-dz, -dx) - f[2])); let beside = false;
+    const dx = f[0] - eye[0], dz = f[1] - eye[2], d = Math.hypot(dx, dz) || 1e-3, share = Math.max(this.asks, 0.2), half = (this.how.size / (2 * share * d)) * this.aspect, off = Math.abs(wrap(Math.atan2(-dz, -dx) - f[2])); let beside = false;
     for (let k = 4; k < f.length; k += 4) {
       const ax = f[k] - eye[0], az = f[k + 1] - eye[2], z = (ax * dx + az * dz) / d;
       if (z < 0.3 || z > d - 0.25) continue;
@@ -776,7 +780,7 @@ export class FollowPlanner {
    *  nobody in front; half a face less where the nearest of them has its back to it. */
   private facesFrom(s: Subject, eye: Vec3, aspect: number, all = false): number {
     // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
-    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
+    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4 * low(s.height); let n = 0, near = Infinity, back = false;
     for (let i = 0; i < f.length; i += 4) {
       const d = Math.hypot(eye[0] - f[i], eye[2] - f[i + 1]), off = Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
       if (d < near) { near = d; back = off > FACES.back; }
@@ -868,7 +872,7 @@ export class FollowPlanner {
   }
 
   /** #11329: Broadcast: all the Souls of the shot. */
-  private heads: readonly { p: readonly number[] }[] = [];
+  private heads: readonly { p: readonly number[]; height?: number }[] = [];
   /** #11329: when this frame's looks for a place began (0: none yet). */
   private lookedAt = 0;
   /** #11329: whether this frame's fresh shot is asked only because something covers the picture, and until when that asks none. */
@@ -881,7 +885,7 @@ export class FollowPlanner {
   /** #11329: whether nothing drawn stands close before the lens at `eye`, in the middle of the picture (the map knows no
    *  crown of a tree). */
   private free(s: Subject, eye: Vec3): boolean {
-    const c = s.centre, x = c[0] - eye[0], y = c[1] + 1.2 - eye[1], z = c[2] - eye[2], f = Math.hypot(x, z) || 1e-6, far = Math.min(OPEN.near, OPEN.part * Math.hypot(f, y));
+    const c = s.centre, x = c[0] - eye[0], y = c[1] + 1.2 * low(s.height) - eye[1], z = c[2] - eye[2], f = Math.hypot(x, z) || 1e-6, far = Math.min(OPEN.near, OPEN.part * Math.hypot(f, y));
     for (const [a, b] of OPEN.rays) {
       const dx = x / f - (z / f) * a, dy = y / f + b, dz = z / f + (x / f) * a, k = far / Math.hypot(dx, dy, dz);
       if (!this.probe!(eye[0], eye[1], eye[2], eye[0] + dx * k, eye[1] + dy * k, eye[2] + dz * k)) return false;
@@ -891,7 +895,7 @@ export class FollowPlanner {
   /** #11329: whether the heads of all the shot's Souls are seen from `eye`, up to `short` m before each. */
   private shown(eye: Vec3, short: number): boolean {
     return this.heads.every((m) => {
-      const x = m.p[0] - eye[0], y = m.p[1] + 1.5 - eye[1], z = m.p[2] - eye[2], k = Math.max(0, 1 - short / (Math.hypot(x, y, z) || 1));
+      const x = m.p[0] - eye[0], y = m.p[1] + 1.5 * low(m.height ?? 1.75) - eye[1], z = m.p[2] - eye[2], k = Math.max(0, 1 - short / (Math.hypot(x, y, z) || 1));
       return this.probe!(eye[0], eye[1], eye[2], eye[0] + x * k, eye[1] + y * k, eye[2] + z * k);
     });
   }
@@ -1141,7 +1145,7 @@ export class FollowPlanner {
       const soon = !!this.whom && t - this.cutAt < KEEP.gap && this.shows(s, eye);
       if (!soon && t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
         const cut = cutTo(() => true);
-        const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
+        const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low * (0.5 + 0.5 * low(s.height)) + 0.1, fov: shot.fov, anchor: null };
         const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);
         if (to) { this.lastRecover = t; this.take(t, to, 'recover'); this.resort = !cut; return; }
       }

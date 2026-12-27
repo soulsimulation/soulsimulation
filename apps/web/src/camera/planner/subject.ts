@@ -11,6 +11,7 @@
 // speed in hand.
 
 import type { ShotKind } from './shots.ts';
+import type { Stature } from '../stature.ts';
 
 export type Vec3 = [number, number, number];
 
@@ -24,6 +25,8 @@ export type MemberIn = {
   future?: ArrayLike<number>;
   /** Standing height, metres (1.75 without). */
   height?: number;
+  /** #11381: what the picture of it is measured by, where that is not its height (a low body with the ground round it). */
+  size?: number;
   /** How much a partner counts in the centre and the size, 0 to 1 (1 without): the page fades a far partner out. */
   weight?: number;
   /** C19: how much it is doing (0 to 1; the page: 1 while its drawn activity is not plain standing or walking). Its
@@ -68,7 +71,7 @@ export type SubjectIn = {
   lens?: number;
   /** #11216: where the shot's first Soul stands (Broadcast), and the share of the frame's height its beat asks for. The lens
    *  stands until the next cut, so the camera keeps its distance to that Soul (planner.ts `KEEP`). */
-  first?: { p: readonly number[]; share: number; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true;
+  first?: { p: readonly number[]; share: number; /** #11381: how it stands, sits or lies. */ how?: Stature; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true;
     /** Something goes on there: one of the scene's Souls speaks, tells or listens, or moves with the whole body. */ busy?: true;
     /** #11329: the drawn scene stands before the picture, or before one of its Souls. */ bad?: true };
   /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
@@ -114,6 +117,8 @@ export type Subject = {
   /** Radius round the centre that holds every member and thing, and the tallest of them (metres). */
   radius: number;
   height: number;
+  /** #11381: what a picture of it is measured by, where that is more than its height. */
+  size?: number;
   /** A ride's look point over its centre's base, metres (its middle; rising to it at AIM_RATE after boarding, as the
    *  camera draws back, so the rider is never pushed to the frame's edge). Unset for other subjects. */
   aim?: number;
@@ -300,9 +305,9 @@ export class SubjectModel {
     else if (typeof lead.facing === 'number' && Number.isFinite(lead.facing)) { this.front = lead.facing; this.hasFront = true; }
     else if (!this.hasFront) { this.front = 0; }
 
-    let radius = 0.45, height = 0, shell = 0.35;
+    let radius = 0.45, height = 0, size = 0, shell = 0.35;
     const cx = path[0], cz = path[2];
-    input.members.forEach((m, k) => { radius = Math.max(radius, (Math.hypot(m.p[0] - cx, m.p[2] - cz) + 0.45) * (k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 1)); height = Math.max(height, m.height ?? 1.75); });
+    input.members.forEach((m, k) => { radius = Math.max(radius, (Math.hypot(m.p[0] - cx, m.p[2] - cz) + 0.45) * (k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 1)); height = Math.max(height, m.height ?? 1.75); size = Math.max(size, m.size ?? m.height ?? 1.75); });
     const others: number[] = [];
     for (const o of input.others ?? []) others.push(o[0], o[1], o[2]);
     for (const th of input.things ?? []) {
@@ -365,7 +370,7 @@ export class SubjectModel {
     const goal = input.goal && !ride ? input.goal : null, goalDist = goal ? Math.hypot(goal[0] - cx, goal[2] - cz) : Infinity;
     return {
       faces, props, company, others, line, goal, goalDist, roam, beat: this.beat, beatKind: this.beatKind, moment: this.moment, walked: this.moving ? t - this.since : 0, stood: this.moving ? 0 : t - this.since,
-      kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
+      kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(size > height ? { size } : {}), ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
       speed, vel: [vx, vz], moving: this.moving, known, path, jumped, ...(input.rider ? { rider: input.rider } : {}),
     };
   }

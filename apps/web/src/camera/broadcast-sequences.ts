@@ -30,6 +30,7 @@
 
 export { inView } from './broadcast-programme.ts';
 import { D, ease, CROWN, headInView, Moves, MOVES, onScreen, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running, SHARES } from './broadcast-moves.ts';
+import { on, STANDS } from './stature.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { overWide } from './broadcast-wides.ts';
 
@@ -503,13 +504,13 @@ export class Sequences {
 
 /** #6509: the share of the frame's height the shot's first Soul fills at W (at most), M and C (the rundown's measure: W
  *  under 25%, M 25 to 60%, C above), a wide's lens at least and at most (shares
- *  of the planner's: wider); the lens's bounds; how long the camera takes to turn with no cut to what a beat centres (seconds); a body's height (metres); a close's narrowest lens (#6939: nearer, not narrower). */
+ *  of the planner's: wider); the lens's bounds; how long the camera takes to turn with no cut to what a beat centres (seconds); a close's narrowest lens (#6939: nearer, not narrower). */
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
 // (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently)
 // (#11216: `near`: a Soul on its way to the camera fills at most this share where it comes nearest, its hair above it)
-export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
+export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, close: 0.45, upright: 0.2, near: 0.85 };
 
 /** #11216: the one change of lens within a shot: a wide lens a camera brings into a room closes by `soft` degrees a second. */
 export const ZOOM = { soft: 2.5 };
@@ -595,17 +596,17 @@ export class Lens extends Moves {
   /** `look` turned toward the head and chest of the shot's first Soul by as little as keeps them in the picture at lens
    *  `k` (what a capped lens crops is its feet, and the others at the sides). */
   private keep(m: MoveIn, look: Vec3, k: number): Vec3 {
-    const p = m.souls[0], { eye, fov } = m.pose;
+    const p = m.souls[0], { eye, fov } = m.pose, s = m.how?.[0];
     if (!p) return look;
-    const at = (w: number): Vec3 => [look[0] + (p[0] - look[0]) * w, look[1] + (p[1] + 1.475 - look[1]) * w, look[2] + (p[2] - look[2]) * w];
-    const whole = (l: Vec3) => headInView(eye, l, fov * k, m.aspect, p);
+    const at = (w: number): Vec3 => [look[0] + (p[0] - look[0]) * w, look[1] + (p[1] + on(s, 1.475) - look[1]) * w, look[2] + (p[2] - look[2]) * w];
+    const whole = (l: Vec3) => headInView(eye, l, fov * k, m.aspect, p, undefined, s);
     /** The least of 0 to 1 that will do, or 1. */
     const least = (ok: (w: number) => boolean) => { let lo = 0, hi = 1; for (let i = 0; i < 16; i++) { const w = (lo + hi) / 2; if (ok(w)) hi = w; else lo = w; } return hi; };
-    const l = whole(look) ? look : at(least((w) => whole(at(w)))), hair = (q: Vec3) => onScreen(eye, q, fov * k, m.aspect, [p[0], p[1] + CROWN, p[2]]);
+    const l = whole(look) ? look : at(least((w) => whole(at(w)))), hair = (q: Vec3) => onScreen(eye, q, fov * k, m.aspect, [p[0], p[1] + on(s, CROWN), p[2]]);
     if (hair(l)) return l;
     // (and up for its hair, as far as its chest and the feet of the others allow; never to the side, where they stand)
     const feet = (q: Vec3) => m.souls.slice(1).every((o) => onScreen(eye, q, fov * k, m.aspect, [o[0], o[1], o[2]], 1));
-    const rise = ((CROWN - 1.75) * Math.hypot(l[0] - eye[0], l[2] - eye[2])) / Math.max(0.3, Math.hypot(p[0] - eye[0], p[2] - eye[2])), up = (w: number): Vec3 => [l[0], l[1] + rise * w, l[2]];
+    const rise = (on(s, CROWN - 1.75) * Math.hypot(l[0] - eye[0], l[2] - eye[2])) / Math.max(0.3, Math.hypot(p[0] - eye[0], p[2] - eye[2])), up = (w: number): Vec3 => [l[0], l[1] + rise * w, l[2]];
     return up(Math.min(least((w) => hair(up(w))), 1 - least((w) => whole(up(1 - w)) && feet(up(1 - w)))));
   }
 
@@ -613,9 +614,9 @@ export class Lens extends Moves {
    *  (M); null for a wide (the planner's own composition). */
   private centre(m: MoveIn, a: Ask): Vec3 | null {
     if (a.scale === 'W' || !m.souls.length) return null;
-    if (m.souls.length === 1 || a.scale === 'C') { const p = m.souls[0]; return [p[0], p[1] + (a.scale === 'C' ? 1.4 : 0.95), p[2]]; }
-    const n = m.souls.length, c: Vec3 = [0, 0.9, 0];
-    for (const p of m.souls) { c[0] += p[0] / n; c[1] += p[1] / n; c[2] += p[2] / n; }
+    if (m.souls.length === 1 || a.scale === 'C') { const p = m.souls[0]; return [p[0], p[1] + on(m.how?.[0], a.scale === 'C' ? 1.4 : 0.95), p[2]]; }
+    const n = m.souls.length, c: Vec3 = [0, 0, 0];
+    m.souls.forEach((p, i) => { c[0] += p[0] / n; c[1] += (p[1] + on(m.how?.[i], 0.9)) / n; c[2] += p[2] / n; });
     return c;
   }
 
@@ -637,20 +638,20 @@ export class Lens extends Moves {
   }
   /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
   private fill(m: MoveIn, share: number, look: Vec3, least = SCALES.min): number {
-    const p = m.souls[0], { eye, fov } = m.pose;
+    const p = m.souls[0], { eye, fov } = m.pose, s = m.how?.[0] ?? STANDS;
     if (!p) return 1;
     let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
     const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
-    const z = (p[0] - eye[0]) * fx + (p[1] + SCALES.body / 2 - eye[1]) * fy + (p[2] - eye[2]) * fz;
+    const z = (p[0] - eye[0]) * fx + (p[1] + s.head / 2 - eye[1]) * fy + (p[2] - eye[2]) * fz;
     if (z <= 0.5) return 1;
-    const k = (2 * Math.atan(SCALES.body / (2 * z * share))) / (fov * D);
+    const k = (2 * Math.atan(s.size / (2 * z * share))) / (fov * D);
     return Math.min(SCALES.max, Math.max(least, k));
   }
   /** #6509: every Soul of the shot in the picture at lens `k` (a close: its Soul's head and chest). */
   private seen(m: MoveIn, a: Ask, look: Vec3, k: number): boolean {
     const { eye, fov } = m.pose;
     if (!m.souls.length) return true;
-    return a.scale === 'C' ? headInView(eye, look, fov * k, m.aspect, m.souls[0], CROWN) : m.souls.every((p) => soulInView(eye, look, fov * k, m.aspect, p));
+    return a.scale === 'C' ? headInView(eye, look, fov * k, m.aspect, m.souls[0], CROWN, m.how?.[0]) : m.souls.every((p, i) => soulInView(eye, look, fov * k, m.aspect, p, m.how?.[i]));
   }
 
 }

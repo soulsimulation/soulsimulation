@@ -19,6 +19,7 @@ import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } f
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
+import { stature } from './camera/stature.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
 import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
@@ -483,7 +484,7 @@ export class WorldBroadcast {
     this.epoch ??= Date.now() / 1000 - wallSeconds;
     const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, wallSeconds + this.epoch, (pose, id) => {
       const e = id ? frame[id] : null;
-      return shotScale(pose, aspect, e ? { p: e.p, height: e.activity === 'sit' ? 1.35 : 1.75 } : null);
+      return shotScale(pose, aspect, e ? { p: e.p, height: stature(e).head } : null);
     }) : null;
     // #6507: the director remembers each shot as the rundown closes it (on its own clock: wall seconds)
     if (closed) { const k = -this.epoch, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
@@ -498,7 +499,7 @@ export class WorldBroadcast {
     const lead = this.framing?.souls[0], e = lead ? frame[lead] : undefined;
     if (out?.pose && e && wallSeconds - this.sharedAt >= .5) { this.sharedAt = wallSeconds;
       const l = ((globalThis as unknown as { __soulsBroadcastShare?: { t: number; key: string; beat: string; aspect: number; share: number }[] }).__soulsBroadcastShare ??= []);
-      l.push({ t: Date.now() / 1000, key: this.framing!.key, beat: this.framing!.beat ?? this.framing!.path, aspect: Math.round(aspect * 100) / 100, share: Math.round(heightShare(out.pose, aspect, e.p, e.activity === 'sit' ? 1.35 : 1.75) * 1000) / 1000 }); if (l.length > 600) l.shift(); }
+      l.push({ t: Date.now() / 1000, key: this.framing!.key, beat: this.framing!.beat ?? this.framing!.path, aspect: Math.round(aspect * 100) / 100, share: Math.round(heightShare(out.pose, aspect, e.p, stature(e).head) * 1000) / 1000 }); if (l.length > 600) l.shift(); }
     // (#7924: only while the page keeps time; its state in `__soulsBroadcastEmptyGate`)
     const paced = this.pace.frame(wallSeconds);
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
@@ -523,7 +524,7 @@ export class WorldBroadcast {
     // time) only where the Souls fall on the frame is measured.)
     const rays = roots.length > 0;
     if (rays && (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
-    const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
+    const tall = (b: SampledEntity) => stature(b).head;
     const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
     const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
     // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)

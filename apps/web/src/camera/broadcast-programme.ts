@@ -22,6 +22,7 @@
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Prefer, Subject, SubjectIn } from './planner/subject.ts';
 import type { Preferred } from './planner/planner.ts';
+import { on, type Stature } from './stature.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
@@ -76,8 +77,8 @@ export const PROGRAMME = {
  *  its head inside the frame and within 20 m (the reel's own count of Souls shown, without the occlusion test). The
  *  stage asks it of every Soul of a new subject: all of them in the picture already means it is reached by a move,
  *  never a cut (planner.ts `same`, #5771). */
-export function inView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
-  const hx = p[0] - eye[0], hy = p[1] + 1.6 - eye[1], hz = p[2] - eye[2];
+export function inView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[], s?: Stature): boolean {
+  const hx = p[0] - eye[0], hy = p[1] + on(s, 1.6) - eye[1], hz = p[2] - eye[2];
   if (Math.hypot(hx, hy, hz) > 20) return false;
   let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
   const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
