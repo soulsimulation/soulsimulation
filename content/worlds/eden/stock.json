@@ -16,6 +16,8 @@
     "Stock is free to take. Buying, lending and debts are not here."
   ],
   "rows": [
+    {"entry": "eden:book_stack", "stock": "books", "where": {}, "count": 6, "draw": {"library": "books"}},
+
     {"entry": "eden:bookcase", "stock": "books", "where": {"room": ["stacks", "reading"]}, "count": 120, "draw": {"library": "books"}, "note": "the library and the campus library annex: the most books, from the whole library"},
     {"entry": "eden:bookcase", "stock": "books", "where": {"room": ["classroom"]}, "count": 60, "draw": {"library": "books", "tags": ["science", "history", "craft", "poems", "walks"]}},
     {"entry": "eden:bookcase", "stock": "books", "where": {"room": ["lobby"]}, "count": 30, "draw": {"library": "books", "tags": ["sea", "walks", "history", "story"]}, "note": "the seafront hotel's lobby"},
@@ -46,7 +48,6 @@
   "waiting": [
     {"entry": "eden:workbench", "why": "the workbench entry has no stock section, and Eden has no tool kinds yet; 81 of its 112 copies are kitchen counters. Tools on workbenches wait on a stock section for the workbench (storage/tables corrections) and tool kinds."},
     {"entry": "eden:toolbox", "why": "the toolbox entry has a slot and no stock section; its tools wait with the workbench's."},
-    {"entry": "eden:shop_shelving", "why": "no stock section (a cafe's back shelves, the office's pigeonholes, the barn's pottery shelf): what they hold waits on kinds for them."},
-    {"def": "core/book-stack@1", "why": "its entry is SA-X34's (signage/book_stack); a stack is books already out, not a stock."}
+    {"entry": "eden:shop_shelving", "why": "no stock section (a cafe's back shelves, the office's pigeonholes, the barn's pottery shelf): what they hold waits on kinds for them."}
   ]
 }

@@ -111,6 +111,12 @@ pub fn moorings_of(tree: &replica::tree::Tree, ground: Id) -> Result<Vec<Mooring
     Ok(moorings(&waters, terrain.as_ref(), |_| true))
 }
 
+/// Whether a place with these `fields` is a water that boats lie on ([`waters_of`]).
+pub fn is_water(fields: &BTreeMap<u64, replica::encode::Value>) -> bool {
+    matches!(fields.get(&crate::ground::scene::F_PLACE_OF),
+        Some(replica::encode::Value::Text(t)) if t.as_str() == "eden:water")
+}
+
 /// The standing and running waters among the places of the open ground `ground` of `tree`, and its terrain.
 pub fn waters_of(
     tree: &replica::tree::Tree,
@@ -120,11 +126,7 @@ pub fn waters_of(
     let gh = tree.handle(ground).ok_or("no ground")?;
     let mut waters = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
-        let water = tree.node(c).is_some_and(|n| {
-            matches!(n.fields().get(&crate::ground::scene::F_PLACE_OF),
-                Some(replica::encode::Value::Text(t)) if t.as_str() == "eden:water")
-        });
-        if !water {
+        if !tree.node(c).is_some_and(|n| is_water(n.fields())) {
             continue;
         }
         let s = crate::ground::Scene::of_child(tree, gh, c, terrain.as_ref())?;
@@ -424,10 +426,18 @@ impl Steer {
 
 /// Whether the hull's middle at (x, z) is on water deep enough to float it, of any of `waters`.
 pub fn floating(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> bool {
+    floats_at(waters, terrain, x, z).is_some()
+}
+
+/// The level of the water that floats a hull with its middle at (x, z) ([`floating`]), the highest of them.
+pub fn floats_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> Option<i64> {
     let ground = terrain.and_then(|t| t.height_at(x, z)).unwrap_or(0);
     waters
         .iter()
-        .any(|w| w.ring.len() >= 3 && inside(&w.ring, [x, z]) && w.level - ground >= FLOAT_DEPTH)
+        .filter(|w| w.ring.len() >= 3 && inside(&w.ring, [x, z]))
+        .map(|w| w.level)
+        .filter(|level| level - ground >= FLOAT_DEPTH)
+        .max()
 }
 
 /// Where a punt at `from` can row toward `to` in a straight line over water (today's `waterReach`): `to` itself, or the

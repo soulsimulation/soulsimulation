@@ -49,14 +49,17 @@ type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE
   /** A creature body (duck, snail, dog): built and animated procedurally (creatures.ts) instead of a loaded head. */
   creature?: { rig: CreatureRig; tick: number | null };
   /** #5979: what the view keeps of the body's seat between frames (seatedHover). */
-  seat: SeatMemory };
+  seat: SeatMemory;
+  /** #11440: from its model's middle to the model's lowest point, m. */
+  half?: number };
 
 const TURN = Math.PI / 2;
 /** The longest step (s) a change takes in one picture: the first picture with a new body in it can be a long one, and the change is to be seen. */
 const CHANGE_STEP = 0.05;
 
 /** Centre a loaded scene on the origin and scale its largest extent to `size`. Returns a wrapper; `userData.reach` is how
- *  far a corner of its box lies from the middle, in halves of `size`: at 1 / reach of its size all of it is inside the sphere. */
+ *  far a corner of its box lies from the middle, in halves of `size`: at 1 / reach of its size all of it is inside the sphere; `half`, how
+ *  far its lowest point is under the middle, m. */
 function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   const box = new THREE.Box3().setFromObject(scene);
   const dim = box.getSize(new THREE.Vector3());
@@ -67,6 +70,7 @@ function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   wrap.add(scene);
   wrap.scale.setScalar(s);
   wrap.userData.reach = dim.length() * s / size;
+  wrap.userData.half = dim.y * s / 2;
   return wrap;
 }
 
@@ -159,6 +163,7 @@ export class FloaterView {
         model.traverse((o) => (o.userData.entity = id));
         orient.add(model);
         f.model = model;
+        f.half = model.userData.half as number;
         holder.userData.bodyModel=fb.model??'uploaded';
         const long = f.seen && !f.awaited ? this.change() : 0;
         if (!(long > 0) || !f.stand) return this.settle(f);
@@ -246,8 +251,11 @@ export class FloaterView {
       c.rig.animate({ mode, speed: e.speed ?? 0, t: tick * dt, dt: step });
       return;
     }
-    const body = settled(f.body, e, tick * dt * 1e6, f.seat);
-    const q = floaterPose(f.id, e, body, tick, dt, e.speed ?? 0);
+    const t = tick * dt * 1e6, asleep = asleepShare(e.state?.floatsDown, t);
+    // (while a model grows out of its stand-in, so does what is known of its height)
+    const half = f.half === undefined ? f.body.radius : f.body.radius + (f.half - f.body.radius) * (f.change ? smooth(f.change.at / f.change.long) : 1);
+    const body = settled(asleep ? restsOver(f.body, half, asleep) : f.body, e, t, f.seat);
+    const q = floaterPose(f.id, e, body, tick, dt, e.speed ?? 0, asleep);
     f.holder.visible = true;
     f.holder.position.set(q.p[0], q.p[1], q.p[2]);
     f.holder.rotation.set(0, -q.yaw, 0); // engine yaw 0 faces +x; rotation.y = -yaw (as humans.ts)
@@ -325,6 +333,19 @@ function seatMoveOf(v: unknown): SeatMoveRec | null {
 }
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
+
+/** #11440: how far (m) the lowest point of a floater asleep on open ground is above it, and how long it takes to sink there and to rise, µs. */
+export const REST_CLEARANCE = 0.15;
+const SINKS_US = 2_600_000, RISES_US = 1_600_000;
+/** How far it has sunk at world time `t`, 0 to 1, by the take's `floatsDown` (v2-engine/takes.ts) and the clock only, so a look back draws the
+ *  same. Woken before it is down it goes over from sinking to rising with no jolt: the one runs on under the other. */
+export function asleepShare(record: unknown, t: number): number {
+  const r = record as { from?: number; to?: number } | null | undefined;
+  return typeof r?.from !== 'number' ? 0 : smooth((t - r.from) / SINKS_US) * (typeof r.to === 'number' ? 1 - smooth((t - r.to) / RISES_US) : 1);
+}
+/** Its hover then: from its own down to where its lowest point, `half` under its middle, is REST_CLEARANCE over the ground. */
+const restsOver = (body: FloaterBody, half: number, asleep: number): FloaterBody =>
+  ({ ...body, hoverHeight: body.hoverHeight + (Math.min(half + REST_CLEARANCE, body.hoverHeight) - body.hoverHeight) * asleep });
 
 /**
  * Lower the hover while the engine says the floater is resting (sleep_on_mat: human.sleepPose

@@ -12,6 +12,50 @@ test('first day, round 4: a still thing on a course says when it moves on (a bal
   assert.deepEqual(courseLeaves(() => { throw new Error('course-bad'); }, nodes, 0), {});
 });
 
+// #11010: a ride that waits. Its course says when it starts (second byte: s after 5,000 s) and stands for 60 s of each lap after that.
+const S = 1_000_000, STOP = 5_000 * S, LAP = 180 * S;
+const ride = () => {
+  const asked = { n: 0 }, course = (late: number) => new Uint8Array([1, late]);
+  const courseAt: CourseAt = (f, t) => { asked.n++; const on = Number(t) - STOP - f[1] * S; return on < 0 || on % LAP >= 120 * S ? [0n, 0n, 0n, 0n, 0n, 0n] : [0n, 1n, 0n, 0n, 3_000_000n, 0n]; };
+  const at = (t: number, c: Uint8Array | null = course(0)) => courseLeaves(courseAt, c ? [{ id: 'bus', course: c }] : [], t).bus;
+  // the same as a page that has just come is told, which remembers nothing
+  const same = (t: number, c: Uint8Array, why: string) => {
+    const a = at(t, c), b = courseLeaves((f, x) => courseAt(f, x), [{ id: 'bus', course: c }], t).bus;
+    assert.ok(a === undefined || b === undefined ? a === b : Math.abs(a - b) <= 100_000, `${why}, at ${t / S} s: ${a}, not ${b}`);
+    return a;
+  };
+  return { asked, course, at, same };
+};
+
+test('#11010: a ride that waits is not looked ahead for anew at each part', () => {
+  const { asked, at } = ride();
+  assert.equal(at(0), undefined, 'not within ten minutes');
+  const first = asked.n;
+  for (let t = S / 2; t <= 100 * S; t += S / 2) assert.equal(at(t), undefined);
+  assert.ok(asked.n - first <= 100, `${asked.n - first} questions for 200 parts, not ${200 * first}`);
+  // the same course read anew from a part is the same course
+  asked.n = 0; at(100 * S + 1, new Uint8Array([1, 0]));
+  assert.ok(asked.n <= 1, `${asked.n} questions`);
+});
+
+test('#11010: what is remembered of a waiting ride is what a page that has just come is told', () => {
+  const { course, at, same } = ride();
+  for (let t = STOP - 700 * S; t <= STOP + 2 * LAP; t += S / 2) same(t, course(0), 'part after part, over two stops');
+  assert.ok(same(STOP - 60 * S, course(9), 'its timetable is changed to a later start')! > STOP + 8 * S);
+  assert.ok(same(STOP - 60 * S, course(0), 'and changed back')! <= STOP + 100_000);
+  const other = ride();
+  assert.ok(other.same(STOP - 60 * S, other.course(30), 'it waits')! > STOP);
+  assert.equal(other.same(STOP + S, other.course(0), 'it sets out before it was to'), undefined);
+  assert.equal(at(STOP - 50 * S, null), undefined, 'somebody holds it: it is on no course');
+  same(STOP - 40 * S, course(0), 'and it is put down on its way again');
+  same(STOP + 400 * S, course(0), 'the clock jumps ahead, over a start and a stop');
+  assert.ok(same(STOP + 130 * S, course(0), 'it waits at its next stop')! > STOP);
+  assert.equal(same(STOP + 10 * S, course(0), 'the time panel goes back to when it was on its way there'), undefined);
+  same(STOP - 300 * S, course(0), 'and further, to before it set out');
+  same(STOP - 299 * S, course(0), 'and plays on from there');
+  same(STOP + LAP - 1, course(0), 'to the last moment of a stop');
+});
+
 const up: CourseAt = (_f, t) => [0n, t / 1000n, 0n, 0n, 0n, 0n];   // rises 1 µm each ms of world time
 
 test('a worker posts a node\'s places a step apart, both ends included; a node with no course, or a refused one, is left out', () => {

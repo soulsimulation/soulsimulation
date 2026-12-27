@@ -2859,7 +2859,7 @@ pub fn body_slots(
 
 /// [`body_slots`] for one thing, `id` of `kind` with its `fields` (a god edit's moved or placed thing): the entry it
 /// names in field 27, else its kind's, and its own slots when it borrows another kind's entry. A ride with no course
-/// gets no seats it would have only for the course `worldd serve` gives at its start: an edit gives no course.
+/// gets no seats it would have only for the course `worldd serve` gives at its start: an edit's comes a tick after it.
 pub fn body_slots_of(
     id: Id,
     kind: &str,
