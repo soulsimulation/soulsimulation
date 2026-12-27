@@ -273,6 +273,8 @@ type View = {
   footLat: number[];
   /** Skinned vertices of each foot / hand (by the side the leg / arm has: +1 left): the prone layer keeps them on the deck. */
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
+  /** #11213: the outermost samples where a hand lies on this body (`skinAt`). */
+  skinCache?: RestCache;
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
   /** #11075: the same for a sleeper on the ground, once it is settled. */
@@ -1829,7 +1831,7 @@ export class HumanViews {
     const leansFree = freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying;
     const leans = !leansFree ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
-      ...(v.formPress ?? []).flatMap((p) => { const at = p.along && alongside(p.along), k = at ? pressWeight(p, tSec) : 0; return at && k > 0 ? [{ at: near(at, h.position, yaw), hand: p.hand, from: [h.position.x, h.position.z] as const, yaw, k }] : []; }),
+      ...(v.formPress ?? []).flatMap((p) => { const at = p.along && alongside(p.along, PALM_THICK, this.skinAt), k = at ? pressWeight(p, tSec) : 0; return at && k > 0 ? [{ at: near(at, h.position, yaw), hand: p.hand, from: [h.position.x, h.position.z] as const, yaw, k }] : []; }),
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT && !l.sits).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
     ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
     const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
@@ -2310,7 +2312,7 @@ export class HumanViews {
         offset.clampLength(0,armLen(arm)*.98);
         // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
         // above only where the world names no point.
-        const goes = press.along && alongside(press.along), target = goes ? V().set(goes[0],goes[1],goes[2]) : press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        const goes = press.along && alongside(press.along, PALM_THICK, this.skinAt), target0 = goes ? V().set(goes[0],goes[1],goes[2]) : from, target = goes ? V().set(goes[0],goes[1],goes[2]) : press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
         // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
         // slide or a tug goes on from there as it does with no point named (SECOND). One at the feet is pointed at DOWN_OUT before
         // the body (a listed stand-in, while nobody bends for a press): an arm that hung by the side would show nothing.
@@ -2328,9 +2330,11 @@ export class HumanViews {
           const round = 4*k*(1-k)*Math.max(0,-a.dot(b));
           from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
         } else from.lerp(target,k);
+        if (goes) from.addScaledVector(_fwd,-Math.max(0,V().copy(from).sub(target0).dot(_fwd))); // #11213: nor further than the back is on its way there and back
         armTo(arm,from,k,.98,h,pole);
         // #11213: on a back the palm lies flat, the fingers up along it
-        if (goes) flatHand(v,arm,from,-Infinity,k,pole,{ F: V().copy(UP).multiplyScalar(Math.cos(HAND_UP)).addScaledVector(_fwd,Math.sin(HAND_UP)), N: V().copy(_fwd).multiplyScalar(Math.cos(HAND_UP)).addScaledVector(UP,-Math.sin(HAND_UP)) });
+        if (goes) for (const f of [...arm.fingers, ...arm.thumb]) { const made = v.made?.get(f); if (made) f.quaternion.slerp(made.q,k); }
+        if (goes) { const c = Math.cos(goes[3]), s = Math.sin(goes[3]); flatHand(v,arm,from,-Infinity,k,pole,{ F: V().copy(UP).multiplyScalar(c).addScaledVector(_fwd,s), N: V().copy(_fwd).multiplyScalar(c).addScaledVector(UP,-s) }); }
         h.updateMatrixWorld(true); targets[i] = target; source = 'expression';
       }
     }
@@ -2996,6 +3000,20 @@ export class HumanViews {
   }
 
   /** Rendered body surface after the last render: every `stride`-th skinned vertex (world) with its body part (e2e). */
+  /** #11213: how far behind (`way` -1) or before (1) its own middle the drawn body `id` reaches at `height`, world m, where a palm lies on it: from the
+   *  skin as it was last drawn, in the body's own frame, so whatever carries the body does not matter. And how far
+   *  it leans away from there with the height, rad. Null for one that is not drawn. */
+  private skinAt = (id: string, height: number, way: number): [number, number] | null => {
+    const v = this.views.get(id); if (!v || !v.surf.body) return null;
+    const h = v.rig.holder, from = h.getWorldPosition(V()), back = h.getWorldQuaternion(new THREE.Quaternion()).invert(), up = height - v.cur.p[1], key = `${way}|${Math.round(up * 50)}`, c = v.skinCache, full = !c || c.key !== key || ++c.n >= REST_FULL_EVERY;
+    // the outermost skin just under the palm's middle and just over it: the palm lies on the line through both
+    type Skin = { mesh: THREE.SkinnedMesh; i: number; x: number; y: number }; const out: [Skin | null, Skin | null] = [null, null], kept: [Skin[], Skin[]] = [[], []];
+    for (const r of full ? headAndTrunk(v).trunk : c.refs) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const i = r.idx[k++]; p.sub(from).applyQuaternion(back); if (Math.abs(p.z) > .07 || p.y < up - .12 || p.y > up + .16) return; const b = p.y < up ? 0 : 1, q = { mesh: r.mesh, i, x: p.x * way, y: p.y }; if (q.x > (out[b]?.x ?? -Infinity)) out[b] = q; if (full) kept[b].push(q); }); }
+    if (full) { const refs: GatheredRefs = []; for (const s of kept.flatMap((l) => l.sort((a, b) => b.x - a.x).slice(0, REST_KEEP))) { let q = refs.find((o) => o.mesh === s.mesh); if (!q) refs.push((q = { mesh: s.mesh, idx: [] })); q.idx.push(s.i); } v.skinCache = { key, n: 0, refs }; }
+    const [lo, hi] = out; if (!lo || !hi) return lo || hi ? [(lo ?? hi)!.x, 0] : null;
+    const slope = THREE.MathUtils.clamp((lo.x - hi.x) / Math.max(hi.y - lo.y, .03), -SKIN_SLOPE, SKIN_SLOPE); return [Math.max(lo.x - slope * (up - lo.y), hi.x + slope * (hi.y - up)), Math.atan(slope)];
+  };
+
   meshPoints(id: string, stride = 3) {
     const v = this.views.get(id);
     const out: { p: [number, number, number]; part: BodyPart }[] = [];
@@ -3370,6 +3388,15 @@ function restOn(c: RestCache | undefined, key: string, every: number, all: Verte
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   return { need, cache: { key, n: 0, refs } };
 }
+/** #11264: what of a body's surface is its head (hair and hat too), and what its trunk. */
+const parted = new WeakMap<VertexRefs, { head: VertexRefs; trunk: VertexRefs }>();
+function headAndTrunk(v: View): { head: VertexRefs; trunk: VertexRefs } {
+  const all = v.surf.body ?? []; let out = parted.get(all); if (out) return out;
+  const on = new Set<THREE.Object3D>(); v.spine?.head?.traverse((o) => on.add(o));
+  const split = (head: boolean) => all.map((r) => { const { skinIndex, skinWeight } = r.mesh.geometry.attributes, bones = r.mesh.skeleton.bones;
+    return { mesh: r.mesh, idx: r.idx.filter((i) => { let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j; return on.has(bones[skinIndex.getComponent(i, k)]) === head; }) }; }).filter((r) => r.idx.length);
+  parted.set(all, out = { head: split(true), trunk: split(false) }); return out;
+}
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
 const SEAT_ROUND = .22, _vq = V();
 function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
@@ -3723,12 +3750,12 @@ function hipsDown(v: View): number {
 }
 
 /** #11213: how far before its feet a body leans after what swings away from its hand, m. */
-const LEAN_AFTER = .82;
-/** and how much shorter the arm is with the hand bent up on it, m; and how far from straight up its fingers point there, rad. */
-const HAND_BENT = .13, HAND_UP = .25;
-/** `at` for the lean to it: beyond it by the bent hand, no further than that before the body. */
-function near(at: readonly [number, number, number], from: THREE.Vector3, yaw: number): [number, number, number] {
-  const c = Math.cos(yaw), s = Math.sin(yaw), by = Math.min(HAND_BENT, LEAN_AFTER - (at[0] - from.x) * c - (at[2] - from.z) * s); return [at[0] + by * c, at[1], at[2] + by * s];
+const LEAN_AFTER = .82, LEAN_BACK = .27;
+/** and how far a palm's middle is from its skin, how much shorter the arm is with the hand bent up on it, m. */
+const PALM_THICK = .035, SKIN_SLOPE = .6, HAND_BENT = .13;
+/** `at` for the lean to it: beyond it by the bent hand, no further than LEAN_AFTER before the body; from what is far they come upright again. */
+function near(at: readonly number[], from: THREE.Vector3, yaw: number): [number, number, number] {
+  const c = Math.cos(yaw), s = Math.sin(yaw), f = (at[0] - from.x) * c + (at[2] - from.z) * s, to = Math.min(f + HAND_BENT, LEAN_AFTER) - LEAN_BACK * smooth((f - LEAN_AFTER) / .6); return [at[0] + (to - f) * c, at[1], at[2] + (to - f) * s];
 }
 
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far
