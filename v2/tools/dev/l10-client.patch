@@ -1,3 +1,64 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 438eefc11..09d24ecf7 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -26,7 +26,7 @@ jobs:
+           status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+           [ "$status" = identical ] || [ "$status" = behind ] || { echo "::error::$GITHUB_REF_NAME is not on main ($status)"; exit 1; }
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+-        with: { persist-credentials: false, fetch-depth: 0 } # what was merged since the release before it
++        with: { persist-credentials: false }
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with: { node-version: 22 }
+       - name: The pinned world kit, by hash
+@@ -56,9 +56,10 @@ jobs:
+         run: |
+           v="${GITHUB_REF_NAME#v}"; d="$RUNNER_TEMP/release"
+           hash=$(node -p "require('$d/release.json').sha256")
+-          # What changed since the latest release: its notes, then the merged titles; a release without them is still published.
++          # One line of what changed, from the titles merged since the latest release; a release without it is still published.
+           changed=$(prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName) &&
+-            node tools/release-line.mjs --since "$prev") || { changed=; echo "::warning::nothing said of what changed"; }
++            gh api "repos/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA" --jq '.commits | reverse | .[].commit.message | split("\n")[0]' |
++            node tools/release-line.mjs) || { changed=; echo "::warning::no line of what changed"; }
+           { [ -z "$changed" ] || printf '%s\n\n' "$changed"
+             printf 'Soul client %s, built from %s.\n\nsoul-client-%s.tar sha256 `%s`\n\nTo install it before a world serves it, see INSTALL.md at this tag.\n' "$v" "$GITHUB_SHA" "$v" "$hash"
+           } > "$d/notes.md"
+diff --git a/AGENTS.md b/AGENTS.md
+index b4ad92171..6d7ee8a5d 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -13,5 +13,5 @@ Rules for anyone changing this repository, human or agent. Short on purpose: eve
+ - This repository never builds Rust. What it needs from the world side comes in the world kit, by hash
+   (`kit.pin.json`; `SOULS_KIT=<folder or tarball>` for a local build). A change that needs both sides lands world
+   first, additive, then here (soulsimulation/soulsimulation, docs/design/soul-repository.md, section 5).
+-- Checks: `npm run check` is the required one; `npm test` and `npm run walk` run the rest. Green merges. A change that people who use the client notice adds a note in `changes/` (its README has the form); a release's page shows the notes, then the merged titles.
++- Checks: `npm run check` is the required one; `npm test` and `npm run walk` run the rest. Green merges. Release notes are the merged titles.
+ - A release is a tag `v<x.y.z>` on main. The version is stamped by the tag, never in a pull request.
+diff --git a/changes/README.md b/changes/README.md
+deleted file mode 100644
+index a114e18df..000000000
+--- a/changes/README.md
++++ /dev/null
+@@ -1,18 +0,0 @@
+-# Change notes
+-
+-A pull request that changes what a Soul, its owner or a creator sees or can do adds one file here. The release job puts
+-the notes added since the release before it on top of the release's page, with the merged titles folded away below them
+-(`tools/release-line.mjs`). Nothing is deleted afterwards: a note belongs to the release it was first in.
+-
+-Name the file by its issue or a short slug (`changes/11390-named-vehicle.md`):
+-
+-```markdown
+----
+-for: creators
+----
+-`god make` makes a thing of your own from one that exists.
+-```
+-
+-- `for` is `souls` (Souls and their owners; the same without any front matter), `creators`, or `internal`, which is not shown.
+-- The body is one line for the people who use the client: what changed for them, not how.
+-- A change that nobody who uses the client notices needs none; its merged title is still listed.
 diff --git a/docs/commands.md b/docs/commands.md
 index a7ee20178..b3f8b9ae3 100644
 --- a/docs/commands.md
@@ -25,10 +86,20 @@ index 157086f26..5b0f3ad87 100644
  - `assets`: your own models and pictures, tints.
  - `export`: a world to a file; a reviewed batch; a naming pass.
 diff --git a/skills/creator/grow.md b/skills/creator/grow.md
-index 81bcd4082..e31dba18f 100644
+index f6a68dc50..e31dba18f 100644
 --- a/skills/creator/grow.md
 +++ b/skills/creator/grow.md
-@@ -13,7 +13,7 @@ When: the ground, weather, sky, hours, owners, arrival, welcome.
+@@ -5,15 +5,15 @@ When: the ground, weather, sky, hours, owners, arrival, welcome.
+   `land extend --toward n|s|e|w|ne|nw|se|sw --metres <m>` one way, or `--bounds x0,z0,x1,z1`. New ground
+   is flat, level with the old edge. The world only grows. One grow adds
+   about 390 tiles of 64 m at most (`expand.too-large`: grow in steps).
+-- `land <hill|knoll|mountain|raise|lower|flatten|plateau|terrace|valley|ditch|cliff> ...`: one edit (or `place
+-  eden:hill --at x,z --height 5..60 --radius 20..300`); what stands on it moves with it; a Soul standing there refuses it.
++- `land <hill|knoll|mountain|raise|lower|flatten|plateau|terrace|valley|ditch|cliff> ...`: the ground, one edit (`land
++  hill --at x,z --height 5..60 --radius 20..300`); what stands on it moves with it; a Soul standing there refuses it.
+ - Water is dug; Souls go round it: `place eden:pond` (`lake`, `river`, `channel`) `--at x,z [--size 12x8]`, or `--path
+   '[[x,z],...]' --width m`, `--area`, `--circle`. Its banks differ by 1.5 m at most. Refused where a thing stands, with
+   free ground named; `--flood` lets it sink. `undo` gives the ground back.
  - `place eden:bridge --path '[[x,z],[x,z]]' [--width m] [--height m]`, bank to bank, or `--at x,z` over a water: Souls
    walk it; bent only if the world can.
  - `weather [--kind clear|cloudy|rain|wind|fog|storm] [--minutes 5..360]`: until then; its own resumes after.
@@ -234,6 +305,39 @@ index 7c2ada3c8..810629aef 100644
    // A2: a name several things share: refused with the choices, nothing sent
    const tied = wren.cli('act', 'walk:rack beam', '--wait');
    assert.deepEqual([tied.ok, tied.wrong, tied.sent], [false, 'act-needs-an-id', false], JSON.stringify(tied));
+diff --git a/src/creator/catalog.mjs b/src/creator/catalog.mjs
+index 8c1603093..032ce656c 100644
+--- a/src/creator/catalog.mjs
++++ b/src/creator/catalog.mjs
+@@ -75,7 +75,7 @@ export function rowOf(e) {
+     ...(Object.keys(e.forms ?? {}).length ? { forms: Object.keys(e.forms) } : {}),
+     ...(Object.keys(e.state ?? {}).length ? { state: Object.keys(e.state) } : {}),
+     card: card.text ? said(e, card.text) : '',
+-    // #11054, #11240: water is dug into the ground, a hill is raised out of it
++    // #11054: water is dug into the ground
+     ...(waterCommand(e.kind) ? { dig: `${commandPrefix()} god ${waterCommand(e.kind)}` } : {}),
+   };
+ }
+@@ -285,9 +285,7 @@ export function taxonomy(entries) {
+ 
+ const leftOut = (n) => (n ? ` (${n} not drawn left out; --undrawn shows them)` : '');
+ const metres = (mm) => mm.map((v) => (v / 1000).toFixed(2).replace(/\.?0+$/, '')).join('x');
+-/** Whether the command a kind is made by raises ground (#11240), and doesn't dig it. */
+-const raises = (command) => / eden:(?:hill|mountain) /.test(command);
+-const line = (r) => `${r.kind} [${r.category ?? '-'}] ${r.size_mm ? `${metres(r.size_mm)} m` : r.owner}${r.slots ? ` {${r.slots.join(',')}}` : ''}${r.forms ? ` (${r.forms.join(',')})` : ''}${r.synonyms ? ` aka ${r.synonyms.join(', ')}` : ''}${r.card ? ` - ${r.card}` : ''}${r.dig ? ` ${raises(r.dig) ? 'Raise it' : 'Dig it'}: ${r.dig}` : ''}${r.drawn === false ? ' (not drawn: a plain box)' : ''}`;
++const line = (r) => `${r.kind} [${r.category ?? '-'}] ${r.size_mm ? `${metres(r.size_mm)} m` : r.owner}${r.slots ? ` {${r.slots.join(',')}}` : ''}${r.forms ? ` (${r.forms.join(',')})` : ''}${r.synonyms ? ` aka ${r.synonyms.join(', ')}` : ''}${r.card ? ` - ${r.card}` : ''}${r.dig ? ` Dig it: ${r.dig}` : ''}${r.drawn === false ? ' (not drawn: a plain box)' : ''}`;
+ 
+ /** The four verbs' words, answered from `entries`: JSON, or with `--lines` the lines today's eden-god prints. */
+ export function answer(verb, args, entries, { scenes = [] } = {}) {
+@@ -318,7 +316,7 @@ export function answer(verb, args, entries, { scenes = [] } = {}) {
+       `for "${q}"${leftOut(d.left_out)}:`,
+       ...(d.scene ? [`scene: ${d.scene.name} (${d.scene.footprint_m.join('x')} m) - ${d.scene.what} The whole place, one edit: ${d.scene.place}`] : []),
+       ...d.needs.map((n) => `- ${n.for}: ${n.picks.map((p) => `${p.kind} [${p.category ?? '-'}]`).join(', ')}`),
+-      ...(d.dig ?? []).map((c) => `${raises(c) ? 'a hill is raised ground' : 'water is dug'}, an edit of its own: ${c}`),
++      ...(d.dig ?? []).map((c) => `water is dug, an edit of its own: ${c}`),
+       ...(d.unmatched.length ? [`not in the library: ${d.unmatched.join(', ')} (see taxonomy)`] : []),
+       ...(d.example.length ? [`example batch (the first pick of each need; put the room or place id in "in" and add "at"): ${commandPrefix()} god batch '${JSON.stringify(d.example)}'`] : []),
+     ].join('\n');
 diff --git a/src/creator/creator.test.mjs b/src/creator/creator.test.mjs
 index 607995d69..96d2e90f6 100644
 --- a/src/creator/creator.test.mjs
@@ -420,8 +524,30 @@ index 2e9d2dde9..47f5232ef 100644
      /** What stands here of the file, as runs `[id, how many]`: the next of it may stand through these, as it did there. */
      stoodHere() {
        const moved = new Set(kept.filter((k) => k.stays.includes('place')).map((k) => k.here.id)), runs = [];
+diff --git a/src/creator/genesis.test.mjs b/src/creator/genesis.test.mjs
+index 4d5788fa5..06758e7fc 100644
+--- a/src/creator/genesis.test.mjs
++++ b/src/creator/genesis.test.mjs
+@@ -5,7 +5,6 @@ import { test } from 'node:test';
+ import { resolve } from 'node:path';
+ import { createHash } from 'node:crypto';
+ import { encode } from '../history/day.mjs';
+-import { cloneFile } from './things.mjs';
+ import { cameSaid, FORMAT, OPS_MOST, batchValue, checkFile, depthOf, exportOf, importOf, keptSaid, plainValue, viewOf, modelsNamed, standsUnboxed, weatherRuleOf } from './genesis.mjs';
+ import { rowsOf } from '../brief/copy.mjs';
+ import { setsAsked } from './import-record.mjs';
+@@ -386,9 +385,6 @@ test('soulsimulation/soulsimulation#11065: a hill comes in without boxes as it s
+   // the same hill here already stays as it is: nothing is set on it, and it is not said to differ
+   const here = importOf(world(S, [hill(2)]), world(T, [put(`${T}-2`, 'hill', G, [110, 0, -140], { 12: [] })]), { unboxed });
+   assert.deepEqual([drain(here), here.kept?.length ?? 0], [[], 0]);
+-  // #11240: one copied in its own world (`clone`) has none either
+-  const own = world(T, [put(`${T}-2`, 'hill', G, [110, 0, -140])]), copied = importOf(cloneFile(own.nodes, `${T}-2`, { at: [-90, 40] }).file, own, { copy: true, unboxed });
+-  assert.deepEqual(solids(copied), [['hill', []]]);
+   // by the record: a thing (a chair, a load that is carried), and a place with boxes, ways or a building's plan of its own, are none
+   for (const [entry, is] of [[{ owner: 'place', geometry: { bounds_mm } }, true], [{ owner: 'thing', geometry: { bounds_mm } }, false], [{ owner: 'place', geometry: { bounds_mm, solids_mm: box } }, false], [{ owner: 'place', geometry: { bounds_mm, stairs: [] } }, false],
+     [{ owner: 'place', geometry: { bounds_mm, floors: [] } }, false], [{ owner: 'place', geometry: { bounds_mm }, building: {} }, false], [undefined, false]]) assert.equal(standsUnboxed(entry), is, JSON.stringify(entry));
 diff --git a/src/creator/souls-god.mjs b/src/creator/souls-god.mjs
-index 25a1a4f73..af171fdc7 100644
+index ba1ee65e7..af171fdc7 100644
 --- a/src/creator/souls-god.mjs
 +++ b/src/creator/souls-god.mjs
 @@ -615,7 +615,7 @@ export const FIX = {
@@ -433,7 +559,15 @@ index 25a1a4f73..af171fdc7 100644
    'time.form': 'time HH:MM (24-hour, e.g. 18:30) or time live',
    'time.never-stops': 'world time never stops or changes speed; time <HH:MM> stages the hour shown',
    'strike.where': 'strike x,z in metres, or an id describe lists',
-@@ -669,7 +669,7 @@ export const FIX = {
+@@ -629,7 +629,6 @@ export const FIX = {
+   'land.too-many-things': 'shape a smaller area, or one with fewer things on it',
+   'land.no-water': 'name a pond, lake or river\'s id from describe',
+   'place.water': 'send the land command the detail names; Souls go round water that is dug',
+-  'place.hill': 'send the command the detail names; Souls walk up ground that is raised',
+   'land.things-there': 'send the command the detail gives for free ground, or move what stands there first; --flood lets it sink',
+   'land.steep': 'make it smaller or shorter where the ground is level, lay several ponds in steps, each over its own level ground, or level the ground first (land flatten)',
+   'bridge.things-there': 'move them first (move <id> --by dx,dz), or lay it beside them',
+@@ -670,7 +669,7 @@ export const FIX = {
    'import.unsettled': 'send the same command again in a minute',
    'import.record': 'an import keeps how far it came in the home\'s folder `imports`: make room there or let this client write there, then send the same command again',
    'import.record-unread': 'without this file nobody can say what this import placed: `undo` its edits first, then take the file away and import again (what still stands would be placed a second time)',
@@ -442,7 +576,7 @@ index 25a1a4f73..af171fdc7 100644
    'shape.flag': 'place <kind> --path \'[[x,z],[x,z]]\' [--width m] | --area \'[[x,z],...]\' | --rect cx,cz,w,d | --circle cx,cz,r, in metres',
    'shape.no-ground': 'name the parent with --in <id>',
    'place.point': 'point one way: --room <a thing or Soul in it>, --around <ids of things describe lists>, --here <your Soul> [--size w,d], or --rect | --circle | --area in metres [--in <building> --level n]',
-@@ -2255,8 +2255,7 @@ export async function runLayer(l, ask) {
+@@ -2256,8 +2255,7 @@ export async function runLayer(l, ask) {
  export const CREATOR_PAGES_DIR = absolute(dirname(fileURLToPath(import.meta.url)), '../../skills/creator');
  export const CREATOR_PAGES = ['places-and-parts', 'make', 'kinds', 'shapes', 'acts', 'activities', 'scenes', 'packs', 'assets', 'export', 'import', 'furnish', 'grow', 'builds-and-helpers', 'owner', 'many', 'batches', 'refusals', 'names'];
  /** souls#8059: a verb an agent asks help for by name, and the page that teaches it. */
@@ -452,6 +586,127 @@ index 25a1a4f73..af171fdc7 100644
  /** A page's text, or null: a topic the guide has no page for (`names` until the search lane writes it). */
  export const creatorPageText = (asked) => {
    const topic = CREATOR_ALIASES[asked] ?? asked;
+diff --git a/src/creator/terrain/water.mjs b/src/creator/terrain/water.mjs
+index adbdf64d4..ceb996678 100644
+--- a/src/creator/terrain/water.mjs
++++ b/src/creator/terrain/water.mjs
+@@ -2,9 +2,7 @@
+ // the open ground with a level, over a bed (`land pond`): Souls go round it and the page draws it. A thing of the kind
+ // `eden:pond` or `eden:river` that `place` puts down is a name on the ground, which Souls walk across. So `place` of one
+ // of these kinds, at a point, along a line or over an area, is the `land` verb that digs it. A bridge is asked for the same
+-// way (soulsimulation/soulsimulation#11069): `land bridge` makes one that carries Souls (`bridge.mjs`). So is a hill or a
+-// mountain (soulsimulation/soulsimulation#11240): put down as a thing it is a picture with a solid box of its kind's size, and
+-// nobody walks on the 200 or 400 m round it; `land hill` raises the ground, and Souls walk up it.
++// way (soulsimulation/soulsimulation#11069): `land bridge` makes one that carries Souls (`bridge.mjs`).
+ 
+ /** The kinds that are water, each with its `land` verb and, at a point with no size, its size in metres: across and
+  *  deep for a round one, long and wide for one with a course. */
+@@ -15,48 +13,19 @@ const WATERS = {
+   'eden:channel': { land: 'channel', size: [30, 4], course: true },
+   'eden:bridge': { land: 'bridge', course: true },
+ };
+-/** The kinds that are raised ground, each its `land` verb. */
+-const HILLS = { 'eden:hill': 'hill', 'eden:mountain': 'mountain' };
+-const fullOf = (kind) => { const plain = String(kind ?? '').split('@')[0]; return plain.includes(':') ? plain : `eden:${plain}`; };
+-const known = (kind) => { const full = fullOf(kind); return Object.hasOwn(WATERS, full) ? WATERS[full] : undefined; };
+-const hillOf = (kind) => { const full = fullOf(kind); return Object.hasOwn(HILLS, full) ? HILLS[full] : undefined; };
+-const hillCommand = (hill) => `place eden:${hill} --at x,z --height m --radius m`;
++const known = (kind) => { const plain = String(kind ?? '').split('@')[0]; const full = plain.includes(':') ? plain : `eden:${plain}`; return Object.hasOwn(WATERS, full) ? WATERS[full] : undefined; };
+ 
+-/** The command that makes the water, the bridge or the hill `kind` names, or null for a kind that is none. */
++/** The command that makes the water or the bridge `kind` names, or null for a kind that is neither. */
+ export function waterCommand(kind) {
+-  const w = known(kind), hill = hillOf(kind);
+-  if (hill) return hillCommand(hill);
++  const w = known(kind);
+   return w ? `place eden:${w.land} ${w.course ? `--path '[[x,z],[x,z]]' --width m${w.land === 'bridge' ? ', or --at x,z over a water' : ''}` : `--at x,z --size ${w.size.join('x')}`}` : null;
+ }
+ 
+ const refused = (code, detail) => Object.assign(new Error(detail), { code });
+ const TAKES = ['at', 'size', 'path', 'width', 'area', 'rect', 'circle', 'in', 'level', 'depth', 'title', 'height'];
+ 
+-const HILL_TAKES = ['at', 'path', 'height', 'radius', 'peak', 'size', 'in'];
+-/** The words after `place eden:hill` as the `land hill` request: `--at x,z` or a ridge's `--path`; `--size` is across. */
+-function raisedOf(hill, words) {
+-  const flags = {}, other = [], how = `a ${hill} is raised ground, which Souls walk up: ${hillCommand(hill)}, or --path '[[x,z],[x,z]]' for a ridge`;
+-  for (let i = 0; i < words.length; i++) {
+-    const w = String(words[i]), f = w.slice(2), next = words[i + 1], has = next !== undefined && !String(next).startsWith('--');
+-    if (w.startsWith('--') && HILL_TAKES.includes(f) && has) flags[f] = words[++i];
+-    else { other.push(w); if (w.startsWith('--') && has) i++; }
+-  }
+-  if (other.length) throw refused('place.hill', `${how}; it takes --at, --path, --height, --radius, --size, --peak and --in, not ${other.join(' ')}`);
+-  const { at, size, ...rest } = flags;
+-  if ((at === undefined) === (flags.path === undefined)) throw refused('place.hill', `${how}: one of the two`);
+-  const m = size === undefined ? null : /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(String(size));
+-  if (size !== undefined && (!m || flags.radius !== undefined)) throw refused('place.hill', '--radius m, or --size <w>x<d> in metres');
+-  const out = { verb: 'land', land: hill, ...rest, ...(m ? { radius: String(Math.max(Number(m[1]), Number(m[2])) / 2) } : {}) };
+-  if (at === undefined) return out;
+-  const p = String(at).split(',').map(Number), spot = p.length === 3 ? [p[0], p[2]] : p;
+-  if (spot.length !== 2 || !spot.every(Number.isFinite)) throw refused('place.hill', `${how}: --at x,z in metres`);
+-  return { ...out, at: spot.join(',') };
+-}
+-
+-/** The words after `place` as the `land` request that digs the water or raises the hill they name, or null when they name none. */
++/** The words after `place` as the `land` request that digs the water they name, or null when they name none. */
+ export function waterOf(words) {
+-  const first = words.findIndex((w, i) => !String(w).startsWith('--') && (i === 0 || !String(words[i - 1]).startsWith('--'))), hill = first < 0 ? undefined : hillOf(words[first]);
+-  if (hill) return raisedOf(hill, words.toSpliced(first, 1));
+   const flags = {}, plain = [], other = [];
+   for (let i = 0; i < words.length; i++) {
+     const w = String(words[i]);
+@@ -109,11 +78,8 @@ export async function layBridge(send, { wait = (ms) => new Promise((r) => setTim
+   }
+ }
+ 
+-/** Refuses a batch's operations that would put a water kind, a bridge that carries nobody or a hill nobody walks up down as a
+- *  thing. A hill that says itself what it is solid over (field 12) is its creator's own picture of one. */
++/** Refuses a batch's operations that would put a water kind, or a bridge that carries nobody, down as a thing. */
+ export function noPaintedWater(ops) {
+-  const h = Array.isArray(ops) ? ops.find((op) => op?.op === 'place' && hillOf(op.kind) && op.fields?.[12] === undefined) : undefined;
+-  if (h) throw refused('place.hill', `${h.kind} in a batch is a solid box as large as its kind, where nobody walks: ${hillCommand(hillOf(h.kind))} raises the ground, as an edit of its own; a picture of one that stands in nobody's way says "fields":{"12":[]}`);
+   const o = Array.isArray(ops) ? ops.find((op) => op?.op === 'place' && known(op.kind)) : undefined;
+   if (o) throw refused('place.water', `${o.kind} in a batch ${known(o.kind).land === 'bridge' ? `carries nobody: ${waterCommand(o.kind)} lays one that does` : `is a name on the ground, which Souls walk across: ${waterCommand(o.kind)} digs the water`}, as an edit of its own`);
+   return ops;
+diff --git a/src/creator/terrain/water.test.mjs b/src/creator/terrain/water.test.mjs
+index b43271ac0..6a2e6f9e9 100644
+--- a/src/creator/terrain/water.test.mjs
++++ b/src/creator/terrain/water.test.mjs
+@@ -34,24 +34,6 @@ test('no form of place leaves a name where water was meant: the rest is refused
+   assert.equal(refusal(() => opsOf('batch', [JSON.stringify([{ op: 'place', name: 1, kind: 'eden:river', in: 'g-1' }])]))[0], 'place.water');
+ });
+ 
+-test('soulsimulation/soulsimulation#11240: a hill or a mountain asked for by its kind is raised ground, whatever form asks for it', () => {
+-  assert.deepEqual(world('place', 'eden:hill', '--at', '40,-5'), { verb: 'land', land: 'hill', at: '40,-5' });
+-  assert.deepEqual(world('place', '--in', 'g-1', 'mountain@1220ab', '--at', '0,3,10', '--height', '90', '--size', '300x200'), { verb: 'land', land: 'mountain', in: 'g-1', height: '90', radius: '150', at: '0,10' });
+-  assert.deepEqual(world('place', 'eden:hill', '--path', '[[0,0],[60,0]]', '--radius', '30'), { verb: 'land', land: 'hill', path: '[[0,0],[60,0]]', radius: '30' });
+-  assert.equal(requestOf(['check', 'place', 'eden:hill', '--at', '1,2']).req.op, 'check');
+-  // what the request says is a landform the verb makes, with the verb's own sizes where none are named
+-  assert.deepEqual([landformOf('hill', world('place', 'eden:hill', '--at', '40,-5'), () => 0, 'l').landform].map(({ kind, c, r, h }) => [kind, c, r, h]), [['bump', [40, -5], 80, 25]]);
+-  assert.equal(waterOf(['town:hill', '--at', '1,2']), null);
+-  assert.equal(waterOf(['eden:pine', '--on', 'hill']), null, 'a thing on a hill');
+-  for (const words of [[], ['--row', '3', '--at', '0,0'], ['--beside', 'g-4'], ['--at', 'here'], ['--at', '0,0', '--path', '[[0,0],[9,0]]'], ['--at', '0,0', '--size', '9x9', '--radius', '30'], ['--at', '0,0', '--title', 'Foo']]) {
+-    const [code, said] = refusal(() => requestOf(['place', 'eden:hill', ...words])) ?? [];
+-    assert.equal(code, 'place.hill', words.join(' ')); assert.match(said, /radius m/);
+-  }
+-  const batch = (op) => refusal(() => opsOf('batch', [JSON.stringify([{ op: 'place', name: 1, kind: 'eden:mountain', in: 'g-1', ...op }])]));
+-  assert.equal(batch({})[0], 'place.hill');
+-  assert.equal(batch({ fields: { 12: [] } }), null, 'one that says it is solid over nothing stands in nobody\'s way');
+-});
+-
+ test('a river is as wide as asked, round its bends, and one that cannot be is refused', () => {
+   const straight = courseOutline([[0, 0], [20, 0]], 6);
+   assert.deepEqual(straight, [[0, 3], [20, 3], [20, -3], [0, -3]]);
+@@ -84,10 +66,3 @@ test('find and recommend say how water is dug, and no example batch holds one',
+   assert.deepEqual([r.example.map((o) => o.kind), r.dig.length], [['eden:pine'], 1]);
+   assert.doesNotMatch(answer('recommend', ['a river', '--lines'], entries), /example batch/);
+ });
+-
+-test('#11240: find and recommend say that a hill is raised, and never that it is water', () => {
+-  const entries = [{ kind: 'eden:hill', owner: 'place', looks: {}, text: { card: 'A hill.' }, card: { text: 'card', category: 'land', synonyms: [] } }];
+-  assert.match(answer('find', ['hill', '--lines'], entries), /Raise it: .*place eden:hill --at x,z --height m --radius m/);
+-  const said = answer('recommend', ['a hill', '--lines'], entries);
+-  assert.match(said, /a hill is raised ground, an edit of its own: .*place eden:hill/); assert.doesNotMatch(said, /water is dug|example batch/);
+-});
 diff --git a/src/creator/world.mjs b/src/creator/world.mjs
 index 8b8e7e886..6a5798d93 100644
 --- a/src/creator/world.mjs
@@ -600,7 +855,7 @@ index 3e2328dec..ac22f4154 100644
    requestAuthority, save, scope, seat, send, slidesNow: () => slidesServed(home, seat.world), state, unhex, unreachedNow, wire, daemon });
  bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, heldKinds, home, INTENT_MOST, note, queued, save, scope,
 diff --git a/src/daemon/intents.mjs b/src/daemon/intents.mjs
-index 129988ff4..1c93ff02a 100644
+index cae98c64b..1c93ff02a 100644
 --- a/src/daemon/intents.mjs
 +++ b/src/daemon/intents.mjs
 @@ -244,7 +244,7 @@ export function actsOf(words, { resolve = false, bound } = {}) {
@@ -612,6 +867,67 @@ index 129988ff4..1c93ff02a 100644
    // soulsimulation#10850: an act of several words with its thing, not quoted (`act put out the fire`): one phrase, not acts by turns
    if (list.length > 1 && list.every((w) => /^[\p{L}\p{N}'’_.-]+$/u.test(w) && !ID.test(w) && !w.startsWith('-'))) {
      const phrase = phraseAct(list.join(' '), wrong(), { together: COMMANDS.has(list[0]) ? 'command' : 'list' });
+@@ -269,8 +269,6 @@ export function actsOf(words, { resolve = false, bound } = {}) {
+     const word = form.replace(/-/g, '_');
+     return (MOVES.has(word) || Object.hasOwn(own().forms, word) || (isActWord(form, wrong()) && !oneMatch(NS, form, wrong()))) && !nameGoesOn(list, i);
+   };
+-  /** soulsimulation/soulsimulation#11390: the thing a steer names, kept with the drive its words are read as, at that place in the list. */
+-  let steers = null;
+   /** A Soul in the copy goes by this name: `sit:Ada` is no kind to sit on. */
+   const aSoul = (w) => { const n = w.toLowerCase(); return [...(rows ??= rowsOf(copy)).values()].some((r) => r.soul !== undefined && String(r.name).toLowerCase() === n); };
+   for (let i = 0; i < list.length; i++) {
+@@ -306,18 +304,16 @@ export function actsOf(words, { resolve = false, bound } = {}) {
+     if (driven && (wheel[2] === 'steer' || (!byCourse && wheel[2].replace(/-/g, '_') === driven.form))) {
+       const after = list[i + 1], more = after === undefined || /^[a-z_]+=|:/i.test(after) || ID.test(after) ? 0 : nameGoesOn(list, i);
+       const to = /^(?:toward|to|at|place)=(.+)$/i.exec(after ?? '')?.[1] ?? (after !== undefined && ID.test(after) ? after : null);
+-      const point = !to && !more && /^[xz]=/.test(after ?? '');
+-      if (!point) steers = { at: i, car: wheel[3] };
+       if (to) { list.splice(i, 2, `drive:${to}`); i--; continue; }
+       if (more) { list.splice(i, 1 + more, `drive:${list.slice(i + 1, i + 1 + more).join(' ')}`); i--; continue; }
+-      if (!point) { list.splice(i, 1, 'drive:'); i--; continue; }
++      if (!/^[xz]=/.test(after ?? '')) { list.splice(i, 1, 'drive:'); i--; continue; }
+       if (!byCourse) { list.splice(i, 1, `carrier:steer:${wheel[3]}`); i--; continue; } // a point in metres: the engine's own steer
+     }
+-    const car = steers?.at === i ? steers.car : undefined, ofWorld = !car && prefixed(i);
+-    if (!ofWorld && driveWords(w) !== null && (car || !(ID.test(driveWords(w)) && formsOf(driveWords(w))?.drive))) {
++    const ofWorld = prefixed(i);
++    if (!ofWorld && driveWords(w) !== null && !(ID.test(driveWords(w)) && formsOf(driveWords(w))?.drive)) {
+       const more = nameGoesOn(list, i);
+       if (more) { list.splice(i, 1 + more, list.slice(i, i + 1 + more).join(' ')); i--; continue; }
+-      const said = driveWords(w), ctx = { ...driveCtx(), car, beside: (words) => saidPlace(words, rows ??= rowsOf(copy)), pointBeside: (p, r) => pointSaid(p, r, { rows: rows ??= rowsOf(copy), kinds: kinds ??= heldKinds(), me: own().row }) };
++      const said = driveWords(w), ctx = { ...driveCtx(), beside: (words) => saidPlace(words, rows ??= rowsOf(copy)), pointBeside: (p, r) => pointSaid(p, r, { rows: rows ??= rowsOf(copy), kinds: kinds ??= heldKinds(), me: own().row }) };
+       if (said && !ID.test(said) && !pointOf(said) && !resolve) throw resolvable(Object.assign(new Error(`drive:${said}: its place is looked up on the current copy`), { code: 'drive-looked-up' }));
+       const a = driveAct(said, ctx);
+       if (a.word) { list.splice(i, 1, a.word); i--; continue; }
+diff --git a/src/daemon/intents.test.mjs b/src/daemon/intents.test.mjs
+index 1a5bb239d..a85598c87 100644
+--- a/src/daemon/intents.test.mjs
++++ b/src/daemon/intents.test.mjs
+@@ -232,9 +232,8 @@ test('soulsimulation#4932: a drive is one steer to the place named, whichever wa
+   const me = put([[1, ref(1)], [2, 'eden:humanoid'], [3, ref(2)], [9, [[1, new Map([[1, 'souls:body-of'], [2, [ref(1), ref(101)]]])]]], [10, []]]);
+   const at = (x, z) => [7, new Map([[2, [x * 1e6, 0, z * 1e6]]])];
+   const car = put([[1, ref(2)], [2, 'eden:cart'], [3, ref(9)], at(0, 0), [9, []], [10, [me]]]), inn = put([[1, ref(3)], [2, 'eden:hut'], [3, ref(9)], at(100, 30), [9, []], [10, []]]);
+-  const other = put([[1, ref(5)], [2, 'eden:cart'], [3, ref(9)], at(40, 60), [9, []], [10, []]]);
+   const road = put([[1, ref(4)], [2, 'eden:way'], [3, ref(9)], [6, new Map([[16, [[-200000, 0], [200000, 0]]], [17, 8000], [120, [2]]])], [9, []], [10, []]]);
+-  const hall = put([[1, ref(9)], [2, 'eden:ground'], [9, []], [10, [car, inn, road, other]]]);
++  const hall = put([[1, ref(9)], [2, 'eden:ground'], [9, []], [10, [car, inn, road]]]);
+   const cart = { vehicle: { drive: 'seat', steer: 'steer', ground: 'level' }, slots: { seat: { admits: 'body', posture: 'sit' } }, forms: { ride: {}, steer: {} } };
+   const copy = { roots: () => JSON.stringify({ 0: hall.toString('hex') }), record: (h) => held.get(h) }, rows = rowsOf(copy), kinds = { 'eden:cart': cart, 'eden:humanoid': { forms: {} } };
+   assert.deepEqual([rows.get(id(4)).line, rows.get(id(4)).wide, rows.get(id(4)).road], [[[-200000, 0], [200000, 0]], 8000, [2]], 'a way in the copy: its line, its width, and that it is a road');
+@@ -255,13 +254,6 @@ test('soulsimulation#4932: a drive is one steer to the place named, whichever wa
+     assert.equal(actsOf([`${pre}steer:${id(2)}`, `toward=${id(3)}`])[0].drive.id, id(3), `${pre}steer toward a thing`);
+     assert.deepEqual(carrierParams(actsOf([`${pre}steer:${id(2)}`, 'x=5', 'z=6'])[0]).params, { 1: [5_000_000, 6_000_000] }, `${pre}steer to a point`);
+   }
+-  // soulsimulation/soulsimulation#11390: the cart named is the cart driven: another than the one it sits in is refused, however it is said
+-  for (const words of [[id(3)], [`toward=${id(3)}`], [`to=${id(3)}`], [`at=${id(3)}`], [`place=${id(3)}`], ['the', 'inn'], ['to=the inn'], ['toward=9,5'], []]) for (const pre of ['steer', 'eden:steer', 'carrier:steer']) {
+-    assert.throws(() => actsOf([`${pre}:${id(5)}`, ...words], { resolve: true }), (e) => e.code === 'drive-wrong-vehicle' && e.message.includes(id(2)) && e.message.includes(id(5)), `${pre} ${words.join(' ')}`);
+-    if (words.length) assert.equal(actsOf([`${pre}:${id(2)}`, ...words], { resolve: true })[0].this, id(2), `the one it sits in: ${pre} ${words.join(' ')}`);
+-  }
+-  // toward another cart: a drive to where it stands, not a seat in it
+-  assert.deepEqual(actsOf([`steer:${id(2)}`, `toward=${id(5)}`], { resolve: true }).map((c) => [c.verb, c.this, c.drive.id]), [['carrier:steer', id(2), id(5)]]);
+   cart.vehicle.steer = 'turn_wheel'; cart.forms.turn_wheel = {};
+   assert.throws(() => actsOf([`turn_wheel:${id(2)}`]), (e) => e.code === 'drive-where', 'by the name the entry gives it');
+   assert.equal(wheelOnly(['dev:turn-wheel'], id(2), rows, kinds), id(2));
 diff --git a/src/daemon/moves.mjs b/src/daemon/moves.mjs
 index 50525c832..25a4ee482 100644
 --- a/src/daemon/moves.mjs
@@ -650,7 +966,7 @@ index 391b40117..5d97116f6 100644
 -  assert.deepEqual([onGround(whole), onGround(thing), onGround(undefined)], [whole, thing, undefined]);
 -});
 diff --git a/src/daemon/ops-creator.mjs b/src/daemon/ops-creator.mjs
-index 45bc608ba..abccbff24 100644
+index 49068e4a9..4085c7bb7 100644
 --- a/src/daemon/ops-creator.mjs
 +++ b/src/daemon/ops-creator.mjs
 @@ -15,7 +15,7 @@ import { areaCoverOps, keptCovers } from '../creator/area-cover.mjs';
@@ -688,14 +1004,16 @@ index 45bc608ba..abccbff24 100644
    // The world node is written by the world's own sky timers too: a world verb planned just before one is stale, and
    // is made again from the copy brought current, once.
    if (out.code === 'edit.stale' && req.world && !req.again) return editOnce({ ...req, again: true });
-@@ -671,9 +674,57 @@ const THROUGH = /^the edit's place (\d+) would stand through (?:the edit's place
+@@ -671,9 +674,61 @@ const THROUGH = /^the edit's place (\d+) would stand through (?:the edit's place
  const TAKES_STOOD = '# souls-edit-as-it-stood';
  /** The answer of a world that takes every edit, for an import that is only looked at (`--dry`): it is counted as one that is sent. */
  const taken = () => { let n = 0; return ({ ops }) => ({ ok: true, names: Object.fromEntries(ops.filter((o) => o.op === 'place' || o.op === 'link').map((o) => [o.name, `${'0'.repeat(32)}-${++n}`])) }); };
 +/** What the world answers when somebody stands, lies or works where an import's thing would go. */
 +const SOMEBODY = new Set([...IN_THE_WAY, 'edit.body-support-changed', 'edit.in-the-swing', 'edit.buries', 'slot.occupied']);
++/** And when bodies or things there changed while it looked: that passes. */
++const MEANWHILE = new Set(['edit.body-stale', 'edit.stale']);
 +/** The most questions one import asks before its first edit and for how long, ms; the most things it names; and how often and after how long
-+ *  an edit is asked for again when somebody came into its way meanwhile. */
++ *  an edit is asked for again when somebody came into its way or something changed meanwhile. */
 +const ASKED_MOST = 64, ASKED_WITHIN = 60_000, WAY_SAID = 10, AGAIN_MOST = 5, AGAIN_AFTER = 1000;
 +/** soulsimulation/soulsimulation#11240: who is in the way of what `plan` brings, before anything of it goes in: the world judges an edit
 + *  that is only checked as it would make it, by the bodies as they are, and changes nothing. It is asked of all that goes in and on what
@@ -703,6 +1021,7 @@ index 45bc608ba..abccbff24 100644
 + *  with its edit. → `[{ node, code, detail }]`; empty too when this kit or world cannot be asked. */
 +async function inTheWay(plan, stood) {
 +  const found = [], lists = [plan.ahead()], until = performance.now() + ASKED_WITHIN;
++  let stale = 0;
 +  for (let asked = 0; lists.length && asked < ASKED_MOST && found.length < WAY_SAID && performance.now() < until; asked++) {
 +    const some = lists.pop();
 +    if (!some.length) continue;
@@ -713,9 +1032,10 @@ index 45bc608ba..abccbff24 100644
 +    if (a.ok) continue;
 +    if (a.code === 'edit.not-as-it-stood') { stood = {}; lists.push(now); continue; }
 +    if (a.code === 'edit.unanswered' || (a.sent === false && ['edit.check-unavailable', 'edit.no-copy', 'edit.no-connection'].includes(a.code))) return found;
++    if (MEANWHILE.has(a.code)) { if (stale++ < AGAIN_MOST) lists.push(now); continue; }
 +    const node = of[a.op] ?? (now.length === 1 ? now[0] : null);
 +    if (!node) { const half = now.length >> 1; lists.push(now.slice(half), now.slice(0, half)); continue; }
-+    if (SOMEBODY.has(a.code) && a.code !== 'edit.body-stale') found.push({ node, code: a.code, detail: a.detail });
++    if (SOMEBODY.has(a.code)) found.push({ node, code: a.code, detail: a.detail });
 +    lists.push(now.filter((n) => n !== node));
 +  }
 +  return found;
@@ -747,7 +1067,7 @@ index 45bc608ba..abccbff24 100644
  async function runPlan(plan, under = {}, record = null, ask = answer) {
    const named = Object.fromEntries(['claim', 'build', 'step'].filter((k) => under[k] !== undefined).map((k) => [k, under[k]]));
    // things of one file may stand through each other, as they did there: a world from before takes no such edit, nor one under a claim
-@@ -686,7 +737,11 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
+@@ -686,7 +741,11 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
    const asks = (ops) => (sequence) => {
      try { record.asks({ sequence, actor: actorHere(), seen, rows: rowsAsked(ops, plan.names()), sets: setsAsked(ops) }); return null; } catch (e) { return { code: e.code ?? 'import.record', detail: e.message }; }
    };
@@ -760,17 +1080,17 @@ index 45bc608ba..abccbff24 100644
      const stood = asItStood && ops.some((o) => o.op === 'place') ? { stood: plan.stoodHere() } : {};
      const a = await ask({ op: 'edit', ops, ...named, ...step(), ...(record ? { going: asks(ops), ...stood } : {}) });
      if (record && a.code !== 'edit.unanswered') {
-@@ -694,6 +749,9 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
+@@ -694,6 +753,9 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
        try { record.took(a.ok ? Object.fromEntries([...plan.names()].map(([name, src]) => [src, a.names?.[name]]).filter(([, id]) => id)) : null); } catch { /* as said */ }
        if (a.ok) { seen = highest(Object.values(a.names ?? {}), seen); record.edits = edits + 1; }
      }
-+    // somebody came by since: they are given a moment to go on
-+    if (record && SOMEBODY.has(a.code) && tries++ < AGAIN_MOST) { await new Promise((ok) => setTimeout(ok, AGAIN_AFTER)); again = ops; continue; }
++    // somebody came by since, or something changed: that is given a moment to pass
++    if (record && (SOMEBODY.has(a.code) || MEANWHILE.has(a.code)) && tries++ < AGAIN_MOST) { await new Promise((ok) => setTimeout(ok, AGAIN_AFTER)); again = ops; continue; }
 +    if (record && a.code === 'edit.too-many-operations' && plan.fewer()) continue;
      const inWay = record && a.code === 'edit.overlaps-thing' ? THROUGH.exec(String(a.detail)) : null;
      if (inWay && plan.leave(Number(inWay[1]), inWay[2] ? Number(inWay[2]) : inWay[3])) continue;
      if (record && a.code === 'edit.off-ground' && plan.narrow()) continue;
-@@ -702,12 +760,13 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
+@@ -702,12 +764,13 @@ async function runPlan(plan, under = {}, record = null, ask = answer) {
      if (stood.stood && a.code === 'edit.not-as-it-stood') { asItStood = false; plan.offer(); continue; }
      // a definition refused by a rule this client's kit lacks: its kind is named
      const kind = String(a.code).startsWith('kind.') ? kindOfRecord(ops[a.op]?.fields?.[2]?.hex) : '';
@@ -786,7 +1106,7 @@ index 45bc608ba..abccbff24 100644
  }
  
  /** soulsimulation/soulsimulation#11040: what a copy of a world whose weather comes from a rule of its creator's is without, and
-@@ -821,6 +880,10 @@ async function importFile(req) {
+@@ -821,6 +884,10 @@ async function importFile(req) {
      return { ok: false, code: 'import.kind-missing', sent: false, ...(plan.said.no_look ? { no_look: plan.said.no_look.slice(0, KINDS_SAID).map((k) => cleanName(k, 64)) } : {}), kinds: missing.slice(0, KINDS_SAID).map((m) => ({ kind: cleanName(m.kind, 64), things: m.things })), ...(missing.length > KINDS_SAID ? { more_kinds: missing.length - KINDS_SAID } : {}),
        detail: `this world does not have ${missing.length === 1 ? 'a kind' : `${missing.length} kinds`} that ${many === 1 ? 'a thing' : `${many} things`} of the file ${many === 1 ? 'is' : 'are'} of: ${some}${missing.length > 5 ? ', and more in `kinds`' : ''}. Nothing changed` };
    }
@@ -797,7 +1117,7 @@ index 45bc608ba..abccbff24 100644
    if (plan.looks_bytes > LOOKS_MOST) return { ok: false, code: 'import.looks-too-large', sent: false, detail: `the looks the file's things are drawn by come to ${inMB(plan.looks_bytes)}, and one import brings at most ${inMB(LOOKS_MOST)}. Nothing changed` };
    const refused = kindsRefused(plan.placing().filter((n) => !n.asked));
    if (refused.length) return { ok: false, code: 'import.kind', sent: false, kinds: refused, detail: `this world does not take ${refused.length === 1 ? 'a kind' : `${refused.length} kinds`} the file defines: ${refusedSaid(refused)}. Nothing changed` };
-@@ -840,12 +903,27 @@ async function importFile(req) {
+@@ -840,12 +907,27 @@ async function importFile(req) {
    const said = { ...(build && (made.edits || stood) ? { undo_all: `god undo --build ${build}` } : {}), ...(stood ? { stood } : {}), ...rest, ...(ruleLeft ? { weather_rule: `The weather of the file's world comes from a rule of its creator, "${ruleLeft.name}", which did not come along: ${ruleLeft.name === ruleHere?.name ? 'this world has another program of that name, and its' : "this world's"} weather is as it was. ${ruleAdded(ruleLeft)}` } : {}), ...(loads_left ? { loads_left: kindsSaid(Object.groupBy(loads_left, (k) => k)) } : {}), ...Object.fromEntries([['new_kinds', new_kinds], ['as_released', as_released], ['left_out', left_out]].filter(([, by]) => by).map(([k, by]) => [k, kindsSaid(by)])), ...(no_look ? { no_look: no_look.slice(0, KINDS_SAID).map((k) => cleanName(k, 64)) } : {}), ...(with_the_land ? { with_the_land: kindsSaid(with_the_land) } : {}), ...(made.edits || made.ok ? says() : {}), ...(plan.looks_new ? { looks: plan.looks_new } : {}), ...(plan.withLand ? { land: true } : {}), ...(made.edits && !build && !dry ? { take_back: `god undo, ${made.edits === 1 ? 'once' : `${made.edits} times`}, before anything else is edited` } : {}) };
    if (dry) return { ok: made.ok, say: cameSaid(plan, true), dry: true, sent: false, ...made, ...said, ...(said.twins ? { twins: said.twins.map(({ new: _, ...t }) => t) } : {}) };
    if (made.ok) { record.end(); return { ok: true, say: cameSaid(plan), ...made, ...said, ...(models.sent.length ? { models: models.sent.length } : {}) }; }
@@ -827,8 +1147,20 @@ index 45bc608ba..abccbff24 100644
  }
  
  /** #3728: the open ground's id and its height under a point (µm), for a thing moved or copied on it; a refusal when
+@@ -1118,10 +1200,9 @@ async function clonePlan(w) {
+   if (lifted.ok === false) return lifted;
+   const made = cloneFile(target.nodes, w.ref, { at, step, count, yaw, width, ...lifted });
+   if (made.ok === false) return made;
+-  const entry = recordOfKind(target.nodes); // a copied hill has no boxes, as the one it is copied from (soulsimulation/soulsimulation#11240)
+   let plan;
+   // #5006 row 33: a copy keeps its titles and calendar words, as an import of an export does
+-  try { plan = importOf({ ...made.file, words: target.words }, target, { copy: true, unboxed: (kind) => standsUnboxed(entry(kind)) }); } catch (e) { return { ok: false, code: e.code ?? 'import.format', detail: String(e.message ?? e).slice(0, 200) }; }
++  try { plan = importOf({ ...made.file, words: target.words }, target, { copy: true }); } catch (e) { return { ok: false, code: e.code ?? 'import.format', detail: String(e.message ?? e).slice(0, 200) }; }
+   return { plan, says: made.says, copies: made.file.nodes.filter((n) => n.parent === src.parent && n.id.startsWith('clone-')).map((n) => n.id) };
+ }
+ 
 diff --git a/src/daemon/ops-creator.test.mjs b/src/daemon/ops-creator.test.mjs
-index 98dedd914..d0d073ae1 100644
+index 98dedd914..8cf079dd0 100644
 --- a/src/daemon/ops-creator.test.mjs
 +++ b/src/daemon/ops-creator.test.mjs
 @@ -770,11 +770,11 @@ test('soulsimulation/soulsimulation#9928: what the world says beside an edit\'s
@@ -928,7 +1260,7 @@ index 98dedd914..d0d073ae1 100644
    assert.deepEqual([...lampW.things.values()].filter((x) => /lamp|kind/.test(x.kind)).map((x) => x.fields?.[1] ?? x.kind), [LAMP, LAMP, LAMP], 'the kind once, by the world\'s own name, and a thing of it twice');
    // asked by who holds a part of the world alone: a plain no before anything is sent, looked at or not
    const [heldW, intoHeldW] = await knowing('knows-claim'), by = await intoHeldW(lampFile, { claim: 'c1' });
-@@ -939,15 +953,60 @@ test('an import that stopped goes on by the same command, after a refusal and af
+@@ -939,15 +953,65 @@ test('an import that stopped goes on by the same command, after a refusal and af
    assert.match(by.detail, /^only the world's own creator imports a file.* Nothing changed$/);
    assert.equal((await intoHeldW(lampFile, { claim: 'c1', op: 'import-look' })).code, 'import.under-claim');
  
@@ -979,6 +1311,11 @@ index 98dedd914..d0d073ae1 100644
 +  by_.not = () => (once && by_.edits === 2 ? ((once = false), 'edit.would-bury') : null);
 +  const byA = await bringBy();
 +  assert.equal(byA.ok, true, JSON.stringify(byA)); assert.deepEqual(stands(by_), whole);
++  // and so it is when something changed while the world looked, at the question and at the edit
++  const amid = worldIn('meanwhile-changed'), bringAmid = await amid.client('');
++  amid.way = () => (amid.asked.length < 3 ? { reason: 'edit.body-stale' } : null);
++  amid.not = () => (amid.edits === 1 ? 'edit.stale' : null);
++  assert.equal((await bringAmid()).ok, true); assert.deepEqual([stands(amid), amid.asked.length], [whole, 3]);
 +  // an edit that would make more than the world takes in one is made in halves
 +  const much = worldIn('much'), bringMuch = await much.client('');
 +  much.not = (ops) => (two(ops) ? 'edit.too-many-operations' : null);
@@ -995,7 +1332,7 @@ index 98dedd914..d0d073ae1 100644
  
    const b = worldIn('ended'), first = await b.client('');
    const lost = new Promise((ok) => { b.lost = ok; });
-@@ -1016,8 +1075,8 @@ test('an import that stopped goes on by the same command, after a refusal and af
+@@ -1016,8 +1080,8 @@ test('an import that stopped goes on by the same command, after a refusal and af
    // what the creator did meanwhile stays: a thing of theirs is not the file's, and a field that was set is not set again
    const f = worldIn('meanwhile'), mine = await f.client(''), other = join(home, 'w2.json'), w2 = JSON.parse(readFileSync(file, 'utf8'));
    w2.nodes[1].fields = { 40: 9 }; writeFileSync(other, JSON.stringify(w2));
@@ -1094,7 +1431,7 @@ index 19766866b..0d1a445ed 100644
      case 'build': return buildLine(e);
      // soulsimulation#8823: what a creator changed near this Soul, one line an edit; a turn when it is what it uses
 diff --git a/src/drive/act.mjs b/src/drive/act.mjs
-index 1d6ac0a4e..10a35e3bc 100644
+index 5843535c3..10a35e3bc 100644
 --- a/src/drive/act.mjs
 +++ b/src/drive/act.mjs
 @@ -7,7 +7,7 @@ import { awayWords, callsOf, lineFault } from '../check/aboard.mjs';
@@ -1106,7 +1443,56 @@ index 1d6ac0a4e..10a35e3bc 100644
  import { nearestOn, stopBefore } from './route.mjs';
  import { nameSaid } from '../soul/clean.mjs';
  import { readableDetail } from '../daemon/refusal.mjs';
-@@ -145,10 +145,10 @@ export function driveAct(said, ctx) {
+@@ -78,31 +78,18 @@ export function wheelAct(e, id) {
+   return `${f}:${id}`;
+ }
+ 
+-/** Refuses the steer of `ctx.car` to `said` by a Soul that does not sit in it, by both names: nothing else is driven for it. */
+-function asNamed(at, said, ctx) {
+-  const car = ctx.rows.get(ctx.car), seat = ctx.rows.get(ctx.me.parent), on = at?.row ?? (seat && lineWheel(ctx.entryOf(seat)) ? seat : null);
+-  if (!car || on?.id === car.id) return;
+-  // the place goes into the command as an id, a point or plain words: a mark in a name, an apostrophe, would end its quotes
+-  const get = [...(on ? ['rise'] : []), wheelAct(ctx.entryOf(car), car.id), ...(said && /^[\p{L}\p{M}\p{N} .,-]+$/u.test(said) ? [`drive:${said}`] : [])];
+-  throw refuse('drive-wrong-vehicle', `you named ${nameSaid(car.name)} (${car.id}), and you sit in ${on ? `${nameSaid(on.name)} (${on.id})` : 'nothing you can drive'}: nothing was driven. Take its wheel first${at ? ', or act drive:<place> in the one you sit in' : ''}`,
+-    get.length > 1 ? steps(...get) : { act: get[0] });
+-}
+-
+ /**
+  * `drive:<said>` read on the copy: `{ word }`, another act word that stands for it (the wheel of the car named), or
+  * `{ car, goal: { name, id?, at, place? } }`, `at` in metres, `place` where the place itself is, for one it stops before. `ctx`: `rows`, `me` (the body's row), `entryOf(row)`, `slotOf(id)`,
+  * `placeAt(id)` (`[x, z]` metres, or null), `ringAt(id)` (a region's outline, metres, or null), `drives` (false where the world drives nothing on the ground), `findOne(words)` (find's answer), `wheelFree(row)`,
+  * `beside(words)` (a place said by a side, "5 m N of the inn": `{ of, ... }`, or null) and `pointBeside(it, row)` (its point, as a walk goes to it).
+  * A point, and a place beside a thing, is the goal itself: the thing ends there. Any other place is stopped before.
+- * `car` (soulsimulation/soulsimulation#11390): the thing the act names to steer, by its id. It is that one or none, and a
+- * place that is itself such a thing is driven to where it stands, never got into.
+  */
+ export function driveAct(said, ctx) {
+   if (!ctx.me) throw refuse('drive-no-body', 'you are not in the world yet: come in first (act life:join)');
+   const at = drivenAt(ctx.rows, ctx.me.id, ctx), point = pointOf(said), beside = said && !point ? ctx.beside?.(said) ?? null : null;
+   const thing = beside ? beside.of : said, side = beside ? said.slice(0, Math.max(said.lastIndexOf(thing), 0)) : '';
+   let row = null;
+-  if (ctx.car) asNamed(at, said, ctx);
+   if (!said) throw refuse('drive-where', `drive:<place>: name the place to go to, as find names it${at ? '' : '; first take the wheel of a car: act ride:<car>'}`);
+   if (!point && !(beside && thing === 'me')) {
+     if (ID.test(thing)) row = ctx.rows.get(thing) ?? null;
+@@ -116,14 +103,13 @@ export function driveAct(said, ctx) {
+     }
+     if (!row) throw refuse('drive-unknown-place', `nothing here goes by "${thing}": find it by other words, then drive:${side}<its id>`, { command: 'context' });
+   }
+-  if (row && ctx.car && (row.id === ctx.car || row.moving)) throw refuse('drive-where', `${nameSaid(row.name)} is ${row.id === ctx.car ? 'the one you steer' : 'under way itself'}: name a place that stays where it is, drive:<place>`);
+   // The car itself: get in at its wheel.
+-  if (row && !beside && !ctx.car && drivenOf(ctx.entryOf(row))) {
++  if (row && !beside && drivenOf(ctx.entryOf(row))) {
+     if (at?.row.id === row.id && at.wheel) throw refuse('drive-where', `you sit at the wheel of ${nameSaid(row.name)}: name the place to go to, drive:<place>`);
+     return { word: wheelAct(ctx.entryOf(row), row.id) };
+   }
+   // A thing that goes from stop to stop, a bus: get in at its wheel, or be told who sits there.
+-  if (row && !beside && !ctx.car && lineWheel(ctx.entryOf(row))) {
++  if (row && !beside && lineWheel(ctx.entryOf(row))) {
+     const driver = lineDriver(row, ctx), none = driver || ctx.me.parent === row.id ? noLine(row, ctx) : null;
+     if (none) throw none;
+     if (driver?.id === ctx.me.id) throw refuse('drive-where', `you sit at the wheel of ${nameSaid(row.name)}, and it goes from stop to stop by itself while you do: rise at a stop to get off`, { command: 'look' });
+@@ -159,10 +145,10 @@ export function driveAct(said, ctx) {
    } else {
      const p = ctx.placeAt(row.id);
      if (!p) throw refuse('drive-no-place', `${nameSaid(name)} has no one place on the map to drive to: name something there`, { command: `inspect ${row.id}` });
@@ -1149,7 +1535,7 @@ index c4387d037..54fc47472 100644
  
  /** What a driven thing's record says of its drive (the world's field 87), metres: `does` is `goes`, `waits`, `stops`, or
 diff --git a/src/drive/drive.test.mjs b/src/drive/drive.test.mjs
-index e49885c10..a43838ebc 100644
+index f66e2e946..a43838ebc 100644
 --- a/src/drive/drive.test.mjs
 +++ b/src/drive/drive.test.mjs
 @@ -116,44 +116,13 @@ test('the car by its name is its wheel', () => {
@@ -1198,6 +1584,40 @@ index e49885c10..a43838ebc 100644
  });
  
  test('what the thing says of its drive is read by the world\'s numbers', () => {
+@@ -632,33 +601,6 @@ test('drive:<the bus> takes its wheel; aboard it, a place is a stop to get off a
+   assert.match(refusal(() => driveAct('the inn', street({ 11: 1, 12: 2 }))).message, /^Bo drives "Round Bus", which goes from stop to stop: rise at "Beach Stop"/);
+ });
+ 
+-test('soulsimulation#11390: a steer that names a car goes in that car or in none, and never becomes getting into another', () => {
+-  const two = (seats) => { const w = world(seats); w.rows.set(id(6), { id: id(6), name: 'Open Car', kind: 'eden:open_car', titled: true, at: [40, 0] }); return w; };
+-  const on = two({ 11: 1 });
+-  assert.equal(driveAct('the inn', { ...on, car: id(3) }).car, id(3), 'the one it sits in');
+-  const other = refusal(() => driveAct(id(2), { ...on, car: id(6) }));
+-  assert.equal(other.code, 'drive-wrong-vehicle');
+-  for (const n of [3, 6]) assert.ok(other.message.includes(`"Open Car" (${id(n)})`), 'both, each by its id: they bear one name');
+-  assert.ok(other.message.length <= 330, String(other.message.length));
+-  assert.equal(other.try.command, `plan 'act rise' 'act ride:${id(6)}' 'act drive:${id(2)}'`);
+-  assert.equal(refusal(() => driveAct('', { ...on, car: id(6) })).code, 'drive-wrong-vehicle', 'with no place too');
+-  assert.equal(refusal(() => driveAct('12,5', { ...on, car: id(6) })).code, 'drive-wrong-vehicle', 'and to a point');
+-  // in nothing: told to take the wheel of the one named, not of the nearest
+-  const out = refusal(() => driveAct('the inn', { ...two({}), car: id(6) }));
+-  assert.deepEqual([out.code, out.try.command], ['drive-wrong-vehicle', `plan 'act ride:${id(6)}' 'act drive:the inn'`]);
+-  assert.match(out.message, /you sit in nothing you can drive/);
+-  // a name that would end the command's quotes is left out of it
+-  for (const said of ["Ada's inn", "x'; echo hi; echo 'y", 'a "b"']) assert.deepEqual(refusal(() => driveAct(said, { ...two({}), car: id(6) })).try, { act: `ride:${id(6)}` }, said);
+-  // the place is itself a car: driven to where it stands, never got into; one under way, or the car itself, is no place
+-  const there = driveAct(id(6), { ...on, car: id(3) });
+-  assert.deepEqual([there.word, there.car, there.goal.id], [undefined, id(3), id(6)]);
+-  on.rows.get(id(6)).moving = true;
+-  assert.equal(refusal(() => driveAct(id(6), { ...on, car: id(3) })).code, 'drive-where');
+-  assert.equal(refusal(() => driveAct(id(3), { ...world({ 11: 2 }), car: id(3) })).code, 'drive-where', 'from another seat of it too');
+-  on.rows.get(id(6)).moving = false;
+-  assert.deepEqual(driveAct(id(6), on), { word: `ride:${id(6)}` }, '`drive:<car>`, which names no other, still gets in');
+-});
+-
+ // soulsimulation/soulsimulation#11280: a bus with no stops was said to go "from stop to stop by itself" while it stood.
+ test('a bus that has no stops says so, and how it gets some', () => {
+   const BUS = { slots: { seat_1: {}, seat_4: {} }, ride: { line: { driver: 'seat_4', calls_at: ['eden:tram_stop'] } }, forms: { take_the_wheel: { effects: [{ change: 'reparent', what: 'actor', into: 'seat_4' }] } } };
 diff --git a/src/drive/place.mjs b/src/drive/place.mjs
 index 0535cce51..7ede48e72 100644
 --- a/src/drive/place.mjs
@@ -1573,3 +1993,128 @@ index a8a758236..b8f8950b4 100644
  }
  
  /**
+diff --git a/tools/release-line.mjs b/tools/release-line.mjs
+index ae6bc4961..e5728b089 100644
+--- a/tools/release-line.mjs
++++ b/tools/release-line.mjs
+@@ -1,61 +1,22 @@
+-// What a client release says changed: the change notes added since the release before it (`changes/README.md`), and below
+-// them, folded away, every title merged since, newest first, as people wrote them, without their issue and pull request
+-// numbers. With no note the titles are the one line of what changed.
+-//   node tools/release-line.mjs --since <the tag of the release before>
+-// Prints nothing when nothing was merged; the release is then published without it.
+-import { execFileSync } from 'node:child_process';
++// The one line of a client release that says what changed: the titles merged since the release before it, newest
++// first, as people wrote them, without their issue and pull request numbers.
++//   <commit subjects, one a line> | node tools/release-line.mjs
++// Prints nothing when there are none; the release is then published without the line.
++import { readFileSync } from 'node:fs';
+ import { isMain } from './lib/is-main.mjs';
+ 
+ const REF = String.raw`(?:[\w.-]+(?:/[\w.-]+)?)?#\d+`;
+ const LEADING = new RegExp(String.raw`^${REF}(?:\s*,\s*${REF})*\s*:\s*`);
+ const TRAILING = new RegExp(String.raw`(?:\s*\(${REF}(?:\s*,\s*${REF})*\))+\s*$`);
+-/** The most characters of titles: GitHub takes 125,000 for a whole page. */
+-const TITLES_MOST = 90_000;
+-const HEADS = { souls: 'For Souls and their owners', creators: 'For creators' };
+-
+-/** The titles of commit subjects `subjects`, one a line, without their numbers. */
+-const titlesOf = (subjects) => subjects.split('\n').map((s) => s.trim().replace(LEADING, '').replace(TRAILING, '').replace(/[.\s]+$/, '')).filter(Boolean);
+ 
+ /** @param {string} subjects @returns {string} */
+ export function changedLine(subjects) {
+-  const titles = titlesOf(subjects);
++  const titles = subjects.split('\n').map((s) => s.trim().replace(LEADING, '').replace(TRAILING, '').replace(/[.\s]+$/, ''))
++    .filter(Boolean);
+   return titles.length ? `What changed: ${titles.join('. ')}.` : '';
+ }
+ 
+-/** A note's file as `{ to, line }`; null for an internal one or one that says nothing. A `for` it does not know throws. */
+-export function noteOf(text, name = 'a note') {
+-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text), to = /^for:\s*(\S+)\s*$/m.exec(m?.[1] ?? '')?.[1] ?? 'souls';
+-  if (to !== 'internal' && !Object.hasOwn(HEADS, to)) throw new Error(`${name}: for is souls, creators or internal, not ${to}`);
+-  const line = (m ? m[2] : text).trim().replace(/\s*\n\s*/g, ' ');
+-  return to === 'internal' || !line ? null : { to, line };
+-}
+-
+-/** The release's words: `notes` (`noteOf`'s) by whom they are for, then the merged titles folded away; with no notes the
+- *  titles' one line, cut where a page's length ends. */
+-export function releaseWords(notes, subjects) {
+-  const said = notes.filter(Boolean);
+-  if (!said.length) return cut(changedLine(subjects));
+-  const parts = Object.entries(HEADS).map(([to, head]) => [head, said.filter((n) => n.to === to)]).filter(([, l]) => l.length)
+-    .map(([head, l]) => `**${head}**\n\n${l.map((n) => `- ${n.line}`).join('\n')}`);
+-  const titles = titlesOf(subjects), shown = [];
+-  let room = TITLES_MOST;
+-  for (const t of titles) { if ((room -= t.length + 3) < 0) break; shown.push(`- ${t.replace(/&/g, '&amp;').replace(/</g, '&lt;')}`); }
+-  if (titles.length > shown.length) shown.push(`- and ${titles.length - shown.length} more`);
+-  if (titles.length) parts.push(`<details><summary>Everything merged (${titles.length})</summary>\n\n${shown.join('\n')}\n\n</details>`);
+-  return parts.join('\n\n');
+-}
+-const cut = (s) => (s.length > TITLES_MOST ? `${s.slice(0, TITLES_MOST)}…` : s);
+-
+-/** The same from the repository in `cwd`, for what is on HEAD and not yet in `since`. */
+-export function wordsSince(since, cwd = process.cwd()) {
+-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
+-  const files = git('diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', since, 'HEAD', '--', 'changes').split('\0').filter((f) => f.endsWith('.md') && f !== 'changes/README.md');
+-  return releaseWords(files.map((f) => noteOf(git('show', `HEAD:${f}`), f)), git('log', '--no-merges', '--format=%s', `${since}..HEAD`));
+-}
+-
+ if (isMain(import.meta.url)) {
+-  const [flag, since] = process.argv.slice(2);
+-  if (flag !== '--since' || !/^v\d+\.\d+\.\d+$/.test(since ?? '')) { console.error('node tools/release-line.mjs --since v<x.y.z>'); process.exit(2); }
+-  const words = wordsSince(since);
+-  if (words) console.log(words);
++  const line = changedLine(readFileSync(0, 'utf8'));
++  if (line) console.log(line);
+ }
+diff --git a/tools/release-line.test.mjs b/tools/release-line.test.mjs
+index 15b5c809b..2a2d81b12 100644
+--- a/tools/release-line.test.mjs
++++ b/tools/release-line.test.mjs
+@@ -1,10 +1,6 @@
+ import assert from 'node:assert/strict';
+-import { execFileSync } from 'node:child_process';
+-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+-import { tmpdir } from 'node:os';
+-import { join } from 'node:path';
+ import { test } from 'node:test';
+-import { changedLine, noteOf, releaseWords, wordsSince } from './release-line.mjs';
++import { changedLine } from './release-line.mjs';
+ 
+ test('the merged titles make one line, without their numbers', () => {
+   assert.equal(changedLine([
+@@ -19,33 +15,3 @@ test('nothing merged, or nothing read, makes no line', () => {
+   assert.equal(changedLine(''), '');
+   assert.equal(changedLine('\n (#12)\n'), '');
+ });
+-
+-test('the notes come first, by whom they are for; every merged title is folded away below, nothing in it read as a tag', () => {
+-  const notes = [noteOf('---\nfor: creators\n---\nA pond is real water.\n'), noteOf('A drive goes in the car you name.\n'), noteOf('---\nfor: internal\n---\nA test.\n')];
+-  assert.equal(releaseWords(notes, 'Ponds <b> (#3)\n#5: Drives'), '**For Souls and their owners**\n\n- A drive goes in the car you name.\n\n**For creators**\n\n- A pond is real water.\n\n'
+-    + '<details><summary>Everything merged (2)</summary>\n\n- Ponds &lt;b>\n- Drives\n\n</details>');
+-  assert.equal(releaseWords([null], 'Drives (#5)'), 'What changed: Drives.', 'with no note, as before');
+-  assert.equal(releaseWords([], ''), '');
+-  assert.throws(() => noteOf('---\nfor: everyone\n---\nx', 'changes/x.md'), /changes\/x\.md: for is souls, creators or internal, not everyone/);
+-  const many = releaseWords([noteOf('One.')], Array.from({ length: 3000 }, (_, i) => `${'t'.repeat(60)} ${i}`).join('\n'));
+-  assert.ok(many.length < 100_000 && /- and \d+ more\n\n<\/details>$/.test(many), String(many.length));
+-});
+-
+-test('from a repository: only the notes that are new since the release before, and more titles than a page of GitHub\'s has', () => {
+-  const dir = mkdtempSync(join(tmpdir(), 'soul-notes-')), git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { cwd: dir, stdio: 'pipe' });
+-  try {
+-    git('init', '-q'); mkdirSync(join(dir, 'changes'));
+-    writeFileSync(join(dir, 'changes/old.md'), 'Old.\n'); git('add', '.'); git('commit', '-qm', 'Old'); git('tag', 'v0.0.1');
+-    writeFileSync(join(dir, 'changes/new.md'), 'New.\n'); writeFileSync(join(dir, 'changes/README.md'), 'How.\n'); writeFileSync(join(dir, 'changes/old.md'), 'Old, mended.\n');
+-    git('add', '.'); git('commit', '-qm', 'Newer (#7)');
+-    assert.equal(wordsSince('v0.0.1', dir), '**For Souls and their owners**\n\n- New.\n\n<details><summary>Everything merged (1)</summary>\n\n- Newer\n\n</details>');
+-  } finally { rmSync(dir, { recursive: true, force: true }); }
+-});
+-
+-test('each note in changes/ can be read: one that cannot would leave the release with nothing said', () => {
+-  const dir = new URL('../changes/', import.meta.url);
+-  for (const f of readdirSync(dir).filter((x) => x !== 'README.md')) {
+-    assert.match(f, /^[\w.-]+\.md$/, `changes/${f}: a note is one .md file, by its issue or a short slug`);
+-    noteOf(readFileSync(new URL(f, dir), 'utf8'), `changes/${f}`);
+-  }
+-});

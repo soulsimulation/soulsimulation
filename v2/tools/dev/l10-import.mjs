@@ -40,8 +40,9 @@ for (const name of names) try {
     const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status);
   }
   const spoilt = JSON.parse(readFileSync(f, 'utf8')), door = spoilt.nodes.flatMap((n) => n.links ?? []).findLast((l) => l.type === 'eden:doorway');
-  if (door) { // a link no world takes: refused when all the rest stands
-    door.type = 'eden:no-such-link'; const bad = join(out, `${name}-bad.json`); writeFileSync(bad, JSON.stringify(spoilt));
+  const chair = spoilt.nodes.find((n) => /:(\w*chair|\w*bench|\w*lamp|\w*tree|\w*plant)\b/.test(plain(n.kind)) && n.pose);
+  if (door && chair) { // the last doorway leads into a chair, which no world takes: refused when all the rest stands
+    door.ends[1 - door.owner] = chair.id; console.log('spoilt: a doorway into', plain(chair.kind)); const bad = join(out, `${name}-bad.json`); writeFileSync(bad, JSON.stringify(spoilt));
     const t0 = Date.now(), no = w.god('import', bad); console.log(`refused at the very end ${((Date.now() - t0) / 1000).toFixed(1)} s`, some(no));
     must('all of it is taken back', [no.ok, no.taken_back > 0, things(), kinds(all(w, `${name}-back`))], [false, true, before, kinds(JSON.parse(readFileSync(bare, 'utf8')))]);
   }
