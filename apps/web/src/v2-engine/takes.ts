@@ -501,7 +501,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
-    if (seat === m.goes && m.cut !== undefined && m.cut < m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
+    if (seat === m.goes && m.cut !== undefined && m.cut <= m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
     sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
@@ -905,7 +905,9 @@ function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind:
  *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`); `heading`: which way one lies there, radians. Pure. */
 function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves' | 'holdClimbs'>, m: M | null): (M & { line?: HoldLineTake; in?: string; at?: [number, number, number]; up?: number; heading?: number }) | null {
   if (!m) return null;
-  const s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, b.seatMoves!.find((x) => x.start === m.start && x.kind === m.kind)!);
+  const { start, kind } = m, own = b.seatMoves!.find((x) => x.start === start && x.kind === kind)!, s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, own);
+  // ended at the very moment of its contact: refused into the place, and it glides back; unless the world has the body in it
+  if (m.kind !== 'rise' && m.cut === m.contact && s && s !== own.goes) { const { cut: _, ...rest } = m; m = rest as M; }
   const line = m.climbed && m.kind === 'lie' ? holdLineAt(b.holdClimbs, m.start) : null; // (how it stood on the top hold)
   return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q, ...(m.by && s.seat.heading !== undefined ? { heading: s.seat.heading } : {}), ...(line ? { line } : {}) } : m;
 }

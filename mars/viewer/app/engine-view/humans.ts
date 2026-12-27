@@ -2712,8 +2712,8 @@ export class HumanViews {
     }
     // `up`: 0 standing beside it, 1 sitting on its edge, 2 lying; what is drawn now is the end the body goes to
     const live = taken(v), sit = LAY_SIT[g.kind], swing = LAY_SWING[g.kind], up = g.kind === 'lie' ? g.age < sit ? g.age / sit : 1 + (g.age - sit) / swing : g.age < swing ? 2 - g.age / swing : 1 - (g.age - swing) / sit;
-    if (g.kind === 'lie' ? up >= 2 : up <= 0) return;
-    const swings = up > 1, q = swings ? up - 1 : up, undone = g.back === undefined ? 1 : smooth(g.back);
+    if (g.back === undefined && (g.kind === 'lie' ? up >= 2 : up <= 0)) return;
+    const swings = up > 1, q = swings ? Math.min(1, up - 1) : up, undone = g.back === undefined ? 1 : smooth(g.back);
     // given up: from where it stood as it began to where the world has it now
     const stand = g.kind === 'rise' ? live : g.back === undefined ? ends[0] : { bones: live.bones.map((o, i) => ({ p: ends[2].bones[i].p.clone().lerp(o.p, undone), q: ends[2].bones[i].q.clone().slerp(o.q, undone) })), p: ends[2].p.clone().lerp(live.p, undone), q: ends[2].q.clone().slerp(ends[1].q, undone).slerp(live.q, undone), hip: ends[2].hip.clone().lerp(live.hip, undone).setY(ends[2].hip.y + (live.hip.y - ends[2].hip.y) * undone ** 4) };
     const lie = g.kind === 'lie' && g.back === undefined ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];

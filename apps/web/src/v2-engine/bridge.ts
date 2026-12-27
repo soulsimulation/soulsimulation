@@ -1113,7 +1113,10 @@ export class V2Bridge {
     const n = this.nodes.get(thing), f = this.world(thing, 0, m.start), t = this.tracks.get(id), was = t?.samples[newestAt(t.samples, m.start)], at = was?.p; if (!n || !f || !at) return climb;
     // #11367: a place climbed into is got into from its top hold; the move said again, given up on the way, keeps the start it was given
     const before = t!.seatMoves?.find((x) => x.climbed?.said === m.start && x.kind === m.kind), rung = climb && m.cut === undefined && (m.kind === 'lie' || was!.seat?.lie) ? toTopHold(climb, m.kind === 'lie' ? null : m.contact) : null;
-    if (before && !rung) { m.start = before.start; if (m.cut !== undefined) m.cut = Math.max(m.cut, m.start); return climb; }
+    if (before && !rung) {
+      m.start = before.start; if (m.cut !== undefined) { m.cut = Math.max(m.cut, m.start); for (const d of before.climbed!.drawn) d.to = Math.min(d.to, m.cut + 1); }
+      return (climb && toTopHold(climb, m.kind === 'lie' ? null : m.contact)?.climb) ?? climb;
+    }
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
     let best = Infinity, goes: SeatMove['goes'];

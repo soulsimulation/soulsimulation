@@ -119,7 +119,7 @@ export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void 
  *  walked at the world's pace, as any walk is. While world time is inside one, the body is carried, not walking. */
 export function glideOf(m: SeatMove): [number, number] | null {
   if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, Math.min(riseLand(m), m.contact + Math.round(RISE_LEAN * 1e6))];
-  if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
+  if (m.cut !== undefined && m.cut <= m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
   return m.contact > m.start ? [m.start, m.contact] : null;
 }
 const TICK = 50_000;
