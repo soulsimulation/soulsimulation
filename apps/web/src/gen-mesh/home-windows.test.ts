@@ -12,7 +12,9 @@ import './kit.mesh.ts';
 
 type Def = { name: string; tags: string[]; make: { args: { shapes: Record<string, unknown>[] } } };
 const template = JSON.parse(readFileSync(new URL('../../../../worlds/templates/mars-bombay-beach.json', import.meta.url), 'utf8')) as { batches: { ops: { def?: Def | string }[] }[] };
-const homes = template.batches.flatMap((b) => b.ops).flatMap((o) => typeof o.def === 'object' && isHome(o.def) ? [o.def] : []);
+const worn = template.batches.flatMap((b) => b.ops).flatMap((o) => typeof o.def === 'object' && isHome(o.def) ? [o.def] : []);
+/** The same homes, freshly painted: a weathered one lights its own panes (weathered.ts, and the last test here). */
+const homes = worn.map((d): Def => ({ ...d, name: `fresh-${d.name}`, make: { ...d.make, args: { ...d.make.args, shapes: d.make.args.shapes.map(({ pattern: _, ...s }) => s) } } }));
 const materials = new MaterialLib();
 function draw(def: Def, params: Record<string, unknown> = {}) {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'h' }); w.defineDef(def as never, 'h', 0);
@@ -82,4 +84,16 @@ test('a turned pane looks out too, and a window that is only for a home is no ho
   const [p] = homePanes({ shapes: [{ kind: 'box', at: [2, 1.4, 0], size: [1, 0.8, 0.03], tint: 'glass', yaw: -Math.PI / 2 }] } as never);
   assert.ok(p.out.x > 0.999 && Math.abs(p.out.z) < 1e-6);
   assert.equal(isHome({ tags: ['window', 'home'] }), false); assert.equal(isHome({ tags: ['building'] }), false);
+});
+
+test('a weathered home lights its own panes: no second set of rooms, and no uniform declared twice, or its program never links and only its shadow stands there', () => {
+  assert.ok(worn.length >= 2 && worn.every((d) => d.make.args.shapes.some((s) => s.pattern === 'weathered')));
+  for (const def of worn) {
+    const g = draw(def); assert.equal(marked(g).length, 0, def.name);
+    for (const m of meshes(g)) {
+      const { vertexShader, fragmentShader, uniforms } = THREE.ShaderLib.standard, sh = { vertexShader, fragmentShader, uniforms: { ...THREE.UniformsUtils.clone(uniforms), uEdenNight: { value: new THREE.Vector4() }, uEdenWindows: { value: new THREE.Vector4() } } };
+      (m.material as THREE.Material).onBeforeCompile(sh as never, {} as never);
+      assert.ok(sh.fragmentShader.split('uniform vec4 uEdenWindows;').length <= 2, `${def.name} ${m.name}`);
+    }
+  }
 });

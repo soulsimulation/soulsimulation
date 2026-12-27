@@ -255,6 +255,9 @@ export function kitState(def: Pick<MeshCtx['def'], 'state'>, state: Record<strin
   return Object.assign(out, state ?? {});
 }
 
+/** The shapes whose panes get rooms behind them (home-windows.ts): a weathered pane lights itself after dark (weathered.ts), and with both
+ *  in one program neither compiled: the home cast its shadow and was not there. */
+const unweathered = <T extends { shapes: readonly KitShape[] }>(args: T): T => (drawsWeather() ? { ...args, shapes: args.shapes.filter((s) => !isWeathered(s)) } : args);
 registerMesh({
   gen: 'kit/2',
   build(ctx) {
@@ -263,7 +266,7 @@ registerMesh({
     let proto = cache.get(key);
     if (!proto) {
       proto = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
-      if (isHome(ctx.def)) lightHomeWindows(proto, expandKitProgram(parsed.data, ctx.params), { params: ctx.params, state: kitState(ctx.def, ctx.entity.state) });
+      if (isHome(ctx.def)) lightHomeWindows(proto, unweathered(expandKitProgram(parsed.data, ctx.params)), { params: ctx.params, state: kitState(ctx.def, ctx.entity.state) });
       // lane PERF-MATERIALS: a kit of several static casters casts as one proxy (shadow-proxy.ts); role parts keep their own
       try { addShadowProxy(proto, { generated: true }); } catch (e) { console.warn('kit shadow proxy skipped', e); }
       cache.set(key, proto);
