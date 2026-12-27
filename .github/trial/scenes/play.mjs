@@ -540,12 +540,31 @@ async function deck() {
     const x = AT[k][1], o = await open({ eye: [x + eye[0], eye[1], Z + eye[2]], at: [x, up, Z + (k === 'loco' ? -2.4 : -0.7)] }); await still(o.p, `deck-${k}-${side}`); await o.close(); } }
   finally { turn?.release(); turn = null; }
 }
+/** #11278: floors cut to an outline: a creator's motorboat with two in it, the library's tram stop and rail wagon, and a tram stop whose paving the page does not read (its shape has a role: as drawn before). */
+async function floors() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), Z = 60; let ground = null;
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir });
+  const lib = (file, form) => { const { vehicle: _v, howtos: _h, ...e } = JSON.parse(readFileSync(`content/kinds/${file}.json`, 'utf8')); e.forms = { [form]: e.forms[form] }; return e; };
+  const tries = (e, kind, tint) => { const bare = structuredClone(e); delete bare.loose; delete bare.state; delete bare.looks.table; bare.text = { card: 'Something to sit in.' }; return [e, bare].map((x) => { const o = { ...structuredClone(x), kind }; if (tint) o.looks.shape.shapes.find((y) => y.tint === tint).role = 'floor'; return o; }); };
+  const AT = { boat: ['mine:motorboat', 2, 'board'], stop: ['eden:tram_stop', 9, 'sit'], old: ['mine:old_stop', 15, 'sit'], wagon: ['eden:rail_wagon', 21, 'board'] }, names = Object.keys(AT), WHO = { mia: 'boat', bo: 'boat', june: 'stop', kim: 'old', ali: 'wagon' }, who = {};
+  for (const n of Object.keys(WHO)) who[n] = await seat(n);
+  for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
+  for (const t of [tries(lib('vehicles/motorboat', 'board'), 'mine:motorboat'), tries(lib('vehicles/tram_stop', 'sit'), 'mine:old_stop', 'paving')]) for (const [i, e] of t.entries()) { const r = await god('batch', JSON.stringify([{ op: 'define', name: 1, entry: JSON.stringify(e) }])); say('the creator defines', { kind: e.kind, bare: i === 1, answer: brief(r) }); if (r?.ok) break; }
+  for (const k of names) say('the creator places', { k, answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: 1, kind: AT[k][0], in: ground, at: [AT[k][1], 0, Z], yaw: 0 }]))) });
+  const find = (k) => [...viewer.nodes.values()].find((n) => n.kind.startsWith(`${AT[k][0]}@`) && n.pos && Math.hypot(n.pos[0] / 1e6 - AT[k][1], n.pos[2] / 1e6 - Z) < 0.5);
+  if (!await viewer.until(() => names.every(find), 30_000)) say('not all are there', { there: names.filter(find) });
+  for (const [n, k] of Object.entries(WHO)) { const s = who[n]; if (!find(k)) continue; let r = await s.cli('act', `${AT[k][2]}:${clientKey(find(k).id)}`, '--wait'); for (let i = 0; i < 6 && r?.stillRunning; i++) r = await s.cli('receipt'); const b = viewer.nodes.get(s.is); say(`${n} sits`, { in: k, answer: brief(r), slot: b?.slot ?? null, of: b?.parent === find(k).id }); }
+  await sleep(3000); await place(); await start();
+  const about = { boat: { port: [[-3.4, 1.8, 1.8], 0.7, -0.4], starboard: [[3.4, 1.8, 1.8], 0.7, -0.4], close: [[-1.7, 1.6, 1.6], 0.6, 0.2] }, stop: { front: [[-3.2, 1.3, 0], 0.7, 0], side: [[-1.4, 0.9, -2.4], 0.5, -0.3], other: [[-1.4, 0.9, 2.4], 0.5, 0.3] }, wagon: { port: [[-2.6, 1.7, 1.2], 0.8, -0.4], starboard: [[2.6, 1.7, 1.2], 0.8, -0.4], front: [[0, 1.6, 3.4], 0.8, 0] } }; about.old = about.stop;
+  try { for (const k of names) for (const [side, [eye, up, z]] of Object.entries(about[k])) { const x = AT[k][1], o = await open({ eye: [x + eye[0], eye[1], Z + eye[2]], at: [x, up, Z + z] }); await still(o.p, `floors-${k}-${side}`); await o.close(); } }
+  finally { turn?.release(); turn = null; }
+}
 let bad = 0;
 try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, grips, seesaw, swing, rides, chime, deck }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, grips, seesaw, swing, rides, chime, floors }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
