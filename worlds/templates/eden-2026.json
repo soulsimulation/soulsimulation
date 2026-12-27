@@ -88463,10 +88463,10 @@
           "def": "eden-petanque-piste@1",
           "name": "park-petanque-piste",
           "p": [
-            -4,
-            124.5
+            -14.1,
+            133.45
           ],
-          "r": 0
+          "r": -1.44862328
         },
         {
           "op": "place",
