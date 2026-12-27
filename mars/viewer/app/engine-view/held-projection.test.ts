@@ -74,8 +74,13 @@ test('#9658: a thing whose grip is on its far side is turned a quarter in the ha
   for(const [hand,side] of [['left',1],['right',-1]] as const){
     placeHeld(cup,asHeld(cup,entry,hand),palm,body,new THREE.Group());
     const middle=cup.object.position.clone().sub(palm).applyQuaternion(body.clone().invert());
-    assert(middle.distanceTo(new THREE.Vector3(0,-.05,side*.06))<1e-6,`its middle is beside the ${hand} hand, towards the other`);
-    assert(cup.object.localToWorld(new THREE.Vector3(...cup.grip)).distanceTo(palm)<1e-6,'the grip is in the palm');
+    assert(middle.distanceTo(new THREE.Vector3(-.01,-.05,side*.08))<1e-6,`its middle is beside the ${hand} hand, towards the other, and its handle where the fingers close`);
+    // #11345: by the arm, whichever way that points off the body's: all of it goes round with the arm
+    for(const lean of [-.6,.4]){
+      placeHeld(cup,asHeld(cup,entry,hand,1,lean),palm,body,new THREE.Group());
+      const round=cup.object.position.clone().sub(palm).applyQuaternion(body.clone().invert());
+      assert(round.distanceTo(middle.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lean))<1e-6,`beside the arm, ${lean} off`);
+    }
     assert(Math.abs(new THREE.Quaternion(...asHeld(cup,entry,hand,.5).rot.slice(1) as [number,number,number],asHeld(cup,entry,hand,.5).rot[0]).angleTo(new THREE.Quaternion())-Math.PI/4)<1e-6,'half of it half way');
   }
   assert.equal(asHeld(cup,entry,'left',0),entry,'as the world has it where it is taken or laid down');
