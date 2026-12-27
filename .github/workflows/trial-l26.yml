@@ -1,0 +1,27 @@
+# Trial, never merged: a table of joined builds.
+name: trial l26 room-red
+on: { push: { branches: [trial/l26-room-red] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-room-red, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cat > /tmp/rows <<'ROWS'
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          ROWS
+
+          cd v2; export PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=3 
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=1 "i11488_who_makes_room" > one.log 2>&1 || true
+          cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > table.log 2>&1 || true
+          grep -a "^ROW" table.log | sort -t' ' -k2n; echo "== ONE"; grep -avE "^start-up|^walk points" one.log | cut -c1-600 | tail -900; echo "== TABLE"; grep -avE "^start-up|^walk points" table.log | cut -c1-600 | tail -6000
