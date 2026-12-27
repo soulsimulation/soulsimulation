@@ -25,6 +25,7 @@ import {clerkNow,clerkOriginRoute,unsignedPreviewAuth,signInAsked,worldClerkNow,
 import type { LauncherList } from './god-ui/LauncherHome.tsx';
 import { HomeHero } from './god-ui/HomeHero.tsx';
 import {countPage} from './visitor-counts.ts';
+import {loadAlone} from './quietly.ts';
 const LauncherRoot=lazy(()=>import('./LauncherRoot.tsx'));
 const ClerkBridge=lazyPart('Sign-in',()=>import('./ClerkBridge.tsx').then(m=>m.default),FloatRetry);  // #6356: its own boundary
 // The arrival card's bar counts bytes: meter every asset fetch from the start; old worlds know their total up front.
@@ -116,7 +117,7 @@ function WorldRoot() {
 installAssetTransport(); // the CDN transport, then the meter of the original asset URL, including its CDN attempt and origin fallback
 if(!newWorld&&worldKey==='mars'&&!marsFork&&!(location.pathname===BASE+'/'&&!location.hash))prefetchBackdrop(BACKDROP_BLOBS[MARS_CAMPUS_URL]!); // W3: campus starts with the page
 const route=pageRoute(location.pathname,BASE,location.hash);if(route==='missing')document.title='No page here';
-if(route==='list')void import('./LauncherRoot.tsx').catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
+if(route==='list')void loadAlone(()=>import('./LauncherRoot.tsx')).catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
 if(route!=='missing')countPage(BASE);  // lane t4-analytics: GoatCounter (visitor-counts.ts), off locally and under automation
 mountRoot(root=>createRoot(root).render(<StrictMode><BootBoundary>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</BootBoundary></StrictMode>));
 bootStarted();  // #5604: the page's code ran to its end; index.html's boot watch no longer reads a load as failed
