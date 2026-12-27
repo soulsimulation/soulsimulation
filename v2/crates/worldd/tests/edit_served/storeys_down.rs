@@ -35,16 +35,30 @@ const ANSWERS: i64 = 60_000_000;
 /// How soon the next part is out once nobody keeps it in its place any more.
 const GOES_ON: Duration = Duration::from_secs(120);
 
-/// `text`, an assembly's entry, admitting a take-apart.
-fn apart_too(text: &str) -> String {
-    if text.contains("\"take_apart\"") {
-        return text.to_owned();
-    }
-    let key = "\"children\"";
-    let from = text.find(key).expect("its children") + key.len();
-    let open = from + text[from..].find('{').expect("an object") + 1;
-    let child = r#""take_apart":{"kind":"mars:take_apart_activity","most":1},"#;
-    format!("{}{child}{}", &text[..open], &text[open..])
+/// The activity that takes the assembly at `site` down, as a client that is asked to join that finds it: of those that the
+/// assembly's own entry admits, the one that gives its members their work and has the parts come out.
+fn take_down_of(w: &Seeded, site: Id) -> String {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let node = t.handle(site).and_then(|h| t.node(h)).unwrap();
+    let entries = seeded_entries(w);
+    let entry = |kind: &str| Some(&entries.iter().find(|(k, _)| k == kind)?.1);
+    let says = |e: &J, field: &str, what: &str| {
+        let default = |e: &J| Some(e.get("state")?.get(field)?.get("default")?.str()? == what);
+        default(e) == Some(true)
+    };
+    let kind = plain(node.kind().as_str());
+    let of = entry(kind).and_then(|e| e.get("children")?.obj());
+    let mut admits = of
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, c)| c.get("kind")?.str());
+    let down = admits.find(|k| {
+        let e = k.strip_suffix("_activity").and_then(entry);
+        e.is_some_and(|e| says(e, "member_steps", "assembly") && says(e, "member_parts", "out"))
+    });
+    down.unwrap_or_else(|| panic!("{kind} admits no take-down"))
+        .to_owned()
 }
 
 /// The world's log read on from where it was, and the world as it stands there.
@@ -233,8 +247,7 @@ fn comes_up_first(
         std::fs::write(entries.join(format!("{name}.json")), text).unwrap();
     }
     let path = entries.join(format!("{file}.json"));
-    let text = apart_too(&std::fs::read_to_string(&path).unwrap());
-    std::fs::write(&path, &text).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
     let plan = json::parse(&text).unwrap();
     let (slots, out) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(set);
 
@@ -358,8 +371,8 @@ fn comes_up_first(
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} goes to its place: {got:?}");
     }
-    let kind = "mars:take_apart_activity";
-    let pin = pinned_activity(&w, kind);
+    let kind = take_down_of(&w, site);
+    let pin = pinned_activity(&w, &kind);
     let got = if invites {
         let to = [1, hands.len() - 1].map(|k| body_of(&w, w.souls[k]).to_value());
         let role = Value::Text(Name::new("mars:front").unwrap());
