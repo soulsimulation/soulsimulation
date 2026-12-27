@@ -25,8 +25,7 @@
       "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "place" } },
-        { "step": "sit", "slot": { "arg": "place" } },
-        { "step": "wait", "us": 30000000 }
+        { "step": "sit", "slot": { "arg": "place" } }
       ],
       "effects": [
         { "change": "link", "link": "swinger", "from": "actor", "event": "began_to_swing" },
