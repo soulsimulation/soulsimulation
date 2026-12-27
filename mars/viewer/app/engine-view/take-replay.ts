@@ -280,6 +280,7 @@ export class TakePeople {
   private waveOwners = new Map<string,number[]>();
   private waveActs = new Map<string,{t:number[];v:string[]}>();
   private waveTakes = new WeakMap<Take,boolean>();
+  private waveOnsets = new WeakMap<Take,boolean>();
   private activityStreams = new WeakMap<Take,{changes:Take['changes'];activityAt:Set<string>;hasWave:boolean}>();
   private clipOwnerTicks=new Map<string,number[]>();
   private clipOwnerStreams=new WeakMap<Take,{ticks:Map<string,number[]>;first:[string,string,string][];last:Map<string,string>}>();
@@ -904,8 +905,11 @@ export class TakePeople {
     // chunks are already inspected by the existing activity-index pass above.
     const hasWave=(take:Take)=>{let found=this.waveTakes.get(take);if(found===undefined){found=take.changes.some(([, ,f,v])=>f==='activity'&&v==='wave');this.waveTakes.set(take,found);}return found;};
     if(!this.history.some(hasWave)&&!hasWave(this.take))return;
+    // #11159: a wave swings on its own time, so one that is on where the chain begins is followed back to where it began: a part of a
+    // recording draws a long wave as the whole recording does.
+    const waving=(take:Take)=>{let on=this.waveOnsets.get(take);if(on===undefined){on=hasWave(take)&&take.changes.some(([at,,f,v])=>at===0&&f==='activity'&&v==='wave');this.waveOnsets.set(take,on);}return on;};
     const chain:Take[]=[this.take];let first=this.take;
-    while((this.take.startTick-first.startTick)*this.take.dt<2*WAVE_BLEND_SECONDS){
+    while((this.take.startTick-first.startTick)*this.take.dt<2*WAVE_BLEND_SECONDS||waving(first)){
       const matches=this.history.filter(t=>t!==first&&t.ticks>0&&adjacentTakes(t,first)&&t.rulesVersion===first.rulesVersion);
       if(matches.length!==1)break;first=matches[0];chain.unshift(first);
     }
