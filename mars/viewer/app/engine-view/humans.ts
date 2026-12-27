@@ -81,7 +81,7 @@ import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SE
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
-import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, solesWeight, type AsleepPart } from './asleep-pose.ts';
+import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, settle, solesWeight, tipped, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
@@ -311,6 +311,8 @@ type View = {
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
+  /** #11395: how far who lies on a mat was tipped onto it last, rad, how far they rose for it, m, and where (`limbsOnMat`). */
+  onMat?: { key: string; tip: number; up: number };
   /** How far the head of who lies settled on a bed was tipped last, and where (`headOnBed`). */
   headTip?: { key: string; tip: number };
   /** #11075: the same for a sleeper on the ground, once it is settled. */
@@ -3057,7 +3059,7 @@ export class HumanViews {
         // the back / head rest on the ground under each part of them
         let need = -Infinity;
         need = restNeed(v, sleeper ? 'sleep' : 'lie', bench, floor);
-        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench) headOnBed(v, floor, rest); }
+        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench && bench < LOW_PLACE && v.spine) limbsOnMat(v, v.spine, floor, rest); if (bench) headOnBed(v, floor, rest); }
       } else if ((body === 'swim' || body === 'tread') && one === lib.cur && v.shore) {
         const p0 = clipProbe(t, one.clip, 0), root = v.rig.model.getObjectByName('Root');
         if (!p0 || !root) continue;
@@ -3550,6 +3552,16 @@ function headAndTrunk(v: View): { head: VertexRefs; trunk: VertexRefs } {
     return { mesh: r.mesh, idx: r.idx.filter((i) => { let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j; return on.has(bones[skinIndex.getComponent(i, k)]) === head; }) }; }).filter((r) => r.idx.length);
   parted.set(all, out = { head: split(true), trunk: split(false) }); return out;
 }
+/** #11395: a place to lie in that is lower than this is a mat or a carpet, m: flat, and walked on like the ground (the engine's `place::FLAT`). */
+const LOW_PLACE = 0.22;
+/** #11395: whoever lies on a mat lies on it with their legs too, as on the bare ground (`settle`): the clip holds them in the air, stiff from the head on. By share `k`;
+ *  once they lie still, as far as it was then. */
+function limbsOnMat(v: View, spine: Spine, floor: number, k: number): void {
+  if (k <= 1e-4 || v.legs.length < 2 || !spine.head) return;
+  const b = { spine, legs: v.legs, holder: v.rig.holder }, key = v.restCache!.key, y = b.holder.position.y, rise = (by: number) => { if (Number.isFinite(by)) b.holder.position.y += by; };
+  if (k >= 1 && (v.since ?? Infinity) > HEAD_SETTLED && v.onMat?.key === key) { tipped(b, v.onMat.tip); rise(v.onMat.up); b.holder.updateMatrixWorld(true); return; }
+  const tip = settle(b, k, (part) => groundNeed(v, floor, part, false, true, true), rise); v.onMat = { key, tip, up: b.holder.position.y - y };
+}
 /** #11264: whoever lies with their back on a bed lies on it with their head too: it is behind the back's line, so it comes up at the neck as far as
  *  that takes (by share `k`), HEAD_UP at most. */
 const HEAD_UP = .95, /** lying still from then on, s */ HEAD_SETTLED = 3;
@@ -3569,10 +3581,10 @@ function headOnBed(v: View, floor: number, k: number): void {
 }
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
 const SEAT_ROUND = .22, _vq = V();
-function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean, lies = false): number {
+function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean, lies = false, flat = false): number {
   const h = v.rig.holder.position, { leg, foot, hand, body } = v.surf, seat = part === 'seat', hip = v.legs[0].upper.getWorldPosition(V()).add(v.legs[1].upper.getWorldPosition(_vq)).multiplyScalar(.5), round = (SEAT_ROUND * (v.rig.template.bodyScale ?? 1)) ** 2;
-  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [body ?? []] : [...foot.values(), ...hand.values()])].flat();
-  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round || lies && seat) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
+  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [flat ? headAndTrunk(v).trunk : body ?? []] : [...foot.values(), ...hand.values()])].flat();
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round || lies && seat) === seat ? (flat ? floor : groundUnder(x, z, floor)) + .008 : -Infinity);
   if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
 }
