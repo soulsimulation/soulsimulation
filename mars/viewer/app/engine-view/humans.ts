@@ -53,7 +53,7 @@ import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEA
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
-import { PACK_BONE, packOf, packOff, placePack, type PackOff } from './pack.ts';
+import { PACK_BONE, packOf, packOff, placePack, sideFrom, type PackOff } from './pack.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
@@ -2545,8 +2545,9 @@ export class HumanViews {
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     const pack = packOf(v.rig.model); // #11303: off while they lie on their back
     if (pack) {
-      const lies = postureKind(v.activity, v.base) === 'back' ? { x: v.cur.p[0], z: v.cur.p[2], feet: v.cur.yaw, raised: !!v.bench } : null;
-      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity); placePack(pack, v.packOff, (x, z) => groundUnder(x, z, v.cur.p[1]));
+      const g = v.layGlide, p = g?.place.p ?? v.cur.p, feet = g?.lies ?? v.cur.yaw; // on the way in: where they will lie
+      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, by: g && sideFrom(p, feet, g.by) } : null;
+      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined); placePack(pack, v.packOff, groundUnder);
     }
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
