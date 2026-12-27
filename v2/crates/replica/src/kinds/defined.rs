@@ -1884,7 +1884,8 @@ const LOW_RISE: i64 = 10;
 /// down until they cover half of the bounds), and one of its own for each higher part wide enough to be stood on. So
 /// a small part that stands up (a pillow on a mat, a kerb along a street) lifts nobody off the rest, and nobody's
 /// foot is in a part it could stand on. Where the shapes never cover half, or nothing rises more than [`LOW_RISE`] over
-/// the rest, the one box is as high as the highest.
+/// the rest, the one box is as high as the highest. A thing with floors of its own (`geometry.floors`) gets the first box
+/// alone: the import cuts one box, and no more, away where they are.
 fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
     let parts = drawn_parts(entry)?;
     let highest = parts.first()?.top.min(h);
@@ -1922,6 +1923,9 @@ fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
     );
     if rows.len() > 1 + LOW_PARTS {
         rows = vec![[0, 0, w / 2, d / 2, 0, 0, highest]];
+    }
+    if entry.get("geometry").and_then(|g| g.get("floors")).is_some() {
+        rows.truncate(1);
     }
     rows.retain(|r| r[6] > 0);
     let int = |n: &i64| match u64::try_from(*n) {
@@ -2968,16 +2972,22 @@ mod tests {
         let slab = r#"{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}"#;
         let kerb = r#"{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}"#;
         let step =
-            r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 400], "yaw": 90000}"#;
+            r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 600], "yaw": 90000}"#;
         let lip = r#"{"kind": "box", "at": [0, 25, 0], "size": [800, 50, 800]}"#;
         let disc = r#"{"kind": "cyl", "at": [0, 0, 0], "r": 450, "h": 60}"#;
         let low = "[0, 0, 500, 1000, 0, 0, 40]";
+        let boxes = |shapes: &str, more: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]{more}}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
+            );
+            solids_of(&json::parse(&text).unwrap())
+        };
         for (shapes, rows) in [
             ([slab, kerb].join(","), low.to_owned()),
             ([kerb, slab].join(","), low.to_owned()),
             (
                 [slab, step].join(","),
-                format!("{low}, [-250, 700, 200, 200, 90000, 0, 100]"),
+                format!("{low}, [-250, 700, 200, 300, 90000, 0, 100]"),
             ),
             (
                 [slab, lip].join(","),
@@ -2997,15 +3007,18 @@ mod tests {
                 "[0, 0, 500, 1000, 0, 0, 100]".to_owned(),
             ),
         ] {
-            let text = format!(
-                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
-            );
             assert_eq!(
-                solids_of(&json::parse(&text).unwrap()),
+                boxes(&shapes, ""),
                 Some(solids(&format!("[{rows}]")).unwrap()),
                 "{shapes}"
             );
         }
+        // With floors of its own it keeps one box, which the import cuts away where they are.
+        let floors = r#", "floors": [{"top_mm": 100, "size_mm": [400, 600], "at_mm": [-250, 700]}]"#;
+        assert_eq!(
+            boxes(&[slab, step].join(","), floors),
+            Some(solids(&format!("[{low}]")).unwrap())
+        );
     }
 
     /// #8371: a creator's kind says what it is as ground cover as a boot kind's entry does, checked the same way;
