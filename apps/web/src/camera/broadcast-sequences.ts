@@ -163,7 +163,7 @@ function unit(seed: number, text: string): number {
 
 /** `step`: the step of its sequence (`seq`) it is; `at`: when it began; `line`: a close held through a spoken line;
  *  `begun` (#6577): a move round the story has shown its first frame. */
-type Held = Beat & { key: string; until: number; n: number; step: number; at: number; order: readonly string[]; seq: 'scene' | 'event'; group?: true; line?: true; begun?: true };
+type Held = Beat & { key: string; until: number; n: number; step: number; at: number; order: readonly string[]; seq: 'scene' | 'event'; group?: true; line?: true; begun?: true; /** #10945: made by `whole`. */ stays?: true };
 
 export class Sequences {
   /** The moves with a scale asked (`Lens`), for the stage. */
@@ -416,17 +416,17 @@ export class Sequences {
 
   /** #10945: a scene its director stays with: all of them, then from near who speaks or acts, then all of them again from another side; with
    *  nobody to go near to, all of them each time. A picture gives way when it has been on screen (`held`) for its time, so none is
-   *  made that nobody sees; half of those of them all have twice the time. */
+   *  made that nobody sees; half of those of them all have twice the time, but not the widest. */
   private whole(t: number, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held {
     const cur = this.cur, on = !!cur && cur.key === choice.key && cur.scene === group.id && cur.kind !== 'soul' && drawn(cur.lead), [establish, medium, close] = SEQUENCES.sequence;
     const held = choice.held ?? (cur ? t - cur.at : 0);
-    // (the picture on screen is this beat's when it began after the beat did)
-    if (on && (held < SEQUENCES.picture || t - held < cur.until - .1)) return cur;
+    // (the picture on screen is this beat's when it began after the beat did; one made elsewhere has no second time)
+    if (on && (held < SEQUENCES.picture || t - held < cur.at - .1 || t - cur.at < SEQUENCES.picture + (cur.stays ? cur.until - cur.at : 0))) return cur;
     this.sceneMembers.set(group.id, group.members);
     const first = !on && this.lastShown(group, t) === -Infinity, n = on ? cur.n + 1 : 0, near = on && cur.kind === 'scene' ? this.near(choice, group, drawn, t) : null;
-    if (near) return { ...this.held(t, choice, close, 2, n, 'member', near, group.id, group.cast, 'scene'), until: t };
+    if (near) return { ...this.held(t, choice, close, 2, n, 'member', near, group.id, group.cast, 'scene'), until: t, stays: true };
     const step = (on ? this.wideOn !== choice.key : first) ? establish : medium; this.wideOn = step === establish ? choice.key : null;
-    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), wide: first, until: t + (unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), ...(on ? { fresh: true as const } : {}) };
+    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), wide: first, until: t + (step !== establish && unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), stays: true, ...(on ? { fresh: true as const } : {}) };
   }
   /** Who speaks, or acts, now: not a Soul filmed from near a moment ago (`repeat`). */
   private near(choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean, t: number): string | null {

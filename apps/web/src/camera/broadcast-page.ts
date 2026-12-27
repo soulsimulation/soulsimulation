@@ -166,6 +166,8 @@ export class BroadcastStage {
     // (and those it chose together are filmed together as soon as they stand so, not after a first shot of one)
     if (choice.stays && 'kind' in b && b.kind === 'soul' && group && [choice.focus, ...choice.members.filter((id) => id !== choice.focus)].filter((id) => group.members.includes(id)).length > 1) { this.programme.reset(); b = next(); }
     if (!('kind' in b)) { this.leave(); return 'reject'; }
+    // (#11216: the lens stands within a shot, so the next picture of a scene stayed with is a cut, made here and shown when the hold lets go)
+    if ('stays' in b && b.stays && this.beat && b !== this.beat && this.shownKey === choice.key) this.follow.release();
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
     if ('move' in b && b.move === 'round' && scene) {

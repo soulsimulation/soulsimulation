@@ -10,20 +10,20 @@ let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + c
 const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
 type V = [number, number, number];
 /** Two in talk by the origin, one 60 m off. The planner cuts to their other side every `every` s (they face both). */
-async function open(stays: boolean, clear = false, every = 8) {
+async function open(stays: boolean, clear = false, every = 8, lenses: [number, number] = [45, 45], near: [number, number] = [6, 6]) {
   const stage: FakeStage = { answer: 'shot', calls: 0 }, b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
   for (const [id, x] of [['ann', 0], ['bob', 1.5], ['cid', 60]] as const) { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity: 'idle', state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; }
   clock = 0; b.hints = () => ({ soulEntity: () => null, eden: false, past: false }); await loaded();
-  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0; const cuts: number[] = [], moves: number[] = [], at: number[] = [], eyes: V[] = [];
+  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0; const cuts: number[] = [], moves: number[] = [], at: number[] = [], eyes: V[] = [], fovs: number[] = [];
   const inner = b as unknown as { picker: object; framing: { cut: boolean; souls: string[] } | null; stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean }; souls: string[]; lead: string } }; rendered: { reach(): number; clear(): boolean } };
   inner.rendered.reach = () => 1e9; inner.rendered.clear = () => clear; // (nothing stands in the way of a look; a way round is free, or none is)
   inner.picker = { openingShown: false, choose: () => ({ kind: 'subjects', key: 'k:' + on, label: 'talk', score: 1, focus: on, members: on === 'ann' ? ['ann', 'bob'] : [on], phase: 'talk', twoShot: false, since: 0, ...(stays ? { stays: true } : {}) }),
     reject() {}, remember() {}, noteCut: () => told.push(t), noteMove: () => moves.push(t), noteFresh() {}, restViews() {}, reset() {} };
   const shot = inner.stage.shot.bind(inner.stage);
   inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= every; if (s.pose.cut) { was = who; cutAt = t; deg = deg === 50 ? -50 : 50; }
-    s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; s.pose.look = [x, 1.4, 0]; s.pose.eye = [x + 6 * Math.cos(deg * Math.PI / 180), 1.6, 6 * Math.sin(deg * Math.PI / 180)]; return s; };
-  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); at.push(t); } } };
-  return { play, cuts, moves, at, eyes, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+    s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; s.pose.look = [x, 1.4, 0]; const k = deg === 50 ? 0 : 1, far = near[k]; s.pose.eye = [x + far * Math.cos(deg * Math.PI / 180), 1.6, far * Math.sin(deg * Math.PI / 180)]; (s.pose as { fov?: number }).fov = lenses[k]; return s; };
+  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); at.push(t); fovs.push(s.pose.fov); } } };
+  return { play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
 }
 const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
 
@@ -45,4 +45,21 @@ test('its director hears of a slow move round them on every frame of it, and of 
   const goes = w.eyes.slice(1).map((e, i) => ({ t: w.at[i + 1], far: Math.hypot(e[0] - w.eyes[i][0], e[2] - w.eyes[i][2]) })).filter((x) => x.far > .01 && x.far < 1), told = new Set(w.moves.map((t) => t.toFixed(2)));
   assert.ok(goes.length > 40, `${goes.length} frames`); assert.ok(goes.every((x) => told.has(x.t.toFixed(2))), 'the camera goes and nobody is told');
   const cuts = await open(true, false, 10); cuts.play(60); assert.equal(cuts.moves.length, 0, 'cuts only: no move');
+});
+/** The lenses shown between two cuts, each once. */
+const lenses = (w: { cuts: number[]; at: number[]; fovs: number[] }) => { const all = w.cuts.map((c, i) => [...new Set(w.at.flatMap((t, k) => t >= c - .001 && t < (w.cuts[i + 1] ?? Infinity) - .001 ? [w.fovs[k].toFixed(2)] : []))]); return all; };
+test('#11216: the lens on screen stands from cut to cut, also on the slow way to a picture with another', async () => {
+  const w = await open(true, true, 10, [45, 50]); w.play(100);
+  assert.ok(w.moves.length > 40, `${w.moves.length} frames of a slow move`);
+  assert.ok(lenses(w).every((x) => x.length === 1), JSON.stringify(lenses(w)));
+});
+test('#11216: a picture of clearly another size is cut to when the one on screen has had its time, never gone to with the wrong lens', async () => {
+  const w = await open(true, true, 20, [45, 24]); w.play(100);
+  assert.equal(w.moves.length, 0); assert.ok(gaps(w.cuts).length >= 2 && gaps(w.cuts).every((g) => g >= 15), gaps(w.cuts).map((g) => g.toFixed(1)).join());
+  assert.deepEqual([...new Set(lenses(w).flat())].sort(), ['24.00', '45.00']); assert.ok(lenses(w).every((x) => x.length === 1));
+});
+test('#11216: a picture that shows them far too large is not held for its time once there is a good one; one that began as a wide has its time', async () => {
+  const longest = async (far: number, is: (d: number) => boolean) => { const w = await open(true, false, 8, [45, 45], [far, 6]); w.play(60); let run = 0, most = 0; for (const e of w.eyes) { run = is(Math.hypot(e[0], e[2])) ? run + .05 : 0; most = Math.max(most, run); } return most; };
+  const large = await longest(1, (d) => d < 2), wide = await longest(30, (d) => d > 20);
+  assert.ok(large > 0 && large < 11, `${large.toFixed(1)} s`); assert.ok(wide >= 14.9 && wide < 17, `${wide.toFixed(1)} s`);
 });

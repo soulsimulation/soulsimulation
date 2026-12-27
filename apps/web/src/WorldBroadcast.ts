@@ -11,7 +11,7 @@ import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
-import { besides, SceneHold, type HeldView } from './scene-hold.ts';
+import { besides, HOLD, SceneHold, type HeldView } from './scene-hold.ts';
 import { newDirector, sequencesOn, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
@@ -31,6 +31,9 @@ type Hints = NonNullable<ReturnType<NonNullable<WorldBroadcast['hints']>>>;
 /** #10945: the camera has so long to arrive at a director's choice before its picture is held (s); a Soul counts as going fast
  *  from the first of these, until it is under the second (m/s). */
 const ARRIVES = 5, FAST = 3.5, SLOWER = 2.5;
+/** #10945: the shares of the frame's height at which a Soul is far too large or small in a held picture (planner.ts `KEEP`), for so long (s); and how much
+ *  larger or smaller another picture is clearly another. */
+const BAD = { large: 1.15, small: .12, lasts: 1, other: 1.35 };
 /** What hides a head from a place is looked up again after this long (s), or once the place is so far from the last (m). */
 const LOOKS = .25, MOVED = .7;
 /** What the calm hold keeps of the choice of a director that stays. */
@@ -306,6 +309,9 @@ export class WorldBroadcast {
   /** #10945: the calm hold of a staying director's picture (scene-hold.ts): the choice held; whose framing it last saw, and
    *  whether the picture was its own. */
   private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false; private steady: Steady | null = null;
+  /** #11216: the lens belongs to the shot, also while a picture is held: the one on screen, the planner's, how large the
+   *  shot's first Soul was when it began, and since when it has been far too large or small. */
+  private lens: { fov: number; asked: number; fills: number; badAt: number | null } | null = null; private lensView: HeldView | null = null;
   /** Whether one head was seen from the place held, and from the planner's, when last looked. */
   private looks: { of: string; at: number; from: readonly number[]; seen: boolean }[] = [];
   private tour: WorldTour;
@@ -496,7 +502,7 @@ export class WorldBroadcast {
     }
     if (!held) this.shown = shot?.pose ?? null;
     // (#10945: while a director that stays holds its choice, its shots last longer and change calmly; a ride's shot is one long one already)
-    if (!on || framing?.path === 'ride') { if (this.steadied && this.framing && !held) this.framing = { ...this.framing, cut: true }; this.hold.reset(); this.steadied = false; }
+    if (!on || framing?.path === 'ride') { if (this.steadied && this.framing && !held) this.framing = { ...this.framing, cut: true }; this.hold.reset(); this.steadied = false; this.lens = null; }
     else if (shot?.pose && !held && this.framing) { const calm = this.calmly(on, shot.pose, 'planned' in shot ? !!shot.planned?.cut : !!framing?.cut, 'planned' in shot, frame, aspect, wallSeconds, movementDt, renderRoots); if (calm) { shot = { ...shot, pose: calm } as typeof shot; steady = true; if (this.steadied && !this.hold.still) this.picker.noteMove?.(wallSeconds); } }
     if (hushed && !held && (jumped || this.framing?.cut)) { this.cutClock = wallSeconds; this.picker.noteCut(wallSeconds); }
     // (#6506 A5: a record is stamped with its frame's time, the clock its cuts are decided on, on the epoch's scale: stamped
@@ -773,20 +779,34 @@ export class WorldBroadcast {
       if (!inFrame(v as unknown as CameraPose, aspect, head)) return false;
       const l = this.looks[n], p = v.position; if (l && l.of === first && now >= l.at && now - l.at < LOOKS && Math.hypot(p[0] - l.from[0], p[1] - l.from[1], p[2] - l.from[2]) < MOVED) return l.seen;
       ready(); return (this.looks[n] = { of: first, at: now, from: [...p], seen: this.rendered.evaluate(() => open(p)) }).seen; };
+    // (#11216: seen through the lens on screen, which stands until the next cut; from the planner's place it must show the same Souls, not much smaller or larger)
+    const lens = fresh ? null : this.lens, size = (v: HeldView, fov = v.fov) => tall / (2 * Math.max(.3, Math.hypot(v.position[0] - e.p[0], v.position[1] - e.p[1] - tall / 2, v.position[2] - e.p[2])) * Math.tan(fov * Math.PI / 360));
+    const fits = !lens || (() => { const by = lens.fov / view.fov; return by > .8 && by < 1.35 && asked.souls.every(x => !frame[x] || inFrame({ ...view, fov: lens.fov } as CameraPose, aspect, [frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75), frame[x].p[2]])); })();
+    const blind = !sees(view as unknown as HeldView, 1), age = this.hold.age(now), quiet = choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20);
+    if (lens && this.lensView && !blind) {
+      const now_ = size(this.lensView, lens.fov), next = size(view as unknown as HeldView), poor = (x: number) => x > BAD.large || x < Math.min(BAD.small, .6 * lens.fills);
+      lens.badAt = poor(now_) ? lens.badAt ?? now : null;
+      // (a picture far too large or small is left for a good one; and one that has had its time for one of clearly another size: both by a cut)
+      if (lens.badAt !== null && now - lens.badAt >= BAD.lasts && age >= MIN_CUT && !poor(next) || age >= (quiet ? HOLD.quiet : HOLD.least) && Math.max(now_ / next, next / now_) >= BAD.other) this.hold.lose();
+    }
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
-      at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
-      sees: v => sees(v, 0), blind: !sees(view as unknown as HeldView, 1),
+      at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet,
+      sees: v => sees(lens ? { ...v, fov: lens.fov } : v, 0), blind,
       covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
       faces: v => Math.max(...(there.length ? there : [first]).map(x => { const s = frame[x], dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); })),
       // (and nothing between one place and the next, a thin wall say, and nobody's head)
-      way: path => { ready(); const all = heads();
+      way: path => { if (!fits) return false; ready(); const all = heads();
         return path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
           && (!i || this.rendered.reach([...path[i - 1]], [...p]) >= Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) - .05))); } });
     this.holdOn = [on.id, asked.id]; this.steadied = out.own;
+    // (the lens on screen: a cut brings the planner's; else it stands, or goes with the planner's where that is the one on screen, coming into a room)
+    if (!lens || out.cut) this.lens = { fov: out.view.fov, asked: view.fov, fills: size(out.view), badAt: null };
+    else { if (!cut && !out.own && lens.fov === lens.asked && Math.abs(view.fov - lens.fov) < 1) lens.fov = view.fov; lens.asked = view.fov; }
+    this.lensView = { ...out.view, fov: this.lens!.fov };
     // (the shot on screen goes on in the rundown while it is held; what is moved to is the planner's)
     this.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
-    return out.view as unknown as CameraPose;
+    return this.lensView as unknown as CameraPose;
   }
   /** #6505: a held view is the framing already open (no record of its own). */
   private rundownHeld(): Framing | null { return this.rundown.current; }
