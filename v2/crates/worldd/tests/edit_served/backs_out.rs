@@ -83,13 +83,11 @@ fn i11485_a_tidy_build_never_needs_a_way_out() {
     }
 }
 
-/// A beam that is stopped in every lift: all that doesn't rest on it goes up, and it is tried again less and less often.
+/// A place that fails twice, each time with another of its like parts: the build backs out each time, and then fills it.
 #[test]
-fn i11485_a_place_that_fails_again_is_left_for_ever_longer() {
-    let came = built("out-again", deck(), &[("WORLDD_TEST_STOPS", "3:99")]);
-    // Both frames and the three other beams: every joist rests on the one that is stopped.
-    assert_eq!(came.set, 5, "{came:?}");
-    assert!((1..=4).contains(&acts(&came)), "{came:?}");
+fn i11485_a_place_that_fails_again_is_backed_out_of_again() {
+    let came = built("out-again", deck(), &[("WORLDD_TEST_STOPS", "3:2")]);
+    assert_eq!((came.set, acts(&came)), (came.of, 2), "{came:?}");
 }
 
 /// With no ground to set it down on, the build says that once, in plain words, and nobody lets go of the part.
