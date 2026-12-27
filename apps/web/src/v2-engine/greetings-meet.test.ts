@@ -39,8 +39,8 @@ async function template(name: string) {
 }
 const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) => [n, await template(n)] as const)));
 
-/** Dressed bodies of the page's own kit, by a seed: 1 and 7 wear a backpack, 18 is the tallest of the first two dozen (1.99 m) and 14 the
- *  smallest (1.55 m), 0 and 5 wear nothing on the back. */
+/** Dressed bodies of the page's own kit, by a seed: 0, 1 and 7 wear a backpack, 5 none; 18 is the tallest of the first two dozen (1.99 m)
+ *  and 14 the smallest (1.55 m). */
 const kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url: string) => { const b = await readFile(new URL(url, new URL('../../../../mars/viewer/public/modular/', import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const dressed = new Map(await Promise.all([1, 7, 18, 14, 0, 5].map(async (n) => [`dressed-${n}`, await kit.template(appearanceFromSeed(n * 7919 + 3) as never)] as const)));
 /** `p` drawn with the body `look`, and so is all that it went over from. */
@@ -181,7 +181,7 @@ function off(p: THREE.Vector3, faces: readonly THREE.Triangle[]): number {
 
 test('#11292: two who hug are close, and each hand lies on the other, whatever they measure and wear on their backs', async (t) => {
   const ends = await phases('hug');
-  for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'two without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2]] as const) await t.test(what, () => {
+  for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'one with a backpack and one without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2]] as const) await t.test(what, () => {
     let seen = 0;
     const fs = film({ move: 'hug', ends, dressed: [...pair] }, -0.5, ends.at(-1)! + 0.5, 60, (humans, who, s) => {
       if (Math.abs(s - (ends[0] + ends[1]) / 2) > 1 / 120 || seen++) return;
