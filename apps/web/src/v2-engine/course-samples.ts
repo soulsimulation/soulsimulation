@@ -105,26 +105,41 @@ export function coursesOn(courseAt: CourseAt, over: CoursePlaces, nodes: Iterabl
 /** First-day round 4: how far ahead `courseLeaves` looks for a still thing to move on, world µs. */
 export const LEAVES_LOOK_US = 10 * 60_000_000;
 
+/** #11010: what is known of a thing that stands on its course: it stands from `from` up to `until`, and moves by `leaves`. */
+type Stands = { course: Uint8Array; from: number; until: number; leaves?: number };
+/** By the replica asked and the node's id. */
+const standing = new WeakMap<CourseAt, Map<string, Stands>>();
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
+
 /** First-day round 4: when each node on a course that stands still at world time `at` µs moves on again (world µs, to a
  *  tenth of a second): a balloon waiting at its stop with a rider aboard takes off then. Left out when it is moving at
- *  `at`, does not move within `look`, or its course is refused. The page says "Aboard — takes off in N s" from it. */
+ *  `at`, does not move within `look`, or its course is refused. The page says "Aboard — takes off in N s" from it.
+ *  #11010: it is asked at every part, twice a second, and each question reads the whole course: a bus that waited longer than `look`
+ *  took 0.3 s of the reader's time a part. So what was found is kept, and only the time not looked at yet is asked for. */
 export function courseLeaves(courseAt: CourseAt, nodes: Iterable<{ id: string; course?: Uint8Array }>, at: number,
   look = LEAVES_LOOK_US, step = 1_000_000): Record<string, number> {
   const out: Record<string, number> = {};
   if (!Number.isFinite(at)) return out;
+  let known = standing.get(courseAt);
+  if (!known) standing.set(courseAt, known = new Map());
   for (const n of nodes) {
     if (!n.course) continue;
     const course = n.course;
     const still = (t: number) => { const v = courseAt(course, BigInt(Math.floor(t))); return Number(v[3]) === 0 && Number(v[4]) === 0 && Number(v[5]) === 0; };
     try {
-      if (!still(at)) continue;
-      for (let t = at + step; t <= at + look; t += step) {
-        if (still(t)) continue;
-        let lo = t - step, hi = t;
-        while (hi - lo > 100_000) { const mid = Math.floor((lo + hi) / 2); if (still(mid)) lo = mid; else hi = mid; }
-        out[n.id] = hi;
-        break;
+      let s = known.get(n.id);
+      if (!s || at < s.from || at > s.until || !sameBytes(s.course, course)) {
+        known.delete(n.id);
+        if (!still(at)) continue;
+        known.set(n.id, s = { course, from: at, until: at });
       }
+      for (let t = s.until + step; s.leaves === undefined && t <= at + look; t += step) {
+        if (still(t)) { s.until = t; continue; }
+        let hi = t;
+        while (hi - s.until > 100_000) { const mid = Math.floor((s.until + hi) / 2); if (still(mid)) s.until = mid; else hi = mid; }
+        s.leaves = hi;
+      }
+      if (s.leaves !== undefined && s.leaves <= at + look) out[n.id] = s.leaves;
     } catch { /* a course the replica refuses is not moved */ }
   }
   return out;
