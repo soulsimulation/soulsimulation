@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DRIP } from './gen-mesh/drip.ts';
-import { MEAN_NOISE } from './gen-mesh/mean-noise.ts';
+import { HOUSE_TALL, WORN } from './gen-mesh/worn.ts';
 import {surfaceKit} from './WorldEdenSurfaceKit.ts';
 /** Presentation-only surface realism. Patches the fragment colour/roughness of
  * existing MeshStandardMaterials with cheap world-space procedural variation
@@ -109,20 +109,7 @@ uniform float edenPattern;
 #endif
 varying float vEdenFace;
 uniform vec2 edenLived; // how much rain and dust have left on houses' walls, 0: nothing; how far down a wall below an edge edenFace falls by 1
-${MEAN_NOISE}
-// #11531: q: metres along the wall and up it; up: over the house's own ground; under: below the sill or the eaves over this place. Far off it is
-// the mean of itself, so it has no edge anywhere and nothing in it flickers.
-vec3 edenWeather(vec2 q,float up,float under,float px){
- float big=oldNoise(q,vec2(1.7,1.1),px),mid=oldNoise(q+31.,vec2(.43,.31),px),small=oldNoise(q+7.,vec2(.09,.07),px),m=.55*big+.3*mid+.15*small;
- // damp drawn up from the ground, its upper edge ragged; dust splashed on the lowest hand's breadth
- float high=.12+.95*m,damp=1.-smoothstep(high*.45,high+.1+px,up),dust=1.-smoothstep(.04,.3+.25*mid,up);
- vec3 c=mix(vec3(1.),vec3(.70,.71,.66),damp*.62);c=mix(c,vec3(1.02,.92,.78),dust*.3);
- // thin runs of rain, each of its own length, strongest at the edge they come from
- float thin=oldNoise(vec2(q.x,3.),vec2(.055,9.),px),lane=oldNoise(vec2(q.x,11.),vec2(.37,9.),px),far=smoothstep(.35,1.,px/.055);
- float run=mix(smoothstep(.52,.86,thin)*smoothstep(.25,.7,lane),.13,far),reach=.25+1.3*lane*lane;
- return c*(1.-.34*run*(1.-smoothstep(reach*.15,reach,under))*smoothstep(-.01,.03,under));
-}
-`;
+${WORN}`;
 /** Y1 / XP7: explicit god kit patterns in shape-local metres (1 marble, 2 ashlar, 3 planks, 4 shingles, 5 stripes).
  * They replace the material class's tint; fine lines fade with pixel size, so distance never shimmers. */
 const GOD_PATTERNS=/* glsl */`
@@ -335,7 +322,7 @@ ${GOD_PATTERNS}
        else c=paint*(.66+.42*A.a);}
       else c=paint*(.82+.3*texture2D(edenPatB,q/tile).b);
       col=mix(c,mean,far);}
-     if(edenLived.x>0.){vec3 dx=dFdx(w),dy=dFdy(w);col*=mix(vec3(1.),edenWeather(q,w.y-vEdenO.y,(2.-face)*edenLived.y,sqrt(max(dot(dx,dx),dot(dy,dy)))),edenLived.x);}
+     if(edenLived.x>0.){vec3 dx=dFdx(w),dy=dFdy(w);col=worn(col,n,q,w.y-vEdenO.y,${HOUSE_TALL}.,(2.-face)*edenLived.y,sqrt(max(dot(dx,dx),dot(dy,dy))),vec2(edenLived.x,0.));}
      diffuseColor.rgb=col;
     }
    }
