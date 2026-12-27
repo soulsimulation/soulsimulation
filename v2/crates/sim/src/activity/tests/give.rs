@@ -456,7 +456,7 @@ fn i8867_a_give_refused_where_it_is_written_keeps_its_offer() {
     assert_eq!(w.take(1, offer, 3_000).expect("accepted again"), offer);
     assert_eq!(w.held_by(book).0, Some(w.bodies[1]), "in the taker's hand");
     // Written, the offer is over: no second accept.
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     let again = w.take(1, offer, 4_000).expect_err("over");
     println!("#8867 an accept after the give was written: {again:?}");
 }
@@ -482,11 +482,11 @@ fn i11243_a_give_that_is_written_turns_the_two_to_each_other() {
     w.hold(1, 1);
     let book = w.hold(0, 0);
     let offer = w.give(0, 1, book, 1_000).expect("offered");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert!(turning(&mut w).is_empty(), "offered: nobody turns");
     let r = w.take(1, offer, 2_000).expect_err("hands full");
     assert_eq!(r.name, "give.no-free-hand");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert!(turning(&mut w).is_empty(), "refused: nobody turns");
 
     let mut w = world(2, 61);
@@ -500,7 +500,7 @@ fn i11243_a_give_that_is_written_turns_the_two_to_each_other() {
         .accept(tree, mint, c, due, ask, body, offer)
         .expect("accepted");
     w.acts.give_unwritten(&mut w.due, intent).expect("undone");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert!(turning(&mut w).is_empty(), "not written: nobody turns");
 
     let mut w = world(2, 61);
@@ -508,13 +508,13 @@ fn i11243_a_give_that_is_written_turns_the_two_to_each_other() {
     let offer = w.give(0, 1, book, 1_000).expect("offered");
     w.take(1, offer, 2_000).expect("accepted");
     assert!(turning(&mut w).is_empty(), "nor before it is written");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert_eq!(turning(&mut w), [(both.clone(), both)]);
     assert!(turning(&mut w).is_empty(), "once");
 }
 
 /// #11243: one who is at something keeps its facing, and the other turns to it all the same: a taker whose one hand a
-/// skill has, and a giver who carries with a crew, whose roles say it is not turned.
+/// skill has, a taker in the middle of an act, and a giver who carries with a crew, whose roles say it is not turned.
 #[test]
 fn i11243_one_who_is_at_something_is_not_turned() {
     let mut w = world(2, 62);
@@ -531,8 +531,16 @@ fn i11243_one_who_is_at_something_is_not_turned() {
     w.c.claim(both[1], &waves).expect("its hand is free");
     let offer = w.give(0, 1, book, 1_000).expect("offered");
     w.take(1, offer, 2_000).expect("accepted");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert_eq!(turning(&mut w), [(vec![both[0]], both)]);
+
+    let mut w = world(2, 64);
+    let (giver, taker) = (w.bodies[0], w.bodies[1]);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    w.take(1, offer, 2_000).expect("accepted");
+    w.acts.gives_written(|b| b == taker);
+    assert_eq!(turning(&mut w), [(vec![giver], vec![giver, taker])]);
 
     let mut w = world(3, 63);
     let next = w.tree.to_state().next;
@@ -543,6 +551,6 @@ fn i11243_one_who_is_at_something_is_not_turned() {
     let book = w.hold(1, 0);
     let offer = w.give(1, 2, book, 2_000).expect("offered");
     w.take(2, offer, 3_000).expect("accepted");
-    w.acts.gives_written();
+    w.acts.gives_written(|_| false);
     assert_eq!(turning(&mut w), [(vec![two[1]], two)]);
 }

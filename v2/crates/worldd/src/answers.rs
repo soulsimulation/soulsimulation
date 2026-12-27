@@ -11641,7 +11641,7 @@ impl Clock {
         }
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
-            e.gives_written();
+            e.gives_written(|b| self.forms.acting(b));
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self

@@ -906,11 +906,15 @@ impl Activities {
     }
 
     /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to
-    /// each other (#11243).
-    pub fn gives_written(&mut self) {
-        let given = std::mem::take(&mut self.offers.giving).into_values();
-        let turns = given.map(|(.., turn)| turn);
-        self.gave.extend(turns.filter(|t| !t.bodies.is_empty()));
+    /// each other (#11243), but whoever is `acting`: one who waits in the middle of an act (tea that steeps) has neither
+    /// hand nor legs at it, and stays turned to its thing.
+    pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
+        for (.., mut turn) in std::mem::take(&mut self.offers.giving).into_values() {
+            turn.bodies.retain(|b| !acting(*b));
+            if !turn.bodies.is_empty() {
+                self.gave.push(turn);
+            }
+        }
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): nothing of it was written, so its offer

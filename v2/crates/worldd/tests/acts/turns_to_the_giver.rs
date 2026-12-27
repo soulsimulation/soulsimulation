@@ -24,49 +24,80 @@ fn made(at: [Vec3; 2]) -> Replica {
     world_of(zone_place(), all.chain([(on, can)]).collect())
 }
 
-/// It, served.
+/// `steep`: ten seconds of waiting in the middle of an act, which has neither a hand nor the legs.
+const STEEP: &str = r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 10000000 }] }"#;
+
+/// It, served, its sofa with the form `steep`.
 fn holding(at: [Vec3; 2]) -> Run {
-    lockstep_on(made(at), move || {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    for (kind, entry) in &mut all {
+        if kind.as_str() == SOFA
+            && let Json::Obj(fields) = entry
+            && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
+        {
+            forms.push(("steep".into(), parse(STEEP).unwrap()));
+        }
+    }
+    let make = move || {
         let (town, g) = town();
         bodies_on(town, g, at.map(|p| (g, p)))
-    })
+    };
+    lockstep_kinds(made(at), make, Mem::with(Vec::new()), Json::Obj(all))
 }
 
-/// `who` acts `verb` at `target` in tick `from`, and the world runs to tick `to`: the act's one end.
-fn acts(
+type Ends = std::sync::mpsc::Receiver<Vec<u8>>;
+
+/// `who` acts `verb` at `target` in tick `tick`: where its answers come.
+fn asks(
     run: &Run,
     (who, sequence): (Id, u64),
     (verb, target, params): (&str, Id, Params),
-    (from, to): (i64, i64),
-) -> Result<Vec<u64>, String> {
+    tick: i64,
+) -> Ends {
     let bytes = intent_bytes(who, sequence, verb, Some(target), params);
     let (reply, rx) = std::sync::mpsc::channel();
-    let tick = from;
     let sent = answers::Event::ArrivalAt { tick, bytes, reply };
     run.world.events.send(sent).unwrap();
+    rx
+}
+
+/// The world runs to tick `tick`.
+fn runs(run: &Run, tick: i64) {
     let (done, ran) = std::sync::mpsc::channel();
-    let tick = to;
     let on = answers::Event::RunTo { tick, done };
     run.world.events.send(on).unwrap();
     ran.recv().unwrap();
-    let mut ends = rx.try_iter().filter(|f| answers::progress_of(f).is_none());
-    answer_in(&ends.next().expect("an answer")).1
 }
 
-/// The first gives the can to the second from tick `from` on, who says yes; two seconds pass.
-fn gives(run: &Run, sequence: u64, from: i64) {
+/// The act's one end, when it has ended.
+fn end(rx: &Ends) -> Option<Result<Vec<u64>, String>> {
+    let mut ends = rx.try_iter().filter(|f| answers::progress_of(f).is_none());
+    ends.next().map(|f| answer_in(&f).1)
+}
+
+/// The first offers the can to the second in tick `from`, five ticks go by: the offer.
+fn offers(run: &Run, from: i64) -> Id {
     let give = BTreeMap::from([
         (1, Value::Text(name(&fullname(PAIR)))),
         (2, Value::Text(name("test:first"))),
         (3, Value::Array(vec![w2().to_value()])),
         (4, cup().to_value()),
     ]);
-    let asks = ("activity:offer", ground(), give);
-    acts(run, (w1(), 1), asks, (from, from + 5)).expect("offered");
+    let rx = asks(run, (w1(), 1), ("activity:offer", ground(), give), from);
+    runs(run, from + 5);
+    end(&rx).expect("answered").expect("offered");
     let offers = said(run, replica::activity::OFFER);
-    let offer = replica::effects::read_id(&offers[0][&1]).unwrap();
+    replica::effects::read_id(&offers[0][&1]).unwrap()
+}
+
+/// The second says yes to `offer` in tick `from`, and two seconds go by.
+fn takes(run: &Run, sequence: u64, offer: Id, from: i64) {
     let yes = ("activity:accept", offer, Params::new());
-    acts(run, (w2(), sequence), yes, (from + 6, from + 46)).expect("the yes");
+    let rx = asks(run, (w2(), sequence), yes, from);
+    runs(run, from + 40);
+    end(&rx).expect("answered").expect("the yes");
 }
 
 /// Each body's last pose by the log's rows.
@@ -102,7 +133,8 @@ fn i11243_whoever_is_handed_something_turns_to_the_giver() {
     let to = Vec3::new(from.x + 1_000_000, 0, from.z);
     assert!(off(Quat::IDENTITY, to, from) > 179.0, "its back to them");
     let run = holding([from, to]);
-    gives(&run, 1, 5);
+    let offer = offers(&run, 5);
+    takes(&run, 1, offer, 11);
     let held = parent(&run.replay_on(made([from, to])), cup());
     let now = poses(&run);
     run.stop();
@@ -123,10 +155,13 @@ fn i11243_one_who_sits_is_given_it_as_it_sits() {
     let at = [by_sofa(400_000, 1_000_000), by_sofa(-500_000, 2_000_000)];
     let run = holding(at);
     let sits = ("test:sit_first", sofa(), Params::new());
-    acts(&run, (w2(), 1), sits, (1, 200)).expect("seated");
+    let rx = asks(&run, (w2(), 1), sits, 1);
+    runs(&run, 200);
+    end(&rx).expect("answered").expect("seated");
     let sat = poses(&run)[&w2()];
     assert_eq!(sat.frame.node, sofa(), "in its seat");
-    gives(&run, 2, 205);
+    let offer = offers(&run, 205);
+    takes(&run, 2, offer, 211);
     let now = poses(&run);
     run.stop();
     assert_eq!(now[&w2()].orientation, sat.orientation, "as it sat");
@@ -135,4 +170,53 @@ fn i11243_one_who_sits_is_given_it_as_it_sits() {
     let by = off(now[&w1()].orientation, at[0], seat);
     println!("the giver is turned {by:.1} degrees from the one who sits");
     assert!(by < 10.0, "the giver faces the seat: {by:.1} degrees off");
+}
+
+/// One who waits in the middle of an act is not turned from its thing: the act has neither hand nor legs of it meanwhile. The
+/// giver turns, and the act is done in its time.
+#[test]
+fn i11243_one_in_the_middle_of_an_act_stays_turned_to_its_thing() {
+    let by_sofa = |x, z| Vec3::new(sofa_at().x + x, 0, sofa_at().z + z);
+    let at = [by_sofa(0, 2_200_000), by_sofa(0, 1_200_000)];
+    let run = holding(at);
+    let steep = ("test:steep", sofa(), Params::new());
+    let steeps = asks(&run, (w2(), 1), steep, 1);
+    runs(&run, 30);
+    assert_eq!(end(&steeps), None, "it waits");
+    let facing = |run: &Run| (poses(run).get(&w2())).map_or(Quat::IDENTITY, |p| p.orientation);
+    let before = facing(&run);
+    assert!(off(before, at[1], at[0]) > 45.0, "not to the giver");
+    let offer = offers(&run, 31);
+    takes(&run, 2, offer, 37);
+    let (after, giver) = (facing(&run), poses(&run)[&w1()].orientation);
+    assert_eq!(end(&steeps), None, "it still waits");
+    runs(&run, 260);
+    let done = end(&steeps);
+    run.stop();
+    assert_eq!(after, before, "as it was turned");
+    assert!(off(giver, at[0], at[1]) < 5.0, "the giver turns to it");
+    assert!(matches!(done, Some(Ok(_))), "the act is done: {done:?}");
+}
+
+/// One who walks off as it says yes walks on, facing its way.
+#[test]
+fn i11243_one_who_walks_is_not_turned() {
+    let from = Vec3::new(-54_000_000, 0, 40_000_000);
+    let to = Vec3::new(from.x + 1_000_000, 0, from.z);
+    let goal = Vec3::new(to.x + 5_000_000, 0, to.z);
+    let run = holding([from, to]);
+    let offer = offers(&run, 5);
+    let walks = asks(&run, (w2(), 1), ("eden:walk", ground(), point(goal)), 11);
+    runs(&run, 13);
+    takes(&run, 2, offer, 14);
+    let way = poses(&run)[&w2()];
+    assert_eq!(end(&walks), None, "it still walks");
+    runs(&run, 300);
+    let (walked, there) = (end(&walks), poses(&run)[&w2()].position);
+    run.stop();
+    let by = off(way.orientation, way.position, from);
+    assert!(by > 150.0, "it faces its way: {by:.1} degrees from the giver");
+    assert!(matches!(walked, Some(Ok(_))), "it walked: {walked:?}");
+    let left = (goal.x - there.x).abs().max((goal.z - there.z).abs());
+    assert!(left < 500_000, "it is there: {left} µm off");
 }
