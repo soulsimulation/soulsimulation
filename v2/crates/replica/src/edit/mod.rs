@@ -944,15 +944,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     });
     let new = made.values().filter(|(.., e)| reactions::looks_near(e));
     let looking: BTreeSet<String> = looking.chain(new.map(|(full, ..)| full.clone())).collect();
-    let placed = edit.ops.iter().enumerate().filter(
-        |(_, op)| matches!(op, Op::Place { kind, .. } if looking.contains(kind.as_str())),
-    );
+    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if looking.contains(kind.as_str()));
+    let placed = edit.ops.iter().enumerate().filter(|(_, op)| looks(op));
     let placed: Vec<usize> = placed.map(|(i, _)| i).collect();
     if let Some(first) = placed.first() {
         let (mut there, mut open) = (placed.len(), vec![tree.root()]);
         while let Some(h) = open.pop() {
-            let kind = tree.node(h).map(|n| n.kind());
-            there += usize::from(kind.is_some_and(|k| looking.contains(k.as_str())));
+            let looks = tree.node(h).filter(|n| looking.contains(n.kind().as_str()));
+            there += usize::from(looks.is_some());
             open.extend(tree.children(h).unwrap_or(&[]));
         }
         if there > reactions::NEAR_MOST {
