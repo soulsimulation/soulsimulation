@@ -9,16 +9,21 @@ export async function show(c) {
   const touch = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] });
   const tap = async (p) => { if (!phone) { await page.mouse.move(p[0] - 20, p[1]); await page.mouse.move(...p); await sleep(150); await page.mouse.click(...p); return; } await touch('touchStart', p); await sleep(60); await touch('touchEnd'); };
   const down = (p) => (phone ? touch('touchStart', p) : page.mouse.move(...p).then(() => page.mouse.down())), to = (p) => (phone ? touch('touchMove', p) : page.mouse.move(...p)), up = () => (phone ? touch('touchEnd') : page.mouse.up());
-  const slide = async (a, b) => { await down(a); for (let i = 1; i <= 20; i++) { await to([a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20]); await sleep(25); } await sleep(250); };
+  // a fingertip as wide as one is (48 px), where it touches
+  const finger = (p) => phone && page.evaluate((q) => { let m = document.getElementById('l17-finger'); if (!m) { m = document.createElement('div'); m.id = 'l17-finger'; m.style.cssText = 'position:fixed;z-index:99999;pointer-events:none;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:rgba(240,190,160,.8)'; document.body.append(m); } m.style.display = q ? '' : 'none'; if (q) { m.style.left = q[0] + 'px'; m.style.top = q[1] + 'px'; } }, p);
+  const slide = async (a, b) => { await down(a); for (let i = 1; i <= 20; i++) { await to([a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20]); await sleep(25); } await sleep(250); await finger(b); };
   await god('select', '--kind', 'eden:bench', '--area', [x - 7, z - 7, x + 7, z + 7].join(','), '--remove'); await c.fly(x, 1, z, 12); await sleep(3000);
   const eye = phone ? [x, 7, z + 9] : [x, 4.5, z + 8]; await view(eye, [x, 0, z + (phone ? 1.5 : 0)]); await sleep(2500);
   await build('place'); await pickKind('eden:bench'); await sleep(300);
   const P = (r, f) => onScreen(x + r, null, z + f), a = await P(phone ? -0.9 : -1.6, 0), b = await P(phone ? 0.9 : 1.6, -1.2), d = await P(0, phone ? 0.6 : 1);
   if (!phone) { await page.mouse.move(a[0] - 30, a[1]); await page.mouse.move(...a); await sleep(250); await still('1-before-the-click'); }
-  await tap(a); await box(['asked', 'leaving']); await still('2-placed-at-once'); await sleep(2500); await still('3-stands');
+  // the first box of this page: each picture of the page from the tap on, with what the box is then and how long that picture took
+  await page.evaluate(() => { const r = window.__first = [], t0 = performance.now(); let last = t0; const f = () => { const t = performance.now(), b = window.__soulsEntity.scene.getObjectByName('edit-preview'); r.push([Math.round(t - t0), Math.round(t - last), b?.userData.state ?? null, window.__soulsEntity.renderer.info.render.frame]); last = t; if (t - t0 < 2500) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  const early = []; const burst = (async () => { for (let i = 0; i < 8; i++) { const t = Date.now(); await shot(page, join(out, `${tag}-first-${i}.png`)); early.push([t, Date.now(), await page.evaluate(() => window.__soulsEntity.scene.getObjectByName('edit-preview')?.userData.state ?? null)]); } })();
+  const t1 = Date.now(); await tap(a); await burst; facts.first = { tapped: t1, early, frames: await page.evaluate(() => window.__first) }; save(); await sleep(400); await still('2-placed-at-once'); await sleep(2500); await still('3-stands');
   await tap(b); await sleep(2500); await still('4-a-second-one');
   await build('select'); const lift = phone ? 28 : 12, s = [a[0], a[1] - lift]; await tap(s); await sleep(700); await still('5-chosen');
-  await slide(s, d); await still('6-dragged'); await up(); await box(['asked', 'leaving']); await still('7-let-go'); await sleep(1500); await still('8-stands-there');
+  await slide(s, d); await still('6-dragged'); await finger(null); await up(); await box(['asked', 'leaving']); await still('7-let-go'); await sleep(1500); await still('8-stands-there');
   if (phone) for (let i = 0; i < 2; i++) { const q = await page.locator('[data-build-turn="right"]').boundingBox(); await tap([q.x + q.width / 2, q.y + q.height / 2]); await box(['asked', 'leaving']); if (!i) await still('9-turned-at-once'); await sleep(900); }
   else for (let i = 0; i < 2; i++) { await page.keyboard.press(']'); await box(['asked', 'leaving']); if (!i) await still('9-turned-at-once'); await sleep(900); }
   await still('10-turned');
