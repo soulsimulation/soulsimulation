@@ -69,6 +69,7 @@ import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { placeBox, standing } from './camera/places.ts';
 import type { worldArrivalPose } from './arrival-shot.ts';
+import { largestFirst, screenShare } from './arrival-order.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
 import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
@@ -839,8 +840,11 @@ export class WorldEntityLayer {
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
-    const keyOf0 = byId0 && nearKeyOf(byId0), seen = view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
-    const eagerSizes = m0.readPass(() => planEager(snap, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
+    const keyOf0 = byId0 && nearKeyOf(byId0);
+    // #11376: the world seen from above: what takes most of the screen first, whatever its distance (arrival-order.ts)
+    const order = keyOf0 && !this.ring && (pose as { opening?: unknown }).opening ? this.largestFirst(m0, snap.entities, keyOf0, pose) : null, firstOnes = order && new Set(order.list.slice(0, order.first));
+    const seen = firstOnes ? (e: Entity) => firstOnes.has(e) : view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
+    const eagerSizes = m0.readPass(() => planEager(snap, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen, !!order));   // t4-phone: slots remembered per parent
     const wait = waitingThings(), waits = new Set(wait.length ? snap.entities.flatMap((e) => { const d = m0.resolvedDef(e.def); return d?.make.kind === 'mesh' && wait.includes(d.name) ? [d.make.asset] : []; }) : []);   // #10653: mesh.mesh.ts asks for these, if need be; the loading bar does not count on them
     assetBytes.expect(Object.fromEntries(Object.entries(eagerSizes).filter(([sha]) => !waits.has(sha)).map(([sha, n]) => [assetUrl(sha), n])));
     // Phone arrival (lane d3): start the eager GLBs now, nearest first, so they download while the terrain and every
@@ -893,7 +897,7 @@ export class WorldEntityLayer {
       }
       // t4-phone-new: of the near things, those the arrival camera can see (or whose shadow can reach its view) are drawn
       // before the poster; the fill then draws the next things in view, then the near ones behind or beside it (arrival-view.ts)
-      const { list: all, first: nearCount, inView = nearCount } = view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far, inView: undefined };
+      const { list: all, first: nearCount, inView = nearCount } = order ?? (view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far, inView: undefined });
       (window as unknown as { __soulsViewFirst?: unknown }).__soulsViewFirst = { near: far < 0 ? sorted.length : far, seen: nearCount, wedge: view, eager: eagerShas().length, eagerKB: Math.round(Object.values(eagerSizes).reduce((a, b) => a + b, 0) / 1e3) };   // probes
       let waited = 0;   // #8116: a step runs as long as it waited for its turn
       for (let i = 0; i < all.length;) {
@@ -917,6 +921,15 @@ export class WorldEntityLayer {
       const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
       try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
+  }
+  /** #11376: what a phone builds first for the world's overview (arrival-order.ts). */
+  private largestFirst(m: WorldModel, all: readonly Entity[], keyOf: (e: Entity) => NearKey, pose: { eye: readonly number[]; target: readonly number[] }) {
+    const near = progressiveNearM() ?? Infinity, sorted = byDistance(all, keyOf, [pose.target[0], pose.target[2]], [pose.target[0], pose.target[2]]), off = new Map(sorted.map((e, k) => [e, sorted.dist![k]]));
+    const share = (e: Entity) => {
+      const { height, half } = viewSize(m, e); if (!half) return null;
+      try { const p = m.worldPose(e); return screenShare({ x: p.x, z: p.z, a: half[0], b: half[1], yaw: p.yaw, y0: p.y, y1: p.y + height }, pose.eye, pose.target, 45, innerWidth / Math.max(1, innerHeight)); } catch { return null; }
+    };
+    return largestFirst(sorted, (e) => off.get(e)! <= near, (e) => e.in.parent === 'world', share, Number(new URLSearchParams(location.search).get('first')) || PHONE_FIRST);
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
   fill: Promise<void> = Promise.resolve();
@@ -2599,6 +2612,8 @@ function arrivalSeen(m: WorldModel, view: ViewWedge, keyOf: (e: Entity) => NearK
 const ARRIVAL_SHADOW_PER_M = 2, ARRIVAL_SHADOW_MAX_M = 40;
 /** How many things past the near ones the fill orders view-first too (the poster may come while the fill runs). */
 const FILL_AHEAD = 400;
+/** #11376: so many things stand in the overview when a phone's card goes. */
+const PHONE_FIRST = 13;
 function viewSize(m: WorldModel, r: Entity): { reach: number; height: number; half: [number, number] | null } {
   const d = m.resolvedDef(r.def), box = (d as { size?: { box?: unknown } } | undefined)?.size?.box, shaped = !!(r as { shape?: unknown }).shape;
   if (!Array.isArray(box) || box.length !== 3 || !box.every((v) => typeof v === 'number' && Number.isFinite(v))) return { reach: shaped ? 4 : 40, height: 20, half: null };

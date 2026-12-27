@@ -144,7 +144,7 @@ let background: ReturnType<typeof setTimeout> | null = null, running = 0;
 const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a = d && d.make.kind === 'mesh' ? meshLodAsset(d.make as LodMake, d.size.box, distance, scale) : null; return typeof a === 'string' && /^[0-9a-f]{64}$/.test(a) ? [a] : []; };
 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
-export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
+export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean, anyDistance = false): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
   loadQueue.reset(snap.assetBytes); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); latePlaces.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
@@ -179,7 +179,7 @@ export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string
   const order = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!);
   // a desktop always takes its first model; on a phone a model bigger than the budget left never holds the gate (t4-phone-new)
   const pick = new Set<string>(); let bytes = 0;
-  for (const sha of order) { const n = sizes[sha] ?? 0; if (near !== null && ndist.get(sha)! > near) continue; if ((pick.size || PHONE) && (bytes + n > EAGER_BYTES || dist.get(sha)! > NEAR_M * 2)) continue; pick.add(sha); bytes += n; }
+  for (const sha of order) { const n = sizes[sha] ?? 0; if (near !== null && !anyDistance && ndist.get(sha)! > near) continue; if ((pick.size || PHONE) && (bytes + n > EAGER_BYTES || !anyDistance && dist.get(sha)! > NEAR_M * 2)) continue; pick.add(sha); bytes += n; }
   eager = pick; plannedBytes = bytes; plannedEye = eye ?? centre;
   // lane PERF: the arrival card waits for these (or GATE_MS), so a new world opens with what is in front of you drawn
   eagerLeft.clear(); for (const sha of pick) eagerLeft.add(sha);
