@@ -106,7 +106,7 @@
   "assets/main.css": {"files":1,"bytes":90517,"gzip":16442},
   "assets/main.js": {"files":1,"bytes":718238,"gzip":243622},
   "assets/material.js": {"files":1,"bytes":3600,"gzip":1538},
-  "assets/materials.js": {"files":1,"bytes":528569,"gzip":191001},
+  "assets/materials.js": {"files":1,"bytes":559862,"gzip":210416},
   "assets/member-turns.js": {"files":1,"bytes":2842,"gzip":1352},
   "assets/mesh-lod.worker.js": {"files":1,"bytes":54688,"gzip":19564},
   "assets/meshopt_simplifier.js": {"files":1,"bytes":53612,"gzip":19011},
