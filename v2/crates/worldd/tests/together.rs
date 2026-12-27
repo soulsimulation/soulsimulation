@@ -3851,3 +3851,76 @@ fn twenty_in_rows(plain: &str, spacing: i64, accept_at: impl Fn(u64) -> i64) {
     );
     run.stop();
 }
+
+/// #11347: a member with no place to go to is left where it stands, and the moves begin in that tick, not at the next
+/// order for an activity. Souls 1 and 2 stand 8 m apart, farther from the middle than a wave's 3 m, and wave from there.
+#[test]
+fn i11347_two_left_where_they_stand_wave_at_once() {
+    let run = serve("greet-afar");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let to = walk_to(at(1).x, at(1).z + 8_000_000);
+    b.act("eden:walk", Some(ground()), &[(1, to)])
+        .expect("Soul 2 walks off");
+    let stood = [run.last(1).0, run.last(2).0];
+    assert!(
+        apart(stood[0], stood[1]) > 7_000_000,
+        "far apart: {stood:?}"
+    );
+    let offered = a
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(WAVE)))),
+                (2, Value::Text(name("eden:one"))),
+                (3, Value::Array(vec![soul(2).to_value()])),
+            ],
+        )
+        .expect("offered");
+    let greeting = run.created(&offered);
+    let yes = b
+        .act("activity:accept", Some(greeting), &[])
+        .expect("accepted from where it stands");
+    let at = run.at_seq(yes[0]);
+    // No further order is given: both wave within a second of the yes.
+    std::thread::sleep(Duration::from_millis(1_500));
+    let begun: Vec<(Id, Micros)> = (run.starts(greeting).into_iter())
+        .map(|(body, start)| (body, start - at))
+        .collect();
+    println!("i11347: the waves begin after {begun:?} µs");
+    let who: BTreeSet<Id> = begun.iter().map(|b| b.0).collect();
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both wave");
+    assert!(begun.iter().all(|b| b.1 <= 1_000_000), "at once: {begun:?}");
+    assert_eq!([run.last(1).0, run.last(2).0], stood, "nobody walks");
+    run.stop();
+}
+
+/// A dance goes on over a restart by itself: Souls 1 and 2 dance on the beat, the world starts again and nobody gives an
+/// order; both dance again within 2 s.
+#[test]
+fn two_dance_on_after_a_restart_without_an_order() {
+    let run = serve("dance-restart");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let dance = run.created(&a.offer(DANCE, 2).expect("offered"));
+    b.act("activity:accept", Some(dance), &[]).expect("accepted");
+    std::thread::sleep(Duration::from_millis(3_000));
+    let before = run.starts(dance);
+    assert!(before.len() >= 2, "both dance: {before:?}");
+    let Run { world, store, path } = run;
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    let run = serve_on("dance-restart-2", store);
+    let mut after = Vec::new();
+    for tenth in 1..=100 {
+        std::thread::sleep(Duration::from_millis(100));
+        after = run.starts(dance).split_off(before.len());
+        if after.len() >= 2 {
+            println!("dance: both dance again {tenth}00 ms after the restart");
+            break;
+        }
+    }
+    let who: BTreeSet<Id> = after.iter().map(|s| s.0).collect();
+    println!("dance: {} starts before, {} after; {} left", before.len(), after.len(), run.lefts());
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
+    run.stop();
+}
