@@ -35,6 +35,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
+import type { Unders } from './plate-thing.ts';
 import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
@@ -338,10 +339,10 @@ export class TakePeople {
   catchUp():string[]{const late=this.humans.catchUp();if(late.length)this.comps.attachHeld(this.humans);return late;}
   posedOnLastDraw(id:string):boolean{return this.humans.posedOnLastDraw(id);}
   contactDiagnostics(){return this.humans.bones();}
-  private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>={};
+  private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean;under?:Unders}>={};
   /** Native world-space palms sampled by the page at this exact depicted body clock. */
   private nativeCarryOwner:((id:string,fromSeconds:number,toSeconds:number)=>boolean)|undefined;
-  setNativeCarry(contacts:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>,owner?:((id:string,fromSeconds:number,toSeconds:number)=>boolean)){this.nativeCarry=contacts;this.nativeCarryOwner=owner;this.stoops=stoopsOf(contacts);}
+  setNativeCarry(contacts:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean;under?:Unders}>,owner?:((id:string,fromSeconds:number,toSeconds:number)=>boolean)){this.nativeCarry=contacts;this.nativeCarryOwner=owner;this.stoops=stoopsOf(contacts);}
   /** #6499: which bodies are on their way down to a load or up from one. */
   private stoops:ReadonlyMap<string,Stoop>=new Map();
 
@@ -1171,7 +1172,7 @@ export class TakePeople {
       if((nativeCarry||stoop)&&!hasHandOwner(person)&&!person.partner&&!person.shore&&!person.seatHeight&&person.baseActivity!=='sit'&&!/^(sit|sleep|lie|bench-press)(-|$)/.test(person.activity??'')){
         if(stoop)person.stoop=stoop;
         if(nativeCarry&&(nativeCarry.weight>0||!stoop)){ // a body on its way with no hand on the load is no carrier yet
-          person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;person.load=nativeCarry.load;
+          person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;person.load=nativeCarry.load;if(nativeCarry.under)person.under=nativeCarry.under;
           e.state.nativeCarry=true;
           if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
         }

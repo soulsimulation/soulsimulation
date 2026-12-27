@@ -99,6 +99,11 @@ v2 adapter turns the engine's public stream into that frame's input.
    fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
    thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
    sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
+   Where a hand in a carry is on a flat piece of its load (`plate-thing.ts` reads it from the shape the entry draws), the piece
+   lies about level and the arm's shoulder is under it, the palm lies flat on the underside with the fingers open
+   (`hands-under.ts`). **A stand-in:** the world names one point for a hand, at the piece's edge and half its thickness, and
+   neither the face it is on nor which way the palm looks; so the page moves the palm up to 9 cm in from the edge. A load
+   at the hip or one that stands is held as the world says it.
    A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
    The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place

@@ -7,9 +7,13 @@ import {nameOf,thingWords,type Load} from './doing.ts';
 import {setCarryHeading} from './carry-heading.ts';
 import type {CarryObservation,RecordedCarry} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
+import {underBetween,underOf,type Under,type Unders} from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
-export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean};
+export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean;/** the underside of the flat piece each hand is on (hands-under.ts) */under?:Unders};
+/** That underside for a hold's two hand points, in their order; none where the load has no flat piece there. */
+const undersOf=(source:CarriedParts,kind:string,pose:NativePose,handsUm:readonly(readonly number[])[]):(Under|null)[]=>handsUm.map(p=>{const plate=source.plateAt(kind,p);return plate&&underOf(plate,q=>worldPoint(pose,q.map(v=>v*1000)as[number,number,number]));});
+const sides=(u:(Under|null)[],order:readonly number[])=>u[0]||u[1]?{under:{left:u[order[0]],right:u[order[1]]}}:{};
 export type CarryPageFrame={at:number;loads:Record<string,NativePose>;bodies:Record<string,NativeCarryBody>;observations:CarryObservation[];preparations:CarryGrips[];contactStates:ReturnType<CarriedParts['recorded']['contactStates']>;phaseHistory:Record<string,CarryGrips[]>;evidence:Record<string,ReturnType<CarriedParts['recorded']['evidence']>>;errors:string[]};
 /** #6499: what a page's `bodies` were read from, for who draws them and needs more of the record than the holds of that moment (stoop.ts). */
 export type CarriersRead={bodies:Record<string,NativeCarryBody>;records:CarriedParts['recorded'];at:number;byBody:ReadonlyMap<string,string>;unsure:ReadonlySet<string>};
@@ -52,16 +56,16 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
    const points=h.handsUm.map(p=>worldPoint(o.pose!,p));
    if(ambiguous.has(entity)||released&&bodies[entity])continue;
    if(bodies[entity]){errors.push('ambiguous-carrier:'+h.body);delete bodies[entity];ambiguous.add(entity);continue;}
-   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,...(g.untilUs!==undefined?{untilUs:g.untilUs}:{}),hands:{left:points[order[0]],right:points[order[1]]},order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight};
+   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,...(g.untilUs!==undefined?{untilUs:g.untilUs}:{}),hands:{left:points[order[0]],right:points[order[1]]},order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,...sides(undersOf(source,n.kind,o.pose!,h.handsUm),order)};
   }
  }
  const preparing=records.preparing(at);
  for(const{grips:g,holds}of preparing){const pose=records.pose(g.load,at);if(!pose){errors.push('prepare-load-frame:'+g.load);continue;}const n=records.nodeAt(g.load,at);if(!n){errors.push('prepare-load-node:'+g.load);continue;}
   loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=pose;evidence[g.load]=records.evidence(g.load,at);
   for(const h of holds){const entity=byBody.get(h.body),existing=entity?bodies[entity]:null;if(!entity||existing&&existing.phase!=='souls:released'||ambiguous.has(entity))continue;const choice=records.drawingAssignment(g,h.body,at,false),order=choice?.order;if(!order||!choice){errors.push('prepare-carrier-frame:'+h.body);continue;}const points=h.handsUm.map(p=>worldPoint(pose,p)),release=records.releaseBefore(h.body,at),prior=release&&release.sinceUs+300000>g.sinceUs-300000?release:null,start=Math.max(g.sinceUs-300000,prior?.sinceUs??-Infinity),u=Math.max(0,Math.min(1,(at-start)/(g.sinceUs-start))),blend=u*u*(3-2*u);
-   const hands:CarryHands={left:points[order[0]],right:points[order[1]]};let weight=blend;
-   if(prior){const oldPose=records.pose(prior.load,at),oldOrder=records.anatomical(prior,h.body),old=prior.holds[0];if(!oldPose||!oldOrder){errors.push('prepare-release-frame:'+h.body);continue;}const oldPoints=old.handsUm.map(p=>worldPoint(oldPose,p)),releaseWeight=Math.max(0,1-(at-prior.sinceUs)/300000);weight=releaseWeight+(1-releaseWeight)*blend;for(const[side,i]of[['left',0],['right',1]]as const)hands[side]=oldPoints[oldOrder[i]].map((n,k)=>n+(hands[side][k]-n)*blend)as[number,number,number];}
-   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true};
+   const hands:CarryHands={left:points[order[0]],right:points[order[1]]};let weight=blend,under=undersOf(source,n.kind,pose,h.handsUm);
+   if(prior){const oldPose=records.pose(prior.load,at),oldOrder=records.anatomical(prior,h.body),old=prior.holds[0];if(!oldPose||!oldOrder){errors.push('prepare-release-frame:'+h.body);continue;}const oldPoints=old.handsUm.map(p=>worldPoint(oldPose,p)),releaseWeight=Math.max(0,1-(at-prior.sinceUs)/300000);weight=releaseWeight+(1-releaseWeight)*blend;const left=records.nodeAt(prior.load,at),was=left?undersOf(source,left.kind,oldPose,old.handsUm):[null,null],now=under;under=[];for(const i of [0,1])under[order[i]]=underBetween(was[oldOrder[i]],now[order[i]],blend);for(const[side,i]of[['left',0],['right',1]]as const)hands[side]=oldPoints[oldOrder[i]].map((n,k)=>n+(hands[side][k]-n)*blend)as[number,number,number];}
+   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true,...sides(under,order)};
   }
  }
  readFrom.set(bodies,{bodies,records,at,byBody,unsure:ambiguous});
