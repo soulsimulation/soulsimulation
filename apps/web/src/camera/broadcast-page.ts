@@ -29,6 +29,8 @@ export type StageRound = { round: Step; lead: string; souls: string[] };
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
+/** Told or listened to: a talk goes on. */
+const TALKS = /^(talk|tell|listen)/;
 /** #6510: what a walking body is drawn doing. */
 const WALKING = /^(mars:)?(walk|jog|run|stroll)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -189,7 +191,9 @@ export class BroadcastStage {
     const on = this.moved, does = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.activity;
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
-    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}) };
+    // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
+    const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
+    if (asked && first) input.first = { p: first, share: SHARES[asked.scale], ...(lost ? { out: true } : {}), ...(busy ? { busy: true } : {}) };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
