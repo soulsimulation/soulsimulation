@@ -1030,7 +1030,7 @@ impl Engine {
         };
         let c = &b.runner.controller;
         let next = match self.on_route(t, c, crew, errand, (front, back), now) {
-            Next::Free => self.way_there(t, c, crew, errand, (front, back), (to, face)),
+            Next::Free => self.way_there(t, c, (crew, now), errand, (front, back), (to, face)),
             next => next,
         };
         let (point, face) = match next {

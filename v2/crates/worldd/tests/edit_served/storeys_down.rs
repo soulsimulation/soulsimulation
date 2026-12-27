@@ -1544,6 +1544,13 @@ fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
     shade_goes_up("11082-shade-up-stays", IN_A_BENTS_PLACE, Past::Stays(0));
 }
 
+/// On the straight way of its first bent, and nowhere that a part goes: with one who stays there no less than all of it
+/// goes up, round them. Before, each walk ended at them, and nothing stood.
+#[test]
+fn i11082_a_shade_goes_up_past_one_who_stays_on_a_bents_way() {
+    shade_goes_up("11082-shade-up-way", (-3_000, -2_200), Past::Stays(4));
+}
+
 #[test]
 fn i11082_a_shade_goes_up_where_one_sits_on_the_ground() {
     shade_goes_up("11082-shade-up-sits", IN_A_BENTS_PLACE, Past::Sits);
