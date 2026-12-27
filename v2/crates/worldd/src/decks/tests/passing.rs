@@ -250,6 +250,23 @@ fn it_stays_open_between_two_who_are_close() {
     assert!(z < 62_000, "the second is in: {z}");
 }
 
+/// One that turns back in front of it, once it stands open: it shuts again, and through nobody.
+#[test]
+fn it_shuts_when_one_turns_back() {
+    let mut w = Walk::new();
+    w.send(1, BEFORE, MIDDLE);
+    while !w.says(OPENS) {
+        w.step();
+    }
+    let [_, z] = w.at(1);
+    assert!(z > 65_000, "it is not there yet: {z}");
+    w.send(1, BEFORE, BEFORE);
+    w.go(4_000_000, never_through_a_leaf);
+    let turns: Vec<bool> = w.turns.iter().map(|t| t.1).collect();
+    assert_eq!(turns, [true, false], "{:?}", w.turns);
+    assert!(!w.says(F_IN_PASSING));
+}
+
 /// One that stops where its leaf turns: it stays open for as long as that one stands there, and shuts once it has gone.
 #[test]
 fn it_never_shuts_on_somebody_in_it() {
