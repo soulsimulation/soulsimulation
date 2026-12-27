@@ -6,6 +6,7 @@
 //! it was. A height a creator gives on purpose stays as given.
 use super::*;
 use sim::ground::scene::{F_PLACE_OF, F_WATER_LEVEL};
+use std::collections::BTreeSet;
 
 /// The pond's edges, least and most x and z, m; how far from them it is shallow, m; how deep its bed is, mm.
 const POND: [i32; 4] = [8, 48, -125, -80];
