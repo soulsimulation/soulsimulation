@@ -188,6 +188,48 @@ fn laid(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
         .collect()
 }
 
+/// Whether the box `b` (µm) meets the solid's outline `ring`, whose bounds it lies within: no edge of the outline has
+/// it all on its far side.
+fn under_it(ring: &[Xz; 4], [x, z, u, v]: [i64; 4]) -> bool {
+    (0..4).all(|k| {
+        let (a, b) = (ring[k], ring[(k + 1) % 4]);
+        let n = [i128::from(b[1] - a[1]), i128::from(a[0] - b[0])];
+        let along = |p: &Xz| n[0] * i128::from(p[0]) + n[1] * i128::from(p[1]);
+        let span = |of: [Xz; 4]| {
+            let on = of.map(|p| along(&p));
+            on.into_iter()
+                .fold((i128::MAX, i128::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        let (own, its) = (span(*ring), span([[x, z], [u, z], [u, v], [x, v]]));
+        own.0 <= its.1 && its.0 <= own.1
+    })
+}
+
+/// Whether the ground under a solid's own outline lies more than a stride below its top somewhere about the square
+/// `sq`: over it a body does not step (#11437). A post that lies on a slope is stepped over, and then the lower
+/// ground beside it is no reason to keep off, whatever its height from 0. The outline `bb` a body keeps off (mm)
+/// reaches past the solid's own, so the solid is read that far past the square too: what it takes beside a seam
+/// between two squares is the same on both.
+fn stands_over(t: &Terrain, solid: &Solid, bb: [i32; 4], sq: Square) -> bool {
+    let (xs, zs) = (solid.ring.map(|p| p[0]), solid.ring.map(|p| p[1]));
+    let least = |v: [i64; 4]| v.into_iter().fold(i64::MAX, i64::min);
+    let most = |v: [i64; 4]| v.into_iter().fold(i64::MIN, i64::max);
+    let own = [least(xs), least(zs), most(xs), most(zs)];
+    let bb = bb.map(|x| i64::from(x) * 1000);
+    let past = (own[0] - bb[0])
+        .max(own[1] - bb[1])
+        .max(bb[2] - own[2])
+        .max(bb[3] - own[3]);
+    let [x, z, u, v] = window(sq);
+    let mut found = false;
+    if let Some(about) = overlap([x - past, z - past, u + past, v + past], own) {
+        t.between(about, (i64::MIN, solid.y1 - scene::STRIDE), |b| {
+            found = found || under_it(&solid.ring, b);
+        });
+    }
+    found
+}
+
 /// What a solid over ground below 0 takes from the square `sq` though its top lies no higher than a step over 0
 /// (#11437): the cut measures it from 0, and there it is a thing at the feet of who stands at 0, a rail 1 m over a dry
 /// hollow 2 m deep too. The ground under it says what it is: its outline `ring` (grown, with its bounds) is a limit
@@ -308,13 +350,15 @@ impl Headroom {
         // same, in the same order.
         let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
         let mut outlines: HashMap<&[P], usize> = HashMap::new();
-        for ((ring, _, _, bb, round, contour, _), solid) in boxes.iter().zip(&s.solids) {
+        for ((ring, under, top, bb, round, contour, _), solid) in boxes.iter().zip(&s.solids) {
             if !*contour {
-                if let Some(t) = s.terrain.as_ref().filter(|_| *round && solid.y1 <= LOW) {
+                // One no top carries, unless every square is cut round its whole outline already.
+                let asked = *round && solid.y1 <= LOW && !blocks(*under, *top, *round, 0);
+                if let Some(t) = s.terrain.as_ref().filter(|_| asked) {
                     for sq in squares(*bb) {
                         let near = nearby.get(&sq).into_iter().flatten().map(|&k| &faces[k]);
                         let lowest = *floors.entry(sq).or_insert_with(|| t.lowest(window(sq)));
-                        if lowest < solid.y1 - LOW {
+                        if lowest < solid.y1 - scene::STRIDE && stands_over(t, solid, *bb, sq) {
                             let sunk = sunk((ring, *bb), solid, near.collect(), waters, sq);
                             if !sunk.is_empty() {
                                 Arc::make_mut(out.0.entry(sq).or_default()).extend(sunk);
@@ -843,6 +887,59 @@ mod tests {
             }
         }
         assert!(shut > 100 && high > 100, "{shut} shut, {high} under roofs");
+    }
+
+    /// #11437: a post that lies on a slope is stepped over 3 m below 0 as 3 m above it, along the slope or down it,
+    /// whichever way both are turned: the same pieces are left of the ground. Along the slope it takes nothing.
+    #[test]
+    fn i11437_a_post_lying_on_a_slope_takes_the_same_below_0_as_above_it() {
+        let turned = |deg: i64, [x, z]: [i64; 2]| match deg {
+            0 => [x, z],
+            _ => [(x - z) * 7_071 / 10_000, (x + z) * 7_071 / 10_000],
+        };
+        for (percent, deg) in [5, 10, 15].into_iter().flat_map(|p| [(p, 0), (p, 45)]) {
+            // The land rises along z, turned.
+            let up = turned(deg, [0, 10_000]);
+            let rise = |x: i64, z: i64| (x * up[0] + z * up[1]) / 10_000 * percent / 100;
+            let left = |foot: i64, post: Option<bool>| {
+                let mut s = Scene {
+                    open: true,
+                    terrain: Some(Terrain::shaped(|x, z| foot + rise(x, z))),
+                    ..Scene::default()
+                };
+                // 89 mm square and 2.4 m long, its middle on the land and on a seam between two squares.
+                for loose in [true, false].into_iter().filter(|_| post.is_some()) {
+                    let (l, w) = (1_200_000, 44_500);
+                    let (a, b) = if post == Some(true) { (l, w) } else { (w, l) };
+                    let x = if loose { 0 } else { 6_000_000 };
+                    let ring = [[-a, -b], [a, -b], [a, b], [-a, b]].map(|p| {
+                        let p = turned(deg, p);
+                        [p[0] + x, p[1]]
+                    });
+                    let y0 = foot + rise(x, 0);
+                    s.solids.push(scene::Solid {
+                        ring,
+                        y0,
+                        y1: y0 + 89_000,
+                        loose,
+                        lying: loose,
+                    });
+                }
+                let open = OpenGround::of_scene(&s, 280).expect("the ground is prepared");
+                let squares = [(-1, -1), (0, -1), (-1, 0), (0, 0)];
+                squares.map(|(i, j)| {
+                    let pieces = open.cut_square(i, j).pieces;
+                    pieces.into_iter().map(|p| p.outline).collect::<Vec<_>>()
+                })
+            };
+            let what = format!("a slope of {percent} %, turned {deg} degrees");
+            let (low, high) = (-3_000_000, 3_000_000);
+            assert_eq!(left(low, Some(true)), left(low, None), "along {what}");
+            for along in [true, false] {
+                let (below, above) = (left(low, Some(along)), left(high, Some(along)));
+                assert_eq!(below, above, "{what}, along it {along}");
+            }
+        }
     }
 
     /// The same over whole worlds, in every body size, with what a higher head's question costs. `WORLD_FACTS` names

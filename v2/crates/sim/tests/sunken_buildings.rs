@@ -378,13 +378,14 @@ fn crossed(
         .map_err(|e| format!("{}: {}", e.name, e.detail))
 }
 
-/// Four rails 100 mm thick round the middle, 3 m from it, their undersides at `y`.
-fn pen(y: i64) -> [[i64; 7]; 4] {
+/// Four rails `thick` round the middle, 3 m from it, their undersides at `y`, mm.
+fn pen(y: i64, thick: i64) -> [[i64; 7]; 4] {
+    let top = y + thick;
     [
-        [0, 3_000, 3_100, 50, 0, y, y + 100],
-        [0, -3_000, 3_100, 50, 0, y, y + 100],
-        [3_000, 0, 50, 3_100, 0, y, y + 100],
-        [-3_000, 0, 50, 3_100, 0, y, y + 100],
+        [0, 3_000, 3_100, 50, 0, y, top],
+        [0, -3_000, 3_100, 50, 0, y, top],
+        [3_000, 0, 50, 3_100, 0, y, top],
+        [-3_000, 0, 50, 3_100, 0, y, top],
     ]
 }
 
@@ -392,13 +393,22 @@ fn pen(y: i64) -> [[i64; 7]; 4] {
 #[test]
 fn i11437_a_single_rail_stops_a_body_in_a_hollow_as_on_level_ground() {
     let mut wrong = Vec::new();
-    for foot in [0, -300, -500, -700, -1_000, -1_500, -2_000, -3_000, -4_300] {
+    for foot in [0, -200, -250, -300, -500, -700, -1_000, -1_500, -2_000, -3_000, -4_300] {
         let land = level_to(foot as i32);
-        for (over, open) in [(100, false), (900, false), (1_700, false), (1_900, true)] {
-            let went = crossed(&pen(foot + over), &[], &land, [YARD, [0, 0]]);
+        // Lying on the ground one is stepped over up to 110 mm, and thicker or raised it is not.
+        for (over, thick, open) in [
+            (0, 100, true),
+            (0, 120, false),
+            (130, 50, false),
+            (100, 100, false),
+            (900, 100, false),
+            (1_700, 100, false),
+            (1_900, 100, true),
+        ] {
+            let went = crossed(&pen(foot + over, thick), &[], &land, [YARD, [0, 0]]);
             if went.is_ok() != open {
                 wrong.push(format!(
-                    "a rail {over} mm over ground at {foot} mm: {went:?}"
+                    "a rail {thick} mm thick, {over} mm over ground at {foot} mm: {went:?}"
                 ));
             }
         }
