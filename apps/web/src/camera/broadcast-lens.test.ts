@@ -539,3 +539,26 @@ test('a Soul whose head is hidden from everywhere by what is right about it is f
   }
   const [p] = bodyPoints([0, 0, 0], 1.75, [0, 1.61, 5], 0.5); assert.ok(Math.abs(Math.hypot(p[0], p[1] - 1.61, p[2] - 5) - 4.5) < 0.01, 'half a metre nearer to the lens');
 });
+
+test('#10945: a wide of something going on shows its first Soul at a quarter of the frame at least while its director stays, all of them in the picture; without one it is as it was', async () => {
+  const { BroadcastStage, sequences } = await page(), cast: Record<string, Vec3> = { a: [0, 0, 0], b: [1.6, 0, 0.8], c: [0.2, 0, 1.9] }, ids = Object.keys(cast);
+  const wides = async (seed: number, stays: boolean) => {
+    const stage = new BroadcastStage(seed, await sequences(seed)), out: { share: number; whole: boolean }[] = []; let eye: Vec3 = [30, 6, 30], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity;
+    for (let i = 0; i < 30 * 90; i++) {
+      const t = i / 30, o = stage.shot({ key: 'scene:a', focus: 'a', members: ids, tier: 1, ...(stays ? { stays: true as const, held: t - cutAt } : {}) }, { id: 'a', entities: Object.fromEntries(ids.map((id) => [id, { p: cast[id], yaw: 0, activity: 'dance' }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!o || o === 'reject' || !('pose' in o)) continue;
+      const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) cutAt = t;
+      if (p.cut && o.scale === 'W') { const d = look.map((x, k) => x - eye[k]), n = Math.hypot(...d), z = [cast.a[0] - eye[0], .875 - eye[1], cast.a[2] - eye[2]].reduce((s, x, k) => s + x * d[k] / n, 0);
+        out.push({ share: 1.75 / (2 * z * Math.tan(shown * Math.PI / 360)), whole: ids.every((id) => onScreen(eye, look, shown, 16 / 9, cast[id]) && onScreen(eye, look, shown, 16 / 9, [cast[id][0], 1.75, cast[id][2]])) }); }
+    }
+    return out;
+  };
+  let small = 0; for (let seed = 1; seed <= 5; seed++) {
+    const on = await wides(seed, true); assert.ok(on.length > 0 && on.every((x) => x.share >= 0.25 && x.whole), `seed ${seed}: ${on.map((x) => `${(100 * x.share).toFixed(0)} %${x.whole ? '' : ' cropped'}`)}`);
+    small += (await wides(seed, false)).filter((x) => x.share < 0.25).length;
+  }
+  assert.ok(small > 0, 'the wides of automatic are its own');
+  // (those who stand far apart are all in the picture first)
+  const m = new Lens(), far = [[0, 0, 0], [-6, 0, 0], [6, 0, 0]] as Vec3[], o = m.apply({ t: 0, pose: { eye: [0, 1.6, 10], look: [0, 1, 0], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'W', move: 'still', least: 0.27 } });
+  assert.ok(far.every((p) => onScreen([0, 1.6, 10], o.look, o.fov, 16 / 9, p)), `${o.fov}`);
+});

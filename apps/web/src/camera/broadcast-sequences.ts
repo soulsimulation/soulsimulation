@@ -661,7 +661,8 @@ export class Lens extends Moves {
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
     // (indoors never wider than leaves it the share `tall`; a Soul that would be cropped opens it: `right`)
-    if (a.scale === 'W') return Math.min(this.cap(m), m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max, m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
+    // (#10945: where something goes on they are large enough to see what: `least`)
+    if (a.scale === 'W') return Math.min(this.cap(m), a.least && m.souls.length ? this.fill(m, a.least, look) : SCALES.max, m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max, m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
     return a.scale === 'C' ? this.fill(m, SCALES.C, look, SCALES.close) : this.fill(m, SCALES.M, look);
   }
   /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
