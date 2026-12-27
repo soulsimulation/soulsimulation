@@ -65,6 +65,21 @@ test('sitting down, waking and walking off at once are drawn without a jump, als
   views.clear();
 });
 
+// #11333
+test('walking off or talking as it wakes, sitting down and getting up, its feet stay on its legs: no further off than the clips have them', () => {
+  setHumanGround(() => 0);
+  const views = people(), end = new Map<string, THREE.Vector3>(), apart = { off: 0, talks: 0, curls: 0, wakes: 0 };
+  const feet = (each: (side: string, shin: THREE.Object3D, foot: THREE.Vector3) => void) => { const body = views.bodyObject('Wren')!, bone = new Map<string, THREE.Object3D>(); body.updateMatrixWorld(true); body.traverse((o) => { if ((o as THREE.Bone).isBone) bone.set(o.name, o); }); for (const s of ['L', 'R']) each(s, bone.get(`LowerLeg${s}`)!, bone.get(`Foot${s}`)!.getWorldPosition(new THREE.Vector3())); };
+  views.setFrame([sample('Wren', 'idle', 60, 'idle')], 50); views.render(1); feet((s, shin, foot) => end.set(s, shin.worldToLocal(foot)));
+  for (const [how, was, act, from, to] of [['off', 'sleep', 'walk', 0, .8], ['talks', 'sleep', 'talk', 0, .6], ['curls', 'idle', 'sleep', 1.3, 3], ['wakes', 'sleep', 'get-up', 0, .5]] as const) for (let k = Math.round(from * 60); k < to * 60; k++) {
+    const t = k / 60, gone = act === 'walk' ? 1.3 * Math.max(0, t - .1) : 0;
+    views.setFrame([{ ...sample('Wren', act, t, was), prevActivityDuration: 60, p: [gone, 0, 0], ...(act === 'walk' ? { walk: Math.min(1, t / .2), walkDist: gone } : {}) }], 100 + t); views.render(1);
+    feet((s, shin, foot) => { apart[how] = Math.max(apart[how], foot.distanceTo(shin.localToWorld(end.get(s)!.clone()))); });
+  }
+  views.clear();
+  for (const [how, far] of Object.entries(apart)) assert.ok(far < .07, `${how}: a foot is ${(far * 100).toFixed(1)} cm from its shin`);
+});
+
 test('asleep its seat lies on the ground, broad, and both soles stand on it, level or sloping: no part of the three hovers', () => {
   for (const slope of [0, .2]) for (const id of ['Wren', 'Juno', 'Otis']) {
     setHumanGround((x) => x * slope);

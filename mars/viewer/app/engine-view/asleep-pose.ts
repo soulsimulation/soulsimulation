@@ -56,7 +56,7 @@ function curl(b: AsleepBody, id: string, seconds: number, weight: number, need: 
   const { spine, legs, arms } = b;
   const bones = [spine.body, spine.hips, spine.abdomen, spine.torso, spine.head, ...arms.flatMap((a) => [a.shoulder, a.upper, a.lower, a.hand]), ...legs.flatMap((l) => [l.upper, l.lower, l.foot])].filter((o): o is THREE.Object3D => !!o);
   const was = bones.map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() }));
-  b.holder.updateMatrixWorld(true);
+  b.holder.updateMatrixWorld(true); const had = legs.map((l) => ankleLocal(l));
   for (const o of bones) { const m = b.made.get(o); if (m) { o.position.copy(m.p); o.quaternion.copy(m.q); } }
   b.holder.updateMatrixWorld(true);
   const at = (o: THREE.Object3D) => o.getWorldPosition(V());
@@ -98,6 +98,12 @@ function curl(b: AsleepBody, id: string, seconds: number, weight: number, need: 
     armTo(arm, over.clone().addScaledVector(out, -.12 * b.tall), 1, .97, b.holder, out.clone().addScaledVector(UP, -.3));
   }
   b.holder.updateMatrixWorld(true); rise(Math.max(0, need('limbs')));
-  if (weight < 1) for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+  if (weight < 1) {
+    for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+    b.holder.updateMatrixWorld(true);
+    // a foot is no part of its shin's chain: between the two poses each goes its own way, so the leg reaches for its foot, the knee where it bends by
+    // itself; as far from the shin's end as the two poses have it (a clip's own feet are up to 6 cm off), so that nothing twitches as this begins or ends
+    legs.forEach((leg, i) => { const goal = at(leg.foot), hip = at(leg.upper); legTo(leg, had[i].lerp(ankles[i], weight), goal, at(leg.lower).sub(hip.add(goal).multiplyScalar(.5)), .9999); });
+  }
   b.holder.updateMatrixWorld(true);
 }
