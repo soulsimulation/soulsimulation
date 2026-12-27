@@ -42,6 +42,9 @@ const BACK_NEAR: i64 = 3 * AT_SPOT;
 /// How far a crew may be from its last pose, its back from its place behind the front and its front from its point, before
 /// it turns and goes there once more, µm: a part is set in from the very spot that was worked out for it.
 const SQUARE: i64 = 10_000;
+/// How far from what a crew builds those who lie there are read, µm: past where its parts lie, and always the same, so that
+/// nobody who lies down at the other end of the ground costs a crew one of its searches.
+const LIE_ABOUT: i64 = 50_000_000;
 
 /// A crew's way to be searched off the clock: asked by crew `crew` as its `number`th question of the engine.
 pub struct CrewAsk {
@@ -229,8 +232,9 @@ impl Engine {
     }
 
     /// The bodies on `ground` that hold something in place and stand still while they do, or that keep their place in the
-    /// way of `crew`'s build after it asked them aside, or that lie, awake or asleep, but those of `crew`. Of one in a place
-    /// of a thing, where that is on the ground.
+    /// way of `crew`'s build after it asked them aside, or that lie, awake or asleep, within [`LIE_ABOUT`] of what it
+    /// builds, but those of `crew`. Of one in a place of a thing, where that is on the ground; none in a thing under way,
+    /// whose place is another at every tick: each step of the crew stops for them.
     pub(super) fn standing(
         &self,
         tree: &Tree,
@@ -258,13 +262,26 @@ impl Engine {
                 .is_some_and(|h| h.of(b).is_some())
         };
         let lies = |b: Id| c.input(b).is_some_and(|i| i.stance == Stance::Lie);
+        let site = super::goal_of(tree, crew).and_then(|(plan, _)| {
+            let n = tree.node(tree.handle(plan)?)?;
+            n.place().filter(|_| n.parent() == Some(ground))
+        });
+        let points = self.slot_points();
         let stands = |b: &sim::mover::Body| {
             let still = b.linear == Vec3::ZERO && !mine.iter().any(|m| m.body == b.id);
             if !still || !(keeps(b.id) || holds(b.id) || lies(b.id)) {
                 return None;
             }
-            let (on, mut points) = sim::host::met(c, b)?;
-            let at = points.next().filter(|_| on == ground)?;
+            let (on, mut met) = sim::host::met(c, b)?;
+            let at = met.next().filter(|_| on == ground)?;
+            let near = |p: &replica::tree::Place| super::apart(p.position, at) <= LIE_ABOUT;
+            let place = |thing, slot| points(tree, thing, slot);
+            let rests = || sim::setdown::rests(tree, b.pose.frame, &place, now);
+            if b.pose.frame.slot.is_some() && !rests()
+                || !(keeps(b.id) || holds(b.id) || site.as_ref().is_none_or(near))
+            {
+                return None;
+            }
             // As much room as each step of the crew keeps from them.
             let beyond = super::carry_room::beyond(c, b)?;
             let near = (mine.iter())
