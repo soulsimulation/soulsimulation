@@ -40,19 +40,20 @@ function cloth() {
 }
 /** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed.
  *  `far`: as a running world had it (27 Dec, Eden's bed, whose stand is 0.68 m from the place): lying down begins 0.99 m from it, and one is set down 1.34 m from it.
- *  `at`: the place of the thing they lie in, its first if not said; `taken`: those somebody else lies in; `cut`: they give lying down up so long after its start, and the world glides them back in half a second. */
-function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], cut }: { at?: string; taken?: string[]; cut?: number } = {}) {
+ *  `at`: the place of the thing they lie in, its first if not said; `taken`: those somebody else lies in; `beside`: the place whose stand they come to, if another; `cut`: they give lying down up so long after its start, and the world glides them back in half a second. */
+function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], beside, cut }: { at?: string; taken?: string[]; beside?: string; cut?: number } = {}) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
-  const names = Object.keys(thing.slots), row = (name: string) => names.indexOf(name) + 1, own = named ?? names[0], slot = thing.slots[own] as any, side = thing.points[slot.stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
-  const [px, , pz] = slot.at_mm.map((v: number) => v * 1000), from = (m: number) => { const k = far ? m * 1e6 / Math.hypot(bx - px, bz - pz) : 1; return [Math.round(px + (bx - px) * k), 0, Math.round(pz + (bz - pz) * k)] as const; }, stand = from(.99), land = from(1.34), [sx, , sz] = stand, lies = far ? 1.1 : .9, lands = far ? 1.43 : .6;
+  const names = Object.keys(thing.slots), row = (name: string) => names.indexOf(name) + 1, own = named ?? names[0], slot = thing.slots[own] as any, side = thing.points[thing.slots[beside ?? own].stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
+  const [px, , pz] = slot.at_mm.map((v: number) => v * 1000), from = (m: number) => { const k = far ? m * 1e6 / Math.hypot(bx - px, bz - pz) : 1; return [Math.round(px + (bx - px) * k), 0, Math.round(pz + (bz - pz) * k)] as const; }, stand = from(.99), land = from(1.34), [sx, , sz] = stand, before = (m: number) => { const k = m * 1e6 / Math.hypot(sx - px, sz - pz); return [Math.round(sx + (sx - px) * k), 0, Math.round(sz + (sz - pz) * k)] as const; }, lies = far ? 1.1 : .9, lands = far ? 1.43 : .6;
   const facing = turn(Math.atan2(px - sx, pz - sz) / Math.PI * 180_000), lying = turn(slot.yaw_mdeg);
-  const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: row(own), rot: lying } : { parent: 'w.0', pos: at === null ? stand : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
+  const body = (on: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, rot: facing, ...(on ? { parent: 'w.5', slot: row(own), rot: lying } : { parent: 'w.0', pos: at === null ? before(1.2) : [px, 0, pz] }) }); // (the world hands a rising body out at its place, and glides it off)
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${thing.kind}@1`, entry: Buffer.from(JSON.stringify(thing)) }, { ...world, id: 'w.5', kind: `${thing.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null), ...taken.map((name, i) => ({ ...world, id: `b.${8 + i}`, kind: 'souls:body@1', soul: `soul-${8 + i}`, name: 'Bo', at: T0, rot: lying, parent: 'w.5', slot: row(name) }))], removed: [] } } as never);
   // as the world records them (v2/crates/replica/fixtures/moves): when each begins, how long to its contact and to its end; a rise again at its contact, with where it lands
   const moves = [['souls:lie', IN, lies, lies + .6], ['souls:rise', up, .5, .8]].slice(0, cut ? 1 : 2) as [string, number, number, number][];
   // the world's own way: to the place until the contact of lying down, off it from the contact of getting up
   const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number, to: readonly number[] = land) => [Math.round(px + (to[0] - px) * k), 0, Math.round(pz + (to[2] - pz) * k)] as const;
+  for (let u = 0; u <= 1 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN - 1.5 + u), ...before(1.2 * (1 - u))]); // they walk up to it
   for (let u = .05; u < (cut ?? lies) - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / lies), stand)]);
   if (cut) for (let u = 0; u <= .5 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + cut + u), ...way(1 - ease(cut / lies) * (1 - ease(Math.min(1, u / .5))), stand)]);
   else for (let u = .05; u <= lands + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / lands))]);
@@ -66,11 +67,12 @@ function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: n
   }
   return got;
 }
+let edge: SampledHuman['layGlide']; // the way over an edge that the body last drawn is on
 const at = cloth(), inHammock = windows(hammock);
 /** The points of the body at each time, every `stride`th. */
 async function* frames(got: ReturnType<typeof windows>, look: object, stride: number, from: number, to: number, by: number) {
   const people = new TakePeople([...got.values()][0].take as unknown as Take), humans = (people as unknown as { humans: HumanViews }).humans, template = await kit.template(look), set = humans.setFrame.bind(humans), all = [...got.values()], gait = new RecordedGaitContinuity();
-  people.setTemplates([template]); humans.setFrame = (s, ...rest) => set(s.filter((p) => p.id.includes('b_7')).map(({ bodyModel: _, ...p }) => p as SampledHuman), ...rest);
+  people.setTemplates([template]); humans.setFrame = (s, ...rest) => set(s.filter((p) => p.id.includes('b_7')).map(({ bodyModel: _, ...p }) => (edge = p.layGlide, p as SampledHuman)), ...rest);
   try {
     for (let s = from; s < to; s += by) {
       const tick = (T0 + s * 1e6) / TICK_US, w = all.find((x) => x.fromTick <= tick && tick < x.toTick)!; people.setTake(w.take as unknown as Take, gait.offsets(all as never, w as never)); people.setWaterHistory(all.filter((x) => x.fromTick < w.fromTick).map((x) => x.take as unknown as Take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + s);
@@ -112,16 +114,18 @@ test('into bed, and sent off out of it: over its edge, through none of it, and n
     const say = `${look}, ${way}, ${out ? 'far' : 'near'}: ${(inside * 100).toFixed(1)} % of the body in the bed at ${at.toFixed(2)} s, ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s, ${far.toFixed(1)} m away`; console.log('OFF', say);
     assert.ok(inside < (way === 'in' ? .05 : .02), say); assert.ok(most < .28, say); assert.ok(way === 'in' || far > 2, say); }
 });
-/** The most any point of the body goes in one picture of 33 ms, m, when, and how high its middle is, picture by picture. */
+/** The most any point of the body goes in one picture of 33 ms, m, when, how high its middle is, picture by picture, and the places it goes to or leaves over an edge, mm. */
 async function steps(got: ReturnType<typeof windows>, from: number, to: number) {
-  let was: THREE.Vector3[] = [], most = 0, when = 0; const height: number[] = [];
-  for await (const { s, points } of frames(got, LOOKS.plain, 5, from, to, 1 / 30)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; height.push(points.reduce((sum, p) => sum + p.y, 0) / points.length); }
-  return { most, when, height };
+  let was: THREE.Vector3[] = [], most = 0, when = 0; const height: number[] = [], into = new Set<string>();
+  for await (const { s, points } of frames(got, LOOKS.plain, 5, from, to, 1 / 30)) { if (edge) into.add([edge.place.p[0], edge.place.p[1] + edge.up, edge.place.p[2]].map((v) => Math.round(v * 1000)).join()); points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; height.push(points.reduce((sum, p) => sum + p.y, 0) / points.length); }
+  return { most, when, height, into: [...into] };
 }
 test('they go to the place the world gives them: the free one, whose stand is nearest', async () => {
-  for (const [kind, at, taken] of [['bunk', 'lower', []], ['bunk', 'upper', []], ['bunk', 'upper', ['lower']], ['bed', 'right', []], ['bed', 'right', ['left']]] as [string, string, string[]][]) { const got = windows(entry(kind), UP, 0, false, { at, taken });
-    for (const [way, from, to] of [['in', IN - .2, IN + 2.6], ['out', UP - .1, LAST - .8]] as const) { const { most, when, height } = await steps(got, from, to), say = `${kind}, ${at}, taken ${taken}, ${way}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('PLACE', say, height.filter((_, i) => i % 8 === 0).map((y) => y.toFixed(2)).join(' ')); if (process.env.SHOW !== 'all') assert.ok(most < .28, say); } }
+  for (const [kind, at, taken, beside] of [['bunk', 'lower', []], ['bunk', 'upper', []], ['bunk', 'upper', ['lower']], ['bunk', 'upper', ['lower'], 'lower'], ['bed', 'right', []], ['bed', 'right', ['left']], ['bed', 'right', ['left'], 'left']] as [string, string, string[], string?][]) { const got = windows(entry(kind), UP, 0, false, { at, taken, beside });
+    for (const [way, from, to] of [['in', IN - .2, IN + 2.6], ['out', UP - .1, LAST - .8]] as const) { const { most, when, height, into } = await steps(got, from, to), place = entry(kind).slots[at].at_mm, say = `${kind}, ${at}, taken ${taken}, beside ${beside ?? at}, ${way}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('PLACE', say, height.filter((_, i) => i % 8 === 0).map((y) => y.toFixed(2)).join(' '), into);
+      // one that is higher than a body gets into over an edge (a bunk's upper), or on the far side, is no way into the one under it or before it
+      assert.deepEqual(into, place[1] < 1100 && !beside ? [place.join()] : [], say); if (into.length) assert.ok(most < .28, say); else if (way === 'in') assert.ok(Math.min(...height.slice(0, 27)) > .9, `${say}: down before the world has them in it`); } }
 });
 test('lying down given up on the way: they come back the way they went', async () => {
-  for (const kind of ['bed', 'hammock']) for (const far of [false, true]) for (const cut of [.2, .4, .6, .8]) { const { most, when } = await steps(windows(entry(kind), UP, 0, far, { cut }), IN - .2, IN + 3), say = `${kind}, ${far ? 'far' : 'near'}, given up after ${cut} s: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('CUT', say); if (process.env.SHOW !== 'all') assert.ok(most < .28, say); }
+  for (const kind of ['bed', 'hammock']) for (const far of [false, true]) for (const cut of [.2, .4, .6, .8]) { const { most, when } = await steps(windows(entry(kind), UP, 0, far, { cut }), IN - .2, IN + 3), say = `${kind}, ${far ? 'far' : 'near'}, given up after ${cut} s: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('CUT', say); assert.ok(most < .28, say); }
 });

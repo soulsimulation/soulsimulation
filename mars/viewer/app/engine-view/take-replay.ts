@@ -229,12 +229,12 @@ const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: 
  * construction contributor over the frame's components (installed flights with all treads).
  */
 /** P5d: a sit or rise as v2's takes record it (takes.ts `seatMoveRec`), world µs. */
-type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; by?: [number, number, number] };
+type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; heading?: number; by?: [number, number, number] };
 function seatMoveRecOf(v: unknown): SeatMoveRec | null {
   const r = v as Partial<SeatMoveRec> | null;
   if (!r || typeof r !== 'object' || !['sit', 'lie', 'rise'].includes(r.kind as string) || ![r.start, r.contact, r.land].every(Number.isFinite)) return null;
   return { kind: r.kind!, start: r.start!, contact: r.contact!, land: r.land!, ...(Number.isFinite(r.cut) ? { cut: r.cut } : {}),
-    ...(Array.isArray(r.at) && r.at.length === 3 && r.at.every(Number.isFinite) && Number.isFinite(r.up) ? { at: r.at, up: r.up } : {}), ...(Array.isArray(r.by) && r.by.length === 3 && r.by.every(Number.isFinite) ? { by: r.by } : {}) };
+    ...(Array.isArray(r.at) && r.at.length === 3 && r.at.every(Number.isFinite) && Number.isFinite(r.up) ? { at: r.at, up: r.up } : {}), ...(Number.isFinite(r.heading) ? { heading: r.heading } : {}), ...(Array.isArray(r.by) && r.by.length === 3 && r.by.every(Number.isFinite) ? { by: r.by } : {}) };
 }
 /**
  * P5d D1b: the record a posture change at `tick` (a take tick, fractional allowed) is drawn over, as ages in seconds
@@ -591,7 +591,7 @@ export class TakePeople {
     };
     const from = at(kind === 'lie' || back ? r.start - us : r.contact - us), there = { p: [r.at[0], r.at[1] - r.up!, r.at[2]] as [number, number, number], yaw: (back ? at(r.cut! - us) : from)?.yaw ?? 0 };
     if (!from || !r.by || !overAnEdge(r.up!, Math.hypot(r.by[0] - there.p[0], r.by[2] - there.p[2]))) return undefined;
-    return { kind: back ? 'lie' : kind, ...(back ? { back: Math.min(1, pc.age / Math.max(gone, .4)) } : {}), key: `${id}@${r.kind}@${r.start}${back ? '@back' : ''}`, age: back ? Math.max(0, gone - pc.age) : pc.age, up: r.up!, by: r.by, stand: from, place: there };
+    return { kind: back ? 'lie' : kind, ...(back ? { back: Math.min(1, pc.age / Math.max(gone, .4)) } : {}), key: `${id}@${r.kind}@${r.start}${back ? '@back' : ''}`, age: back ? Math.max(0, gone - pc.age) : pc.age, up: r.up!, by: r.by, lies: r.heading ?? there.yaw, stand: from, place: there };
   }
 
   /** #8856: body `id` at moment `t` of a window, read only and kept as long as the window: the fades ask for the same few past
