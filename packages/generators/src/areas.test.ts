@@ -2,22 +2,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GENERATORS } from './index.ts';
-import type { LocalOBB, Vec2 } from './types.ts';
+import type { Generator, LocalOBB, Vec2 } from './types.ts';
 
 /** An area `wide` by `long` m about `c`, its long side along z, or along x. */
 const area = (wide: number, long: number, c: Vec2 = [0, 0], alongX = false): Vec2[] => {
   const [x, z] = alongX ? [long / 2, wide / 2] : [wide / 2, long / 2];
   return [[c[0] - x, c[1] - z], [c[0] + x, c[1] - z], [c[0] + x, c[1] + z], [c[0] - x, c[1] + z]];
 };
+type Params = Parameters<Generator['physics']>[0]['params'];
 const EDEN = area(12, 18, [99.5, 103.5]); // Eden 2026's first court
-const bake = (shape: Vec2[], params: Record<string, unknown>, gate = 0) => GENERATORS['pitch/1'].physics({ params, args: gate ? { gate } : {}, seed: 0, shape: { area: shape } });
-const solid = (shape: Vec2[], params: Record<string, unknown>, gate = 0) => bake(shape, params, gate).colliders;
+const bake = (shape: Vec2[], params: Params, gate = 0) => GENERATORS['pitch/1'].physics({ params, args: gate ? { gate } : {}, seed: 0, shape: { area: shape } });
+const solid = (shape: Vec2[], params: Params, gate = 0) => bake(shape, params, gate).colliders;
 /** How far a point is from a box, m, on the ground; 0 inside it. */
 const from = (o: LocalOBB, [x, z]: Vec2) => {
   const dx = x - o.c[0], dz = z - o.c[1], cos = Math.cos(o.yaw), sin = Math.sin(o.yaw);
   return Math.hypot(Math.max(0, Math.abs(dx * cos - dz * sin) - o.half[0]), Math.max(0, Math.abs(dx * sin + dz * cos) - o.half[1]));
 };
-const BODY = 0.34, HIGH = 1.7, CELL = 0.1; // m: how near a body comes to a box, how high it is, the step of the search
+const BODY = 0.34, HIGH = 1.8, CELL = 0.1; // m: how near a body comes to a box, how high the engine keeps the way for one (BODY_HIGH), the step of the search
 /** The shortest way for a body from `a` to `b` among `boxes` within `reach` m of the middle, or null. */
 function way(boxes: readonly LocalOBB[], a: Vec2, b: Vec2, reach = 14): Vec2[] | null {
   const m: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n = Math.round((2 * reach) / CELL) + 1;
@@ -87,6 +88,10 @@ test('with a fence and no room round its ends the net does not shut half the cou
     assert.ok(solid(shape, { sport }).some((o) => o.tag === 'net'), 'without a fence it always blocks');
   }
   assert.ok(left > 0 && stood > 0, `${left} left open, ${stood} stand`);
+});
+
+test('on an area far too narrow the net still has a width', () => {
+  for (const wide of [0.6, 0.8, 1]) for (const o of solid(area(wide, 6), { sport: 'volleyball' })) assert.ok(o.half[0] > 0 && o.half[1] >= 0, `${o.tag} on ${wide} m`);
 });
 
 test('only a pitch with a net has one', () => {
