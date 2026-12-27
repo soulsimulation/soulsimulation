@@ -1344,11 +1344,17 @@ impl Projection {
         let mut floors = boards.then(crate::places::Floors::default);
         let mut unboarded = BTreeSet::new();
         for (thing, places, _, runs, ..) in &mut self.0 {
+            let of_thing: Vec<PlaceAt> = if boards {
+                places.iter().map(|(p, ..)| p.clone()).collect()
+            } else {
+                Vec::new()
+            };
             for (p, _, reach) in places {
                 if !awaited() {
                     return Err(ended());
                 }
-                if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
+                let kept = (&mut boxes, floors.as_mut());
+                if !crate::places::file(view, ground, p, *reach, &of_thing, kept) {
                     unboarded.insert((*thing, p.place.slot));
                 }
                 for r in runs.iter_mut().filter(|r| r.slot == p.place.slot) {

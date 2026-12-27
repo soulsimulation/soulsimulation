@@ -91,7 +91,10 @@ pub fn register_on(
     let view = town.view();
     let mut floors = Floors::default();
     for (i, reach, stand) in boarded {
-        moved += usize::from(board(&view, &mut out[i], (reach, stand), &mut floors));
+        let thing = out[i].thing;
+        let of_thing = out.iter().filter(|p| p.thing == thing).cloned().collect();
+        let place = &mut out[i];
+        moved += usize::from(board(&view, place, (reach, stand), of_thing, &mut floors));
     }
     let left = found.len() - out.len();
     let mut things: Vec<Id> = out.iter().map(|p| p.thing).collect();
@@ -158,10 +161,12 @@ pub type Floors = std::collections::BTreeMap<Id, Vec<Solid>>;
 /// `place`, whose stand point `stand` (on its floor) no body can stand on or near, is boarded from the clear ground
 /// nearest it within its slot's boarding reach `reach` ([`board_from`]): its stand point is moved there. Whether there is
 /// any. The boxes a boarding step may cross are the thing's own, and all on its floor near enough to lie across one.
+/// `of_thing`: the places of its thing, which a rise from it may pass over.
 fn board(
     view: &sim::walk::town::View<'_>,
     place: &mut PlaceAt,
     (reach, stand): (i64, Vec3),
+    of_thing: Vec<PlaceAt>,
     floors: &mut Floors,
 ) -> bool {
     let (floor, at) = (place.floor, place.point);
@@ -185,12 +190,29 @@ fn board(
     let own = solids_in(view.tree, place.thing, floor);
     let slot = Vec3::new(at.x, stand.y, at.z);
     let passage = |p: Vec3| view.in_passage(floor, p);
-    let clear = board_from(view, floor, slot, stand, reach, (&own, &near), &passage);
-    let off = clear.and_then(|c| back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok());
-    let Some(d) = off else {
+    let off = |c: Vec3| {
+        let d = back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok()?;
+        Some([d.x, d.z])
+    };
+    // Ground a body is then refused the place from is passed over while other ground in reach would do.
+    let around = std::sync::Arc::new(sim::slots::Around {
+        own: own.iter().map(|s| s.ring).collect(),
+        places: of_thing,
+    });
+    let from = std::cell::RefCell::new(place.clone());
+    let takes = |c: Vec3| {
+        off(c).is_some_and(|d| {
+            from.borrow_mut().place.stand = d;
+            crate::place_classes::seats_from(view, &from.borrow(), &around)
+        })
+    };
+    let ends = (slot, stand);
+    let clear = board_from(view, floor, ends, reach, (&own, &near), &passage, &takes)
+        .or_else(|| board_from(view, floor, ends, reach, (&own, &near), &passage, &|_| true));
+    let Some(d) = clear.and_then(off) else {
         return false;
     };
-    place.place.stand = [d.x, d.z];
+    place.place.stand = d;
     true
 }
 
@@ -198,17 +220,18 @@ fn board(
 /// on the ground it leaves (`edit_places::Projection`): its stand point stepped clear, or, for one whose slot has a
 /// boarding reach `reach` and that nobody can stand beside, moved to the ground it is boarded from. `false`: it is such a
 /// one and has no such ground. The search for it asks for up to thousands of points, so with no `floors`, on the clock,
-/// it is not made, and such a place has none.
+/// it is not made, and such a place has none. `of_thing`: the places of its thing, asked for only then.
 pub fn file(
     view: &sim::walk::town::View<'_>,
     ground: Id,
     place: &mut PlaceAt,
     reach: i64,
+    of_thing: &[PlaceAt],
     (boxes, floors): (&mut Boxes, Option<&mut Floors>),
 ) -> bool {
     let floor_y = place.point.y - place.place.height;
     match stand_or_board(view, ground, place, (floor_y, reach), boxes) {
-        (_, Some(from)) => floors.is_some_and(|f| board(view, place, from, f)),
+        (_, Some(from)) => floors.is_some_and(|f| board(view, place, from, of_thing.to_vec(), f)),
         _ => true,
     }
 }
@@ -572,7 +595,7 @@ impl<'b> StepBoxes<'b> {
             };
             (!view.in_passage(floor, p)).then_some(step)
         };
-        let found = board_ring(view, floor, (slot, stand), board, &fits);
+        let found = board_ring(view, floor, (slot, stand), board, &fits, &|_| true);
         // A narrow step from where it stands goes before a narrow one from elsewhere.
         let stands = found.is_none_or(|p| fits(p) == Some(Step::Narrow))
             && sim::spots::flat(stand, slot) <= board
@@ -804,11 +827,11 @@ impl<'a> OwnSide<'a> {
         board_from(
             view,
             floor,
-            self.slot,
-            stand,
+            (self.slot, stand),
             skills::form_runner::REACH,
             (&own, &near),
             &shut,
+            &|_| true,
         )
     }
 }
@@ -1033,20 +1056,21 @@ const BODY_SPAN: (i64, i64) = (220_000, 1_750_000);
 /// (`passage`); from which the straight step onto the slot crosses no solid of `near` (the floor's solids round it)
 /// that is not the thing's own (`own`), each grown by half a standard body's radius, between a step and a body's height
 /// above the stand point's ground, as today's sit slide does (`slotTransitionIssue`). On a ring, the place nearest the
-/// entry's stand point wins, so a boat is boarded from the side its entry names; ties by place. `None` when none is.
+/// entry's stand point wins, so a boat is boarded from the side its entry names; ties by place. A ring whose place
+/// `takes` refuses is passed over for the next. `None` when none is.
 fn board_from(
     view: &sim::walk::town::View<'_>,
     floor: Id,
-    slot: Vec3,
-    stand: Vec3,
+    (slot, stand): (Vec3, Vec3),
     board: i64,
     (own, near): (&[Solid], &[Solid]),
     passage: &dyn Fn(Vec3) -> bool,
+    takes: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let (own, near) = board_solids((own, near), slot, board);
-    board_ring(view, floor, (slot, stand), board, &|p| {
-        (step_clear(p, slot, (&own, &near)) && !passage(p)).then_some(Step::Roomy)
-    })
+    let fits =
+        |p: Vec3| (step_clear(p, slot, (&own, &near)) && !passage(p)).then_some(Step::Roomy);
+    board_ring(view, floor, (slot, stand), board, &fits, takes)
 }
 
 /// How ground suits a step onto a place: with room for half a body beside it, or by its own line alone.
@@ -1069,10 +1093,11 @@ fn board_ring(
     ends: (Vec3, Vec3),
     board: i64,
     fits: &dyn Fn(Vec3) -> Option<Step>,
+    takes: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let ground = |p: Vec3| view.stand_near(floor, p, 1, None);
     let sealed = |p: Vec3| view.sealed(floor, p);
-    board_ring_of(ends, board, fits, &ground, &sealed)
+    board_ring_of(ends, board, fits, takes, &ground, &sealed)
 }
 
 /// [`board_ring`] over any ground: `ground` gives where a body stands at a point (none: nobody does), `sealed` whether
@@ -1081,6 +1106,7 @@ fn board_ring_of(
     ends: (Vec3, Vec3),
     board: i64,
     fits: &dyn Fn(Vec3) -> Option<Step>,
+    takes: &dyn Fn(Vec3) -> bool,
     ground: &dyn Fn(Vec3) -> Option<Vec3>,
     sealed: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
@@ -1093,8 +1119,10 @@ fn board_ring_of(
         })
     };
     // With no sealed ground met, the first pass looked at every point the second would (#10384).
-    board_ring_on(ends, board, fits, &open)
-        .or_else(|| (shut.get().then(|| board_ring_on(ends, board, fits, ground))).flatten())
+    board_ring_on(ends, board, fits, takes, &open).or_else(|| {
+        let all = || board_ring_on(ends, board, fits, takes, ground);
+        shut.get().then(all).flatten()
+    })
 }
 
 /// [`board_ring`]'s one pass, over the ground `ground` gives.
@@ -1102,6 +1130,7 @@ fn board_ring_on(
     (slot, stand): (Vec3, Vec3),
     board: i64,
     fits: &dyn Fn(Vec3) -> Option<Step>,
+    takes: &dyn Fn(Vec3) -> bool,
     ground: &dyn Fn(Vec3) -> Option<Vec3>,
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
@@ -1131,7 +1160,8 @@ fn board_ring_on(
                 best[usize::from(step == Step::Narrow)] = Some((gap, p));
             }
         }
-        if let Some((_, p)) = best[0] {
+        // Asked last, and of a ring's own place alone: it costs far more than the rest.
+        if let Some((_, p)) = best[0].filter(|(_, p)| takes(*p)) {
             return Some(p);
         }
         narrow = narrow.or(best[1].map(|b| b.1));
@@ -1296,7 +1326,8 @@ mod tests {
         let ground = |p: Vec3| Some(p);
         let pocket = |p: Vec3| sim::spots::flat(p, slot) < 250_000;
         let at = |sealed: &dyn Fn(Vec3) -> bool| {
-            board_ring_of((slot, stand), 1_000_000, &fits, &ground, sealed).expect("ground")
+            board_ring_of((slot, stand), 1_000_000, &fits, &|_| true, &ground, sealed)
+                .expect("ground")
         };
         // The pocket is nearer the place; the ground beyond it is reached: the first ring out of the pocket.
         let reached = at(&pocket);
@@ -1307,6 +1338,32 @@ mod tests {
         let (shut, plain) = (at(&|_| true), at(&|_| false));
         assert_eq!(shut, plain);
         assert!(sim::spots::flat(shut, slot) <= 105_000, "{shut:?}");
+    }
+
+    /// #11283: ground a body is then refused the place from is passed over while other ground in reach would do, asked of
+    /// one place a ring at most; with none that would do, there is none, and `board` keeps the nearest.
+    #[test]
+    fn i11283_ground_the_place_is_refused_from_is_passed_over() {
+        let (slot, stand) = (Vec3::ZERO, Vec3::new(0, 0, 800_000));
+        let fits = |_: Vec3| Some(Step::Roomy);
+        let ground = |p: Vec3| Some(p);
+        let asked = std::cell::Cell::new(0);
+        let at = |takes: &dyn Fn(Vec3) -> bool| {
+            asked.set(0);
+            let takes = |p: Vec3| {
+                asked.set(asked.get() + 1);
+                takes(p)
+            };
+            board_ring_of((slot, stand), 1_000_000, &fits, &takes, &ground, &|_| false)
+        };
+        let first = at(&|_| true).expect("the nearest");
+        assert!(sim::spots::flat(first, slot) <= 105_000, "{first:?}");
+        let next = at(&|p| sim::spots::flat(p, slot) > 250_000).expect("ground farther out");
+        let gap = sim::spots::flat(next, slot);
+        assert!((295_000..=305_000).contains(&gap), "{next:?}");
+        assert_eq!(asked.get(), 3, "one place a ring");
+        assert_eq!(at(&|_| false), None);
+        assert_eq!(asked.get(), 10, "one place a ring");
     }
 
     /// SplitMix64: the same cases on every run.

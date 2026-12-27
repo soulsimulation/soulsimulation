@@ -157,6 +157,53 @@ fn rises_out(floors: &dyn Floors, p: &PlaceAt, spot: u32, e: &HandIn, size: Size
     .unwrap_or(false)
 }
 
+/// Whether a body of class `size` takes one of the places of seat `p`, tried in order: a walk there ends within reach of
+/// it on `view` (that class's), and its rise lets it out again on `floors` ([`rises_out`]).
+fn takes(
+    view: &sim::walk::town::View<'_>,
+    floors: &dyn Floors,
+    p: &PlaceAt,
+    e: &HandIn,
+    size: Size,
+) -> bool {
+    let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
+    // A seated walk ends at the seat's stand point whichever place it takes: judged once.
+    let mut walked: Option<(Vec3, bool)> = None;
+    (0..p.most()).any(|k| {
+        let Ok(end) = p.walk_end_of(k, e.stance) else {
+            return false;
+        };
+        let walks = match walked {
+            Some((at, walks)) if at == end => walks,
+            _ => {
+                let walks = view
+                    .walk_end(p.floor, end, reach, None, None, None, None)
+                    .is_ok();
+                walked = Some((end, walks));
+                walks
+            }
+        };
+        walks && rises_out(floors, p, k, e, size)
+    })
+}
+
+/// Whether a standard body takes seat `p` from the stand point it has, by the rule its place class is judged by
+/// ([`takes`]): asked of the ground a seat is boarded from before it is taken there (`crate::places::board`), so that
+/// no seat is given ground its class is then refused from while other ground would do. `view` is the standard body's,
+/// `around` what the seat's thing gives its rise.
+pub(crate) fn seats_from(
+    view: &sim::walk::town::View<'_>,
+    p: &PlaceAt,
+    around: &Arc<Around>,
+) -> bool {
+    let sits = HandIn {
+        stance: Stance::Sit,
+        holds: false,
+        around: Arc::clone(around),
+    };
+    takes(view, view, p, &sits, Size::Standard)
+}
+
 /// Each class `town` has a walk map for, and for each place of `at` the classes of those that cannot take it, on at
 /// most `threads` threads: a class for which no place of the seat has both a walk there that ends within reach and a
 /// rise that lets its body out again ([`rises_out`]), its places tried in order; `all` the world's places, `kinds` the
@@ -178,7 +225,6 @@ fn judge(
             continue;
         }
         classes.push(size);
-        let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
         let split = town.split(threads);
         let shared = split.shared;
         let ends: Vec<bool> = std::thread::scope(|s| {
@@ -195,28 +241,7 @@ fn judge(
                         };
                         part.iter()
                             .zip(hand_ins)
-                            .map(|(p, e)| {
-                                // A seated walk ends at the seat's stand point whichever place it takes: judged once.
-                                let mut walked: Option<(Vec3, bool)> = None;
-                                (0..p.most()).any(|k| {
-                                    let Ok(end) = p.walk_end_of(k, e.stance) else {
-                                        return false;
-                                    };
-                                    let walks = match walked {
-                                        Some((at, walks)) if at == end => walks,
-                                        _ => {
-                                            let walks = view
-                                                .walk_end(
-                                                    p.floor, end, reach, None, None, None, None,
-                                                )
-                                                .is_ok();
-                                            walked = Some((end, walks));
-                                            walks
-                                        }
-                                    };
-                                    walks && rises_out(&shared, p, k, e, size)
-                                })
-                            })
+                            .map(|(p, e)| takes(&view, &shared, p, e, size))
                             .collect::<Vec<_>>()
                     })
                 })

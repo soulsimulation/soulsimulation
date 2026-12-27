@@ -3946,6 +3946,21 @@ impl crate::mover::Floors for Town {
     }
 }
 
+/// The floors of the one body size a view is of: for a body of that size, whatever build it is asked for.
+impl crate::mover::Floors for View<'_> {
+    fn for_build(&self, _: replica::kinds::sizes::Build) -> Option<&BTreeMap<Id, Surface>> {
+        Some(self.surfaces)
+    }
+
+    fn wet(&self, node: Id, at: Vec3) -> bool {
+        wet_on(self.map, node, at)
+    }
+
+    fn sealed(&self, node: Id, at: Vec3, _: replica::kinds::sizes::Build) -> bool {
+        sealed_on(self.map, self.entry, node, at)
+    }
+}
+
 /// Whether `at` on `node` lies on dry ground of `map` (one body size's) that no walk from the world's `entry` reaches
 /// ([`Map::may_reach`]): ground sealed off from the main ground. False with no entry, with no dry ground at the entry
 /// or at `at` on this map: never sealed when unknown.
