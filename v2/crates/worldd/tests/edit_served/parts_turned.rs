@@ -143,8 +143,8 @@ fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
     let lay = lay(&[
         ("gate_1", (-5_500, 1_500, 0)),
         ("gate_2", (5_500, 0, 90_000)),
-        ("lintel_1", (0, -3_000, 90_000)),
-        ("lintel_2", (0, 3_000, 90_000)),
+        ("lintel_1", (0, -4_000, 90_000)),
+        ("lintel_2", (0, 4_000, 90_000)),
     ]);
     let crew = Crew::of(vec![USUAL; 5]);
     let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, usize::MAX);

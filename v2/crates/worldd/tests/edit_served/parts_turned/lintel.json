@@ -41,7 +41,7 @@
    "at_mm": [
     0,
     0,
-    -1500
+    -1400
    ],
    "yaw_mdeg": 180000
   },
@@ -52,7 +52,7 @@
    "at_mm": [
     0,
     0,
-    1500
+    1400
    ],
    "yaw_mdeg": 0
   },
@@ -72,7 +72,7 @@
    "at_mm": [
     0,
     50,
-    -1400
+    -1300
    ],
    "hand_offsets_mm": [
     [
@@ -132,7 +132,7 @@
    "at_mm": [
     0,
     50,
-    1400
+    1300
    ],
    "hand_offsets_mm": [
     [
@@ -153,12 +153,12 @@
    [
     0,
     0,
-    -963
+    -900
    ],
    [
     0,
     0,
-    963
+    900
    ]
   ],
   "put_off_mm": 450
@@ -167,7 +167,7 @@
   "bounds_mm": [
    100,
    100,
-   3100
+   2800
   ]
  },
  "motion": {
@@ -177,7 +177,7 @@
   "ever": true
  },
  "text": {
-  "card": "A 3.1 m lintel: two carry it and seat it across two gates."
+  "card": "A 2.8 m lintel: two carry it and seat it between two gates."
  },
  "card": {
   "text": "card"
