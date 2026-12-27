@@ -61,7 +61,8 @@
 //! - **A seat that moves with its cabin** (N14, [`Slots::run`]): a cable car's cabin, a big wheel's gondola. Its run is
 //!   a course of the slot in its thing's frame (`crate::courses::rides::seat_runs`), read from the formula, never stepped;
 //!   a seated body moves with it because its frame is the slot. It is taken only while it stands at its own stop (the
-//!   one whose stand point a form walks its rider to), with [`crate::links::boarding::CROSSING`] of the stop left, its
+//!   one whose stand point a form walks its rider to), with [`crate::links::boarding::CROSSING`] of the stop left and
+//!   the whole way in where that is longer (#11280), its
 //!   height there measured over the floor under that stop's stand point; a rise is started at any stop where riders get
 //!   on and off, and stands the body at that stop's stand point. Anywhere else both are refused `boarding-frame-away` and the rider stays in its seat, carried on to the
 //!   next stop; a body whose legs another claim took is never set down from a seat that is away from a stop.
@@ -2379,7 +2380,7 @@ impl Slots {
         let (mut any, mut full) = (false, false);
         for ((_, slot), r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
             any = true;
-            match next_own(r, now) {
+            match next_own(r, now, crate::links::boarding::CROSSING) {
                 Some(from) if from <= now => return None,
                 Some(_) if no_place(*slot) => full = true,
                 Some(from) => back = Some(back.map_or(from, |b| b.min(from))),
@@ -3690,6 +3691,21 @@ impl Slots {
                 mv
             });
         let mv = paced.as_ref().unwrap_or(r.mv);
+        // A place that runs is one to be in before it goes on: whoever would still be on the way in would be handed in
+        // where it no longer is (#11280). They wait for its next stop that lasts as long as the way in; where none does,
+        // it is boarded as any other.
+        if let Some(run) = self.runs.get(&key) {
+            let (from, way) = (self.judged(now), mv.phases.first().map_or(0, |p| p.length));
+            let way = way.max(crate::links::boarding::CROSSING);
+            if let Some(t) = next_own(run, from, way).filter(|t| *t > from) {
+                let s = secs_until(t, from);
+                let words = format!(
+                    "{} slot {slot}: it leaves its stop before you are in it; back at its stop at {t} us, in {s} s",
+                    show(r.thing)
+                );
+                return Err(wait_told("boarding-frame-away", words, Some(s)).refusal);
+            }
+        }
         let instance = match moves.start(c, due, mint, geo, r.body, mv, r.thing, now) {
             Err(e) if beyond && e.name == "out-of-reach" => {
                 return Err(seat_out_of_reach(c, geo, at, spot, r.body, e));
@@ -5966,8 +5982,8 @@ struct Run {
     own: std::collections::BTreeSet<usize>,
 }
 
-/// When run `r` next stands at one of its own stops with a crossing's time of it left: `now` when it does now.
-fn next_own(r: &Run, now: Micros) -> Option<Micros> {
+/// When run `r` next stands at one of its own stops with `left` of it to spare: `now` when it does now.
+fn next_own(r: &Run, now: Micros, left: Micros) -> Option<Micros> {
     r.own
         .iter()
         .filter_map(|station| {
@@ -5975,9 +5991,7 @@ fn next_own(r: &Run, now: Micros) -> Option<Micros> {
                 .next(now, Some(*station), 2)
                 .into_iter()
                 .map(|stop| (stop.arrives.max(now), stop.leaves))
-                .find(|(from, leaves)| {
-                    leaves.saturating_sub(*from) >= crate::links::boarding::CROSSING
-                })
+                .find(|(from, leaves)| leaves.saturating_sub(*from) >= left)
                 .map(|(from, _)| from)
         })
         .min()
@@ -6076,7 +6090,7 @@ const HELD: &str = " at the soonest: it stands now for somebody or something, an
 /// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
 /// itself, and in how many seconds, the words a Soul waits by (#8184).
 fn back(r: &Run, now: Micros) -> String {
-    next_own(r, now).map_or(String::new(), |t| {
+    next_own(r, now, crate::links::boarding::CROSSING).map_or(String::new(), |t| {
         format!("; back at its stop at {t} us, in {} s", secs_until(t, now))
     })
 }

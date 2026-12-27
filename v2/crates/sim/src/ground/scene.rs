@@ -1757,7 +1757,8 @@ pub fn under_top(tree: &Tree, h: Handle) -> Option<([i64; 4], i64, i64)> {
 /// of ground sealed off by their legs (measured: a 140 mm inset sealed 13 pockets on Eden and Mars camp, none
 /// without; `tests/under_seats.rs`). Not a thing with fewer than two legs (its one box is all it spans), one more than
 /// [`UNDER_MOST`] across, one that holds a floor (a building), one whose kind's entry says `geometry.under: "open"`
-/// (it carries [`F_UNDER_OPEN`]: a rack's parts, a frame stand), nor one with a slot
+/// (it carries [`F_UNDER_OPEN`]: a rack's parts, a frame stand), nor one whose boxes the world laid along its line
+/// (`crate::borders`: a hedge round three sides of a small place), nor one with a slot
 /// inside that box no higher than a step (a place to stand in it: a kiosk's vendor, a bookshelf's bottom shelf). A
 /// walk to it ends beside it, as at any box (N9's spots, C15's reach), and its seats' stand points, measured against
 /// this ground when they are registered, are moved clear of it, never into a sealed pocket.
@@ -1769,7 +1770,8 @@ fn under_slots(
     // A thing whose kind says its ground stays open (a rack's parts hold joined parts in their slots, never a seat or a
     // top, and Souls build and take them down from inside): never a box under it, whatever its slots' heights.
     let fields = tree.node(h)?.fields();
-    if fields.contains_key(&F_UNDER_OPEN) || UNDER_OFF.with(|c| c.get()) {
+    let laid = crate::borders::laid_in(fields);
+    if laid || fields.contains_key(&F_UNDER_OPEN) || UNDER_OFF.with(|c| c.get()) {
         return None;
     }
     let slots: Vec<Vec3> = fields

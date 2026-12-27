@@ -518,6 +518,21 @@ test('#11070: a thing laid along a line says how it is walked: a hump from bank 
     [{width_mm: 3000, rise_mm: 1400, over_water_mm: 700}, 'geometry.deck'], [{width_mm: 3000, platform_mm: 5000}, 'geometry.deck.platform_mm']]) assert.deepEqual(bridge(deck), [path]);
 });
 
+test('#11141: a thing laid along a line says how thick and how high it stands in the way', () => {
+  const hedge = (border, more) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/plants/hedge.json', import.meta.url)), 'utf8')); Object.assign(e.geometry, {border}, more); return F.validateEntry(e).map(f => f.path); };
+  for (const border of [{thick_mm: 800, high_mm: 1200}, {thick_mm: 50, high_mm: 50}]) assert.deepEqual(hedge(border), []);
+  for (const [border, path] of [[{thick_mm: 800}, 'geometry.border.high_mm'], [[800], 'geometry.border'], [{thick_mm: 49, high_mm: 1200}, 'geometry.border.thick_mm'], [{thick_mm: 800, high_mm: 49}, 'geometry.border.high_mm'],
+    [{thick_mm: 800, high_mm: 1200, wide_mm: 1}, 'geometry.border.wide_mm']]) assert.deepEqual(hedge(border), [path]);
+  assert.deepEqual(hedge({thick_mm: 800, high_mm: 1200}, {deck: {width_mm: 3000}}), ['geometry.border']);
+});
+
+test('#11141: a gate is a doorway by itself, and names the state that says whether it is open', () => {
+  const gate = (more, state) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); Object.assign(e.geometry, more); Object.assign(e.state.open, state); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(gate(), []);
+  for (const more of [{doorway: 'shut'}, {doorway: true}, {bounds_mm: [799, 1320, 160]}, {deck: {width_mm: 3000}}]) assert.ok(gate(more).includes('geometry.doorway'), JSON.stringify(more));
+  assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
+});
+
 test('#10434: every number of a kind lies within the range the world takes', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');

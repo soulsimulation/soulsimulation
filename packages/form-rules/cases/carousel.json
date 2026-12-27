@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:carousel (core/carousel@1, 1 placed): six horses; a horse is taken only while it stands still; whoever rides sets it going. Its round ends on its track (Engine v2 N12).",
+ "about": "eden:carousel (core/carousel@1, 1 placed): six horses; a horse is taken while the ring stands, also when others sit on it already. The ring stands half a minute and goes round for as long, by itself (#11280); while it turns the world refuses a horse and says when it stands again.",
  "cases": [
   {
    "name": "carousel_ride_standing_still_free_seat",
@@ -59,7 +59,7 @@
    }
   },
   {
-   "name": "carousel_ride_while_under_way_is_refused",
+   "name": "carousel_ride_after_somebody_set_off",
    "act": {
     "this": "t1",
     "form": "ride",
@@ -111,17 +111,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -191,7 +181,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "horse_1"
@@ -261,7 +251,7 @@
    }
   },
   {
-   "name": "carousel_board_while_under_way_is_refused",
+   "name": "carousel_board_after_somebody_set_off",
    "act": {
     "this": "t1",
     "form": "board",
@@ -313,17 +303,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -393,7 +373,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "horse_1"
