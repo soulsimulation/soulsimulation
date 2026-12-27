@@ -318,6 +318,10 @@ fn a_boat_whose_water_goes_brings_its_rider_back_first() {
     pass(&y.w, Duration::from_secs(1));
     assert!(y.course(boat).is_none(), "on no course");
 
+    // She stands where the pond was; no edit puts water on somebody, so she goes ashore first.
+    ada.walk_to(y.w.ground, y.spot(DRY).position);
+    let got = socket_end(&mut ada.s);
+    assert_eq!(got.kind, 1, "ashore: {got:?}");
     let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
     assert_eq!(got.kind, 1, "{got:?}");
     pass(&y.w, Duration::from_millis(200));
