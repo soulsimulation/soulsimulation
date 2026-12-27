@@ -2264,6 +2264,7 @@ export class HumanViews {
       });
       reachTo(v,targets,false);closeHands(v,targets.map(()=>0));
     } else dangle(v, pz.bend, []);
+    const beside: number[] = []; // #11345: by arm: how much it holds a thing that stands beside it
     // Canonical geometry replaces only the generic object. The declared holding hand keeps a real carry pose,
     // including seated holds; its opposite hand and every authoritative contact keep the attained base pose.
     if (canonicalHeld && (canonicalArmFree || overClip)) {
@@ -2280,7 +2281,7 @@ export class HumanViews {
         current.picture.object.userData.heldReach = {requested:target.toArray(),reachable:arm.upper.getWorldPosition(V()).distanceTo(target)<=armLen(arm)*.98};
         restHand(arm, weight * (1 - sitW));
         targets[i]=target; source='carry'; armTo(arm,target,weight,.98,h,V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
-        curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
+        curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true); beside[i]=weight*besideAs(v,id,current)*(1-biteK);
       }
     }
     // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
@@ -2448,15 +2449,12 @@ export class HumanViews {
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
     const inClip=(waveClip||interactClip)&&!v.heldArmOrigin?.hands.every(hand=>!works(hand))&&!(v.since!==undefined&&v.heldArmOrigin!==undefined&&v.heldArmOrigin.age>=v.since-.01);
-    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);faces();}
+    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){const come=this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);beside.forEach((k,i)=>beside[i]=k*(come[armSide(v,i)]??1));faces();}
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
     if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);});
     // #11345: the palm to the thing that stands beside it; from hand to hand both so, whatever the thing is
-    if(!act?.lying)v.arms.forEach((arm,i)=>{
-      const side=armSide(v,i),giving=v.given?.[side]!==undefined?smooth(reaching[side]?.k??0)*gone(side):0;
-      rollBeside(v,arm,Math.max(giving,...[...canonicalHeld?this.heldPictures.get(h.name)??[]:[]].map(([id,current])=>current.hand===side?besideAs(v,id,current)*(1-biteK):0)));
-    });
+    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i);rollBeside(v,arm,Math.max(beside[i]??0,v.given?.[side]!==undefined?smooth(reaching[side]?.k??0)*gone(side):0));});
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
@@ -2531,9 +2529,9 @@ export class HumanViews {
     }
   }
 
-  /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. */
-  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean){
-    if(c.age<0||c.age>=HELD_ARM_EASE)return;
+  /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. Returns how far each of those is over. */
+  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean):{left?:number;right?:number}{
+    const come:{left?:number;right?:number}={};if(c.age<0||c.age>=HELD_ARM_EASE)return come;
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
     // #9684: by hand, how long ago it was last given up and the pose it had then: where the one hand sets out while the other
     // is still on its way, that one goes on from where it began, not anew from where it is
@@ -2590,10 +2588,10 @@ export class HumanViews {
     for(const {hand,age,origin} of arms??[]){
       const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(!arm)continue;
       const selected=new Set<THREE.Object3D>([arm.hand,...arm.fingers,...arm.thumb]);arm.upper.traverse(o=>selected.add(o));
-      const weight=smooth(age/HELD_ARM_EASE);
+      const weight=come[hand]=smooth(age/HELD_ARM_EASE);
       joints.forEach((bone,i)=>{if(selected.has(bone)){bone.position.lerpVectors(origin.bones[i].p,bone.position,weight);bone.quaternion.slerp(origin.bones[i].q,1-weight);}});
     }
-    h.updateMatrixWorld(true);
+    h.updateMatrixWorld(true);return come;
   }
 
   private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean) {
