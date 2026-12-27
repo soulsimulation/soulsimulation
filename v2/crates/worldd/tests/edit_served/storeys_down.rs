@@ -434,7 +434,9 @@ fn of_heights(w: &Seeded, heights: &[i64]) {
     let mut rows = world.get("souls").and_then(J::arr).unwrap().to_vec();
     assert_eq!(rows.len(), heights.len(), "SETUP: one height for each");
     for (k, row) in rows.iter_mut().enumerate() {
-        let J::Arr(row) = row else { panic!("a soul's row") };
+        let J::Arr(row) = row else {
+            panic!("a soul's row")
+        };
         assert_eq!(row.len(), 3);
         row.push(J::s(&format!("soul-{k}")));
     }
