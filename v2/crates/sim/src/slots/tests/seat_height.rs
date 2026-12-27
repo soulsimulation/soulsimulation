@@ -229,7 +229,7 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
         path.iter().all(|p| (sits..=QUAY).contains(&p.y)),
         "{path:?}"
     );
-    assert_eq!(path.last().expect("a tick").y, sits, "in it");
+    assert_eq!(path.last().expect("a tick").y, sits, "in it: {path:?}");
 }
 
 /// The longest way there is into any boat of the library: boarded from as far off as a place may be, from a quay 1.2 m
