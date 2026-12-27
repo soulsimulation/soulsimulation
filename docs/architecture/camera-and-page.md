@@ -100,6 +100,7 @@ v2 adapter turns the engine's public stream into that frame's input.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
    from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
    live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
+   A hand that pushes them (`push_along`) goes along: from where the entry's point is at that end of the way, to the drawn back there.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.

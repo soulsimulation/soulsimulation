@@ -63,9 +63,9 @@ function forBodies(h: Hangs, id: string, me: Shown, all: Readonly<Record<string,
 }
 
 /** #11213: a point on whoever is in a hanging place, that a hand goes along with: of the thing drawn as `in`, in its own frame (m), as it is at
- *  the end of the way it lies on; `pivot`, `axis`: what it turns about; `seat`, `faces`: where they sit and whether they look along that
+ *  the end of the way it lies on; `pivot`, `axis`, `way`: what it turns about, and how far, rad; `seat`, `faces`: where they sit and whether they look along that
  *  way (1), against it (-1) or across it (0); `p`, `yaw`: where the thing stands in the world. */
-export type Alongside = { in: string; at: P3; pivot: P3; axis: 'x' | 'z'; seat: P3; faces: number; p: P3; yaw: number };
+export type Alongside = { in: string; at: P3; pivot: P3; axis: 'x' | 'z'; way: number; seat: P3; faces: number; p: P3; yaw: number };
 /** The parts bodies are in now, how they are turned and who is in them, by the thing. */
 const inIt = new Map<string, (Turn & { who: string })[]>();
 /** Where that point is now, world m; null while nobody is in the place. `skin`: how far behind (`way` -1) or before (1) the middle of who sits there
@@ -77,7 +77,7 @@ export function alongside(a: Alongside, off = 0, skin?: (who: string, height: nu
   const x = a.axis === 'x', s = x ? 1 : -1, turned = (o: number, u: number, r: number): [number, number] => [o * Math.cos(r) + s * u * Math.sin(r), u * Math.cos(r) - s * o * Math.sin(r)];
   const out = x ? a.at[2] - a.pivot[2] : a.at[0] - a.pivot[0], sits = x ? a.seat[2] - a.pivot[2] : a.seat[0] - a.pivot[0], up = a.at[1] - a.pivot[1];
   // the end of the way it is given at is the one that has it nearest under the pivot at rest
-  const near = (r: number) => Math.abs(turned(out, up, r)[0]), rest = turned(out, up, near(SWUNG) < near(-SWUNG) ? SWUNG : -SWUNG), side = Math.sign(out - sits), far = a.faces ? skin?.(t.who, a.p[1] + a.pivot[1] + rest[1], side * a.faces) : null;
+  const near = (r: number) => Math.abs(turned(out, up, r)[0]), rest = turned(out, up, near(a.way) < near(-a.way) ? a.way : -a.way), side = Math.sign(out - sits), far = a.faces ? skin?.(t.who, a.p[1] + a.pivot[1] + rest[1], side * a.faces) : null;
   if (far) rest[0] = sits + side * (far[0] + off * Math.cos(far[1])), rest[1] += off * Math.sin(far[1]);
   const [o, h] = turned(rest[0], rest[1], t.angle), up1 = turned(0, 1, t.angle), lx = x ? a.at[0] : a.pivot[0] + o, lz = x ? a.pivot[2] + o : a.at[2], c = Math.cos(a.yaw), n = Math.sin(a.yaw);
   return [a.p[0] + lx * c + lz * n, a.p[1] + a.pivot[1] + h, a.p[2] - lx * n + lz * c, Math.atan2(-side * up1[0], up1[1]) + (far?.[1] ?? 0)];
