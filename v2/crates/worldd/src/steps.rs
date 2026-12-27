@@ -6829,21 +6829,18 @@ impl Engine {
                 return Err(invalid_station());
             };
             let [back, front] = load.places();
-            // Where a member that holds a part stands too near a place, nobody else stands there. #11082: nor where
-            // anybody outside the build does.
+            // Where a member that holds a part stands too near a place, nobody else stands there.
             let clear = |m: &Member, p: Vec3| {
                 let size = body_class(c, m.body);
-                let room = |o: &(Vec3, replica::kinds::sizes::Size)| size.apart_mm(o.1) * 1000;
-                strangers.iter().all(|o| apart(o.0, p) >= room(o))
-                    && members
-                        .iter()
-                        .filter(|o| self.activities.holder(o.body).is_some())
-                        .all(|o| {
-                            stands(c, o.body).is_ok_and(|(g, at)| {
-                                g != ground
-                                    || apart(at, p) >= size.apart_mm(body_class(c, o.body)) * 1000
-                            })
+                members
+                    .iter()
+                    .filter(|o| self.activities.holder(o.body).is_some())
+                    .all(|o| {
+                        stands(c, o.body).is_ok_and(|(g, at)| {
+                            g != ground
+                                || apart(at, p) >= size.apart_mm(body_class(c, o.body)) * 1000
                         })
+                    })
             };
             let at = |along: i64, across: i64, y: i64| {
                 let [x, z] = Load::stand_at([center.x, center.z], axis, [along, across]);
@@ -6852,6 +6849,22 @@ impl Engine {
             // Never beyond a grip's reach of its own grip on the plan, as a take asks.
             let reaches =
                 |grip: i64, p: Vec3| apart(at(grip, 0, p.y), p) <= sim::activity::carry::GRIP_REACH;
+            // #11082: nor where anybody outside the build does, as long as there is a place where they still reach their grips
+            // wherever by it their walks end. With none they go to the one that is taken, and say who is there.
+            let surely = |grip: i64, p: Vec3| {
+                let ends = apart(at(grip, 0, p.y), p) + skills::route::AT_SPOT;
+                ends <= sim::activity::carry::GRIP_REACH
+            };
+            let free = |m: &Member, grip: i64, p: Vec3, all: bool| {
+                let size = body_class(c, m.body);
+                let room = |o: &(Vec3, replica::kinds::sizes::Size)| size.apart_mm(o.1) * 1000;
+                let beside = || strangers.iter().all(|o| apart(o.0, p) >= room(o));
+                clear(m, p)
+                    && match all {
+                        true => beside() && surely(grip, p),
+                        false => reaches(grip, p),
+                    }
+            };
             let ends = [(front, load.grips[1]), (back, load.grips[0])];
             // #9142: one who is up on the build still, or on its ladder, is led down to its place.
             let feet_of = |m: &Member| -> R<Vec3> {
@@ -6867,43 +6880,56 @@ impl Engine {
                 }
             };
             let level = feet_of(hands[0])?.y;
-            let both = |across: i64| {
+            let both = |across: i64, all: bool| {
                 let [f, k] = [0, 1].map(|i| {
                     let (along, grip) = ends[i];
                     let p = at(along, across, level);
-                    (clear(hands[i], p) && reaches(grip, p)).then_some(p)
+                    free(hands[i], grip, p, all).then_some(p)
                 });
                 f.zip(k)
             };
             // #11082: whether one can stand there: a walk to any other place ends beside it, out of reach.
-            let spot = |m: &Member, p: Vec3| {
+            let spot = |k: usize, p: Vec3| {
                 let spot = |o| b.town.walk_spot(o, ground, p);
-                c.body(m.body)
-                    .is_none_or(|o| spot(o).is_some_and(|q| apart(p, q) <= skills::route::AT_SPOT))
+                surely(ends[k].1, p)
+                    && c.body(hands[k].body).is_none_or(|o| {
+                        spot(o).is_some_and(|q| apart(p, q) <= skills::route::AT_SPOT)
+                    })
             };
-            let side = self.take_side(
-                tree,
-                (activity, plan),
-                (ground, part, level),
-                load,
-                (both, |f, k| spot(hands[0], f) && spot(hands[1], k)),
-                read,
-            );
-            let places = hands
-                .iter()
+            let side = |all: bool| {
+                self.take_side(
+                    tree,
+                    (activity, plan),
+                    (ground, part, level),
+                    load,
+                    (|across| both(across, all), |f, k| spot(0, f) && spot(1, k)),
+                    read,
+                )
+            };
+            // Beside whoever stands there only where both can: a walk to any other place there ends out of reach.
+            let both_stand = |across: &i64| {
+                let ends = both(*across, true);
+                ends.is_some_and(|(f, k)| spot(0, f) && spot(1, k))
+            };
+            let side = side(true).filter(both_stand).or_else(|| side(false));
+            let places = (0..)
+                .zip(hands)
                 .zip(ends)
-                .map(|(m, (along, grip))| {
+                .map(|((i, m), (along, grip))| {
                     let feet = feet_of(m)?;
                     // At its end on the part's own line, or both as far beside it; where neither will do, each at the
                     // nearest place across the line that is clear of who holds a part, within a step.
                     let across = |across: i64| at(along, across, feet.y);
+                    let own = across(0);
+                    let beside = |all: bool| {
+                        let steps = (1..=5).flat_map(|k| [k * 100_000, -k * 100_000]);
+                        let shut = !free(m, grip, own, all);
+                        let stands = |p: &Vec3| free(m, grip, *p, all) && (!all || spot(i, *p));
+                        (steps.map(across)).find(|p| shut && stands(p))
+                    };
                     let point = match side {
                         Some(side) => across(side),
-                        None => (1..=5)
-                            .flat_map(|k| [k * 100_000, -k * 100_000])
-                            .map(across)
-                            .find(|p| !clear(m, across(0)) && clear(m, *p) && reaches(grip, *p))
-                            .unwrap_or(across(0)),
+                        None => beside(true).or_else(|| beside(false)).unwrap_or(own),
                     };
                     check_delta(feet, point)?;
                     let face =
