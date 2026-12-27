@@ -177,6 +177,19 @@ test('#11216: the lens belongs to the shot: chosen on the cut, it stands whateve
   assert.ok(frame(0, false, 5, NaN) > 0); assert.ok(frame(1, true, NaN) > 0); assert.ok(frame(2, false, 5) > 0); assert.ok(frame(3, true, 5) > 0);
 });
 
+test('#11216: a body of 1.95 m keeps its hair in the picture while the camera comes nearer: the look is lifted, not turned aside, and where others stand by, no further than their feet allow', () => {
+  for (const others of [[], [[-0.8, 0, 0.3], [0.8, 0, 0.3]]] as [number, number, number][][]) {
+    const m = new Lens(), beat = {}; let lifted = 0;
+    for (let i = 0; i <= (others.length ? 90 : 98); i++) {
+      const eye: [number, number, number] = [0, 1.55, 6 - i / 30], look: [number, number, number] = [0, 0.95, 0], pose = { eye, look, fov: 48, cut: i === 0 }, souls = [[0, 0, 0], ...others], says = `${others.length} others, ${eye[2].toFixed(1)} m`;
+      const o = m.apply({ t: i / 30, pose, aspect: 16 / 9, beat, kind: others.length ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' } }), sees = (p: readonly number[], h: number) => onScreen(o.eye, o.look, o.fov, 16 / 9, [p[0], p[1] + h, p[2]], 1);
+      if (!others.length) assert.ok(sees([0, 0, 0], 1.95), `${says}: the hair is out`); assert.ok(Math.abs(o.look[0]) < 1e-9, `${says}: turned aside`);
+      assert.ok(others.every((p) => sees(p, 0)), `${says}: feet are out`); lifted = Math.max(lifted, o.look[1] - look[1]);
+    }
+    assert.ok(lifted > 0.01, 'the look was lifted');
+  }
+});
+
 test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   const { SpaceMap } = await import('./space-map/space-map.ts');
