@@ -1964,7 +1964,9 @@ a wall they are on the body's own side of it.
 A door that stands in a doorway, and a gate that is one (`geometry.doorway`), opens for whoever walks through. The world
 sets the field that opens it so early that the leaf is drawn open before the body comes where it sweeps, and sets it back
 0.7 s after nobody is in it, in its sweep or on the way to it. Whoever sets out right beside it stands until it is drawn
-open. One that a form or an edit opened stays open. The entry has the last word: where the forms that set the field are
+open. One that a form or an edit opened stays open. An act on one that stands open in passing is answered as on a shut one when it
+needs it shut (told to open it, a Soul may walk through it on the way): opened so, it stays open. One that needs it open
+finds it open until that act is done. The entry has the last word: where the forms that set the field are
 not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (a `holder` as it would shut),
 the world leaves it as it is, and the walk goes through all the same, but for a lock (next). It opens through no other body
 that stands or sits in its
