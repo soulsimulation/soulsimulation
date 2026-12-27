@@ -1595,8 +1595,8 @@ export class HumanViews {
     const before = (activity: string) => handed(activityFrame(activity, v.prevBase ?? 'idle', tSec, phaseOf(activity), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since!, ...left }),activity,v.prevMoveHand ?? v.gestureHand);
     // #11403: a wave out of a greeting that was broken off sets out from where the hand is, not from hanging
     const waves = (f: ActivityFrame): [number, number] => f.hands?.[0] && !f.hands[1] ? [waveBlend, 0] : [0, waveBlend];
-    const outOfMeet = act0 && v.activity === 'wave' && !waveClip && left?.meets && into !== undefined && into < ACT_BLEND ? smooth(into / ACT_BLEND) : 1;
-    let act: ActivityFrame | null = outOfMeet < 1 ? blendFrames(before(v.prevAct!), { ...act0!, handW: waves(act0!) }, outOfMeet) : !own ? act0
+    const outOfMeet = (act0 || waveClip) && v.activity === 'wave' && left?.meets && into !== undefined && into < ACT_BLEND ? smooth(into / ACT_BLEND) : 1;
+    let act: ActivityFrame | null = outOfMeet < 1 ? blendFrames(before(v.prevAct!), act0 && { ...act0, handW: waves(act0) }, outOfMeet) : !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
       : pn?.flat ? pn.frame ?? blendFrames(null, activityFrame(pn.flat.act, v.base, tSec - (pn.flat.ago ?? 0), phaseOf(pn.flat.act), { actorId: h.name }), pn.flat.k)
       : pn ? blendFrames(null, act0, pn.settle)
@@ -2191,7 +2191,7 @@ export class HumanViews {
         }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         // (#11263: a hand laid on its place takes its whole arm along: that arm is eased in and out as one)
-        const m=act.meet?.[left?0:1], [toF,toR]=turnedBy(aside?.hands??0), weight=(act.handWeights?.[left?0:1]??1)*(m?wgt:1), pull=m?1:wgt;
+        const m=act.meet?.[left?0:1], [toF,toR]=turnedBy(aside?.hands??0), mine=m?m.own??1:0, weight=(act.handWeights?.[left?0:1]??1)*(1+(wgt-1)*mine), pull=wgt+(1-wgt)*mine;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
         arm.upper.getWorldPosition(_s);
         // entry 36: a goal on a fixed thing (the mic's grip) is placed from the body root at its own height above the floor
@@ -2242,7 +2242,7 @@ export class HumanViews {
           // (#11302: no hand goes round behind the back: the place as far round as the arm goes, short of the other's hand)
           if(aside?.short)place.sub(h.position).applyAxisAngle(UP,-aside.short).add(h.position);
           // (#11350: and sets out from where it lies in the lap of one who sits, and comes back there: hanging, it went through the thigh)
-          if(sitW>0)t.lerp(palm(arm,V()),sitW);
+          if(sitW>0)t.lerp(palm(arm,V()),sitW*mine);
           const goal=way(m.off,place);meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k)).addScaledVector(ahead,Math.max(0,over)*.48*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
@@ -2254,7 +2254,7 @@ export class HumanViews {
         pole.lerp(V().addScaledVector(ahead,.6*over).addScaledVector(UP,-.5),Math.abs(over));
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k*(1-Math.abs(over)));
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
-        layHand(arm,t,fingers,faces,laid*pull,h,pole);
+        layHand(arm,m&&pull<1?palm(arm,V()):t,fingers,faces,laid*pull,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
       });
       const fingerBase=act.handW?v.arms.map(arm=>[...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone()}))):null;

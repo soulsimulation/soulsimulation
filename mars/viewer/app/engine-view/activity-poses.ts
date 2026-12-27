@@ -99,7 +99,7 @@ export function pressAlong(p: FormPress, seconds: number): number {
 
 /** Where a hand meets another body, and how: `k` (0–1) of the way to `at` (world metres; absent: this body's own point), its palm `off` it,
  *  its fingers along `fingers`, its palm to `faces` ([forward, outward, up] of this body), the way there bent outward by `round`, m. */
-export type Meet = { at?: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal; round?: number; /** which way from the shoulder the elbow is */ elbow?: HandGoal };
+export type Meet = { at?: readonly [number, number, number]; k: number; off: HandGoal; fingers: HandGoal; faces: HandGoal; round?: number; /** which way from the shoulder the elbow is */ elbow?: HandGoal; /** #11403: how far the arm is the greeting's yet, 0–1, while another act with a goal for this hand takes over from it, or gives way to it; else 1 */ own?: number };
 export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-pose.ts). */ hug?: Hug; /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;
   /** #8249: a paired gesture's meeting point is on the line between the two bodies at the height between their shoulders:
    *  how far above this body's shoulders that is (half the partner's shoulder height less its own, m), and this body's
