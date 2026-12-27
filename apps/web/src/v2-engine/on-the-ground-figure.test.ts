@@ -93,6 +93,7 @@ const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
   ['it sits, nods and gets up with a thing in the left hand', [[2, { posture: 'souls:sit' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 13, undefined, 1],
   ['it is told to go while it sits with a thing in the left hand', [[2, { posture: 'souls:sit' }], [5, { walks: true, posture: 'souls:stand' }]], 8, undefined, 1],
   ['it sits, lies down, sits up again with a thing in the right hand', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10, undefined, 2],
+  ['it is told to go while it lies with a thing in the right hand', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9, undefined, 2],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
