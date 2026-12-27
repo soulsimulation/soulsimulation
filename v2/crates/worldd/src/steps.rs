@@ -18,6 +18,8 @@ pub(super) use lies_there::Lies;
 #[path = "engine/quiet.rs"]
 mod quiet;
 pub(super) use quiet::Quiet;
+#[path = "engine/backs_out.rs"]
+mod backs_out;
 #[path = "engine/who_carries.rs"]
 mod who_carries;
 pub(super) use who_carries::Failed;
@@ -5850,6 +5852,7 @@ impl Engine {
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
+        let next = next.map(|wait| self.no_way_out(activity, wait));
         // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
         let kept = || {
             let node = tree.handle(activity).and_then(|h| tree.node(h));
