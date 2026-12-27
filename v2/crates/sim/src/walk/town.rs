@@ -301,6 +301,8 @@ pub struct Town {
     pub locks: Arc<Locks>,
     /// Who came to a locked door that lets them not through: the door, since when and when last ([`Town::may_pass`]).
     turned_away: BTreeMap<Id, (Id, Micros, Micros)>,
+    /// Those who came to one since the ladder last looked: it asks a way for each again, once.
+    pub turned_back: BTreeSet<Id>,
 }
 
 /// What a rebuild off the clock thread reads besides the tree (#3276): the open ground as cut (each square's pieces,
@@ -1373,6 +1375,7 @@ impl Town {
             kind_holds: None,
             locks: Arc::default(),
             turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         })
     }
 
@@ -3701,6 +3704,7 @@ impl Town {
             kind_holds: None,
             locks: Arc::default(),
             turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         }
     }
 
@@ -3761,6 +3765,7 @@ impl Town {
             kind_holds: None,
             locks: Arc::default(),
             turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         };
         Ok((town, planner))
     }
@@ -6862,6 +6867,9 @@ impl Town {
             if self.locks.0.contains_key(&door) && !self.may_pass(body, door) {
                 let old = self.turned_away.get(&body.id).copied();
                 let since = old.filter(|(d, _, last)| *d == door && at - last < TURNED_AWAY);
+                if since.is_none() {
+                    self.turned_back.insert(body.id);
+                }
                 let since = since.map_or(at, |(_, since, _)| since);
                 self.turned_away
                     .retain(|_, (_, _, last)| at - *last < 20 * TURNED_AWAY);
@@ -6869,7 +6877,6 @@ impl Town {
                 if at - since >= TURNED_AWAY {
                     return Err(refusal(DOOR_LOCKED, self.locks.words(door)));
                 }
-                self.stale.insert(body.id, 0);
                 return Ok((near as u8, None));
             }
             // #11383: in a served world it stands at the end until the leaf is drawn open.

@@ -32,7 +32,7 @@ impl Locks {
         format!(
             "door {} is locked; next: {}",
             replica::world_model::show(door),
-            says.unwrap_or("walk somewhere else, or ask somebody inside to open it")
+            says.unwrap_or("walk somewhere else, or ask for it to be unlocked")
         )
     }
 }
