@@ -74,3 +74,15 @@ test('the walk from the commons clears the hexagonal pavilion posts', () => {
     assert.ok(!walk.some(q => overlap(p, q)), 'paving under a pavilion post');
   }
 });
+
+test('the commons walk goes around the tea house posts and the parasol table', () => {
+  const walk = strips(named.get('land-commons-east-gate'));
+  for (const name of ['eden-tea-house', 'street-parasol-table-gardentable-2']) {
+    const thing = named.get(name);
+    assert.ok(thing?.solids?.length, name);
+    for (const solid of thing.solids) {
+      const outline = footprint(thing, solid);
+      assert.ok(!walk.some(section => overlap(section, outline)), name);
+    }
+  }
+});
