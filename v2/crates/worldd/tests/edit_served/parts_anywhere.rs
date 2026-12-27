@@ -22,7 +22,7 @@ pub(super) const SHADE: Plan = Plan {
     hash: "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
 };
 
-pub(super) const PLANS: [Plan; 3] = [
+pub(super) const PLANS: [Plan; 4] = [
     SHADE,
     Plan {
         file: "construction/deck_single",
@@ -31,6 +31,12 @@ pub(super) const PLANS: [Plan; 3] = [
     Plan {
         file: "construction/deck_row_2_storey_2",
         hash: "7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7",
+    },
+    // None of the shipped ones: a floor of six sheets side by side on the ground. Nothing in it stands or rests on
+    // anything.
+    Plan {
+        file: "../../v2/crates/worldd/tests/edit_served/camp_floor",
+        hash: "70383509c88d3692d7a55cd5017cb755d7ad2c9702552e3276ec3b6d2756fe32",
     },
 ];
 
@@ -116,6 +122,9 @@ pub(super) fn goes_up(
             }
         }
     }
+    // A plan that is none of the shipped ones.
+    let own = kinds.join(format!("{}.json", plan.file));
+    std::fs::copy(&own, entries.join(own.file_name().unwrap())).unwrap();
     let body = kinds.join("body/humanoid.json");
     std::fs::copy(body, entries.join("humanoid.json")).unwrap();
     std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
@@ -384,17 +393,20 @@ fn apart(a: &[Vec3; 4], b: &[Vec3; 4]) -> bool {
 fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut sizes = BTreeMap::new();
+    let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
     for group in ["construction", "carpentry"] {
         for f in std::fs::read_dir(kinds.join(group)).unwrap() {
             let entry = json::parse(&std::fs::read_to_string(f.unwrap().path()).unwrap()).unwrap();
             let Some(b) = (entry.get("geometry")).and_then(|g| g.get("bounds_mm")?.arr()) else {
                 continue;
             };
-            let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
             sizes.insert(field(&entry, "kind").to_owned(), [mm(&b[0]), mm(&b[2])]);
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let own = entry.get("geometry").and_then(|g| g.get("bounds_mm")?.arr());
+    let own = own.expect("the plan's size");
+    sizes.insert(field(&entry, "kind").to_owned(), [mm(&own[0]), mm(&own[2])]);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let mut numbers = Numbers(row);
     'all: loop {
