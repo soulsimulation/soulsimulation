@@ -10,6 +10,7 @@
 //! already is not touched.
 
 use replica::edit::{Edit, Op, Ref, Spot};
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::defined;
 use replica::pose::Support;
@@ -19,7 +20,7 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::ground::scene::{F_LINE, F_OUTLINE, F_PLACE_OF, FLOOR};
 use sim::ground::stands::deck_at;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Fields of what is no thing standing at its node, or does not stay there.
 const APART: [u64; 6] = [F_LINE, F_OUTLINE, F_PLACE_OF, F_COURSE, F_STEER, F_CALLS];
@@ -73,7 +74,7 @@ pub fn with_things_on_decks(batch: &mut Edit, entries: &Json, tree: &Tree, groun
             && !floored.contains(name)
             && !defined::is_definition(kind.as_str())
             && !APART.iter().any(|f| fields.contains_key(f))
-            && a_thing(entries, tree, import_eden::entry_name(kind.as_str(), fields));
+            && stays(entries, tree, kind.as_str(), fields);
         if !stands {
             continue;
         }
@@ -100,12 +101,12 @@ pub fn with_things_on_decks(batch: &mut Edit, entries: &Json, tree: &Tree, groun
     }
 }
 
-/// Whether `kind` is one of things that stay where they are put: neither of what walks about by itself nor of what is
+/// Whether a thing of `kind` with `fields` stays where it is put: neither of what walks about by itself nor of what is
 /// driven.
-fn a_thing(entries: &Json, tree: &Tree, kind: &str) -> bool {
+fn stays(entries: &Json, tree: &Tree, kind: &str, fields: &BTreeMap<u64, Value>) -> bool {
     let moves = ["roams", "ride", "vehicle"];
     let stays = |entry: &Json| moves.iter().all(|w| entry.get(w).is_none());
-    match entries.get(kind) {
+    match entries.get(import_eden::entry_name(kind, fields)) {
         Some(entry) => stays(entry),
         None => defined::defined_named(tree, kind).is_some_and(|d| stays(&d.entry)),
     }

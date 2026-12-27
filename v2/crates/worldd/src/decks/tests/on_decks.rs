@@ -7,8 +7,8 @@ use crate::on_decks::with_things_on_decks;
 use replica::schedule::F_COURSE;
 use skills::form_runner::REACH;
 
-/// A thing with a place to sit, taken from 450 mm before it.
-const SEATED: &[u8] = br#"{"format":"souls-entry/1","kind":"way:seated","owner":"thing","points":{"front":{"role":"stand","at_mm":[0,0,450]}},"slots":{"rest":{"admits":"body","posture":"sit","most":1,"at_mm":[0,450,0],"stand":"front"}},"geometry":{"bounds_mm":[400,450,400]}}"#;
+/// A thing with a place to sit, taken from 450 mm before it, and one that another thing goes on.
+const SEATED: &[u8] = br#"{"format":"souls-entry/1","kind":"way:seated","owner":"thing","points":{"front":{"role":"stand","at_mm":[0,0,450]}},"slots":{"rest":{"admits":"body","posture":"sit","most":1,"at_mm":[0,450,0],"stand":"front"},"top":{"admits":"thing","kinds":["way:plain"],"most":1,"at_mm":[0,450,0]}},"geometry":{"bounds_mm":[400,450,400]}}"#;
 
 /// Where one stands to sit on it, in its frame.
 const FRONT: Vec3 = Vec3 {
@@ -35,9 +35,8 @@ impl W {
     fn over(&self, thing: Id, line: [[i64; 2]; 2]) -> Vec3 {
         let [x, z] = [0, 1].map(|k| (line[0][k] + line[1][k]) * 500);
         let planks = self.planks(thing);
-        let ring = |r: &[[i64; 2]]| -> Vec<[i64; 2]> {
-            r.iter().map(|p| p.map(|v| v * 1000)).collect()
-        };
+        let ring =
+            |r: &[[i64; 2]]| -> Vec<[i64; 2]> { r.iter().map(|p| p.map(|v| v * 1000)).collect() };
         let under = planks
             .iter()
             .find(|(_, r)| sim::ground::scene::within(&ring(r), [x, z], 0));
@@ -75,7 +74,10 @@ fn what_the_ground_holds_on_a_deck_is_come_to_on_the_deck() {
     let before = town.view().stand_near(w.ground, bed, REACH, None);
     assert_eq!(before, None, "nobody stands under it");
     // What a thing holds stands where the thing does.
-    let upon = w.put(1, &w.plain, on_it, Vec3::new(0, 450_000, 0));
+    let mut upon = w.put(1, &w.plain, on_it, Vec3::ZERO);
+    if let Op::Place { at, .. } = &mut upon {
+        (at.slot, at.support) = (Some(2), Support::Slot);
+    }
     let upon = w.edit(vec![upon]).expect("a thing on it")[&1];
     assert_eq!(w.come_to(upon).0, floor, "with what holds it");
     // One in the air over it is on nothing.
