@@ -594,6 +594,9 @@ struct Slot {
     /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
     /// the point. It counts only while its track still lands there.
     out_to: Option<(Id, Vec3)>,
+    /// The floor under it was changed since its last step: one who stands takes a step too, which brings it to a floor
+    /// that came out at another height (#11410).
+    new_floor: bool,
     /// The way of its last step on its feet since it last stood still or was turned, x and z, µm ([`Slot::settle`]).
     gone: Option<[i64; 2]>,
 }
@@ -1007,6 +1010,7 @@ impl Controller {
                 glide: None,
                 glide_via: Vec::new(),
                 out_to: None,
+                new_floor: false,
                 gone: None,
             },
         );
@@ -1268,8 +1272,7 @@ impl Controller {
                 || self.build_basis(before.moved.id).as_ref() != Some(before)
                 || after.id != before.moved.id
                 || after.pose != before.moved.pose
-                || [after.linear.x, after.linear.z]
-                    != [before.moved.linear.x, before.moved.linear.z]
+                || after.linear != before.moved.linear
             {
                 return refuse("edit.body-stale", BODY_MOVED);
             }
@@ -1290,11 +1293,7 @@ impl Controller {
                 .expect("validated surface-owned actor");
             slot.moved.piece = after.piece;
             slot.moved.tri = after.tri;
-            // One whose floor came out at another height is brought to it from the next step (#11410).
-            if slot.moved.linear != after.linear {
-                slot.moved.linear = after.linear;
-                slot.touched = true;
-            }
+            slot.new_floor = true;
         }
         Ok(value)
     }
@@ -2658,6 +2657,7 @@ impl Controller {
                 && (slot.track.is_some()
                     || slot.glide.is_some()
                     || slot.input.velocity != Vec3::ZERO
+                    || slot.new_floor
                     || slot.moved.linear != Vec3::ZERO)
             {
                 let mut copy = slot.clone();
@@ -2970,8 +2970,9 @@ impl Slot {
             return self.track.as_ref().is_none_or(|t| t.link.is_none());
         }
         self.moved.pose.orientation = self.input.facing;
+        let new_floor = std::mem::take(&mut self.new_floor);
         // Standing still with no velocity asked: the mover would leave it as it is.
-        if self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO {
+        if self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO && !new_floor {
             return false;
         }
         let Support::Surface { surface, .. } = self.moved.pose.support else {
@@ -3185,6 +3186,7 @@ mod class_tests {
             c.commit_rebinds(&ready, || Ok(())).unwrap();
             // The commit itself moves nobody.
             assert_eq!(c.body(id).unwrap().pose, moved.pose, "{said}");
+            assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}");
             let floors = BTreeMap::from([(id, new)]);
             let (mut before, mut ticks) = (0, 0);
             for n in 1..=20 {
