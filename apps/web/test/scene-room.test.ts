@@ -41,9 +41,12 @@ function plansOf(): RoomPlans {
 }
 const headOf = (p: V): V => [p[0]!, 1.75 * .92, p[2]!];
 type Who = Record<string, { at: [number, number]; to: [number, number] }>;
+/** The times as they are; the cases on where the camera goes are asked without them, and those with no map with the ones they were written with. */
+const PACE = { least: HOLD.least, quiet: HOLD.quiet, pause: HOLD.pause };
 /** The viewer stays on these people in the room; the planner's stand-in films from `eye`. `plans`: whether the page has its map. */
-async function stay(who: Who, eye: V, plans = true, aspect = 16 / 9) {
-  const b = new WorldBroadcast(fakeStage(), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {}, boxes = [...HOUSE], ids = Object.keys(who), pace = { on: true };
+async function stay(who: Who, eye: V, plans = true, aspect = 16 / 9, pace = false) {
+  Object.assign(HOLD, pace ? PACE : plans ? { least: 1e9, quiet: 1e9 } : { least: 15, quiet: 30 });
+  const b = new WorldBroadcast(fakeStage(), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {}, boxes = [...HOUSE], ids = Object.keys(who), keeps = { on: true };
   const put = (id: string, at: V, to: V, activity = 'idle') => { frame[id] = { p: [at[0], 0, at[1]], yaw: Math.atan2(to[1]! - at[1]!, to[0]! - at[0]!), pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
   for (const [id, x] of Object.entries(who)) put(id, x.at, x.to, 'paint');
   put('far', [60, 0], [61, 0], 'dance');
@@ -51,7 +54,7 @@ async function stay(who: Who, eye: V, plans = true, aspect = 16 / 9) {
   clock = 0; const off = channels.subscribe(() => {}); await loaded(); while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded();
   type Pose = { position: V; target: V };
   const inner = b as unknown as { pace: unknown; stage: { follow?: unknown; shot(...a: unknown[]): { pose: { eye: V; look: V }; souls: string[] } }; framing: { path: string; cut: boolean } | null; rendered: { reach(a: V, b: V): number; clear(): boolean; prepare(r: unknown): void; drawn<T>(run: () => T): T }; stay: SceneStay };
-  inner.pace = { p95: 0, frame: () => pace.on }; inner.rendered.reach = (a, c) => reach(boxes, a, c); inner.rendered.clear = () => true;
+  inner.pace = { p95: 0, frame: () => keeps.on }; inner.rendered.reach = (a, c) => reach(boxes, a, c); inner.rendered.clear = () => true;
   const planner = { eye, asked: 0 }, shot = inner.stage.shot.bind(inner.stage); inner.stage.shot = (...a) => { planner.asked++; const s = shot(...a); if (ids.includes(s.souls[0]!)) { s.pose.eye = planner.eye; s.souls = [s.souls[0]!, ...ids.filter((x) => x !== s.souls[0])]; } return s; };
   const map = plansOf(); if (plans) inner.stage.follow = { interior: { plans: map } };
   let t = 0; const drawn = [new Group()];
@@ -64,7 +67,7 @@ async function stay(who: Who, eye: V, plans = true, aspect = 16 / 9) {
   /** The viewer comes to it anew. */
   const again = () => { inner.stay.reset(); channels.step(1); for (let i = 0; i < 5 && !(play(.1), ids.includes(inner.stay.staying?.focus ?? '')); i++) channels.step(1); };
   const at = () => play(.05)[0]!.pose.position.map((x) => +x.toFixed(2));
-  return { b, again, at, inner, frame, boxes, pace, planner, map, put, play, inside, sees, face, says, close: () => { off(); channels.automatic(); speakingNow.clear(); } };
+  return { b, again, at, inner, frame, boxes, pace: keeps, planner, map, put, play, inside, sees, face, says, close: () => { off(); channels.automatic(); speakingNow.clear(); } };
 }
 const TWO: Who = { ada: { at: [3.4, 2.4], to: [4.8, 2.4] }, bo: { at: [4.8, 2.4], to: [3.4, 2.4] } }, THREE: Who = { ada: { at: [2.4, 2.5], to: [3.2, 2.5] }, bo: { at: [3.6, 3.2], to: [3.2, 2.5] }, cy: { at: [3.6, 1.8], to: [3.2, 2.5] } };
 const roofed = (p: V) => reach(HOUSE, p, [p[0]!, p[1]! + 40, p[2]!]) < 39;
@@ -151,7 +154,7 @@ test('from one face back to both: they face each other again, and the place that
   const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6], w = await stay(TWO, OUTSIDE); w.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(w, [side, front]);
   w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.again(); w.play(20); assert.deepEqual(w.at(), front); assert.equal(cuts(w.play(120)).length, 0, 'their backs are no reason to go back');
   w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; w.frame.bo!.activity = 'walk'; assert.equal(cuts(w.play(40)).length, 0); w.frame.bo!.activity = 'idle'; w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.play(3);
-  w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; const rows = w.play(300); assert.equal(cuts(rows).length, 1); assert.ok(cuts(rows)[0]! - rows[0]!.t < HOLD.least + 2); assert.deepEqual(w.at(), side); w.close();
+  w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; const rows = w.play(300); assert.equal(cuts(rows).length, 1); assert.ok(cuts(rows)[0]! - rows[0]!.t < 17); assert.deepEqual(w.at(), side); w.close();
   // the same face, and the other's back as well: hardly more; and three backs, however many, are less than one face
   const little = await stay(TWO, OUTSIDE); little.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(little, [side, front]); little.frame.ada!.yaw = little.frame.bo!.yaw = Math.PI / 2; little.again(); little.play(20); assert.deepEqual(little.at(), front);
   little.frame.ada!.yaw = 0; assert.equal(cuts(little.play(60)).length, 0); little.close();
@@ -350,4 +353,33 @@ test('no map, a page that does not keep time: the hold looks for itself, once in
     if (away) w.b.hints = () => ({ soulEntity: () => null, eden: false, past: false, carriers: [{ p: [4, 0, 2.4], yaw: 0 }] });
     w.play(20); const n = [looks, lists]; if (!away) { w.boxes.push(DOOR); assert.ok(roofed(w.play(9).at(-1)!.pose.position), `slow ${slow}`); } w.close(); return n; };
   const [looks, lists] = await run(true); assert.ok(looks! >= 7 && looks! <= 10, `${looks}`); assert.ok(lists! >= 3 && lists! <= 5, `${lists}`); assert.deepEqual(await run(false), [0, 0]); assert.deepEqual(await run(true, true), [0, 0]);
+});
+
+// #11512: the pace while the viewer stays
+/** How far round the middle of these people the camera goes at each cut (degrees), and whether the lens changed on any other picture. */
+const sidesOf = (w: Awaited<ReturnType<typeof stay>>, ids: string[], rows: ReturnType<typeof w.play>) => {
+  const mid = [0, 2].map((a) => ids.reduce((s, i) => s + w.frame[i]!.p[a]!, 0) / ids.length), way = (p: V) => Math.atan2(p[2]! - mid[1]!, p[0]! - mid[0]!);
+  return { round: rows.flatMap((r, i) => { const d = i ? way(r.pose.position) - way(rows[i - 1]!.pose.position) : 0; return i && r.cut ? [Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI] : []; }), lens: rows.some((r, i) => i && !r.cut && (r.pose as unknown as CameraPose).fov !== (rows[i - 1]!.pose as unknown as CameraPose).fov) };
+};
+const HELD: [string, Who, V][] = [['two in a room', TWO, OUTSIDE], ['three in a room', THREE, OUTSIDE], ['a group outdoors', LAWN, [30.8, 1.6, 40]], ['a square outdoors', SQUARE, [17.5, 1.6, 56]]];
+const paced = async (who: Who, eye: V, activity: string) => { const w = await stay(who, eye, true, 16 / 9, true); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); return w; };
+test('the pace: everybody still, another side of the same people about every 12 s; they do something, about every 30 s; all of them seen, and the lens changes with a cut only', async () => {
+  assert.ok(PACE.quiet < PACE.least);
+  for (const [name, who, eye] of HELD) for (const [activity, time] of [['idle', PACE.quiet], ['paint', PACE.least]] as const) {
+    const w = await paced(who, eye, activity), ids = Object.keys(who), rows = w.play(100), at = cuts(rows), { round, lens } = sidesOf(w, ids, rows);
+    assert.ok(at.length >= 2, `${name} ${at}`); assert.ok(at.every((t, i) => { const d = t - (i ? at[i - 1]! : rows[0]!.t); return d >= time - .1 && d <= time + 2; }), `${name}, ${activity}: ${at}`);
+    assert.ok(round.every((d) => d >= 57), `${name}: ${round}`); assert.ok(!lens, name);
+    for (const t of at) { const p = rows.find((r) => r.t === t)!.pose.position; for (const id of ids) assert.ok(w.sees(p, id), `${name}: ${id}`); assert.ok(ids.some((id) => w.face(p, id)), name); } w.close(); }
+});
+test('the pace: no cut in the middle of a line: it waits till the line is over, but no longer than some seconds', async () => {
+  for (const long of [false, true]) { const w = await paced(TWO, OUTSIDE, 'paint'), from = clock; w.play(PACE.least - 2); w.says('ada'); const start = clock, rows = w.play(2 + PACE.pause + 3, () => { if (!long && clock >= start + 4) speakingNow.clear(); }), at = cuts(rows);
+    assert.equal(at.length, 1); const t = at[0]! - from; if (long) assert.ok(t >= PACE.least + PACE.pause - .1 && t <= PACE.least + PACE.pause + 2, `${t}`); else assert.ok(t >= PACE.least + 1.9 && t <= PACE.least + PACE.pause, `${t}`); w.close(); }
+});
+test('the pace: two who talk keep their sides of the picture', async () => {
+  const w = await paced(TWO, OUTSIDE, 'idle'); let n = 0, next = 0; const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
+  const rows = w.play(200, () => { if (clock >= next) { w.says(n++ % 2 ? 'ada' : 'bo'); next = clock + 9; } }); assert.ok(cuts(rows).length >= 4); assert.equal(new Set(rows.map((r) => left(r.pose.position))).size, 1); w.close();
+});
+test('the pace: no other side shows them all, or as well: the picture stands', async () => {
+  const w = await paced(TWO, OUTSIDE, 'idle'), p = w.at() as V, wall: Box = p[2]! > 2.4 ? [0, 0, 1.9, 6, 2.6, 1.95] : [0, 0, 2.85, 6, 2.6, 2.9]; w.boxes.push(wall, [3, 0, 0, 3.05, 2.6, 5], [5.2, 0, 0, 5.25, 2.6, 5]); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'));
+  const rows = w.play(60); assert.deepEqual(cuts(rows), []); assert.deepEqual(w.at(), p); w.close();
 });
