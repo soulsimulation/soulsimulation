@@ -1253,7 +1253,7 @@ export class V2Bridge {
     for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
       if (s.posture !== 'sit' || taken.has(s.row[0])) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); const to = m.goes as WorldSample | undefined; if (!to?.seat || to.seat.ride) continue;
-      const off = Math.hypot(to.p[0] - at[0], to.p[2] - at[2]); if (off < best) [best, goes] = [off, to];
+      const off = Math.hypot(to.p[0] - at[0], to.p[1] - at[1], to.p[2] - at[2]); if (off < best) [best, goes] = [off, to];
     }
     if (goes) [m.goes, m.faces] = [goes, goes.seat!.heading]; else delete m.goes;
   }
