@@ -3500,8 +3500,8 @@ function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, pivot: TH
   let body = 0, chest = 0;
   const foot: [number, number][] = [], worn = new Map<THREE.SkinnedMesh, Map<number, THREE.Vector3>>(), head = { low: Infinity, xs: [] as number[] };
   skinnedPoints(rig, 1, (p, part, mesh, i, bone) => {
-    // (what is worn on the back goes with the trunk, and so do the shoulder blades)
-    if (part === 'torso' || /^Shoulder/.test(bone)) { let of = worn.get(mesh); if (!of) worn.set(mesh, of = new Map()); of.set(i, p.clone()); }
+    // (what is worn on the back goes with the trunk, also on a bone of its own (#11303), and so do the shoulder blades)
+    if (part === 'torso' || /^(Shoulder|Pack)/.test(bone)) { let of = worn.get(mesh); if (!of) worn.set(mesh, of = new Map()); of.set(i, p.clone()); }
     if (part === 'head' && p.y > shY + 0.08) { head.low = Math.min(head.low, p.y); head.xs.push(p.x); }
     if (part === 'foot' && p.z * ankle.z > 0) foot.push([+(p.x - ankle.x).toFixed(4), +(p.y - ankle.y).toFixed(4)]);
     if (part === 'torso') body = Math.max(body, p.x - hipX);

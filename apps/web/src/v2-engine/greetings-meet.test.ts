@@ -196,7 +196,7 @@ function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
     m.skeleton.update();
     const at = Array.from({ length: p.count }, (_, i) => {
       let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j;
-      return /hips|spine|abdomen|chest|torso|shoulder/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
+      return /hips|spine|abdomen|chest|torso|shoulder|pack/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
     });
     for (let i = 0; i < (index?.count ?? p.count); i += 3) { const [a, b, c] = [0, 1, 2].map((k) => at[index ? index.getX(i + k) : i + k]); if (a && b && c) out.push(new THREE.Triangle(a, b, c)); }
   });
