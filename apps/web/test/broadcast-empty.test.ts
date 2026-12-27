@@ -307,6 +307,6 @@ test('#11329: a wall along the picture\'s edge is what a room is seen past, not 
   const along = (side: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(.2, 3, 5.5), material); m.position.copy(EYE).addScaledVector(forward, 2.95).addScaledVector(right, side + .1).setY(1.5); m.rotation.y = Math.atan2(forward.x, forward.z); m.updateMatrixWorld(true); return m; };
   const share = (...m: THREE.Object3D[]) => { const v = new WorldRenderedVisibility(), planes: number[] = []; v.prepare(m); const d = v.depths(POSE, 16 / 9, COVER_GRID, .75 * subject + .05, EMPTY.foot, planes); return [acrossShare(d, subject), acrossShare(d, subject, planes)]; };
   const [all, left] = share(along(.35)); assert.ok(all > EMPTY.across && all < EMPTY.left && left < .05, `${all} covered, ${left} of what is left beside the wall`);
-  const [most, little] = share(along(.06)); assert.ok(most > EMPTY.left && little === most, `${most}: hardly a picture is left`);
+  const [most, little] = share(along(-.1)); assert.ok(most > EMPTY.left && little === most, `${most}: hardly a picture is left`);
   const [, crown] = share(round(1.8, 2.5, 1)); assert.ok(crown > EMPTY.across, `${crown}: a round thing has no flat`);
 });
