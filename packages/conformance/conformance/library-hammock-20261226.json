@@ -1,0 +1,17 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-26 (#11134, PR #11225). core-hammock@1 has a new hash: its cloth and ropes are now a part that hangs and moves by itself, which is one draw more. Its overrun of the draw budget, documented before for the same two fields at 11 draws, is 12: only under construction, where the scaffold is drawn too, and in one random sample. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-hammock@1",
+      "hash": "1dc4c654895073f77c6b56827c635620df83461c65f9c22f0b8922ba0add0df4",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "12 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[1]"
+      ]
+    }
+  ]
+}
