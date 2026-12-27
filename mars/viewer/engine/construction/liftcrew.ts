@@ -7,7 +7,7 @@
 // crew) and the lift fails `lift.crew-blocked` if a holder stays stuck > 2 s.
 // Holders working from a level above the part (a deck worker receiving a joist from
 // below) keep slot `lift-station` and stay put — hand-up is not modelled.
-import { datan2, rot2, type Vec2, type Vec3, hypot } from '../core/math.ts';
+import { datan2, rot2, type Vec2, hypot } from '../core/math.ts';
 import type { Diagnostic } from '../actions/types.ts';
 import type { Runtime } from '../runtime/runtime.ts';
 import type { Spatial } from '../spatial/service.ts';
@@ -15,6 +15,8 @@ import type { Entity, Pose } from '../world/types.ts';
 import { def } from '../world/catalog.ts';
 import { clearanceAt, nearestBlocker, segmentClearance, type LevelGrid } from '../spatial/grid.ts';
 import { HUMAN_PROFILE } from '../spatial/types.ts';
+import { handPoint, STATION_SLOT, type Hand } from './hold-points.ts';
+export { handPoint, STATION_SLOT, type Hand };
 
 export const HAND_REACH = 1.0; // m: ground distance holder → hand point while held (invariant)
 export const LIFT_APEX_MAX = 2.4; // m: hand point above the holder's floor (invariant; lift-over apex rule)
@@ -25,25 +27,6 @@ export const FOLLOW_CLEARANCE = HUMAN_PROFILE.radius; // 0.28 m standing room
 export const FOLLOW_PERSONAL = 2 * HUMAN_PROFILE.radius; // 0.56 m to anyone else
 export const CREW_BLOCK_TIMEOUT = 2.0; // s a holder may be stuck before the lift fails
 export const FOLLOW_KEEP = 0.9; // m: the part waits rather than end a tick farther than this from a holder
-export const STATION_SLOT = 'lift-station';
-
-export type Hand = { p: Vec3; out: Vec2 };
-
-/**
- * Hand point of grip `slot` on part `e` at pose `q`, with the outward direction:
- * `lift-end-0/1` = the ends (∓0.45·length on local x, out along x); `lift-edge-0/1` = the long-edge
- * midpoints (∓half-width on local z, out along z); `lift-corner-EK` = near corner K (∓0.4·width) of
- * end E (∓0.45·length), out along x. Height = the part's underside. null = not a follow slot.
- */
-export function handPoint(e: Entity, q: Pose, slot: string): Hand | null {
-  const m = /^lift-(end|edge|corner)-([01])([01])?$/.exec(slot);
-  if (!m || (m[1] === 'corner') !== !!m[3]) return null;
-  const sg = (c: string) => (c === '1' ? 1 : -1);
-  const [lx, , lz] = def(e.def).size;
-  const loc: Vec2 = m[1] === 'edge' ? [0, (sg(m[2]) * lz) / 2] : [sg(m[2]) * 0.45 * lx, m[3] ? sg(m[3]) * 0.4 * lz : 0];
-  const o = rot2(loc, q.yaw);
-  return { p: [q.p[0] + o[0], q.p[1], q.p[2] + o[1]], out: rot2(m[1] === 'edge' ? [0, sg(m[2])] : [sg(m[2]), 0], q.yaw) };
-}
 
 /** Standing context of one holder: its level grid and everyone else on that level. */
 export type Room = { g: LevelGrid; others: { id: string; p: Vec2 }[] };
