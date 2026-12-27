@@ -175,7 +175,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   stays above 0 is a stream behind the world. `"stream_behind_ms":<ms>` is how far: the wall time now less the one at
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
-  its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
+  its step). `"stream_pause":{"now_ms":<ms>,"longest_ms":<ms>}` is how long nothing has been written though something
+  waits, now and at the longest, from 5 s on; the log says each such pause and its end in one line. `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
   "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
   thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
   generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;
