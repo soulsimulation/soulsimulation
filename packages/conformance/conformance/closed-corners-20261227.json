@@ -1,0 +1,2720 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-27, closed house corners. No def revision changed. The page now draws the open outer half of a wall's end at every corner of a square building/1 house (apps/web/src/gen-mesh/building-buffers.ts), two triangles a corner and storey, which the gallery budget measures. Every triangle drawn before is drawn as before, and the choice of a house's detail within 6000 triangles leaves the new ones out, so no house loses shutters or ivy for them and one may draw up to 40 over that limit. 635 samples that already overran, each documented in an earlier record, gain exactly 8 (11 samples), 16 (244), 24 (379) or 40 (1) triangles; by defaults: core-apartment-block@1 6214 to 6238, @2 6202 to 6226, @3 6058 to 6082; core-hotel@1 7450 to 7474, @2 7438 to 7462, @3 7294 to 7318; core-mansion@1 6196 to 6212, @2 6184 to 6200, @3 6088 to 6104. Nine samples newly cross the budget, by at most 22: core-apartment-block@3 roof=shed 5982 to 6006; core-dormitory@1 d.min 5996 to 6012; core-dormitory@2 style=pavilion 6000 to 6016; core-fire-station@2 quoins=false 6000 to 6016; core-fire-station@3 style=tower 5988 to 6004; core-mansion@3 roof=none 5988 to 6004; core-mobile-home@1 random[0] 5994 to 6002; core-townhouse@1 material=plaster and material=wood 5998 to 6022. With building-buffers.ts as it was before, the k=2 report has no undocumented finding. No budget, sample or gap check was relaxed.",
+  "findings": [
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6238 > 6000",
+      "fields": [
+        "defaults",
+        "params.d.min",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=flat",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.min",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10622 > 6000",
+      "fields": [
+        "params.w.max",
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6118 > 6000",
+      "fields": [
+        "params.floorHeight.min",
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6534 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6274 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6218 > 6000",
+      "fields": [
+        "params.roof=hip"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6162 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6446 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6202 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6806 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8430 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6754 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "14726 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6226 > 6000",
+      "fields": [
+        "defaults",
+        "params.d.min",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=flat",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.min",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10610 > 6000",
+      "fields": [
+        "params.w.max",
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6106 > 6000",
+      "fields": [
+        "params.floorHeight.min",
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6522 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6262 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6206 > 6000",
+      "fields": [
+        "params.roof=hip"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6150 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6434 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6190 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6794 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8418 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6082 > 6000",
+      "fields": [
+        "defaults",
+        "params.d.min",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=flat",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.min",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10466 > 6000",
+      "fields": [
+        "params.w.max",
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6378 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6118 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6062 > 6000",
+      "fields": [
+        "params.roof=hip"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6006 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6290 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6046 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6650 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8274 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8910 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "20080 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-bank@1",
+      "hash": "43832151c76c965a9de89a3baf8c2a1dc238fccfe57b5af55b893831fe0e571d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6450 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-cabin@1",
+      "hash": "67daa59b29e89af250a3eb638a8fe66cdb504add0a26c7a0d2f935ffa7010a20",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6440 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-dormitory@1",
+      "hash": "8ce6fd21fab4c61f5513e46f8b45b5a61e51e9e234bd959f03e8702916fa56fa",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6792 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-dormitory@1",
+      "hash": "8ce6fd21fab4c61f5513e46f8b45b5a61e51e9e234bd959f03e8702916fa56fa",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6012 > 6000",
+      "fields": [
+        "params.d.min"
+      ]
+    },
+    {
+      "def": "core-dormitory@1",
+      "hash": "8ce6fd21fab4c61f5513e46f8b45b5a61e51e9e234bd959f03e8702916fa56fa",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7348 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-dormitory@1",
+      "hash": "8ce6fd21fab4c61f5513e46f8b45b5a61e51e9e234bd959f03e8702916fa56fa",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9148 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-dormitory@2",
+      "hash": "64d30cf173507884ab4696d3a84d1ca7063893741129fce04c6cc90cd8f1323b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6780 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-dormitory@2",
+      "hash": "64d30cf173507884ab4696d3a84d1ca7063893741129fce04c6cc90cd8f1323b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7336 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-dormitory@2",
+      "hash": "64d30cf173507884ab4696d3a84d1ca7063893741129fce04c6cc90cd8f1323b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6016 > 6000",
+      "fields": [
+        "params.style=pavilion"
+      ]
+    },
+    {
+      "def": "core-dormitory@2",
+      "hash": "64d30cf173507884ab4696d3a84d1ca7063893741129fce04c6cc90cd8f1323b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8258 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-dormitory@3",
+      "hash": "603e485b5b361307c61de7b91b84b68e18963a90f698b057edd7d40cb0c3d012",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6720 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-dormitory@3",
+      "hash": "603e485b5b361307c61de7b91b84b68e18963a90f698b057edd7d40cb0c3d012",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7276 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-fire-station@1",
+      "hash": "b184cb69c908a5ab8916215ed3ddd12e924bb5ada78922a87158a7f979b99946",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6048 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-fire-station@2",
+      "hash": "9435801bb4dec4aa31c02a24f492b8f7ec35bd451fe6fcfdb252855041060df6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6016 > 6000",
+      "fields": [
+        "params.quoins=false"
+      ]
+    },
+    {
+      "def": "core-fire-station@2",
+      "hash": "9435801bb4dec4aa31c02a24f492b8f7ec35bd451fe6fcfdb252855041060df6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6036 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-fire-station@2",
+      "hash": "9435801bb4dec4aa31c02a24f492b8f7ec35bd451fe6fcfdb252855041060df6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11876 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-fire-station@3",
+      "hash": "d492539909f30c8ac8b83a34cb989d81495d0924f8c840f47774170eac5c2769",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6004 > 6000",
+      "fields": [
+        "params.style=tower"
+      ]
+    },
+    {
+      "def": "core-garage@2",
+      "hash": "fe9aef005b285f3bb6044d10ecf7b76659d706f451098ca81dc07d5bca6e0759",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7516 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hall@5",
+      "hash": "6137d44f643737ec842bcaada7d5be2e064192f5d4077d26746dd458267afe6f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6162 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hospital@1",
+      "hash": "a2000d8cd01afae53e84f717a27bb7dc1b2edd21fd06dbff35bd96d3e2f7ccf0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8846 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hospital@1",
+      "hash": "a2000d8cd01afae53e84f717a27bb7dc1b2edd21fd06dbff35bd96d3e2f7ccf0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9152 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hospital@1",
+      "hash": "a2000d8cd01afae53e84f717a27bb7dc1b2edd21fd06dbff35bd96d3e2f7ccf0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7214 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hospital@1",
+      "hash": "a2000d8cd01afae53e84f717a27bb7dc1b2edd21fd06dbff35bd96d3e2f7ccf0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9832 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hospital@2",
+      "hash": "ebe28e0c24b55df21572b561256e1fa39378decd3f866c183bc014d3b4cf88dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8834 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hospital@2",
+      "hash": "ebe28e0c24b55df21572b561256e1fa39378decd3f866c183bc014d3b4cf88dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9140 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hospital@2",
+      "hash": "ebe28e0c24b55df21572b561256e1fa39378decd3f866c183bc014d3b4cf88dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7202 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hospital@2",
+      "hash": "ebe28e0c24b55df21572b561256e1fa39378decd3f866c183bc014d3b4cf88dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9824 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hospital@3",
+      "hash": "32113525e2f8b6cf1eb00f8992e70633c22cb81c8527bd2420ced9e869da76e2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8738 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hospital@3",
+      "hash": "32113525e2f8b6cf1eb00f8992e70633c22cb81c8527bd2420ced9e869da76e2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9044 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hospital@3",
+      "hash": "32113525e2f8b6cf1eb00f8992e70633c22cb81c8527bd2420ced9e869da76e2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7106 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hospital@3",
+      "hash": "32113525e2f8b6cf1eb00f8992e70633c22cb81c8527bd2420ced9e869da76e2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6464 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7474 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12478 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7174 > 6000",
+      "fields": [
+        "params.d.min"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12774 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7306 > 6000",
+      "fields": [
+        "params.floorHeight.min"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7954 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7530 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7494 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7418 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7702 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7374 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7438 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6754 > 6000",
+      "fields": [
+        "params.porch.min"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9756 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7106 > 6000",
+      "fields": [
+        "params.wallThickness.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7462 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12466 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7162 > 6000",
+      "fields": [
+        "params.d.min"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12762 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7294 > 6000",
+      "fields": [
+        "params.floorHeight.min"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7942 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7518 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7482 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7406 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7690 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7362 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7426 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6742 > 6000",
+      "fields": [
+        "params.porch.min"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9744 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7094 > 6000",
+      "fields": [
+        "params.wallThickness.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "18136 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7318 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12322 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7018 > 6000",
+      "fields": [
+        "params.d.min"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "12618 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7150 > 6000",
+      "fields": [
+        "params.floorHeight.min"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7798 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7374 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7338 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7262 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7546 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7218 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7282 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6598 > 6000",
+      "fields": [
+        "params.porch.min"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9600 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6950 > 6000",
+      "fields": [
+        "params.wallThickness.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8436 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "13738 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-house@1",
+      "hash": "983a0e17e18ad3c471a3af80e4d5aafaa262b2f60d6e1528bd25bff8eab4f603",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6260 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-house@1",
+      "hash": "983a0e17e18ad3c471a3af80e4d5aafaa262b2f60d6e1528bd25bff8eab4f603",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8126 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-house@2",
+      "hash": "bcbc7d313046faf63903aab6669db597162f51786eb579e337f829fefcc8f26d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6248 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-house@3",
+      "hash": "a4973e7bbdb51d8fed5deafc0cf706b5a497eb5e3b76994cbfba98f75f94b854",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6188 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-house@3",
+      "hash": "a4973e7bbdb51d8fed5deafc0cf706b5a497eb5e3b76994cbfba98f75f94b854",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9970 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-house@3",
+      "hash": "a4973e7bbdb51d8fed5deafc0cf706b5a497eb5e3b76994cbfba98f75f94b854",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11862 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-house@4",
+      "hash": "880e9d2d18be43c048ff0a21f77f150fd04df6fb21827d75ebfd94992e826faf",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6188 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-house@5",
+      "hash": "9bd4aeef8a4da46bddb84583af6822c3fb5edb05bec0ddf6059687fd3ae42161",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6188 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-mall@1",
+      "hash": "09eec3430f5e209ec1f4ea6dfa235fd5a6342ab2882b11a446e332c363f28c6d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6898 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mall@2",
+      "hash": "2eea2f27ab7604df2957cff441fc59c05d780ae1822d41740c91c51670f2a1e5",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6874 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mall@3",
+      "hash": "a887fff028b9f91dddcb737461ac1b998650260407c634378b6bb16e2e1bf7df",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6826 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mall@3",
+      "hash": "a887fff028b9f91dddcb737461ac1b998650260407c634378b6bb16e2e1bf7df",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6486 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6212 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9316 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9156 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6104 > 6000",
+      "fields": [
+        "params.floorHeight.min"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6428 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6268 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6232 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6156 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6440 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6112 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6176 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8052 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8352 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6200 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9304 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9144 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6092 > 6000",
+      "fields": [
+        "params.floorHeight.min"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6416 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6256 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6220 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6144 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6428 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6100 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6164 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8040 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11688 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8588 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6104 > 6000",
+      "fields": [
+        "defaults",
+        "params.floors.min",
+        "params.floors.max",
+        "params.style=cottage",
+        "params.style=townhouse",
+        "params.style=hall",
+        "params.style=barn",
+        "params.style=tower",
+        "params.style=pavilion",
+        "params.style=greenhouse",
+        "params.style=shed",
+        "params.style=shop",
+        "params.style=chapel",
+        "params.roof=hip",
+        "params.roofPitch.min",
+        "params.roofPitch.max",
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal",
+        "params.chimney=false",
+        "params.chimney=true",
+        "params.shutters=false",
+        "params.shutters=true",
+        "params.flowerBoxes=false",
+        "params.flowerBoxes=true",
+        "params.quoins=false",
+        "params.quoins=true",
+        "params.hood=true",
+        "params.doorLamp=false",
+        "params.doorLamp=true",
+        "params.front=s",
+        "params.front=n",
+        "params.front=e",
+        "params.front=w",
+        "params.porch.max",
+        "params.balcony=false",
+        "params.balcony=true",
+        "params.wear.min",
+        "params.wear.max",
+        "params.wallThickness.min",
+        "params.wallThickness.max",
+        "size.scale.min",
+        "size.scale.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9208 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9048 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6320 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6160 > 6000",
+      "fields": [
+        "params.roof=gable"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6124 > 6000",
+      "fields": [
+        "params.roof=flat"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6048 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6332 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6004 > 6000",
+      "fields": [
+        "params.roof=none"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6068 > 6000",
+      "fields": [
+        "params.hood=false"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7944 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10454 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mobile-home@1",
+      "hash": "900b4884049ecd2f9c8a0bb51edebd0e9c8e4cbee3db834a14d107f24fd8204b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6002 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-office-block@1",
+      "hash": "899ac1ca6a359e0759e01212ba7c8ac49562a66f637d938707ae735deb942ed2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6942 > 6000",
+      "fields": [
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal"
+      ]
+    },
+    {
+      "def": "core-office-block@1",
+      "hash": "899ac1ca6a359e0759e01212ba7c8ac49562a66f637d938707ae735deb942ed2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9670 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-office-block@1",
+      "hash": "899ac1ca6a359e0759e01212ba7c8ac49562a66f637d938707ae735deb942ed2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "18160 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-block@2",
+      "hash": "f857d0985109240292bcf45d80959ea8a27c8b80d0bfe2f544ebaa7fb1c6470d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6930 > 6000",
+      "fields": [
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal"
+      ]
+    },
+    {
+      "def": "core-office-block@2",
+      "hash": "f857d0985109240292bcf45d80959ea8a27c8b80d0bfe2f544ebaa7fb1c6470d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8632 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-office-block@3",
+      "hash": "18f2d42ed4a2410568bccd77a2a9e68d1658b0c42155634c8bfad823e67743c0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6834 > 6000",
+      "fields": [
+        "params.material=plaster",
+        "params.material=brick",
+        "params.material=stone",
+        "params.material=wood",
+        "params.material=metal"
+      ]
+    },
+    {
+      "def": "core-office-block@3",
+      "hash": "18f2d42ed4a2410568bccd77a2a9e68d1658b0c42155634c8bfad823e67743c0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8630 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-petrol-station@3",
+      "hash": "72d4a3da3d19e6d278c1a41b952b8da8189c49a0534cb4b9fb8b2de87fb49dfc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7358 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-prison@1",
+      "hash": "ad35a5d52cf6c73f8d75c0cc0b3f64b594b6458e837797d629e53d8bcff9da27",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6614 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8560 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9394 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6086 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6066 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6810 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7092 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6416 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7756 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8524 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9358 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6050 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6030 > 6000",
+      "fields": [
+        "params.roof=dome"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6774 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7056 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9058 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7212 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8428 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9262 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6678 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6960 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6334 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8050 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-supermarket@3",
+      "hash": "a28118eaaaf0bfb536bf243aa22fb2da9d9177aad70a5eb3fb4b59bb5b179a74",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6304 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-tower@1",
+      "hash": "bf42fcdbf659892614be6a978a8e32416a8045ec574529390f2d2d52d7b800f7",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6640 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-town-hall@1",
+      "hash": "fdf63c775f35c9c19cdaf70541dc550da09639ee87c509c55ea2d8b1dc1aac3e",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8374 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8300 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8816 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6116 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6352 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6436 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10990 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "15370 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8228 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8744 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6044 > 6000",
+      "fields": [
+        "params.floorHeight.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6280 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6364 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7480 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9288 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8084 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8600 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6136 > 6000",
+      "fields": [
+        "params.porch.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6220 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "13198 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11378 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse@1",
+      "hash": "39b5e57f1e2b874ddfc16163822f71ea7595ea4bcd5657583a5266f1330770dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7190 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse@1",
+      "hash": "39b5e57f1e2b874ddfc16163822f71ea7595ea4bcd5657583a5266f1330770dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6642 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-townhouse@1",
+      "hash": "39b5e57f1e2b874ddfc16163822f71ea7595ea4bcd5657583a5266f1330770dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6022 > 6000",
+      "fields": [
+        "params.material=plaster",
+        "params.material=wood"
+      ]
+    },
+    {
+      "def": "core-townhouse@1",
+      "hash": "39b5e57f1e2b874ddfc16163822f71ea7595ea4bcd5657583a5266f1330770dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7994 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse@2",
+      "hash": "261535a8758be862b35b8a17f794bd30188ceb49816d69c92c3234a143cc1377",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7178 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse@2",
+      "hash": "261535a8758be862b35b8a17f794bd30188ceb49816d69c92c3234a143cc1377",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6630 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-townhouse@2",
+      "hash": "261535a8758be862b35b8a17f794bd30188ceb49816d69c92c3234a143cc1377",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6476 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse@3",
+      "hash": "29ce1b56ea8c444baf784b1846e5e2157d587b19b572abb1bff41072d7b7ad92",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7106 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-townhouse@3",
+      "hash": "29ce1b56ea8c444baf784b1846e5e2157d587b19b572abb1bff41072d7b7ad92",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6558 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    }
+  ]
+}
