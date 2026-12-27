@@ -281,6 +281,13 @@ judged, so its answer is read without another act to wake it. A last carrier ret
 judged leaves nobody to hold it: it comes straight down as before when no body outside the crew is under it. A load
 lowered and waiting for its landing's commit is on the walkers' map at once, so nobody walks through it.
 
+**A lift somebody holds up (#11174).** A lift draws its load in to its carriers, and stops short of a body it would
+meet until that body has moved (`souls:lift-waiting`). Held up for five seconds, an ordinary crew's lift ends as soon
+as one of the crew asks to set the load down: it goes straight down, or on the nearest clear ground beside where
+somebody stands, and never on anybody. With no clear ground near, the load stays held: the set-down is refused naming
+who stands there (`edit.would-bury`), and it comes down by itself once they have moved. A joined build's lift ends by
+itself after a minute: back down the way it came if it went straight up, else as above.
+
 **Too slow to set down (#9464).** After a restart every load found held is kept, and one is set down at a time, the
 lowest first, so the world always comes up. A load whose set-down ended the world (the watchdog's note names it) is left
 held by the next start, as its crew's node says (`F_LEFT_HELD`: the load, the build, how far that build has got with

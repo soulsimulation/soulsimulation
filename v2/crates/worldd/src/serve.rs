@@ -11,9 +11,10 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
-//!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
-//!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
+//!   lines for the creator's local checks of the existing boot registrations and admissions, and the one
+//!   `# souls-things-hold <plain name>` line that says what every kind of things may hold, a floor. A fork's is
+//!   written at the fork from its template and kept by each start: a kind its header pins that a later build makes by
+//!   another revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
 //!   `activities.json`
 //!   (written at each start, [`served_activities`]): the activities as this start serves them, which the gateway
 //!   hands its clients with the entries.
@@ -961,6 +962,13 @@ fn build_from(
             ));
         }
     }
+    // Every kind of things may hold a floor (`import_eden::load_with`), which a kind's own line need not say.
+    kinds_text.push_str(&format!(
+        "{}{}\n",
+        replica::world_model::THINGS_HOLD,
+        import_eden::FLOOR
+    ));
+    kinds_text.push_str(&format!("{}\n", replica::world_model::TAKES_STOOD));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
@@ -1226,6 +1234,38 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
                 .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
         }
     }
+}
+
+/// The kinds the release knows and this world does not have (#11113, `import_eden::known`): each has its rules here and
+/// its line in the kinds text, and none is of the world until its creator has it defined by its pin (`replica::edit`).
+/// One of a name the world has already, by any pin, is the world's. A pin written in the world when a release knew
+/// the kind by another keeps its rules. `tree` is the world as its log leaves it.
+fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
+    use replica::world_model::{known_kinds, take_known, things_admit};
+    let defined: Vec<String> = replica::kinds::defined::nodes(tree)
+        .into_iter()
+        .map(|(_, full, _)| full)
+        .collect();
+    let has: std::collections::BTreeSet<String> =
+        (built.header.kinds.iter().map(|k| plain(k.as_str())))
+            .chain(built.rules.kinds.keys().map(|k| plain(k)))
+            .map(str::to_owned)
+            .collect();
+    let text: String = import_eden::known::known()?
+        .iter()
+        .filter(|k| !has.contains(plain(&k.pin)))
+        .map(import_eden::known::Known::line)
+        .collect();
+    let mut known = known_kinds(&text).map_err(|e| format!("the known kinds: {e:?}"))?;
+    things_admit(&mut known, import_eden::FLOOR);
+    take_known(
+        defined.iter().map(String::as_str),
+        &known,
+        &mut built.rules.kinds,
+    );
+    built.kinds_text.push_str(&text);
+    built.rules.kinds.append(&mut known);
+    Ok(())
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1601,11 +1641,14 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             .filter(|(k, _)| plain(k) == plain(pin.as_str()))
         {
             if let Some(now) = built.rules.kinds.get(made) {
+                // A floor is not of that name but of every kind of things: it is let in below, if this is one.
+                let added = now.children.difference(&read.children);
                 kind.children
-                    .extend(now.children.difference(&read.children).cloned());
+                    .extend(added.filter(|c| *c != import_eden::FLOOR).cloned());
             }
         }
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
+        replica::world_model::things_admit(&mut built.rules.kinds, import_eden::FLOOR);
         added.push_str(line);
         added.push('\n');
         replacing.push((*pin).clone());
@@ -5995,6 +6038,7 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    known_kinds(&mut built, &town.tree)?;
     // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
     // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
     // built, before those pins were added (#9050), so the commit lends its places as the write does.
@@ -12561,6 +12605,17 @@ mod tests {
             built.kinds_text.starts_with(&prefix),
             "imported kind bytes are unchanged"
         );
+        // What every kind of things may hold is said once, beside the lines, and holds for each.
+        let hold = format!(
+            "{}{}",
+            replica::world_model::THINGS_HOLD,
+            import_eden::FLOOR
+        );
+        assert_eq!(built.kinds_text.lines().filter(|l| *l == hold).count(), 1);
+        for (name, kind) in &built.rules.kinds {
+            let takes = kind.children.contains(import_eden::FLOOR);
+            assert!(takes || kind.owner != "thing", "{name}");
+        }
         let mut exported = std::collections::BTreeMap::new();
         for line in built.kinds_text.lines() {
             exported.extend(parse_kinds(line).expect("a kind or boot annotation"));
@@ -13480,9 +13535,11 @@ mod header_tests {
             let taken = kept_revisions(&text, &world, &mut b);
             assert_eq!(taken.len(), kept.len(), "{case}: every kept pin taken");
             for (l, p) in kept.iter().zip(&pins) {
+                // As kept, and it may hold a floor like every kind of things.
+                let mut as_kept = parse_kinds(l).unwrap();
+                replica::world_model::things_admit(&mut as_kept, import_eden::FLOOR);
                 assert_eq!(
-                    b.rules.kinds[p],
-                    parse_kinds(l).unwrap()[p],
+                    b.rules.kinds[p], as_kept[p],
                     "{case}: {p} keeps its kept reading"
                 );
                 assert!(
@@ -14048,6 +14105,31 @@ mod header_tests {
     /// #6802 (A5): a creator's definition of the same plain name as a kind the release added is the world's: the
     /// added kind is not defined beside it (the start says `kinds.added-clash`) and stays unmade here; another added
     /// kind is defined.
+    /// #11113: the release's known kinds are in a world's rules and its kinds text, and not among the world's own; one
+    /// whose name the world has is the world's, and a pin an earlier list gave keeps its rules.
+    #[test]
+    fn a_known_kind_has_rules_and_is_none_of_the_worlds_until_defined() {
+        let mut b = built();
+        let list = import_eden::known::known().unwrap();
+        let (mine, other) = (list[0].pin.clone(), list[1].pin.clone());
+        let theirs = pin(plain(&mine), 5);
+        let thing = b.rules.kinds.values().find(|k| k.owner == "thing").cloned();
+        b.rules.kinds.insert(theirs.clone(), thing.unwrap());
+        let header = b.header.clone();
+        let tree = Replica::start(b.header.stored()).unwrap();
+        known_kinds(&mut b, tree.tree()).unwrap();
+        assert!(!b.rules.kinds.contains_key(&mine), "the world has {theirs}");
+        assert_eq!(b.rules.kinds[&other].slots.len() as u64, list[1].slots);
+        assert!(b.header == header, "none is pinned");
+        let read = replica::world_model::known_kinds(&b.kinds_text).unwrap();
+        assert!(read.contains_key(&other) && !read.contains_key(&mine));
+        assert!(!parse_kinds(&b.kinds_text).unwrap().contains_key(&other));
+        let was = pin(plain(&other), 5);
+        let mut kinds = BTreeMap::new();
+        replica::world_model::take_known([was.as_str()].into_iter(), &read, &mut kinds);
+        assert_eq!(kinds.get(&was), Some(&read[&other]));
+    }
+
     #[test]
     fn a_creators_kind_of_an_added_kinds_name_is_kept_and_the_added_one_is_not_defined() {
         use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
