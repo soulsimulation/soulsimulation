@@ -79,8 +79,9 @@ export function gestureOf(move: string): string | null {
  *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
  *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
  *  the seat over [S, C]; a rise glides it off over [C, L]. #11264: `by`: the
- *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264). */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; by?: [number, number, number]; goes?: WorldSample };
+ *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264);
+ *  `faces`: the way that place lies, rad, for any place one lies down in, known as early (#11366). */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; by?: [number, number, number]; goes?: WorldSample; faces?: number };
 /** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
  *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;

@@ -498,10 +498,12 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   for (const m of moves) {
     if (m.kind === 'rise') continue;
     const seat = sitSeat(samples, m);
-    if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
-    if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
-    if (seat === m.goes && m.cut !== undefined && m.cut <= m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
-    sits.add(seat.at);
+    // #11366: the page has drawn half of a lying down before the world hands the body in, so it turns to the way the place it goes to lies; handed
+    // into another, it turns on from there
+    const to = m.faces ?? seat?.seat?.heading; if (to === undefined || seat?.seat?.ride) continue;
+    if (m.start > after) events.push({ at: m.start, sit: to });
+    if ((!seat || seat === m.goes) && m.cut !== undefined && m.cut <= m.contact) { if (m.cut > after) events.push({ at: m.cut, back: true }); continue; } // (never in it)
+    if (seat) sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
   const order = (e: Event) => e.native || e.held !== undefined ? 0 : e.sit !== undefined || e.back ? 1 : 2;

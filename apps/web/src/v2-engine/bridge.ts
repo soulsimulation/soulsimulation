@@ -534,6 +534,10 @@ export class V2Bridge {
           // A completed motion clears the node's `at`; its part still carries the actual final body sample.
           // Using the overlapping part's start would put this turn before its last step, so takes would discard it.
           if (up) (t.turns ??= []).push({ at: Math.max(n.at ?? sampleTimes?.get(n.id) ?? at, at), from: yaw(was.rot), to: yaw(n.rot) });
+        } else if (was && was.slot === null && n.slot !== null && !t.turns && t.samples.length) {
+          // #11366: its record in a seat says the seat's way: how it stood before, if nothing else has said it, is kept
+          const up = this.world(was.parent), q = up && mul(up.q, [was.rot[0] / Q, was.rot[1] / Q, was.rot[2] / Q, was.rot[3] / Q]);
+          if (q) { const stood = -2 * Math.atan2(q[2], q[0]); t.turns = [{ at: t.samples[0].at, from: stood, to: stood }]; }
         }
         t.node = n; t.gone = null;
       }
@@ -1111,7 +1115,7 @@ export class V2Bridge {
     const n = this.nodes.get(thing), f = this.world(thing, 0, m.start), t = this.tracks.get(id), at = t?.samples[newestAt(t.samples, m.start)]?.p; if (!n || !f || !at) return;
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
-    let best = Infinity, goes: SeatMove['goes'];
+    let best = Infinity, goes: SeatMove['goes'], faces: number | undefined;
     for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
       // the world hands them the free one whose stand is nearest to them
       if (s.posture !== 'lie' || m.kind === 'lie' && [...this.nodes.childrenOf(thing)].some((o) => o.id !== id && o.slot === s.row[0] && isBody(o))) continue;
@@ -1121,9 +1125,10 @@ export class V2Bridge {
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
       const [a, b] = [stand && out(stand), other && out(other)];
       const by = a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
-      best = off; m.by = by; goes = overAnEdge(seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
+      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (goes && m.kind === 'lie') m.goes = goes; else delete m.goes;
+    if (faces !== undefined && m.kind === 'lie') m.faces = faces; // #11366: a flat place too: it turns to it as it goes down
   }
 
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
