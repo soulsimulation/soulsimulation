@@ -2751,12 +2751,15 @@ fn i11181_edens_boats_at_a_pier_lie_within_a_step_of_it() {
     .expect("the town");
     town.set_entry(replica::pose::Vec3::ZERO);
     let (places, ..) = worldd::places::register(&mut town, &found);
+    let own: Vec<_> = places
+        .iter()
+        .map(|p| worldd::places::footprint(&town.tree, p.thing, p.floor))
+        .collect();
     let view = town.view();
     // The nearest place of each thing: its gap where that is wider than a step.
     let mut gaps: BTreeMap<Id, Option<sim::slots::Apart>> = BTreeMap::new();
-    for p in &places {
-        let own = worldd::places::footprint(&town.tree, p.thing, p.floor);
-        let gap = sim::slots::apart(&view, p, &own);
+    for (p, own) in places.iter().zip(&own) {
+        let gap = sim::slots::apart(&view, p, own);
         let nearest = gaps.entry(p.thing).or_insert(gap);
         if nearest.is_some_and(|n| gap.is_none_or(|g| g.gap < n.gap)) {
             *nearest = gap;
