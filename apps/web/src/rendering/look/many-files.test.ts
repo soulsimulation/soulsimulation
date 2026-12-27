@@ -109,6 +109,11 @@ void test('where the world is known to show the own models still, they are asked
   v.drawn.length = 0; said.set('e_tower', { solids: NEW }); await v.frames(); await v.all(); await v.frames(); assert.deepEqual(both(...v.drawn), ['own tower + own tower-panes', 'files']);
 });
 
+void test('Little Martians has its new dome: a computer that opens it does not ask for the old one while it waits for the files', () => {
+  manyIn('verdelis-eden-1', true); assert.deepEqual(waitingThings(), ['eden-dome', 'eden-dome-glass']);
+  let asked = 0; addOwn({ name: 'eden-dome', entity: 'e_dome', file: 'f', holder: new THREE.Group(), own: new THREE.Group(), load: async () => { asked++; } }); assert.equal(asked, 0);
+});
+
 void test('a stored model of a named thing waits, any other is built as before', async () => {
   (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/w/'); const { meshFor } = await import('../../gen-mesh/registry.ts'); await import('../../gen-mesh/mesh.mesh.ts');
   const ctx = (name: string) => ({ def: { name, make: { kind: 'mesh', asset: 'f'.repeat(64) }, size: { box: [1, 1, 1] }, components: {} }, entity: { id: `e_${name}` }, model: {}, materials: {} }) as unknown as MeshCtx;

@@ -35,8 +35,8 @@ export function lookHere(world: string, tier: LookTier, search: string, site = s
 export const LOOK_MANY: ReadonlyMap<string, readonly string[]> = new Map([['verdelis-eden-1', ['eden-dome','eden-dome-glass']]]);
 /** Worlds of LOOK_MANY that, as far as this release knows, still show these things by their own models. There the own files are
  *  asked for at once, as without a look, and the many files take over once the world is ready for them. A world leaves this
- *  list with the first release after that. */
-export const OWN_FIRST: ReadonlySet<string> = new Set(['verdelis-eden-1']);
+ *  list with the first release after that; none is in it now. */
+export const OWN_FIRST: ReadonlySet<string> = new Set<string>();
 /** Such a thing as it was built (gen-mesh/mesh.mesh.ts): its own model comes into `own` when `load` is called. */
 export type OwnModel = { name: string; entity: string; file: string; holder: THREE.Object3D; own: THREE.Object3D; load(): Promise<unknown>;
   asked?: Promise<unknown>; loaded?: boolean; timer?: ReturnType<typeof setTimeout> };
