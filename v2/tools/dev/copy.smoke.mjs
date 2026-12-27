@@ -29,8 +29,8 @@ async function copy(...of) {
   console.log(`a copy of ${/\.json$/.test(of[0]) ? 'an export' : 'pond-village'} in ${c.took} s, ${c.ids.length} processes`);
   return Object.assign(c, { port });
 }
-async function begin(args, env = {}) {
-  const t0 = Date.now(), p = spawn('bash', [RUN, ...args], { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+async function begin(asked, env = {}) {
+  const t0 = Date.now(), p = spawn('bash', [RUN, ...asked], { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
   const c = { p, out: '' };
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { c.out += d; });
@@ -41,11 +41,18 @@ async function begin(args, env = {}) {
   c.world = /^world (\S+)/m.exec(c.out)[1];
   c.build = /build (1220[0-9a-f]{64})/.exec(c.out)[1];
   c.ids = running(c.dir);
-  assert.ok(c.ids.length >= 6, `its five programs and its Soul's client: ${c.ids}`);
+  assert.ok(c.ids.length >= 5, `its five programs: ${c.ids}`);
+  const home = `${realpathSync(c.dir)}/home/`, args = (id) => spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(id)], { encoding: 'utf8' }).stdout;
+  assert.equal(c.ids.some((id) => args(id).includes(home)), asked.includes('--with-soul'), `a Souls client runs only when it is asked for: ${c.ids.map(args)}`);
   c.took = ((Date.now() - t0) / 1000).toFixed(1);
   return c;
 }
-const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+/** A command of the copy's Soul. The first starts its client: it is held of that too that it ends with the copy. */
+function soul(c, ...words) {
+  const did = JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+  if (!c.used) Object.assign(c, { used: true, ids: running(c.dir) });
+  return did;
+}
 const god = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'god'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
 /** Three more Souls of the copy, each with a home of its own in its folder, as `copy.mjs soul` makes the first. */
 async function more(c) {
@@ -97,7 +104,10 @@ async function nothingLeft(c, how) {
 
 // The first is drawn too (`--page`, #9856): what is held of a copy here is held of its page's program.
 let c = await copy('pond-village', '--page');
-assert.ok(c.ids.length >= 7, `the page's launcher is one more: ${c.ids}`);
+assert.ok(c.ids.length >= 6, `the page's launcher is one more: ${c.ids}`);
+assert.match(c.out, /^soul .*\(not started: .*--with-soul/m); assert.match(c.out, /^god .*\(not started: /m);
+const status = soul(c, 'status');
+assert.ok(c.ids.length >= 7, `and with its first command its Soul's client: ${c.ids}`);
 const slug = new URL(c.world).pathname.split('/')[2];
 assert.equal(slug, `pond-village-copy-${c.build.slice(4, 12)}`);
 if (process.env.V2_BIN) assert.equal(c.build, `1220${createHash('sha256').update(readFileSync(join(process.env.V2_BIN, 'worldd'))).digest('hex')}`);
@@ -123,13 +133,12 @@ for (const host of outside) for (let k = 0; k < 5; k++) {
   const open = await new Promise((ok) => { const s = connect({ host, port: c.port + k, timeout: 2000 }); for (const [e, v] of [['connect', true], ['error', false], ['timeout', false]]) s.once(e, () => { s.destroy(); ok(v); }); });
   assert.equal(open, false, `port ${c.port + k} answers off this machine`);
 }
-const status = soul(c, 'status');
 assert.deepEqual([status.world, status.build, status.connected], [slug, c.build, true], 'the Soul\'s own answer names the copy and its build');
 assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-// Its creator's commands, ready with it: a thing put into the copy is there for its Soul, and they pair no other world.
+// Its creator's commands, the first of which starts its client: a thing put into the copy is there for its Soul, and they pair no other world.
 const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
 assert.ok(put.ok, JSON.stringify(put));
 for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
@@ -293,7 +302,8 @@ c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
 await over(c, 'Ctrl-C');
 
-c = await begin(['--dir', dir]);
+c = await begin(['--dir', dir, '--with-soul']);
+assert.match(c.out, /^soul .*\(started: the client of the Soul it had/m);
 console.log(`gone on with in ${c.took} s: ${/^folder .*: (.*)$/m.exec(c.out)?.[1]}`);
 assert.match(c.out, /^folder .* MB, past back to /m);
 const same = soul(c, 'status');

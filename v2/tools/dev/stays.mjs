@@ -28,7 +28,7 @@ const LONGEST = 68;
 const MADE = ['world', 'store', 'seed', 'facts.json', 'uploads', 'at', 'left', 'creator', 'creator-name', 'view.key', 'mailbox.key', 'home', 'logs', 'public', 'slugs', 'routes.json',
   'Caddyfile', 'caddy', 'soul', 'god', 'soul.paired', 'god.paired', ...['accounts', 'pairing'].flatMap((n) => ['', '-wal', '-shm'].map((e) => `${n}.sqlite${e}`))];
 /** What is of one run only. */
-const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'w.views', 'god.up'];
+const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'w.views', 'soul.up', 'soul.up.new', 'god.up', 'god.up.new'];
 
 export const noted = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'stays'), 'utf8')); } catch { return null; } };
 export function note(dir, what) {
