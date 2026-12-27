@@ -658,6 +658,24 @@ test('on such a world what was taken away before the page opened is not drawn, a
   assert.equal(ws.diff(l, 0), null);
 });
 
+test('what was taken away before goes unseen: under the arrival, or once the camera has turned from it', () => {
+  const { ws, l, apply, shows, house, path, pond, drawn } = oldScene(); let covered = false, seen: (x: number, z: number) => boolean = () => true;
+  ws.covered = () => covered;
+  (l as LayerLike).viewer = { frustum: { intersectsSphere: ({ center }) => seen(center.x, center.z) } };
+  shows([house, path(OLD_LINE), pond(OLD_RING)]);
+  assert.equal(ws.diff(l, 0), null, 'the world is shown and the camera is on it: it stays');
+  assert.ok(drawn('e_count1'));
+  const view = (l as LayerLike).viewer; (l as LayerLike).viewer = null; assert.equal(ws.diff(l, 0), null, 'nobody knows where the camera looks: it stays'); (l as LayerLike).viewer = view;
+  seen = (x) => x > 5; apply(ws.diff(l, 0)); assert.equal(drawn('e_count1'), undefined, 'the camera has turned');
+  const b = oldScene(); (b.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; b.ws.covered = () => covered; covered = true;
+  b.shows([b.house, b.path(OLD_LINE)]); b.apply(b.ws.diff(b.l, 0));
+  assert.deepEqual([b.drawn('e_count1'), b.drawn('e_pond1')], [undefined, undefined], 'under the arrival at once, a pond too');
+  // back before it was taken out: nothing happens to it
+  const c = oldScene(); (c.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; c.ws.covered = () => false;
+  c.shows([c.house, c.path(OLD_LINE), c.pond(OLD_RING)]); assert.equal(c.ws.diff(c.l, 0), null);
+  c.ws.receive(part([c.counter])); c.ws.covered = () => true; c.ws.diff(c.l, 0); assert.ok(c.drawn('e_count1'));
+});
+
 test('nothing of a captured scene is taken for gone before the stream has shown the whole world', () => {
   const never = oldScene();
   assert.equal(never.ws.diff(never.l, 0), null, 'a line that says nothing: the scene stands');

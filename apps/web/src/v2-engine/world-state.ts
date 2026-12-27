@@ -186,6 +186,7 @@ const stays = (a: NodeLike, b: NodeLike) => a.parent === b.parent && (a.slot ?? 
 /** Whether two records of a node make another picture: what it was made from, its params, its outline or its line. */
 const MAKE = ['def', 'params', 'outline', 'line', 'lineWidth'] as const;
 const remade = (a: NodeLike, b: NodeLike) => MAKE.some((k) => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const VIEW_M = 6; // round a thing: its own size, as nothing here knows that
 const FINE_M = 0.0015; // the records are in whole mm
 /** A thing of a captured scene as the world's record has it now. What the record says wins: its def, its params, its line or
  *  outline and their width. What it leaves out stays the scene's: a world that came over from the old engine keeps the looks
@@ -258,7 +259,7 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; fromStream?: unknown; viewer?: { frustum: { intersectsSphere(s: { center: { x: number; y: number; z: number }; radius: number }): boolean } } | null; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
@@ -388,6 +389,11 @@ export class WorldState {
   /** Whether the stream has shown the whole world once (`receive`), and whether a captured scene has since been asked what of it is gone. */
   private whole = false;
   private asked = false;
+  /** Of those, by old entity id, the ones not taken out yet: nobody is to see a thing go that has long been away. They go while
+   *  the page has not shown the world yet (`covered`), or once they are out of the camera's view. */
+  private readonly absent = new Set<string>();
+  /** Whether the page still covers the world (its first picture is not shown). */
+  covered: () => boolean = () => true;
   /** What a captured scene had of the things drawn otherwise since, by old entity id: an edit that is undone gives its own looks
    *  back. With each its node, and the layer's entity that was last found to be as its record says: the layer may load that scene
    *  again (`resync`), and they are drawn otherwise again. */
@@ -528,6 +534,7 @@ export class WorldState {
       if (n.parent === null) setWeatherRule(n.sky);
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
+      this.absent.delete(n.origin); // back before it was taken out
       const s = this.stateOf(n);
       if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
       // a thing of the captured world (an old entity id, not a building's room or floor) whose place has changed
@@ -626,6 +633,10 @@ export class WorldState {
     if (!m?.worldPose) return;
     const captured = !layer!.fromStream;
     if (captured && this.whole && !this.asked) { this.asked = true; this.gone(m.entities); }
+    if (this.absent.size) {
+      const covered = this.covered();
+      for (const id of this.absent) if (covered || !this.inView(layer!, id)) { this.absent.delete(id); this.hidden.set(id, 0); }
+    }
     if (!this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
@@ -652,7 +663,16 @@ export class WorldState {
   private gone(entities: ReadonlyMap<string, EntityLike & { by?: unknown }>): void {
     const told = new Set<string>();
     for (const n of this.nodes.values()) if (n.origin) told.add(n.origin);
-    for (const [id, e] of entities) if (/^e_/.test(id) && e.by !== 'v2' && !told.has(id)) this.hidden.set(id, 0);
+    for (const [id, e] of entities) if (/^e_/.test(id) && e.by !== 'v2' && !told.has(id)) this.absent.add(id);
+  }
+  /** Whether the camera may see one of the layer's things: by its line or its place, with some metres round it. */
+  private inView(layer: LayerLike, id: string): boolean {
+    const e = layer.model!.entities.get(id), view = layer.viewer?.frustum;
+    if (!e) return false;
+    if (!view) return true; // the page has not said where it looks (a phone, until its people are loaded)
+    const at = layer.model!.worldPose!(e), line = Object.values((e.shape ?? {}) as Record<string, unknown>).find(Array.isArray) as number[][] | undefined;
+    return line ? line.some((p, i) => { const q = line[i + 1] ?? p; return view.intersectsSphere({ center: { x: (p[0] + q[0]) / 2, y: at.y, z: (p[1] + q[1]) / 2 }, radius: Math.hypot(p[0] - q[0], p[1] - q[1]) / 2 + VIEW_M }); })
+      : view.intersectsSphere({ center: at, radius: VIEW_M });
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */
