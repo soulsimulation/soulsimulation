@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A cup, a kettle or a chair of Mars is seen in the hand of whoever picks it up; before, the hand looked empty until it was put down.
+Things that are loaded as models (cups, kettles, folding chairs, stools in Mars worlds; coffee, pie, bread in Eden) are seen in the hand again while they are carried.
