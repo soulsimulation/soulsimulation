@@ -507,7 +507,7 @@ export class Sequences {
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
-// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently; `room`: in a room, the widest that is)
+// (#11216: `snap`: a turn of the picture within one frame that is a cut (degrees); #11298: over `hop`, and faster than `fast` degrees a second, one that is made gently; #11365: `room`: in a room, the widest that is)
 // (#11216: `near`: a Soul on its way to the camera fills at most this share where it comes nearest, its hair above it)
 export const SCALES = { ...SHARES, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, snap: 20, hop: 1.5, fast: 60, again: 1, room: 45, body: 1.75, close: 0.45, upright: 0.2, near: 0.85 };
 
