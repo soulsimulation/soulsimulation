@@ -1945,7 +1945,7 @@ pub fn under_open(entry: &Json) -> bool {
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
 /// judges it. `None` for a record with no bounds.
 ///
-/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as what it draws ([`drawn_top_mm`]) when it
+/// A thing lower than [`super::place::FLAT`] (#5916) gets boxes as high as what it draws ([`low_boxes`]) when it
 /// can't be carried ([`carried_kind`]): the ground stands a body on its top when it is wide enough, and walks it round
 /// when it is not (`sim::ground::scene::box_tops`), so a low platform from the kit is stood on and a body is never
 /// inside it. One that can be carried (a plate, a sheet of paper), or that draws nothing measured (a place an activity
@@ -1986,12 +1986,81 @@ pub fn solids_of(entry: &Json) -> Option<Value> {
             b[1] = b[1].max(super::place::FLAT + 1);
         }
     } else if o.walk.is_none() {
-        o.walk = drawn_top_mm(entry)
-            .map(|top| top.min(h))
-            .filter(|top| *top > 0)
-            .map(|top| [w / 2, top, d / 2]);
+        return low_boxes(entry, [w, h, d]);
     }
     o.solids()
+}
+
+/// The least width of a part that a body stands on, mm: a body's footprint, as the ground has it
+/// (`sim::ground::scene::FOOTPRINT`).
+pub const FOOTPRINT_MM: i64 = 360;
+/// The most boxes a low thing gets for its higher parts; one with more keeps the one box, at its highest.
+const LOW_PARTS: usize = 16;
+/// How far a part must rise over the rest to be a step of its own, mm: less is walked as the rest
+/// (`sim::ground::scene::SUNK`).
+const LOW_RISE: i64 = 10;
+
+/// The boxes of a thing of `bounds` mm lower than [`super::place::FLAT`] that can't be carried, as field 12's rows
+/// (#5916, #11395): one over all of it, as high as most of its outline is drawn ([`drawn_parts`], from the highest
+/// down until they cover half of the bounds), and one of its own for each higher part wide enough to be stood on. So
+/// a small part that stands up (a pillow on a mat, a kerb along a street) lifts nobody off the rest, and nobody's
+/// foot is in a part it could stand on. Where the shapes never cover half, or nothing rises more than [`LOW_RISE`] over
+/// the rest, the one box is as high as the highest. A thing with floors of its own (`geometry.floors`) gets the first box
+/// alone: the import cuts one box, and no more, away where they are.
+fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
+    let parts = drawn_parts(entry)?;
+    let highest = parts.first()?.top.min(h);
+    let half = w.saturating_mul(d) / 2;
+    let mut covered = 0i64;
+    let most = parts
+        .iter()
+        .find(|p| {
+            covered = covered.saturating_add(p.area);
+            covered >= half
+        })
+        .map_or(highest, |p| p.top.min(h));
+    let most = if highest <= most + LOW_RISE {
+        highest
+    } else {
+        most
+    };
+    let mut rows = vec![[0, 0, w / 2, d / 2, 0, 0, most]];
+    let foot = FOOTPRINT_MM / 2;
+    rows.extend(
+        parts
+            .iter()
+            .filter(|p| p.top.min(h) > most + LOW_RISE && p.half.iter().all(|x| *x >= foot))
+            .map(|p| {
+                [
+                    p.at[0],
+                    p.at[1],
+                    p.half[0],
+                    p.half[1],
+                    p.yaw,
+                    0,
+                    p.top.min(h),
+                ]
+            }),
+    );
+    if rows.len() > 1 + LOW_PARTS {
+        rows = vec![[0, 0, w / 2, d / 2, 0, 0, highest]];
+    }
+    if entry
+        .get("geometry")
+        .and_then(|g| g.get("floors"))
+        .is_some()
+    {
+        rows.truncate(1);
+    }
+    rows.retain(|r| r[6] > 0);
+    let int = |n: &i64| match u64::try_from(*n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    (!rows.is_empty()).then(|| {
+        let row = |r: &[i64; 7]| Value::Array(r.iter().map(int).collect());
+        Value::Array(rows.iter().map(row).collect())
+    })
 }
 
 /// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
@@ -2041,12 +2110,22 @@ pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMa
         .collect()
 }
 
-/// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
-/// `geometry.parts` or a drawn look's `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top
-/// half its `size` above it), a cylinder or a cone stands on it (its top its `h` above it), as the kit measures its
-/// bounds. `None` when it draws no shapes, or any shape is of another kind, turned off the level (`pitch`, `roll`) or
-/// scaled: a top not measured is never guessed.
-pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
+/// One level shape a thing draws: its top over the thing's origin, the ground it covers (mm²), its middle, its half
+/// sizes and its turn about the upright, mm and mdeg.
+struct LevelShape {
+    top: i64,
+    area: i64,
+    at: [i64; 2],
+    half: [i64; 2],
+    yaw: i64,
+}
+
+/// The shapes a thing of this record draws, the highest first (#5916): a kit's `geometry.parts` or a drawn look's
+/// `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top half its `size` above it), a cylinder
+/// or a cone stands on it (its top its `h` above it), as the kit measures its bounds. `None` when it draws no shapes,
+/// or any shape is of another kind, turned off the level (`pitch`, `roll`) or scaled: a top not measured is never
+/// guessed.
+fn drawn_parts(entry: &Json) -> Option<Vec<LevelShape>> {
     let shapes = entry
         .get("geometry")
         .and_then(|g| g.get("parts"))
@@ -2061,7 +2140,7 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
         Json::Int(n) => i64::try_from(*n).ok(),
         _ => None,
     };
-    let mut top: Option<i64> = None;
+    let mut parts = Vec::with_capacity(shapes.len());
     for sh in shapes {
         let level = ["pitch", "roll"]
             .iter()
@@ -2069,15 +2148,38 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
         if !level || sh.get("scale").is_some() {
             return None;
         }
-        let y = int(sh.get("at")?.arr()?.get(1)?)?;
-        let t = match sh.get("kind")?.str()? {
-            "box" | "rbox" => y + int(sh.get("size")?.arr()?.get(1)?)? / 2,
-            "cyl" | "cone" => y + int(sh.get("h")?)?,
+        let three = |k: &str| {
+            let v = sh.get(k)?.arr()?;
+            Some([int(v.first()?)?, int(v.get(1)?)?, int(v.get(2)?)?])
+        };
+        let [x, y, z] = three("at")?;
+        let (top, area, half) = match sh.get("kind")?.str()? {
+            "box" | "rbox" => {
+                let [w, h, d] = three("size")?;
+                (y + h / 2, w.saturating_mul(d), [w / 2, d / 2])
+            }
+            "cyl" | "cone" => {
+                // (by its wider end; a disc covers 3.14 of the square on its radius)
+                let r = ["r", "r2"]
+                    .iter()
+                    .filter_map(|k| sh.get(k).and_then(int))
+                    .max()?;
+                let area = r.saturating_mul(r).saturating_mul(314) / 100;
+                (y + int(sh.get("h")?)?, area, [r, r])
+            }
             _ => return None,
         };
-        top = Some(top.map_or(t, |m| m.max(t)));
+        let yaw = sh.get("yaw").and_then(int).unwrap_or(0).rem_euclid(360_000);
+        parts.push(LevelShape {
+            top,
+            area,
+            at: [x, z],
+            half,
+            yaw,
+        });
     }
-    top
+    parts.sort_by_key(|p| std::cmp::Reverse(p.top));
+    Some(parts)
 }
 
 /// `geometry.solids_mm` as field 12's rows. Each row is seven whole mm, `[cx, cz, hx, hz, yaw mdeg, y0, y1]`, its half
@@ -3019,6 +3121,70 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #11395: a low thing is stood on where most of it is drawn, not at the top of a small high part: the shipped
+    /// sleeping mat at its mattress, not its pillow. A higher part wide enough for a body has a box of its own; one
+    /// whose shapes cover less than half of its bounds is as high as its highest.
+    #[test]
+    fn a_low_things_box_is_as_high_as_most_of_it_is_drawn() {
+        let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
+        let mat = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
+        assert_eq!(
+            solids_of(&json::parse(&mat).unwrap()),
+            Some(solids("[[0, 0, 410, 1000, 0, 0, 70]]").unwrap())
+        );
+        let slab = r#"{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}"#;
+        let kerb = r#"{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}"#;
+        let step =
+            r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 600], "yaw": 90000}"#;
+        let lip = r#"{"kind": "box", "at": [0, 25, 0], "size": [800, 50, 800]}"#;
+        let disc = r#"{"kind": "cyl", "at": [0, 0, 0], "r": 450, "h": 60}"#;
+        let low = "[0, 0, 500, 1000, 0, 0, 40]";
+        let boxes = |shapes: &str, more: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]{more}}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
+            );
+            solids_of(&json::parse(&text).unwrap())
+        };
+        for (shapes, rows) in [
+            ([slab, kerb].join(","), low.to_owned()),
+            ([kerb, slab].join(","), low.to_owned()),
+            (
+                [slab, step].join(","),
+                format!("{low}, [-250, 700, 200, 300, 90000, 0, 100]"),
+            ),
+            (
+                [slab, lip].join(","),
+                "[0, 0, 500, 1000, 0, 0, 50]".to_owned(),
+            ),
+            (
+                [slab, disc].join(","),
+                format!("{low}, [0, 0, 450, 450, 0, 0, 60]"),
+            ),
+            (kerb.to_owned(), "[0, 0, 500, 1000, 0, 0, 100]".to_owned()),
+            (
+                vec![slab]
+                    .into_iter()
+                    .chain([step; 17])
+                    .collect::<Vec<_>>()
+                    .join(","),
+                "[0, 0, 500, 1000, 0, 0, 100]".to_owned(),
+            ),
+        ] {
+            assert_eq!(
+                boxes(&shapes, ""),
+                Some(solids(&format!("[{rows}]")).unwrap()),
+                "{shapes}"
+            );
+        }
+        // With floors of its own it keeps one box, which the import cuts away where they are.
+        let floors =
+            r#", "floors": [{"top_mm": 100, "size_mm": [400, 600], "at_mm": [-250, 700]}]"#;
+        assert_eq!(
+            boxes(&[slab, step].join(","), floors),
+            Some(solids(&format!("[{low}]")).unwrap())
+        );
     }
 
     /// #8371: a creator's kind says what it is as ground cover as a boot kind's entry does, checked the same way;
