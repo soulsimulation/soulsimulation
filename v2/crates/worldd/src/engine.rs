@@ -1268,6 +1268,8 @@ pub struct Engine {
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// #11082: who has nothing to do with a joined build and stands in its way.
     asked_aside: steps::AskedAside,
+    /// The grounds its open builds work on, as last given to the bodies (#11441).
+    grounds: steps::Grounds,
     /// #11082: by plan and place, a part that its crew was refused stays there for now, and why.
     takes_left: BTreeMap<(Id, u64), steps::TakeLeft>,
     /// The part each joined build's crew is on its way to lift (#9142).
@@ -3680,7 +3682,7 @@ fn carrying<V, W, X>(
 /// stands (`sim::index::place_of`); one resting in a seat or a standing slot is at its seat's slot point, on the floor
 /// the seat stands on (its place's `floor`). A seat that moves (a ride, a boat) is not where it was placed: one riding
 /// in it is read in the ride's frame, as before E106.
-fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])> {
+pub(crate) fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])> {
     let m = c.body(body)?;
     let held = slots
         .held_place(body)
@@ -4900,6 +4902,7 @@ impl Engine {
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             asked_aside: steps::AskedAside::default(),
+            grounds: steps::Grounds::default(),
             takes_left: BTreeMap::new(),
             choices: steps::Choices::default(),
             hand_ups: BTreeMap::new(),
