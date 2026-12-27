@@ -493,3 +493,13 @@ test('#7739: a long conversation does not film the same Soul (or the scene) at t
     assert.ok(beats.length >= 6, `seed ${seed}: the conversation is still covered: ${told}`);
   }
 });
+
+test('a scene\'s steps go to the Souls that can be seen: none to one whose head no place shows, the story goes on with the other', () => {
+  const g = group('group:1', 5, ['a', 'b']), run = (talk: ProgrammeTalk) => film(new Programme(2), story(['a', 'b']), g, 0, 60, -Infinity, () => talk);
+  const all = (l: Beat[]) => l.map((b) => `${b.why}:${b.lead}`).join();
+  assert.ok(run({}).some((b) => b.lead === 'b'), 'both are filmed where both can be seen');
+  const one = run({ hidden: (id) => id === 'b' });
+  assert.ok(!one.some((b) => b.lead === 'b'), all(one)); assert.ok(one.some((b) => b.lead === 'a'), all(one));
+  const none = run({ hidden: () => true });
+  assert.ok(none.every((b) => b.kind === 'scene'), all(none));
+});

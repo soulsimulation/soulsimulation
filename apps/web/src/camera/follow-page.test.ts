@@ -171,3 +171,11 @@ test("#7588: a walking Soul is filmed on the world's clock as the page plays it:
   assert.ok(glide < 1e-6, `while the Soul stands the camera stands (it moved ${(glide * 1000).toFixed(1)} mm in a frame)`);
   assert.ok(moved > 0.01, 'and it moves with the Soul');
 });
+
+test('a head with a crown of leaves right round it is shown from nowhere; one behind a wall, or with a crown over it, is', () => {
+  const view = new NewFollow(), stuff = new THREE.MeshBasicMaterial(), at = (o: THREE.Object3D[]) => {
+    const root = new THREE.Group(); root.add(...o); root.updateMatrixWorld(true); Object.assign(view, { roots: [root], preparedAt: -Infinity }); return view.headHidden([0, 1.5, 0]); };
+  const crown = (y: number, r: number) => { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), stuff); m.position.y = y; return m; };
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 0.2), stuff); wall.position.set(0, 1.5, 0.6);
+  assert.equal(at([crown(1.6, 1)]), true); assert.equal(at([crown(3.2, 1)]), false); assert.equal(at([wall]), false);
+});

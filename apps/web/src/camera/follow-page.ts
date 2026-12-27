@@ -81,6 +81,8 @@ export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'> & { nearby?: Foll
 
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
+/** `headHidden`: how far from the head it is looked for (metres; no camera of Broadcast's comes nearer), from how many sides, and how far above it. */
+const HEAD = { off: 2.2, sides: 6, up: [0.1, 0.5] };
 const FUTURE_STEP = 0.1, FUTURE_MOST = 1.5;
 /** #7906: other bodies within this many metres of the followed one are told to the planner (the widest Follow shot
  *  stands about 22 m off). */
@@ -240,6 +242,9 @@ export class NewFollow {
   /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
   readonly interior: Interior;
 
+  /** The drawn scene's list of meshes, gathered at most once a second (it walks the whole scene). */
+  private gather(): void { if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; } }
+
   constructor() {
     this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
     this.interior = new Interior(this.world.space.map);
@@ -247,8 +252,7 @@ export class NewFollow {
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
-    // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
-    const gather = () => { if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; } };
+    const gather = () => this.gather();
     this.planner = new FollowPlanner(this.space, Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       try {
         gather();
@@ -259,6 +263,20 @@ export class NewFollow {
     // (C21: Broadcast makes a second one; the readout stays Follow's)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;
+  }
+
+  /** Broadcast: whether the drawn scene shows a head at `p` from none of twelve places `HEAD.off` m round it. */
+  headHidden(p: readonly number[]): boolean {
+    try {
+      this.gather();
+      return this.visibility.drawn(() => {
+        for (const up of HEAD.up) for (let k = 0; k < HEAD.sides; k++) {
+          const a = (k / HEAD.sides) * 2 * Math.PI, from = [p[0] + Math.cos(a) * HEAD.off, p[1] + up, p[2] + Math.sin(a) * HEAD.off];
+          if (this.visibility.reach(from, p) >= Math.hypot(HEAD.off, up) - 0.02) return false;
+        }
+        return true;
+      });
+    } catch { return false; }
   }
 
   /** The viewer took the camera, or Follow ended: the next `frame` starts again from the view it finds. */

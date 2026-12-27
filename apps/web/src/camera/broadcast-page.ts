@@ -37,6 +37,9 @@ const WALKING = /^(mars:)?(walk|jog|run|stroll)/;
  *  member beats too). A kind sent back films on the old path. */
 export type StageRoute = (kind: 'soul' | 'scene') => boolean;
 
+/** Seconds for which it stands whether a Soul can be seen at all. */
+const UNSEEN = 3;
+
 export class BroadcastStage {
   readonly follow = new NewFollow();
   private readonly finder = new GroupFinder();
@@ -67,6 +70,8 @@ export class BroadcastStage {
   constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
+  /** The Souls last asked about, and whether no place showed them. */
+  private readonly unseen = new Map<string, { at: number; hidden: boolean }>();
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
   private closedKey: string | null = null;
   /** #11164: the Soul shown with the lead (`Interior.beside`). */
@@ -161,6 +166,16 @@ export class BroadcastStage {
     const seq = 'facts' in this.programme ? this.programme : null;
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
+    // (a Soul no place shows, a tree's crown round its head: no beat goes to it; asked again after `UNSEEN` s)
+    if (talk) talk.hidden = (id) => {
+      const e = f.entities[id], was = this.unseen.get(id);
+      if (!e) return false;
+      if (was && now >= was.at && now - was.at < UNSEEN) return was.hidden;
+      const hidden = this.follow.headHidden([e.p[0], e.p[1] + (e.activity === 'sit' ? 1.1 : 1.5), e.p[2]]);
+      if (this.unseen.size > 64) this.unseen.clear();
+      this.unseen.set(id, { at: now, hidden });
+      return hidden;
+    };
     const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }

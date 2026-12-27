@@ -45,7 +45,10 @@ export type ProgrammeChoice = { key: string; focus: string; members: readonly st
  *  viewer's own Souls; `onlookers`: Souls within `near` m of the scene, not of it, nearest first; `prior`: the last two
  *  shots on screen, oldest first (#6507 bound 3); `ended`: the choice's story is over. */
 export type ProgrammeTalk = { speaking?: ReadonlyMap<string, number>; acting?: ReadonlyMap<string, number>; mine?: ReadonlySet<string>;
-  onlookers?: readonly string[]; prior?: readonly { scale: string | null; move?: string }[]; ended?: boolean;
+  onlookers?: readonly string[];
+  /** Whether no place shows this Soul's head (a tree's crown round it): no step of a scene goes to it. */
+  hidden?: (id: string) => boolean;
+  prior?: readonly { scale: string | null; move?: string }[]; ended?: boolean;
   /** #6577: how far apart the scene's Souls stand, the widest two (metres). */
   width?: number };
 
@@ -439,7 +442,8 @@ export class Sequences {
   /** The beat after `cur` in its scene's sequence: the next step whose facts hold (from `loop` after the last); null when
    *  none does. #6883: never Souls left less than `again` seconds ago. */
   private after(t: number, cur: Held, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held | null {
-    const seq = SEQUENCES.sequence;
+    const seq = SEQUENCES.sequence, there = drawn;
+    drawn = (id) => there(id) && !this.talk.hidden?.(id);
     let i = cur.step;
     for (let k = 0; k < seq.length; k++) {
       i = i + 1 >= seq.length ? SEQUENCES.loop : i + 1;
