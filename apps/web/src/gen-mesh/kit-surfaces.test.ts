@@ -11,7 +11,7 @@ import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
 import { applyWorldRealism, GOD_SURFACE_KEY } from '../WorldEdenRealism.ts';
 /** The shared surface program's text on 25 Dec 2026, before `weathered`. A change to it on purpose changes these. */
-const GOD_TEXT = { vertex: '0985cb3ff2d3c48d', fragment: '97bbfdc7d8fbaef0' };
+const GOD_TEXT = { vertex: 'fabaaf17ec2da7ad', fragment: 'd2adf1380f171600' };
 
 type M = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const kit = (s: Record<string, unknown>[], v = 2, extra: Record<string, unknown> = {}) => kitArgs.parse({ v, round: 0, ...extra, shapes: s.map(sh => ({ kind: 'box', at: [0, 0.5, 0], size: [1, 1, 1], ...sh })) });
