@@ -2191,6 +2191,14 @@ impl Controller {
         self.crossing.iter().filter_map(|id| self.body(*id))
     }
 
+    /// Whether `body` is on its way up to a floor that came out higher under it (#11410): from the change until the tick
+    /// that brings it there. Its feet are below that floor meanwhile, as they should be.
+    pub fn rises_with_floor(&self, body: Id) -> bool {
+        self.bodies
+            .get(&body)
+            .is_some_and(|s| s.new_floor || s.moved.linear.y > 0)
+    }
+
     /// The bodies as the mover last left them, in id order.
     pub fn bodies(&self) -> impl Iterator<Item = &Moved> {
         self.bodies.values().map(|s| &s.moved)
@@ -3217,6 +3225,7 @@ mod class_tests {
             assert_eq!(ready.is_ok(), taken, "{said}: {ready:?}");
             let Ok(ready) = ready else { continue };
             c.commit_rebinds(&ready, || Ok(())).unwrap();
+            assert!(c.rises_with_floor(id), "{said}");
             // The commit itself moves nobody.
             assert_eq!(c.body(id).unwrap().pose, moved.pose, "{said}");
             assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}");
@@ -3227,6 +3236,9 @@ mod class_tests {
                 assert!(out.refused.is_empty(), "{said}: {:?}", out.refused);
                 let p = c.body(id).unwrap().pose.position;
                 assert_eq!([p.x, p.z], [at.x, at.z], "{said}");
+                // Below its floor only while it rises, so one left below it is still found (`walk.body-sunk`).
+                let below = high * 1000 - p.y;
+                assert!(below <= 0 || c.rises_with_floor(id), "{said}: {below}");
                 let by = (p.y - before).abs();
                 assert!(by <= crate::mover::WITH_FLOOR * TICK / 1_000_000, "{said}");
                 ticks += i64::from(by != 0);
@@ -3234,6 +3246,7 @@ mod class_tests {
             }
             assert_eq!(before, high * 1000, "{said}: on its floor");
             assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}: at rest");
+            assert!(!c.rises_with_floor(id), "{said}: at rest");
             assert_eq!(ticks, (high.abs() + 21) / 22, "{said}");
         }
     }
