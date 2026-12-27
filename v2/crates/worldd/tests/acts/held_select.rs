@@ -194,14 +194,15 @@ fn i11257_a_held_thing_of_another_kind_is_refused_and_stays_in_the_hand() {
     }
     let mut all = built();
     all.push(made);
-    let (run, mut a, _) = serve_made("i11257", world_of(zone_place(), all));
+    let (run, mut a, _) = serve_made("i11257", world_of(zone_place(), all.clone()));
+    let now = |run: &Run| run.replay_on(world_of(zone_place(), all.clone()));
     let named = |thing: Id| {
         let pair = vec![Value::Bytes(b"letter".to_vec()), thing.to_value()];
         p(&[(1, Value::Array(vec![Value::Array(pair)]))])
     };
     a.act("test:take", Some(vessel()), BTreeMap::new())
         .expect("a takes the vessel");
-    let held = parent(&run.replay(), vessel());
+    let held = parent(&now(&run), vessel());
     assert_eq!(held.0, Some(w1()), "in a's hand");
     let no = format!(
         "letter: {} is no test:letter; next: name one that is, or none, and one is chosen",
@@ -219,11 +220,11 @@ fn i11257_a_held_thing_of_another_kind_is_refused_and_stays_in_the_hand() {
         );
         assert_eq!(given, Err("thing.none-selected".to_owned()));
         assert_eq!(a.detail().as_deref(), Some(no.as_str()));
-        assert_eq!(parent(&run.replay(), vessel()), held, "still in that hand");
+        assert_eq!(parent(&now(&run), vessel()), held, "still in that hand");
     }
     a.act("test:hand_in", Some(rack()), named(letter))
         .expect("the letter is taken");
-    let after = run.replay();
+    let after = now(&run);
     assert!(
         after.tree().handle(letter).is_none(),
         "the letter is used up"
