@@ -27,7 +27,22 @@ pub const REFUSED: &str = "newer-version";
 /// (`tools/entry/format.mjs`) takes the same, but for what only the engine reads: both sides are tested against
 /// `packages/form-rules/cases/words/acts.json`, for every table here.
 const NEED: [(&str, &[&str]); 14] = [
-    ("state", &["field", "field.arg", "is", "is.arg", "not", "not.arg", "at_least", "at_most", "link", "of", "of.arg"]),
+    (
+        "state",
+        &[
+            "field",
+            "field.arg",
+            "is",
+            "is.arg",
+            "not",
+            "not.arg",
+            "at_least",
+            "at_most",
+            "link",
+            "of",
+            "of.arg",
+        ],
+    ),
     ("slot_free", &["slot", "slot.arg", "slot.node", "slot.slot"]),
     ("within_reach", &["point", "point.arg", "of", "of.arg"]),
     ("hand", &["free", "empty", "holds", "holds_none"]),
@@ -48,9 +63,60 @@ const STEP: [(&str, &[&str]); 10] = [
     ("sit", &["slot", "slot.arg"]),
     ("lie", &["slot", "slot.arg"]),
     ("rise", &[]),
-    ("move", &["move", "toward", "toward.arg", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
-    ("take", &["slot", "slot.arg", "what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
-    ("put", &["slot", "slot.arg", "place", "place.at", "place.at.arg", "place.anchor", "place.anchor.arg", "place.facing", "place.facing.toward", "place.facing.toward.arg", "what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]),
+    (
+        "move",
+        &[
+            "move",
+            "toward",
+            "toward.arg",
+            "at",
+            "at.arg",
+            "for_s",
+            "for_s.arg",
+            "for_s.default",
+            "from",
+        ],
+    ),
+    (
+        "take",
+        &[
+            "slot",
+            "slot.arg",
+            "what",
+            "what.arg",
+            "move",
+            "at",
+            "at.arg",
+            "for_s",
+            "for_s.arg",
+            "for_s.default",
+            "from",
+        ],
+    ),
+    (
+        "put",
+        &[
+            "slot",
+            "slot.arg",
+            "place",
+            "place.at",
+            "place.at.arg",
+            "place.anchor",
+            "place.anchor.arg",
+            "place.facing",
+            "place.facing.toward",
+            "place.facing.toward.arg",
+            "what",
+            "what.arg",
+            "move",
+            "at",
+            "at.arg",
+            "for_s",
+            "for_s.arg",
+            "for_s.default",
+            "from",
+        ],
+    ),
     ("use_held", &[]),
     ("wait", &["us"]),
     ("settle", &["posture"]),
@@ -68,9 +134,27 @@ const TAKE: [(&str, &[&str]); 9] = [
     ("placement", &["select"]),
 ];
 /// The words of a `select`, whichever argument it chooses.
-const SELECT: [&str; 7] = ["select.of", "select.kind", "select.has", "select.in", "select.anchor", "select.order", "select.rank"];
+const SELECT: [&str; 7] = [
+    "select.of",
+    "select.kind",
+    "select.has",
+    "select.in",
+    "select.anchor",
+    "select.order",
+    "select.rank",
+];
 /// The words of an act's function.
-const HATCH: [&str; 9] = ["module", "reads", "reads[].field", "reads[].arg", "steps_most", "answers", "answers.field", "answers.fields", "why"];
+const HATCH: [&str; 9] = [
+    "module",
+    "reads",
+    "reads[].field",
+    "reads[].arg",
+    "steps_most",
+    "answers",
+    "answers.field",
+    "answers.fields",
+    "why",
+];
 /// The words that take one of a few values, in an act, an argument, a need and a step, whichever it is: with another,
 /// this version could do as if the word weren't there.
 const VALUES: [(&str, &str, &[&str]); 13] = [
@@ -90,9 +174,45 @@ const VALUES: [(&str, &str, &[&str]); 13] = [
 ];
 /// The words of a slot, a link, a state field and an audience. One that isn't here refuses nothing, as this version
 /// goes on without it, but it is written down ([`words`]), so that the world names the kind at its start.
-const SLOT: [&str; 23] = ["admits", "posture", "most", "at_mm", "yaw_mdeg", "turn_mdeg", "approach_mdeg", "stand", "board_mm", "fits_mm", "apart_mm", "arrange", "kinds", "row", "place", "end", "joins", "holds_mm", "grips_mm", "places_mm", "hang", "hands_at", "by_name"];
-const LINK: [&str; 9] = ["n", "from", "most", "most_per", "per", "within_mm", "while_member", "clears", "audience"];
-const FIELD: [&str; 12] = ["n", "type", "default", "audience", "values", "unit", "min", "max", "ends", "of", "most", "key"];
+const SLOT: [&str; 23] = [
+    "admits",
+    "posture",
+    "most",
+    "at_mm",
+    "yaw_mdeg",
+    "turn_mdeg",
+    "approach_mdeg",
+    "stand",
+    "board_mm",
+    "fits_mm",
+    "apart_mm",
+    "arrange",
+    "kinds",
+    "row",
+    "place",
+    "end",
+    "joins",
+    "holds_mm",
+    "grips_mm",
+    "places_mm",
+    "hang",
+    "hands_at",
+    "by_name",
+];
+const LINK: [&str; 9] = [
+    "n",
+    "from",
+    "most",
+    "most_per",
+    "per",
+    "within_mm",
+    "while_member",
+    "clears",
+    "audience",
+];
+const FIELD: [&str; 12] = [
+    "n", "type", "default", "audience", "values", "unit", "min", "max", "ends", "of", "most", "key",
+];
 const AUDIENCE: [&str; 2] = ["rule", "link"];
 /// A word of an effect that this version runs and still refuses in a new definition (#9211): no unknown one.
 const RUN_ALL_THE_SAME: (&str, &str) = ("link", "from.arg");
@@ -200,7 +320,7 @@ pub(super) fn acts_known(entry: &Json) -> Result<(), (&'static str, String)> {
     Ok(())
 }
 
-/// The first unknown word of each slot, link, state field and audience of `entry`.
+/// The first unknown word of each slot, link and state field of `entry`, and of the audience of each (#11265).
 fn beside_acts(entry: &Json) -> Vec<String> {
     let mut words = Vec::new();
     for (section, own) in [("slots", &SLOT[..]), ("links", &LINK), ("state", &FIELD)] {
@@ -211,8 +331,6 @@ fn beside_acts(entry: &Json) -> Vec<String> {
             words.extend(audience.and_then(|a| odd(a, &AUDIENCE, &format!("{at}.audience"))));
         }
     }
-    let closed = entry.get("closed").and_then(|c| c.get("audience"));
-    words.extend(closed.and_then(|a| odd(a, &AUDIENCE, "closed.audience")));
     words
 }
 
@@ -555,18 +673,54 @@ mod tests {
     fn a_word_of_one_need_or_step_is_unknown_at_another() {
         let act = |f: &str| format!(r#", "new": {{"who": "anyone", "starts": "act", {f}}}"#);
         for (form, word) in [
-            (r#""needs": [{"need": "linked", "link": "guest", "at_least": 2}]"#, "needs.0.at_least"),
-            (r#""needs": [{"need": "within_reach", "point": "top", "is": 3}]"#, "needs.0.is"),
-            (r#""needs": [{"need": "state", "field": "lit", "not": {"field": "old"}}]"#, "needs.0.not.field"),
-            (r#""needs": [{"need": "linked", "link": "guest", "end": "neighbour"}]"#, "needs.0.end.neighbour"),
-            (r#""steps": [{"step": "wait", "us": 5, "toward": {"arg": "a"}}]"#, "steps.0.toward"),
-            (r#""steps": [{"step": "sit", "slot": {"arg": "a", "nearest": true}}]"#, "steps.0.slot.nearest"),
-            (r#""steps": [{"step": "put", "place": {"at": "on", "tilt": 5}}]"#, "steps.0.place.tilt"),
-            (r#""takes": {"a": {"type": "count", "of": [1, 2]}}"#, "takes.a.of"),
-            (r#""takes": {"a": {"type": "colour"}}"#, "takes.a.type.colour"),
-            (r#""takes": {"a": {"type": "slot", "select": {"of": "free_slots", "order": "quietest"}}}"#, "takes.a.select.order.quietest"),
-            (r#""takes": {"a": {"type": "thing", "select": {"of": "things", "tinted": "red"}}}"#, "takes.a.select.tinted"),
-            (r#""hatch": {"module": "prov-1220", "reads": [{"field": "lit", "at": 1}]}"#, "hatch.reads.0.at"),
+            (
+                r#""needs": [{"need": "linked", "link": "guest", "at_least": 2}]"#,
+                "needs.0.at_least",
+            ),
+            (
+                r#""needs": [{"need": "within_reach", "point": "top", "is": 3}]"#,
+                "needs.0.is",
+            ),
+            (
+                r#""needs": [{"need": "state", "field": "lit", "not": {"field": "old"}}]"#,
+                "needs.0.not.field",
+            ),
+            (
+                r#""needs": [{"need": "linked", "link": "guest", "end": "neighbour"}]"#,
+                "needs.0.end.neighbour",
+            ),
+            (
+                r#""steps": [{"step": "wait", "us": 5, "toward": {"arg": "a"}}]"#,
+                "steps.0.toward",
+            ),
+            (
+                r#""steps": [{"step": "sit", "slot": {"arg": "a", "nearest": true}}]"#,
+                "steps.0.slot.nearest",
+            ),
+            (
+                r#""steps": [{"step": "put", "place": {"at": "on", "tilt": 5}}]"#,
+                "steps.0.place.tilt",
+            ),
+            (
+                r#""takes": {"a": {"type": "count", "of": [1, 2]}}"#,
+                "takes.a.of",
+            ),
+            (
+                r#""takes": {"a": {"type": "colour"}}"#,
+                "takes.a.type.colour",
+            ),
+            (
+                r#""takes": {"a": {"type": "slot", "select": {"of": "free_slots", "order": "quietest"}}}"#,
+                "takes.a.select.order.quietest",
+            ),
+            (
+                r#""takes": {"a": {"type": "thing", "select": {"of": "things", "tinted": "red"}}}"#,
+                "takes.a.select.tinted",
+            ),
+            (
+                r#""hatch": {"module": "prov-1220", "reads": [{"field": "lit", "at": 1}]}"#,
+                "hatch.reads.0.at",
+            ),
         ] {
             let e = held(&table("", "", &act(form))).entry;
             let at = format!("forms.new.{word}");
@@ -574,12 +728,18 @@ mod tests {
             assert_eq!(of_act(&e, "light"), None);
         }
         for (form, word) in [
-            (r#"{"who": {"link": "guest", "or": "host"}, "starts": "act"}"#, "who.or"),
+            (
+                r#"{"who": {"link": "guest", "or": "host"}, "starts": "act"}"#,
+                "who.or",
+            ),
             (r#"{"who": "neighbour", "starts": "act"}"#, "who.neighbour"),
             (r#"{"who": "anyone", "starts": "rain"}"#, "starts.rain"),
         ] {
             let e = held(&table("", "", &format!(r#", "new": {form}"#))).entry;
-            assert_eq!(of_act(&e, "new"), Some(format!("forms.new.{word}").as_str()));
+            assert_eq!(
+                of_act(&e, "new"),
+                Some(format!("forms.new.{word}").as_str())
+            );
         }
     }
 
@@ -642,8 +802,14 @@ mod tests {
     #[test]
     fn a_new_word_beside_the_acts_is_said_and_refuses_nothing() {
         let text = table("", "", "")
-            .replace(r#""most": 1, "at_mm""#, r#""most": 1, "tallest_mm": 9, "at_mm""#)
-            .replace(r#"{"rule": "everyone"}"#, r#"{"rule": "everyone", "but": "guest"}"#);
+            .replace(
+                r#""most": 1, "at_mm""#,
+                r#""most": 1, "tallest_mm": 9, "at_mm""#,
+            )
+            .replace(
+                r#"{"rule": "everyone"}"#,
+                r#"{"rule": "everyone", "but": "guest"}"#,
+            );
         let e = held(&text).entry;
         let said = ["slots.top.tallest_mm", "state.lit.audience.but"];
         assert_eq!(all(&e), said);

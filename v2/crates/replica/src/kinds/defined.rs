@@ -910,6 +910,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     let d = read_as(sent, boot, Whose::New)?;
     acts_spelled(&d.entry)?;
     super::act_words::acts_worded(&d.entry)?;
+    effect_words_checked(&d.entry)?;
     super::newer::acts_known(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
@@ -2351,7 +2352,7 @@ mod tests {
     #[test]
     fn i9535_a_word_the_world_does_not_know_in_an_effect_is_refused_by_name() {
         let asked = |effects: &str| {
-            let d = read_new(sent_with(effects).as_bytes(), &|_| false).expect("a record");
+            let d = read_new(sent_with(effects).as_bytes(), &|_| false)?;
             effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
         };
         for good in [
