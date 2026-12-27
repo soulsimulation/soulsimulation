@@ -1429,7 +1429,9 @@ not prove visible contact.
 - **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
   served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
   of an offered kind. An accept, or a join that names no role, takes the role with a free place and the fewest
-  members, then the first in the entry's order.
+  members, then the first in the entry's order. An offer that lapses, or that all decline, takes its activity with it
+  only while that has not begun and nobody but the offerer is in it (#11433). On an assembly whose members the world
+  gives their work, an offered activity begins as a proposed one does: once the roles it needs are filled.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat", "on", "hands_at"}`. `act` is a form of

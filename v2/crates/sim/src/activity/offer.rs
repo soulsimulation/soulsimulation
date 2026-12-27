@@ -21,9 +21,13 @@
 //!   pair as above, and each later one joins that same activity, taking its role's claims at once if it has started.
 //!   Each accept takes the role [`ActivityKind::next_role`] gives: a free place, the fewest members, then the kind's
 //!   order (#6373). An offer may be made in any role of a kind that is offered; the accepts fill the others.
+//! - **A build the world gives its members their work in** ([`Activities::works_on`], #11433) makes no pair: the first
+//!   accept joins the offer's own activity, as every later one does, and the world begins it as it begins a proposed
+//!   one, once the roles it needs are filled.
 //! - **Declining is an intent** ([`Activities::decline`]) and **a lapse is a timer** ([`Activities::lapse`]). Each
 //!   reaches the asker as a named outcome, `souls:offer-declined` or `souls:offer-lapsed`. An offer that every body
-//!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
+//!   asked declined, or that nobody accepted in time, ends: its node goes, unless it has begun or somebody besides the
+//!   asker is in it (joined without an accept, #11433): then only the invitation ends. A pair that waited past its own expiry lapses
 //!   the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is left in it.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
 //!   its own client (R9, soul's `src/reflex/consent.mjs`), which sends the same accept. With that client stopped
@@ -458,15 +462,18 @@ impl Activities {
             return self.give(tree, mint, c, due, ask, body, offer, &o, thing);
         }
         let k = &self.kinds[&o.kind];
-        if o.taken && super::crew_most(k, &self.apart) > 2 {
+        // #11433: one whose members the world gives their work: one activity whoever comes, and no pair.
+        let worked = self.works_on(&o.kind, super::kind_of(tree, o.place).as_ref());
+        let own = self.first_role(offer, &o);
+        if own.is_none() && (worked || super::crew_most(k, &self.apart) > 2) {
             return self.join_offer(tree, mint, c, due, ask, body, offer, &o);
         }
         let expires = ask.at.saturating_add(k.proposal_lasts);
         let revision = k.revision;
-        let first = !o.taken;
+        let first = own.is_some();
         let link = minted(mint)?;
         let me = Member {
-            role: o.other.clone(),
+            role: own.unwrap_or_else(|| o.other.clone()),
             body,
             soul: ask.soul,
             link,
@@ -568,6 +575,9 @@ impl Activities {
         if let Some(to) = renewed {
             self.renew(due, offer, to)?;
         }
+        if worked {
+            return Ok(pair);
+        }
         let timer = minted(mint)?;
         due.set(Timer {
             node: body,
@@ -596,6 +606,30 @@ impl Activities {
             .push_back(pair);
         self.advance(tree, c, due, body, ask.at);
         Ok(pair)
+    }
+
+    /// The role the first accept of `offer` (open as `o`) takes in the offer's own activity: the asker's other, or, when
+    /// somebody has joined it without an accept (#11433), the one a member more takes. None when the accept makes no
+    /// pair there: one has accepted already, it has begun, or it has no free place.
+    fn first_role(&self, offer: Id, o: &Open) -> Option<Name> {
+        let node = &self.live.get(&offer)?.node;
+        if o.taken || node.state != State::Proposed {
+            return None;
+        }
+        if node.members.iter().all(|m| m.body == o.asker) {
+            return Some(o.other.clone());
+        }
+        let k = &self.kinds[&o.kind];
+        super::next_in_crew(k, &self.apart, &node.members).map(|r| r.name.clone())
+    }
+
+    /// Whether `offer`'s activity (open as `o`) goes with the offer when nobody has accepted it: it has not begun and
+    /// nobody but the asker is in it. Otherwise it goes on without the offer (#11433).
+    fn only_offered(&self, offer: Id, o: &Open) -> bool {
+        let live = self.live.get(&offer);
+        live.is_some_and(|l| {
+            l.node.state == State::Proposed && l.node.members.iter().all(|m| m.body == o.asker)
+        })
     }
 
     /// A later accept of an offer whose kind takes more than two (0.134 T3: a dance, offered to several): `body`
@@ -697,6 +731,7 @@ impl Activities {
         self.seat_joiner(offer, body, driver);
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
+            open.taken = true;
         }
         if let Some(to) = renewed {
             self.renew(due, offer, to)?;
@@ -904,7 +939,8 @@ impl Activities {
     }
 
     /// `ask.soul`, asked with `body`, declines `offer`: `souls:offer-declined`, addressed to the asker. When every body
-    /// asked has answered and none accepted, the offer ends in the same effect. Refused as [`Activities::accept`].
+    /// asked has answered and none accepted, the offer ends in the same effect, unless its activity goes on without it
+    /// ([`Activities::only_offered`]). Refused as [`Activities::accept`].
     pub fn decline(
         &mut self,
         tree: &mut Tree,
@@ -914,7 +950,8 @@ impl Activities {
         offer: Id,
     ) -> R<()> {
         let o = self.answerable(offer, body, ask.at)?;
-        let ended = !o.taken && o.answered.len() + 1 == o.asked.len();
+        let all = o.answered.len() + 1 == o.asked.len();
+        let ended = all && !o.taken && (o.given.is_some() || self.only_offered(offer, &o));
         let (changes, bound) = match ended {
             true => (self.withdraw(offer), self.role_unlinks(tree, offer)),
             false => (Vec::new(), Vec::new()),
@@ -1045,7 +1082,7 @@ impl Activities {
             return Ok(());
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();
-        let ended = !o.taken && self.live.contains_key(&offer);
+        let ended = !o.taken && self.only_offered(offer, &o);
         let (changes, bound) = match ended {
             true => (self.withdraw(offer), self.role_unlinks(tree, offer)),
             false => (Vec::new(), Vec::new()),

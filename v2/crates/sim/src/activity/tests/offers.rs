@@ -927,3 +927,67 @@ fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
         show(ended)
     );
 }
+
+impl World {
+    /// Soul `who` joins `activity` in a free place, with no offer to it.
+    fn joins(&mut self, who: usize, activity: Id, at: Micros) {
+        let ask = self.ask(who, at);
+        let (tree, mint) = (&mut self.tree, &mut self.mint);
+        let any = n(replica::activity::ANY);
+        let body = self.bodies[who];
+        self.acts
+            .join(tree, mint, &mut self.c, ask, body, activity, &any, 1)
+            .expect("joined");
+    }
+
+    fn members(&self, activity: Id) -> Vec<Id> {
+        let all = self.acts.members(activity).unwrap_or_default();
+        all.iter().map(|m| m.body).collect()
+    }
+}
+
+/// #11433: an offer nobody accepted ends without its activity once that has begun: at its lapse, and when all have said
+/// no. One who says yes then makes a pair of its own with the asker, and is not put into the running one.
+#[test]
+fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
+    for no in [false, true] {
+        let mut w = world(4, 0xef);
+        let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+        let offer = w.offer(0, BTreeSet::from([b1, b3]), 1_000);
+        w.joins(2, offer, 2_000);
+        let ask = w.ask(2, 2_000);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, offer)
+            .expect("begun by the two in it");
+        if no {
+            for k in [1, 3] {
+                let (ask, body) = (w.ask(k, 3_000), w.bodies[k]);
+                w.acts
+                    .decline(&mut w.tree, &mut w.due, ask, body, offer)
+                    .expect("declined");
+            }
+        }
+        w.lapse_until(1_000 + LASTS + 1);
+        assert!(w.acts.started(offer) && w.tree.handle(offer).is_some());
+        assert_eq!(w.members(offer), [b0, b2]);
+        assert!(!w.free(b0) && !w.free(b2) && w.free(b1));
+        let told = event(w.last()).name.as_str() == OFFER_LAPSED;
+        assert_eq!(told, !no, "a lapse is said while somebody had not answered");
+    }
+
+    let mut w = world(3, 0xef);
+    let (b0, b1, b2) = (w.bodies[0], w.bodies[1], w.bodies[2]);
+    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    w.joins(2, offer, 2_000);
+    let ask = w.ask(2, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun");
+    let own = w.accept(1, offer, 3_000).expect("accepted");
+    assert_ne!(own, offer);
+    assert_eq!(w.members(offer), [b0, b2]);
+    assert_eq!(w.members(own), [b0, b1]);
+    assert!(w.acts.started(offer) && !w.acts.started(own));
+    w.leave(0, offer, 4_000);
+    assert!(w.tree.handle(own).is_some(), "it waits for the asker");
+}
