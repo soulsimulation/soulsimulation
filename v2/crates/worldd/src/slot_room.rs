@@ -188,7 +188,10 @@ pub(crate) fn within(edit: &Edit, entries: &Json, tree: &Tree) -> Result<(), Ref
         let things = if most == 1 { "thing" } else { "things" };
         let next = match free.is_empty() {
             true => "put it in another thing, or on a surface".to_owned(),
-            false => format!("put it in a free slot ({}), or on a surface", free.join(", ")),
+            false => format!(
+                "put it in a free slot ({}), or on a surface",
+                free.join(", ")
+            ),
         };
         return Err(Refused {
             op: Some(op),

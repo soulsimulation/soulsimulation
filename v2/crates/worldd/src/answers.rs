@@ -178,7 +178,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Counted, Standing, Tally};
+use sim::audit::{Auditor, Counted, Tally, Unchanged};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -14602,14 +14602,14 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
 /// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
 /// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
 /// any line the clock dropped while this thread was behind, how many. A line that says what the pass before said is not
-/// written again ([`Standing`], #11380): a fault that stands is written once, and again when it changes. A blocked
+/// written again ([`Unchanged`], #11380): a fault that stands is written once, and again when it changes. A blocked
 /// stderr holds this thread, and the process's stderr lock with it. A write that fails is passed over, so this thread
 /// outlives a closed stderr. A drop happens only while the queue is full, so a line read after it always says it.
 fn print_audit(faults: Receiver<(u64, Counted)>) {
     let mut said = 0;
-    let mut standing = Standing::default();
+    let mut said_last = Unchanged::default();
     for (pass, f) in faults {
-        if standing.news(pass, &f) {
+        if said_last.news(pass, &f) {
             let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
         }
         AUDIT.printed();

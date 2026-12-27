@@ -74,7 +74,8 @@ async fn i11380_an_edit_leaves_no_more_in_a_place_than_it_holds() {
     };
     // One place, taken: the other place that takes the like is named, not the one kept for crates.
     let of = format!("slot 1 (low) of {}", show(r.made["rack"]));
-    let next = "holds 1 thing and this edit would leave 2 in it; next: put it in a free slot (2 (high))";
+    let next =
+        "holds 1 thing and this edit would leave 2 in it; next: put it in a free slot (2 (high))";
     refused(&[put(1, "rack", 1)], &[&of, next]);
     // Two into a free one, by one edit: what a creator's batch did.
     refused(&[put(1, "rack", 2), put(2, "rack", 2)], &["slot 2 (high)"]);

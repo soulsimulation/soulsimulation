@@ -519,7 +519,7 @@ fn a_repeated_fault_is_one_counted_line_a_pass() {
 /// back after a pass without it, and after a pass whose line was lost; one name's line says nothing of another's.
 #[test]
 fn a_standing_fault_is_written_once_and_again_when_it_changes() {
-    use sim::audit::{Standing, Tally};
+    use sim::audit::{Tally, Unchanged};
     let line = |name, nodes: &[u64]| {
         let mut t = Tally::default();
         for &n in nodes {
@@ -531,7 +531,7 @@ fn a_standing_fault_is_written_once_and_again_when_it_changes() {
         }
         t.end().remove(0)
     };
-    let mut s = Standing::default();
+    let mut s = Unchanged::default();
     let one = line("slot-over-full", &[1]);
     assert!(s.news(7, &one), "found");
     let again = (8..100).filter(|p| s.news(*p, &one)).count();
