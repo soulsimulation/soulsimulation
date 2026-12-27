@@ -40,8 +40,8 @@ function cloth() {
 }
 /** The page's windows of somebody who lies down at IN and gets up at UP, and walks off (`walks` m/s) as soon as they have landed.
  *  `far`: as a running world had it (27 Dec, Eden's bed, whose stand is 0.68 m from the place): lying down begins 0.99 m from it, and one is set down 1.34 m from it.
- *  `at`: the place of the thing they lie in, its first if not said; `taken`: those somebody else lies in; `beside`: the place whose stand they come to, if another; `cut`: they give lying down up so long after its start, and the world glides them back in half a second. */
-function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], beside, cut }: { at?: string; taken?: string[]; beside?: string; cut?: number } = {}) {
+ *  `at`: the place of the thing they lie in, its first if not said; `taken`: those somebody else lies in; `beside`: the place whose stand they come to, if another; `cut`: they give lying down up so long after its start, and the world glides them back in half a second, or (`stays`) has them in it all the same. */
+function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: named, taken = [], beside, cut, stays }: { stays?: boolean;  at?: string; taken?: string[]; beside?: string; cut?: number } = {}) {
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), us = (s: number) => T0 + Math.round(s * 1e6);
   // where the entry has one stand, looking at the place, and which way one lies
   const names = Object.keys(thing.slots), row = (name: string) => names.indexOf(name) + 1, own = named ?? names[0], slot = thing.slots[own] as any, side = thing.points[thing.slots[beside ?? own].stand], [bx, , bz] = side.at_mm.map((v: number) => v * 1000), turn = (mdeg = 0) => { const a = mdeg / 360_000 * Math.PI; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
@@ -55,14 +55,14 @@ function windows(thing: typeof hammock, up = UP, walks = 0, far = false, { at: n
   const samples: [string, string, null, number, number, number, number][] = [], ease = (u: number) => u * u * (3 - 2 * u), way = (k: number, to: readonly number[] = land) => [Math.round(px + (to[0] - px) * k), 0, Math.round(pz + (to[2] - pz) * k)] as const;
   for (let u = 0; u <= 1 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN - 1.5 + u), ...before(1.2 * (1 - u))]); // they walk up to it
   for (let u = .05; u < (cut ?? lies) - 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + u), ...way(1 - ease(u / lies), stand)]);
-  if (cut) for (let u = 0; u <= .5 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + cut + u), ...way(1 - ease(cut / lies) * (1 - ease(Math.min(1, u / .5))), stand)]);
+  if (cut && !stays) for (let u = 0; u <= .5 + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(IN + cut + u), ...way(1 - ease(cut / lies) * (1 - ease(Math.min(1, u / .5))), stand)]);
   else for (let u = .05; u <= lands + 1e-6; u += .05) samples.push(['b.7', 'w.0', null, us(up + .5 + u), ...way(ease(u / lands))]);
   if (walks) for (let u = .05; u < 1.8; u += .05) { const k = 1 + walks * u * 1e6 / Math.hypot(land[0] - px, land[2] - pz); samples.push(['b.7', 'w.0', null, us(up + .5 + lands + u), ...way(k)]); }
   for (let n = 0; n < 2 * LAST; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART;
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: samples.filter(([, , , t]) => t >= T0 + n * PART && t < T0 + (n + 1) * PART),
       moves: cut ? [IN, IN + cut].filter(here).map((said) => ({ body: 'b.7', name: 'souls:lie', target: 'w.5', start: us(IN), ends: [us(IN + lies), us(IN + lies + .6)], run: 'r.1', ...(said > IN ? { ended: { at: us(IN + cut), how: 'cancelled' } } : {}) })) : moves.flatMap(([name, s, contact, end]) => [s, ...(name === 'souls:rise' ? [s + contact] : [])].filter(here).map((said) => ({ body: 'b.7', name, target: 'w.5', start: us(s), ends: [us(s + contact), us(s + end)], ...(said > s ? { land: { at: us(s + contact + lands), on: 'w.0', position: land } } : { run: 'r.1' }) }))),
-      nodes: cut ? [] : moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === 'souls:lie', us(s + contact))) } } as never);
+      nodes: stays ? here(IN + cut!) ? [body(true, us(IN + cut!))] : [] : cut ? [] : moves.filter(([, s, contact]) => here(s + contact)).map(([name, s, contact]) => body(name === 'souls:lie', us(s + contact))) } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
   return got;
@@ -127,5 +127,8 @@ test('they go to the place the world gives them: the free one, whose stand is ne
       assert.deepEqual(into, place[1] < 1100 && !beside ? [place.join()] : [], say); if (into.length) assert.ok(most < .28, say); else if (way === 'in') assert.ok(Math.min(...height.slice(0, 27)) > .9, `${say}: down before the world has them in it`); } }
 });
 test('lying down given up on the way: they come back the way they went', async () => {
-  for (const kind of ['bed', 'hammock']) for (const far of [false, true]) for (const cut of [.2, .4, .6, .8]) { const { most, when } = await steps(windows(entry(kind), UP, 0, far, { cut }), IN - .2, IN + 3), say = `${kind}, ${far ? 'far' : 'near'}, given up after ${cut} s: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('CUT', say); assert.ok(most < .28, say); }
+  for (const kind of ['bed', 'hammock']) for (const far of [false, true]) for (const cut of [.2, .4, .6, .8, far ? 1.1 : .9]) { const { most, when } = await steps(windows(entry(kind), UP, 0, far, { cut }), IN - .2, IN + 3), say = `${kind}, ${far ? 'far' : 'near'}, given up after ${cut} s: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; console.log('CUT', say); assert.ok(most < .28, say); }
+});
+test('a record that ends at the contact itself: back out if the world refused them, lying there if it has them in it', async () => {
+  for (const kind of ['bed', 'hammock']) { const { most, when, height } = await steps(windows(entry(kind), UP, 0, false, { cut: .9, stays: true }), IN - .2, IN + 4), say = `${kind}: ${(most * 1000).toFixed(0)} mm in one picture of 33 ms at ${when.toFixed(2)} s`; assert.ok(most < .28, say); assert.ok(height.at(-1)! > .4 && height.at(-1)! < 1, `${say}: ${height.at(-1)}`); }
 });

@@ -246,7 +246,7 @@ function seatTiming(moves: { t: number[]; v: (SeatMoveRec | null)[] }, tick: num
   for (let i = 0; i < moves.t.length && moves.t[i] <= tick + 1e-6; i++) r = moves.v[i];
   if (!r) return undefined;
   const at = (startTick + tick) * dt * 1e6, one = dt * 1e6, s = (us: number) => (us - at) / 1e6;
-  if (leaving && r.kind === 'sit' && r.cut !== undefined && r.cut < r.contact && Math.abs(r.cut - at) < one)
+  if (leaving && r.kind === 'sit' && r.cut !== undefined && r.cut <= r.contact && Math.abs(r.cut - at) < one)
     return { start: s(r.cut), contact: s(r.cut), land: s(r.cut + Math.max(r.cut - r.start, one)) };
   if ((leaving ? r.kind === 'rise' : r.kind === 'sit') && at > r.start - one && at < r.contact + one) return { start: s(r.start), contact: s(r.contact), land: s(r.land) };
   return undefined;
@@ -582,8 +582,8 @@ export class TakePeople {
     let r: SeatMoveRec | null = null;
     for (let i = 0; i < (moves?.t.length ?? 0) && moves!.t[i] <= change + 1 + 1e-6; i++) r = moves!.v[i];
     // lying down given up before the world had them in it goes back the way it came, for as long as it had gone on
-    const gone = r?.kind === 'lie' && r.cut !== undefined && r.cut < r.contact ? (r.cut - r.start) / 1e6 : 0, back = kind === 'rise' && gone > 0;
-    if (!r?.at || !back && ((r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined && r.cut < r.contact)) return undefined;
+    const gone = r?.kind === 'lie' && r.cut !== undefined && r.cut <= r.contact ? (r.cut - r.start) / 1e6 : 0, back = kind === 'rise' && gone > 0;
+    if (!r?.at || !back && ((r.kind === 'rise') !== (kind === 'rise') || r.cut !== undefined && (r.kind === 'rise' ? r.cut < r.contact : r.cut <= r.contact))) return undefined;
     const us = this.take.dt * 1e6, at = (time: number) => {
       const k = time / us - this.take.startTick, take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
       const e = take && sampleOne(take, id, (k + this.take.startTick - take.startTick) * take.dt);
@@ -1023,8 +1023,8 @@ export class TakePeople {
     for (const r of newest.values()) {
       // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (take-gestures.ts glideOf)
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(Math.min(r.land, r.contact + Math.round(RISE_LEAN * 1e6)))]); }
-      // a sit cut before its contact glides back for as long as it had run (D1b)
-      else if (r.cut !== undefined && r.cut < r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }
+      // a sit cut before its contact, or refused at it, glides back for as long as it had run (D1b)
+      else if (r.cut !== undefined && r.cut <= r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }
       else if (r.contact > r.start) out.push([tick(r.start), tick(r.contact)]);
     }
     return out;
