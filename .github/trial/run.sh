@@ -26,6 +26,12 @@ case "$PART" in
     node ../.github/trial/facts.mjs $(cd ..; pwd) /tmp/facts eden-2026; F=$(ls /tmp/facts/eden-2026.facts.json)
     E="63.5,0,0:92,-28 63.5,0,90:92,-28 63.5,0,180:92,-28 63.5,0,270:92,-28 63.5,0,0:72,16.2 63.5,0,90:72,16.2 63.5,0,180:72,16.2 63.5,0,270:72,16.2 63.5,0,0:120,60 63.5,0,90:120,60 63.5,0,180:120,60 63.5,0,270:120,60 63.5,0,90:63.5,-12 63.5,0,90:53,57.5 63.5,0,270:57.5,-26.5"
     for side in old new3 new8; do echo "== $side"; t /tmp/probe-$side $F ../content/kinds 1 6 0 $E; done | tee /tmp/late/probe.txt ;;
+  trace) (cd ..; npm i -g pnpm@10 >/dev/null 2>&1; pnpm install --frozen-lockfile >/tmp/pnpm.log 2>&1 || { a=1; tail -20 /tmp/pnpm.log; })
+    P=tools/walk-gate/src/bin/drive-probe.rs; mkdir -p tools/walk-gate/src/bin; cp ../.github/trial/drive-probe.rs $P
+    t cargo build -q --release -p walk-gate --bin drive-probe
+    node ../.github/trial/facts.mjs $(cd ..; pwd) /tmp/facts eden-2026; F=$(ls /tmp/facts/eden-2026.facts.json)
+    E="63.5,0,0:92,-28 63.5,0,90:92,-28 63.5,0,180:92,-28 63.5,0,270:92,-28 63.5,0,0:72,16.2 63.5,0,90:72,16.2 63.5,0,180:72,16.2 63.5,0,270:72,16.2 63.5,0,90:120,60 63.5,0,270:120,60 63.5,0,90:53,57.5"
+    t target/release/drive-probe $F ../content/kinds 1 6 0 $E | cut -c1-420 | tee /tmp/late/probe.txt ;;
   quick) t bash tools/ci.sh quick; t cargo clippy -p worldd -p sim --all-targets -- -D warnings; t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; } ;;
   edennew) cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;
   edenold) git checkout -q $MAIN -- crates; cd ..; bash .github/trial/eden.sh; a=$?; cd v2 ;;

@@ -119,9 +119,9 @@ pub struct Seek {
     pub(super) tries: usize,
     pub(super) most: usize,
     since: usize,
-    lines: usize,
+    pub(super) lines: usize,
     /// For how many poses the ground was asked, and for how many it may be.
-    asked: usize,
+    pub(super) asked: usize,
     asks: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
@@ -209,6 +209,14 @@ impl Seek {
             }
         }
         None
+    }
+
+    pub(super) fn stage_is(&self) -> u8 {
+        match self.stage {
+            Stage::Joined(_) => 0,
+            Stage::Near(_) => 1,
+            Stage::Way(_) => 2,
+        }
     }
 
     /// The same, that gives up once it has asked for `most` poses, or judged [`BLOCKS_A_POSE`] blocks for each.

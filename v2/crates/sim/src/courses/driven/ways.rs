@@ -1022,6 +1022,8 @@ pub struct Search {
     failed: Failed,
 }
 
+thread_local! { static SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
 /// The places near the point that no way led to.
 #[derive(Clone, Copy, Debug, Default)]
 struct Failed {
@@ -1175,6 +1177,33 @@ impl Search {
 
     /// Goes on by `slice` poses at most: what it came to, once that is known.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
+        let was = self.says();
+        let t0 = std::time::Instant::now();
+        let out = self.go_(slice);
+        SPENT.with(|s| s.set(s.get() + t0.elapsed().as_micros() as u64));
+        let is = self.says();
+        if was != is || out.is_some() {
+            let ms = SPENT.with(|s| s.get()) / 1000;
+            println!("TRACE {ms} ms {is} asked {} read {} out {}", self.seek.asked, self.seek.blocks.read, out.is_some());
+        }
+        if out.is_some() { SPENT.with(|s| s.set(0)); }
+        out
+    }
+
+    fn says(&self) -> String {
+        let road = self.road.as_ref().map(|r| {
+            let does = match &r.does {
+                Does::Joins(by, t) => format!("joins {by} try {t}"),
+                Does::Goes(o, by, t) => format!("goes {by} try {t} lines {} stage {} spent {} read {}", o.lines, o.stage_is(), o.spent() / 5000, o.blocks.read / 100000),
+                Does::Drives(by) => format!("drives {by}"),
+                Does::Leaves(o) => format!("leaves lines {} stage {} spent {}", o.lines, o.stage_is(), o.spent() / 5000),
+            };
+            format!("ROAD {does} leaves at {} stands {} all spent {}", r.leaves, r.stands, r.spent)
+        });
+        format!("to {:?} room {} over {} failed {} lines {} stage {} way {} {}", self.to, self.room.is_some(), self.over, self.failed.places, self.seek.lines, self.seek.stage_is(), self.way.is_some(), road.unwrap_or_default())
+    }
+
+    fn go_(&mut self, slice: usize) -> Option<Found> {
         // A point on a road is come to in the lane beside it: what stands at the point itself is asked only once that fails.
         if let Some(room) = self.room.as_mut().filter(|_| self.over || !self.on_road) {
             let room = room.go(slice)?;
