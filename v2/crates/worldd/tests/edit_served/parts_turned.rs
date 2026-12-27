@@ -1,6 +1,8 @@
 //! #11488: a joined build's crew brings a part to its place however it lies turned there. It comes turned as the part is
 //! seated, and turns on the way only where the part has room to.
-use super::parts_anywhere::{Beside, Came, Crew, Lies, Plan, SHADE, USUAL, goes_up, goes_up_beside};
+use super::parts_anywhere::{
+    Beside, Came, Crew, Lies, PLANS, Plan, SHADE, USUAL, goes_up, goes_up_beside,
+};
 
 /// A row of three arches with a span between each two, the middle one facing the other way: neither a shade nor a rack.
 const ARCADE: Plan = Plan {
@@ -103,4 +105,50 @@ fn i11488_an_arcades_arches_go_up_from_parts_that_lie_turned() {
     ]);
     let came = goes_up("turned-arcade", ARCADE, &lay, &Crew::of(vec![USUAL; 6]), 3);
     assert!(came.set >= 3, "{came:?}");
+}
+
+/// The frames and two beams of a rack stand when the next beam comes, and one who has set his is in its way. He goes
+/// where the beam doesn't come through on the rest of its way either, or its place is never filled.
+#[test]
+fn i11488_who_makes_room_for_a_crew_keeps_off_the_rest_of_its_way() {
+    let lay = lay(&[
+        ("beam_1_high_l", (7_890, 6_808, 225_000)),
+        ("beam_1_high_r", (5_559, 1_272, 45_000)),
+        ("beam_1_low_l", (-4_527, 2_127, 225_000)),
+        ("beam_1_low_r", (6_307, -5_147, 285_000)),
+        ("frame_1", (2_767, 3_033, 180_000)),
+        ("frame_2", (3_237, -3_402, 330_000)),
+        ("joist_1_1", (-7_846, 7_176, 345_000)),
+        ("joist_1_2", (-7_711, -897, 165_000)),
+        ("joist_1_3", (-2_027, 3_512, 225_000)),
+        ("joist_1_4", (7_872, 4_253, 240_000)),
+        ("joist_1_5", (-7_513, 4_125, 0)),
+        ("sheet_1_1", (-7_570, 2_111, 90_000)),
+        ("sheet_1_2", (-4_992, 6_715, 60_000)),
+    ]);
+    let came = goes_up("turned-room", PLANS[1], &lay, &Crew::of(vec![USUAL; 6]), 6);
+    assert!(came.set >= 6, "{came:?}");
+}
+
+/// The same from other places, where nothing that he can reach straight ahead or to a side is clear of it: he goes past
+/// the others, or farther off.
+#[test]
+fn i11488_who_makes_room_for_a_crew_goes_as_far_as_that_takes() {
+    let lay = lay(&[
+        ("beam_1_high_l", (2_076, 7_514, 345_000)),
+        ("beam_1_high_r", (4_477, -4_203, 240_000)),
+        ("beam_1_low_l", (5_091, -7_244, 60_000)),
+        ("beam_1_low_r", (-4_439, 5_704, 345_000)),
+        ("frame_1", (-5_649, -1_888, 45_000)),
+        ("frame_2", (-5_828, 2_188, 225_000)),
+        ("joist_1_1", (7_467, 5_810, 195_000)),
+        ("joist_1_2", (-1_978, 4_221, 30_000)),
+        ("joist_1_3", (-7_808, 6_793, 105_000)),
+        ("joist_1_4", (3_317, 2_017, 75_000)),
+        ("joist_1_5", (7_897, -3_883, 150_000)),
+        ("sheet_1_1", (6_071, 3_600, 75_000)),
+        ("sheet_1_2", (-297, -6_960, 330_000)),
+    ]);
+    let came = goes_up("turned-far", PLANS[1], &lay, &Crew::of(vec![USUAL; 6]), 8);
+    assert!(came.set >= 8, "{came:?}");
 }
