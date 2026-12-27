@@ -1098,7 +1098,8 @@ pub(super) fn stage(top: i64) -> [(&'static str, String); 4] {
     };
     let plan = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_plan","owner":"thing","motion":{{"how":"fixed"}},
-          "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}}}},
+          "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}},
+            "take_apart":{{"kind":"mars:take_apart_activity","most":1}}}},
           "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
         slot("block", "stage_block", [0, 0, 0]),
         slot("stairs", "stage_steps", [-2_164, 0, 2_400]),
