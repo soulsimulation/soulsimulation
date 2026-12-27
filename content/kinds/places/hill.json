@@ -7,7 +7,8 @@
       200000,
       40000,
       200000
-    ]
+    ],
+    "solids_mm": []
   },
   "looks": {
     "model": "look:hill",

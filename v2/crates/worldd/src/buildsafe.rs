@@ -105,11 +105,6 @@ pub(crate) fn ground_in(tree: &Tree) -> Option<Id> {
 /// box from its bounds (#6732): its shape is that line or outline in the world's frame, as the scene reads it, and its
 /// node stands at the frame's origin. A bounds box there stood at the world's origin and buried whoever stood there,
 /// however far away the path ran.
-///
-/// A place of the land placed at a point (its entry's `owner` is `place`: a hill, a lake, a rock field) is no block of its
-/// bounds either (#11240): its shape is the ground's, and a hill set down by hand closed 200 m of open ground to everybody.
-/// It gets an empty field 12, as one that is imported has. One no higher than a step, one that lists its own boxes and one
-/// with floors or stairs of its own get theirs as any other.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
@@ -159,16 +154,6 @@ pub fn stand_as_kinds(
                     detail,
                 }
             })?;
-        }
-        let own = |k: &str| entry.get("geometry").and_then(|g| g.get(k));
-        let high = own("bounds_mm").and_then(|b| b.arr()?.get(1));
-        let high = matches!(high, Some(Json::Int(h)) if *h > i128::from(sim::ground::STEP));
-        if high
-            && entry.get("owner").and_then(Json::str) == Some("place")
-            && own("solids_mm").is_none()
-            && own_ways(entry).is_none_or(|w| w.floors.is_empty() && w.stairs.is_empty())
-        {
-            solids = Some(replica::encode::Value::Array(Vec::new()));
         }
         // One with floors and no stair keeps the outline where its floors do not cover it, so its walls stay walls
         // (#6000). One walked by its own stair, shaped, or holding parts gets none ([`rests_unboxed`]).
