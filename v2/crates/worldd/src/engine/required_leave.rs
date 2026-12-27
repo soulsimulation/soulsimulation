@@ -1495,6 +1495,7 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
         going: None,
         seen: (Vec3::ZERO, 1_000_000),
         over,
+        aside: false,
     };
     let mut d = Departures::default();
     d.waiting.insert(id(8), waits(id(4)));
