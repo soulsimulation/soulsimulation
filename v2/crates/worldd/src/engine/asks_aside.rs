@@ -43,8 +43,10 @@ const BENEATH_FAR: i64 = 10_000_000;
 /// Somebody in a build's way.
 #[derive(Clone, Debug)]
 struct InWay {
-    /// Up on what is taken down: they are there until they are on the ground.
+    /// Up on what is taken down: they are there until they are on `ground`.
     up: bool,
+    /// What the build stands on: the open ground, or a floor of something.
+    ground: Id,
     /// Where they stand, on which floor: read again once the world has moved them, which is no going of their own.
     stood: Option<(Id, Vec3)>,
     since: Micros,
@@ -99,7 +101,7 @@ impl InWay {
         }
         if self.up {
             let left = self.stays && (on != node || apart(stood, at) >= GOES);
-            return node != b.town.ground && !left;
+            return node != self.ground && !left;
         }
         // On another floor, where it was sent, or away from where it stays, it is asked anew. In the way elsewhere it was
         // asked already.
@@ -276,6 +278,10 @@ impl Engine {
         let ours = self.activities.everyone(parent).unwrap_or_default();
         let last = last.into_iter();
         all.extend(last.filter(|n| ours.iter().any(|m| m.body == n.waiter.body)));
+        let stands = (tree.handle(plan).and_then(|h| tree.node(h))).and_then(|n| n.parent());
+        let Some(ground) = stands else {
+            return;
+        };
         for (needs, by) in all.iter().flat_map(|n| n.by.iter().map(move |by| (n, *by))) {
             let c = &b.runner.controller;
             // One on its way already is asked nothing.
@@ -286,6 +292,7 @@ impl Engine {
             let seen = self.visible_beside(tree, parent, by);
             let way = (self.asked_aside.0.entry((parent, by))).or_insert(InWay {
                 up,
+                ground,
                 stood: None,
                 since: now,
                 seen: now,
@@ -357,7 +364,7 @@ impl Engine {
                 let from = |ground| stands_on(tree, &b.runner.controller, ground, by).ok();
                 let way = down.and_then(|(ground, to)| Some((ground, from(ground)?, to)));
                 if let Some((ground, from, to)) = way
-                    && b.lead_off(by, to)
+                    && b.lead_off(by, (ground, to))
                 {
                     let why = why("it takes down what you stood on".to_owned());
                     let led = crate::unstick::led_aside(now, step, (by, ground), (from, to), &why);
@@ -376,10 +383,13 @@ impl Engine {
                 town,
                 ..
             } = &mut *b;
-            let aside = (near || needs.ground != town.ground)
-                .then(|| unstuck.ladder.lead_aside(runner, town, step, (by, to)));
-            // Farther than a step or two it walks there as on an order of its own, by the way every walk takes.
-            let led = aside.unwrap_or_else(|| Some((from?, to)).filter(|_| b.lead_off(by, to)));
+            let aside = near.then(|| unstuck.ladder.lead_aside(runner, town, step, (by, to)));
+            // Farther than a step or two it walks there as on an order of its own, by the way every walk takes: on the
+            // floor it stands on, as high as it stands.
+            let led = aside.unwrap_or_else(|| {
+                let goal = Vec3::new(to.x, from?.y, to.z);
+                (b.lead_off(by, (needs.ground, goal))).then_some((from?, to))
+            });
             if let Some((from, to)) = led {
                 let what = needs.part.map_or_else(
                     || "it needs the place where you stood".to_owned(),

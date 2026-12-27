@@ -1019,10 +1019,11 @@ fn i9409_a_body_held_off_is_not_stepped_aside_again_and_again_for_one_walker() {
 fn i11082_nobody_who_holds_something_is_walked_off() {
     let mut b = ringed_south(Vec3::new(gap().x, 0, gap().z + 1_400_000));
     let east = Vec3::new(gap().x + 1_000_000, 0, gap().z);
+    let there = (b.town.ground, east);
     b.runner.holders(BTreeSet::from([still()]));
-    assert!(!b.lead_off(still(), east), "it holds something");
+    assert!(!b.lead_off(still(), there), "it holds something");
     b.runner.holders(BTreeSet::new());
-    assert!(b.lead_off(still(), east), "its hands are free");
+    assert!(b.lead_off(still(), there), "its hands are free");
     assert!(b.leads_off(still()));
 }
 

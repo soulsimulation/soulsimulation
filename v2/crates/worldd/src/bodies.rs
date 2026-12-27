@@ -5120,19 +5120,21 @@ impl Bodies {
         }
     }
 
-    /// #11082: `body` walks to `to` on the open ground for others' work, as on an order of its own, by the path every walk
+    /// #11082: `body` walks to `to` on `node` for others' work, as on an order of its own, by the path every walk
     /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
     /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside.
-    pub fn lead_off(&mut self, body: Id, to: Vec3) -> bool {
+    pub fn lead_off(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
         if sim::unstick::holds(&self.runner, body) {
             return false;
         }
         let Ok(id) = self.mint.mint() else {
             return false;
         };
+        // On a floor of a thing the place is as high as that floor lies in it; the open ground's is its map's.
+        let high = if node == self.town.ground { 0 } else { to.y };
         let ask = Ask::Walk {
-            node: self.town.ground,
-            point: Some(Vec3::new(to.x, 0, to.z)),
+            node,
+            point: Some(Vec3::new(to.x, high, to.z)),
             gait: None,
         };
         let started = self.start_own(vec![(
