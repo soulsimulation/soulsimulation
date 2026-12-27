@@ -95,7 +95,7 @@ const LEFT = 0.75;
  *  partner's shoulder), never nearer than `least`.
  *  It is steady or it is not taken: the camera stands with `room` clear round it, and sees head and body with nothing
  *  in the line, soft cover included, now and through the forecast. */
-export const CLOSE = { fill: 0.68, least: 2.2, azs: [0, 20 * DEG, 35 * DEG, 50 * DEG], pair: [35 * DEG, 50 * DEG, 65 * DEG], heights: [1.45, 1.8], room: 0.9, range: [0.6, 1.5] };
+export const CLOSE = { fill: 0.68, least: 2.2, azs: [0, 20 * DEG, 35 * DEG, 50 * DEG], pair: [35 * DEG, 50 * DEG, 65 * DEG], past: [0, 20 * DEG, 35 * DEG, 50 * DEG, 65 * DEG, 80 * DEG], heights: [1.45, 1.8], room: 0.9, range: [0.6, 1.5] };
 /** The high wide (§4.4): `fill` of the frame, looking down `down`, between `near` and `far` metres off. */
 export const WIDE = { fill: 0.15, down: 21 * DEG, near: 9, far: 22, bearings: 8 };
 /** C19, a scene (`Scene.scene`): its high wide fills `wideFill` of the frame, as far as `wideFar` metres off; a scene
@@ -116,6 +116,8 @@ export type Scene = {
   /** Which of the special shots are offered now: the close shot (a beat, and none for a while), the high wide (an
    *  opening), the big-sky wide. */
   close?: boolean; wide?: boolean; vista?: boolean;
+  /** A close of one Soul of a talk: from further round it too, past those who stand before it. */
+  past?: boolean;
   /** Seconds since the latest beat that began something (Infinity: none). */
   beat?: number;
   /** The running shot's type and the one before it (`typeOf`), for variety. */
@@ -281,7 +283,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   // the close shot: from in front of a still subject, both sides
   if (ctx.close && !s.moving) {
     const dist = Math.max(CLOSE.least, distanceFor(s, Math.min(0.8, CLOSE.fill * up), fov, aspect));
-    for (const a of s.kind === 'group' || s.company.length ? CLOSE.pair : CLOSE.azs) for (const sign of a ? [1, -1] : [1]) for (const h of CLOSE.heights) {
+    for (const a of s.kind === 'group' || s.company.length ? ctx.past ? CLOSE.past : CLOSE.pair : ctx.past ? CLOSE.past : CLOSE.azs) for (const sign of a ? [1, -1] : [1]) for (const h of CLOSE.heights) {
       const height = Math.min(Math.max(h, aim + MIN_RISE * dist), BAND.high);
       place({ kind: 'close', az: sign * a, frame: s.front, dist, height, fov, anchor: null });
     }

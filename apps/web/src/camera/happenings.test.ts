@@ -264,6 +264,23 @@ test('a page that opens in the middle knows who uses what and who is together, s
   assert.deepEqual(over(h, 0, 4, 'act'), [[3, 'souls:left']]);
 });
 
+test('#11327: an act is going on by either link to its thing, and goes on when a picture has the other one', () => {
+  const at = (type: string, thing = BENCH) => ({ nodes: [body(ANN, { links: [[type, key(thing)]] })], removed: [] });
+  // a page that opens while Ann only moves at the bench
+  const h = new Happenings(); h.snapshot(at('souls:moves-at'));
+  assert.deepEqual(h.now(us(0)).map((x) => [x.what, x.who, x.target]), [['act', [key(ANN)], key(BENCH)]]);
+  // the picture again with the other link to the same bench, then with the first: one act, never ended and begun again
+  const act = play([run(1, 5, ANN, BENCH)], 2, {}, h, .5), first = only(act, 2, 'act');
+  for (const type of ['souls:reserves', 'souls:moves-at']) {
+    act.snapshot(at(type));
+    assert.equal(only(act, 2, 'act'), first, type);
+    assert.deepEqual([first.since, over(act, 0, 2, 'act')], [us(1), []], type);
+  }
+  // at another thing, it is over
+  act.snapshot(at('souls:moves-at', CUP));
+  assert.deepEqual(over(act, 0, 2, 'act').map(([, how]) => how), ['unseen']);
+});
+
 test('an act the first picture shows already and the part after it tells of is one act; a new act replaces the last', () => {
   // where little happens the newest part is hours old: the first picture is the world after it, and then it is played
   const h = new Happenings(); h.snapshot({ nodes: [body(ANN, { links: [['souls:reserves', key(BENCH)]] })], removed: [] });
