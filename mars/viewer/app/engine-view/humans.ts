@@ -2577,9 +2577,12 @@ export class HumanViews {
       const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at, seen } : null;
       h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, lies ? undefined : at); placePack(pack, v.packOff, groundUnder);
       // the near hand sets it down and takes it up, if it has nothing else to do: the same one from when it goes there until it has let go
-      if (!v.packOff.hand) pack.userData.arm = undefined;
+      if (!v.packOff.hand) pack.userData.arm = pack.userData.had = undefined;
       else if (freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
-        const top = packTop(pack, V()), far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), arm = v.arms[pack.userData.arm ??= far[0] <= far[1] ? 0 : 1];
+        // let go of on the way up, the hand comes down from where it let go, at their side: the pack goes on behind their back
+        const top = packTop(pack, V()), had = pack.userData.had as { by: number; at: THREE.Vector3 } | undefined;
+        if (!lies && had && v.packOff.hand < 1 && v.packOff.hand <= had.by) { h.localToWorld(top.copy(had.at)); had.by = v.packOff.hand; } else pack.userData.had = { by: v.packOff.hand, at: h.worldToLocal(top.clone()) };
+        const far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), arm = v.arms[pack.userData.arm ??= far[0] <= far[1] ? 0 : 1];
         armTo(arm, top, smooth(v.packOff.hand), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
       }
     }
