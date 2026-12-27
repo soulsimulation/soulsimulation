@@ -5313,6 +5313,23 @@ impl Engine {
                         said: off_place(key.1, node, at, &kept),
                         kept: kept.clone(),
                     });
+                    // #11082: one of the build itself who has nothing to do there stands back for it. Of the two nobody
+                    // else would move.
+                    let idle = kept.by.filter(|w| {
+                        w.member
+                            && self.activities.holder(w.body).is_none()
+                            && b.moving(w.body).is_none()
+                            && !self.step_clears.contains_key(&w.body)
+                    });
+                    if let Some(plan) = self.build_parent(&tree, build)
+                        && let Some(who) = idle.and_then(|w| {
+                            let all = self.activities.members(build)?;
+                            all.iter().find(|m| m.body == w.body).cloned()
+                        })
+                    {
+                        let steps = self.stand_back(&tree, b, (build, plan), &[&who], now);
+                        self.step_clears.extend(steps);
+                    }
                 }
                 self.build_wait(
                     &mut tree,
