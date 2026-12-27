@@ -3006,12 +3006,14 @@ export class HumanViews {
   private skinAt = (id: string, height: number, way: number): [number, number] | null => {
     const v = this.views.get(id); if (!v || !v.surf.body) return null;
     const h = v.rig.holder, from = h.getWorldPosition(V()), back = h.getWorldQuaternion(new THREE.Quaternion()).invert(), up = height - v.cur.p[1], key = `${way}|${Math.round(up * 50)}`, c = v.skinCache, full = !c || c.key !== key || ++c.n >= REST_FULL_EVERY;
-    // the outermost skin just under the palm's middle and just over it: the palm lies on the line through both
-    type Skin = { mesh: THREE.SkinnedMesh; i: number; x: number; y: number }; const out: [Skin | null, Skin | null] = [null, null], kept: [Skin[], Skin[]] = [[], []];
-    for (const r of full ? headAndTrunk(v).trunk : c.refs) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const i = r.idx[k++]; p.sub(from).applyQuaternion(back); if (Math.abs(p.z) > .07 || p.y < up - .12 || p.y > up + .16) return; const b = p.y < up ? 0 : 1, q = { mesh: r.mesh, i, x: p.x * way, y: p.y }; if (q.x > (out[b]?.x ?? -Infinity)) out[b] = q; if (full) kept[b].push(q); }); }
-    if (full) { const refs: GatheredRefs = []; for (const s of kept.flatMap((l) => l.sort((a, b) => b.x - a.x).slice(0, REST_KEEP))) { let q = refs.find((o) => o.mesh === s.mesh); if (!q) refs.push((q = { mesh: s.mesh, idx: [] })); q.idx.push(s.i); } v.skinCache = { key, n: 0, refs }; }
-    const [lo, hi] = out; if (!lo || !hi) return lo || hi ? [(lo ?? hi)!.x, 0] : null;
-    const slope = THREE.MathUtils.clamp((lo.x - hi.x) / Math.max(hi.y - lo.y, .03), -SKIN_SLOPE, SKIN_SLOPE); return [Math.max(lo.x - slope * (up - lo.y), hi.x + slope * (hi.y - up)), Math.atan(slope)];
+    // the outermost skin just under the palm's middle, and of what is over it as far as the fingers go the one that lets the hand lean least: the
+    // palm lies on the line through both, so the back is behind all of it
+    type Skin = { mesh: THREE.SkinnedMesh; i: number; x: number; y: number }; const under: Skin[] = [], over: Skin[] = [];
+    for (const r of full ? headAndTrunk(v).trunk : c.refs) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const i = r.idx[k++]; p.sub(from).applyQuaternion(back); if (Math.abs(p.z) <= .07 && p.y >= up - .12 && p.y <= up + .16) (p.y < up ? under : over).push({ mesh: r.mesh, i, x: p.x * way, y: p.y }); }); }
+    const lo = under.sort((a, b) => b.x - a.x)[0], out = (q: Skin) => lo ? (q.x - lo.x) / Math.max(q.y - lo.y, .03) : q.x, hi = over.sort((a, b) => out(b) - out(a))[0];
+    if (full) { const refs: GatheredRefs = []; for (const s of [...under.slice(0, REST_KEEP), ...over.slice(0, REST_KEEP)]) { let q = refs.find((o) => o.mesh === s.mesh); if (!q) refs.push((q = { mesh: s.mesh, idx: [] })); q.idx.push(s.i); } v.skinCache = { key, n: 0, refs }; }
+    if (!lo || !hi) return lo || hi ? [(lo ?? hi).x, 0] : null;
+    const slope = THREE.MathUtils.clamp((lo.x - hi.x) / Math.max(hi.y - lo.y, .03), -SKIN_SLOPE, SKIN_SLOPE); return [lo.x - slope * (up - lo.y), Math.atan(slope)];
   };
 
   meshPoints(id: string, stride = 3) {
@@ -3752,7 +3754,7 @@ function hipsDown(v: View): number {
 /** #11213: how far before its feet a body leans after what swings away from its hand, m. */
 const LEAN_AFTER = .82, LEAN_BACK = .27;
 /** and how far a palm's middle is from its skin, how much shorter the arm is with the hand bent up on it, m. */
-const PALM_THICK = .035, SKIN_SLOPE = .6, HAND_BENT = .13;
+const PALM_THICK = .03, SKIN_SLOPE = .6, HAND_BENT = .13;
 /** `at` for the lean to it: beyond it by the bent hand, no further than LEAN_AFTER before the body; from what is far they come upright again. */
 function near(at: readonly number[], from: THREE.Vector3, yaw: number): [number, number, number] {
   const c = Math.cos(yaw), s = Math.sin(yaw), f = (at[0] - from.x) * c + (at[2] - from.z) * s, to = Math.min(f + HAND_BENT, LEAN_AFTER) - LEAN_BACK * smooth((f - LEAN_AFTER) / .6); return [at[0] + (to - f) * c, at[1], at[2] + (to - f) * s];
