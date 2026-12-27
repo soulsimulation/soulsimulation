@@ -4347,7 +4347,7 @@ fn i10932_an_act_that_only_hands_on_holds_nothing_from_a_seat_elsewhere_too() {
         face: None,
     };
     let offer = Effect::Offer {
-        kind: Name::new("test:cup").expect("a name"),
+        kind: Name::new("test:vessel").expect("a name"),
         to: Name::new("test:taker").expect("a name"),
         by: Name::new("test:giver").expect("a name"),
     };
