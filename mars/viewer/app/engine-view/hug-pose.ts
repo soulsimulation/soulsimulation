@@ -22,7 +22,7 @@ export type Hug = { lean: number; side: number; hands: [Held, Held] };
 /** Between two chests that touch: a finger's breadth, for the folds of what they wear. */
 const APART = 0.03;
 /** A palm's centre stands off what it lies on by half the hand's thickness. */
-const PALM = 0.018;
+const PALM = 0.018, /** and its outer fingers lie beside its middle by */ FINGERS = 0.03, /** the middles of the fingers come this near to it: what is worn gives a little */ FOLDS = 0.008;
 /** From middle to middle: how far a forearm stays off the trunk it goes round, and an arm off another arm. */
 const CLEAR = 0.045, ARMS = 0.09, /** a hand, which is flat, off the other's arm */ FLAT = 0.06, /** and off the other hand beside it */ HANDS = 0.1;
 /** The cosines of how far a wrist bends round a corner with ease, and at most; and how far a hand bends to lie on what is rounded, radians. */
@@ -77,20 +77,24 @@ export function room(me: Hugger, you: Hugger, gap: number, leans: [number, numbe
 const add = (a: P3, b: P3, k = 1): P3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]], dot = (a: P3, b: P3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 type Edge = { a: P3; b: P3; /** its length and the way out of it, from above */ l: number; out: [number, number] };
 /** A cut across somebody's trunk, seen from who holds them: [ahead, right, up]. */
-type Cut = { points: P3[]; edges: Edge[]; middle: number; up: number; /** how far behind them their back is */ back: number };
+type Cut = { points: P3[]; edges: Edge[]; middle: number; up: number; /** how far behind them their back is */ back: number; /** its height at [0, 0], and by how much that rises ahead and to the right: a trunk that bends tilts it */ plane: P3 };
 function cutOf(points: P3[]): Cut {
   const mid = (n: 0 | 1 | 2) => { const all = points.map((p) => p[n]); return (Math.min(...all) + Math.max(...all)) / 2; }, [x, middle, up] = [mid(0), mid(1), mid(2)];
   const edges = points.map((a, n): Edge => {
     const b = points[(n + 1) % points.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = (b[1] - a[1]) * (a[0] - x) - (b[0] - a[0]) * (a[1] - middle) < 0 ? -1 : 1;
     return { a, b, l, out: [k * (b[1] - a[1]) / l, -k * (b[0] - a[0]) / l] };
   }).filter((e) => e.l > 1e-4);
-  return { points, edges, middle, up, back: Math.max(...points.map((p) => p[0])) };
+  const n: P3 = [0, 0, 0], mean: P3 = [0, 0, 0];
+  points.forEach((a, m) => { const b = points[(m + 1) % points.length]; for (const k of [0, 1, 2] as const) { const [i, j] = [(k + 1) % 3, (k + 2) % 3]; n[k] += (a[i] - b[i]) * (a[j] + b[j]); mean[k] += a[k] / points.length; } });
+  const [ahead, aside] = Math.abs(n[2]) > 1e-9 ? [-n[0] / n[2], -n[1] / n[2]] : [0, 0];
+  return { points, edges, middle, up, back: Math.max(...points.map((p) => p[0])), plane: [mean[2] - ahead * mean[0] - aside * mean[1], ahead, aside] };
 }
 /** How far a point is off the trunk (inside: less than nothing), between the two cuts it is at the height of. */
 function offTrunk(cuts: readonly Cut[], p: P3): number {
-  const flat = (c: Cut) => c.edges.reduce((m, e) => Math.max(m, (p[0] - e.a[0]) * e.out[0] + (p[1] - e.a[1]) * e.out[1]), -Infinity), n = cuts.findIndex((c) => c.up >= p[2]);
-  if (n < 0) { const top = cuts.at(-1)!; return Math.hypot(p[2] - top.up, Math.max(0, flat(top))); }
-  return n ? mix(flat(cuts[n - 1]), flat(cuts[n]), (p[2] - cuts[n - 1].up) / (cuts[n].up - cuts[n - 1].up || 1)) : flat(cuts[0]);
+  const flat = (c: Cut) => c.edges.reduce((m, e) => Math.max(m, (p[0] - e.a[0]) * e.out[0] + (p[1] - e.a[1]) * e.out[1]), -Infinity), up = ({ plane: [u, a, b] }: Cut) => u + a * p[0] + b * p[1], n = cuts.findIndex((c) => up(c) >= p[2]);
+  if (n < 0) { const top = cuts.at(-1)!; return Math.hypot(p[2] - up(top), Math.max(0, flat(top))); }
+  if (!n) return flat(cuts[0]);
+  const low = up(cuts[n - 1]); return mix(flat(cuts[n - 1]), flat(cuts[n]), (p[2] - low) / (up(cuts[n]) - low || 1));
 }
 type Line = [P3, P3];
 /** What an arm keeps clear of: a line, and how far from it, and how far its hand. */
@@ -140,7 +144,9 @@ function laid({ from, long: [upper, fore, palm, tip], s, over }: ArmOf, cuts: re
   const { at, on, n, elbow } = best, wrist = add(at, on, -palm), side = cross(n, on), rise = clamp((wrist[2] - elbow[2]) / fore, -0.4, 0.4), fingers = square(add(on, side, side[2] < 0 ? -rise : rise), n);
   // the hand bends to what it lies on, its finger tips there too (they bend inward by about as much as a palm is off, at rest), as far as the wrist goes
   const bend = (b: number) => add([0, 0, 0], add(fingers, n, Math.tan(b)), Math.cos(b)); let lo = -MOST_BEND, hi = MOST_BEND;
-  for (let i = 0; i < 12; i++) { const b = (lo + hi) / 2; if (offTrunk(cuts, add(at, bend(b), tip)) < 2 * PALM || dot(bend(b), add(wrist, elbow, -1)) / fore < EASY_WRIST / 2) lo = b; else hi = b; }
+  // (round a corner only as far as the middles of the outer fingers still lie on it)
+  const wide = cross(n, fingers), through = (b: number) => offTrunk(cuts, add(at, bend(b), tip)) < 2 * PALM || [0.35, 0.65].some((k) => [-FINGERS, FINGERS].some((w) => offTrunk(cuts, add(add(at, bend(b), k * tip), wide, w)) < FOLDS));
+  for (let i = 0; i < 12; i++) { const b = (lo + hi) / 2; if (through(b) || dot(bend(b), add(wrist, elbow, -1)) / fore < EASY_WRIST / 2) lo = b; else hi = b; }
   const lies = bend((lo + hi) / 2), faces = square(n, lies);
   return { hand: { at, fingers: lies, faces: [-faces[0], -faces[1], -faces[2]], elbow: add(elbow, from, -1) }, lines: [[from, elbow], [elbow, wrist], [wrist, add(at, lies, tip)]] };
 }

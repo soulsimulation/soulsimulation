@@ -44,6 +44,9 @@ const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) =>
  *  and 14 the smallest (1.55 m). */
 const kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url: string) => { const b = await readFile(new URL(url, new URL('../../../../mars/viewer/public/modular/', import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const dressed = new Map(await Promise.all([1, 7, 18, 14, 0, 5].map(async (n) => [`dressed-${n}`, await kit.template(appearanceFromSeed(n * 7919 + 3) as never)] as const)));
+/** 30 and 31: a small Soul and a tall, broad one with a big backpack, as they hugged in a running world. */
+const both = { preset: 'none', shoes: 'sneakers', hat: 'none', bag: 'backpack', pattern: 'plain', sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', overshirt: 'none', facialHair: 'none', beardLength: 0.35, hairTone: 'solid', scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', walkSpeed: 1.35 };
+for (const [n, look] of [[30, { frame: 'fem', face: 'woman-formal', hair: 'pixie', top: 'shirt', bottom: 'woman-adventurer', glasses: 'none', bottomPattern: 'plain', shoulders: 0.93, chest: 1.05, hips: 1.07, weight: 0.9, faceWidth: 1.05, faceLength: 1.01, jaw: 1, beard: '#4f3320', hairTexture: 'curly', hair2: '#4f3320', headSize: 1, height: 1.6, build: 1.01, skin: '#f3d4bc', hair1: '#4f3320', brows: '#3f291a', eyes: '#3f5f7a', top1: '#f0eee6', top2: '#784f75', bottom1: '#333f47', shoes1: '#2d3a52', soles: '#6b5a48', accent: '#af8749', gear: '#5b3c8c' }], [31, { frame: 'masc', face: 'open', hair: 'short', top: 'tank', bottom: 'slacks', glasses: 'round', bottomPattern: 'floral', shoulders: 1.05, chest: 1.08, hips: 1.06, weight: 1.38, faceWidth: 0.98, faceLength: 0.96, jaw: 1.01, beard: '#ddc28e', hairTexture: 'straight', hair2: '#ddc28e', headSize: 1.015, height: 1.9, build: 0.99, skin: '#b97750', hair1: '#ddc28e', brows: '#b19b72', eyes: '#5a6670', top1: '#4b6b8a', top2: '#f0eee6', bottom1: '#4b433b', shoes1: '#f0eee6', soles: '#242424', accent: '#c5a154', gear: '#7d5a3a' }]] as const) dressed.set(`dressed-${n}`, await kit.template({ ...both, ...look } as never));
 /** `p` drawn with the body `look`, and so is all that it went over from. */
 function wearing<T extends object>(p: T, look: string): T {
   const o = { ...p, bodyModel: look } as Record<string, any>;
@@ -203,11 +206,16 @@ function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
   });
   return out;
 }
-/** How far a point is off a body's faces, m; negative on the inside. */
+/** How far a point is off a body's faces, m; negative on the inside: there the faces, seen from it, stand all round it (clothes and
+ *  packs are open at their hems, so the nearest face alone doesn't tell). */
 function off(p: THREE.Vector3, faces: readonly THREE.Triangle[]): number {
-  const q = new THREE.Vector3(), n = new THREE.Vector3(); let least = Infinity, sign = 1;
-  for (const f of faces) { const d = f.closestPointToPoint(p, q).distanceTo(p); if (d < least - 1e-6) { least = d; sign = f.getNormal(n).dot(q.sub(p)) > 0 ? -1 : 1; } }
-  return least * sign;
+  const q = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(); let least = Infinity, round = 0;
+  for (const f of faces) {
+    least = Math.min(least, f.closestPointToPoint(p, q).distanceTo(p));
+    const [x, y, z] = [a.subVectors(f.a, p).length(), b.subVectors(f.b, p).length(), c.subVectors(f.c, p).length()];
+    round += Math.atan2(a.dot(n.crossVectors(b, c)), x * y * z + a.dot(b) * z + a.dot(c) * y + b.dot(c) * x) / (2 * Math.PI);
+  }
+  return round > 0.5 ? -least : least;
 }
 
 /** How near two lines come to each other, m, to half a centimetre. */
@@ -220,7 +228,7 @@ type Line = [THREE.Vector3, THREE.Vector3];
 
 test('#11292: two who hug are close, each hand lies on the other and no arm goes through an arm, whatever they measure and wear on their backs', async (t) => {
   const ends = await phases('hug');
-  for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'one with a backpack and one without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2]] as const) await t.test(what, () => {
+  for (const [pair, what, close] of [[[1, 7], 'two with backpacks', 0.1], [[0, 5], 'one with a backpack and one without', 0.1], [[18, 14], 'the tallest and the smallest', 0.2], [[30, 31], 'a small one and a broad one with a big backpack', 0.2]] as const) await t.test(what, () => {
     let seen = 0;
     const fs = film({ move: 'hug', ends, dressed: [...pair] }, -0.5, ends.at(-1)! + 0.5, 60, (humans, who, s) => {
       if (Math.abs(s - (ends[0] + ends[1]) / 2) > 1 / 120 || seen++) return;
@@ -234,8 +242,9 @@ test('#11292: two who hug are close, each hand lies on the other and no arm goes
         assert.ok(from > -0.02 && from < 0.045, `${i ? 'the second' : 'the first'} one's ${side} palm is ${from.toFixed(3)} m off the other`);
         // no arm goes through a neck
         for (const [a, b] of [[arm.upper, arm.lower], [arm.lower, arm.hand]]) assert.ok(new THREE.Line3(at(a), at(b)).closestPointToPoint(heads[1 - i], true, new THREE.Vector3()).distanceTo(heads[1 - i]) > 0.08, `the ${side} arm goes through the other's neck`);
-        // the fingers lie on the other too, all four to their ends
-        for (const f of [3, 7, 11, 15]) { const tip = off(at(arm.fingers[f]), trunks[1 - i]); assert.ok(Math.abs(tip) < 0.075, `${i ? 'the second' : 'the first'} one's ${side} hand has a finger tip ${tip.toFixed(3)} m off the other`); }
+        // the fingers lie on the other too, all four to their ends, and round a corner they don't go through it
+        for (const f of [2, 6, 10, 14]) { const joint = off(at(arm.fingers[f]), trunks[1 - i]); assert.ok(joint > -0.035, `${i ? 'the second' : 'the first'} one's ${side} hand goes ${(-joint).toFixed(3)} m into the other`); }
+        for (const f of [3, 7, 11, 15]) { const tip = off(at(arm.fingers[f]), trunks[1 - i]); assert.ok(tip > -0.035 && tip < 0.08, `${i ? 'the second' : 'the first'} one's ${side} hand has a finger tip ${tip.toFixed(3)} m off the other`); }
       }));
       // upper arm, forearm and hand of each arm: an arm goes over the other's or under it, and one's two hands lie side by side
       const lines = who.map((id) => views.get(id)!.arms.map((a) => [[at(a.upper), at(a.lower)], [at(a.lower), at(a.hand)], [at(a.hand), at(a.fingers[7])]] as Line[]));
