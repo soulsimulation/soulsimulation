@@ -92,7 +92,7 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::compare::{Boxes, Pairs};
 use crate::edit::safety::{self, Who};
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::ground::{BODY_HIGH, STEP, cut_round};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
@@ -667,7 +667,10 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
             continue;
         }
         // A place too far to count is no neighbour: every sum below is of places that can be counted.
-        let Some(x) = xform_to(tree, h, tree.root()).ok().filter(counted) else {
+        let Some(x) = xform_to(tree, boxes_of(tree, h), tree.root())
+            .ok()
+            .filter(counted)
+        else {
             continue;
         };
         // A turned node whose boxes cannot be read is left out, as a level box's unreadable row is: one bad node never
@@ -755,6 +758,21 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
         }
     }
     Ok(out)
+}
+
+/// The node in whose frame the boxes of `h` lie: its own, but the open ground's for a path or area thing on it, wherever
+/// its own place is (#11261), as the cut reads them (`crate::ground::scene`).
+pub(crate) fn boxes_of(tree: &Tree, h: Handle) -> Handle {
+    let on_ground = || {
+        let n = tree.node(h)?;
+        let f = n.fields();
+        let shaped = f.contains_key(&F_LINE) || f.contains_key(&F_OUTLINE);
+        let has = f.get(&F_SOLIDS).is_some_and(|v| !rows(v).is_empty());
+        (shaped && has).then_some(())?;
+        let up = tree.handle(n.parent()?)?;
+        replica::arrival::is_ground(tree.node(up)?.kind().as_str()).then_some(up)
+    };
+    on_ground().unwrap_or(h)
 }
 
 /// How far on the plan from the body, or from what a thing is set on or in, one with no boxes is met, µm: far past any
@@ -1288,7 +1306,9 @@ pub fn meets(
     parent: Id,
     own: (&Boxes<Quad>, &Pairs),
 ) -> bool {
-    root_of(tree, thing).is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+    let at = |h| xform_to(tree, boxes_of(tree, h), tree.root()).ok();
+    let x = tree.handle(thing).and_then(at);
+    x.is_some_and(|x| meets_from(rules, tree, (thing, x), parent, own))
 }
 
 /// [`meets`] for `thing` as it will rest once it is written: at `at` turned `turn` in the frame of node `on`.

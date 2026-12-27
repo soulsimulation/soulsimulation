@@ -43,6 +43,9 @@ export type FormPress = { hand: 'left' | 'right'; start: number; contact: number
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
+  /** #11263: two who greet each other: when the world has them touch, begin to let go and be done (as planned: `end` may be cut), world µs, and where the hands
+   *  meet, world metres `[x, y, z]` (bridge.ts `handsMeet`; none in a hug, and while the page has not placed them both). */
+  meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
   slot?: number };
 
@@ -141,7 +144,8 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
-  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const meets: Gesture['meets'] = activity && PAIRED.has(activity) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
+  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(meets ? { meets } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
 /** #8364: a take or a put has no move of its own: the world hands the thing into the hand, or out of it, in one tick. The

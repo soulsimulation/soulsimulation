@@ -443,9 +443,12 @@ pub fn way_ops(
 pub fn way_ids_most(entry: &replica::rules::json::Value) -> Option<u64> {
     // One that is walked along its line gets one floor (#11070), whatever its ways.
     let deck = matches!(replica::kinds::ways::Deck::read(entry), Ok(Some(_)));
+    // One that is a doorway by itself gets one link (#11141), on the open ground.
+    let gate = matches!(replica::kinds::ways::Gateway::read(entry), Ok(Some(_)));
     let ways = crate::entry_ways(entry).ok().flatten().map(|(_, w, _)| {
         let links = (w.stairs.len() + w.ladders.len()) as u64;
         (w.floors.len() as u64).saturating_add(links.saturating_mul(3))
     });
-    (deck || ways.is_some()).then(|| ways.unwrap_or(0).saturating_add(deck.into()))
+    let more = u64::from(deck) + u64::from(gate);
+    (more > 0 || ways.is_some()).then(|| ways.unwrap_or(0).saturating_add(more))
 }

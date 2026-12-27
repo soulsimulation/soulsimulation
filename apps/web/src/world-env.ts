@@ -7,6 +7,7 @@ import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
+import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -43,18 +44,14 @@ export function shotClockAt(clock: string | null, hour: number | null): string |
 }
 
 /** The hour a creator stages the sky at (`god time HH:MM`, field 91 on the world's own node: µs after local midnight), in whole
- *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone, and for the world as it is
- *  now: the world's clock, and a moment looked back to, are drawn as they are. Remembers which node is the world's. */
+ *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone: the world's clock goes on.
+ *  Of now; a moment looked back to has the hour of its own time (v2-engine/pinned-hour.ts). Remembers which node is the world's. */
 export function stagedHours(): (nodes: ReadonlyMap<string, object> | null) => number | null {
-  type Root = { parent?: string | null; sky?: Partial<Record<number, unknown>> };
   let root = '';
   return (nodes) => {
-    // a kind's definition is in nothing either: the world's own node is the one that holds the sky
-    const isWorld = (n: Root | undefined) => n?.parent === null && !!n.sky;
-    let world = nodes?.get(root) as Root | undefined;
-    if (nodes && !isWorld(world)) { world = undefined; for (const [id, n] of nodes) if (isWorld(n)) { root = id; world = n; break; } }
-    const us = Number(world?.sky?.[91] ?? NaN);
-    return Number.isInteger(us) && us >= 0 && us < 86_400_000_000 ? Math.floor(us / 60_000_000) : null;
+    let world = nodes?.get(root);
+    if (nodes && !isWorldNode(world)) { world = undefined; for (const [id, n] of nodes) if (isWorldNode(n)) { root = id; world = n; break; } }
+    return pinnedHour(world);
   };
 }
 

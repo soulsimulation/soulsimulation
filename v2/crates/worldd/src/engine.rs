@@ -10181,6 +10181,11 @@ impl Engine {
                 let _ = self.activities.lapse(tr, c, &mut self.due, &t);
             }
         }
+        // #11349: a dance goes on by itself after a restart, from the next beat.
+        if self.activities.resumed() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.activities.next = tr.next();
+        }
         if let Some(tr) = tree.as_mut() {
             self.begin_moves(tr, c, now);
         }
@@ -16213,9 +16218,12 @@ impl Engine {
         for &(a, b) in &taken.off {
             self.activities.left_off(a, b);
         }
+        // #11347: one with no place to go to (its partner sits, or it stands too far off) is left by
+        // `pending_places` itself and is not in `taken`. Its activity's moves begin now all the same.
+        let left = self.activities.any_left();
         // #423: one left where it stands turns to its activity's middle now.
         self.face_middles(live, c, now);
-        if taken.placed.is_empty() && taken.off.is_empty() {
+        if taken.placed.is_empty() && !left {
             return;
         }
         for &(a, b) in &taken.placed {

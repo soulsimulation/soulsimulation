@@ -4658,6 +4658,23 @@ impl Forms {
                                 });
                             }
                         }
+                        // #11089: a sit that has begun is not cut on its way, however late it began (somebody crossed
+                        // it) and however long it is: where its move ends past its timer, the timer goes behind it and
+                        // its act is due as much later. Where it ends in time nothing changes; nothing is due earlier.
+                        let ends = w.moves.record(n).and_then(|r| r.ends.last().copied());
+                        if let Some(until) = ends.map(|e| e.saturating_add(OWN_MARGIN))
+                            && let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
+                            && let Ok(mut timer) = w.due.clear(body, id)
+                        {
+                            let later = until.min(fr.intent.expiry).saturating_sub(timer.due);
+                            if later > 0 {
+                                timer.due = timer.due.saturating_add(later);
+                                let due = fr.due.saturating_add(later).min(fr.intent.expiry);
+                                fr.due = fr.due.max(due);
+                                self.late.push(run);
+                            }
+                            let _ = w.due.set(timer);
+                        }
                         self.crowded.remove(&run);
                         self.ended_short.remove(&run);
                         fr.mv = Some(n);
@@ -6188,6 +6205,50 @@ fn entry(
         }]),
         rest: Rest::new(),
     }
+}
+
+/// The reservations that stand in `tree`, each as its thing and its link. No run outlives a restart, so at a start none
+/// has a run any more: [`Forms::recover`] ends the ones whose beginning it is given, and a start from a checkpoint reads
+/// only the log after it. The others are taken down by [`freed`].
+pub fn reserved(tree: &Tree) -> Vec<(Id, Id)> {
+    let mut out = Vec::new();
+    let mut below = vec![tree.root()];
+    while let Some(h) = below.pop() {
+        below.extend(tree.children(h).unwrap_or_default());
+        let (Some(n), Some(links)) = (tree.node(h), tree.links_of(h)) else {
+            continue;
+        };
+        for e in links.iter().filter(|e| tree.ty(e).as_str() == RESERVES) {
+            // A link is listed at both its ends: taken at the thing's, which owns it.
+            if (tree.link(e.link)).is_some_and(|(_, [_, thing], ..)| thing == n.id()) {
+                out.push((n.id(), e.link));
+            }
+        }
+    }
+    out
+}
+
+/// The world's entries that take down at `now` those of `left` ([`reserved`]) that still stand in `tree`, one each.
+pub fn freed(tree: &Tree, left: &[(Id, Id)], now: Micros) -> Vec<Effect> {
+    let still = left.iter().filter(|(_, link)| tree.link(*link).is_some());
+    still
+        .map(|&(thing, link)| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: now,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: thing,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Unlink { link },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect()
 }
 
 /// A hold with no holder, as [`holders`] finds it.

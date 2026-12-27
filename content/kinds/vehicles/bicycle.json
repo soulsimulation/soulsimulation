@@ -53,7 +53,7 @@
         {"kind":"cyl","at":[0,525,-335],"r":20,"h":538,"segments":5,"tint":"frame","pitch":43487},
         {"kind":"cyl","at":[0,735,115],"r":20,"h":531,"segments":5,"tint":"frame","pitch":86746},
         {"kind":"cyl","at":[0,540,165],"r":20,"h":601,"segments":5,"tint":"frame","pitch":45665},
-        {"kind":"cyl","at":[0,525,-100],"r":20,"h":403,"segments":5,"tint":"frame","pitch":14381,"yaw":180023},
+        {"kind":"cyl","at":[0,560,-109],"r":20,"h":475,"segments":5,"tint":"frame","pitch":14381,"yaw":180023},
         {"kind":"cyl","at":[0,330,-285],"r":18,"h":470,"segments":5,"tint":"frame","pitch":90012},
         {"kind":"cyl","at":[0,640,470],"r":20,"h":628,"segments":5,"tint":"frame","pitch":9167,"yaw":180023},
         {"kind":"cyl","at":[0,950,420],"r":18,"h":500,"segments":5,"tint":"dark","roll":90000},

@@ -953,6 +953,56 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     assert_eq!(effect_entries(&log).len(), 1);
 }
 
+/// #11331: a start knows each reservation that stands in the world by its thing, one its run's end took down meanwhile is
+/// let be, and each other is taken down by exactly one entry.
+#[test]
+fn i11331_what_stands_reserved_at_a_start_is_freed_once() {
+    let kinds = parse_kinds(
+        r#"{1: "t:ground", 2: "place", 11: ["body", "thing"]}
+        {1: "t:body", 2: "family"}
+        {1: "t:chair", 2: "thing"}"#,
+    )
+    .expect("kinds");
+    let world = |links: &str| {
+        let text = format!(
+            r#"{{1: [], 2: {{}}, 3: [
+                {{1: 1, 2: "t:ground"}},
+                {{1: 2, 2: "t:chair", 3: 1}},
+                {{1: 3, 2: "t:chair", 3: 1}},
+                {{1: 4, 2: "t:body", 3: 1}},
+                {{1: 5, 2: "t:body", 3: 1}}
+              ], 4: [{links}]}}"#
+        );
+        Tree::load(&parse_world(&kinds, &text).expect("a world"))
+            .expect("loads")
+            .0
+    };
+    let (ada, bea) = (
+        r#"{1: 12, 2: "souls:reserves", 3: [4, 2], 4: 1, 5: "everyone"}"#,
+        r#"{1: 13, 2: "souls:reserves", 3: [5, 3], 4: 1, 5: "everyone"}"#,
+    );
+    let owns = r#"{1: 14, 2: "souls:owns", 3: [4, 3], 4: 1, 5: "everyone"}"#;
+    let mut left = super::reserved(&world(&format!("{ada}, {bea}, {owns}")));
+    left.sort_unstable();
+    let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).expect("an id");
+    let [two, three, twelve, thirteen] = [2, 3, 12, 13].map(id);
+    assert_eq!(left, [(two, twelve), (three, thirteen)]);
+
+    let cut = |still: &str| -> Vec<(Id, Change)> {
+        let all = super::freed(&world(still), &left, 7);
+        let one = |e: &Effect| match e.changes() {
+            [c] => (e.envelope.node, c.change.clone()),
+            more => panic!("one change each: {more:?}"),
+        };
+        all.iter().map(one).collect()
+    };
+    let of = |thing, link| (thing, Change::Unlink { link });
+    let both = [of(two, twelve), of(three, thirteen)];
+    assert_eq!(cut(&format!("{ada}, {bea}, {owns}")), both);
+    assert_eq!(cut(&format!("{bea}, {owns}")), [of(three, thirteen)]);
+    assert_eq!(cut(owns), []);
+}
+
 /// #9728: a run whose body has gone out of the world, and its thing (a wave: the body is the thing), is told ended at a
 /// restart and writes nothing: the world has no node for its ending, and would refuse it at each restart.
 #[test]
@@ -2904,6 +2954,18 @@ fn seat_bench() -> (Bench, Id, Id, u64, Vec3) {
     (b, body, chair, place.slot, stand)
 }
 
+/// The bench's chair taken away, and one like it `up` µm higher over the same stand point.
+fn high_seat(b: &mut Bench, up: i64) -> crate::slots::PlaceAt {
+    let old = b.slots.take().expect("the chair's places");
+    let mut at = old.every_place().next().expect("the chair").clone();
+    at.thing = b.mint.mint().expect("id");
+    at.point.y += up;
+    let mut slots = crate::slots::Slots::new();
+    slots.add(at.clone()).expect("a place");
+    b.slots = Some(slots);
+    at
+}
+
 impl Bench {
     /// Starts `steps` on `body` at `node` for `intent`, now.
     fn steps(
@@ -3064,7 +3126,8 @@ fn i4187_a_waiting_act_cancelled_or_timed_out_never_starts() {
 
 /// E11b: a Soul that leaves its sit is never left half sat. Left mid-sit, the run ends `left` at the sit's contact with
 /// the body in the slot and seated still, so a later rise is taken and completes, and the seat is free after it. Left
-/// before the body reaches the slot (the sit's deadline passes first), the seat is given back and the body stands.
+/// before the body reaches the slot (its act expires, and the sit's deadline passes, first), the seat is given back and
+/// the body stands.
 #[test]
 fn e11b_a_leave_mid_sit_leaves_the_body_seated_or_the_seat_free() {
     use skills::form_runner::Step;
@@ -3083,14 +3146,16 @@ fn e11b_a_leave_mid_sit_leaves_the_body_seated_or_the_seat_free() {
                 ..Limits::default()
             },
         };
-        b.steps(
-            body,
-            chair,
-            vec![sit, Step::Wait(500_000)],
-            intent(body, 0),
-            limits,
-        )
-        .expect("started");
+        // A sit that has begun is cut by its step's time only once its act has expired (#11287).
+        let asked = Intent {
+            expiry: match when {
+                "in-slot" => 600_000_000,
+                _ => limits.step_move,
+            },
+            ..intent(body, 0)
+        };
+        b.steps(body, chair, vec![sit, Step::Wait(500_000)], asked, limits)
+            .expect("started");
         b.until_moving(body, 0);
         let now = b.now;
         {
@@ -6637,6 +6702,121 @@ fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
         Some(&by),
         "for the hiding rule"
     );
+}
+
+/// #11089: a sit that has begun is over before its step's time is. Held 9.5 s of its 10 by somebody who crosses its
+/// way, it is made all the same once they are gone; before, it was cut half a second in, on its way onto the seat.
+#[test]
+fn i11089_a_sit_that_begins_late_is_not_cut_on_its_way() {
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let by = b.mint.mint().expect("id");
+    stand_at(&mut b, by, Vec3::new(stand.x / 2, 0, stand.z / 2));
+    let d =
+        b.c.claim(by, &skills::route::Route::sent(0, 0).shape())
+            .expect("its legs");
+    let slow = Part::Velocity(Vec3::new(1_000, 0, 0), replica::pose::Mode::Surface);
+    b.c.set(by, d, slow).expect("walks");
+    let sit = skills::form_runner::Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(9_500_000);
+    assert!(b.forms.ended.is_empty(), "held: {:?}", b.forms.ended);
+    assert!(b.c.remove(by), "gone");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(b.forms.late.len(), 1, "told once that it is due later");
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!((10_400_000..=10_700_000).contains(&e.at), "{}", e.at);
+    let support = b.c.body(body).expect("a body").pose.support;
+    assert_eq!(support, replica::pose::Support::Slot, "it sits");
+}
+
+/// #11089: a way onto a seat that lasts longer than a step has, 5.5 m up at a walk's climb, ends in the seat: the step
+/// lasts as much longer. Before, the sit was refused `deadline-passed` a hand's breadth from its seat.
+#[test]
+fn i11089_a_sit_whose_way_is_longer_than_its_step_ends_in_the_seat() {
+    let (mut b, body, _, _, stand) = seat_bench();
+    let high = high_seat(&mut b, 5_500_000);
+    let sit = skills::form_runner::Step::Sit {
+        slot: high.place.slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    assert_eq!(b.c.body(body).expect("a body").pose.position, stand);
+    b.steps(
+        body,
+        high.thing,
+        vec![sit],
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: 5.5 m up: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!(e.at > Limits::default().step_move, "{}", e.at);
+    let pose = b.c.body(body).expect("a body").pose;
+    assert_eq!(pose.support, replica::pose::Support::Slot, "it sits");
+}
+
+/// #11089: a sit whose move ends in its step's time has the timer it had, and nobody is told of another due time.
+#[test]
+fn i11089_a_sit_that_ends_in_its_time_is_due_when_it_was() {
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let sit = skills::form_runner::Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    assert_eq!(e.how.as_str(), "done", "{:?}", e.why);
+    assert!(b.forms.late.is_empty(), "{:?}", b.forms.late);
+}
+
+/// #11089: an act that expires before its step's time would be over never has that step cut earlier for it: a way that
+/// lasts longer than both ends at the step's deadline, as before.
+#[test]
+fn i11089_a_sit_of_an_act_that_expires_soon_is_not_cut_earlier() {
+    let (mut b, body, _, _, _) = seat_bench();
+    let high = high_seat(&mut b, 5_500_000);
+    let sit = skills::form_runner::Step::Sit {
+        slot: high.place.slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    let soon = Intent {
+        expiry: 8_000_000,
+        ..intent(body, 0)
+    };
+    b.steps(body, high.thing, vec![sit], soon, Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!("#11089: expires at 8 s: {} at {} us", e.how.as_str(), e.at);
+    assert_eq!(e.how.as_str(), "deadline-passed", "{:?}", e.why);
+    assert!(e.at >= Limits::default().step_move, "{}", e.at);
+    assert!(b.forms.late.is_empty(), "{:?}", b.forms.late);
 }
 
 /// #10423: a Soul the crowd keeps from its place stands within reach of it and waits for somebody still in its way, and
