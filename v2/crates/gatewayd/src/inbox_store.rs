@@ -32,7 +32,9 @@ pub struct Entry {
     pub hash: [u8; 32],
     pub until: i64,
     items: VecDeque<Json>,
-    seen: VecDeque<(String, i64)>,
+    /// The words it had, kept or read since: each by its id and its moment, that moment, and what it says ([`says`]);
+    /// none for one an older gateway noted.
+    seen: VecDeque<(String, i64, Option<u64>)>,
     overflow: u64,
     expired: u64,
     acknowledged: (u64, u64),
@@ -227,6 +229,20 @@ fn item_json(i: &Item) -> Json {
     }
     Json::Obj(fields)
 }
+/// #11282: what a word says, in short: its text, and what it invites to.
+fn says(i: &Item) -> u64 {
+    let i = item_json(i);
+    let of = |k| i.get(k).map_or(String::new(), Json::to_json);
+    let of = format!("{} {}", of("words"), of("invitation"));
+    let hash = sha256(of.as_bytes());
+    hash.first_chunk().copied().map_or(0, u64::from_be_bytes)
+}
+/// #11282: the id of a word that says `says` and has the id and the moment (`own`) of another: no longer than any other
+/// id, as its reader's receipt of a longer one is not taken.
+fn apart(own: &str, says: u64) -> String {
+    let of = format!("{own}-{says:016x}");
+    format!("i_{}", to_hex(&sha256(of.as_bytes())))
+}
 fn stale(i: &Json, now: i64) -> bool {
     num(i, "saidAt")
         .is_none_or(|at| now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL)
@@ -254,7 +270,7 @@ impl Entry {
             }
             !expired
         });
-        self.seen.retain(|(_, at)| now.saturating_sub(*at) < TTL);
+        self.seen.retain(|(_, at, _)| now.saturating_sub(*at) < TTL);
     }
     /// #9515: a word may have been lost. That is said for as long as the word would have been kept.
     fn broke(&mut self, now: i64) {
@@ -277,7 +293,17 @@ impl Entry {
                 Json::Arr(
                     self.seen
                         .iter()
-                        .map(|(id, at)| Json::Arr(vec![Json::s(id), Json::Int((*at).into())]))
+                        .map(|(id, at, _)| Json::Arr(vec![Json::s(id), Json::Int((*at).into())]))
+                        .collect(),
+                ),
+            ),
+            // #11282: beside them: an older gateway reads those as they are, and passes over this.
+            (
+                "seenSays",
+                Json::Arr(
+                    self.seen
+                        .iter()
+                        .map(|(_, _, says)| says.map_or(Json::Null, |n| Json::Int(n.into())))
                         .collect(),
                 ),
             ),
@@ -343,7 +369,13 @@ impl Entry {
             let [Json::Str(id), Json::Int(at)] = a else {
                 return None;
             };
-            e.seen.push_back((id.clone(), (*at).try_into().ok()?));
+            e.seen.push_back((id.clone(), (*at).try_into().ok()?, None));
+        }
+        let says = v.get("seenSays").and_then(Json::arr);
+        for (seen, says) in e.seen.iter_mut().zip(says.unwrap_or_default()) {
+            if let Json::Int(n) = says {
+                seen.2 = u64::try_from(*n).ok();
+            }
         }
         for s in v.get("snapshots")?.arr()? {
             let a = s.arr()?;
@@ -364,19 +396,24 @@ impl Entry {
             };
             let own = format!("{id}-{at}");
             !self.items.iter().any(|i| text(i, "id") == Some(id))
-                && !self.seen.iter().any(|(s, _)| s == id || *s == own)
+                && !self.seen.iter().any(|(s, _, says)| {
+                    s == id || *s == own || says.is_some_and(|n| *id == apart(s, n))
+                })
         };
         let words: Vec<Json> = before.items.into_iter().filter(new).collect();
         self.items.extend(words);
         self.items
             .make_contiguous()
             .sort_by_key(|i| num(i, "saidAt"));
-        for (id, at) in before.seen {
-            if !self.seen.iter().any(|(s, _)| *s == id) {
-                self.seen.push_back((id, at));
+        for (id, at, says) in before.seen {
+            let has = |(s, _, t): &(String, i64, Option<u64>)| {
+                *s == id && (says.is_none() || *t == says)
+            };
+            if !self.seen.iter().any(has) {
+                self.seen.push_back((id, at, says));
             }
         }
-        self.seen.make_contiguous().sort_by_key(|(_, at)| *at);
+        self.seen.make_contiguous().sort_by_key(|(_, at, _)| *at);
         let untold = |all: u64, told: u64| all.saturating_sub(told);
         let (overflow, expired) = before.acknowledged;
         self.overflow += untold(before.overflow, overflow);
@@ -622,7 +659,7 @@ impl Store {
         let (_, second) = e.reached.filter(|(heard, _)| heard == of)?;
         let lives = now.saturating_sub(TTL);
         let told = match e.seen.front() {
-            Some((_, at)) if e.seen.len() >= SEEN => lives.max(*at),
+            Some((_, at, _)) if e.seen.len() >= SEEN => lives.max(*at),
             _ => lives,
         };
         let told = u64::try_from(told.div_euclid(1_000) + 1).unwrap_or(0);
@@ -837,21 +874,32 @@ impl Store {
         // before. A word that comes again was said when it was, so each is noted by its id and that time; one said at
         // another time, later or by a clock set back, is another word, under an id of its own. An older gateway noted
         // the id alone, and when the word was kept, which is no earlier than when it was said.
+        //
+        // #11282: nor is the time enough. A world that starts runs the ticks it owes at their own past times, so a word
+        // it takes in one of them can have the id and the time of one said before the world went back. Told apart by
+        // what they say.
         let own = format!("{}-{}", item.id, item.said_at);
-        let mut back = false;
-        for (id, at) in &e.seen {
+        let says = says(&item);
+        let (mut back, mut same_time) = (false, false);
+        for (id, at, said) in &e.seen {
             let Some(rest) = id.strip_prefix(item.id.as_str()) else {
                 continue;
             };
-            if *id == own || rest.is_empty() && item.said_at <= *at {
+            let again = *id == own && said.is_none_or(|said| said == says);
+            if again || rest.is_empty() && item.said_at <= *at {
                 return Ok(());
             }
             back |= rest.is_empty() || rest.starts_with('-');
+            same_time |= *id == own;
         }
-        e.seen.push_back((own.clone(), item.said_at));
+        e.seen.push_back((own.clone(), item.said_at, Some(says)));
         if back {
             // What the world said between the older state and its end may never have come here.
-            item.id = own;
+            item.id = if same_time {
+                apart(&own, says)
+            } else {
+                own
+            };
             e.broke(now);
         }
         while e.seen.len() > SEEN {
@@ -1269,7 +1317,7 @@ mod tests {
         }
         // What an older gateway noted: the id alone, and when it was kept.
         let mut e = s.entries["a"].clone();
-        e.seen.push_back(("i_8".into(), 9_510));
+        e.seen.push_back(("i_8".into(), 9_510, None));
         s.commit("a", e).unwrap();
         s.put("a", item(8, 9_500), 9_520).unwrap();
         assert_eq!(s.kept("a"), 5, "it came again");
@@ -1277,6 +1325,65 @@ mod tests {
             s.put("a", item(8, 9_525), at).unwrap();
             assert_eq!(s.kept("a"), 6, "another, once");
         }
+    }
+    /// #11282: a world back from an older state runs the ticks it owes at their past times, so a new word can have the id
+    /// and the very time of an old one. It is kept, once, under an id of its own, whether the old one waits or was read,
+    /// and after a restart; the inbox says that words may be missing. An older gateway noted no more than id and time:
+    /// what has those is the word it noted.
+    #[test]
+    fn i11282_another_word_of_the_same_id_and_time_is_kept() {
+        let path = burst_dir("same-id-and-time");
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let says = |words: &str| Item {
+            words: Some(words.into()),
+            ..item(5, now)
+        };
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], now).unwrap();
+        s.put("a", says("said before it went back"), now).unwrap();
+        s.heard("a", now).unwrap();
+        assert!(s.entries["a"].complete, "nothing was lost");
+        for _ in 0..2 {
+            s.put("a", says("said as it started"), now).unwrap();
+            assert_eq!(s.kept("a"), 2, "another word, once");
+        }
+        assert!(!s.entries["a"].complete, "its world went back");
+        let (ids, _) = holds(&mut s, "a", now);
+        assert_eq!(ids[0], "i_5");
+        assert_ne!(ids[1], "i_5");
+        assert!(ids[1].len() <= 80, "a receipt of it is taken: {ids:?}");
+        s.ack("a", &ids[..1], None).unwrap();
+        assert_eq!(holds(&mut s, "a", now).0, ids[1..], "only the one read");
+        s.put("a", says("a third"), now).unwrap();
+        assert_eq!(s.kept("a"), 2, "and yet another");
+        let again = |s: &mut Store| {
+            for words in ["said before it went back", "said as it started", "a third"] {
+                s.put("a", says(words), now + 1).unwrap();
+            }
+            s.kept("a")
+        };
+        assert_eq!(again(&mut s), 2, "each came again");
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        assert_eq!(again(&mut s), 2, "each came again after a restart");
+        drop(s);
+        // As an older gateway leaves the file.
+        let file = fs::read_dir(&path)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .find(|f| f.extension().is_some_and(|e| e == "json"))
+            .unwrap();
+        let mut v = json::parse(&fs::read_to_string(&file).unwrap()).unwrap();
+        let Json::Obj(fields) = &mut v else {
+            panic!("an inbox")
+        };
+        let had = fields.len();
+        fields.retain(|(k, _)| k != "seenSays");
+        assert_eq!(fields.len() + 1, had);
+        fs::write(&file, v.to_json()).unwrap();
+        let mut s = Store::open(path).unwrap();
+        assert_eq!(s.kept("a"), 2, "it is read");
+        assert_eq!(again(&mut s), 2, "nothing comes twice");
     }
     /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
     /// opens, every inbox keeps its words, and the restart is a gap for each Soul it does not name.
