@@ -26,6 +26,9 @@ export class NodeTree extends Map<string, NodeRec> {
 
   override clear(): void { this.within.clear(); super.clear(); }
 
+  /** The nodes that stand in or on `frame` itself. */
+  *childrenOf(frame: string | null): IterableIterator<NodeRec> { for (const id of frame === null ? [] : this.within.get(frame) ?? []) yield this.get(id)!; }
+
   /** Every thing that body `id` has: in its hands, in or on what it holds, and so on. What another body on it has is that one's. */
   carriedBy(id: string): NodeRec[] {
     const body = this.get(id), out: NodeRec[] = [];
