@@ -40,9 +40,8 @@ for (const name of names) try {
     const went = w.soul('walk', AWAY[name], '--wait'); console.log('walks off', went.status);
   }
   const spoilt = JSON.parse(readFileSync(f, 'utf8')), door = spoilt.nodes.flatMap((n) => n.links ?? []).findLast((l) => l.type === 'eden:doorway');
-  const chair = spoilt.nodes.find((n) => /:(\w*chair|\w*bench|\w*lamp|\w*tree|\w*plant)\b/.test(plain(n.kind)) && n.pose);
-  if (door && chair) { // the last doorway leads into a chair, which no world takes: refused when all the rest stands
-    door.ends[1 - door.owner] = chair.id; console.log('spoilt: a doorway into', plain(chair.kind)); const bad = join(out, `${name}-bad.json`); writeFileSync(bad, JSON.stringify(spoilt));
+  if (door) { // the last doorway leads back into the place it leaves, which every world refuses: when all the rest stands
+    door.ends = [door.ends[door.owner], door.ends[door.owner]]; const bad = join(out, `${name}-bad.json`); writeFileSync(bad, JSON.stringify(spoilt));
     const t0 = Date.now(), no = w.god('import', bad); console.log(`refused at the very end ${((Date.now() - t0) / 1000).toFixed(1)} s`, some(no));
     must('all of it is taken back', [no.ok, no.taken_back > 0, things(), kinds(all(w, `${name}-back`))], [false, true, before, kinds(JSON.parse(readFileSync(bare, 'utf8')))]);
   }
@@ -54,6 +53,11 @@ for (const name of names) try {
   const after = found(w); console.log('find', JSON.stringify(finds.map(([q, ok, k]) => [q, ok, k.length]))); must('find answers the same', JSON.stringify(after) === JSON.stringify(finds) && finds.every(([, ok, k]) => ok && k.length > 0), true);
   const again = w.god('import', f), twice = all(w, `${name}-twice`);
   must('a second import', { ok: again.ok, placed: again.placed, things: twice.nodes.length }, { ok: true, placed: 0, things: now.nodes.length });
+  { // the same place once more, as another world's: every thing of it is where one of the creator's own stands
+    const other = join(out, `${name}-other.json`); writeFileSync(other, readFileSync(f, 'utf8').replaceAll(file.nodes[0].id.split('-')[0], 'ab'.repeat(16)));
+    const n0 = things(), t1 = Date.now(), o = w.god('import', other); console.log(`onto itself ${((Date.now() - t1) / 1000).toFixed(1)} s`, JSON.stringify({ placed: o.placed, no_room: o.no_room?.length, more: o.more_no_room }), some(o).slice(0, 700));
+    if (o.undo_all) console.log('and back', w.god(...o.undo_all.split(' ').slice(1)).ok); must('what stood before stands', things(), n0);
+  }
   if (a.undo_all) { const u = w.god(...a.undo_all.split(' ').slice(1)); must('one undo leaves what stood before', { ok: u.ok, things: w.god('describe').nodes.length }, { ok: true, things: before }); } else must('it names its undo', false, true);
   await w.end();
 } catch (e) { wrong++; console.log(`WRONG ${name}:`, e.stack?.slice(0, 2500)); }
