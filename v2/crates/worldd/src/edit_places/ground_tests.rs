@@ -21,6 +21,7 @@ use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
 mod filed_tests;
+mod shuts_tests;
 
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
 /// turn, millidegrees, and its boxes.
@@ -367,6 +368,7 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
             );
             edit.passages(&town.view(), reach)
                 .unwrap_or_else(|r| panic!("accepted: {}: {}", r.name, r.detail));
