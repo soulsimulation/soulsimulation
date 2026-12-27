@@ -219,10 +219,16 @@ fn places_and_walk_points_are_judged_the_same_on_one_thread_and_on_eight() {
         (places, moved, no_reach.to_json().to_json())
     };
     let (one, eight) = (judged(1), judged(8));
+    // Eight that the machine does not give (a debug build's switch): the start's own thread judges them all.
+    sim::threads::NONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let none = judged(8);
+    sim::threads::NONE.store(false, std::sync::atomic::Ordering::Relaxed);
     assert!(one.0.len() >= 9, "{} places", one.0.len());
     assert!(one.2.contains("far_off"), "{}", one.2);
     assert_eq!(format!("{:?}", one.0), format!("{:?}", eight.0));
     assert_eq!((one.1, &one.2), (eight.1, &eight.2));
+    assert_eq!(format!("{:?}", one.0), format!("{:?}", none.0));
+    assert_eq!((one.1, &one.2), (none.1, &none.2));
 }
 
 /// #7681: a form that walks a body to a seat and sits it there goes to the seat's place as the start registered it.

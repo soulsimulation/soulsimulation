@@ -138,10 +138,17 @@ pub fn begin(dir: &Path, name: &str) -> Found {
     }
     let t0 = Instant::now();
     let of = dir.to_path_buf();
-    let making = std::thread::spawn(move || {
+    let making = sim::threads::at_start("tiles-copy", move || {
         point("begun")?;
         tiles::keep(&of, unix(), &mut || point("copying"))
     });
+    let making = match making {
+        Ok(h) => h,
+        Err(why) => {
+            found.step = Some(found.refuse(step, &why));
+            return found;
+        }
+    };
     while !making.is_finished() {
         if t0.elapsed() < COPY_WITHIN {
             crate::progress();
