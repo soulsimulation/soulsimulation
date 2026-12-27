@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIELDS, MAX_AGE_HOURS, SUM_JOB, fullRun, standDown, stoppedByHand, verdict } from './release-nightly.mjs';
+import { FIELDS, MAX_AGE_HOURS, SUM_JOB, fullRun, handStoppedAt, standDown, stoppedByHand, verdict } from './release-nightly.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./release-nightly.mjs', import.meta.url));
 const NOW = '2026-12-08T14:00:00Z';
@@ -162,6 +162,35 @@ test('#11358: a run cancelled by hand with nothing red in it is told from one th
   assert.equal(stoppedByHand([{ name: 'web', conclusion: 'success' }]), false);
 });
 
+/** GitHub's answers for a run's jobs, their annotations and logs; a job without `log` never started. */
+const github = (jobs) => async (path) => {
+  const json = (x) => new Response(JSON.stringify(x)), [, id] = /(?:check-runs|jobs)\/(\d+)\//.exec(path) ?? [];
+  if (/^actions\/runs\/6\/jobs\?/.test(path)) {
+    const page = Number(/&page=(\d+)/.exec(path)[1]), all = jobs.filter((j) => path.includes('filter=all') || !j.old);
+    return json({ jobs: all.slice((page - 1) * 100, page * 100).map(({ name, conclusion }) => ({ id: jobs.findIndex((j) => j.name === name && j.conclusion === conclusion), name, conclusion })) });
+  }
+  const j = jobs[id];
+  if (path.startsWith('check-runs/')) return json((j.notes ?? []).map((message) => ({ message })));
+  return j.log === undefined ? new Response('no log', { status: j.status ?? 404 }) : new Response(j.log);
+};
+const by = ['The run was canceled by @someone.'], ok = '2026-12-27T06:05:00.0Z test a_walk ... ok\n';
+
+test('#11358: a red that a cancel or a second attempt would hide is still judged', async () => {
+  const asked = (jobs) => handStoppedAt({ databaseId: 6 }, github(jobs));
+  const cut = { name: 'facts', conclusion: 'cancelled', notes: by, log: ok }, waits = { name: 'memory', conclusion: 'cancelled', notes: by };
+  const sum = { name: SUM_JOB, conclusion: 'failure' };
+  assert.equal(await asked([cut, waits, sum]), true, 'nothing red, and one job never started');
+  assert.equal(await asked([{ name: 'packages', conclusion: 'failure', old: true }, { name: 'packages', conclusion: 'cancelled', notes: by, log: ok }, sum]), false, 'red in its first attempt');
+  assert.equal(await asked([{ ...cut, log: `${ok}2026-12-27T06:06:00.0Z test a_door ... FAILED\n` }, sum]), false, 'a test had failed before the cancel');
+  assert.equal(await asked([...Array.from({ length: 100 }, (_, i) => ({ name: `j${i}`, conclusion: 'success' })), cut, { name: 'web', conclusion: 'failure' }]), false, 'red on the second page');
+  assert.equal(await asked([{ ...cut, log: undefined, status: 500 }]), false, 'a log that could not be read');
+});
+
+test('#11358: a scheduled run cancelled by hand is judged', () => {
+  const runs = night().map((r) => (r.databaseId === 6 ? { ...r, event: 'schedule', createdAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-09T00:10:00Z' } : r));
+  assert.equal(fullRun(runs, () => true).run.databaseId, 6);
+});
+
 test('#11358: it is passed over only while a newer run is going, and the older one is judged', () => {
   const now = new Date(NOW), judge = (runs, by) => verdict(runs, { now, dryRun: false, handStopped: () => by });
   const passed = judge(night(), true);
@@ -189,16 +218,18 @@ test('#11358: the second part of a release judges the run the first part read, a
 });
 
 test('#11358: the step asks GitHub for the jobs of the cancelled run, and judges it when they can\'t be read', () => {
-  const bin = mkdtempSync(join(tmpdir(), 'release-nightly-gh-')), gh = join(bin, 'gh');
-  const lines = HAND.map((j, i) => JSON.stringify({ id: i + 1, name: j.name, conclusion: j.conclusion })).join('\n');
-  const at = (body) => { writeFileSync(gh, `#!/bin/sh\n${body}\n`); chmodSync(gh, 0o755); return step(night(), { DRY_RUN: 'false', GITHUB_REPOSITORY: 'o/r', PATH: `${bin}:${process.env.PATH}` }); };
-  const ok = at(`case "$*" in *actions/runs/6/jobs*) echo '${lines}';; *check-runs/2/annotations*) echo '"The run was canceled by @someone."';; *) exit 1;; esac`);
+  // GitHub's answers in place of the script's fetch, given to it with node's --import.
+  const at = (answer) => step(night(), { DRY_RUN: 'false', GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: 'https://github.test',
+    NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`globalThis.fetch = async (url) => { const u = String(url); ${answer} };`)}` });
+  const jobs = JSON.stringify({ jobs: HAND.map((j, i) => ({ id: i + 1, name: j.name, conclusion: j.conclusion })) });
+  const ok = at(`if (u.startsWith('https://github.test/repos/o/r/actions/runs/6/jobs?filter=all')) return new Response(${JSON.stringify(jobs)});
+    if (u.endsWith('/check-runs/2/annotations')) return new Response('[{"message":"The run was canceled by @someone."}]');
+    if (u.endsWith('/actions/jobs/2/logs')) return new Response('', { status: 404 }); throw new Error('asked ' + u);`);
   assert.equal(ok.status, 0, ok.stdout);
   assert.match(ok.stdout, /passed over while a newer run is going: 6/);
-  const none = at('exit 1');
+  const none = at(`return new Response('', { status: 500 });`);
   assert.equal(none.status, 1);
   assert.match(none.stdout, /^The jobs of the cancelled run 6 could not be read, so it is judged/m);
-  rmSync(bin, { recursive: true });
 });
 
 test('#11358: release.yml hands the first part\'s run to the second', () => {

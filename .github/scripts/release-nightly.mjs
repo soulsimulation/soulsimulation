@@ -3,19 +3,20 @@
 // main's scheduled and hand-started `ci` runs into this as one JSON array (`gh run list --json` with FIELDS), and it
 // prints one line: the run's result, its commit and its age. A scheduled run that stood down because the day's full run
 // had already started (ci.yml, "One full run a day") says nothing about main: it is skipped, and the line says how many
-// were (#8017). A full run somebody cancelled by hand is passed over while a newer one is still going (stoppedByHand,
-// #11358), and the line says that too. A run cancelled for any other reason is judged, as not green. A real run stops when the run judged is
-// not `success` or is older than MAX_AGE_HOURS, unless NIGHTLY_RED_REASON says why it ships anyway; the reason is then
-// the first line of the job's summary. A dry run prints the same line and what a real run would do, and goes on.
+// were (#8017). A full run started by hand that somebody cancelled by hand is passed over while a newer one is still going
+// (stoppedByHand, #11358), and the line says that too. A run cancelled for any other reason is judged, as not green. A
+// real run stops when the run judged is not `success` or is older than MAX_AGE_HOURS, unless NIGHTLY_RED_REASON says why
+// it ships anyway; the reason is then the first line of the job's summary. A dry run prints the same line and what a real
+// run would do, and goes on.
 // A release reads it once (#11358): the run judged goes to GITHUB_OUTPUT as `nightly`, and the release's second part gets
 // it back as NIGHTLY_READ and judges that one, its age anew, whatever ran on main in between.
 //   gh run list ... | DRY_RUN=true|false NIGHTLY_RED_REASON=<why> node .github/scripts/release-nightly.mjs
 // Reads NOW (ISO, for tests) and appends to GITHUB_STEP_SUMMARY when set. Exits 1 only when a real run stops.
 // With the argument `stand-down` it is ci.yml's "One full run a day" instead (#5540): from the same JSON it prints why
 // the scheduled run GITHUB_RUN_ID at GITHUB_SHA stands down, or nothing when it is to run.
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { atLimit, failedTests } from './nightly-report.mjs';
 
 export const MAX_AGE_HOURS = 36;
 /** ci.yml's own window: a scheduled run looks for full runs on main that started this many hours before it. */
@@ -56,15 +57,17 @@ export function stoodDown(run, runs) {
 
 /** ci.yml's job that sums up the others: it fails whenever one of them was cancelled, so its failure says nothing new. */
 export const SUM_JOB = 'ci-ok';
-/** Whether somebody cancelled a full run by hand and nothing in it was red (#11358): `jobs` are its jobs, each { name,
- *  conclusion, notes } with GitHub's own annotations on a cancelled one. No job failed but SUM_JOB, none met its time
+/** Whether somebody cancelled a full run by hand and nothing in it was red (#11358): `jobs` are the jobs of all its
+ *  attempts, each { name, conclusion }, a cancelled one with GitHub's own annotations (`notes`) and the failing tests its
+ *  log names (`tests`). No job failed but SUM_JOB, no test had failed in a job before the cancel, no job met its time
  *  limit, and GitHub names who cancelled it. A leg cut off at its limit left its tests unread, so that run is judged. */
 export function stoppedByHand(jobs) {
   const cut = jobs.filter((j) => j.conclusion === 'cancelled');
   const notes = cut.flatMap((j) => j.notes ?? []);
   return cut.length > 0
     && !jobs.some((j) => (j.conclusion === 'failure' && j.name !== SUM_JOB) || j.conclusion === 'timed_out')
-    && !notes.some((n) => /exceeded the maximum execution time/.test(n))
+    && !cut.some((j) => j.tests?.length)
+    && !atLimit(notes)
     && notes.some((n) => /^The run was cancell?ed by /.test(n));
 }
 
@@ -106,27 +109,53 @@ export function verdict(runs, { now = new Date(), dryRun = true, reason = '', ha
     : { run, ok: false, stop: true, lines: [nightly, `Stopped: ${real}. Give the reason with -f nightly_red_reason=<why> to release anyway.`] };
 }
 
-/** The jobs of `run` as GitHub has them, for [stoppedByHand]. What can't be read is no answer: the run is judged. */
-function handStoppedAt(run) {
-  const gh = (path, q) => execFileSync('gh', ['api', '--paginate', `repos/${process.env.GITHUB_REPOSITORY}/${path}`, '-q', q], { encoding: 'utf8' })
-    .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** [stoppedByHand] of `run`, read from GitHub with `get(path)` (a fetch Response). A job that never started has no log and
+ *  so names no test. What else can't be read is no answer: the run is judged. */
+export async function handStoppedAt(run, get) {
+  const read = async (path) => {
+    const r = await get(path);
+    if (!r.ok) throw new Error(`${path}: ${r.status}`);
+    return r;
+  };
   try {
-    return stoppedByHand(gh(`actions/runs/${run.databaseId}/jobs?per_page=100`, '.jobs[]|{id,name,conclusion}')
-      .map((j) => (j.conclusion === 'cancelled' ? { ...j, notes: gh(`check-runs/${j.id}/annotations`, '.[]|.message|tojson') } : j)));
+    const jobs = [];
+    // Every attempt: a red job that was started again is gone from the newest one.
+    for (let page = 1, more = true; more; page++) {
+      const got = (await (await read(`actions/runs/${run.databaseId}/jobs?filter=all&per_page=100&page=${page}`)).json()).jobs;
+      jobs.push(...got);
+      more = got.length === 100;
+    }
+    for (const j of jobs.filter((x) => x.conclusion === 'cancelled' && x.name !== SUM_JOB)) {
+      j.notes = (await (await read(`check-runs/${j.id}/annotations`)).json()).map((n) => n.message ?? '');
+      const log = await get(`actions/jobs/${j.id}/logs`);
+      if (!log.ok && log.status !== 404) throw new Error(`the log of ${j.name}: ${log.status}`);
+      j.tests = log.ok ? failedTests(await log.text()) : [];
+    }
+    return stoppedByHand(jobs);
   } catch (e) {
     console.log(`The jobs of the cancelled run ${run.databaseId} could not be read, so it is judged: ${String(e.message).split('\n')[0]}`);
     return false;
   }
 }
 
-function main() {
-  const v = verdict(JSON.parse(readFileSync(0, 'utf8') || '[]'), {
-    now: process.env.NOW ? new Date(process.env.NOW) : new Date(),
-    dryRun: process.env.DRY_RUN !== 'false',
-    reason: process.env.NIGHTLY_RED_REASON || '',
-    handStopped: handStoppedAt,
-    read: process.env.NIGHTLY_READ ? JSON.parse(process.env.NIGHTLY_READ) : null,
-  });
+async function main() {
+  const get = (path) => fetch(`${process.env.GITHUB_API_URL || 'https://api.github.com'}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
+    headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30_000) });
+  const runs = JSON.parse(readFileSync(0, 'utf8') || '[]');
+  const known = new Map();
+  let v, ask;
+  // A verdict that needs to know of a cancelled run gets it from GitHub and is made again.
+  do {
+    ask = undefined;
+    v = verdict(runs, {
+      now: process.env.NOW ? new Date(process.env.NOW) : new Date(),
+      dryRun: process.env.DRY_RUN !== 'false',
+      reason: process.env.NIGHTLY_RED_REASON || '',
+      handStopped: (run) => known.get(run.databaseId) ?? ((ask = run), false),
+      read: process.env.NIGHTLY_READ ? JSON.parse(process.env.NIGHTLY_READ) : null,
+    });
+    if (ask) known.set(ask.databaseId, await handStoppedAt(ask, get));
+  } while (ask);
   for (const line of v.lines) console.log(line);
   if (v.stop) console.log(`::error title=Nightly not green::${v.lines[1]}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, v.lines.join('\n\n') + '\n\n');
@@ -138,5 +167,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   if (process.argv[2] === 'stand-down') {
     const why = standDown(JSON.parse(readFileSync(0, 'utf8') || '[]'), { id: Number(process.env.GITHUB_RUN_ID), sha: process.env.GITHUB_SHA });
     if (why) console.log(why);
-  } else main();
+  } else await main();
 }
