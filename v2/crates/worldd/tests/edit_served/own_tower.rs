@@ -70,7 +70,14 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     let mut put =
         |world: &mut UnixStream, ops| edit(&w, world, author.1, &mut sequence, &mut planned, ops);
 
+    // Its door a tenth larger than the library's.
     let record = tower::own(&tower::library(), "mine:tower", false).to_json();
+    let record = record.replacen(
+        r#""opening":"front-door""#,
+        r#""opening":"front-door","scale":1100"#,
+        1,
+    );
+    assert!(record.contains("1100"));
     let kind = defined::read(record.as_bytes(), &|_| false).unwrap().full;
     let define = Op::Place {
         name: 1,

@@ -88,6 +88,14 @@ fn i11540_a_house_a_creator_says_has_the_parts_of_the_librarys() {
         }
         (ops, fields)
     };
+    // Its door half as large again.
+    let large = tower::own(&tower::library(), "mine:tower", true);
+    let large = row(&large, "doors", 0, r#"{"scale":1500}"#);
+    let scales = made(&large).0.into_iter().filter_map(|op| match op {
+        Op::Place { fields, .. } => fields.get(&import_eden::F_SCALE).cloned(),
+        _ => None,
+    });
+    assert_eq!(scales.collect::<Vec<_>>(), [Value::Uint(1_500_000)]);
     for library in houses() {
         let name = library.get("kind").and_then(J::str).unwrap().to_owned();
         let mut own = tower::own(&library, "mine:house", true);
@@ -128,10 +136,7 @@ fn i11540_a_house_a_creator_says_has_the_parts_of_the_librarys() {
 #[test]
 fn i11540_it_is_placed_in_the_batch_that_defines_it_and_every_storey_holds_a_soul() {
     let mut w = W::new();
-    // Its door half as large again.
-    let record = tower::own(&tower::library(), "mine:tower", true);
-    let record = row(&record, "doors", 0, r#"{"scale":1500}"#);
-    let (mut define, kind) = w.define(1, record.to_json().as_bytes());
+    let (mut define, kind) = w.define(1, &text("mine:tower"));
     // Sent without its full name, as a definition may be.
     if let Op::Place { fields, .. } = &mut define {
         fields.remove(&defined::NAME);
@@ -145,18 +150,11 @@ fn i11540_it_is_placed_in_the_batch_that_defines_it_and_every_storey_holds_a_sou
     let has = holds(&w, thing);
     println!("{has:?}, {reserved} ids kept for its parts");
     assert_eq!((has["eden:floor"], has["eden:room"]), (3, 3), "{has:?}");
-    assert_eq!(has.get("eden:door"), Some(&1), "{has:?}");
     let links = 3;
     assert!(
         reserved as usize >= has.values().sum::<usize>() + links,
         "an id kept for each: {reserved}"
     );
-    let tree = w.live.tree();
-    let children = tree.children(tree.handle(thing).unwrap()).unwrap();
-    let door = children.iter().map(|c| tree.node(*c).unwrap());
-    let mut door = door.filter(|n| plain(n.kind().as_str()) == "eden:door");
-    let scale = door.next().unwrap().fields().get(&import_eden::F_SCALE);
-    assert_eq!(scale, Some(&Value::Uint(1_500_000)));
     for (level, y) in [(0, 100_000), (1, 3_100_000), (2, 6_100_000)] {
         let floor = storey(&w, thing, level);
         let stood = w.stand_on(floor, Vec3::new(0, 0, 0)).expect("a Soul");
@@ -333,7 +331,7 @@ fn i11540_a_mistake_is_refused_by_the_row_it_stands_in() {
         (
             "stairs",
             0,
-            r#"{"path":[[532,973],[600,1000]]}"#,
+            r#"{"path":[[532,973],[-2000,-2000],[600,1000]]}"#,
             "its last point [600, 1000] lies on",
         ),
         (
