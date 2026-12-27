@@ -89,7 +89,7 @@ export type SubjectIn = {
   prefer?: Prefer;
 };
 export type Prefer = { kind?: ShotKind; side?: 'left' | 'right'; move?: 'arc' | 'push' };
-export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean; /** #11346: its Souls, the filmed one first, `[x, z, facing, 1]` each (a group's first member is no Soul: it is its middle). */ faces?: number[] };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;
