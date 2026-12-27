@@ -146,6 +146,15 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     let gone = encode(&gone.to_value()).unwrap();
     let got = read_answer(&r.ask(&Asked::Try(vec![gone], 1)).await);
     assert_eq!((got.kind, got.reason.as_str()), (2, "try.no-thing"));
+    // One at a time: the second of two is told to ask again, and the first is answered all the same.
+    let ring = Asked::Try(vec![act(&r, "ring_low")], 1);
+    let [busy, told] = r.ask_twice(&ring).await;
+    let busy = read_answer(&busy);
+    assert_eq!((busy.kind, busy.reason.as_str()), (2, "try.busy"));
+    assert_eq!(self::rows(&told).0.len(), 2);
+    // Nobody but the world's creator has anything tried.
+    let got = r.hands[0].act(replica::edit::wire::VERB, gate, replica::edit::wire::parameters_of(&ring));
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.not-the-creator"));
     // A Soul stands where it stood, and its own act does what the copy said.
     r.done(0, "yard:ring_low", "gate", &[]);
     assert_ne!(fields(&r), before);
