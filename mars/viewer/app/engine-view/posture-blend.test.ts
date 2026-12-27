@@ -18,7 +18,7 @@ const mesh = await read('animated-casual.mesh.glb');
 mesh.animations = (await read('clips-ual.glb')).animations;
 
 const HIPS = ['UpperLegL', 'UpperLegR'], LEGS = [...HIPS, 'LowerLegL', 'LowerLegR', 'FootL', 'FootR'];
-for (const was of ['situps', 'stargaze']) for (const next of ['idle', 'walk']) for (const yaw of [0, 2.1]) test(`${was}, then ${next}, turned ${yaw}: it gets up from the ground, not from the air`, () => {
+for (const was of ['situps', 'stargaze', 'lie', 'nap']) for (const next of ['idle', 'walk']) for (const yaw of [0, 2.1]) test(`${was}, then ${next}, turned ${yaw}: it gets up from the ground, not from the air`, () => {
   setHumanGround(() => 0);
   const views = new HumanViews(); views.setTemplates([templateFromGltf('casual', mesh)]);
   const sample = (o: Partial<SampledHuman>): SampledHuman => ({ id: 'Wren', p: [3, 0, -2], yaw, walk: 0, walkDist: 0, activity: 'idle', activityAge: 60, ...o });
@@ -46,5 +46,22 @@ for (const was of ['situps', 'stargaze']) for (const next of ['idle', 'walk']) f
   assert.ok(hips < start + .06, `its hips rise to ${(hips * 100).toFixed(1)} cm while it still lies; they were at ${(start * 100).toFixed(1)}`);
   assert.ok(loose < .07, `a foot is ${(loose * 100).toFixed(1)} cm off the end of its shin`);
   assert.ok(step < .09, `a part of a leg moves ${(step * 100).toFixed(1)} cm in one picture`);
+  views.clear();
+});
+
+// One lying by a clip has no second frame of its own beside it: with both, the body tipped over twice and stood up again as soon as it had lain down.
+for (const next of ['lie', 'nap', 'stargaze']) for (const bench of [0, .1]) test(`${next}, ${bench ? 'on a mat' : 'on the ground'}: once down it stays down`, () => {
+  setHumanGround(() => 0);
+  const views = new HumanViews(); views.setTemplates([templateFromGltf('casual', mesh)]);
+  const sample = (o: Partial<SampledHuman>): SampledHuman => ({ id: 'Wren', p: [3, 0, -2], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', activityAge: 60, ...(bench ? { seatHeight: bench } : {}), ...o });
+  views.setFrame([sample({})], 99.999); views.render(1);
+  let up = 0;
+  for (let k = 0; k <= 150; k++) {
+    const t = k / 60;
+    views.setFrame([sample({ activity: next, activityAge: t, prevActivity: 'idle', prevActivityDuration: 30, postureChange: { from: 'idle', to: next, age: t, fromAge: 30 } })], 100 + t);
+    views.render(1); views.bodyObject('Wren')!.updateMatrixWorld(true);
+    if (t > .8) views.bodyObject('Wren')!.traverse((o) => { if (HIPS.includes(o.name)) up = Math.max(up, o.getWorldPosition(new THREE.Vector3()).y); });
+  }
+  assert.ok(up < bench + .3, `its hips come up again to ${(up * 100).toFixed(1)} cm`);
   views.clear();
 });
