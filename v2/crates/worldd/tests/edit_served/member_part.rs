@@ -572,7 +572,7 @@ pub(crate) fn restart_on_time(w: &Seeded, tick: i64) -> Served {
 }
 
 /// [`restart_on_time`] with more of its environment set.
-pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
+pub(crate) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
     let step = w.dir.with_file_name("clock-step");
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

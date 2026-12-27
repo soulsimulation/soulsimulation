@@ -27,6 +27,9 @@ use who_carries::Whose;
 #[path = "engine/lies_above.rs"]
 pub(crate) mod lies_above;
 use lies_above::lies_above;
+#[path = "engine/site_free.rs"]
+mod site_free;
+pub(super) use site_free::Grounds;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -2721,6 +2724,17 @@ impl Engine {
     /// The places of the other assemblies being put up on the floor of `site`, and where their parts are laid down to be
     /// raised, near enough for one who stands beside it to stand in them (#9242).
     fn near_by(&self, tree: &Tree, town: &sim::walk::town::Town, site: &WorkSite) -> Vec<Way> {
+        self.others_within(tree, town, site, STEP_CLEAR_FAR + STEP_CLEAR_MOST)
+    }
+
+    /// The same of those that stand within `most` µm of a place of `site`.
+    fn others_within(
+        &self,
+        tree: &Tree,
+        town: &sim::walk::town::Town,
+        site: &WorkSite,
+        most: i64,
+    ) -> Vec<Way> {
         let Some(asm) = self.asm.as_ref() else {
             return Vec::new();
         };
@@ -2734,7 +2748,7 @@ impl Engine {
                 let at = n.place().map(|p| [p.position.x, p.position.z]);
                 at.and_then(|p| site.nearest(p)).is_some_and(|(gap, _)| {
                     // (its own places lie round where it is)
-                    gap <= i128::from(STEP_CLEAR_FAR + STEP_CLEAR_MOST)
+                    gap <= i128::from(most)
                 })
             })
             .filter_map(|n| self.unfinished(tree, town, n.id()))
@@ -8207,7 +8221,7 @@ fn invalid_station() -> Refusal {
 }
 
 /// Body `who` as a reason names it: as it may be shown ([`super::shown_as`]), and only when everyone may see it.
-fn seen_as(tree: &Tree, closed: &BTreeSet<String>, who: Id) -> String {
+pub(super) fn seen_as(tree: &Tree, closed: &BTreeSet<String>, who: Id) -> String {
     let who = shown_as(tree, Some(closed), who);
     let seen = tree
         .handle(who)

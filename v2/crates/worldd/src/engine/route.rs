@@ -12,7 +12,8 @@
 //!   and what is in the way, so the build goes on with another.
 //!
 //! A body that may walk off is no part of the question: the walk waits for it. One that holds a part up stands still
-//! and is ([`room::Standing`]). So is one who was asked aside and keeps its place (#11082): the crew goes round it.
+//! and is ([`room::Standing`]). So is one who was asked aside and keeps its place (#11082), and one
+//! asleep, whom nobody moves (#11441): the crew goes round it.
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -214,11 +215,12 @@ impl Engine {
                 let (who, _) = *self.routes.get(&ask.crew)?.read.2.get(k)?;
                 let on = self.activities.holder(who);
                 let holds = on.and_then(|a| holds_on(tree, a)).is_some();
-                let does = match holds {
-                    true => "stands there, holding",
-                    false => "is in its way",
+                let does = match (self.sleeps(who), holds) {
+                    (true, _) => "sleeps there",
+                    (_, true) => "stands there, holding",
+                    _ => "is in its way",
                 };
-                let said = format!("{} {does}", show(who));
+                let said = format!("{} {does}", super::steps::seen_as(tree, &self.closed, who));
                 Some((said, Tested::Body(who)))
             }
         }
@@ -232,7 +234,7 @@ impl Engine {
     }
 
     /// The bodies on `ground` that hold something in place and stand still while they do, or that keep their place in the
-    /// way of `crew`'s build after it asked them aside, or that lie, awake or asleep, within [`LIE_ABOUT`] of what it
+    /// way of `crew`'s build after it asked them aside, or that lie or sleep, within [`LIE_ABOUT`] of what it
     /// builds, but those of `crew`. Of one in a place of a thing, where that is on the ground; none in a thing under way,
     /// whose place is another at every tick: each step of the crew stops for them.
     pub(super) fn standing(
@@ -269,7 +271,7 @@ impl Engine {
         let points = self.slot_points();
         let stands = |b: &sim::mover::Body| {
             let still = b.linear == Vec3::ZERO && !mine.iter().any(|m| m.body == b.id);
-            if !still || !(keeps(b.id) || holds(b.id) || lies(b.id)) {
+            if !still || !(keeps(b.id) || holds(b.id) || lies(b.id) || self.sleeps(b.id)) {
                 return None;
             }
             let (on, mut met) = sim::host::met(c, b)?;

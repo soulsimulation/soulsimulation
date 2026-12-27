@@ -1620,6 +1620,9 @@ pub struct Slots {
     /// #8726: the things carried now (in a hand, on a crew's frame), whose places are not offered
     /// ([`Slots::withhold`]).
     withheld: BTreeSet<Id>,
+    /// #11441: the grounds that are worked on, where nobody lies down ([`Slots::work_on`]). Never stored: a world opened
+    /// again is given them again.
+    worked: Vec<worked::Worked>,
     /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
@@ -3484,6 +3487,9 @@ impl Slots {
         };
         if let Some(e) = self.ground_refused(r.body, r.thing, Some(slot)) {
             return Err(e);
+        }
+        if r.stance == Stance::Lie {
+            self.may_lie(r.body, r.thing, Some(slot))?;
         }
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
         // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
@@ -6255,6 +6261,7 @@ pub fn clear_spot_where(
 pub mod hand_places;
 pub mod hands;
 pub mod holds;
+pub mod worked;
 pub use hands::{
     Cx, Entry, Hand, Holding, Log, free_hands, gone, hands, in_slot, kind_words, occupies, steer,
     transfer, transfer_at,

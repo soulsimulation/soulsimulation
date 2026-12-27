@@ -10649,6 +10649,12 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        // #11441: where its open builds work, before anybody lies down in this step.
+        if let Some(grounds) =
+            (self.engine.as_mut()).and_then(|e| e.grounds_changed(self.replica.tree(), b, now))
+        {
+            b.work_on(grounds, now);
+        }
         let engine = self.engine.as_ref().map(Engine::hand_rules);
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
         b.hands_in(self.replica.tree(), rules);
@@ -11489,14 +11495,17 @@ impl Clock {
                     if let (engine::Verb::Steer, Some(t)) = (a.verb, a.target) {
                         e.steer_leaves(t, self.forms.forms.comers(t).collect());
                     }
-                    e.act_told(
-                        self.replica.tree(),
-                        &mut b.runner.controller,
-                        &mut b.slots,
-                        &b.town,
-                        &a,
-                        now,
-                    )
+                    match e.site_free(self.replica.tree(), b, &a, now) {
+                        Err(taken) => Err(taken),
+                        Ok(()) => e.act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        ),
+                    }
                 }
                 _ => Err(Told::from(Refusal {
                     name: "engine-acts-off",

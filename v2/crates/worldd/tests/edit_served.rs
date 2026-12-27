@@ -4477,6 +4477,8 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/roams.rs"]
 mod roams;
+#[path = "edit_served/sleepers.rs"]
+mod sleepers;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
 #[path = "edit_served/state_values.rs"]
