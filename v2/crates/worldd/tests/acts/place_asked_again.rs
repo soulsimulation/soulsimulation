@@ -314,3 +314,43 @@ fn i9214_a_soloist_and_a_duets_part_that_meet_never_sit_in_each_other() {
     assert_eq!(turns.len(), 1, "each came first, by its time: {won:?}");
     assert_eq!(turns[0][1].0 - turns[0][0].0, 1, "a tick apart: {won:?}");
 }
+
+/// #11253: content's swings, a place on each.
+const SWINGS: One = One {
+    entry: include_str!("../../../../../content/kinds/play/swings.json"),
+    kind: "eden:swings",
+    swaps: &[],
+    places: &[
+        (1, [-700, 580, -60], [-700, 700]),
+        (2, [700, 580, -60], [700, 700]),
+    ],
+};
+
+/// One sits down on a swing, and a friend's push is taken at once: the act of sitting down is over with the seat, so it
+/// keeps nobody from the thing. The sitter stays in its place, another takes the other swing, and the way off is as before.
+#[test]
+fn i11253_a_push_is_taken_as_soon_as_the_friend_sits_on_the_swing() {
+    let mut g = Game::with_one(SWINGS, vec![off(-1, 4), off(-2, 4), off(1, 4)]);
+    let sits = asks(&mut g, 0, "test:swing", 200);
+    let swings = |r: &Replica, k: usize| link_of(r, band(), ":swinger", member(k)).is_some();
+    let r = g.now();
+    assert_eq!(place_of(&r, 0), Some(1), "on the swing within 10 s");
+    assert!(swings(&r, 0), "and its swinger");
+    let swing = Value::Array(vec![Value::Bytes(b"swing".to_vec()), Value::Uint(1)]);
+    let args = BTreeMap::from([(1, Value::Array(vec![swing]))]);
+    let push = g.sent_to(1, "test:push", Some(band()), args, 200)();
+    println!(
+        "#11253 the push: {push:?}; the one who sat down: {:?}",
+        sits()
+    );
+    assert_eq!(push, vec![Ok(())], "a push by a friend");
+    assert_eq!(asks(&mut g, 2, "test:swing", 200)(), vec![Ok(())]);
+    let r = g.now();
+    assert_eq!((place_of(&r, 0), place_of(&r, 2)), (Some(1), Some(2)));
+    assert!(swings(&r, 0) && swings(&r, 2), "both swing");
+    assert_eq!(asks(&mut g, 0, "test:get_off", 200)(), vec![Ok(())]);
+    let r = g.now();
+    assert!(!swings(&r, 0) && swings(&r, 2), "only one got off");
+    free(&r, 0);
+    g.world.stop();
+}

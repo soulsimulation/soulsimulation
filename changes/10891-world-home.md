@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-Your world on your own computer: the file `god export` writes opens with one command, with the kinds, activities and models you made for it.
+Take your world home: the Soul client of this release writes it to a file with `god export`, with the kinds, activities and models you made for it, and one command from the source code of Souls opens that file on your own computer.
