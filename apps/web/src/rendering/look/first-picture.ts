@@ -89,6 +89,8 @@ export class FirstPicture {
     programs.forEach(watch); programs.push = (...more) => { more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
       if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing would be drawn, and three asks for the program all the same
+      // nor for what leaves nothing in the picture: a hook without a triangle, a stand-in for the shadow pass alone (gen-mesh/shadow-proxy.ts). Their `onBeforeRender` has been called
+      if (geometry.drawRange.count === 0 || !material.colorWrite && !material.depthWrite && !material.stencilWrite) return;
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);

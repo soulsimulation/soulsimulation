@@ -106,6 +106,17 @@ void test('copies of which there are none ask for no program, behind the cover o
   const { held } = seen; assert.equal(first.waiting, false); frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'nor after it'); none.count = 1; frame(); assert.equal(seen.linked, linked + 1, 'the first one there does');
 });
 
+void test('a stand-in for the shadows alone and a hook without a triangle ask for no program, behind the cover or after it; the hook is still called, and the stand-in throws its shadow', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera); begin(first, renderer); seen.ready = true; renderer.shadowMap.enabled = true;
+  for (let i = 0; i < 9 && !frame(); i++); assert.equal(first.waiting, false); const { linked } = seen;
+  let called = 0, shade = 0; const none = new THREE.BufferGeometry(); none.setAttribute('position', new THREE.Float32BufferAttribute(new Array(9).fill(0), 3)); none.setDrawRange(0, 0);
+  const hook = new THREE.Mesh(none, new THREE.MeshToonMaterial()); hook.frustumCulled = false; hook.onBeforeRender = () => { called++; };
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshNormalMaterial({ colorWrite: false, depthWrite: false })); stand.castShadow = true; stand.onBeforeRender = () => { called++; }; stand.onBeforeShadow = () => { shade++; };
+  scene.add(hook, stand); assert.equal(first.start(), true); renderer.shadowMap.needsUpdate = true; for (let i = 0; i < 9 && !frame(); i++); assert.equal(first.waiting, false); frame();
+  assert.ok(called >= 2); assert.ok(shade >= 1); assert.equal(seen.linked, linked, 'nothing asked for');
+  stand.material.depthWrite = true; frame(); frame(); assert.ok(seen.linked > linked, 'what hides something behind it is part of the picture'); first.detach();
+});
+
 void test('the cover does not stay for ever: after fifteen seconds the page waits for what is missing, says so once, and the cover goes with that picture, never with a part of it', (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), told = t.mock.method(console, 'warn', () => {}), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now);
   const own = canvas(), a = world(); own.renderer.render(a.scene, a.camera); const { drawn } = own.seen;
