@@ -268,6 +268,11 @@ fn between(ways: &[Way]) -> Option<Way> {
     Some((way, wide.max()?))
 }
 
+/// Whether `body` stands up on what is in its place in `plan`.
+fn up_on(tree: &Tree, c: &Controller, plan: Id, body: Id) -> bool {
+    stands(c, body).is_ok_and(|(on, _)| on_build(tree, plan, on))
+}
+
 /// Whoever stands on `ground` no further from one of `ways` than one steps clear of it.
 fn stand_in(c: &Controller, ground: Id, ways: &[Way]) -> Vec<Id> {
     let near = |id: Id, at: Vec3| {
@@ -384,7 +389,7 @@ impl Engine {
                 by: vec![by],
                 ..needs.clone()
             });
-            let (asked, stays, down) = (way.asked, way.stays, way.down);
+            let (asked, told, stays, down) = (way.asked, way.told, way.stays, way.down);
             if asked.is_none() && now - way.since >= ASKS {
                 way.asked = Some(now);
             }
@@ -402,7 +407,8 @@ impl Engine {
                 build: parent,
                 again,
             };
-            let Some(asked) = asked else {
+            // One who couldn't be seen until now has not been asked yet: its minute begins with the question.
+            let Some(asked) = asked.filter(|_| told) else {
                 let down = self.comes_down_to(tree, b, (parent, plan), by);
                 let aside = || {
                     Some((
@@ -412,6 +418,7 @@ impl Engine {
                 };
                 let step_to = down.or_else(aside);
                 if let Some(way) = self.asked_aside.0.get_mut(&(parent, by)) {
+                    (way.asked, way.heard) = (Some(now), None);
                     (way.told, way.to, way.at) = (true, step_to, at);
                 }
                 self.push(vec![asks(step_to, false).entry()], None);
@@ -648,11 +655,11 @@ impl Engine {
     fn takes_from_under(&self, tree: &Tree, c: &Controller, of: (Id, Id), body: Id) -> bool {
         let (parent, plan) = of;
         let apart = tree.handle(parent).and_then(|h| tree.node(h));
-        apart.is_some_and(|n| self.member_takes_apart(n.kind()))
-            && stands(c, body).is_ok_and(|(on, _)| on_build(tree, plan, on))
+        apart.is_some_and(|n| self.member_takes_apart(n.kind())) && up_on(tree, c, plan, body)
     }
 
-    /// Whoever of no part in take-apart `parent` stands still up on what it takes down, each where it stands.
+    /// Whoever of no part in take-apart `parent` stands still up on what it takes down, each where it stands. Of a build
+    /// that goes up it is nobody.
     fn up_on_it(
         &self,
         tree: &Tree,
@@ -660,13 +667,17 @@ impl Engine {
         (parent, plan): (Id, Id),
     ) -> Vec<Needs> {
         let c = &b.runner.controller;
+        let apart = tree.handle(parent).and_then(|h| tree.node(h));
+        if !apart.is_some_and(|n| self.member_takes_apart(n.kind())) {
+            return Vec::new();
+        }
         let members = self.activities.everyone(parent).unwrap_or_default();
         let Some(waiter) = members.first() else {
             return Vec::new();
         };
         c.bodies()
             .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|o| o.body == m.id))
-            .filter(|m| self.takes_from_under(tree, c, (parent, plan), m.id))
+            .filter(|m| up_on(tree, c, plan, m.id))
             .map(|m| Needs {
                 by: vec![m.id],
                 ground: m.pose.frame.node,
@@ -787,14 +798,15 @@ impl Engine {
         let beside = |id: Id, on: Id, at: Vec3| {
             let room = (class_radius(c, id) + sim::ground::MARGIN) * 1000;
             let to = xform_to(tree, tree.handle(on)?, tree.handle(ground)?).ok()?;
-            Some(on != ground && stood_on(&floors, to.point(at).ok()?, room))
+            Some(stood_on(&floors, to.point(at).ok()?, room))
         };
         c.ids()
             .filter(|id| !members.iter().any(|m| m.body == *id))
             .find(|id| {
                 c.body(*id).is_some_and(|m| {
                     let (on, at) = (m.pose.frame.node, m.pose.position);
-                    floor_of(on) == Some(part) || beside(*id, on, at).unwrap_or(false)
+                    on != ground
+                        && (floor_of(on) == Some(part) || beside(*id, on, at).unwrap_or(false))
                 })
             })
     }
