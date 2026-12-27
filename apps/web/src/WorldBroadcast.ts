@@ -893,7 +893,7 @@ export class WorldBroadcast {
   private hides(out: StageShot, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]): boolean {
     if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; }
     const { eye, look, fov } = out.pose, pose = { position: [...eye], target: [...look], fov } as CameraPose, them = (out.souls.length ? out.souls : [out.lead]).filter(x => frame[x]);
-    return this.rendered.drawn(() => them.some((x, i) => { const e = frame[x], tall = e.activity === 'sit' ? 1.35 : 1.75;
+    return this.rendered.drawn(() => them.some((x, i) => { const e = frame[x], tall = stature(e).head;
       return inFrame(pose, aspect, [e.p[0], e.p[1] + tall * .92, e.p[2]]) && this.rendered.seen(pose, [x], { [x]: { p: [e.p[0], e.p[1], e.p[2]], yaw: 0, points: bodyPoints(e.p, tall, pose.position, i ? EMPTY.about : 0) } }) < EMPTY.clear; }));
   }
   /** #6577: the establish beat as a move round the story, by the group tracker over the drawn scenery (gathered at 10 Hz,
@@ -976,7 +976,7 @@ export class WorldBroadcast {
     const went = on.went, v = went?.id === first && dt > 0 ? went.v + (Math.min(40, Math.hypot(e.p[0] - went.p[0], e.p[2] - went.p[2]) / dt) - went.v) * Math.min(1, dt / .5) : 0, fast = v > (went?.fast ? SLOWER : FAST); on.went = { id: first, p: [...e.p], v, fast };
     // (nobody of the shot leaves their place: the camera stands, whatever way of its own the planner is on)
     const stay = !fast && v < RESTS.soul && !there.some(x => WALKS.test(frame[x].activity ?? ''));
-    const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
+    const tall = stature(e).head, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
     const ready = () => { if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; } };
     const open = (p: readonly [number, number, number]) => this.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
     const sees = (v: HeldView, n: 0 | 1) => {
@@ -984,8 +984,8 @@ export class WorldBroadcast {
       const l = this.looks[n], p = v.position; if (l && l.of === first && now >= l.at && now - l.at < LOOKS && Math.hypot(p[0] - l.from[0], p[1] - l.from[1], p[2] - l.from[2]) < MOVED) return l.seen;
       ready(); return (this.looks[n] = { of: first, at: now, from: [...p], seen: this.rendered.evaluate(() => open(p)) }).seen; };
     // (#11216: seen through the lens on screen, which stands until the next cut; from the planner's place it must show the same Souls, not much smaller or larger)
-    const lens = fresh ? null : this.lens, size = (v: HeldView, fov = v.fov) => tall / (2 * Math.max(.3, Math.hypot(v.position[0] - e.p[0], v.position[1] - e.p[1] - tall / 2, v.position[2] - e.p[2])) * Math.tan(fov * Math.PI / 360));
-    const fits = () => !lens || (() => { const by = lens.fov / view.fov; return by > .8 && by < 1.35 && asked.souls.every(x => !frame[x] || inFrame({ ...view, fov: lens.fov } as CameraPose, aspect, [frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75), frame[x].p[2]])); })();
+    const lens = fresh ? null : this.lens, size = (v: HeldView, fov = v.fov) => stature(e).size / (2 * Math.max(.3, Math.hypot(v.position[0] - e.p[0], v.position[1] - e.p[1] - tall / 2, v.position[2] - e.p[2])) * Math.tan(fov * Math.PI / 360));
+    const fits = () => !lens || (() => { const by = lens.fov / view.fov; return by > .8 && by < 1.35 && asked.souls.every(x => !frame[x] || inFrame({ ...view, fov: lens.fov } as CameraPose, aspect, [frame[x].p[0], frame[x].p[1] + stature(frame[x]).head, frame[x].p[2]])); })();
     const blind = !sees(view as unknown as HeldView, 1), age = this.hold.age(now), quiet = choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20);
     if (lens && this.lensView && !blind) {
       const now_ = size(this.lensView, lens.fov), next = size(view as unknown as HeldView), poor = (x: number) => x > BAD.large || x < Math.min(BAD.small, .6 * lens.fills);
@@ -995,12 +995,12 @@ export class WorldBroadcast {
     }
     if (this.spaced && now - this.cutClock >= MIN_CUT && !blind) this.hold.lose();
     // (#11346: the picture held shows no face, or a back in front, and the planner has one of the same Souls with more faces: it gives way)
-    const faces = (v: CameraPose) => { let seen = 0, near = Infinity, back = false; for (const x of choice.members) { const s = frame[x]; if (!s || !inFrame(v, aspect, [s.p[0], s.p[1] + (s.activity === 'sit' ? 1.35 : 1.75) * .92, s.p[2]])) continue;
+    const faces = (v: CameraPose) => { let seen = 0, near = Infinity, back = false; for (const x of choice.members) { const s = frame[x]; if (!s || !inFrame(v, aspect, [s.p[0], s.p[1] + stature(s).head * .92, s.p[2]])) continue;
       const dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2], n = Math.max(.01, Math.hypot(dx, dz)), c = (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / n; if (c >= FACES.seen) seen++; if (n < near) { near = n; back = c < FACES.back; } } return { seen, back }; };
     const held = this.steadied && !fresh && this.lensView && choice.members.length > 1 && !blind && !glide ? faces(this.lensView as unknown as CameraPose) : null, next = held && (held.back || !held.seen) ? faces(view) : null;
     on.faces = next && !next.back && next.seen > held!.seen ? on.faces ?? now : undefined;
     if (on.faces !== undefined && now - on.faces >= FACES.lasts && now - this.cutClock >= MIN_CUT) this.hold.lose();
-    const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
+    const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + stature(frame[x]).head * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : on.run || along ? null : over || asked.id !== this.holdOn[1] || stay && !arrives && glide && !on.to ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: WALKS.test(e.activity ?? ''), fast, quiet, fits,
       sees: v => sees(lens ? { ...v, fov: lens.fov } : v, 0), blind,

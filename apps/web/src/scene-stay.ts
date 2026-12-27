@@ -8,6 +8,7 @@ import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import { speakingNow } from './dialogue-speaking.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
+import { stature } from './camera/stature.ts';
 import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';
 import type { activityScore, candidates, DirectorInput, SubjectChoice } from './WorldDirector.ts';
 import { besides, goingRound, HOLD, otherSide, RIDE_ANEW, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
@@ -48,7 +49,7 @@ export type Handed = { activityScore: typeof activityScore; candidates: typeof c
 type V3 = readonly [number, number, number];
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-const tall = (s: SampledEntity) => s.activity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
+const tall = (s: SampledEntity) => stature(s).head, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
 /** Whether two pictures are not one that moved on: another place, or another way it looks (from 8 degrees on), or another lens. */
 const differs = (a: CameraPose, b: CameraPose) => { const way = (v: CameraPose) => { const d = [0, 1, 2].map(i => (v.target as V3)[i] - (v.position as V3)[i]), l = Math.hypot(...d) || 1; return d.map(x => x / l) as unknown as V3; }; return off(a.position as V3, b.position as V3) > .3 || off(way(a), way(b)) > .14 || Math.abs(a.fov - b.fov) > 5; };
 /** How far somebody turns to a place: 1 into it, 0 side on, -1 their back. */
