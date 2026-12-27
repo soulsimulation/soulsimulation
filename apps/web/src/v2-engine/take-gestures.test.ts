@@ -88,14 +88,16 @@ test('0.134 B4: a gesture at the body itself (a wave where it stands) names no p
 
 test('an aimed gesture (0.134 B1) turns the standing body toward its target while it plays, then back', () => {
   // a lamp 6 m off along +z; the body last walked along +x, so it faces +x (yaw 0)
-  const g = gestureFrom({ name: 'eden:point', start: t0 + 200_000, ends: [t0 + 700_000] }, [0, 6000])!;
+  const g = gestureFrom({ name: 'eden:point', start: t0 + 100_000, ends: [t0 + 600_000] }, [0, 6000])!;
   const body: Body = { entity: 'v2_a_3', soul: 'soul-a-3', name: 'Cy', heading: 0, gestures: [g],
     samples: [{ at: t0 - 2_000_000, p: [-1000, 0, 0] }, { at: t0 - 1_000_000, p: [0, 0, 0] }] };
   const take = chunkOf([body], FROM, frame).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities.v2_a_3;
-  assert.ok(Math.abs(at(0.1).yaw) < 0.01, 'before: as it walked');
+  assert.ok(Math.abs(at(0.05).yaw) < 0.01, 'before: as it walked');
   assert.equal(at(0.4).activity, 'point');
-  assert.ok(Math.abs(at(0.4).yaw - Math.PI / 2) < 0.01, `pointing, it faces the lamp: ${at(0.4).yaw}`);
-  assert.ok(Math.abs(at(0.9).yaw) < 0.01, 'after: back as it stood');
+  assert.ok(Math.abs(at(0.55).yaw - Math.PI / 2) < 0.02, `pointing, it faces the lamp: ${at(0.55).yaw}`);
+  assert.ok(Math.abs(at(0.95).yaw) < 0.02, 'after: back as it stood');
+  // #11307: as any standing body turns, a quarter round in 0.3 s, never in one tick
+  assert.ok(at(0.25).yaw > 0.3 && at(0.25).yaw < 1.3 && at(0.75).yaw > 0.3 && at(0.75).yaw < 1.3, `on its way there and back: ${at(0.25).yaw}, ${at(0.75).yaw}`);
   const seated: Body = { ...body, entity: 'v2_a_4', samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: { height: 450, lie: false } }] };
   assert.ok(Math.abs(sampleTake(chunkOf([seated], FROM, frame).take as unknown as Take, 0.4).entities.v2_a_4.yaw) < 0.01, 'seated, it keeps its seat\'s way');
   assert.equal(gestureFrom({ name: 'eden:clap', start: t0, ends: [t0 + 1] })!.toward, undefined, 'no target: unaimed');
