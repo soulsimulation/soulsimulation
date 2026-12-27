@@ -767,9 +767,10 @@ export class FollowPlanner {
     this.distrust.push({ x: eye[0], y: eye[1], z: eye[2], r: TUNING.distrustRadius, until: t + TUNING.distrust });
   }
 
+  /** #11329: Broadcast: all the Souls of the shot. */
+  private heads: readonly { p: readonly number[] }[] = [];
   /** #11329: whether nothing drawn stands close before the lens at `eye`, in the middle of the picture (the map knows no
    *  crown of a tree). */
-  private heads: readonly { p: readonly number[] }[] = [];
   private free(s: Subject, eye: Vec3): boolean {
     const c = s.centre, x = c[0] - eye[0], y = c[1] + 1.2 - eye[1], z = c[2] - eye[2], f = Math.hypot(x, z) || 1e-6, far = Math.min(OPEN.near, OPEN.part * Math.hypot(f, y));
     for (const [a, b] of OPEN.rays) {
