@@ -66,7 +66,12 @@ fn boarded_turned(l: &Line, ada: &mut Hand, by: i64) -> (Id, usize) {
     l.at("stop_1");
     let from = logged_all(&l.w).len();
     turns(l, 1, l.bus, 180_000 + by);
-    assert!(l.course().is_none(), "it stands");
+    // It is looked at within the second, and left so for five.
+    let stands = (0..25).any(|_| {
+        pass(&l.w, Duration::from_millis(50));
+        l.course().is_none()
+    });
+    assert!(stands, "it stands");
     boards(l, ada, a);
     assert_eq!(
         put_down(l, l.bus, from) - 1,
@@ -129,12 +134,12 @@ fn i11250_one_with_a_rider_is_put_back_through_nothing() {
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
     l.at("stop_1");
     turns(&l, 1, l.bus, 195_000);
-    // Its end has moved aside by 1.3 m: the ground it has left there, a box's breadth beside its middle line.
+    // Its end has moved aside by more than a metre: the box, 1.2 m wide, on the ground it has left there.
     let bus = where_is(&l.w, l.bus).2;
     let aside = Quat::from_yaw_mdeg(15_000).unwrap();
     let side = aside.rotate(v3(0, 0, M)).unwrap().x.signum();
     let by = Quat::from_yaw_mdeg(180_000).unwrap();
-    let by = by.rotate(v3(-side * 900_000, 0, 4_300_000)).unwrap();
+    let by = by.rotate(v3(-side * 1_000_000, 0, 4_300_000)).unwrap();
     let node = Ref::Node(l.ids["box"]);
     let at = on_ground(&l, v3(bus.x + by.x, 0, bus.z + by.z), 0);
     l.edit(30, Op::Move { node, at });
