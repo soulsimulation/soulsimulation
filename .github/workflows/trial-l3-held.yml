@@ -1,8 +1,8 @@
 # Trial, never merged: the engine's act tests and the entries' tests for two changes of one lane.
-name: trial-l3-acts
-on: { push: { branches: [trial/l3-acts-3] } }
+name: trial-l3-held
+on: { push: { branches: [trial/l3-held-1] } }
 permissions: { contents: read }
-concurrency: { group: trial-l3-acts, cancel-in-progress: true }
+concurrency: { group: trial-l3-held, cancel-in-progress: true }
 env: { BRAIN_MODE: fake, CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0' }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: served, sha: 9c14197cc467aa22afc86317237482d006c6eeb8, run: 'cd v2 && cargo test -p worldd --locked --test edit_served -- does_nothing named_things --test-threads 2' }
-          - { what: words, sha: 9c14197cc467aa22afc86317237482d006c6eeb8, run: 'cd v2 && cargo fmt --all --check && cargo test -p replica -p sim --locked --no-fail-fast' }
+          - { what: held, sha: a878c927b73132953b0dd7af1fd8126cea8fabd8, run: 'cd v2 && cargo fmt --all --check && cargo test -p worldd --lib --locked i10067 && cargo test -p replica --test rules --locked && cargo test -p worldd --test acts --locked -- held_select --test-threads 2' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
