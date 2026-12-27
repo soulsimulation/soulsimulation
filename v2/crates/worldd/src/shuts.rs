@@ -228,8 +228,7 @@ pub fn of(
                     walks.push((thing, p.clone(), why));
                 }
             }
-            for (place, reach) in places_of(&decks, thing, entries)
-            {
+            for (place, reach) in places_of(&decks, thing, entries) {
                 // That nobody boards a boat the edit itself moved is said where it is put down
                 // ([`crate::edit_places::nobody_boards`]).
                 if moved && reach > 0 {

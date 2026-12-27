@@ -137,7 +137,9 @@ fn foot_of(tree: &Tree, g: Handle, h: Handle) -> Option<Vec3> {
     let laid = |f| n.fields().contains_key(&f);
     let apart = n.parent() != Some(tree.node(g)?.id())
         || [F_LINE, F_OUTLINE, F_PLACE_OF].into_iter().any(laid)
-        || n.fields().get(&F_COURSE).is_some_and(|c| Course::read(c).is_some())
+        || n.fields()
+            .get(&F_COURSE)
+            .is_some_and(|c| Course::read(c).is_some())
         || carried(tree, h);
     (!apart).then(|| xform_to(tree, h, g).ok())?.map(|x| x.pos)
 }
