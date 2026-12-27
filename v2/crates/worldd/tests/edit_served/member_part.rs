@@ -572,7 +572,7 @@ pub(crate) fn restart_on_time(w: &Seeded, tick: i64) -> Served {
 }
 
 /// [`restart_on_time`] with more of its environment set.
-pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
+pub(crate) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
     let step = w.dir.with_file_name("clock-step");
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -937,18 +937,20 @@ fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
 /// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
-/// over until the body named has moved, which nobody makes it do. (That the sheet is seated afterwards is not asserted.)
+/// over until the body named has moved, which nobody makes it do: asked to make room, it says that it stays (#11082).
+/// (That the sheet is seated afterwards is not asserted.)
 #[test]
 fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() {
     let (mut y, site, stock, _) = prepared("i9201-end", "s1", 4_700, S1_Z, 2, None, false);
     y.walk(&[(2, (2_369, -1_112))], "Soul 3 beside where the walk ends");
     let three = body_of(&y.w, y.w.souls[2]);
     let stood = body_at(&y.w, three);
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let (_, said) = reason(&y.w, "member.crew-held-up").unwrap();
     assert!(said.contains("has come no nearer for 10 s"), "{said}");
     assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    super::super::member_wait::says_it_stays(&mut y.hands[2], build, "i9201-end");
     until(&y.w, || passed_over(&y.w, "member.crew-held-up").is_some());
     let words = passed_over(&y.w, "member.crew-held-up").unwrap();
     let who = replica::world_model::show(three);
@@ -1147,7 +1149,8 @@ fn build_words(y: &Yard) -> Vec<String> {
 
 /// #9242: two hold a frame that cannot go on, for somebody stands in its way, and that would tip if it were put down, for
 /// a stud lies under one end of it. `up` of their ways aside are given up at their first step. Whoever stands in the way
-/// stays until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
+/// stays until `done`, and says so once it is asked to make room (#11082). The yard, the site, the frame, and what the
+/// build said meanwhile, in order.
 fn held_over_a_stud(
     tag: &str,
     up: &'static str,
@@ -1158,10 +1161,10 @@ fn held_over_a_stud(
     let (mut y, site, stock, _) = prepare_in(tag, "upright_a", from, 3, None, false, layout);
     // The frame lies 3,658 mm along z from its foot, held at both ends, and is carried 3.2 m along x.
     y.walk(
-        &[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))],
+        &[(2, (-1_600, -1_500)), (3, (-1_600, -5_150))],
         "two into the frame's way",
     );
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
     let (_, rules) = served_copy(&y.w);
@@ -1184,6 +1187,13 @@ fn held_over_a_stud(
         said = words.len();
         if done(&y, stock, &words) {
             return (y, site, stock, words);
+        }
+        for k in [2, 3] {
+            let who = replica::world_model::show(body_of(&y.w, y.w.souls[k]));
+            let asked = format!("{who} was asked to make room and");
+            if words.last().is_some_and(|w| w.contains(&asked)) {
+                super::super::member_wait::says_it_stays(&mut y.hands[k], build, tag);
+            }
         }
         assert!(
             world_since(&y.w, held) < Duration::from_secs(150),
