@@ -168,8 +168,8 @@ fn i11089_from_the_very_edge_of_a_quay_the_way_into_a_boat_is_as_long_as_it_is()
         stand: [-900_000, 0],
         ..chair()
     };
-    let seat = Vec3::new(edge.x + 900_000, base + height, edge.z);
-    let mut w = world_with(place, seat, 0, 1_000_000);
+    let at = Vec3::new(edge.x + 900_000, base + height, edge.z);
+    let mut w = world_with(place, at, 0, 1_000_000);
     let text = r#"{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [], "bake": {},
       "byRef": {}, "ground": {"tileM": 16, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAAAAAAAAAAAAAAAAAA==",
       "classes": "AA=="}]}}"#;
