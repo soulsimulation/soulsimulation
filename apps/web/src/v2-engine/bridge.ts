@@ -1180,8 +1180,8 @@ export class V2Bridge {
     const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => { for (let k = b.samples.length - 1; k >= 0; k--) if (b.samples[k].at <= t) return b.samples[k]; return undefined; };
     for (const k of this.rests.keys()) if (!keep.has(k)) this.rests.delete(k);
     const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading;
-    // #11440: the ground under it, mm: the world has a floating body at its hover, whose height its look names
-    const foot = (b: Body, x: WorldSample) => x.p[1] - 1000 * (typeof b.look?.poseLift === 'number' ? b.look.poseLift : 0);
+    // #11440: the ground under it, mm: the world has a floating body at its hover, whose height its look names; in a seat or at a place, at that place's point
+    const foot = (b: Body, x: WorldSample) => x.p[1] - (typeof b.look?.poseLift === 'number' && !x.seat && !x.atSlot ? 1000 * b.look.poseLift : 0);
     // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
     const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
     let things: ReturnType<typeof thingsOf> | null = null;

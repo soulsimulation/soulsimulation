@@ -94,6 +94,13 @@ test('where those with legs stay standing it stays up: a road, water, a table un
  near(at([],0,0,7.5),down,.02,'on a rise of the ground');
 });
 
+test('somebody with legs who falls asleep close beside a floater stays standing, whether it hovers over the ground or is at a place on it',()=>{
+ const mat={...base,id:'t.0',kind:'eden:mat@1',parent:'g.0'},legs=(x:number)=>({...base,id:'b.legs',kind:`body:person@1220${hash(99)}`,parent:'g.0',pos:[x*S,0,0],at:T0,body:hash(99),soul:'soul-legs',name:'Legs',...slept(T0-60*S)});
+ const sits=(floater:object[],x:number)=>[...(page([...floater,legs(x)]) as unknown as {rests:Map<string,{sits:boolean}>}).rests.values()].map(r=>r.sits);
+ const here={at:T0-3600*S},over=[soul(0,0,0,here)],at=[mat,{...soul(0,0,0,here),parent:'t.0',slot:0,pos:[0,0,0]}];
+ for(const beside of [over,at]){assert.deepEqual(sits(beside,.4),[false]);assert.deepEqual(sits(beside,2),[true]);}
+});
+
 test('in a seat or at a place it is drawn as before, whether it sleeps there or not; and a page that learns late which body it is lets it sink then',()=>{
  const bench={...base,id:'t.0',kind:'eden:bench@1',parent:'g.0'},sits=(more:object)=>draw(page([bench,{...soul(0,0,0,more),parent:'t.0',slot:0,pos:[0,.45*S,0]}]),0,6);
  assert.equal(sits(slept(T0-60*S)),sits({}));
