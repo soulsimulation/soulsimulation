@@ -1982,7 +1982,8 @@ export class HumanViews {
     };
     const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = heldAs(v,id,current); if (entry) return {current,entry}; } };
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
-    if (aside && v.spine && !hasHands && !gripping) { for (const o of [v.spine.abdomen, v.spine.torso]) turn(o, UP, aside.trunk / 2); h.updateMatrixWorld(true); }
+    if (aside && v.spine && !hasHands && !gripping) { // (#11350: and leans a little away from one whose hand they take there: so near beside them the arm has no room)
+      for (const o of [v.spine.abdomen, v.spine.torso]) { turn(o, UP, aside.trunk / 2); turn(o, turnedBy(aside.hands)[1], aside.k * aside.wide * .075); } h.updateMatrixWorld(true); }
     if (act && v.spine && !hasHands && !gripping) {
       if (act.lying) {
         if (act.lying.face === 'back' && act.lying.raise > 0) bendTorso(v.spine, act.lying.raise);
@@ -2222,20 +2223,22 @@ export class HumanViews {
         }
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
         const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
+        // #11350: how far the arm of one who sits goes across their own chest (to 1), or out at its own side (to -1)
+        const over=aside?.wide?Math.max(-1,Math.min(1,(left?-1.25:1.25)*(aside.hands-aside.trunk))):0,[ahead,beside]=turnedBy(aside?.trunk??0);
         // #11263: the hand of one who greets another goes to where the two meet, held as the act has it
         if(m){const way=(g:HandGoal,o:THREE.Vector3)=>o.addScaledVector(toF,g[0]).addScaledVector(toR,(left?-1:1)*g[1]).addScaledVector(UP,g[2]);
           const place=m.at?V().set(m.at[0],m.at[1],m.at[2]):V().copy(h.position);
           // (#11302: no hand goes round behind the back: the place as far round as the arm goes, short of the other's hand)
           if(aside?.short)place.sub(h.position).applyAxisAngle(UP,-aside.short).add(h.position);
-          const goal=way(m.off,place);meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
+          const goal=way(m.off,place);meetings[i]=goal;t.lerp(goal,m.k).addScaledVector(_right,(left?-1:1)*(m.round??0)*4*m.k*(1-m.k)).addScaledVector(ahead,Math.max(0,over)*.48*m.k*(1-m.k));way(m.fingers,fingers);way(m.faces,faces);laid=m.k;}
         if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
           t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
-        // (#11302: an arm that goes aside keeps its elbow behind and below it: beside it the elbow would have to change sides)
-        if(aside)pole.lerp(V().addScaledVector(turnedBy(aside.trunk)[0],-.6).addScaledVector(UP,-.5),aside.wide);
+        const pole=V().copy(beside).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(ahead, -0.2);
+        // (#11302, #11350: an arm that goes aside has its elbow below, and behind it; across the chest, before it)
+        pole.lerp(V().addScaledVector(ahead,.6*over).addScaledVector(UP,-.5),Math.abs(over));
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k);
         if(!act.piano)armTo(arm, t, pull, 0.98, h, pole);
         layHand(arm,t,fingers,faces,laid*pull,h,pole);

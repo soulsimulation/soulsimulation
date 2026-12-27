@@ -58,7 +58,7 @@ function wearing<T extends object>(p: T, look: string): T {
 /** Turned about the upright by `deg`: 90 faces along +z. */
 const facing = (deg: number) => { const a = deg * Math.PI / 360; return [Math.round(Math.cos(a) * Q), 0, Math.round(-Math.sin(a) * Q), 0]; };
 /** Two bodies .55 m apart and face to face, as the library's kinds have them, one of them seated or not; each does the same to the other. */
-type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true; /** how far to the left of the seated one the other stands, degrees */ aside?: number; /** what both do until it begins, s before it, and for how long */ first?: { move: string; hand: string; s: number }; /** the two bodies */ dressed?: [number, number];
+type Greeting = { move: string; ends: number[]; /** the act is over sooner than its record planned, s */ cut?: number; /** what both do from the moment it ends */ next?: string; seated?: true; /** how far to the left of the seated one the other stands, degrees */ aside?: number; /** what both do until it begins, s before it, and for how long */ first?: { move: string; hand: string; s: number }; /** the two bodies */ dressed?: [number, number]; /** how far apart they are, m */ gap?: number;
   /** both sit in something that goes this far a second across the line between them, m */ rides?: number;
   /** they stand side by side and look one way, .58 m apart, and both walk that way at 1.2 m/s between these two times, s */ beside?: { walk: [number, number] } };
 type Frame = { s: number; palms: THREE.Vector3[][]; /** of each one's right hand */ held: Held[]; /** how far each one's shoulders are turned from the way they were put, degrees */ turned: number[] };
@@ -80,8 +80,8 @@ function film(g: Greeting, from: number, to: number, fps = 60, look?: (humans: H
   b.receive({ t: 'snapshot', s: { removed: [], nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(!aboard ? [] : [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: RIDE, entry: enc({ owner: 'thing', slots: { one: seat(0), other: seat(1) } }) }),
       node('r.1', 'w.0', RIDE, [0, 0, 0], { course: new Uint8Array([1]), slots: [0, 1].map((i) => [i + 1, ...seat(i).at_mm, seat(i).yaw_mdeg, 1]) })]),
     node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: SEAT, entry: enc({ owner: 'thing', slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 0 } } }) }),
-    ...(g.seated ? [node('t.1', 'w.0', SEAT, [0, 0, mm(0.55)], { rot: facing(180 + (g.aside ?? 0)) })] : []), // (a place with yaw 0 looks along +z)
-    ...ids.map((id, i) => aboard ? node(id, 'r.1', BODY, [0, 0, 0], { body: `a${i}`.repeat(32), soul: `soul-${id}`, slot: i + 1, at: T0 }) : node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * (g.beside ? 0.58 : 0.55))], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(g.beside ? 0 : i ? -90 : 90) }) }))] } } as never);
+    ...(g.seated ? [node('t.1', 'w.0', SEAT, [0, 0, mm(g.gap ?? 0.55)], { rot: facing(180 + (g.aside ?? 0)) })] : []), // (a place with yaw 0 looks along +z)
+    ...ids.map((id, i) => aboard ? node(id, 'r.1', BODY, [0, 0, 0], { body: `a${i}`.repeat(32), soul: `soul-${id}`, slot: i + 1, at: T0 }) : node(id, i && g.seated ? 't.1' : 'w.0', BODY, i && g.seated ? [0, 0, 0] : [0, 0, mm(i * (g.gap ?? (g.beside ? 0.58 : 0.55)))], { body: `a${i}`.repeat(32), soul: `soul-${id}`, ...(i && g.seated ? { slot: 1, at: T0 } : { rot: facing(g.beside ? 0 : i ? -90 : 90) }) }))] } } as never);
   const end = g.cut ?? g.ends.at(-1)!;
   const moves = ids.flatMap((id, i) => [...(g.first ? [{ body: id, name: `souls:${g.first.move}`, start: AT - g.first.s * S, ends: [AT - g.first.s * S + 0.4 * S, AT + 0.4 * S, AT + 0.8 * S], target: ids[1 - i], run: `m0-${i}`, limbs: [`souls:hand-${g.first.hand}`] }] : []), { body: id, name: `souls:${g.move}`, start: AT, ends: g.ends.map((e) => AT + e * S), target: ids[1 - i], run: `m1-${i}`, limbs: ['souls:hand-right'] },
     ...(g.next ? [{ body: id, name: `souls:${g.next}`, start: AT + end * S, ends: [AT + (end + 1) * S, AT + (end + 2) * S], target: null, run: `m2-${i}` }] : [])]);
@@ -342,4 +342,19 @@ test('#11302: who sits is greeted from the side: the seat and the legs stay, the
       const far = furthest(fs); assert.ok(far.m < 0.13, `a hand goes ${far.m.toFixed(2)} m in one picture, ${far.s.toFixed(2)} s in`);
     });
   }
+});
+
+test('#11350: who greets from a seat takes the arm round their own trunk, on whichever side the other one stands', async (t) => {
+  // .69 m: where the world has somebody stand who greets one on a chair
+  for (const move of Object.keys(MET)) for (const [dressed, what] of [[undefined, 'two as they come'], [[14, 18], 'the tallest on the seat'], [[18, 14], 'the smallest on the seat']] as const) for (const aside of [45, 90, -45, -90]) await t.test(`${move}, ${what}, ${aside}° to the left`, async () => {
+    const ends = await phases(move); let deepest = Infinity, when = 0, n = 0, last: THREE.Vector3 | undefined, jump = 0;
+    film({ move, ends, seated: true, aside, gap: 0.69, ...(dressed ? { dressed: [...dressed] as [number, number] } : {}) }, 0, ends.at(-1)!, 60, (humans, who, s) => {
+      const arm = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(who[1])!.arms[humans.bones()[who[1]].arms.findIndex((a) => a.side === 'right')];
+      const [upper, elbow, wrist] = [arm.upper, arm.lower, arm.hand].map((o) => o.getWorldPosition(new THREE.Vector3())); jump = Math.max(jump, last?.distanceTo(elbow) ?? 0); last = elbow;
+      if (n++ % 6) return; const trunk = trunkOf(humans, who[1]);
+      for (const p of [upper.clone().lerp(elbow, 0.75), elbow, elbow.clone().lerp(wrist, 0.33), elbow.clone().lerp(wrist, 0.66), wrist]) { const d = off(p, trunk); if (d < deepest) { deepest = d; when = s; } }
+    });
+    assert.ok(deepest > -0.03, `${when.toFixed(2)} s in, the arm is ${(-deepest * 100).toFixed(1)} cm inside the trunk`);
+    assert.ok(jump < 0.16, `the elbow goes ${(jump * 100).toFixed(0)} cm in one picture`);
+  });
 });
