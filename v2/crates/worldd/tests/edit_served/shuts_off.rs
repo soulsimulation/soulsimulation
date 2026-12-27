@@ -209,7 +209,10 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     };
     let (said, wall) = s.says("a wall before the door", &[put(1, "wall", [2_800, 950])]);
     assert_eq!(said.matches("nobody can come to").count(), 0, "{said}");
-    let both = [put(1, "board", [6_500, 2_500]), put(2, chair, [6_500, 4_800])];
+    let both = [
+        put(1, "board", [6_500, 2_500]),
+        put(2, chair, [6_500, 4_800]),
+    ];
     let (said, made) = s.says("a board and a chair behind it", &both);
     assert!(said.starts_with("nobody can come to the "), "{said}");
     for part in ["the chalkboard at (", " and the ", "; next: put it where"] {

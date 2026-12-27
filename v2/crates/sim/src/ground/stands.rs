@@ -106,9 +106,7 @@ pub fn top_over(tree: &Tree, ground: Id, thing: Id) -> Option<i64> {
     let floors = others.flat_map(|c| tree.children(*c).unwrap_or(&[]).iter());
     let floors = floors.filter(|f| kind_of(tree, **f) == FLOOR);
     let tops = floors.filter_map(|f| surfaces_of(tree, *f, &xform_to(tree, *f, g).ok()?).ok());
-    let over = |s: &Surface| {
-        s.y - foot.y > STEP * 1000 && within(&s.ring, [foot.x, foot.z], 0)
-    };
+    let over = |s: &Surface| s.y - foot.y > STEP * 1000 && within(&s.ring, [foot.x, foot.z], 0);
     tops.flatten().filter(over).map(|s| s.y).min()
 }
 
