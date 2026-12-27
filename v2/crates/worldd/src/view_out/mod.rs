@@ -3978,7 +3978,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         let words = if let Some(store) = &self.text {
             refs.into_iter()
                 .filter_map(|r| {
-                    let w = store.read(r, &[]).ok()?;
+                    // #11111: else the words of the file the world was opened from.
+                    let given = || crate::views::names::given_words(self.names.as_ref()?, r);
+                    let w = store.read(r, &[]).ok().or_else(given)?;
                     written.insert(r);
                     Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
                 })

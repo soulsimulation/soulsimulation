@@ -81,3 +81,12 @@ test('#10998: every part keeps its tone: a tint of its own colour, and a part of
   assert.equal(kit(well, shows, { runs: no }, { runs: true }).rest, null);
   assert.deepEqual(kit(well, shows, { runs: no }, { runs: true }).seen, kit(well, shows, { runs: no }, { runs: true }, true).seen);
 });
+
+test('a thing with a part that hangs keeps its own picture, also where its table names that part', () => {
+  const door = made('fridge', { open: false }); assert.ok(door.rest, 'as it is, a shut fridge is shared');
+  const def = FAMILY_KITS.find((d) => d.name === 'core-fridge') as never as { make: { args: { shapes: { role?: string }[]; looks_table: { part?: string }[] } } }, was = structuredClone(def.make.args), role = was.looks_table.find((r) => r.part)!.part;
+  try {
+    for (const x of def.make.args.shapes) if (x.role === role) x.role = 'hang'; for (const r of def.make.args.looks_table) if (r.part === role) r.part = 'hang';
+    const hung = made('fridge', { open: false }); assert.equal(hung.rest, null); assert.equal(hung.key, null, 'and shares with nobody');
+  } finally { def.make.args.shapes = was.shapes; def.make.args.looks_table = was.looks_table; }
+});

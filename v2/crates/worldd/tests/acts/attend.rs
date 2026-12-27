@@ -31,8 +31,9 @@ const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
 const LOCKERS: &str = "eden:lockers";
+const VIOLIN: &str = "eden:music_stand_violin";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 18] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -50,6 +51,7 @@ const KINDS: [&str; 17] = [
     QUESTION,
     CHEST,
     LOCKERS,
+    VIOLIN,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -244,6 +246,7 @@ fn pinned(kind: &str) -> String {
         QUESTION => 0x4f,
         CHEST => 0x50,
         LOCKERS => 0x51,
+        VIOLIN => 0x52,
         _ => 0x42,
     };
     full(kind, n)
@@ -277,6 +280,7 @@ fn entry(kind: &str) -> Json {
         }
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
         LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
+        VIOLIN => include_str!("../../../../../content/kinds/music/music_stand_violin.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -456,6 +460,18 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             chest_keeper::lockers(),
             LOCKERS,
             chest_keeper::lockers_at(),
+            BTreeMap::new(),
+        ),
+        (
+            player_gone::near(),
+            VIOLIN,
+            player_gone::near_at(),
+            BTreeMap::new(),
+        ),
+        (
+            player_gone::far(),
+            VIOLIN,
+            player_gone::far_at(),
             BTreeMap::new(),
         ),
     ]
@@ -3321,6 +3337,8 @@ mod entry_end;
 /// #9221: a link held only while its body is about the thing.
 #[path = "about_link.rs"]
 mod about_link;
+#[path = "player_gone.rs"]
+mod player_gone;
 
 /// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
 #[path = "chest_keeper.rs"]

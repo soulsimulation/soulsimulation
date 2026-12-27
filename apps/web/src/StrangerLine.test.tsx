@@ -26,6 +26,15 @@ test('a world not drawn shows nothing, the name stays text, and the line waits f
 });
 test('awakeCount: asleep and zombie do not count; idle and unknown do',()=>{
   const bodies=new Map([['a',body('asleep')],['z',body('zombie')],['i',body('idle')],['w',body('awake')]]);
-  assert.equal(awakeCount(['a','z','i','w','unknown'],bodies),3);
+  assert.equal(awakeCount(['a','z','i','w','unknown'].map(id=>({id})),bodies),3);
   assert.equal(awakeCount([],bodies),0);
+});
+
+test('awakeCount reads the state in the record of the Soul, where the new engine puts it (#11093); a newer event wins',()=>{
+  const soul=(id:string,state:Body['state'],since=0)=>({id,body:{state,doing:null,since}});
+  const all=[soul('a','asleep'),soul('b','asleep'),soul('c','zombie')];
+  assert.equal(awakeCount(all,new Map()),0);
+  assert.match(html({awake:awakeCount(all,new Map())}),/nobody is awake here right now/);
+  assert.equal(awakeCount([...all,soul('d','idle'),soul('e','awake')],new Map()),2);
+  assert.equal(awakeCount([soul('a','asleep',5)],new Map([['a',{state:'awake',doing:null,since:9} as Body]])),1);
 });

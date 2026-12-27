@@ -6,6 +6,7 @@ import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
 import { alike, atRest, fixed } from './at-rest.ts';
+import { hangRoles } from './hanging.ts';
 import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
@@ -62,15 +63,17 @@ export function meshFor(def: StoredDef): MeshBuilder | undefined {
  *  An instance with a look is never merged into the plain instances' InstancedMesh, but for a kit whose looks
  *  table draws it as it draws others of its kind: those share theirs, at rest or in the same state (at-rest.ts, #10998). */
 const wrapped = new WeakMap<MeshBuilder, MeshBuilder>();
+/** #11134: what hangs in it is taken in hand (hanging.ts); a picture of another moment is not the thing's own. */
+const hung = (o: THREE.Object3D | null, ctx: MeshCtx) => { if (o && !ctx.preview) hangRoles(o, ctx.entity.id); return o; };
 function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);
   if (!w) {
     const steps = b.buildSteps;
-    w = { ...b, build: (ctx) => { const rest = atRest(ctx); if (rest) return b.build(rest); const obj = buildOnOutline((c) => applyLook(b.build(c), c), ctx); return alike(ctx) ? fixed(obj) : obj; },
+    w = { ...b, build: (ctx) => { const rest = atRest(ctx); if (rest) return b.build(rest); const obj = buildOnOutline((c) => hung(applyLook(b.build(c), c), c), ctx); return alike(ctx) ? fixed(obj) : obj; },
       instanceKey: b.instanceKey ? (ctx) => { const rest = atRest(ctx), same = rest ? null : alike(ctx); return rest ? b.instanceKey!(rest) : same ? `${b.instanceKey!(ctx)}|${same}` : lookKey(ctx) ? null : b.instanceKey!(ctx); } : undefined,
       // #7047: a builder with steps keeps them, with the same look laid on as `build`
-      buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return applyLook(yield* steps.call(b, c), c); }, ctx) : undefined };
+      buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return hung(applyLook(yield* steps.call(b, c), c), c); }, ctx) : undefined };
     wrapped.set(b, w);
   }
   return w;

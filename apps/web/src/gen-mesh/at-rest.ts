@@ -28,6 +28,7 @@ function still(ctx: MeshCtx): Record<string, Placement> | null {
   if (def.make.kind !== 'gen' || def.make.gen !== 'kit/2' || !Array.isArray(table) || !table.length || !Array.isArray(args.shapes) || ctx.preview || def.tags?.includes('beat')) return null;
   // a move that takes time starts from the thing's own last picture (vocab-look.ts tableRoles), which a shared one is not
   if (table.some((r) => r.over_us || ['steam', 'flame', 'grow', 'wilt', 'sound'].includes(r.do))) return null;
+  if ((args.shapes as Shape[]).some((s) => s.role === 'hang')) return null;   // #11134: it goes to and fro with whoever is in it, which no state says: its picture is its own, empty as well
   const look = lookOf(ctx);
   if (!look || look.recolour || look.sx !== 1 || look.sy !== 1 || look.sz !== 1 || look.taper || look.bend || look.skew || look.tint || look.vary > 0 || look.condition !== 'new' || onOutlineOf(ctx)) return null;
   const state = declaredState(look.state, (args.looks_units ?? {}) as Record<string, string>);
