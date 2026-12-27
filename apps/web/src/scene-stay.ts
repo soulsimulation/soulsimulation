@@ -230,8 +230,8 @@ export class SceneStay {
     const hidden = !this.of.inFrame(out.view as unknown as CameraPose, aspect, head) || !sight.seen || covered(out.view), plain = now < on.plain;
     if (hidden || !plain && speaker && faces(out.view) < -.35) { on.badAt ??= now; if (now - on.badAt >= WORSE + 1) this.unseen(now); } else on.badAt = null;
     // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
-    // (a cut is what jumps on the screen: Broadcast's own view after a plain one that found no place is one, the same view again is none)
-    const last = this.b.onScreen, jumps = !last || differs(last, out.view as unknown as CameraPose), jumped = fresh ? out.cut : jumps && (out.cut || settled);
+    // (a cut is what jumps on the screen: Broadcast's own view after a plain one that found no place is one, and so is another scene's; the same view again is none)
+    const last = this.b.onScreen, jumps = !last || differs(last, out.view as unknown as CameraPose), jumped = jumps && (out.cut || settled || fresh);
     this.b.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: jumped };
     return out.view as unknown as CameraPose;
   }

@@ -248,3 +248,13 @@ test('#11216: a ride that starts while the viewer stays: one marked cut, with th
   w.put('bo', .4, 'paint'); w.play(1); assert.ok(!(stayOf(w) as { steadied: boolean }).steadied); const hints = w.b.hints!; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
   const rows: Row[] = []; for (let i = 0; i < 200; i++) rows.push(...w.play(.05)); const at = rows.findIndex((r) => r.path === 'ride'); assert.ok(at >= 0); assert.deepEqual(rows.flatMap((r, i) => (r.cut ? [i] : [])), [at]); assert.equal(w.shot()!.pose.fov, 45); w.close();
 });
+test('a press to another scene while the camera holds a shot, and the planner says no cut: the picture jumps, so it is a marked cut, once', async () => {
+  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(2); assert.ok((stayOf(w) as { hold: { still: boolean } }).hold.still); const planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { cut: boolean } } } }).stage, shot = planner.shot.bind(planner);
+  planner.shot = (...a) => { const s = shot(...a); s.pose.cut = false; return s; }; const from = [...w.shot()!.pose.position]; channels.step(1); const rows = w.play(3), to = w.shot()!.pose.position; assert.ok(Math.hypot(...to.map((x, i) => x - from[i]!)) > 5);
+  assert.equal(rows.filter((r) => r.cut).length, 1); w.close();
+});
+test('a press from one ride to another is a marked cut', async () => {
+  const w = await onAda(), hints = w.b.hints!; w.put('bo', .4, 'paint'); w.put('dov', 40.4, 'dance'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
+  assert.equal(w.play(6).at(-1)!.path, 'ride'); const who = (r: Row) => (r.souls.some((x) => x === 'ada' || x === 'bo') ? 'car' : r.souls.some((x) => x === 'cass' || x === 'dov') ? 'van' : ''); let rows: Row[] = [];
+  for (let i = 0; i < 4 && who(rows.at(-1) ?? w.play(.05).at(-1)!) !== 'van'; i++) { channels.step(1); rows = w.play(.05); } assert.equal(who(rows[0]!), 'van'); assert.equal(rows[0]!.path, 'ride'); assert.ok(rows[0]!.cut); assert.ok(w.play(5).every((r) => !r.cut)); w.close();
+});
