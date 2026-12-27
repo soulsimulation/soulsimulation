@@ -1969,7 +1969,7 @@ pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMa
 
 /// One level shape a thing draws: its top over the thing's origin, the ground it covers (mm²), its middle, its half
 /// sizes and its turn about the upright, mm and mdeg.
-struct Part {
+struct LevelShape {
     top: i64,
     area: i64,
     at: [i64; 2],
@@ -1982,7 +1982,7 @@ struct Part {
 /// or a cone stands on it (its top its `h` above it), as the kit measures its bounds. `None` when it draws no shapes,
 /// or any shape is of another kind, turned off the level (`pitch`, `roll`) or scaled: a top not measured is never
 /// guessed.
-fn drawn_parts(entry: &Json) -> Option<Vec<Part>> {
+fn drawn_parts(entry: &Json) -> Option<Vec<LevelShape>> {
     let shapes = entry
         .get("geometry")
         .and_then(|g| g.get("parts"))
@@ -2027,7 +2027,7 @@ fn drawn_parts(entry: &Json) -> Option<Vec<Part>> {
             _ => return None,
         };
         let yaw = sh.get("yaw").and_then(int).unwrap_or(0).rem_euclid(360_000);
-        parts.push(Part {
+        parts.push(LevelShape {
             top,
             area,
             at: [x, z],
