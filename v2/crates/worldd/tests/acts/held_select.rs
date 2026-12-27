@@ -213,7 +213,10 @@ fn i11257_a_held_thing_of_another_kind_is_refused_and_stays_in_the_hand() {
                 .expect("a takes the letter in the other hand");
         }
         let given = a.act("test:hand_in", Some(rack()), named(vessel()));
-        println!("#11257 the vessel handed in as a letter: {given:?} {:?}", a.detail());
+        println!(
+            "#11257 the vessel handed in as a letter: {given:?} {:?}",
+            a.detail()
+        );
         assert_eq!(given, Err("thing.none-selected".to_owned()));
         assert_eq!(a.detail().as_deref(), Some(no.as_str()));
         assert_eq!(parent(&run.replay(), vessel()), held, "still in that hand");
@@ -221,7 +224,10 @@ fn i11257_a_held_thing_of_another_kind_is_refused_and_stays_in_the_hand() {
     a.act("test:hand_in", Some(rack()), named(letter))
         .expect("the letter is taken");
     let after = run.replay();
-    assert!(after.tree().handle(letter).is_none(), "the letter is used up");
+    assert!(
+        after.tree().handle(letter).is_none(),
+        "the letter is used up"
+    );
     assert_eq!(parent(&after, vessel()), held, "the vessel is kept");
     run.stop();
 }
