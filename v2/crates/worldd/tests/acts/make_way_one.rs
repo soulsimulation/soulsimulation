@@ -1063,3 +1063,25 @@ fn i11082_an_idle_body_is_led_aside_and_no_other() {
     }
     assert!(gap_of(place(&b, still()), east) <= 1_000, "it stands there");
 }
+
+/// #11082: one who steps aside for a walker keeps the place its own finished walk was granted, as ever. For a walker who does
+/// something with others, a builder say, it gives that place up: the next one sent there would stand beside it for good.
+#[test]
+fn i11082_one_stepped_aside_gives_its_place_up_only_for_who_does_something_with_others() {
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    for others in [false, true] {
+        let (mut b, _, _) = stalled(far, None);
+        b.runner.granted.insert(still(), gap());
+        if others {
+            let build = BTreeSet::from([id(9_100)]);
+            b.runner
+                .activity_memberships(BTreeMap::from([(w1(), build)]));
+        }
+        let [(s, ..)] = b.make_way(w1())[..] else {
+            panic!("one body stepped aside")
+        };
+        assert_eq!(s, still(), "the still body steps aside");
+        let keeps = b.runner.granted.contains_key(&still());
+        assert_eq!(keeps, !others, "with others: {others}");
+    }
+}

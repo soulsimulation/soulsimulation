@@ -1614,8 +1614,9 @@ impl Ladder {
                 seen: (from, runner.now),
             },
         );
-        // Its own walk is over and it does not go back: the place it was granted for that is free for others.
-        if walker != body && !runner.running(body) {
+        // For one who does something with others: its own walk is over and it does not go back, so the place it was granted
+        // for that is free for them. For everybody else's walk it keeps its place.
+        if walker != body && !runner.running(body) && runner.with_others(walker) {
             runner.end_order(body);
         }
         Some((node, from, to))

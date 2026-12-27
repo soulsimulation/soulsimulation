@@ -2252,6 +2252,11 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` takes part in an activity now, as the world last said ([`Runner::activity_memberships`]).
+    pub fn with_others(&self, body: Id) -> bool {
+        self.activity_memberships.contains_key(&body)
+    }
+
     /// Whether `body` holds another body now, as the world last said ([`Runner::holding_each_other`]).
     pub fn holds_another(&self, body: Id) -> bool {
         self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
