@@ -42,7 +42,7 @@ jobs:
         working-directory: v2
         run: |
           python3 - <<'P'
-          p='crates/sim/src/ground/stands.rs'; s=open(p).read(); a='    let n = tree.node(h)?;\n    // One laid'
-          assert s.count(a)==1; open(p,'w').write(s.replace(a,'    if thing == thing { return None; }\n'+a))
+          p='crates/sim/src/ground/stands.rs'; s=open(p).read(); a='    let n = tree.node(h)?;\n    let laid = '
+          assert s.count(a)==1; open(p,'w').write(s.replace(a,'    if h == h { return None; }\n'+a))
           P
           if cargo test --locked -p worldd --lib -- decks::tests::on_decks > out.txt 2>&1; then echo "WRONG green without it"; exit 1; fi; grep -E "panicked|left:|right:|test result|FAILED" out.txt
