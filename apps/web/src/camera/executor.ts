@@ -83,6 +83,8 @@ export const MOTION = {
   /** The period is for a frame at least this wide (the tangent of its half width); a narrower one has a shorter
    *  period in proportion, down to `lookQuick` of it. */
   lookWide: 0.4, lookQuick: 0.45,
+  /** A move told to go slower (`Rig.pace`): the spring period of its pace, seconds. It is there in under half a second. */
+  ease: 0.6,
 };
 
 /** The cut measure (§4.8): two eyes on one subject `c` frame it clearly unlike each other when their bearings round it
@@ -175,8 +177,12 @@ export class Rig {
   /** Set by the planner while a cut is about to come from elsewhere (a room's, a beat's): the executor makes none of
    *  its own meanwhile, and moves slowly instead. */
   calm = false;
+  /** #11360: the most a move may go at, m/s, set by the planner each frame; null: as fast as it was begun. The move keeps its way
+   *  and its goal: only its clock runs slower, eased. */
+  pace: number | null = null;
+  private rate = 1; private vrate = 0;
 
-  reset(): void { this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
+  reset(): void { this.rate = 1; this.vrate = 0; this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
 
   /** Start from a camera that is already somewhere (the page's view when Follow begins), looking at `look`. `other`
    *  (#11022, Broadcast's glide to another subject): the camera goes on at the speed it has, and the carrier rides with the
@@ -201,7 +207,7 @@ export class Rig {
     this.settle(s);
     eyeOf(shot, this.k[0], this.k[1], this.k[2], this.eye);
     this.vel = shot.anchor ? [0, 0, 0] : [this.kv[0], 0, this.kv[2]];
-    this.mode = 'none'; this.lift = this.vlift = 0; this.looking = false;
+    this.mode = 'none'; this.lift = this.vlift = 0; this.looking = false; this.rate = 1; this.vrate = 0;
     this.begin(shot, 0);
   }
 
@@ -214,9 +220,9 @@ export class Rig {
   private toTravel(dt: number): void {
     const k = this.k, kv = this.kv;
     const rx = this.eye[0] - (k[0] - kv[0] * dt), rz = this.eye[2] - (k[2] - kv[2] * dt), d = Math.hypot(rx, rz) || 1e-3;
-    const vx = this.vel[0] - kv[0], vz = this.vel[2] - kv[2];
+    const vx = (this.vel[0] - kv[0]) / this.rate, vz = (this.vel[2] - kv[2]) / this.rate; // (on the move's own clock)
     this.b.set(Math.atan2(rz, rx), (rx * vz - rz * vx) / (d * d)); this.d.set(d, (rx * vx + rz * vz) / d);
-    this.h.set(this.eye[1] - this.lift - (k[1] - kv[1] * dt), this.vel[1] - kv[1]);
+    this.h.set(this.eye[1] - this.lift - (k[1] - kv[1] * dt), (this.vel[1] - kv[1]) / this.rate);
     this.mode = 'travel';
   }
 
@@ -224,7 +230,7 @@ export class Rig {
   private begin(shot: Shot, T: number, dt = 0): void {
     this.running = shot;
     if (shot.anchor) {
-      if (this.mode !== 'hold') { this.p[0].set(this.eye[0], this.vel[0]); this.p[1].set(this.eye[1] - this.lift, this.vel[1]); this.p[2].set(this.eye[2], this.vel[2]); this.mode = 'hold'; }
+      if (this.mode !== 'hold') { const v = this.vel, r = this.rate; this.p[0].set(this.eye[0], v[0] / r); this.p[1].set(this.eye[1] - this.lift, v[1] / r); this.p[2].set(this.eye[2], v[2] / r); this.mode = 'hold'; }
       for (let i = 0; i < 3; i++) if (T > 0) this.p[i].go(shot.anchor[i], T); else this.p[i].set(shot.anchor[i]);
     } else {
       if (this.mode !== 'travel') this.toTravel(dt);
@@ -276,17 +282,26 @@ export class Rig {
     return 'slow';
   }
 
+  /** How fast the clock of the running move goes: 1, or slower to keep it under `pace`. */
+  private paced(dt: number): number {
+    if (this.pace === null && this.rate === 1) return 1;
+    const p = this.p, v = this.mode === 'hold' ? Math.hypot(p[0].v, p[1].v, p[2].v) : Math.hypot(this.b.v * this.d.x, this.d.v, this.h.v);
+    const r = springStep(this.rate, this.vrate, this.pace !== null && v > this.pace ? this.pace / v : 1, MOTION.ease, dt);
+    this.rate = r.x; this.vrate = r.v; if (this.pace === null && 1 - r.x < 1e-3) { this.rate = 1; this.vrate = 0; }
+    return this.rate;
+  }
+
   /** One frame. `head` and `feet` are the followed body's. `change` says how a new shot was taken up, when one was. */
   step(t: number, dt: number, shot: Shot, s: Subject, space: Space, lens: Lens, head: Vec3, feet: Vec3): { eye: Vec3; look: Vec3; change: Change | null } {
     const c = s.centre, M = MOTION;
     if (!this.hasK) this.settle(s);
     else for (let i = 0; i < 3; i++) { const r = springStep(this.k[i], this.kv[i], c[i], s.kind === 'ride' ? M.carryRide : M.carry, dt); this.k[i] = r.x; this.kv[i] = r.v; }
     const change = shot !== this.running ? this.change(t, dt, shot, s, space) : null;
-    const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]], k = this.k;
+    const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]], k = this.k, on = dt * this.paced(dt);
     if (this.mode === 'hold') {
-      for (let i = 0; i < 3; i++) { this.p[i].step(dt); this.eye[i] = this.p[i].x; }
+      for (let i = 0; i < 3; i++) { this.p[i].step(on); this.eye[i] = this.p[i].x; }
     } else {
-      this.b.step(dt); this.d.step(dt); this.h.step(dt);
+      this.b.step(on); this.d.step(on); this.h.step(on);
       this.eye[0] = k[0] + Math.cos(this.b.x) * this.d.x; this.eye[1] = k[1] + this.h.x; this.eye[2] = k[2] + Math.sin(this.b.x) * this.d.x;
     }
     // never under the ground: the lift over it eases in and out

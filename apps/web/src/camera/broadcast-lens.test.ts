@@ -274,6 +274,20 @@ test('two seconds after a cut a beat goes on to a close shot of a Soul standing 
   }
 });
 
+test('a move begun round a Soul that walks slows to half a metre a second when it stands, with no jolt, and still gets there', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts');
+  for (const stop of [6.5, 7, 7.5, 8]) {
+    const planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, at = (t: number): Vec3 => [Math.min(t, stop) * 1.3, 0, 0]; let view = { eye: [-5, 1.6, 3] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, most = 0, jolt = 0, last = 0, went = 0;
+    for (let i = 0; i < (stop + 14) * 30; i++) {
+      const t = i * dt, p = at(t), future: number[] = []; for (let s = 0.1; s <= 1.01; s += 0.1) future.push(s, ...at(t + s));
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p, future, facing: 0 }], direct: true, same: true, ...(t > stop - 2.5 && t < stop ? { prefer: { kind: 'lead' as const } } : {}), lens: 45, first: { p, share: 0.42 } }, view);
+      const v = Math.hypot(...pose.eye.map((x, k) => x - view.eye[k])) / dt; if (t > stop) { assert.ok(!pose.cut); jolt = Math.max(jolt, Math.abs(v - last) / dt); went += v * dt; } if (t > stop + 1) most = Math.max(most, v);
+      last = v; view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+    assert.ok(most <= 0.65 && jolt < 6 && last < 0.01 && went > 0.8, `stands at ${stop} s: ${most.toFixed(2)} m/s a second later, ${jolt.toFixed(1)} m/s2 at most, ${last.toFixed(2)} m/s at the end, ${went.toFixed(1)} m on`);
+  }
+});
+
 test('a still scene: twenty seconds after the last cut a beat that asks another shot is cut to, the minute\'s cuts used up or not; ten seconds later where something goes on', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts');
   const first = (busy: boolean) => {
