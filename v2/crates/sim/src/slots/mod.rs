@@ -4764,7 +4764,21 @@ impl Slots {
             build,
         };
         if !clear.way_out(p.position) {
-            return up(c, false);
+            let (dx, dz) = (p.position.x - here.x, p.position.z - here.z);
+            let n = ((dx as f64).hypot(dz as f64) as i64) / CLIMB_SAMPLE + 1;
+            let line: String = (0..=n)
+                .map(|k| {
+                    let q = Vec3::new(here.x + dx * k / n, 0, here.z + dz * k / n);
+                    let own = clear.own.iter().any(|r| near_ring(r, [q.x, q.z], (build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000));
+                    if ground.holds(q) { 'F' } else if ground.wet(q) { 'w' } else if own { 'o' } else { '!' }
+                })
+                .collect();
+            eprintln!("L14 no way: from {:?} to {:?}: {line}", p.position, here);
+            let near: String = [-3000i64, -1000, -1, 0, 1, 1000, 3000].iter().flat_map(|x| [-3000i64, -1000, -1, 0, 1, 1000, 3000].iter().map(move |z| (*x, *z))).map(|(x, z)| if ground.holds(Vec3::new(p.position.x + x, 0, p.position.z + z)) { 'F' } else { '.' }).collect();
+            eprintln!("L14 round it: {near}");
+            if std::env::var("L14_MEND").is_err() {
+                return up(c, false);
+            }
         }
         let g = crate::controller::Glide {
             to: here,

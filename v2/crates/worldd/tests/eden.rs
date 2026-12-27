@@ -2645,10 +2645,21 @@ fn boards_from_the_bank_and_rises_onto_it(
     tag: &str,
     bank: RangeInclusive<f64>,
 ) {
+    boards_and_rises(at, today, tag, bank, false);
+}
+
+/// [`boards_from_the_bank_and_rises_onto_it`]; with `walks` it walks up to the boat first and boards it from where that
+/// walk ends, a few centimetres before the place one boards it from (#11181).
+fn boards_and_rises(at: &str, today: &str, tag: &str, bank: RangeInclusive<f64>, walks: bool) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
     let today = facts_id_or(&facts, today);
+    if walks {
+        let walked = soul.act("eden:walk", Some(im.nodes[today.as_str()]), BTreeMap::new());
+        let at = track(&dir).last().map(|b| (b.2, b.3));
+        println!("walk to {today}: {walked:?}, at {at:?} m");
+    }
     let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
     let way = track(&dir);
@@ -2721,6 +2732,20 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
     boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", f64::MIN..=12.7);
+}
+
+/// #11181: the same boat after a walk to it along the pier, as a Soul's agent asks for it. A film showed it: from where that
+/// walk ended the Soul stood still for four seconds and sat in the boat at once.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_walks_up_to_the_rowing_boat_and_boards_it_from_there() {
+    boards_and_rises(
+        "10.0,150.0",
+        "e_4b754b5c",
+        "seatrowwalk",
+        f64::MIN..=12.7,
+        true,
+    );
 }
 
 /// #11181: the harbour's second rowing boat (at (58.25, 177.5) m), beside the east pier's platform. It lay 4.5 m off the
