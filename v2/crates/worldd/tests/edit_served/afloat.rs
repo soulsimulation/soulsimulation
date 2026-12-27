@@ -5,6 +5,7 @@
 //! that keeps its height over the ground, it lies on the ground and on the water again; taken back, it is exactly where
 //! it was. A height a creator gives on purpose stays as given.
 use super::*;
+use sim::ground::scene::{F_PLACE_OF, F_WATER_LEVEL};
 
 /// The pond's edges, least and most x and z, m; how far from them it is shallow, m; how deep its bed is, mm.
 const POND: [i32; 4] = [8, 48, -125, -80];
@@ -147,6 +148,19 @@ impl Pond {
         on.iter().filter_map(|&h| t.node(h)).map(|n| n.id()).collect()
     }
 
+    /// The pond, as the place it is on the ground.
+    fn pond(&self) -> Id {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let on = t.children(t.handle(self.w.ground).unwrap()).unwrap();
+        let water = Value::Text(Name::new("eden:water").unwrap());
+        on.iter()
+            .filter_map(|&h| t.node(h))
+            .find(|n| n.fields().get(&F_PLACE_OF) == Some(&water))
+            .expect("the pond")
+            .id()
+    }
+
     /// Puts down one of `kind` with these operations, and gives its id.
     fn put(&self, ops: &[Op]) -> Id {
         let before = self.things();
@@ -243,4 +257,27 @@ fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
     assert_eq!(y.at(wreck), was, "taken back: exactly as it was given");
     let hung = y.put(&[y.placing(&boat, [40_000, 2_000, -90_000])]);
     assert_eq!(up(hung), mm(2_000), "one that hangs over the water stays there");
+
+    // The water sinks under it by 300 mm: it stays where it is, and by a distance it hangs as far over the land.
+    let was = y.at(rowing);
+    let pond = y.pond();
+    let level = Value::Nint(u64::try_from(-1 - (LEVEL - 300)).unwrap());
+    y.edit(&[Op::Set {
+        node: Ref::Node(pond),
+        field: F_WATER_LEVEL,
+        to: level,
+    }]);
+    assert_eq!(y.at(rowing), was, "the water's level moves no boat");
+    y.moved(rowing, [-20_000, LEVEL - BED, -110_000]);
+    assert_eq!(up(rowing), mm(300), "300 mm over the land, as over the water");
+    y.undo();
+    y.undo();
+    assert_eq!(y.at(rowing), was, "both taken back");
+    // The pond is taken away: the boat stays over the dry bed, and by a distance as far over the land. Not mended here.
+    y.edit(&[Op::Remove {
+        node: Ref::Node(pond),
+    }]);
+    assert_eq!(y.at(rowing), was, "nor does taking the water away");
+    y.moved(rowing, [-20_000, LEVEL - BED, -110_000]);
+    assert_eq!(up(rowing), mm(LEVEL - BED), "as far over the land");
 }
