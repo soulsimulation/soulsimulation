@@ -1,0 +1,59 @@
+--- a/v2/crates/worldd/tests/words_over_restart.rs	2026-12-26 16:35:56
++++ b/v2/crates/worldd/tests/words_over_restart.rs	2026-12-26 16:35:56
+@@ -436,15 +436,19 @@
+     let ms = move |t: Instant| t.duration_since(from).as_millis();
+     // Each line: when it was sent, and when the world had answered it.
+     let said = Arc::new(Mutex::new(BTreeMap::<String, (u128, u128)>::new()));
++    let sends = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++    let sending = sends.clone();
+     let talk: Vec<_> = speakers
+         .into_iter()
+         .enumerate()
+         .map(|(k, mut s)| {
+             let said = said.clone();
++            let sends = sends.clone();
+             std::thread::spawn(move || {
+                 for n in (k..LINES).step_by(2) {
+                     let line = format!("{NAME}, line {n}");
+                     let sent = Instant::now();
++                    sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                     s.say((k == 1).then_some(ada), &line);
+                     let took = (ms(sent), ms(Instant::now()));
+                     said.lock().unwrap().insert(line, took);
+@@ -512,6 +516,13 @@
+         Restart::WorldBackBehind => {
+             tell("the gateway stops");
+             end_gate(&mut gate);
++            if std::env::var("WORDS_IN_FLIGHT").is_ok() {
++                let n = sending.load(std::sync::atomic::Ordering::SeqCst);
++                while sending.load(std::sync::atomic::Ordering::SeqCst) == n {
++                    std::thread::sleep(Duration::from_millis(1));
++                }
++                std::thread::sleep(Duration::from_millis(2));
++            }
+             tell("the world is killed");
+             world_older(&mut world);
+             tell("the world listens");
+--- a/v2/crates/worldd/src/views/subscription.rs	2026-12-26 16:35:56
++++ b/v2/crates/worldd/src/views/subscription.rs	2026-12-26 16:35:56
+@@ -1195,6 +1195,20 @@
+         // Each is kept with the newest second reached, so their seconds never go back.
+         let from = end.map_or(since, |end| end + 1);
+         let first = self.said.partition_point(|(s, _)| !ahead && *s < from);
++        if let Ok(to) = std::env::var("WORDS_DIAG") {
++            use std::io::Write as _;
++            let mut seconds = std::collections::BTreeMap::<i64, usize>::new();
++            for (s, _) in &self.said {
++                *seconds.entry(*s).or_default() += 1;
++            }
++            let line = format!(
++                "asked from {since}; the log ended in {:?}; reached {}; sent from second {from}, word {first} of {}; words by second {seconds:?}\n",
++                self.log_end, self.reached, self.said.len()
++            );
++            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
++                let _ = f.write_all(line.as_bytes());
++            }
++        }
+         s.behind = Some(Behind {
+             next: self.gone + first as u64,
+             since,
