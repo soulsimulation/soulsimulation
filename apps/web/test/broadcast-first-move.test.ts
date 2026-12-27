@@ -68,7 +68,7 @@ test('a page that stood still for a second goes on from where it was; something 
 
 /** A page: Souls, a place or two, and the opening on the first of them. */
 async function page(souls: Record<string, { p: V3; activity?: string }>, more: { sleep?: string[]; card?: number; stage?: ReturnType<typeof fakeStage>; open?: boolean } = {}) {
-  arrivalMark('card-done' as never);
+  if (more.card === undefined) arrivalMark('card-done' as never);
   const views = [{ id: 'god:heart', label: 'The heart', p: [80, 60, 80] as V3, target: [0, 3, 0] as V3, radius: 8 }, { id: 'god:hall', label: 'The hall', p: [-30, 12, 30] as V3, target: [-50, 2, 10] as V3, radius: 8 }];
   const b = new WorldBroadcast({ ...(more.stage ?? fakeStage()), views: () => new Promise(() => {}), first: async () => ({ Opener }) }, 7), inner = b as unknown as { choice: { key: string } | null; overview: unknown };
   b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views, ...(more.sleep ? { sleep: () => new Map(Object.keys(souls).map(id => [id, more.sleep!.includes(id)])) } : {}) });
@@ -80,6 +80,13 @@ async function page(souls: Record<string, { p: V3; activity?: string }>, more: {
 const film = async (p: Awaited<ReturnType<typeof page>>, from: number, to: number, each: (t: number) => void = () => {}) => { const out: { t: number; pose: Look; shot: string }[] = []; for (let t = from; t < to; t += 1 / 30) { each(t); const s = await p.at(t); if (s?.pose) out.push({ t, pose: { position: [...s.pose.position], target: [...s.pose.target], fov: s.pose.fov }, shot: s.shot }); } return out; };
 /** Where a film jumps. */
 const cuts = (f: { t: number; pose: Look }[]) => f.flatMap((q, i) => i && (apart(q.pose.position, f[i - 1].pose.position) > 2 || turned(q.pose, f[i - 1].pose) > 3) ? [+q.t.toFixed(2)] : []);
+
+test('behind the card only the overview is filmed, however long it is up; the standing and the move count from its end', async () => {
+  const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }, { card: 25 }), inner = p.inner as unknown as { choice: unknown; cardAt: number; search: unknown };
+  for (const q of await film(p, 0, 25, () => assert.equal(inner.choice, null, 'nobody is chosen, so no second picture is made ready'))) { assert.equal(q.shot, OVER); assert.ok(apart(q.pose.position, [80, 60, 80]) < 2); }
+  arrivalMark('card-done' as never); await loaded(); inner.cardAt = 25;
+  const f = await film(p, 25, 45), off = f.find(q => q.shot === 'first-move')!.t - 25; assert.ok(off >= OPENS.stands && off < OPENS.stands + .8, `it stands ${off} s after the card`); assert.deepEqual(cuts(f), []);
+});
 
 test('a page opens on its overview, travels once to the first scene and stays there; after that only cuts', async () => {
   const p = await page({ a: { p: [0, 0, 0], activity: 'dance' }, b: { p: [120, 0, 90] } }), f = await film(p, 0, 70);

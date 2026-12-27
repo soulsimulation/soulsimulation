@@ -261,9 +261,7 @@ export class WorldBroadcast {
   private setOff(shot: Shot, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[]): Shot {
     const o = this.overview, over = this.over; this.behind = null;
     if (!o || !over) { if (this.opener) this.settled(); return shot; }
-    if (this.built === null) return shot;
-    const since = o.since === null ? null : Math.max(o.since, this.built);
-    if (!this.asked) { this.asked = true; void this.firstModule().then(m => { this.opener = new m.Opener(); }).catch((e: unknown) => broadcastLog('first-move-failed', errorText(e))); }
+    const since = this.uncovered(now); if (since === null) return shot;
     this.blank = null; if (this.stage) this.stage.arriving = true;
     const filmed = !!shot && 'planned' in shot, place = filmed ? null : this.placeFor(now), film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
@@ -285,6 +283,13 @@ export class WorldBroadcast {
   }
   /** The overview's picture of this frame. */
   private over: { pose: CameraPose; shot: string; asShown: true; framing: Framing } | null = null;
+  /** Since when the whole world is on screen: built, and the page's card really gone (null: not yet). The move's code comes meanwhile. */
+  private uncovered(now: number): number | null {
+    if (!this.asked) { this.asked = true; void this.firstModule().then(m => { this.opener = new m.Opener(); }).catch((e: unknown) => broadcastLog('first-move-failed', errorText(e))); }
+    if (this.seen === null && this.built !== null && typeof this.overview?.since === 'number' && (this.cardAt < Infinity || cardGone(CARD_AT_MOST))) this.seen = Math.max(this.overview.since, this.built, Math.min(now, this.cardAt));
+    return this.seen;
+  }
+  private seen: number | null = null;
   private settled() { this.opener = null; this.leaving = false; if (this.stage) this.stage.arriving = false; }
   private leaving = false; private chosen = false; private placed = 0; private travels: ReadonlySet<string> = new Set();
   /** Where the move goes when nobody is awake: one of the world's places, as it is shown. */
@@ -499,7 +504,7 @@ export class WorldBroadcast {
 
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
-    this.settled(); this.asked = this.chosen = this.stirs = false; this.placed = 0; this.behind = null; this.over = null;
+    this.settled(); this.seen = null; this.asked = this.chosen = this.stirs = false; this.placed = 0; this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
@@ -624,8 +629,9 @@ export class WorldBroadcast {
       this.souls = told && new Map([...[...this.souls ?? []].filter(([id]) => wallSeconds - this.listed.get(id)! < LISTED), ...told]);
     }
     const people = Object.keys(frame).filter(id => isSoul(records[id], id, this.souls)).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
-    // (#11377: while it stands, the first scene is filmed behind it: `setOff`. Not while a phone still builds the world)
-    const first = this.over = this.overviewShot(wallSeconds, people, frame, records); if (first && this.built === null) return first;
+    // (#11377: while it stands, the first scene is filmed behind it: `setOff`. Not while a phone still builds the world, nor under the card,
+    //  where a second picture's programs would hold the first one up)
+    const first = this.over = this.overviewShot(wallSeconds, people, frame, records); if (first && this.uncovered(wallSeconds) === null) return first;
     if (first) this.shown ??= first.pose;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
@@ -819,8 +825,8 @@ export class WorldBroadcast {
     if (o.since !== null && now - this.overviewAt > OVERVIEW_STANDS) { this.overview = null; this.openingShown(); return null; }
     const cut = this.overviewAt === -Infinity; this.overviewAt = now;
     if (o.since === null && (filling || cardGone())) { o.since = Math.max(now - OVERVIEW_LATE, Math.min(now, this.cardAt)); o.from = now; }
-    this.built = filling ? null : this.built ?? now;
-    if (filling && now - this.lastPick >= .25) { this.lastPick = now; this.waiting.now(people, late, true, now, filling); this.people = [];
+    this.built = filling ? null : this.built ?? now; if (filling) this.cardAt = Math.min(this.cardAt, now); // (a phone that still fills in is filmed from its card's end on: staysOnArrival)
+    if (this.seen === null && now - this.lastPick >= .25) { this.lastPick = now; this.waiting.now(people, late, true, now, filling); this.people = [];
       this.want = late?.size ? wantedOf({ bodies: people.map(id => directed(id, frame[id], records[id], [], hints?.water)), speaking: new Map(), now, landmarks: [] }, late) : []; }
     const framing: Framing = this.framing = { path: 'view', id: 'push:' + FIRST, cut, key: 'view:' + FIRST, why: 'view', souls: [], move: 'push' };
     return { pose: firstPose({ eye: o.view.p, target: o.view.target }, o.since === null ? 0 : now - o.from) as CameraPose, shot: 'tour:push:' + FIRST, asShown: true as const, framing };
@@ -840,6 +846,8 @@ export class WorldBroadcast {
 
 /** What a frame's shot is (`direct`): its picture, and which path made it. */
 type Shot = { pose: CameraPose; shot: string; planned?: PlannedMark; held?: true; round?: true; asShown?: true } | null;
+/** #11377: a page that never says its card is gone is taken to have none after so long (ms). */
+const CARD_AT_MOST = 90_000;
 /** #11377 */
 const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const awake = (e: SampledEntity) => !/sleeping|swimming/.test(activityScore(e.activity).label);
