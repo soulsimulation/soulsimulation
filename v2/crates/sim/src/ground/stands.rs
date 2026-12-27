@@ -117,7 +117,9 @@ pub fn deck_at(
         !carried(tree, h) && ![F_COURSE, F_STEER, F_CALLS].into_iter().any(moves)
     };
     on.sort_by_key(|(off, ..)| *off);
-    let on = on.into_iter().find(|(_, c, f)| stays(*c) && own_floor(tree, g, *f) == Some(true));
+    let on = on
+        .into_iter()
+        .find(|(_, c, f)| stays(*c) && own_floor(tree, g, *f) == Some(true));
     let (_, _, f) = on?;
     Some(Deck {
         floor: tree.node(f)?.id(),
