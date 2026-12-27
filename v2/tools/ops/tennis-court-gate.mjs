@@ -3,10 +3,12 @@
 // core-tennis-court@1 (Eden on soul.game) keeps that revision's rows in its tree: a fence with no gap. So this sets,
 // once, as the creator's own edit (`god batch`), on each thing named `sports-tennis-1` and `sports-tennis-2`, the
 // fields the exporter writes for the same thing from main's Eden template (worlds/templates/eden-2026.json, Eden's
-// map): 12, the solids (two net posts and six fence runs), and 2 and 3, the def's ref and its hash, so the page draws
-// the gap. It touches only a court whose fields 2, 3 and 12 are exactly @1's (tennis-court-gate.fixture.json: the same
-// export of the template before #5689); a court that is neither @1 nor @2 is left alone and named. A second run finds
-// none at @1 and sends nothing.
+// map): 12, the solids (two net posts, the net between them and six fence runs), and 2 and 3, the def's ref and its
+// hash, so the page draws the gap. A court that has the gate and not yet the net (#11222: nobody walks through it, and
+// its posts stand where they are drawn) is set too, its solids alone. It touches only a court whose fields 2, 3 and 12
+// are exactly one of these two (tennis-court-gate.fixture.json: `courts`, the same export of the template before #5689;
+// `gated`, the one before #11222); any other court not yet as the template has it is left alone and named. A second run
+// finds none to set and sends nothing.
 //
 // On a live world (Eden on soul.game), from the folder of the client paired as its creator, dry first:
 //
@@ -16,7 +18,7 @@
 // (it would shut the Soul in): walk it out first. `--client` is the person's one client (`~/.souls/soul.mjs`), paired
 // as the world's creator (`god pair <world url> --creator <grant>`) in its home (its folder, or SOULS_HOME);
 // `--creator` is passed on when the home holds more than one. Prints one JSON line:
-// {ok, dryRun, courts, other, missing, edits}: `courts` set (or, dry, to set), `other` courts at neither revision,
+// {ok, dryRun, courts, other, missing, edits}: `courts` set (or, dry, to set), `other` courts at no known state,
 // `missing` names the world has no thing for, `edits` the batches sent (one per court when one batch would pass 4,096
 // bytes). A `set` on a court a Soul is using is refused `edit.in-use`: the answer says so; nothing is forced. Exits 1 on
 // a refusal, an `other` or a `missing`.
@@ -54,18 +56,20 @@ export function courtRows(facts, names = COURTS) {
   return out;
 }
 
-/** The set operations that bring each court of `world` (an export) from rows `was` to rows `now` (by name, as
- *  `courtRows` gives them); the courts at neither (`other`) and the names no thing has (`missing`). */
-export function gateOps(world, was, now) {
+/** The set operations that bring each court of `world` (an export) from any of the rows `befores` to the rows `now` (each
+ *  by name, as `courtRows` gives them), the fields that differ only; the courts at none of them (`other`) and the names no
+ *  thing has (`missing`). */
+export function gateOps(world, befores, now) {
   const ops = [], courts = [], other = [], missing = [];
   for (const name of Object.keys(now)) {
     const n = world.nodes.find((x) => x.fields?.[F.NAME]?.hex === nameHash(name));
     if (!n) { missing.push(name); continue; }
     const fields = [F.DEF, F.HASH, F.SOLIDS], at = (rows) => fields.every((f) => same(n.fields[f], rows[f]));
     if (at(now[name])) continue;
-    if (!was[name] || !at(was[name])) { other.push(name); continue; }
+    const was = befores.map((b) => b[name]).find((rows) => rows && at(rows));
+    if (!was) { other.push(name); continue; }
     courts.push(name);
-    for (const f of fields) ops.push({ op: 'set', node: n.id, field: f, value: now[name][f] });
+    for (const f of fields) if (!same(was[f], now[name][f])) ops.push({ op: 'set', node: n.id, field: f, value: now[name][f] });
   }
   return { ops, courts, other, missing };
 }
@@ -93,10 +97,10 @@ function main() {
   const tmp = mkdtempSync(join(tmpdir(), 'tennis-court-gate-'));
   try {
     const facts = JSON.parse(readFileSync(exportFacts(TEMPLATE, join(tmp, 'eden.facts.json'), MAP, { checkout: ROOT }), 'utf8'));
-    const now = courtRows(facts), was = JSON.parse(readFileSync(FIXTURE, 'utf8')).courts;
+    const now = courtRows(facts), known = JSON.parse(readFileSync(FIXTURE, 'utf8'));
     const file = join(tmp, 'world.souls.json'), exported = god(resolve(client), creator, 'export', file);
     if (!exported.ok) { console.log(JSON.stringify({ ok: false, export: exported })); process.exitCode = 1; return; }
-    const { ops, courts, other, missing } = gateOps(JSON.parse(readFileSync(file, 'utf8')), was, now);
+    const { ops, courts, other, missing } = gateOps(JSON.parse(readFileSync(file, 'utf8')), [known.courts, known.gated], now);
     const ok = !other.length && !missing.length, said = { courts, other, missing };
     if (dry || !ops.length) { console.log(JSON.stringify({ ok, dryRun: dry, ...said, edits: 0 })); process.exitCode = ok ? 0 : 1; return; }
     let edits = 0;

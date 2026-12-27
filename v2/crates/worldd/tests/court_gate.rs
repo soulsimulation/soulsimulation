@@ -335,3 +335,75 @@ fn a_soul_inside_a_tennis_court_walks_out_through_its_gate() {
         import_eden::world_of(&im, court2).map(m)
     );
 }
+
+/// Every place each body was at by the world's body rows, in order.
+fn tracks(dir: &Path) -> BTreeMap<Id, Vec<(f64, f64)>> {
+    let mut all: BTreeMap<Id, Vec<(f64, f64)>> = BTreeMap::new();
+    let log = std::fs::read(dir.join("log")).unwrap();
+    for r in sim::log::recover(&log).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        if let Some(Value::Array(rows)) = Part::read(&r).unwrap().rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                all.entry(b).or_default().push(m(pose.position));
+            }
+        }
+    }
+    all
+}
+
+/// #11222: the net of a court blocks where it is drawn, 4.3 m to each side of the middle on Eden's courts: a Soul born in
+/// court 1's south half walks to its north half round the net's end, inside the fence, and one that follows it comes
+/// round too. Two walkers once crossed at x 100.6 m, one behind the other, through the net.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS; tests/eden.rs)"]
+fn a_soul_and_its_follower_go_round_a_tennis_net() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = std::env::var("EDEN_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+    let text = std::fs::read_to_string(&facts).expect("the facts file");
+    let im = import_eden::load(&text).expect("the world loads");
+    let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
+    let served = serve(&facts, "100.6,99.0", "net");
+    let dir = served.1.clone();
+    let mut leader = join(&dir, 1, lineage);
+    let ahead = *tracks(&dir).keys().next().expect("the leader's body");
+    let mut follower = join(&dir, 2, lineage);
+    let two = tracks(&dir);
+    let behind = *two.keys().find(|b| **b != ahead).expect("the follower's");
+    println!("born at {two:?}");
+    let follow = std::thread::spawn(move || {
+        let said = follower.act("souls:follow", Some(ahead), BTreeMap::new());
+        (follower, said)
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    let said = leader.walk(ground, (100.6, 109.0));
+    println!("the leader's walk: {said:?}");
+    said.expect("the leader arrives");
+    std::thread::sleep(Duration::from_secs(12));
+    let all = tracks(&dir);
+    for (who, body) in [("the leader", ahead), ("the follower", behind)] {
+        let track = &all[&body];
+        println!("{who}: {} rows: {track:.2?}", track.len());
+        let end = *track.last().unwrap();
+        assert!(
+            court(end) == Some(1) && end.1 > 104.0,
+            "{who} is north of the net: {end:?}"
+        );
+        // Where it came past the net's line, between two rows.
+        let past = track.windows(2).find(|w| w[0].1 < 103.5 && w[1].1 >= 103.5);
+        let [a, b] = past.expect("it came past the net")[..] else {
+            unreachable!("two rows")
+        };
+        let x = a.0 + (b.0 - a.0) * (103.5 - a.1) / (b.1 - a.1);
+        println!("{who} came past the net at x {x:.2}");
+        assert!(
+            (4.3..6.0).contains(&(x - 99.5).abs()),
+            "{who} went round the net's end, inside the fence: x {x:.2}"
+        );
+    }
+    if follow.is_finished() {
+        println!("the follow ended: {:?}", follow.join().unwrap().1);
+    }
+}

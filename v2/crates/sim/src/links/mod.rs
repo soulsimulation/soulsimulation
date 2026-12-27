@@ -78,7 +78,9 @@ pub mod turns;
 /// asks for it by name: [`Building::read_with_room`], and a town built with `Town::new_reading(.., true)`.
 pub const WHOLE_BODY: bool = false;
 
-use crate::ground::scene::{About, DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
+use crate::ground::scene::{
+    About, DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform,
+};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, Piece, SQUARE, Scene, Turn, cut_floor};
 use replica::effects::{
@@ -88,7 +90,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
-use replica::tree::{Rules, Tree};
+use replica::tree::{NodeRef, Rules, Tree};
 use replica::world_model::plain;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,6 +98,32 @@ use std::sync::Arc;
 
 /// A door's field: 1 open, 0 shut (N1's `F_OPEN`).
 pub const F_OPEN: u64 = 6;
+
+/// The field of the door `door` that says whether it stands open. A gate that is a doorway by itself (#11141) holds its
+/// doorway's row too (`ground::scene::F_DOORWAYS`), which names the field after its height; any other has [`F_OPEN`].
+pub fn opens_by(door: &NodeRef<'_>) -> u64 {
+    fn list(v: Option<&Value>) -> &[Value] {
+        match v {
+            Some(Value::Array(rows)) => rows,
+            _ => &[],
+        }
+    }
+    let f = door.fields();
+    let stands_in = f.get(&F_OPEN_DOOR_LINK);
+    let mut rows = list(f.get(&F_DOORWAYS)).iter().map(|r| list(Some(r)));
+    let own = rows.find(|r| stands_in.is_some() && r.first() == stands_in);
+    match own.and_then(|r| r.get(7)) {
+        Some(Value::Uint(field)) => *field,
+        _ => F_OPEN,
+    }
+}
+
+/// Whether the door `door` of `tree` is shut; one that is gone counts as shut.
+pub fn door_shut(tree: &Tree, door: Id) -> bool {
+    let n = tree.handle(door).and_then(|h| tree.node(h));
+    n.is_none_or(|n| n.fields().get(&opens_by(&n)) != Some(&Value::Uint(1)))
+}
+
 /// A floor's stairs, ramps and ladders (N1's `F_STAIRS`): `[[link, kind, to, width, y0, y1, [[x, z] …], holds?] …]` mm;
 /// `holds` a ladder's rungs `[[x, y, z] …]`, foot to top, when its entry gives them (#5563).
 pub const F_STAIRS: u64 = 21;
@@ -355,7 +383,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
     let mut found: Vec<(usize, Vec<Link>)> = std::thread::scope(|s| {
         let parts: Vec<_> = (0..threads)
             .map(|t| {
-                s.spawn(move || {
+                crate::threads::part(s, move || {
                     (t..bs.len())
                         .step_by(threads)
                         .map(|i| (i, steps_from(bs, i)))
@@ -365,7 +393,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
             .collect();
         parts
             .into_iter()
-            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .flat_map(crate::threads::Part::join)
             .collect()
     });
     found.sort_by_key(|(i, _)| *i);
@@ -1687,7 +1715,8 @@ impl Doors {
             let n = tree
                 .node(tree.handle(door).ok_or_else(|| gone(door))?)
                 .ok_or_else(|| gone(door))?;
-            if n.fields().get(&F_OPEN) == Some(&Value::Uint(1)) {
+            let field = opens_by(&n);
+            if n.fields().get(&field) == Some(&Value::Uint(1)) {
                 continue;
             }
             let audience = n.audience();
@@ -1703,7 +1732,7 @@ impl Doors {
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Set {
                         node: door,
-                        field: F_OPEN,
+                        field,
                         to: Value::Uint(1),
                         by: None,
                     },

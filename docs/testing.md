@@ -318,7 +318,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 `content/asks/`, `content/moves/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
 bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
-entry tests and the form-rules tests). A change under `packages/form-rules/src/` also
+entry tests and the form-rules tests). A change under `content/kinds/` also runs `client-cli`, which pins a hash of
+Eden's exported facts (#11205). A change under `packages/form-rules/src/` also
 keeps `types-web` and the `web-*` legs, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
 and the usual path map decides; a changelog fragment beside other files selects nothing itself (since 21 Nov; before,
 it read as an unmapped path and every PR with a fragment ran every job). `content/kinds` and `content/moves` also run
@@ -363,8 +364,9 @@ measured on one hosted run (`test-leg-durations.json`); a missing or stale entry
 or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
-`soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
+`soul-tools`, with the tools' own tests one and a half to two minutes hosted. It is picked by its own paths (`tools/soul-runtime`,
+`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and
+`apps/web/test`, which the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through
 `ci-ok`.
 
 **Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands

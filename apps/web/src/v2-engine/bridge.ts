@@ -23,6 +23,7 @@ import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from '
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
 import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
+import { roomOf } from './sleeper-room.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -31,6 +32,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
@@ -182,6 +184,11 @@ export const CHUNK = 10;
 export const PLAY_DELAY = 12;
 /** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
 export const LATE_PART_MS = 600;
+/** #11134: what stands within this of a place that hangs may be in its way (a wall's middle is far from its end), µm; and what is
+ *  lower than this is under it, mm. */
+const FAR_UM = 12_000_000, LOW_MM = 250;
+/** Where in its beat a place that hangs starts, 0 to 1, from its name: the same on every page, another for the place beside it. */
+const startOf = (name: string) => { let h = 2166136261; for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619); h = Math.imul(h ^ h >>> 16, 0x85ebca6b); h = Math.imul(h ^ h >>> 13, 0xc2b2ae35); h ^= h >>> 16; return +((h >>> 0) / 2 ** 32).toFixed(4); };
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
@@ -202,6 +209,12 @@ const handIn = (look: Record<string, unknown> | undefined, slot: number | null |
 /** #11237: how high a body of 1.75 m holds a hand out to another, mm: standing over its ground, sitting over its seat; and how far
  *  each of the two hands is from the middle of the thing between them. */
 const MEET_UP = { stands: 1050, sits: 450, side: 40 };
+/** #11263: the same for two who greet each other, by the activity drawn: their palms or fists meet in the middle. As MEET_UP a
+ *  listed stand-in: the world says who, when and with which hand, not how high. */
+const GREET_UP: Readonly<Record<string, typeof MEET_UP>> = { handshake: { stands: 1000, sits: 400, side: 0 }, 'high-five': { stands: 1700, sits: 1100, side: 0 }, 'fist-bump': { stands: 1150, sits: 550, side: 0 } };
+/** How high the hand of a body of 1.75 m gets with another before it, mm over the ground, and over a seat: two of unequal height meet
+ *  no higher than the smaller one reaches. */
+const HAND_TOP = { stands: 1820, sits: 960 };
 /** How tall a body is drawn, as a share of 1.75 m: its look's `height`; 1 for a look that names none. */
 const tallOf = (look: Record<string, unknown> | undefined): number => {
   const h = (look?.params as { height?: unknown } | undefined)?.height;
@@ -438,6 +451,10 @@ export class V2Bridge {
       const touch = !g || !m.target || m.target === m.body || !m.contact ? null
         : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
       if (g && touch) g.touch = touch;
+      // #11263: where the two meet; none for one who is on something under way, whom a place in the world would stay behind
+      const goes = (id: string) => { const n = this.nodes.get(id); return this.aboard(id) || !!n && n.slot !== null && (this.onCourseFrame(n.parent, n.slot) || this.places.has(seatKey(n.parent ?? '', n.slot))); };
+      const greet = g?.meets && !goes(m.body) && !goes(m.target!) && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];
+      if (meet) g!.meets!.at = [meet[0] / 1000, meet[2] / 1000, meet[1] / 1000];
       // A later target/ancestor pose in this part cannot supply a point's earlier arm bearing.
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
@@ -698,13 +715,14 @@ export class V2Bridge {
    *  The world keeps a held thing at its holder's own point, on the ground: no place for a hand to go to. So they meet halfway
    *  between the two, at the height the two hold a hand out (MEET_UP), each on its own side of the thing. A listed stand-in:
    *  the world says who gives, who takes and when. Null while the page has not placed them both. */
-  private handsMeet(giver: string, taker: string, t: number): [giver: [number, number, number], taker: [number, number, number]] | null {
+  private handsMeet(giver: string, taker: string, t: number, meet = MEET_UP): [giver: [number, number, number], taker: [number, number, number]] | null {
     const [a, b] = [giver, taker].map((id) => {
-      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat;
-      return p && { x: p[0], z: p[2], up: p[1] + (seat && !seat.ride ? seat.height + MEET_UP.sits * tallOf(track!.drawn?.drawn.look) : MEET_UP.stands * tallOf(track!.drawn?.drawn.look)) };
+      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat, tall = tallOf(track?.drawn?.drawn.look);
+      const how = seat && !seat.ride ? 'sits' : 'stands', over = p && p[1] + (how === 'sits' ? seat!.height : 0);
+      return p && { x: p[0], z: p[2], up: over! + meet[how] * tall, top: over! + HAND_TOP[how] * tall };
     });
     if (!a || !b) return null;
-    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, MEET_UP.side / (Math.hypot(dx, dz) || 1)), up = (a.up + b.up) / 2;
+    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, meet.side / (Math.hypot(dx, dz) || 1)), up = Math.min((a.up + b.up) / 2, a.top, b.top);
     const on = (k: number): [number, number, number] => [a.x + dx * k, a.z + dz * k, up];
     return [on(0.5 - side), on(0.5 + side)];
   }
@@ -1061,6 +1079,14 @@ export class V2Bridge {
           const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
           seat.levers = { at: [[m(a[0]), m(a[1])], [m(b[0]), m(b[1])]], seat: [row[1] / 1000, (row[2] - high) / 1000, row[3] / 1000, (row[4] ?? 0) / 180_000 * Math.PI], ...(declared.thick ? { r: declared.thick / 1000 } : {}), thing: frame, pulls: (t) => goesAt(this.places.get(frame), t) };
         }
+        // #11134: and goes to and fro with it, if the place hangs, as far as there is room
+        if (declared?.hang && row) {
+          const h = declared.hang, side = Math.abs(Math.sin((row[4] ?? 0) / 180_000 * Math.PI)) > .7, aside = (h.axis === 'x') === side; let read = -1, was = SWUNG, now = SWUNG;
+          seat.hang = { pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, under: h.under / 1000, phase: startOf(`${thing.id}/${slot}`), ...(seat.holds && h.held ? { held: true as const } : {}), ...(aside ? { aside: true as const } : {}),
+            // (what stands there is read again once a second of the world, not at each step; the room goes from what it was to that in this second, so a
+            // thing put there or driven past does not make it jump)
+            most: (t) => { const s = Math.floor(t / 1e6); if (s !== read) { const room = Math.min(SWUNG, this.roomToSwing(thing, h, aside)); was = read < 0 ? room : now; now = room; read = s; } const m = was + (now - was) * (t / 1e6 - s); return m < SWUNG ? m : Infinity; } };
+        }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
@@ -1086,6 +1112,26 @@ export class V2Bridge {
     t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(atSlot ? { atSlot: true as const } : {}), ...(on ? { on } : {}) });
     this.recordStandingSample(id, frame, slot, at);
   }
+
+  /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
+   *  before or behind it, by its kind's measures; what hangs too comes to meet it, so the way between two is shared. What is round it or
+   *  over it (its own frame, a roof, the ground it stands on) is not in its way. */
+  private roomToSwing(thing: NodeRec, h: NonNullable<BodySlot['hang']>, aside: boolean): number {
+    let most = Infinity; const back = [thing.rot[0] / Q, -thing.rot[1] / Q, -thing.rot[2] / Q, -thing.rot[3] / Q] as Mat['q'], along: 0 | 2 = h.axis === 'x' ? 2 : 0, over: 0 | 2 = h.axis === 'x' ? 0 : 2;
+    for (const n of this.nodes.childrenOf(thing.parent)) {
+      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
+      const at: number[] = rotate(back, [n.pos[0] - thing.pos[0], n.pos[1] - thing.pos[1], n.pos[2] - thing.pos[2]]).map((v) => v / 1000), base = at[1], top = base + size[1];
+      if (top < LOW_MM || base > h.pivot[1]) continue;
+      const q = mul(back, [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q]), x = rotate(q, [1, 0, 0]), z = rotate(q, [0, 0, 1]), half = (i: 0 | 2) => Math.abs(x[i]) * size[0] / 2 + Math.abs(z[i]) * size[2] / 2;
+      const far = Math.abs(at[along] - h.pivot[along]), beside = Math.abs(at[over] - h.pivot[over]) - half(over); if (beside < 0 && far < half(along)) continue;
+      const w = inTheWay(Math.max(0, beside) / 1000); if (w <= 0) continue;
+      const room = (this.hangs(n) ? Math.min(far / 2, far - half(along)) : far - half(along)) / 1000, may = roomAngle(h.under / 1000, room, aside);
+      most = Math.min(most, w >= 1 ? may : may + (SWUNG - Math.min(SWUNG, may)) * (1 - w));
+    }
+    return most;
+  }
+  /** Whether a place of `n` hangs. */
+  private hangs(n: NodeRec): boolean { return !!(this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.some((s) => s.hang); }
 
   private recordStandingSample(id: string, frame: string, slot: number | null, at: number): void {
     const n = this.nodes.get(id);
@@ -1149,8 +1195,8 @@ export class V2Bridge {
           // (who came since has kept nobody standing: only where a body is known to have stood then)
           for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
             if (!at || Math.abs(at.p[1] - x.p[1]) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
-            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
-          const faces = facesFor(p, faced(b, s.from), around); if (faces !== null) rest = { ...rest, sits: true, faces };
+            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!, roomOf(o.look, o.entity).asleep) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
+          const faces = facesFor(p, faced(b, s.from), around, roomOf(b.look, b.entity)); if (faces !== null) rest = { ...rest, sits: true, faces };
         }
       }
       rest = { ...rest, to: s.to }; this.rests.set(key, rest); b.rests = [...b.rests ?? [], rest];
