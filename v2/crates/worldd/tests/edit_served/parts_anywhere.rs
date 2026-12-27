@@ -201,7 +201,9 @@ pub(super) fn goes_up_beside(
     for (k, h) in (0i64..).zip(&mut hands) {
         // Each has its body from its first intent on.
         let k = k as usize;
-        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k)).copied().unwrap();
+        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k))
+            .copied()
+            .unwrap();
         h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} to its place: {got:?}");
@@ -453,7 +455,10 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
                 continue;
             };
             let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
-            sizes.insert(field(&entry, "kind").to_owned(), [0, 1, 2].map(|i| mm(&b[i])));
+            sizes.insert(
+                field(&entry, "kind").to_owned(),
+                [0, 1, 2].map(|i| mm(&b[i])),
+            );
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
