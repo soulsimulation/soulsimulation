@@ -1435,6 +1435,12 @@ fn i9142_six_alike_build_and_take_down_from_before() {
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_alike_build_and_take_down_from_the_left() {
+    up_and_down_from("9142-alike-left", &FROM_LEFT);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
 fn i9142_six_alike_build_and_take_down_from_behind() {
     up_and_down_from("9142-alike-behind", &FROM_BEHIND);
 }
