@@ -56,7 +56,8 @@ export type Dims = {
 };
 
 export type Style = 'knees' | 'hips' | 'up' | 'walk' | 'lean' | 'stand';
-export type Target = { f: number; up: number; lat: number };
+/** `side`: whose shoulder reaches for it (1 right, -1 left), if not the one on its own side of the body. */
+export type Target = { f: number; up: number; lat: number; side?: 1 | -1 };
 export type Posture = { drop: number; bend: number; rise: number; kneel: number };
 export const NEUTRAL: Posture = { drop: 0, bend: 0, rise: 0, kneel: 0 };
 
@@ -163,7 +164,7 @@ const FAR_BEND = 15 * DEG, FAR_IN = 0.32;
 /** How far ahead of where a bend has them (`back`, m) the hips are of a body that goes `far`. */
 export const farIn = (back: number, far: number) => back * Math.min(1, far) + FAR_IN * Math.max(0, far - 1);
 function bendFor(d: Dims, t: Target, least: number, most: number, turns: number, far = 0): { bend: number; short: number } {
-  const side = t.lat >= 0 ? 1 : -1;
+  const side = t.side ?? (t.lat >= 0 ? 1 : -1);
   const past = (bend: number) => {
     const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = turns * reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
     return Math.hypot(t.f - s.f - (far > 0 ? farIn(s.back, far) : 0) - on * Math.cos(bend), t.up - s.up + on * Math.sin(bend), t.lat - side * d.shHalf * Math.cos(turn)) - REACH_ARM * d.armLen;
