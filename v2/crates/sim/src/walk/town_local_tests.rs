@@ -5698,7 +5698,8 @@ fn with_lodge(text: &str, (x, z): (i64, i64)) -> String {
         r#"{{"ref": "core-lodge@1", "hash": "{}", "name": "core:lodge", "form": "point"}}"#,
         replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-lodge@1"))
     );
-    let rect = |x: i64, z0: i64, z1: i64| format!("[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]");
+    let rect =
+        |x: i64, z0: i64, z1: i64| format!("[[-{x},{z0}],[{x},{z0}],[{x},{z1}],[-{x},{z1}]]");
     let inside = rect(4280, -2780, 2780);
     let at = format!("[{}, 0, {}, 0]", x * 1000, z * 1000);
     let thing = format!(
