@@ -23,8 +23,8 @@
 //!   after each, with every seat halfway between two declared points (its own and the one before), so at the bottom of a
 //!   wheel two gondolas stand at the platform together. A level one's riders all get on and off wherever it stands, so it
 //!   stands once, [`RING_STOP`], with every seat at its own declared point, where its thing is made with them (#11118),
-//!   and then goes [`RING_ROUNDS`] times round without a stop (#11280). Points evenly round a circle are gone round on that
-//!   circle ([`Circle`]), in short straight pieces, a level ring's seats turning with it as their courses' headings say:
+//!   and then goes [`RING_ROUNDS`] times round without a stop (#11280). Points evenly round a circle are gone round on
+//!   that circle ([`Circle`]), in short straight pieces, a level ring's seats turning with it as their courses' headings say:
 //!   each how far it has turned from where it is declared. Points on no circle are gone between by straight ways.
 //! - **Where riders get on and off.** A station is a stop of the seat's run where its height over the floor under its
 //!   stand point (the ride's stop there across and back; the seat's own round a ring, the platform) is within the
@@ -133,8 +133,9 @@ pub fn course(
     Some(c)
 }
 
-/// How long a ride's seats stand at each stop of their run (N14; a level ring's: [`RING_STOP`]), µs: long enough for a rider to walk to a cable car's
-/// valley station from beside it and sit, short enough that a big wheel's sixteen steps take under an hour.
+/// How long a ride's seats stand at each stop of their run (N14; a level ring's: [`RING_STOP`]), µs: long enough for a
+/// rider to walk to a cable car's valley station from beside it and sit, short enough that a big wheel's sixteen steps
+/// take under an hour.
 pub const SEAT_STOP: Micros = 180_000_000;
 /// How long a level ring stands before it goes round again (#11280), µs: long enough to walk up to it from beside it and
 /// sit, short enough that whoever sits is soon going round.
@@ -570,6 +571,7 @@ pub fn seat_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::courses::Table;
     use replica::rules::json::parse;
     use replica::time::Micros;
 
@@ -832,9 +834,9 @@ mod tests {
         assert!(aside <= 8_000, "{aside} µm off the turned ring");
     }
 
-    /// #11280: whoever sits on a level ring goes round. From any moment at which a seat may be boarded, it is turning within
-    /// half a minute, all seats together; it then goes all the way round without a stop, and it turns for a third of the
-    /// time at least. The shipped ring stood 3 minutes at each of six places, 2.5 s of turning between.
+    /// #11280: whoever sits on a level ring goes round. From any moment at which a seat may be boarded, it is turning
+    /// within half a minute, all seats together; it then goes all the way round without a stop, and it turns for a third
+    /// of the time at least. The shipped ring stood 3 minutes at each of six places, 2.5 s of turning between.
     #[test]
     fn i11280_whoever_sits_on_a_level_ring_goes_all_the_way_round() {
         let c = entry("carousel.json");
@@ -852,7 +854,7 @@ mod tests {
             if still[0] {
                 stood += 50_000;
                 longest = longest.max(stood);
-                most = most.max(turned);
+                most = most.max(turned.abs());
                 turned = 0;
             } else {
                 stood = 0;
@@ -862,7 +864,7 @@ mod tests {
         }
         println!("#11280: a lap of {period} µs, {longest} µs of it standing, {most} millidegrees between");
         assert!(longest <= 30_000_000, "it stands {longest} µs");
-        assert!(most.abs() >= 350_000, "it goes {most} millidegrees round");
+        assert!(most >= 350_000, "it goes {most} millidegrees round");
         assert!(3 * (period - longest) >= period, "{longest} of {period} µs standing");
     }
 
