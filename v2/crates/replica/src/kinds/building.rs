@@ -364,8 +364,8 @@ pub fn check(entry: &Json, bounds: Option<[i64; 3]>) -> No {
     };
     if let Some((w, _)) = all.iter().find(|(w, _)| !LISTS.contains(&w.as_str())) {
         return no(format!(
-            "{KEY}.{} is nothing a creator's building says; it says {}, its walls are geometry.solids_mm and its seats \
-             the record's slots",
+            "{KEY}.{} is nothing a creator's building says; it says {}, its walls are geometry.solids_mm and where \
+             a body sits or lies is the record's slots",
             short(w),
             LISTS.join(", ")
         ));
