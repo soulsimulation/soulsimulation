@@ -123,6 +123,24 @@ fn a_rule_makes_every_walk_faster_in_the_rain_and_none_in_clear_weather() {
     dry.w.world.stop();
 }
 
+/// On a server that runs rules, a world that asks for none is the one it is on any other, byte for byte.
+#[test]
+fn a_world_that_asks_for_no_rule_writes_what_it_writes_anywhere() {
+    let (facts, entries, _) = walled_yard();
+    let world = (facts.as_str(), entries.as_slice());
+    let walked = |own: Option<Start>| {
+        let mut p = Paced::start_with(world, 2, |cfg| cfg.addons = own);
+        p.walked(0, 36_000_000 - FAR, -20_000_000);
+        p.sat_down(1, "chair");
+        p.w.bytes()
+    };
+    let none = Start {
+        asked: Wishes::new(),
+        ..rules("none", CLEAR, None)
+    };
+    assert!(walked(Some(none)) == walked(None));
+}
+
 /// Asked once, as the act starts: a walk that begins where the rule hurries keeps that pace to its end, 8 m into the part
 /// where it doesn't; and the walk back, which begins there, goes at the world's own all the way.
 #[test]
