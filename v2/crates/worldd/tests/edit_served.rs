@@ -4400,6 +4400,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/does_nothing.rs"]
+mod does_nothing;
 #[path = "edit_served/driven_ground.rs"]
 mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]

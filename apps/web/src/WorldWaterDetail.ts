@@ -183,15 +183,21 @@ export type WaterSwimmer={id:string;root:THREE.Object3D|null;p:readonly [number,
 const SWIM=/swim|tread|wade|float|paddle/;
 /** Water bodies drawn as flat surfaces: named water meshes whose world bounds are (nearly) level. */
 const WATER_NAME=/water|lake surface|river surface|entity-sea|calmlake/i,NOT_WATER=/ bed\b|bed ;|riverreach bed|calmlake bed|fountain|basin|falls|waterfall|bank|shore appearance/i;
-export function findWaterRegions(root:THREE.Object3D):WaterRegion[]{
+export function findWaterRegions(root:THREE.Object3D,of=''):WaterRegion[]{
  const out:WaterRegion[]=[],box=new THREE.Box3();
  root.traverseVisible(o=>{const mesh=o as THREE.Mesh;if(!mesh.isMesh||!mesh.geometry)return;
-  const names=`${mesh.name} ${mesh.parent?.name??''}`;if(!WATER_NAME.test(names)||NOT_WATER.test(names))return;
+  const names=`${mesh.name} ${mesh.parent?.name??of}`;if(!WATER_NAME.test(names)||NOT_WATER.test(names))return;
   if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
   const sx=box.max.x-box.min.x,sz=box.max.z-box.min.z,sy=box.max.y-box.min.y;
   if(sy>.25||Math.max(sx,sz)<1.5||!Number.isFinite(sx+sz))return;  // sloped rivers and tiny basins are out of scope
   out.push({minX:box.min.x,minZ:box.min.z,maxX:box.max.x,maxZ:box.max.z,level:box.max.y,mesh});});
  return out;
+}
+/** Water has its ripples from the moment it is made, by the same rule as the scan: found by the scan, up to 3 s later, it had its
+ * shader programs built twice, once without them and once more with them. `of`: the name of what the mesh will be part of. */
+export function detailFromTheStart(mesh:THREE.Mesh,of=''):void{
+ if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('water')==='0')return;  // ?water=0, as in LiveWorld.tsx
+ for(const r of findWaterRegions(mesh,of))for(const m of ([] as THREE.Material[]).concat(r.mesh!.material))patchWaterSurface(m);
 }
 const probe=new THREE.Raycaster(),down=new THREE.Vector3(0,-1,0),from=new THREE.Vector3();
 /** Is this point in the water: below a drawn water surface that lies directly above it (recorded contact, never

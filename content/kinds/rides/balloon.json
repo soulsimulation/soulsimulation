@@ -63,11 +63,13 @@
         {"kind":"capsule","at":[1472,6800,-2556],"r":120,"h":1300,"segments":5,"tint":"stripe"},
         {"kind":"extrude","at":[0,20,0],"polygon":[[-630,-630],[630,-630],[630,630],[-630,630]],"h":960,"tint":"basket"},
         {"kind":"extrude","at":[0,1000,0],"polygon":[[-670,-670],[670,-670],[670,670],[-670,670]],"h":40,"tint":"rim"},
-        {"kind":"cyl","at":[-510,2150,-510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":44977},
-        {"kind":"cyl","at":[510,2150,-510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":-44977},
-        {"kind":"cyl","at":[-510,2150,510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":134989},
-        {"kind":"cyl","at":[510,2150,510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":-134989},
-        {"kind":"cyl","at":[0,2600,0],"r":250,"h":600,"segments":6,"tint":"burner","glow":500,"role":"flame"}
+        {"kind":"cyl","at":[-507,2192,-507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":44977},
+        {"kind":"cyl","at":[507,2192,-507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":-44977},
+        {"kind":"cyl","at":[-507,2192,507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":134989},
+        {"kind":"cyl","at":[507,2192,507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":-134989},
+        {"kind":"cyl","at":[0,2600,0],"r":250,"h":600,"segments":6,"tint":"burner","glow":500,"role":"flame","pivot":[0,2300,0]},
+        {"kind":"box","at":[0,2285,0],"size":[1411,30,30],"yaw":45000,"round":0,"tint":"rope"},
+        {"kind":"box","at":[0,2285,0],"size":[1411,30,30],"yaw":-45000,"round":0,"tint":"rope"}
       ],
       "round": 20,
       "palette": {"env":"#e8643a","stripe":"#f1c84b","basket":"#b08b5a","rim":"#6e4a30","rope":"#5a4632","burner":"#ffb36a"},

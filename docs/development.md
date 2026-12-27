@@ -301,14 +301,17 @@ v2/tools/dev/run.sh --copy mine.souls.json
 Its things stand where the file has them, each by this checkout's entry for its kind. The kinds and activities its
 creator made come with it, under the names they have there and with the models uploaded for them: a Soul uses them, and
 `<folder>/god` can change them and make more. A file an older client wrote has no models; its
-kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one.
+kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one:
+the copy's page loads it, and any music, from the web.
 Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
 To keep what you built in a throwaway copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short
 name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
-`node ~/.souls/soul.mjs god import mine.souls.json` then builds it in the served world your client is paired with. Take
-an empty world for that: into the one a copy came from, everything would be built once more beside what stands there.
-It stops at a thing whose kind that world does not have, says which, and how far it got.
+`node ~/.souls/soul.mjs god import mine.souls.json --dry` says what would come into the served world your client is
+paired with and what would stay away; without `--dry` it is built there. In an empty world it comes with its land. In one
+that has things already, they stay as they are, land included: the file's come in beside them, and one that stands there
+already isn't built twice. What can't stand there is left out and named, and one `god undo --build` takes the whole import
+back. With a thing of a kind that world does not have, nothing is built until you say `--without-them`.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
