@@ -7,7 +7,6 @@
   {"rule":"ends in open ground","thing":"walk-cliff-village-windmill-west","at":[259,92],"m":2.11},
   {"rule":"ends in open ground","thing":"walk-old-6to8-n6","at":[142,-96],"m":2.72},
   {"rule":"ends in open ground","thing":"walk-old-9to10-n7","at":[215,-148],"m":6.48},
-  {"rule":"ends in open ground","thing":"walk-region-canal-quarter-allotments","at":[110,10],"m":2.83,"why":"Leads into the vines and the plots, and ends among them."},
   {"rule":"ends in open ground","thing":"walk-region-vineyard-vines","at":[49,-111],"m":20.89,"why":"Leads into the vines and the plots, and ends among them."},
   {"rule":"ends in open ground","thing":"walk-set-149","at":[-116,-52],"m":2.45},
   {"rule":"ground over a floor","thing":"campus-residence-2","at":[15.2,-123],"m":0.2,"why":"The house stands into a slope: mending it moves the house or the ground (#10066, 12)."},
@@ -22,8 +21,8 @@
   {"rule":"in a path","thing":"canal-east-home-6-roof-planter","by":"land-canal-east-quay","at":[146.7,4.2],"m":1.38,"why":"Stands on the quay in line with its trees."},
   {"rule":"in a path","thing":"eden-house-3-roof-stairs","by":"land-commons-garden-gate","at":[25.4,31],"m":0.86,"why":"An outside stair that comes down onto the path it is reached from."},
   {"rule":"in a path","thing":"market-street-shop-6-roof-stairs","by":"land-old-town-south-walk","at":[143.5,93.7],"m":1.07,"why":"An outside stair that comes down onto the path it is reached from."},
-  {"rule":"in a path","thing":"seafront-hotel-1-roof-stairs","by":"land-resort-promenade","at":[115.8,132.5],"m":1.13,"why":"An outside stair that comes down onto the path it is reached from."},
-  {"rule":"in a path","thing":"seafront-hotel-2-roof-stairs","by":"land-resort-promenade","at":[130.4,132.5],"m":0.96,"why":"An outside stair that comes down onto the path it is reached from."},
+  {"rule":"in a path","thing":"seafront-hotel-1-roof-stairs","by":"land-resort-promenade","at":[116.8,132.5],"m":0.56,"why":"An outside stair that comes down onto the path it is reached from."},
+  {"rule":"in a path","thing":"seafront-hotel-2-roof-stairs","by":"land-resort-promenade","at":[131,132.5],"m":0.55,"why":"An outside stair that comes down onto the path it is reached from."},
   {"rule":"in a path","thing":"south-avenue-tree-1","by":"land-south-avenue","at":[-28.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
   {"rule":"in a path","thing":"south-avenue-tree-2","by":"land-south-avenue","at":[-20.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
   {"rule":"in a path","thing":"south-avenue-tree-3","by":"land-south-avenue","at":[-12.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
@@ -54,12 +53,7 @@
   {"rule":"over the ground","thing":"walk-old-7-3","at":[145.5,63.5],"m":0.32},
   {"rule":"over the ground","thing":"walk-river-bank-groves","at":[-239.2,-21.8],"m":0.3},
   {"rule":"path in a building","thing":"land-alpine-switchback","by":"alpine-chalet-2","at":[-25.1,-242.4],"m":0.39,"why":"The ground is cut to this path's shape; another path needs another ground."},
-  {"rule":"path in a building","thing":"land-alpine-switchback","by":"alpine-chalet-4","at":[-23.1,-228.7],"m":0.68,"why":"The ground is cut to this path's shape; another path needs another ground."},
-  {"rule":"path in a building","thing":"land-crossroads-link","by":"hillside-home-14","at":[244.3,-17.2],"m":2.16,"why":"No level way past it: the hillside drops in steps between the houses, so a new line would lie under the grass in places (#10066, 7)."},
-  {"rule":"path in a building","thing":"land-crossroads-link","by":"region-east-crossroads-petrol-station","at":[271.1,-11.1],"m":2.9,"why":"No level way past it: the hillside drops in steps between the houses, so a new line would lie under the grass in places (#10066, 7)."},
-  {"rule":"path in a building","thing":"land-east-promenade","by":"eden-dome","at":[103.2,32.3],"m":0.49,"why":"The promenade is redrawn with the sports courts (#10013)."},
-  {"rule":"path in a building","thing":"land-east-promenade","by":"int-cafe","at":[103.6,21.4],"m":1.27,"why":"The promenade is redrawn with the sports courts (#10013)."},
-  {"rule":"path in a building","thing":"land-east-promenade","by":"int-music-room","at":[103.2,55.8],"m":0.39,"why":"The promenade is redrawn with the sports courts (#10013)."}
+  {"rule":"path in a building","thing":"land-alpine-switchback","by":"alpine-chalet-4","at":[-23.1,-228.7],"m":0.68,"why":"The ground is cut to this path's shape; another path needs another ground."}
  ],
  "eden-district": [
   {"rule":"ends in open ground","thing":"eden-housing","at":[20,21.5],"m":5.45}
