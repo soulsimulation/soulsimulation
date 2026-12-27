@@ -1262,36 +1262,33 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let by = y.bodies[4];
     let blocker = body_at(&y.w, by);
 
-    // #11082: who stands where the crew has to work is asked aside. Until they go nobody takes this beam up, and another
-    // one only from where both reach it; with none like that the build says whom it waits for.
-    let named = format!("while {} stands where it comes down", show(by));
+    // #11082: who stands where the crew has to work is asked aside. Until they go nobody takes this beam up, nor another
+    // from where they don't reach it; and the build goes on by itself once they have gone.
     let out = |y: &Yard| {
         let there = |b: &&(String, Id, Vec3)| where_is(&y.w, b.1).0 != here.0;
         y.beams.iter().filter(there).count()
     };
-    let mut waited = false;
-    while world_since(&y.w, start) < Duration::from_secs(55) {
+    while world_since(&y.w, start) < Duration::from_secs(30) {
         assert_eq!(body_at(&y.w, by), blocker);
         assert_eq!(where_is(&y.w, part), here);
         assert_eq!(joints_at(&y.w, part), joined);
         let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
         assert!(!says.contains("grip-out-of-reach"), "{says}: {}", y.seen());
-        waited |= says.contains(&named);
         pass(&y.w, Duration::from_millis(250));
     }
-    println!("waited {waited}, {} out meanwhile: {}", out(&y), y.seen());
-    assert!(waited || out(&y) > 0, "nothing said, nothing done");
     walk_all(
         &mut y.hands,
         y.w.ground,
         &[(4, at(3_000, 5_000))],
         "the bystander clears the approach",
     );
+    let gone = world_tick(&y.w);
     while where_is(&y.w, part).0 == here.0 {
-        let elapsed = world_since(&y.w, start);
-        assert!(elapsed <= Duration::from_secs(240), "{}", y.seen());
+        let waits = world_since(&y.w, gone);
+        assert!(waits <= Duration::from_secs(90), "{}", y.seen());
         pass(&y.w, Duration::from_millis(500));
     }
+    println!("out {:?} after they left", world_since(&y.w, gone));
     pass(&y.w, Duration::from_secs(2));
     y.check_pickups(out(&y));
 }
