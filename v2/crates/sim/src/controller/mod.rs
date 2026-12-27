@@ -3454,7 +3454,7 @@ mod class_tests {
         assert!(c.step(&surfaces, 50_000, at + 50_000).refused.is_empty());
         assert!(c.body(id).unwrap().pose.position.x > x);
         // A changed admission still refuses by its existing name, never as walked on.
-        c.bodies.get_mut(&id).unwrap().moved.pose.position.y += 1;
+        c.bodies.get_mut(&id).unwrap().moved.pose.position.y += crate::ground::STEP * 1000 + 1;
         assert_eq!(
             c.certify_or_walked(&again).unwrap_err().name,
             "edit.body-stale"
