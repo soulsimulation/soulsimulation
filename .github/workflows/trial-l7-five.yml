@@ -1,0 +1,25 @@
+# Trial, never merged: some rows on some commits.
+name: trial l7 five
+on: { push: { branches: [trial/l7-five] } }
+permissions: { contents: read }
+concurrency: { group: trial-l7-five, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', L7_STORY: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        head: [ { name: before, ref: bc038999e1e9f700605934b6a2e69ef0c793ecc8 } ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.head.ref }}' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; rc=0; cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tail -3
+          for r in i9201_a_body_by_the_end i9242_a_crew_whose_ways i9242_a_way_aside i9428_a_way_back_that_is_held_up i9353_the_opening_end; do
+            cargo test -p worldd --test edit_served --locked -- --nocapture --include-ignored --test-threads=1 "$r" > row.log 2>&1 || rc=1
+            echo "== $r"; grep -avE "^start-up|^worldd: |^places|^walk points" row.log | cut -c1-900 | tail -400
+          done; exit $rc
