@@ -2515,7 +2515,7 @@ export class HumanViews {
     if(!act?.lying)v.arms.forEach((arm,i)=>{
       const side=armSide(v,i),r=reaching[side],given=r&&v.given?.[side]!==undefined,has=r&&canonicalHeld?heldIn(side):undefined,by=has?besideAs(v,has.entry.id,has.current):0;
       rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by));
-      closeFist(arm,(round[i]??(has?by*heldHandle(has.current.picture):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
+      gripHandle(arm,(round[i]??(has?by*heldHandle(has.current.picture):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
     });
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
@@ -4040,7 +4040,7 @@ function rollBeside(v: View, arm: Arm, w: number) {
 /** #11345: the fingers and the thumb, by `w`, closed round a handle: further than round a thing in the palm (FIST, a listed stand-in),
  *  and whatever the pose under it does with them. */
 const FIST = 1.9;
-function closeFist(arm: Arm, w: number) {
+function gripHandle(arm: Arm, w: number) {
   if (w <= 0) return;
   const own = arm.rest.slice(1), was = own.map(({ o }) => o.quaternion.clone());
   for (const { o, q } of own) o.quaternion.copy(q);
