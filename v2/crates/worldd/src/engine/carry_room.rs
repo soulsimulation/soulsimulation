@@ -138,6 +138,24 @@ fn dot(a: Vec3, b: Vec3) -> i128 {
         + i128::from(a.z) * i128::from(b.z)
 }
 
+/// How near two bodies' roots come on the plan before they meet, µm. None past what can be counted.
+fn room(a: &Path, b: &Path) -> Option<i64> {
+    (a.size.apart_mm(b.size) * 1000)
+        .checked_add(a.length)?
+        .checked_add(b.length)
+}
+
+/// Whether `b`, which stands still, stays out of the way of `a` wherever that goes within `by` µm of where it is now
+/// on the plan. By the square round it, so one near a corner of that is still counted as near.
+pub(super) fn apart_by(a: &Path, b: &Path, by: i64) -> bool {
+    let Some(room) = room(a, b).and_then(|r| r.checked_add(by)) else {
+        return false;
+    };
+    let ([p, _], [q, _]) = (a.feet, b.feet);
+    let far = |p: i64, q: i64| (i128::from(p) - i128::from(q)).abs() > i128::from(room);
+    far(p.x, q.x) || far(p.z, q.z)
+}
+
 pub(super) fn apart(a: Path, b: Path) -> bool {
     let relative = |i: usize| b.feet[i].minus(a.feet[i]).ok();
     let (Some(p), Some(q)) = (relative(0), relative(1)) else {
@@ -146,10 +164,7 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
     if p.y.min(q.y) >= a.height || p.y.max(q.y) <= -b.height {
         return true;
     }
-    let Some(room) = (a.size.apart_mm(b.size) * 1000)
-        .checked_add(a.length)
-        .and_then(|n| n.checked_add(b.length))
-    else {
+    let Some(room) = room(&a, &b) else {
         return false;
     };
     // A legacy overlap can open up or stand still, never close further along the chord.
