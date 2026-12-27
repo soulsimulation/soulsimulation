@@ -4,12 +4,12 @@
 //! asks only whether anything gets done, whatever the build says meanwhile ([`Engine::holds_still`]). It is counted anew
 //! for each lift of a part, and as anything gets done.
 //!
-//! - **After [`BACK`]** the crew sets its part down where it stands, as some steps do by themselves after a minute, if it
-//!   came [`CAME`] with it and may. Otherwise it carries it, still held, back to where it lay, or else to the nearest
-//!   bare level ground within [`FAR`] that the build does not need, and sets it down there ([`Engine::looks_aside`]). Some steps' own
-//!   way on begins after a minute only ([`crate::assembly::STALLED_CLEARABLE`]), for what may go by itself; whoever looks
-//!   on sees people who stand and hold a part, so this one doesn't wait for it.
-//!   The place is then passed over until something about it changes, longer each time.
+//! - **After [`BACK`]** the crew sets its part down where it stands, if it came [`CAME`] with it and may. Otherwise
+//!   it carries it, still held, back to where it lay, or else to the nearest bare level ground within [`FAR`] that the
+//!   build does not need, and sets it down there ([`Engine::looks_aside`]). Most steps have a way on of their own
+//!   after a minute ([`crate::assembly::STALLED_CLEARABLE`]). That one knows more and goes first: a part carried off
+//!   sooner was one that had almost come to its place. The place is then passed over until something about it changes,
+//!   longer each time.
 //! - **With no such ground** the build says so, once, and its ordinary step goes on being asked each pass, so it goes on
 //!   as soon as that is let. The ground is looked over again after a minute, then after two, four and so on.
 //!
@@ -22,8 +22,9 @@ use super::stands_back::InHand;
 use super::*;
 use crate::assembly::{Stated, minutes_after};
 
-/// How long nothing gets done before the crew carries its part away, µs of world time.
-const BACK: Micros = 30_000_000;
+/// How long nothing gets done before the crew puts its part down, µs of world time: past the minute after which most
+/// steps go another way by themselves ([`crate::assembly::STALLED_CLEARABLE`]).
+const BACK: Micros = 90_000_000;
 /// How far a crew came with its part, µm, for the part to go down where it is: nearer than that it would only be taken up
 /// again from the same place.
 const CAME: i64 = 1_000_000;

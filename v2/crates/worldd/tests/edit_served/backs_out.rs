@@ -38,13 +38,21 @@ fn deck() -> (Plan, Vec<(String, Lies)>) {
     )
 }
 
-/// A floor of six sheets laid side by side on the ground: nothing in it stands, and nothing rests on anything.
-fn floor() -> (Plan, Vec<(String, Lies)>) {
-    let plan = PLANS[3];
-    let lay = [-5_500, 5_500].into_iter();
-    let lay = lay.flat_map(|x| [-1_800, 0, 1_800].map(|z| (x, z, 0)));
-    let lay = (1..).zip(lay).map(|(n, at)| (format!("sheet_{n}"), at));
-    (plan, lay.collect())
+/// Three bents in a row with a rail on each side between them: neither of the two.
+fn pergola() -> (Plan, Vec<(String, Lies)>) {
+    let lay = [
+        ("bent_a", (-3_600, -3_000, 0)),
+        ("bent_b", (3_600, 0, 0)),
+        ("bent_c", (-3_600, 3_000, 0)),
+        ("rail_ab_l", (-5_600, -1_800, 0)),
+        ("rail_ab_r", (5_600, -1_800, 0)),
+        ("rail_bc_l", (-5_600, 1_800, 0)),
+        ("rail_bc_r", (5_600, 1_800, 0)),
+    ];
+    (
+        PLANS[3],
+        lay.map(|(label, at)| (label.to_owned(), at)).to_vec(),
+    )
 }
 
 /// Five builders at `what`, with these switches.
@@ -65,19 +73,19 @@ fn acts(came: &Came) -> usize {
     came.told.get("member.backs-out").copied().unwrap_or(0)
 }
 
-/// The first lift of a rail, of a beam or of a sheet is stopped for good: the crew carries it off, sets it down, and the whole
-/// goes up, with that part too.
+/// The first lift of a rail or a beam is stopped for good: the crew carries it off, sets it down, and the whole goes up,
+/// with that part too.
 #[test]
 fn i11485_a_build_stopped_for_good_sets_its_part_down_and_goes_on() {
     for (tag, what, stops) in [
         ("out-shade", shade(), "3:1"),
         ("out-deck", deck(), "3:1"),
-        ("out-floor", floor(), "3:1"),
+        ("out-pergola", pergola(), "4:1"),
     ] {
         let came = built(tag, what, &[("WORLDD_TEST_STOPS", stops)]);
         assert_eq!(came.set, came.of, "{tag}: {came:?}");
         assert!((1..=3).contains(&acts(&came)), "{tag}: {came:?}");
-        assert!(came.longest <= 150, "{tag}: {came:?}");
+        assert!(came.longest <= 200, "{tag}: {came:?}");
     }
 }
 
@@ -87,7 +95,7 @@ fn i11485_a_tidy_build_never_needs_a_way_out() {
     for (tag, what) in [
         ("tidy-shade", shade()),
         ("tidy-deck", deck()),
-        ("tidy-floor", floor()),
+        ("tidy-pergola", pergola()),
     ] {
         let came = built(tag, what, &[]);
         assert_eq!((came.set, acts(&came)), (came.of, 0), "{tag}: {came:?}");
@@ -100,7 +108,7 @@ fn i11485_a_place_that_fails_again_is_left_for_ever_longer() {
     let came = built("out-again", deck(), &[("WORLDD_TEST_STOPS", "3:99")]);
     // Both frames and the three other beams: every joist rests on the one that is stopped.
     assert_eq!(came.set, 5, "{came:?}");
-    assert!((2..=8).contains(&acts(&came)), "{came:?}");
+    assert!((1..=4).contains(&acts(&came)), "{came:?}");
 }
 
 /// With no ground to set it down on, the build says that once, in plain words, and nobody lets go of the part.

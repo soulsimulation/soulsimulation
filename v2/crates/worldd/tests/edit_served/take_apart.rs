@@ -935,7 +935,7 @@ fn i11485_a_take_apart_stopped_for_good_sets_its_part_down_and_goes_on() {
     let left = || y.beams.len() - y.down().len();
     while left() > 0 {
         assert!(
-            world_since(&y.w, from) < Duration::from_secs(400),
+            world_since(&y.w, from) < Duration::from_secs(500),
             "{} of the parts still up:{}",
             left(),
             y.seen()
@@ -964,7 +964,7 @@ fn i11485_two_who_leave_on_their_way_out_are_let_go() {
     let from = world_tick(&y.w);
     while ways_out(&y) == 0 {
         let since = world_since(&y.w, from);
-        assert!(since < Duration::from_secs(60), "{}", y.seen());
+        assert!(since < Duration::from_secs(120), "{}", y.seen());
         pass(&y.w, Duration::from_secs(1));
     }
     y.leave(&ks);
