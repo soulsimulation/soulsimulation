@@ -1,0 +1,115 @@
+//! TRIAL, never merged: what a drive's search costs on a template's ground.
+//! drive-probe <facts.json> <kinds dir> <rounds> <near m> <bodies about> <x,z,yaw:x,z> ...
+//! Each case alone, `rounds` times; then all of them at once by turns, as the way thread takes them.
+#![allow(clippy::disallowed_methods)]
+use replica::pose::Vec3;
+use sim::courses::driven::{Found, Ground, Make, Pose, Search};
+use sim::ground::scene::Solid;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+struct Counts;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counts {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        MOST.fetch_max(LIVE.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        unsafe { System.dealloc(p, l) }
+    }
+}
+#[global_allocator]
+static ALL: Counts = Counts;
+
+fn cpu() -> u64 {
+    let s = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    s.split(' ').next().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let text = std::fs::read_to_string(&a[0]).unwrap();
+    let im = import_eden::load(&text).unwrap();
+    let mut kinds = Vec::new();
+    walk_gate::read_entries(std::path::Path::new(&a[1]), &mut kinds).unwrap();
+    let _ = import_eden::clear_stand_points(&im, &mut kinds);
+    let rounds: usize = a[2].parse().unwrap();
+    let near: f64 = a[3].parse().unwrap();
+    let (world, ground) = (im.nodes["world"], im.nodes["ground"]);
+    let header = import_eden::header(world, &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).unwrap();
+    town.set_entry(Vec3::ZERO);
+    let (surface, tops) = town.open_ground().unwrap();
+    let car = Make::new(
+        &[Solid { ring: [[-850_000, -1_850_000], [850_000, -1_850_000], [850_000, 1_850_000], [-850_000, 1_850_000]], y0: 0, y1: 1_400_000, loose: false, lying: false }],
+        vec![[1_200_000, 150_000], [-1_200_000, 150_000], [1_200_000, -750_000], [-1_200_000, -750_000]],
+        Some(4_500_000), 9_000_000).unwrap();
+    let bodies: usize = a[4].parse().unwrap();
+    // Bodies strewn over the ground, the same each time: none within 3 m of where a case begins.
+    let mut dice = 7u64;
+    let mut roll = |far: i64| {
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        (dice % (2 * far) as u64) as i64 - far
+    };
+    let um = |v: f64| (v * 1e6) as i64;
+    let read = |case: &str| {
+        let (f, t) = case.split_once(':').unwrap();
+        let n = |s: &str| -> Vec<f64> { s.split(',').map(|v| v.parse().unwrap()).collect() };
+        let (f, t) = (n(f), n(t));
+        (Pose { at: [um(f[0]), um(f[1])], yaw: um(f[2]) / 1000 }, [um(t[0]), um(t[1])])
+    };
+    let cases: Vec<(String, Pose, [i64; 2])> = a[5..].iter().map(|c| { let (f, t) = read(c); (c.clone(), f, t) }).collect();
+    let mut about = Vec::new();
+    while about.len() < bodies {
+        let p = [55_000_000 + roll(45_000_000), 15_000_000 + roll(50_000_000)];
+        if surface.holds(p) && cases.iter().all(|(_, f, _)| (p[0] - f.at[0]).abs().max((p[1] - f.at[1]).abs()) > 3_000_000) {
+            about.push((p, 380_000));
+        }
+    }
+    let new = |from: Pose, to: [i64; 2]| {
+        let g = Ground { surface: surface.clone(), tops: tops.clone(), own: vec![], near: vec![], about: about.clone(), from: Some((from.at, car.reach() + 1_000_000)), roads: Default::default() };
+        let s = Search::new(g, car.clone(), from, to).asks_room();
+        if near > 0.0 { s.near(um(near), Vec::new().into()) } else { s }
+    };
+    let said = |found: &Found| match found {
+        Found::Way(w) => { let e = w[w.len() - 1]; format!("WAY {} poses, ends ({:.2}, {:.2})", w.len(), e.at[0] as f64 / 1e6, e.at[1] as f64 / 1e6) }
+        o => format!("{o:?}"),
+    };
+    for (case, from, to) in &cases {
+        for _ in 0..rounds {
+            let was = LIVE.load(Relaxed);
+            MOST.store(was, Relaxed);
+            let (begun, c0) = (Instant::now(), cpu());
+            let mut s = new(*from, *to);
+            let (mut turns, mut worst) = (0u64, 0u64);
+            let found = loop {
+                let one = cpu();
+                let f = s.go(8);
+                worst = worst.max(cpu() - one);
+                turns += 1;
+                if let Some(f) = f { break f; }
+            };
+            println!("{case}: {} ms cpu, {} ms, {turns} turns, worst turn {} us, {} KiB: {}", (cpu() - c0) / 1_000_000, begun.elapsed().as_millis(), worst / 1000, (MOST.load(Relaxed) - was) / 1024, said(&found));
+        }
+    }
+    // Twice each at once, by turns.
+    let was = LIVE.load(Relaxed);
+    MOST.store(was, Relaxed);
+    let c0 = cpu();
+    let mut all: std::collections::VecDeque<_> = cases.iter().chain(&cases).map(|(c, f, t)| (c, new(*f, *t))).collect();
+    let n = all.len();
+    while let Some((c, mut s)) = all.pop_front() {
+        match s.go(8) {
+            None => all.push_back((c, s)),
+            Some(f) => println!("  of {n} at once, {c}: after {} ms cpu: {}", (cpu() - c0) / 1_000_000, said(&f).chars().take(60).collect::<String>()),
+        }
+    }
+    println!("{n} at once: {} ms cpu, {} KiB", (cpu() - c0) / 1_000_000, (MOST.load(Relaxed) - was) / 1024);
+}
