@@ -601,6 +601,7 @@ fn what_was_put_there_goes_to_its_place_with_the_next_start() {
     let facts = import_eden::FactPlaces {
         kinds: [("test:shelf".to_owned(), with_a_front())].into(),
         things: [thing].into(),
+        ..Default::default()
     };
     let engine = engine.with_laid(&std::sync::Arc::new(facts));
     let before = standing(&tree, held, thing).unwrap();
