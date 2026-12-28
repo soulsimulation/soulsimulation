@@ -1,39 +1,46 @@
 // Offline: node --test apps/web/src/upstairs-light.test.ts
 // The night map is painted from above and one layer lights a whole storey, so the outside of a house glowed with the lamps
-// in it (#11630). A surface takes an upstairs lamp's light only when it doesn't look away from it.
+// in it (#11630). A lamp's pool now ends at the outline of the rooms on its storey.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FACES_LIGHT_GLSL, installNightLighting } from './WorldNightLights.ts';
+import { installNightLighting, PatternNightMap, ROOM_EDGE_GLSL } from './WorldNightLights.ts';
+import { storeyRoom } from './world-env.ts';
 
-const [, args, body] = /float edenFacesLight\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(FACES_LIGHT_GLSL)!;
-const fn = new Function('smoothstep', 'max', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, m: typeof Math.max, before: number, behind: number) => number;
-type Lamp = [x: number, z: number, radius?: number];
-/** A lamp's pool as the map paints it: radius .3 and halo .4 of a floor lamp's 8 m. */
-const light = (lamps: Lamp[], x: number, z: number) => lamps.reduce((sum, [lx, lz, r = 2.4]) => { const d = (x - lx) ** 2 + (z - lz) ** 2; return sum + 0.8 * (Math.exp(-d / r ** 2) + 0.18 * Math.exp(-d / (r * 4 / 3) ** 2)); }, 0);
-/** How much a surface at x, z that looks along nx, nz (level part of its normal) keeps. */
-const kept = (lamps: Lamp[], x: number, z: number, nx: number, nz: number) => fn((a, b, v) => THREE.MathUtils.smoothstep(v, a, b), Math.max, light(lamps, x + nx / 2, z + nz / 2), light(lamps, x - nx / 2, z - nz / 2));
-const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]], HALF = 2.5, THICK = 0.11, along = Array.from({ length: 25 }, (_, i) => (i / 12 - 1) * HALF);
-const spots: Lamp[] = [[0, 0], [0.8, -0.8], [2.1, 2.1], [-2.2, 0.4]];
+const [, args, body] = /float edenRoomEdge\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(ROOM_EDGE_GLSL)!;
+const fn = new Function('smoothstep', 'min', 'abs', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, min: typeof Math.min, abs: typeof Math.abs, ...at: number[]) => number;
+const edge = (x: number, z: number, hx: number, hz: number) => fn((a, b, v) => THREE.MathUtils.smoothstep(v, a, b), Math.min, Math.abs, x, z, hx, hz);
+/** The map's points lie `grid` apart, the first at `from`; a surface reads between them. */
+const read = (x: number, h: number, grid: number, from: number) => { const i = Math.floor((x - from) / grid), t = (x - from) / grid - i, at = (n: number) => edge(from + n * grid, 0, h, h); return at(i) * (1 - t) + at(i + 1) * t; };
 
-test('round a room 5 m wide the outer walls keep none of its lamp, the inner walls and the floor all of it', () => {
-  for (const lamp of spots) for (const [nx, nz] of SIDES) for (const t of along) {
-    const at = (r: number): [number, number] => [nx * r + nz * t, nz * r + nx * t];
-    assert.ok(kept([lamp], ...at(HALF + THICK), nx, nz) < 0.02, `outer wall ${nx},${nz} at ${t}, lamp ${lamp}`);
-    assert.equal(kept([lamp], ...at(HALF), -nx, -nz), 1, `inner wall ${nx},${nz} at ${t}, lamp ${lamp}`);
-    assert.equal(kept([lamp], ...at(1), 0, 0), 1, 'floor and ceiling');
+test('nothing on the outer side of a house takes a lamp\'s light, a room\'s own walls take it all', () => {
+  for (const grid of [0.2, 0.31, 0.36]) for (let from = -0.36; from < 0; from += 0.03) for (const h of [1.6, 2.5, 5.5]) {
+    for (const out of [0, 0.05, 0.1, 0.4]) assert.ok(read(h + out, h, grid, from) < 0.12, `a ledge ${out} m out, half ${h}, points ${grid}`);
+    assert.ok(read(h + 0.5, h, grid, from) < 0.01, 'the outer wall, which reads half a metre before it');
+    assert.ok(read(h - 0.11 - 0.5, h, grid, from) > 0.9, 'the inner wall, which reads half a metre before it');
+    assert.equal(edge(0, 0, h, h), 1, 'the middle of the floor');
   }
 });
-test('outside too a wall that looks at a lamp keeps its light: a lamp on a balcony, the rail on its far side dark', () => {
-  assert.equal(kept([[0, 1]], 0, 0, 0, 1), 1, 'the wall behind the balcony'); assert.equal(kept([[0, 1]], 0, 2, 0, 1), 0, 'the rail from outside'); assert.equal(kept([[0, 1]], 0, 1.9, 0, -1), 1, 'the rail from inside');
+const house = (yaw: number, s = 1) => {
+  const square = (w: number, d: number) => [[0, 0], [w, 0], [w, d], [0, d]];
+  const rooms = [{ id: 'hall', kind: 'room', floor: 0, p: [-3, 0, -2], polygon: square(9, 9) }, { id: 'bed', kind: 'room', floor: 1, p: [-3, 3, -2], polygon: square(4, 4) }, { id: 'bath', kind: 'room', floor: 1, p: [1, 3, -2], polygon: square(2, 4) }, { id: 'balcony', kind: 'deck', floor: 1, p: [3, 3, -2], polygon: square(1, 4) }];
+  const entities = new Map<string, { id: string; def: string; in?: { parent: string; slot?: string } }>([['h', { id: 'h', def: 'house', in: { parent: 'world' } }], ['desk', { id: 'desk', def: 'desk', in: { parent: 'h', slot: 'bed' } }]]);
+  return { entities, worldPose: () => ({ x: 10, y: 0, z: 20, yaw, s }), slotsOf: (e: unknown) => (e as { id: string }).id === 'h' ? rooms : [] };
+};
+test('the outline is that of all rooms on the lamp\'s storey, turned and scaled with the house; a lamp on a desk counts, one on a balcony doesn\'t', () => {
+  for (const [yaw, s] of [[0, 1], [0.7, 1], [-1.571, 2]]) {
+    const m = house(yaw, s), c = Math.cos(yaw), d = Math.sin(yaw), put = (x: number, z: number): [number, number] => [10 + (x * c + z * d) * s, 20 + (-x * d + z * c) * s];
+    const room = storeyRoom(m, { in: { parent: 'desk', slot: 'top' } }, ...put(-2, 1))!; assert.ok(room);
+    assert.ok(Math.abs(room.hx - 3 * s) < 1e-9 && Math.abs(room.hz - 2 * s) < 1e-9, `${room.hx} ${room.hz}`); const [x, z] = put(0, 0); assert.ok(Math.hypot(room.x - x, room.z - z) < 1e-9); assert.equal(room.yaw, yaw);
+    assert.equal(storeyRoom(m, { in: { parent: 'h', slot: 'bed' } }, ...put(3.4, 0)), null, 'reaches out over the balcony'); assert.equal(storeyRoom(m, { in: { parent: 'h', slot: 'balcony' } }, ...put(3.4, 0)), null);
+  }
+  assert.equal(storeyRoom(house(0), { in: { parent: 'world' } }, 0, 0), null, 'a street lamp'); assert.equal(storeyRoom(house(0), {}, 0, 0), null);
 });
-test('a round thing in the light goes dark without a line, and a floor that slopes a little keeps nearly all', () => {
-  let last = 1, most = 0; for (let a = 0; a <= 180; a++) { const k = kept([[0, 0]], 1.5, 0, -Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)); most = Math.max(most, last - k); last = k; }
-  assert.ok(most < 0.12, `${most} in a degree`); assert.ok(kept([[0, 0]], 1.5, 0, 0.02, 0) > 0.9);
-});
-test('the shader asks it once for each upper layer, with the surface as it is without its bumps', () => {
+test('the map gets each lamp\'s outline, a lamp without one a boundless one; the shader reads upper layers before the surface, the ground\'s as before', () => {
+  const map = new PatternNightMap(), at = { x: 0, z: 0, radius: 2, intensity: 1, color: '#fff' };
+  map.setSources([at, { ...at, layer: 1, base: 3, room: { x: 1, z: 2, hx: 3, hz: 4, yaw: Math.PI / 2 } }], { x0: -50, z0: -50, x1: 50, z1: 50 });
+  const g = (map as unknown as { geometry: THREE.InstancedBufferGeometry }).geometry, room = Array.from(g.getAttribute('room').array), turn = Array.from(g.getAttribute('turn').array);
+  assert.deepEqual(room, [0, 0, 1e4, 1e4, 1, 2, 3, 4]); assert.ok(turn[0] === 1 && turn[1] === 0 && Math.abs(turn[2]) < 1e-6 && turn[3] === 1); map.dispose();
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.equal(end.match(/edenFacesLight\(/g)?.length, 1); assert.ok(end.indexOf('edenFacesLight(') > end.indexOf('for(int edenI=1;'), 'the ground\'s own layer is left as it was');
-  assert.match(THREE.ShaderChunk.project_vertex, /#ifdef USE_SKINNING\nvEdenAllRound=1\.0;/); assert.match(end, /max\(vEdenAllRound,edenFacesLight\(/, 'a body keeps it all');
-  assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenFacesLight\(/); assert.match(THREE.ShaderChunk.normal_fragment_begin, /vec3 nonPerturbedNormal = normal;/);
+  assert.match(end, /edenNightLayer\(edenUv\+edenAhead,float\(edenI\)\)/); assert.match(end, /edenNightLayer\(edenUv,0\.0\)/); assert.match(THREE.ShaderChunk.normal_fragment_begin, /vec3 nonPerturbedNormal = normal;/);
 });

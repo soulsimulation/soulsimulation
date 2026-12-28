@@ -138,11 +138,12 @@ export function sharedCoverProbe(root: THREE.Object3D): CoverProbe {
 // ---------------------------------------------------------------- the living view of a god world
 
 type ModelLike = {
-  entities: Map<string, { id: string; def: string; state?: Record<string, unknown>; in?: { parent: string } }>;
+  entities: Map<string, { id: string; def: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string } }>;
   resolvedDef(ref: string): { components?: { light?: AuthoredLight; lights?: AuthoredLight[] }; tags?: string[]; size?: { box?: readonly number[] };
     make?: { args?: { shapes?: readonly { kind?: string; at?: readonly number[]; glow?: number }[] } } } | undefined;
   worldPose(e: unknown): { x: number; y: number; z: number; yaw?: number; s?: number };
   readPass?<T>(fn: () => T): T;
+  slotsOf?(e: unknown): readonly { id: string; kind?: string; p: readonly number[]; polygon?: readonly (readonly number[])[]; floor?: number }[];
   constants?: { extent?: number };
   ground?(): { extent?: readonly number[] };
   editSeq?: number;
@@ -150,6 +151,23 @@ type ModelLike = {
 type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
   stirred?: { n: number; at: [number, number, number][] } };
 
+/** #11630: the outline of the storey a thing stands on: the box, in its house's own directions, round that floor's rooms. Null
+ *  when it stands in no room, or beyond the outline (a balcony). */
+export function storeyRoom(m: Pick<ModelLike, 'entities' | 'worldPose' | 'slotsOf'>, e: { in?: { parent: string; slot?: string } }, x: number, z: number): NonNullable<NightSource['room']> | null {
+  for (let n = 0, at = e; n < 4 && at.in && at.in.parent !== 'world'; n++) {
+    const house = m.entities.get(at.in.parent); if (!house) return null;
+    const slot = at.in.slot, rooms = (m.slotsOf?.(house) ?? []).filter((r) => r.kind === 'room' && r.polygon), own = rooms.find((r) => r.id === slot);
+    if (own) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const r of rooms) if (r.floor === own.floor) for (const [px, pz] of r.polygon!) { const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz; x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); }
+      const p = m.worldPose(house), s = p.s ?? 1, yaw = p.yaw ?? 0, c = Math.cos(yaw), d = Math.sin(yaw), lx = (x0 + x1) / 2 * s, lz = (z0 + z1) / 2 * s;
+      const room = { x: p.x + lx * c + lz * d, z: p.z - lx * d + lz * c, hx: (x1 - x0) / 2 * s, hz: (z1 - z0) / 2 * s, yaw }, ox = x - room.x, oz = z - room.z;
+      return Math.abs(ox * c - oz * d) < room.hx && Math.abs(ox * d + oz * c) < room.hz ? room : null;
+    }
+    at = house;
+  }
+  return null;
+}
 /** God worlds get Eden's living presentation: lamps that light at dusk with warm pools and halos, the sky, weather
  *  (scheduled, or the god's), and rain that stays out of god-built rooms. One per live view. */
 /** W2 darker night: a pool's radius and its soft outer halo, per metre of light range (were 0.42 / 1.25: Eden 2026's 800
@@ -451,7 +469,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) { upperPools.push(pool); const room = moving ? null : storeyRoom(m, e, x, z); if (room) pool.room = room; } }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
