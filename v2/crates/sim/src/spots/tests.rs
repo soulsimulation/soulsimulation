@@ -2260,12 +2260,12 @@ fn a_new_order_to_the_same_target_sees_a_wall_put_up_since() {
             got.expect("granted")
         };
         let first = asked(&mut g, 1);
-        assert!(first.at.x < -650_000 && !first.behind, "{first:?}");
-        g.wall = Some((-600_000, 50_000));
+        assert!(first.at.x < -600_000 && !first.behind, "{first:?}");
+        g.wall = Some((-550_000, 50_000));
         assert_eq!(asked(&mut g, 1), first, "the same order keeps it");
         let then = asked(&mut g, 2);
         assert_eq!(
-            (then.at.x > -550_000, then.behind),
+            (then.at.x > -500_000, then.behind),
             (open, !open),
             "{then:?}"
         );
@@ -2294,5 +2294,27 @@ fn a_crowd_overflows_on_the_targets_own_side_of_a_wall() {
     for p in &got {
         let p = p.expect("a place for each");
         assert!(!p.behind && p.at.x > -1_000_000, "on its own side: {p:?}");
+    }
+}
+
+/// Places held behind the wall are no crowd at the target: with no way to its own side, each one more is told that it
+/// stands behind the wall, and none is given a place of the overflow there as if it had come.
+#[test]
+fn a_crowd_behind_a_wall_is_told_so_and_does_not_overflow() {
+    let mut g = Divided {
+        open: false,
+        wall: Some(FAR_WALL),
+        moat: false,
+    };
+    let asks: Vec<Ask> = (0..4)
+        .map(|k| to_divided(1 + k, 100 + k, -3_000_000, k as i64 * 1_000_000))
+        .collect();
+    let mut spots = Spots::new();
+    for at in 0..5 {
+        spots.write(&mut g, &asks, at).unwrap();
+    }
+    for p in granted_all(&spots, &asks) {
+        let p = p.expect("a place for each");
+        assert!(p.behind && !p.overflow, "behind the wall: {p:?}");
     }
 }
