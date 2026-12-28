@@ -18,6 +18,7 @@ import { eachCell } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockTest, inPoly, shapeBox, shapeHits, throughBoard, type BlockCells, type BlockShape } from './block-test.ts';
 import { terrainColorFor, groundRealismFor } from './ground-palette.ts';
+import { madeOf } from './own-ground.ts';
 
 export const COVER_CELL = 8;
 /** Instance kinds: tall grass clumps, short tufts, wildflowers. */
@@ -68,7 +69,7 @@ function edenNoise(x: number, y: number) {
 export const realismMacro = (x: number, z: number) => edenNoise(x * 0.045, z * 0.045) * 0.65 + edenNoise(x * 0.14 + 7.3, z * 0.14 + 7.3) * 0.35;
 
 /** Does this palette grow anything? */
-export const coverPalette = (palette: string | undefined) => !!PALETTE[palette ?? 'grass'];
+export const coverPalette = (palette: string | undefined) => !!PALETTE[madeOf(palette) || 'grass'];
 
 /** The world's cover index: its palette, blocked ground and areas by 32 m cell. `blocked` is the scatters' own test. */
 export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number, all: Iterable<Entity> = model.entities.values()): CoverIndex {
@@ -84,7 +85,7 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
     put({ kind, use: String(e.params?.use ?? ''), poly, bb: [x0, z0, x1, z1], edge: num(e.params?.edge, 1), size: (x1 - x0) * (z1 - z0), ...(typeof e.params?.color === 'string' ? { color: e.params.color } : {}) });
   }
   for (const l of areas.values()) l.sort((a, b) => a.size - b.size);   // the smallest area that holds a point speaks for it
-  return { model, palette, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: terrainColorFor(palette) };
+  return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: terrainColorFor(palette) };
 }
 function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: number, z1: number) {
   const hit = new Set<BlockShape>();

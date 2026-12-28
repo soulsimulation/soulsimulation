@@ -530,6 +530,39 @@ test('#11318: the sky\'s palette set on v2 reaches a page that is open, with the
   assert.equal(ws.diff(l, 0), null);
 });
 
+test('#11569: a world\'s own colours reach a page that is open, beside its palette, and are gone with their undo', () => {
+  const rows = [['mood:horizon', 0xffb0c0]], world = (mood?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(mood === undefined ? {} : { 176: mood }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), sky = () => (l.model.state as { sky?: { palette?: string; mood?: unknown } }).sky;
+  (l.model.state as { sky?: unknown }).sky = { palette: 'eden-summer' };
+  ws.receive(part([world()])); apply(ws.diff(l, 0));
+  assert.deepEqual(sky(), { palette: 'eden-summer' });
+  ws.receive(part([world(rows)]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'eden-summer', mood: rows } });
+  apply(d); assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])])); apply(ws.diff(l, 0));
+  assert.equal(sky()?.mood, null); assert.equal(ws.diff(l, 0), null);
+});
+
+test('#11569: a creator\'s fog comes with the weather it was set with, and goes with it', () => {
+  const at = (more: Record<number, unknown>) => weatherOf({ 60: 86_400, 75: 'souls:clear', 76: 10, 77: 0, 78: 5, 79: 9_000, ...more })!.fog;
+  assert.equal(at({}), 0);
+  assert.equal(at({ 178: [40, 9_000] }), 0.4);
+  assert.equal(at({ 178: [40, 8_000] }), 0, 'of an earlier weather');
+  assert.equal(at({ 178: [] }), 0);
+  assert.equal(at({ 75: 'souls:fog' }), 1);
+  assert.equal(at({ 75: 'souls:fog', 178: [30, 9_000] }), 0.3, 'as thick as was said');
+});
+
+test('#11569: a ground\'s own colours lie over its palette, or over the captured one where it names none', () => {
+  const red = '~~9c3b22~~';
+  for (const [captured, named, want] of [['meadow', 'souls:desert', 'desert'], ['meadow', '', 'meadow'], [undefined, '', 'grass']] as const) {
+    const { says, shown } = groundLayer(captured);
+    says(named + red); assert.equal(shown(), want + red);
+    says(undefined); assert.equal(shown(), captured);
+  }
+});
+
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
 function groundLayer(palette?: string, fromStream = false) {
   const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });

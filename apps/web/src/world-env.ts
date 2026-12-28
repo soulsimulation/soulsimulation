@@ -381,6 +381,7 @@ export class GodWorldLiving {
     this.checkedSource=source; this.checkedAt = nowMs;
     // MARSLAND-FAR: the sky palette, for the atmosphere's scene scan (atmosphere/palettes.ts)
     this.group.userData.edenSkyPalette = (entityWorldState(this.layer) as { sky?: { palette?: string } } | null)?.sky?.palette ?? null;
+    this.group.userData.edenSkyMood = (entityWorldState(this.layer) as { sky?: { mood?: unknown } } | null)?.sky?.mood ?? null;   // #11569: its own colours, atmosphere/mood.ts
     const m = this.model; if (!m) return;
     this.skyThings(m);
     // P7b: before the first clock a world whose sky palette is not night shows no lamp pools, so the scan of every entity

@@ -20,6 +20,7 @@
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
+import { madeOf } from '../../gen-mesh/own-ground.ts';
 import { landIn, landOfTiles } from '../../ground-size.ts';
 import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
@@ -245,8 +246,8 @@ const GROUND_PALETTES = new Set(PALETTES);
 export function stateOf(world: NodeRec | undefined, ground?: NodeRec): Record<string, unknown> {
   const f = { ...world?.fields, ...world?.sky } as Record<number, unknown>;
   const palette = typeof f[89] === 'string' ? (f[89] as string).split(':').pop()! : 'clear-day';
-  const floor = ground?.groundPalette?.split(':').pop();
-  return { sky: { palette }, ...(floor && GROUND_PALETTES.has(floor) ? { ground: { palette: floor } } : {}),
+  const named = ground?.groundPalette?.split(':').pop(), floor = named?.startsWith('~') ? `grass${named}` : named; // colours of its own on no palette's ground (#11569)
+  return { sky: { palette, ...(Array.isArray(f[176]) && f[176].length ? { mood: f[176] } : {}) }, ...(floor && GROUND_PALETTES.has(madeOf(floor)!) ? { ground: { palette: floor } } : {}),
     ...(f[60] === undefined || Number(f[60]) === 86_400 ? { time: { clock: 'real' } } : {}) };
 }
 

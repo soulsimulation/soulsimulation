@@ -19,6 +19,7 @@ import { KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
+import { madeOf } from '../gen-mesh/own-ground.ts';
 import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -57,6 +58,8 @@ export const kindFieldsNow = (): object => TABLE;
 const F_ENTRY = 27;
 /** E6's weather fields (v2/web/src/sky/record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
 const F_WEATHER = 75, F_CLOUD = 76, F_RAIN = 77, F_WIND = 78, F_WEATHER_NEXT = 79, F_DAY = 60, F_LIGHT = 70;
+/** A world's own colours (#11569, atmosphere/mood.ts), and the fog of a creator's weather: `[0 to 100, that weather's end]`. */
+const F_MOOD = 176, F_FOG = 178;
 /** #3695: the creator's last lightning strike, `[x mm, z mm, world µs]` (the panel's Lightning, the agent's `strike`). */
 const F_STRIKE = 69;
 const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm']);
@@ -149,12 +152,14 @@ export function drawnState(v2: Record<string, boolean | number | string>, def: O
 /** The weather as the old page's world state holds a god's set weather (channels 0 to 1), from the world node's fields
  *  75-79; null before the world node holds its calendar. A wet kind ends at v2's next change (field 79, as a take tick). */
 export type OldWeather = { kind: string; clouds: number; rain: number; wind: number; fog: number; intensity: number; until?: number; strike?: { x: number; z: number; n: number; tick: number } };
+/** #11569: a creator's fog, 0 to 1, while the weather it was set with lasts (its end is the weather's next change). */
+const fogOf = (v: unknown, next: number | null): number | null => (Array.isArray(v) && v.length === 2 && next !== null && whole(v[1]) === next ? Math.max(0, Math.min(1, (whole(v[0]) ?? 0) / 100)) : null);
 export function weatherOf(sky: Record<number, unknown> | undefined | null): OldWeather | null {
   if (!sky || (!(F_DAY in sky) && !(F_LIGHT in sky))) return null;
   const name = typeof sky[F_WEATHER] === 'string' ? plainName(sky[F_WEATHER] as string) : 'clear';
   const level = (f: number) => Math.max(0, Math.min(1, (whole(sky[f]) ?? 0) / 100));
   const kind = KINDS.has(name) ? name : 'manual', next = whole(sky[F_WEATHER_NEXT]);
-  const w: OldWeather = { kind, clouds: level(F_CLOUD), rain: level(F_RAIN), wind: level(F_WIND), fog: kind === 'fog' ? 1 : 0, intensity: 1 };
+  const w: OldWeather = { kind, clouds: level(F_CLOUD), rain: level(F_RAIN), wind: level(F_WIND), fog: fogOf(sky[F_FOG], next) ?? (kind === 'fog' ? 1 : 0), intensity: 1 };
   // WEATHER-RULES: a wet setting is in force only before its `until`
   if (kind === 'rain' || kind === 'storm' || (kind === 'manual' && w.rain > 0.1)) w.until = next !== null ? Math.ceil(next / TICK_US) : Number.MAX_SAFE_INTEGER;
   // #5006 row 13: the creator's strike, as the old page draws a god's (`weather.strike`: metres, at its take tick)
@@ -258,16 +263,16 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string }; sky?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string }; sky?: { palette?: string; mood?: unknown } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
-  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string }; sky?: { palette?: string } } } };
+  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string }; sky?: { palette?: string; mood?: unknown } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
  *  `souls:<palette>`, a creator's edit may set): one of the one list, or null for none (the layer's default). */
 export const groundPaletteOf = (n: { groundPalette?: string }): string | null => {
-  const p = n.groundPalette?.split(':').pop();
-  return p && GROUND_PALETTES.includes(p) ? p : null;
+  const p = n.groundPalette?.split(':').pop(), made = madeOf(p);
+  return p && (GROUND_PALETTES.includes(made!) || (made === '' && p !== '')) ? p : null;
 };
 /** The open ground (a world's `*:ground`, the node holding its tiles), whose palette the page colours its ground by. */
 const isOpenGround = (n: NodeLike) => /:ground$/.test(n.kind.split('@')[0]) && (n.tiles !== undefined || n.far !== undefined);
@@ -308,7 +313,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
   holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false,
-  look: ReadonlySet<string> | undefined = only, palette?: string): WorldDiff | null {
+  look: ReadonlySet<string> | undefined = only, palette?: string, mood?: unknown[] | null): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -366,8 +371,9 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
   // #11318: the sky's palette, as the ground's: a creator's is seen on a page that is open
   const hue = palette && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
-  if (hue) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
-  const world = sky || floor || hue ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue ? { sky: { ...m.state?.sky, palette } } : {}) } : undefined;
+  const tone = mood !== undefined && JSON.stringify(m.state?.sky?.mood ?? null) !== JSON.stringify(mood); // #11569: and the world's own colours
+  if (hue || tone) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
+  const world = sky || floor || hue || tone ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue || tone ? { sky: { ...m.state?.sky, ...(hue ? { palette } : {}), ...(tone ? { mood } : {}) } } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
@@ -432,6 +438,8 @@ export class WorldState {
   weather: OldWeather | null = null;
   /** #11318: the sky's palette, once the world's node has named one. */
   palette?: string;
+  /** #11569: the world's own colours (null: none any more), once its node has named some. */
+  mood?: unknown[] | null;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -528,6 +536,7 @@ export class WorldState {
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (n.parent === null) setWeatherRule(n.sky);
       if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
+      if (n.parent === null && n.sky && (n.sky[F_MOOD] || this.mood)) this.mood = Array.isArray(n.sky[F_MOOD]) && (n.sky[F_MOOD] as unknown[]).length ? (n.sky[F_MOOD] as unknown[]) : null;
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = this.stateOf(n);
@@ -695,14 +704,15 @@ export class WorldState {
   private changes(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
-    const ground = this.ground === null ? this.capturedGround : this.ground;
+    // colours of its own on a ground that names no palette: over the captured one's (`~` ends the palette's name, own-ground.ts)
+    const ground = this.ground === null ? this.capturedGround : this.ground?.startsWith('~') ? `${madeOf(this.capturedGround ?? 'grass')}${this.ground}` : this.ground;
     // #9660: asked five times a second, and in a crowd something has nearly always changed since the last time, but only a few
     // things: those are looked at, and those the layer holds another record of. The model's maps have a new `revision` with
     // each edit (world-compiler ModelMap); records are never changed in place.
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
     const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
     if (look && q!.entities !== entities) for (const known of [this.things, this.moved]) for (const id of known.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
-    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look, this.palette);
+    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look, this.palette, this.mood);
     this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
     if (!this.quiet) return d;
     if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));
