@@ -20,7 +20,8 @@ const A_LOAD: &str = "a part has geometry.bounds_mm, two points of the role grip
                       state.carry_crew of 2 or more";
 
 /// The kind of the crews that a build whose members are in the activity `kind` forms: the first child its entry lists, else
-/// its own kind, as the world forms them (`Engine::member_crew_kind`).
+/// its own kind, as the world forms them (`Engine::member_crew_kind`, which also asks that the child's kind is known here:
+/// no creator defines an activity, so it always is).
 fn formed_crew<'a>(entries: &'a Json, kind: &'a str) -> &'a str {
     let entry = plain(kind).strip_suffix("_activity");
     let entry = entry.and_then(|name| entries.get(name));
