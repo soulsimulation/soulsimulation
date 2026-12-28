@@ -165,7 +165,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope, Version};
-use replica::intents::{Answer, BULK_MOST, INTENT_MOST, Intent, Kind, Target};
+use replica::intents::{Answer, BULK_MOST, INTENT_MOST, Intent, Kind, NextStep, Target};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::Pose;
 use replica::pose::{Frame, Quat, Support, Vec3};
@@ -426,7 +426,7 @@ pub enum Event {
     Checked(Box<(Act, Checks)>),
     /// An edit checked off the clock thread on a frozen copy (G1b): to commit at the next tick with the Souls' bodies
     /// read from that copy (G1c), or its refusal.
-    Edited(Box<(Id, Result<Checked, Refused>)>),
+    Edited(Box<EditBack>),
     Worn(Box<(WearRequest, R<sim::mover::Body>)>),
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
@@ -2336,7 +2336,7 @@ struct Clock {
     /// The way thread ended (`Event::WaysGone`): the lifts still waiting are refused `carry-way-off` at the next tick.
     ways_gone: bool,
     /// Edits checked since the last tick, committed (or refused) at the next.
-    edited: Vec<(Id, Result<Checked, Refused>)>,
+    edited: Vec<EditBack>,
     /// The creator's edit history (G4, #3694): each committed edit's before-values, for undo and redo.
     history: sim::edit::undo::History,
     /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
@@ -2684,7 +2684,7 @@ impl Turns {
 /// it goes back to.
 #[derive(Default)]
 struct MapsKept {
-    edited: Vec<(Id, Result<Checked, Refused>)>,
+    edited: Vec<EditBack>,
     undone: Vec<(Id, Result<crate::undo::Checked, Refused>)>,
     worn: Vec<(WearRequest, R<sim::mover::Body>)>,
     set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
@@ -3067,6 +3067,10 @@ type Checked = (
     Option<crate::undo::said::Said>,
 );
 
+/// An edit back from the checker: checked, or refused; and the free spot of one refused for a thing that would stand
+/// through another ([`Planned::free_spot`], #11587).
+type EditBack = (Id, Result<Checked, Refused>, Option<NextStep>);
+
 /// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what is `said` of it beside, when there
 /// is something to say.
 fn edit_receipt(
@@ -3085,6 +3089,7 @@ fn edit_receipt(
             left: said.left,
             words: said.words,
             stays: said.stays,
+            went: said.went,
         },
         None => Answer::Receipt {
             actor,
@@ -4531,6 +4536,24 @@ impl Clock {
         }
     }
 
+    /// [`Self::edit_refusal`], with the free `spot` of an edit refused for a thing that would stand through another.
+    fn no_room(&self, actor: Actor, sequence: u64, r: &Refused, spot: Option<NextStep>) -> Answer {
+        let mut answer = self.edit_refusal(actor, sequence, r);
+        if let Answer::Refused { next, .. } = &mut answer {
+            *next = spot.map(Box::new);
+        }
+        answer
+    }
+
+    /// What goes with the things that `ops` takes away, on the world as it is now ([`crate::went_with`]).
+    fn goes_with(&self, ops: &[edit::Op]) -> Option<crate::went_with::Went> {
+        let engine = self.engine.as_ref().map(Engine::hand_rules);
+        let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
+        let tree = self.replica.tree();
+        let hidden = |id| self.closed.hidden_from_all(tree, id);
+        crate::went_with::of(tree, rules, ops, &hidden)
+    }
+
     /// Records an answer: kept for repeats, logged with the tick, sent after the tick's sync.
     fn answered(
         &mut self,
@@ -5963,7 +5986,7 @@ impl Clock {
         }
         let written = |r: &crate::assembly::Ready| r.step != crate::assembly::Step::Probe;
         MapsKept {
-            edited: apart(&mut self.edited, |(_, k)| {
+            edited: apart(&mut self.edited, |(_, k, _)| {
                 matches!(k, Ok((_, _, _, _, Some(_), ..)))
             }),
             undone: apart(&mut self.undone, |(_, k)| {
@@ -6163,7 +6186,7 @@ impl Clock {
             detail: no_checker().detail,
         };
         match job {
-            CheckJob::Edit(id, ..) => self.edited.push((id, Err(no_checker()))),
+            CheckJob::Edit(id, ..) => self.edited.push((id, Err(no_checker()), None)),
             CheckJob::Undo(job) => self.undone.push((job.0, Err(no_checker()))),
             CheckJob::SetDown(a) => self.set_down.push((a.id, Err(gone().into()))),
             CheckJob::Held(job) => self.held_back.push((job.0, Err(gone()))),
@@ -6474,6 +6497,7 @@ impl Clock {
                     left: vec![name(crate::setdown::COUNTS_AS)],
                     words,
                     stays: Vec::new(),
+                    went: None,
                 },
                 None => Answer::Receipt {
                     actor,
@@ -7665,7 +7689,7 @@ impl Clock {
                 kept.push(std::mem::take(&mut maps.surfaces));
             }
         };
-        for (id, mut checked) in std::mem::take(&mut self.edited) {
+        for (id, mut checked, spot) in std::mem::take(&mut self.edited) {
             let Some(o) = self.open.get(&id) else {
                 spent.push(Box::new(checked));
                 continue;
@@ -7770,6 +7794,9 @@ impl Clock {
                     Err(r)
                 }
             };
+            // #11587: what goes with what it takes away, read before it is written.
+            let went = (checked.as_ref().ok())
+                .and_then(|prepared| self.goes_with(&prepared.0.checked.edit.ops));
             // The edit itself and its maps, kept past its commit or its refusal to be let go off the clock.
             let mut held = None;
             // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
@@ -7823,9 +7850,10 @@ impl Clock {
                 self.steps.remove(&id);
                 match judged {
                     Ok(said) => self.end(id, |_| {
+                        let said = crate::went_with::and(said, went, true);
                         edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
                     }),
-                    Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
+                    Err(r) => self.end(id, |k| k.no_room(actor, sequence, &r, spot)),
                 }
                 continue;
             }
@@ -7943,12 +7971,13 @@ impl Clock {
                         sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
+                    let said = crate::went_with::and(said, went, false);
                     self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, said)
                     });
                 }
-                Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
+                Err(r) => self.end(id, |k| k.no_room(actor, sequence, &r, spot)),
             }
         }
         self.let_go(kept, spent);
@@ -16999,7 +17028,7 @@ fn edit_checker(
                             })
                         });
                         let result = placed.map(|()| checked);
-                        if events.send(Event::Edited(Box::new((id, result)))).is_err() {
+                        if events.send(Event::Edited(Box::new((id, result, None)))).is_err() {
                             break;
                         }
                         continue;
@@ -17622,7 +17651,7 @@ fn edit_checker(
                         name: "edit.not-the-creator",
                         detail: "the world takes no edits".into(),
                     });
-                    if events.send(Event::Edited(Box::new((id, r)))).is_err() {
+                    if events.send(Event::Edited(Box::new((id, r, None)))).is_err() {
                         break;
                     }
                     continue;
@@ -17641,6 +17670,7 @@ fn edit_checker(
                 });
                 // #5006: the place a set of the world's arrival names, judged once the check takes the edit.
                 let arriving = births.then_some(entry).zip(arrival_named(&e));
+                let mut spot = None;
                 // #3958: a panic in the check or the plan answers the edit by name and keeps the thread (and every
                 // edit after it) going, on a town built again.
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -17767,13 +17797,19 @@ fn edit_checker(
                                 return Err(crate::edit_places::ended());
                             }
                             let kept = p.take_map();
+                            // Here an edit is refused for a thing that would stand through another, by no structure rule.
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
                                     &copy,
                                     &p,
                                     &entries,
                                     reserved.clone(),
-                                )?;
+                                )
+                                .inspect_err(|r| {
+                                    if r.name == sim::edit::safety::OVERLAPS {
+                                        spot = p.free_spot(&sim::structure::Structure::default());
+                                    }
+                                })?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
@@ -17857,7 +17893,7 @@ fn edit_checker(
                 .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())))
                 .map_err(|r| unseen.as_sent(r));
                 measures::EDIT_CHECKS.checked(&stages);
-                if events.send(Event::Edited(Box::new((id, checked)))).is_err() {
+                if events.send(Event::Edited(Box::new((id, checked, spot)))).is_err() {
                     break;
                 }
                 #[cfg(test)]

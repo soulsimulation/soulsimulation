@@ -76,5 +76,6 @@ pub mod undo;
 pub mod unstick;
 pub mod view_out;
 pub mod views;
+mod went_with;
 pub mod words;
 pub mod worn;

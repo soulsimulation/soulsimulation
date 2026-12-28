@@ -314,3 +314,136 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
         .await;
     assert_eq!(body_at(&c.w, body), at, "the Soul stands where it stood");
 }
+
+impl Case {
+    /// The whole answer to `ops`, checked only or sent, by field.
+    async fn told(&mut self, ops: Vec<Op>, check: bool) -> BTreeMap<u64, Value> {
+        let version = served_copy(&self.w).0.version();
+        self.told_at(ops, check, version).await
+    }
+
+    /// [`Self::told`], of an edit planned against `version`.
+    async fn told_at(&mut self, ops: Vec<Op>, check: bool, version: u64) -> BTreeMap<u64, Value> {
+        self.sequence += 1;
+        let bytes = edit_batch_intent(&self.w, self.actor, self.sequence, version, ops);
+        let mut i = Intent::read(&bytes).unwrap();
+        i.parameters = replica::edit::wire::with_check(i.parameters, check);
+        put(&mut self.ws, encode(&i.to_value()).unwrap()).await;
+        let answer = next(&mut self.ws).await;
+        let got = read_answer(&answer);
+        println!("{} {} {}", got.kind, got.reason, got.detail);
+        let Value::Map(mut frame) = answer else {
+            panic!("a frame")
+        };
+        match frame.remove(&2) {
+            Some(Value::Map(told)) => told,
+            other => panic!("an answer: {other:?}"),
+        }
+    }
+}
+
+fn words(told: &BTreeMap<u64, Value>) -> String {
+    match told.get(&8) {
+        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        _ => String::new(),
+    }
+}
+
+/// #11587: an edit refused for a thing that would stand through another gives the free spot as a fact beside the words,
+/// for the operation that puts it there: sent with that spot it is taken. An edit that takes a table away says how many
+/// things went with it and whose, a check of it what would; one with nothing on it is a plain receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11587_a_free_spot_and_what_goes_with_a_removal_are_told_as_facts() {
+    let mut c = Case::new("chk-facts").await;
+    // Where the crate stands: refused, with a spot beside it.
+    for check in [true, false] {
+        let ops = vec![c.crate_at(-36, 38, BTreeMap::new())];
+        let told = c.told(ops, check).await;
+        assert_eq!(told.get(&3), Some(&Value::Uint(2)), "refused: {told:?}");
+        let Some(Value::Map(step)) = told.get(&10) else {
+            panic!("a next step: {told:?}")
+        };
+        assert_eq!(step.get(&7), Some(&Value::Uint(0)), "its operation");
+        assert_eq!(step.get(&8), None, "on the open ground");
+        let Some(Value::Array(at)) = step.get(&9) else {
+            panic!("a spot: {step:?}")
+        };
+        let at = at.iter().map(|v| match v {
+            Value::Uint(n) => *n as i64,
+            Value::Nint(n) => -(*n as i64) - 1,
+            _ => panic!("whole numbers"),
+        });
+        let at: Vec<i64> = at.collect();
+        let mut there = c.crate_at(0, 0, BTreeMap::new());
+        if let Op::Place { at: spot, .. } = &mut there {
+            spot.position = v3(at[0], at[1], at[2]);
+        }
+        let told = c.told(vec![there], true).await;
+        assert_eq!(told.get(&3), Some(&Value::Uint(1)), "free: {told:?}");
+    }
+    // A crate with two on it, one of them a Soul's own.
+    let soul = c.hand.soul;
+    let on = |c: &Case, name, x, fields| {
+        let mut op = c.crate_at(0, 0, fields);
+        if let Op::Place {
+            name: n,
+            parent,
+            at,
+            ..
+        } = &mut op
+        {
+            (*n, *parent) = (name, Ref::New(1));
+            (at.position, at.support) = (v3(x, 3 * M, 0), Support::None);
+        }
+        op
+    };
+    let owned = BTreeMap::from([(replica::who_may::F_OWNER, soul.to_value())]);
+    let ops = vec![
+        c.crate_at(-44, 46, BTreeMap::new()),
+        on(&c, 2, -M, BTreeMap::new()),
+        on(&c, 3, M, owned),
+    ];
+    let made = c.send(ops, false).await;
+    assert_eq!(made.kind, 1, "{made:?}");
+    let away = |name: u64| {
+        vec![Op::Remove {
+            node: Ref::Node(made.names[&name]),
+        }]
+    };
+    for (check, went) in [
+        (true, "with it would go 2 things"),
+        (false, "with it went 2 things"),
+    ] {
+        let told = c.told(away(1), check).await;
+        assert_eq!(told.get(&3), Some(&Value::Uint(1)), "{told:?}");
+        let names = Value::Array(vec![Value::Text(Name::new("souls:went-with").unwrap())]);
+        assert_eq!(told.get(&11), Some(&names));
+        let row = Value::Array(vec![made.names[&3].to_value(), soul.to_value()]);
+        let fact = BTreeMap::from([(1, Value::Uint(2)), (2, Value::Array(vec![row]))]);
+        assert_eq!(told.get(&14), Some(&Value::Map(fact)));
+        assert!(words(&told).starts_with(went), "{}", words(&told));
+    }
+    let remove = |id| {
+        vec![Op::Remove {
+            node: Ref::Node(id),
+        }]
+    };
+    // What is put on a thing on it after the edit was planned goes too, and is counted.
+    let empty = c.crate_at(-44, 46, BTreeMap::new());
+    let ops = vec![empty.clone(), on(&c, 2, 0, BTreeMap::new())];
+    let made = c.send(ops, false).await;
+    assert_eq!(made.kind, 1, "{made:?}");
+    let planned = served_copy(&c.w).0.version();
+    let mut late = on(&c, 1, 0, BTreeMap::new());
+    if let Op::Place { parent, .. } = &mut late {
+        *parent = Ref::Node(made.names[&2]);
+    }
+    assert_eq!(c.send(vec![late], false).await.kind, 1);
+    let told = c.told_at(remove(made.names[&1]), false, planned).await;
+    let fact = Value::Map(BTreeMap::from([(1, Value::Uint(2))]));
+    assert_eq!(told.get(&14), Some(&fact), "{told:?}");
+    let made = c.send(vec![empty], false).await;
+    let told = c.told(remove(made.names[&1]), false).await;
+    let plain: Vec<u64> = told.keys().copied().collect();
+    assert_eq!(plain, [1, 2, 3, 4, 5], "a plain receipt: {told:?}");
+}
