@@ -5,7 +5,7 @@ import {participants} from './dialogue-threads.ts';
 import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
-import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
+import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
 import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
@@ -44,7 +44,7 @@ export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:numbe
  const lifted=useRef(new Set<HTMLElement>());
  useEffect(()=>{
   const frame=root.current,bar=build>0?frame?.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined;if(!frame||!bar&&!lifted.current.size)return;
-  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).marginTop)||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up}};}):[];
+  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).marginTop)||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(el.dataset.soulId??'')?.since}};}):[];
   const by=liftOver(bar,words.map(w=>w.at),frame.querySelector('.world-hud')?.getBoundingClientRect().bottom),up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
   words.forEach(({el},i)=>{if(by[i])el.style.marginTop=`${-by[i]!}px`;});
   for(const el of lifted.current)if(!up.has(el))el.style.marginTop='';
