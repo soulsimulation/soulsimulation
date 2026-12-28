@@ -325,8 +325,8 @@ canvas[data-pointer-focus]:focus{outline:none}
 @media(max-width:700px){
  .human-world:not(.has-advanced) .world-hud.slim .hud-explore-group{justify-content:flex-start}
  .human-world:not(.has-advanced) .hud-left .bring-agent-open{width:38px;padding:0;display:flex;align-items:center;justify-content:center}
- .hud-left .bring-agent-open>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
+@media(max-width:700px),(pointer:coarse){.hud-left .bring-agent-open>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}  /* a round button there: its sign alone */
 @media(pointer:coarse){
  .human-world:not(.has-advanced) .world-hud.slim .explore-open,.human-world .navbar-menu-trigger,.human-world:not(.has-advanced) .hud-left .bring-agent-open{min-width:44px;width:44px;min-height:44px;height:44px}
  .human-world:not(.has-advanced) .camera-split button{min-height:44px}
