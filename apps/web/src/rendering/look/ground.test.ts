@@ -375,7 +375,7 @@ void test('the ground is there in the first picture after a cut from far away, a
   for (let i = 0; i < 60; i++) draw(); let whole = 0; for (let i = 0; i < 12; i++) { camera.position.x += 100; const n = seen.drawn; draw(); if (seen.drawn - n > 8) whole++; } assert.equal(whole, 2); draw(); assert.ok(over(), `where it ended: ${shown()}`);
   camera.position.x = 0; draw(); assert.ok(over());
   // a cut to where they are shown leaves nothing behind for the walk after it
-  for (let i = 0; i < 400; i++) { draw(); } camera.position.y += 90; draw(); camera.position.y -= 90; draw(); const was = shown();
+  for (let i = 0; i < 400; i++) { draw(); } camera.position.x = -40; draw(); camera.position.x = 30; draw(); const was = shown();
   let late = 0; for (; camera.position.x < 90; camera.position.x += 0.5) { const at = shown(); draw(); if (shown() !== at) late = camera.position.x; }
   assert.ok(late > 60 && shown() !== was, `on foot some frames after the 56 m: ${late}`);
   const undo = frame.start!({ scene } as unknown as LookFrameContext); if (undo) undo(); assert.equal(groundUniforms.uGroundColour.value, null);
