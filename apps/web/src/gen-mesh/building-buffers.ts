@@ -33,7 +33,7 @@ export type BuildingBuffers = { raw: RawSoup[]; tris: number; anchors: [number, 
 /** The geometry half of a building: the finest detail level within 6000 triangles. Pure; runs here or in a worker. */
 export function buildingBuffers(job: BuildingJob): BuildingBuffers {
   let b: Builder | null = null;
-  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail); if (b.tris() <= 6000 || detail === 0) break; }
+  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail); if (b.tris() - b.cornerTris <= 6000 || detail === 0) break; } // closing its corners costs no house its shutters or ivy
   return { raw: b!.raw(), tris: b!.tris(), anchors: b!.anchors };
 }
 function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, paint: string, seed: number, detail: number): Builder {
@@ -172,6 +172,12 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
     x = c;
   }
   seg(x, len, 0, H);
+  // A wall along x reaches past the walls it meets and closes the corner. The other wall stops at its centre line, so the outer half of
+  // this end was open: from the side one looked through it into the rooms.
+  if (w.exterior && w.axis === 'x' && !o.glassWalls) for (const end of [w.a, w.b]) if (cornerEnd(L, w, end)) {
+    const e = end === w.a ? 0 : len, z0 = Math.min(0, (outSign * T) / 2), z1 = Math.max(0, (outSign * T) / 2);
+    b.wallEnd(e, 0, H, z0, z1, e ? 1 : -1, o.ext);
+  }
   if (o.glassWalls && w.exterior) {
     // greenhouse: slender frames every ~1.1 m and a base board
     const n = Math.max(1, Math.round(len / 1.1));
@@ -180,6 +186,19 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
   }
   for (const op of sorted) dressOpening(b, L, w, op, { ...o, outSign, base });
   b.pop();
+}
+
+/** Whether the outer half of this end of an outside wall along x stands free: a wall across starts at it and goes inward, none goes outward. */
+function cornerEnd(L: BuildingLayout, w: Wall, end: V2): boolean {
+  const inward = -(w.out?.[1] ?? 1), x = end[0] + ((end === w.a) === (w.a[0] < w.b[0]) ? 1 : -1) * (w.thick / 2), z = end[1];
+  let across = false;
+  for (const q of L.walls) {
+    if (q.floor !== w.floor || q.axis !== 'z' || Math.abs(q.a[0] - x) > 1e-3) continue;
+    const lo = Math.min(q.a[1], q.b[1]) - z, hi = Math.max(q.a[1], q.b[1]) - z;
+    if (inward > 0 ? lo < -1e-3 && hi > -1e-3 : hi > 1e-3 && lo < 1e-3) return false;
+    if (lo < 1e-3 && hi > -1e-3) across = true;
+  }
+  return across;
 }
 
 /** Frames, glass, sills, lintels, shutters, flower boxes (windows); jambs, a leaf, hood and step (doors). Wall-local frame. */
