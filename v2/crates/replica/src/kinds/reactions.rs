@@ -157,7 +157,7 @@ pub fn of(entry: &Json) -> Vec<Reaction> {
 }
 
 /// Gives `entry`, a library kind's, the acts of its reactions, as a creator's kind has them; each this version can't read
-/// is left out, and where it stands is given.
+/// is left out, and where it stands is given. Once more changes nothing.
 pub fn take_in(entry: &mut Json) -> Vec<String> {
     let out = RefCell::new(Vec::new());
     if read_in(entry, Some(&out)).is_err() {
@@ -178,9 +178,20 @@ pub(super) fn read_in(entry: &mut Json, held: Option<&RefCell<Vec<String>>>) -> 
     let most = whole(lists().get("most")).unwrap_or(0);
     let (mut acts, mut out) = (Vec::new(), BTreeSet::new());
     for (n, (name, r)) in (0i64..).zip(rows) {
+        let has = entry.get("forms").and_then(|f| f.get(name));
+        let named = || {
+            format!("reactions.{name}: one of its acts has this name; give the reaction another")
+        };
         let read = match n < most {
+            true if has.is_some() && held.is_none() => Err(named()),
             true => act_of(name, r, entry),
             false => Err(format!("reactions: {most} at most")),
+        };
+        let read = match (read, has) {
+            // (an entry that was taken in before has it)
+            (Ok(act), Some(has)) if *has == act => continue,
+            (Ok(_), Some(_)) => Err(named()),
+            (read, _) => read,
         };
         match (read, held) {
             (Ok(act), _) => acts.push((name.clone(), act)),
@@ -340,11 +351,6 @@ fn act_of(name: &str, r: &Json, entry: &Json) -> Result<Json, String> {
     let at = format!("reactions.{name}");
     if !ident(name) {
         return Err(format!("{at}: a name is lower_snake_case"));
-    }
-    if entry.get("forms").and_then(|f| f.get(name)).is_some() {
-        return Err(format!(
-            "{at}: one of its acts has this name; give the reaction another"
-        ));
     }
     let Some(all) = r.obj() else {
         return Err(format!("{at}: an object: {{\"when\", \"needs\", \"do\"}}"));

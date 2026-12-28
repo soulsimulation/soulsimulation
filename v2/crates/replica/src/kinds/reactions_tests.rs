@@ -54,6 +54,10 @@ fn refused(parts: Vec<(String, Json)>) -> String {
     let names: Vec<String> = of(&held).into_iter().map(|r| r.name).collect();
     assert_eq!(names, ["other"]);
     assert!(held.get("forms").and_then(|f| f.get("other")).is_some());
+    // A world's library is taken in twice on its way into it: the second time changes nothing.
+    let once = held.clone();
+    assert_eq!(take_in(&mut held), Vec::<String>::new());
+    assert_eq!(held, once);
     why
 }
 
