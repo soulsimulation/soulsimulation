@@ -273,9 +273,9 @@ fn i11558_no_rule_keeps_a_soul_out_on_the_water() {
             forms.push(("row".into(), parse(row).unwrap()));
         }
     }
-    let rule = says(b"no boats", ALL_BUT_SIT);
+    let rule = says(b"no boats now", ALL_BUT_SIT);
     let (run, mut a, _b) = ruled_in((world(), boats), "i11558-boat", Some(&rule));
-    let mut row = |a: &mut Client| {
+    let row = |a: &mut Client| {
         let did = a.act("test:row", Some(sofa()), BTreeMap::new());
         println!("#11558 row: {did:?} {:?}", a.detail());
         did.map(|_| ())
