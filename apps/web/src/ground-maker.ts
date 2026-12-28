@@ -16,7 +16,7 @@ type Rect = [number, number, number, number];
 export type GroundHost = {
   model: WorldModel | null; far: FarGround | null; sectors: ReadonlyMap<string, THREE.Mesh>; coarse: Set<string>; groundShown: Heights | null; groundNext: Terrain | null;
   readonly groundChanges: { count: number }; groundWork: { key: string } | null; drawn: { get(id: string): { world?: boolean } | undefined }; readonly cover: unknown; readonly sites: { refreshAll(ground?: boolean): void };
-  tileRange(land?: readonly number[]): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropSector(key: string): void; dropGroundWork(): void; dropParts(): void; buildHorizon(): void;
+  tileRange(land?: readonly number[]): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropSector(key: string): void; dropGroundWork(): void; dropParts(at?: 'parts' | 'streamParts'): void; buildHorizon(): void;
   rebuildWater(): boolean; rebuildTerrain(): void;
   draw(e: Entity, ease: boolean, force?: boolean): void; reaches(e: Entity, tiles: Set<string>): boolean;
   squareSteps(key: string, terrain: Terrain, coloured: () => void): Generator<void, THREE.Mesh>; giveBack(mesh: THREE.Mesh): void;
@@ -81,7 +81,7 @@ export class GroundMaker {
       if (land) for (const k of [...host.sectors.keys()]) if (!inside(k)) host.dropSector(k);
       for (const w of made) if (host.sectors.has(w.key) || land && !host.far) { host.placeSector(w.key, w.mesh); host.coarse.delete(w.key); } else host.giveBack(w.mesh);
       if (host.groundWork && keys.has(host.groundWork.key)) host.dropGroundWork();
-      host.dropParts();
+      host.dropParts(); host.dropParts('streamParts');   // begun on the old land: anew on this one (#10723)
       if (land && host.far) host.rebuildTerrain(); // seen from afar, it has another number of squares: made anew, in one go
     } finally { this.waits = false; host.groundNext = null; if (!placed) for (const w of made) host.giveBack(w.mesh); }
     if (at.length) { // other bounds alone (back from a moment whose tiles were those of now) change no height

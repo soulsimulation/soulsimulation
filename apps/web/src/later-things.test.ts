@@ -5,21 +5,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { TILE_M, TILE_N } from '@souls/ground';
 import { WorldModel, applyBatch, coreLibrary, type Entity } from '@souls/world-compiler';
 import './gen-mesh/areas.mesh.ts';
 import { arrivalMark } from './arrival-marks.ts';
-import { COMES_IN_MS, ComingIn, LATER_BEYOND_M, firstUse, waits } from './later-things.ts';
+import { groundTime, type Heights } from './v2-engine/ground-time.ts';
+import { fixTerrain } from './v2-engine/source/scene-offer.ts';
+import { COMES_IN_MS, ComingIn, LATER_BEYOND_M, firstUse, viewKnown, waits } from './later-things.ts';
 
 type Drawn = { obj: THREE.Object3D; noFreeze?: boolean };
-type Inner = { model: WorldModel; drawn: Map<string, Drawn>; later: Map<string, string>; firstOnes: string[]; seq: number; streamParts: unknown; signal: AbortSignal;
+type Inner = { model: WorldModel; drawn: Map<string, Drawn>; later: Map<string, string>; firstOnes: string[]; seq: number; streamParts: { done: boolean } | null; groundMaker: { busy: boolean } | null; rebuildTerrain(tiles?: Set<string>): void; signal: AbortSignal;
   putOff(m: WorldModel, list: readonly Entity[], target: number[], eye: number[]): readonly Entity[]; draw(e: Entity, ease: boolean): void; settle(tiles: Set<string>): void };
 const ground = (name: string, x: number, more: object = {}) => ({ op: 'place', def: 'core/lawn@1', name, shape: { area: [[x, 0], [x + 120, 0], [x + 120, 90], [x, 90]] }, soft: { fade: 5, close: 0.5, color: '#b09a78', streaks: x / 10_000, ...more } });
 
-async function world(ops: { op: string; name: string; soft?: object; [k: string]: unknown }[]) {
+async function world(ops: { op: string; name: string; soft?: object; [k: string]: unknown }[], extent = 4000) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const { WorldEntityLayer } = await import('./WorldEntityLayer.ts');
-  const model = new WorldModel({ constants: { ground: 'land', extent: 4000 }, seed: 'later' }); model.library = coreLibrary();
+  const model = new WorldModel({ constants: { ground: 'land', extent }, seed: 'later' }); model.library = coreLibrary();
   const r = applyBatch(model, { ops: ops.map(({ soft: _, ...op }) => op) } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   for (const { name, soft } of ops) if (soft) model.get(name)!.params = soft as never;   // a creator's own kind takes these fields; only the drawing is asked here
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; self.seq = 1; self.signal = new AbortController().signal; layer.active = true;
@@ -74,6 +78,40 @@ test('one that is changed, taken away, or whose land is shaped while it waits', 
   for (let i = 0; i < 20 && f.self.later.size; i++) { f.frame(); assert.equal(f.clear('b'), 1, 'one that is seen never vanishes'); }
   assert.equal(f.self.later.size, 0); assert.equal(f.self.drawn.has(gone), false); assert.ok(f.has('a')); assert.ok(f.has('last'));
   assert.ok(f.clear('last') < 1); const of = f.mesh('last')!.material as THREE.Material; f.layer.dispose(); assert.equal(of.opacity, 1, 'its material is used again by the next page');
+});
+test('where the page\'s camera stands when the cover is about to go decides, whatever way it came there', async () => {
+  const ops = [ground('near', 20), ground('town', 1300, { streaks: 0.3 }), ground('half', 2600, { streaks: 0.3 }), ground('beach', 1900), ground('away', 3200)], no = new AbortController().signal;
+  const f = await world(ops, 7000); f.first(); assert.equal(f.has('town'), false, 'the layer guessed the camp');
+  await f.layer.buildBefore([[1320, 72], [1320, 50]], no); assert.deepEqual(['town', 'half', 'beach', 'away'].map(f.has), [true, true, false, false]); assert.deepEqual([f.clear('town'), f.clear('half')], [1, 1], 'seen whole in the first picture');
+  assert.deepEqual([...f.self.later.keys()].sort(), [f.id('beach'), f.id('away')].sort()); f.layer.dispose();
+  const g = await world(ops, 7000); g.first(); await g.layer.buildBefore([[0, 0], [0, 10]], no); assert.equal(g.self.later.size, 4, 'from the camp nothing more'); await g.layer.buildBefore(null, no); assert.equal(g.self.later.size, 0, 'not known where: all of it'); assert.ok(ops.every((o) => g.has(o.name) && g.clear(o.name) === 1)); g.layer.dispose();
+});
+test('which addresses say where the camera opens, and that the page asks its own camera before the cover goes', () => {
+  for (const [search, hash] of [['', ''], ['?at=1320,50', ''], ['?at=1320,0,50', '#'], ['?eye=1,2,3&at=4,5,6', '#watch'], ['?place=', '']]) assert.equal(viewKnown(search, hash, false), true, search + hash);
+  for (const [search, hash] of [['?place=The+pier', ''], ['', '#soul/ivy'], ['?follow=1', '#soul/ivy'], ['', '#something']]) assert.equal(viewKnown(search, hash, false), false, search + hash);
+  assert.equal(viewKnown('', '#t=5', true), true, 'a moment'); assert.equal(viewKnown('?place=The+pier', '#t=5', true), false);
+  const src = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), line = src.split('\n').find((l) => l.includes('entityLayer.buildBefore('))!;
+  assert.match(line, /compileInitialPrograms\(\).*buildBefore\(viewFound.*camera\.position.*controls\.target.*:null,abort\.signal\)\)\.then\(done,done\)/, 'the frames are held (programsPending) until it is done');
+});
+const flat = (y: number) => new Float32Array(TILE_N * TILE_N).fill(y);
+/** A world on flat tiles, and how many corners of a ground lie off the land. */
+async function onTiles() {
+  arrivalMark('first-live-frame'); const f = await world([ground('near', 20), ground('far', 1000)], 3000), heights = new Map<string, Float32Array>(); for (let z = -2; z < 4; z++) for (let x = -2; x < 20; x++) heights.set(`${x},${z}`, flat(0));
+  const { loadFarGround } = await import('./WorldEntityLayer.ts'); await loadFarGround(); fixTerrain(f.model.terrain, heights); groundTime.now = heights; groundTime.past = null; groundTime.named = {} as never;
+  Object.assign(f.layer, { fromStream: true, groundShown: heights }); f.first();
+  const off = () => { const p = f.mesh('far')!.geometry.attributes.position; let n = 0; for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i) - f.model.terrain.sample(p.getX(i), p.getZ(i))) > 0.15) n++; return n; };
+  const begun = () => slowly(0.5, () => { until('begun', 200, () => !!f.self.streamParts, () => f.frame()); f.frame(); }); return { ...f, heights, off, begun };
+}
+test('land shaped while a ground is half built: it lies on the new land', async () => {
+  const f = await onTiles(), raised = new Map(f.heights); for (let z = 0; z < 2; z++) for (let x = Math.floor(1000 / TILE_M) - 1; x < 20; x++) raised.set(`${x},${z}`, flat(6));
+  f.begun(); assert.ok(f.self.streamParts && !f.self.streamParts.done, 'half built'); const shown = () => (f.layer as unknown as { groundShown: Heights }).groundShown === raised;
+  groundTime.now = raised; for (let i = 0; i < 4000 && !(shown() && !f.self.groundMaker!.busy); i++) { f.layer.followGround(null); await new Promise((r) => setTimeout(r)); } assert.ok(shown(), 'the land is exchanged'); assert.equal(f.has('far'), false);
+  until('drawn', 2000, () => f.has('far'), () => f.frame()); assert.equal(f.off(), 0); f.layer.dispose(); groundTime.now = groundTime.named = null as never;
+});
+test('land that keeps coming begins it again and again; once it rests the ground is built', async () => {
+  const f = await onTiles(); f.begun();
+  slowly(0.5, () => { for (let k = 0; k < 40; k++) { f.self.rebuildTerrain(new Set(['0,3'])); for (let i = 0; i < 3; i++) f.frame(); } }); assert.equal(f.has('far'), false);
+  slowly(0.5, () => { until('built', 5000, () => f.has('far'), () => f.frame()); }); assert.equal(f.off(), 0); f.layer.dispose(); groundTime.now = groundTime.named = null as never;
 });
 test('a world without such grounds is asked nothing more and drawn as before', async () => {
   const f = await world([{ op: 'place', def: 'core/lawn@1', name: 'lawn', shape: { area: [[2000, 0], [2100, 0], [2100, 90], [2000, 90]] } }]);

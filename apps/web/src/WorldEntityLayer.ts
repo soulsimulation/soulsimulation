@@ -21,7 +21,7 @@ import { noteModeration, noteSnapshotVersion } from './moderation-hidden.ts';
 import { godFeature, isFlagDef } from './god-ui/features.ts';
 import { loadSnapshot } from './snapshot-wire.ts';
 import { snapshotModel } from './snapshot-model.ts';
-import { ComingIn, firstUse, waits, type Later } from './later-things.ts';
+import { ComingIn, LATER_BEYOND_M, firstUse, waits, type Later } from './later-things.ts';
 import { fixTerrain, fixedTerrain, oldViews, streamScene, streamSceneAsked } from './v2-engine/source/scene-offer.ts';
 import type { StreamSnapshot } from './v2-engine/source/stream-scene.ts';
 import type { SheetGround } from './v2-engine/source/sheet-ground.ts';
@@ -893,7 +893,7 @@ export class WorldEntityLayer {
       // drawn (the card then goes), and the rest follows between frames (fill). Elsewhere: everything, in snapshot order.
       const near = progressiveNearM();
       const byId = near === null ? null : byId0 ?? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])), keyOf = byId && (keyOf0 ?? nearKeyOf(byId));
-      const wanted = near === null && !this.ring && !this.immutable && !q.has('shot') && q.get('later') !== '0' ? this.putOff(m, snap.entities, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]) : snap.entities;   // #10723
+      const wanted = near === null && !this.ring && !this.immutable && !q.has('shot') && !q.has('eyes') && q.get('later') !== '0' ? this.putOff(m, snap.entities, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]) : snap.entities;   // #10723
       let sorted: readonly Entity[] & { dist?: number[] } = !keyOf ? wanted : byDistance(snap.entities, keyOf, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]);  // P7: shapes by their nearest point; furniture with its building
       let far = near === null ? -1 : sorted.dist!.findIndex((d) => d > near);
       if (this.ring) {
@@ -974,6 +974,25 @@ export class WorldEntityLayer {
     // all stand: they come to rest together, which the batches and the sun's shadow take note of once
     for (const id of this.cameLater) { const d = this.drawn.get(id); if (d) { d.noFreeze = false; this.live.add(id); } } this.cameLater.length = 0;
     try { performance.mark('sim:entity-later'); } catch { /* no User Timing */ }
+  }
+  /** #10723: what the page's camera is about to see is built before the cover goes: what waits within LATER_BEYOND_M of where it stands or
+   *  looks, with the rest of its look; all of it where the page doesn't know yet where it will stand (`at` null). The first build only had its own guess. */
+  async buildBefore(at: readonly (readonly [number, number])[] | null, signal: AbortSignal): Promise<void> {
+    const m = this.model; if (!m || !this.later.size) return;
+    const of = [...this.later.keys()].flatMap((id) => m.entities.get(id) ?? []), near = at && byDistance(of, nearKeyOf(m.entities), at[0], at[at.length - 1]);
+    const looks = new Set((near ? near.filter((_, i) => near.dist![i] <= LATER_BEYOND_M) : of).map((e) => this.later.get(e.id)!));
+    let waited = 0;
+    for (const id of of.map((e) => e.id)) {
+      if (!looks.has(this.later.get(id)!)) continue;
+      for (;;) {   // its record as it is now: an edit may come between two parts
+        const e = m.entities.get(id); if (!e || this.drawn.has(id)) break;
+        const until = performance.now() + buildSliceMs(waited); let built = false;
+        m.readPass(() => { if (this.groundReady(e, until) && this.partsReady(e, until, 'streamParts')) { this.draw(e, false); this.dropParts('streamParts'); built = true; } });
+        if (built) break; waited = await nextTask(); if (signal.aborted || this.model !== m) return;
+      }
+      this.later.delete(id);
+    }
+    for (const look of looks) this.comingIn.whole(look);
   }
   private endLater() { this.comingIn.end(); this.later.clear(); this.cameLater.length = 0; this.firstOnes.length = 0; }
   /** The fill after a progressive first build (resolves when it is done or given up). */
