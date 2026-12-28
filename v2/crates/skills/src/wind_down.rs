@@ -21,7 +21,10 @@
 //! never from the world's random source, so a restarted world makes the same ones. Each move is written as a record
 //! whose cause and actor are the world ([`record`]), carrying the rule's state, so a restart rebuilds it from the log
 //! ([`WindDown::resume`]). The rule never moves a body something else holds (an open act, an order, a joint activity,
-//! hands held): it waits. The public words are today's: `awake`, `idle`, `zombie`, `asleep`.
+//! hands held): it waits. Whoever takes part in a joint activity counts as silent from the last thing done in it, by
+//! whomever, when that is later than their own last act ([`WindDown::took_part`]): nothing holds them beyond that hour, no
+//! look is due sooner for it, and a restart reads those moments from the log again ([`part_taken`]). The public words are
+//! today's: `awake`, `idle`, `zombie`, `asleep`.
 
 use std::collections::BTreeMap;
 
@@ -116,7 +119,7 @@ pub enum Phase {
     Leg,
     Zombie,
     Asleep,
-    /// Its agent acted: the rule lets go of it.
+    /// Its agent acted, or something was done in what it takes part in ([`WindDown::took_part`]): the rule lets go of it.
     Woken,
 }
 
@@ -177,6 +180,9 @@ pub struct Order {
 pub struct State {
     /// Its agent's last act.
     pub last: Micros,
+    /// When something was last done in a joint activity it takes part in, or took part in then. In no record of a move:
+    /// a checkpoint and a restart have it from [`part_taken`]'s.
+    pub part: Option<Micros>,
     /// When Wander began; `None`: Owned.
     pub wander: Option<Micros>,
     /// When its walk out was issued.
@@ -189,11 +195,16 @@ impl State {
     fn owned(last: Micros) -> State {
         State {
             last,
+            part: None,
             wander: None,
             zombie: None,
             slept: false,
             spot: None,
         }
+    }
+    /// Since when nothing was done by its agent or in what it takes part in.
+    pub fn silent(&self) -> Micros {
+        self.part.map_or(self.last, |p| p.max(self.last))
     }
     /// Its public word.
     pub fn word(&self) -> Word {
@@ -358,6 +369,26 @@ impl WindDown {
         old.filter(|o| o.wander.is_some())
     }
 
+    /// Something was done at `at` in a joint activity that `body` takes part in: it is silent from then at the earliest. One
+    /// who wanders or walks out by the rule is Owned again (true: the world lets it go); one asleep sleeps on.
+    pub fn took_part(&mut self, body: Id, at: Micros) -> bool {
+        let Some((mut s, _)) = self.souls.get(&body).copied() else {
+            return false;
+        };
+        if s.slept || s.part.is_some_and(|p| p >= at) {
+            return false;
+        }
+        let back = s.wander.is_some();
+        s = State {
+            part: Some(at),
+            ..State::owned(s.last)
+        };
+        let due = self.due(body, &s, at);
+        self.souls.insert(body, (s, due));
+        self.off.remove(&body);
+        back
+    }
+
     pub fn state(&self, body: Id) -> Option<&State> {
         self.souls.get(&body).map(|(s, _)| s)
     }
@@ -386,6 +417,8 @@ impl WindDown {
     /// Each body's state as a record of the rule (S6, 0.133): what a checkpoint carries, so a restart from it starts
     /// [`WindDown::resume`] from these and the log's records after it, and every body's clock goes on where it was.
     pub fn carried(&self) -> Vec<Effect> {
+        let part = |(&body, (s, _)): (&Id, &(State, _))| Some(part_taken(body, s.part?));
+        let parts = self.souls.iter().filter_map(part);
         self.souls
             .iter()
             .map(|(&body, (s, _))| {
@@ -405,6 +438,7 @@ impl WindDown {
                 };
                 record(&o, s, s.last, 0)
             })
+            .chain(parts)
             .collect()
     }
 
@@ -432,8 +466,12 @@ impl WindDown {
         born: &BTreeMap<Id, Micros>,
     ) {
         let mut found: BTreeMap<Id, State> = BTreeMap::new();
+        let mut parts: BTreeMap<Id, Micros> = BTreeMap::new();
         for e in effects {
-            if let Some((body, s)) = read(e) {
+            if let Some((body, at)) = read_part_taken(e) {
+                let last = parts.entry(body).or_insert(at);
+                *last = at.max(*last);
+            } else if let Some((body, s)) = read(e) {
                 found.insert(body, s);
             } else if let Actor::Soul(soul) = e.envelope.actor
                 && let Some(body) = body_of(soul)
@@ -448,9 +486,17 @@ impl WindDown {
             let mut s = found
                 .remove(&body)
                 .unwrap_or_else(|| State::owned(born.get(&body).map_or(since, |b| since.max(*b))));
+            s.part = parts.remove(&body);
+            // Done after the rule began with it, and the world stopped before it wrote that it let go.
+            if !s.slept && s.part.zip(s.wander).is_some_and(|(p, w)| p > w) {
+                s = State {
+                    part: s.part,
+                    ..State::owned(s.last)
+                };
+            }
             // A body whose hour passed while the world was down enters Wander at the hour, as today.
-            if s.wander.is_none() && now > s.last + self.knobs.wander {
-                s.wander = Some(s.last + self.knobs.wander);
+            if s.wander.is_none() && now > s.silent() + self.knobs.wander {
+                s.wander = Some(s.silent() + self.knobs.wander);
             }
             let due = self.due(body, &s, now);
             self.souls.insert(body, (s, due));
@@ -462,6 +508,7 @@ impl WindDown {
     pub fn asleep(&mut self, body: Id, spot: [i64; 2], now: Micros) {
         let s = State {
             last: now - self.knobs.wander,
+            part: None,
             wander: Some(now),
             zombie: Some(now),
             slept: true,
@@ -516,7 +563,7 @@ impl WindDown {
             return None;
         }
         let Some(wander) = s.wander else {
-            return Some(from.max(s.last + kn.wander));
+            return Some(from.max(s.silent() + kn.wander));
         };
         let zombie_at = wander + kn.zombie;
         let stop_at = wander + kn.bound - SETTLE;
@@ -885,12 +932,46 @@ pub fn read(e: &Effect) -> Option<(Id, State)> {
         e.envelope.node,
         State {
             last: read_int(f.get(&3)?)?,
+            part: None,
             wander: f.get(&4).and_then(read_int),
             zombie: f.get(&5).and_then(read_int),
             slept: phase == Phase::Asleep,
             spot,
         },
     ))
+}
+
+/// The event of [`part_taken`]'s entries.
+const PART_TAKEN: &str = "souls:part-taken";
+
+/// That something was done at `at` in a joint activity `body` takes part in, as the entry [`WindDown::resume`] reads. It
+/// is never in the log: a restart makes it from what the log holds, and a checkpoint carries it beside the records.
+pub fn part_taken(body: Id, at: Micros) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: name(PART_TAKEN),
+            fields: BTreeMap::new(),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+/// The body and the moment of an entry [`part_taken`] made.
+pub fn read_part_taken(e: &Effect) -> Option<(Id, Micros)> {
+    let mut events = e.events.iter().flatten();
+    let one = events.any(|v| v.name.as_str() == PART_TAKEN);
+    (one && e.envelope.actor == Actor::World).then_some((e.envelope.node, e.envelope.at))
 }
 
 /// 64 directions, cos and sin × 10^6.
