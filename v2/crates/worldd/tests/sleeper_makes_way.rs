@@ -17,6 +17,7 @@ use replica::kinds::sizes::Build;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::controller::Stance;
 use sim::links::{End, Kind, Link};
+use sim::slots::worked::Worked;
 use sim::walk::town::Town;
 use skills::wind_down::{State, Word};
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -587,6 +588,44 @@ fn i11528_nowhere_else_to_lie_or_awake_and_the_walk_says_who_is_there() {
             assert!(took < 7 * S, "{took}");
             assert!(w.made_way().is_empty() && w.at(SLEEPER) == bed && w.lies(SLEEPER));
         }
+    }
+}
+
+/// #11441: whoever makes way lies down on no ground others build on, for nobody moves them from there again: with such
+/// ground round the place they would go to, they go to the next one off it.
+#[test]
+fn i11528_nobody_makes_way_onto_ground_that_is_built_on() {
+    /// How far a sleeper lies from such ground at the least, µm (`KEPT_OFF`), less a walk's short end.
+    const OFF: i64 = 1_500_000;
+    for p in places() {
+        let bed = p.outside(0, 250_000);
+        let goes = |built_on: Option<(Id, Vec3)>| {
+            let mut w = World::new(
+                p.town.copy().unwrap(),
+                &[(WALKER, p.inside(0, 2 * S))],
+                &[(SLEEPER, bed, 0)],
+            );
+            if let Some((floor, at)) = built_on {
+                let ground = Worked {
+                    by: id(9_001),
+                    floor,
+                    ways: vec![([at, at], 0)],
+                    up: Default::default(),
+                    middle: [at.x, at.z],
+                };
+                w.b.work_on(vec![ground], w.now);
+            }
+            w.walk(1, WALKER, p.outside(0, 9 * S));
+            w.until(40 * S, |w| !w.ended.is_empty() && w.lies(SLEEPER));
+            assert_eq!(w.ended.get(&id(1)), Some(&Ok(())), "{}", w.why(1));
+            assert_eq!(w.made_way().len(), 1);
+            w.at(SLEEPER)
+        };
+        let nearest = goes(None);
+        let next = goes(Some(nearest));
+        let off = dist(nearest.1, next.1);
+        println!("#11441 off ground that is built on: {nearest:?}, then {next:?}, {off} off");
+        assert!(nearest.0 == next.0 && off >= OFF, "{off}");
     }
 }
 

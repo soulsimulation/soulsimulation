@@ -5409,9 +5409,7 @@ impl Bodies {
             let to = match self.asides.get(&body) {
                 Some(&to) => to,
                 None => {
-                    let Some((_, to)) =
-                        sim::unstick::lying::off_the_ways(&self.runner, &self.town, body, &kept)
-                    else {
+                    let Some((_, to)) = self.off_the_ways(body, &kept) else {
                         continue;
                     };
                     kept.push(to);
@@ -5427,13 +5425,18 @@ impl Bodies {
         None
     }
 
+    /// The nearest place on its floor where `body` may lie and shuts no way, nor lies on ground others build on (#11441).
+    fn off_the_ways(&self, body: Id, kept: &[Vec3]) -> Option<(Id, Vec3)> {
+        let built_on = |node: Id, p: Vec3| self.slots.worked_at((node, [p.x, p.z]), KEPT_OFF);
+        sim::unstick::lying::off_the_ways(&self.runner, &self.town, body, kept, built_on)
+    }
+
     /// The rule lays `body` down: where it stands, or, before a way (#11528), a few steps off where it shuts none.
     fn lay(&mut self, body: Id) {
-        use sim::unstick::lying::{before_a_way, off_the_ways};
         let stands = !self.sleeping.contains_key(&body) && self.slots.held_by(body).is_none();
-        if stands && before_a_way(&self.runner, &self.town, body) {
+        if stands && sim::unstick::lying::before_a_way(&self.runner, &self.town, body) {
             let kept: Vec<Vec3> = self.asides.values().copied().collect();
-            if let Some((node, to)) = off_the_ways(&self.runner, &self.town, body, &kept) {
+            if let Some((node, to)) = self.off_the_ways(body, &kept) {
                 self.walk_aside(body, node, to);
                 return;
             }

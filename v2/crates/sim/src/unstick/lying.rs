@@ -262,9 +262,16 @@ pub fn before_a_way(runner: &Runner, town: &Town, who: Id) -> bool {
 /// The nearest place on its own floor where `who`, who lies there, shuts no way out: its middle, head and feet clear of
 /// every end of a doorway, a step or stairs, with the ground just before each free as well where there is such a place;
 /// clear of every other body, of where walks are on their way to, and of `kept`; where a walk may end, and straight
-/// ahead: a few steps in its sleep, round no corner, over no step and over nobody else who lies there. None within
-/// [`FAR`].
-pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Option<(Id, Vec3)> {
+/// ahead: a few steps in its sleep, round no corner, over no step and over nobody else who lies there. Never where
+/// nobody is to fall asleep, as `barred` says of a place on a floor (ground others build on, #11441): nobody moves it
+/// from there again. None within [`FAR`].
+pub fn off_the_ways(
+    runner: &Runner,
+    town: &Town,
+    who: Id,
+    kept: &[Vec3],
+    barred: impl Fn(Id, Vec3) -> bool,
+) -> Option<(Id, Vec3)> {
     let c = &runner.controller;
     let body = c.body(who)?;
     let (node, from) = (node_of(body), body.pose.position);
@@ -307,6 +314,9 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
         tried.iter().find_map(|&(_, i, j)| {
             let (dx, dz) = (i * PITCH, j * PITCH);
             let to = Vec3::new(from.x + dx, from.y, from.z + dz);
+            if barred(node, to) {
+                return None;
+            }
             // It lies down as it came, its head and feet along its way.
             let long =
                 i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;

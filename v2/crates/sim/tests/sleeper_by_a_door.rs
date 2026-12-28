@@ -370,7 +370,7 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
                 }
                 asleep(&mut c, who);
                 asked += 1;
-                let Some((node, to)) = off_the_ways(&c, &t, who, &[]) else {
+                let Some((node, to)) = off_the_ways(&c, &t, who, &[], |_, _| false) else {
                     // Only on the ledge round a deck's higher part, 0.7 m across, is there no such place.
                     assert!(
                         matches!(of, Of::Deck(_)) && at.x < 3_000_000,
