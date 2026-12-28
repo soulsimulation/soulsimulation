@@ -1304,7 +1304,11 @@ impl Table {
         let Some(floor) = self.places.iter().map(|p| p.at.y).min() else {
             return Vec::new();
         };
-        let far = self.places.iter().map(|p| flat(p.at, to)).fold(far, i64::max);
+        let far = self
+            .places
+            .iter()
+            .map(|p| flat(p.at, to))
+            .fold(far, i64::max);
         g.walls(t.node, Vec3::new(to.x, floor, to.z), far)
     }
 
@@ -2281,6 +2285,13 @@ impl Spots {
                 });
             }
         }
+        // One with closer places that nobody holds any more is made again when it is asked next, as if it had been
+        // dropped ([`Spots::sweep`]): what a pass grants never depends on that.
+        let stays = |tb: &Table| tb.refined != Some(true) || tb.held();
+        for m in self.owners.values_mut() {
+            m.retain(|_, tb| stays(tb));
+        }
+        self.sized.retain(|_, tb| stays(tb));
         self.refused.retain(|who, (t, size, _)| {
             asking
                 .get(who)
@@ -2351,11 +2362,6 @@ impl Spots {
                     .entry((*size, t))
                     .or_insert_with(|| Table::new(&g, t))
             };
-            // One with closer places that nobody holds any more is made again, as if it had been dropped
-            // ([`Spots::sweep`]): what is granted never depends on that.
-            if tb.refined == Some(true) && !tb.held() {
-                *tb = Table::new(&g, t);
-            }
             // Standard/standard keeps the existing exact table policy. Every pair involving another class
             // must retain the existing standard clearance beyond the sum of its admitted radii.
             // The room a place keeps from a body holding or standing at another (#5605, #5617), µm: two standard
