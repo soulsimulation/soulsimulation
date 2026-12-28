@@ -2259,7 +2259,8 @@ fn what_a_tilted_thing_has_high_up_lies_in_a_helpers_area_where_the_tilt_puts_it
 #[test]
 fn a_grounds_colours_lie_on_the_ground_and_never_on_a_room() {
     use replica::mood::{F_GROUND_COLOURS, MALFORMED};
-    let mut g = Grounds::new([0, 0, 1_000, 1_000]);
+    // The helper's area lies clear of the ground's own point, (0, 0), and of what is placed here.
+    let mut g = Grounds::new([90_000, 90_000, 91_000, 91_000]);
     let [house, floor, room, thing] = [
         "testworld:building",
         "eden:floor",
