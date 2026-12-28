@@ -1343,12 +1343,14 @@ function selectsBodySlot(form: Form, key: string): boolean {
 
 /**
  * #10154: the value an argument states for an act that leaves it out (`default`): a whole number for a `count` or a
- * `duration`, one of its choices for a `value` or a `field`. Undefined when it states none that it could be given.
+ * `duration`, one of its choices for a `value` or a `field`, and `me`, who acts, for a `thing` (#11272). Undefined when it
+ * states none that it could be given.
  */
 export function statedValue(take: unknown): number | string | undefined {
   if (!take || typeof take !== 'object' || !has(take, 'default')) return undefined;
   const { type, of, default: v } = take as { type?: unknown; of?: unknown; default?: unknown };
   if (type === 'count' || type === 'duration') return Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined;
+  if (type === 'thing') return v === 'me' ? v : undefined;
   return (type === 'value' || type === 'field') && typeof v === 'string' && Array.isArray(of) && of.includes(v) ? v : undefined;
 }
 
@@ -1366,7 +1368,7 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
   if (!self || !entry || !form || !form.takes || typeof form.takes !== 'object') return { args };
   for (const key of sorted(form.takes)) {
     const v = statedValue(form.takes[key]);
-    if (v !== undefined && !has(args, key)) args[key] = v;
+    if (v !== undefined && !has(args, key)) args[key] = form.takes[key]?.type === 'thing' ? state.actor : v;
   }
   const actor = has(nodes, state.actor) ? nodes[state.actor] : undefined;
   const sq = (a: number[], b: number[]) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);

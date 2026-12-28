@@ -20,6 +20,7 @@ import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } from './camera/broadcast-opening.ts';
 import { errorText, retryImport } from './retry-import.ts';
+import { loadAlone } from './quietly.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
@@ -251,12 +252,12 @@ export class WorldBroadcast {
     this.tour = new WorldTour(TOUR_VIEWS, seed);  // #8653: it took the clock, so one seed still gave other town views each time
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
-    const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
+    const load = loader.load ?? (() => loadAlone(() => import('./camera/broadcast-page.ts')));
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
       .then(s => { this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
     // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
-    void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
+    void (loader.views ?? (() => loadAlone(() => import('./camera/broadcast-views.ts'))))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
   }
   /** #6511: the found views' module once loaded; what was drawn at the last pick (its Souls, scene, roots and clock); and
    *  the found views made from it (remade once a second), with the tour that films them where nothing is named. */

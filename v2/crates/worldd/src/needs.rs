@@ -275,6 +275,16 @@ impl State<'_> {
         }
     }
 
+    /// Field `name` of node `id` reads as `v`.
+    fn set_field(&mut self, id: Id, (name, v): (String, Value)) {
+        if let Some(Value::Obj(n)) = self.nodes.get_mut(&key(id))
+            && let Some((_, Value::Obj(fields))) = n.iter_mut().find(|(k, _)| k == "fields")
+        {
+            fields.retain(|(k, _)| *k != name);
+            fields.push((name, v));
+        }
+    }
+
     /// Puts the entries of the kinds of the nodes read so far into `by_kind`, those it lacks: the world's, or one the
     /// world itself defines.
     fn kinds_into(&self, by_kind: &mut Vec<(String, Value)>) {
@@ -928,6 +938,10 @@ fn decide(
     }
     let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
     let by_world = f.get("who").and_then(Value::str) == Some("world");
+    // #11383: a door the world opened for whoever walks through is, to an act on it, as the act asks for it.
+    if let Some(read) = crate::passing::as_asked(tree, entry, needs, node) {
+        s.set_field(node, read);
+    }
     // The far end of each link a `state` need reads through, by the link's name.
     let mut far_ends: BTreeMap<&str, Id> = BTreeMap::new();
     // A `state` need read through a link reads the place at the link's far end; `most_per` reads the siblings.

@@ -3,6 +3,7 @@
 // made here, inside that gesture, so a browser that allows audio only within the gesture itself (Safari) starts it.
 // #10218: it is the page's one context: making one holds the picture (over 100 ms), so whatever sounds (the soundscape,
 // the thunder) asks for this one and never closes it. The sound layer's own listeners wake it on every later gesture.
+import { loadAlone } from '../quietly.ts';
 
 const GESTURES = ['pointerdown', 'keydown', 'touchstart', 'touchend', 'click'] as const;
 let context: AudioContext | null = null, loading: Promise<void> | null = null;
@@ -20,7 +21,7 @@ function first() {
   if (loading) return;
   void openPageSound()?.resume().catch(() => {});
   // a load that fails (the network dropped) is tried again on the next gesture
-  loading = import('./sound.ts').then((s) => s.soundGesture(), () => { loading = null; listen(); });
+  loading = loadAlone(() => import('./sound.ts')).then((s) => s.soundGesture(), () => { loading = null; listen(); });
 }
 const listen = () => { for (const ev of GESTURES) window.addEventListener(ev, first, { capture: true, passive: true }); };
 
