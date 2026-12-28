@@ -429,8 +429,6 @@ fn by_needs(r: &Record<'_>, f: &Json) -> Option<Found> {
                 "leave one of the two out".to_owned(),
             ));
         }
-        let from = r.entry.get("links").and_then(|t| t.get(&l));
-    }
     }
     None
 }
@@ -460,7 +458,10 @@ fn by_hand(r: &Record<'_>, act: &str, f: &Json) -> Option<(Found, String)> {
                 "add {{\"change\": \"set\", \"field\": \"{field}\", \"to\": {to}}} to the act that comes before it"
             ),
         );
-        return Some((found, format!("you set {field} to {to} on the thing yourself")));
+        return Some((
+            found,
+            format!("you set {field} to {to} on the thing yourself"),
+        ));
     }
     let who = f.get("who").and_then(|w| word(w, "link"));
     let own = |n: &&Json| is(n, "need", "linked") && n.get("side").is_none();
@@ -1027,7 +1028,10 @@ mod tests {
                     read += 1;
                     let kind = word(&entry, "kind").unwrap_or("").to_owned();
                     for n in of(&entry) {
-                        println!("#11555 {kind} {} {}: {} ({:?})", n.act, n.at, n.why, n.until);
+                        println!(
+                            "#11555 {kind} {} {}: {} ({:?})",
+                            n.act, n.at, n.why, n.until
+                        );
                     }
                     let sure = of(&entry).into_iter().filter(|n| n.until.is_none());
                     named.extend(sure.map(|n| (kind.clone(), n)));

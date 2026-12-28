@@ -1059,6 +1059,67 @@ fn courses(
     out
 }
 
+/// Things and Souls an edit's refusal names, at most of each.
+const NAMED_MOST: usize = 3;
+
+/// What an edit is told that touches things somebody is in: each thing, who is in it and how, and what to do instead.
+/// `rest`: the edit touches others too, that nobody is in.
+fn in_use_text(
+    used: &[Id],
+    rest: bool,
+    slots: &Slots,
+    c: &sim::controller::Controller,
+    tree: &Tree,
+) -> String {
+    let settled = slots.seated();
+    let soul = |b: Id| {
+        let s = replica::world_model::show(crate::acts::soul_of(tree, b));
+        format!("Soul {s}")
+    };
+    let more = |n: usize| match n.saturating_sub(NAMED_MOST) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let one = |id: &Id| {
+        let thing = crate::decks::called(tree, *id);
+        let bodies = slots.holders(*id);
+        let who = |b: &Id| {
+            let how = match (settled.iter().any(|(s, ..)| s == b), slots.stance(*b)) {
+                (false, _) => "is getting into or out of",
+                (_, Some(sim::controller::Stance::Sit)) => "sits in",
+                (_, Some(sim::controller::Stance::Lie)) => "lies in",
+                _ => "stands in",
+            };
+            format!("{} {how} {thing}", soul(*b))
+        };
+        if bodies.is_empty() {
+            let on = slots.climbing_on(c, *id).map(soul);
+            let on = on.unwrap_or_else(|| "somebody".to_owned());
+            return format!("{on} climbs on {thing}");
+        }
+        let said: Vec<String> = bodies.iter().take(NAMED_MOST).map(who).collect();
+        format!("{}{}", said.join(", "), more(bodies.len()))
+    };
+    let said: Vec<String> = used.iter().take(NAMED_MOST).map(one).collect();
+    let things = match used.len().saturating_sub(NAMED_MOST) {
+        0 => String::new(),
+        n => format!("; {n} more of its things are in use too"),
+    };
+    let (it, they) = match used {
+        [_] => ("it", "it is"),
+        _ => ("them", "they are"),
+    };
+    let now = if rest {
+        format!("or send the edit without {it} now")
+    } else {
+        "or edit something else meanwhile".to_owned()
+    };
+    format!(
+        "{}{things}; fix: wait until {they} free, then send the edit again, {now}",
+        said.join("; ")
+    )
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -1303,22 +1364,27 @@ impl Projection {
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
     /// line of holds of (#7373: `c`'s carry not yet landed), is in use.
-    pub fn check(&self, slots: &Slots, c: &sim::controller::Controller) -> Result<(), Refused> {
-        for (thing, ..) in &self.0 {
-            if let Ref::Node(id) = thing
-                && slots
-                    .holder(*id)
-                    .or_else(|| slots.climbing_on(c, *id))
-                    .is_some()
-            {
-                return Err(Refused {
-                    op: None,
-                    name: replica::edit::IN_USE,
-                    detail: "an edited place is occupied".into(),
-                });
-            }
+    pub fn check(
+        &self,
+        slots: &Slots,
+        c: &sim::controller::Controller,
+        tree: &Tree,
+    ) -> Result<(), Refused> {
+        let ids = self.0.iter().filter_map(|(thing, ..)| match thing {
+            Ref::Node(id) => Some(*id),
+            Ref::New(_) => None,
+        });
+        let ids: Vec<Id> = ids.collect();
+        let used = |id: &&Id| slots.holder(**id).is_some() || slots.climbing_on(c, **id).is_some();
+        let used: Vec<Id> = ids.iter().filter(used).copied().collect();
+        if used.is_empty() {
+            return self.free_places(slots);
         }
-        self.free_places(slots)
+        Err(Refused {
+            op: None,
+            name: replica::edit::IN_USE,
+            detail: in_use_text(&used, ids.len() > used.len(), slots, c, tree),
+        })
     }
 
     /// #8544: each free place of a thing near the edit, its stand point judged as a body standing there: refused
@@ -2564,7 +2630,7 @@ mod tests {
             .expect("prepared");
             (
                 near,
-                places.check(&slots, &sim::controller::Controller::new()),
+                places.check(&slots, &sim::controller::Controller::new(), copy.tree()),
             )
         };
         let (near, on) = judge(0);
@@ -2852,6 +2918,17 @@ mod tests {
             return;
         }
         assert_eq!(slots.holder(sat), Some(body), "still in it");
+        // An edit that touches it is told who is in what, and what to do instead.
+        let show = replica::world_model::show;
+        let who = format!("Soul {} sits in the chair {}", show(body), show(sat));
+        let told = |rest| in_use_text(&[sat], rest, &slots, &c, &live);
+        assert_eq!(
+            told(false),
+            format!(
+                "{who}; fix: wait until it is free, then send the edit again, or edit something else meanwhile"
+            )
+        );
+        assert!(told(true).ends_with(", or send the edit without it now"));
         slots.release_body(body);
         // The next tick: nothing moved.
         let none = BTreeSet::new();

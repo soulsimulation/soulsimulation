@@ -5533,9 +5533,10 @@ impl Clock {
                         }
                     }
                     // The questions were answered as they came (#8862, #11555).
-                    (true, Ok(edit::wire::Asked::Kept(_) | edit::wire::Asked::Try(..)) | Err(_)) => {
-                        Err("intent.not-an-edit")
-                    }
+                    (
+                        true,
+                        Ok(edit::wire::Asked::Kept(_) | edit::wire::Asked::Try(..)) | Err(_),
+                    ) => Err("intent.not-an-edit"),
                 }
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.
@@ -7539,7 +7540,7 @@ impl Clock {
                     .map_err(edit_lowering)?;
                 // Nobody's place is taken from under them, as an edit's rule is (#10360).
                 if let (Some(b), Some(places)) = (&self.bodies, &places) {
-                    places.check(&b.slots, &b.runner.controller)?;
+                    places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                 }
                 let sizes = self
                     .bodies
@@ -7865,7 +7866,7 @@ impl Clock {
                     let (c, maps) = held.insert((c, maps));
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
-                        places.check(&b.slots, &b.runner.controller)?;
+                        places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                     }
                     let current = self
                         .bodies
@@ -7917,7 +7918,7 @@ impl Clock {
                 let (c, maps) = held.insert((c, maps));
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots, &b.runner.controller)?;
+                    places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                 }
                 let current = self
                     .bodies
