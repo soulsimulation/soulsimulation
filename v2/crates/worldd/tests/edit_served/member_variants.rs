@@ -529,7 +529,11 @@ fn variant_12_two_stand_by_one_end_of_the_plan_for_two_minutes() {
 #[ignore = "gap: #9242"]
 fn variant_12_two_stand_by_the_other_end_of_the_plan_for_two_minutes() {
     let within = Some([(-350, 2_000), (350, 2_000)]);
-    run("two at the other end", "v12in2", Variant { within, ..PLAIN });
+    run(
+        "two at the other end",
+        "v12in2",
+        Variant { within, ..PLAIN },
+    );
 }
 
 #[test]
