@@ -714,15 +714,12 @@ fn a_soul_is_told_when_a_creator_moves_its_body_or_takes_it_out() {
     let own = vec![moved(id(10), 6 * M)];
     let e = w.effect(Actor::Soul(id(40)), intent(3), Audience::Everyone, own);
     w.tick(vec![e]);
-    assert_eq!(told(&mut w), [vec![], vec![], vec![]]);
+    assert_eq!(told(&mut w), [const { Vec::<u64>::new() }; 3]);
     // Taken out, its link let go before it in the same edit.
     w.edit(
         intent(4),
         vec![
-            (
-                Audience::Everyone,
-                vec![Change::Unlink { link: id(30) }],
-            ),
+            (Audience::Everyone, vec![Change::Unlink { link: id(30) }]),
             (Audience::Everyone, vec![Change::Remove { node: id(10) }]),
         ],
     );
