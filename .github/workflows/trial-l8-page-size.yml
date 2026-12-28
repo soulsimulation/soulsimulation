@@ -1,0 +1,67 @@
+# Trial, never merged: the page's size before and after, its types and tests, and what a visitor sees of both.
+name: trial l8 page size
+on: { push: { branches: ['trial/l8-page-size-*'] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, BEFORE: c67003a76092c28554fb1761fb1d21fda4904143, AFTER: '150e94d6a4c9ddccaeb8e3b9e73586f71581afea', SECOND: 'c4a1ce940ffa436cfd09963c1cb303f0ebe80aba' }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps: &build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet; mkdir -p out; true
+      - name: both pages
+        run: |
+          export PHASE_ONE_TABLE=1; cp -r .github/trial/l8 out/trial
+          page() { pnpm --filter @souls/web build > out/$1.build.log 2>&1 || { tail -30 out/$1.build.log; exit 1; }
+            node tools/test-harness/bundle-budget/budget.mjs --json > out/$1.txt; sed -n '1,/^}$/p' out/$1.txt > out/$1.json; cp -r apps/web/dist out/page-$1; grep -h 'first phase' out/$1.build.log
+            node -e 'console.log(process.argv[1], JSON.stringify(JSON.parse(require("fs").readFileSync("out/"+process.argv[1]+".json","utf8")).total))' $1; }
+          at() { git checkout -q -f --detach $1; }
+          at "$SECOND"; page second
+          at "$BEFORE"; page before
+          at "$AFTER"; page after
+          node tools/test-harness/bundle-budget/budget.mjs --check || true
+      - if: runner.os == 'Linux'
+        run: pnpm --filter @souls/web exec tsc --noEmit -p .
+      - if: runner.os == 'Linux' && !cancelled()
+        run: |
+          node --test apps/web/vite.test.ts tools/test-harness/bundle-budget/*.test.mjs | tail -9
+          mapfile -t files < <(git ls-files 'apps/web/src/*.test.ts' 'apps/web/src/*.test.tsx' 'apps/web/test/*.test.ts' 'apps/web/test/*.test.tsx')
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}" > out/tests.log 2>&1 || { grep -E '^ℹ (tests|pass|fail)|^✖' out/tests.log | head -60; exit 1; }
+          grep -E '^ℹ (tests|pass|fail)' out/tests.log
+      - if: runner.os == 'Linux' && !cancelled()
+        run: |
+          git checkout -q -f --detach "$SECOND"
+          pnpm --filter @souls/web exec tsc --noEmit -p .; pnpm --filter ./mars/viewer exec tsc --noEmit -p .
+          mapfile -t files < <(git ls-files 'apps/web/src/*.test.ts' 'apps/web/src/*.test.tsx' 'apps/web/test/*.test.ts' 'apps/web/test/*.test.tsx')
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}" > out/tests-second.log 2>&1 || { grep -E '^ℹ (tests|pass|fail)|^✖' out/tests-second.log | head -60; exit 1; }
+          grep -E '^ℹ (tests|pass|fail)' out/tests-second.log; node apps/web/test/shore-bank-backdrop.cpu.mjs
+      - if: runner.os == 'macOS'
+        run: cd apps/web && pnpm exec playwright install chromium > /dev/null
+      - if: runner.os == 'macOS'
+        run: node out/trial/visit.mjs out/page-before out/page-after out/visits
+      - if: runner.os == 'macOS' && !cancelled()
+        run: node out/trial/visit.mjs out/page-before out/page-second out/visits-second
+      - if: runner.os == 'macOS' && !cancelled()
+        run: |
+          for w in eden dome; do s=$([ $w = eden ] && echo guard || echo dome)
+            node tools/look-proof/look-proof.mjs --before-only --dist out/page-before --dist-before out/page-before --set $s --keep out/kept-$w --time none --out out/look-$w-keep
+            for n in 1 2; do for p in after second; do node tools/look-proof/look-proof.mjs --reload --dist-before out/page-before --dist out/page-$p --set $s --kept out/kept-$w --time none --out out/look-$w-$p-$n; done; done
+          done
+      - if: runner.os == 'macOS' && !cancelled()
+        run: node out/trial/links.mjs out/links
+      - if: always()
+        run: rm -rf out/kept-* out/page-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'out-${{ runner.os }}', path: out, retention-days: 7 }
+  look:
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps: *build
