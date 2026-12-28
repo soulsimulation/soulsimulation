@@ -27,6 +27,8 @@ use crate::mover::Surface;
 use crate::moves::{Moves, Reach, load};
 use crate::timers::DueList;
 
+/// A move made again and again, left in the middle of a round.
+mod left_in_a_round;
 /// F11's stages (#2774), on this bench.
 mod stages;
 
