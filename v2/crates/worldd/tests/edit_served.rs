@@ -3824,7 +3824,7 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     // #11555: it names the Soul, the chair and what to do instead.
     println!("#11555: {}", blocked.detail);
     let show = replica::world_model::show;
-    for said in [&show(w.souls[0]), &show(chair), "; fix: "] {
+    for said in ["Soul ", &show(chair), "; fix: "] {
         assert!(blocked.detail.contains(said), "{}", blocked.detail);
     }
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;

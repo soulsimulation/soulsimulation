@@ -153,11 +153,9 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     assert_eq!((busy.kind, busy.reason.as_str()), (2, "try.busy"));
     assert_eq!(self::rows(&told).0.len(), 2);
     // Nobody but the world's creator has anything tried.
-    let got = r.hands[0].act(
-        replica::edit::wire::VERB,
-        gate,
-        replica::edit::wire::parameters_of(&ring),
-    );
+    let words = replica::edit::wire::parameters_of(&ring);
+    r.hands[0].send_to(replica::edit::wire::VERB, None, words);
+    let got = super::socket_end(&mut r.hands[0].s);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.not-the-creator"));
     // A Soul stands where it stood, and its own act does what the copy said.
     r.done(0, "yard:ring_low", "gate", &[]);
