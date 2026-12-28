@@ -346,6 +346,50 @@ pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
     Ok(gap_to(&v.shape_from(target, p)?, p))
 }
 
+/// Whether each of `at` lies within `half` (µm) of `target` ([`gap`]): for a search over many points. The target's shape
+/// is read once, but for a floor's, and a point that far outside its bounds is told by these alone.
+pub fn points_within(tree: &Tree, target: Id, frame: Id, at: &[Vec3], half: i64) -> R<Vec<bool>> {
+    let v = View { tree };
+    let (x, own) = (v.to_root(frame)?, v.shape(target)?);
+    if let Shape::Point(_) = own {
+        // Of a floor's surfaces another may be nearest to each point.
+        let near = |at: &Vec3| {
+            let p = x.xz([at.x, at.z])?;
+            Ok(gap_to(&v.shape_from(target, p)?, p) <= half)
+        };
+        return at.iter().map(near).collect();
+    }
+    let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    for c in corners(&own) {
+        bb = [
+            bb[0].min(c[0] - half),
+            bb[1].min(c[1] - half),
+            bb[2].max(c[0] + half),
+            bb[3].max(c[1] + half),
+        ];
+    }
+    at.iter()
+        .map(|at| {
+            let p = x.xz([at.x, at.z])?;
+            let near = bb[0] <= p[0] && p[0] <= bb[2] && bb[1] <= p[1] && p[1] <= bb[3];
+            Ok(near && gap_to(&own, p) <= half)
+        })
+        .collect()
+}
+
+/// How far `at` (a point in `frame`'s own frame) lies from the farthest corner of `target`'s outline or line, on the
+/// level, µm: nothing of it is farther off. `None` with neither.
+pub fn farthest(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<Option<i64>> {
+    let v = View { tree };
+    let p = v.to_root(frame)?.xz([at.x, at.z])?;
+    Ok(match v.shape(target)? {
+        Shape::Point(_) => None,
+        own => (corners(&own).iter())
+            .map(|c| d2(p, *c).isqrt() as i64 + 1)
+            .max(),
+    })
+}
+
 /// The point of `target`'s edge (its outline, its line or its point) nearest `at`, and its shape's middle, both in
 /// `frame`'s own frame on the level (`at` a point there): where a body that walked to a place (a range, a sea) stands
 /// back from, and what it turns to face.

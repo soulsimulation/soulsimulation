@@ -7,5 +7,6 @@
   "effector": "hand",
   "reach_mm": 600,
   "ground": true,
+  "lying": true,
   "phases": { "start_up_us": 800000, "recovery_us": 4000000 }
 }

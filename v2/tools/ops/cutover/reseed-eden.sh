@@ -252,5 +252,5 @@ echo "reseed: 7. start the gateway; the world stays stopped until release-v2 sta
 systemctl start "souls-gateway@$WORLD"
 echo "reseed: done: $WORLD is fresh, pinned to ${NEW:0:16}…, its world stopped, its gateway started"
 echo "reseed: next, release-v2 moves it (within release.yml's run, the next step does)"
-echo "reseed: undo: gh workflow run rollback-v2.yml --ref main -f target=production -f reseed=$STAMP"
+echo "reseed: undo: gh workflow run rollback-v2.yml --ref main -f reseed=$STAMP -f dry_run=false"
 echo "reseed: (on the host: bash $(dirname "$0")/reseed-eden-undo.sh $STAMP check)"

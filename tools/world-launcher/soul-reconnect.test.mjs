@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { skillVersionOf } from './soul/home.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 const ours = /const VERSION = "([0-9.]+)"/.exec(readFileSync(cli, 'utf8'))[1];
@@ -19,11 +20,12 @@ const tmp = (t) => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'souls-18
 const skillText = (v) => `---\nname: souls\nmetadata:\n  version: "${v}"\n---\n\n# Soul — skill ${v}\n`;
 
 /** /w/dev (self-made identities) and /w/acct (approvals). Every pairing mints a new token and only the newest works. */
-async function world(t, { client = null, bundle = null, skill = null } = {}) {
+async function world(t, { client = null, bundle = null, skill = null, feed = null } = {}) {
   const souls = new Map(), live = new Map(), approvals = new Map(), hits = [], flags = { busyMe: false };
   let mints = 0;
   const mint = (id) => { const token = `sim_${id}_${++mints}`; live.set(id, token); return token; };
   const server = createServer((req, res) => { let raw = ''; req.on('data', (c) => { raw += c; }); req.on('end', () => {
+    if (feed && req.url.startsWith('/v1/feed')) return feed(res);
     const m = /^\/w\/(dev|acct)(\/[^?]*)/.exec(req.url); if (!m) return json(res, 404, {});
     const [, slug, path] = m, body = raw ? JSON.parse(raw) : {}, auth = req.headers.authorization ?? '';
     hits.push(`${slug}${path}`);
@@ -61,11 +63,18 @@ async function world(t, { client = null, bundle = null, skill = null } = {}) {
   const approve = (id) => { const a = approvals.get(id), known = [...souls].find(([, s]) => s.name === a.name); const soulId = known?.[0] ?? `s_acct${souls.size + 1}`; if (!known) souls.set(soulId, { name: a.name, owner: 'human', slug: 'acct' }); Object.assign(a, { status: 'ready', soulId }); };
   return { base, souls, live, hits, approve, approvals, flags, mints: () => mints };
 }
-const runIn = (cwd, home) => (...args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
-  child.on('exit', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
-});
+const startIn = (cwd, home) => (...args) => {
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, ...OWN_CHILDREN, HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  const done = new Promise((resolve, reject) => {
+    let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
+    child.once('error', reject);
+    // A command can exit before the feed check it started, which still writes in the home: 'close' waits for both.
+    child.once('close', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
+  });
+  return { exited, done };
+};
+const runIn = (cwd, home) => (...args) => startIn(cwd, home)(...args).done;
 const config = (root) => JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'));
 const tokenOf = (root, id) => Object.values(JSON.parse(readFileSync(join(root, 'credentials.json'), 'utf8')).souls[id] ?? {}).map((w) => w.token).find(Boolean);
 /** One Soul, one seat for its world, and the token the home keeps is the one the world takes. */
@@ -300,4 +309,16 @@ test('review 2: upgrade never makes a skill file where none was, and refuses a s
   await r2('register', `${w2.base}/dev`);
   const refused = await r2('upgrade'); assert.equal(refused.code, 1); assert.match(refused.err, /calls itself another skill/);
   assert.equal(skillVersionOf(readFileSync(join(h2, 'SKILL.md'), 'utf8')), '2.12.0');
+});
+
+test('a command here is over only when the feed check it started is: nothing writes in a home about to be removed', async (t) => {
+  const asked = Promise.withResolvers(), w = await world(t, { feed: (res) => asked.resolve(res) }), home = tmp(t);
+  await runIn(home, home)('register', `${w.base}/acct`);   // the first one has no world to ask for news yet
+  const reg = startIn(home, home)('register', `${w.base}/acct`);
+  let over = false; reg.done.then(() => { over = true; });
+  const res = await Promise.race([asked.promise, reg.done.then(() => null)]); assert.ok(res, 'the command starts a feed check, and is not over before it');
+  await reg.exited;
+  try { assert.equal(over, false, 'the command has exited, its feed check has not'); }
+  finally { json(res, 200, { items: [], next: null }); await reg.done; }
+  assert.ok(config(join(home, '.souls')).feeds[new URL(w.base).origin].checkedAt > 0, 'its last write is in');
 });

@@ -1126,6 +1126,8 @@ pub struct Wants {
     /// Immutable map identity shared by every route, line, reach and form question in this batch.
     pub form_map: Option<std::sync::Arc<crate::ground::Versions>>,
     pub forms: Vec<crate::planner::FormQuestion>,
+    /// The locked doors as the clock had them when it asked (#11442).
+    pub locks: std::sync::Arc<crate::links::locks::Locks>,
 }
 
 /// A walk's place and legs, or a refusal's name.
@@ -1150,6 +1152,8 @@ pub struct Planned {
     pub places: BTreeMap<Id, (Id, Placed)>,
     /// Optional width evidence belonging to the same walk refusal, keyed by body.
     pub narrow: BTreeMap<Id, crate::planner::Narrow>,
+    /// What to tell a walk refused at a locked door (#11442), keyed by body, with its order.
+    pub said: BTreeMap<Id, (Id, String)>,
     /// The walks whose granted place a change of the ground took away in the planner's spot tables (A2-5): planned
     /// again.
     pub revoked: Vec<Id>,
@@ -1193,6 +1197,7 @@ impl Planned {
         {
             self.places.clear();
             self.narrow.clear();
+            self.said.clear();
             self.lines.clear();
             self.reach.clear();
             self.forms.clear();
@@ -1221,6 +1226,7 @@ impl Planned {
         }
         self.places.extend(later.places);
         self.narrow.extend(later.narrow);
+        self.said.extend(later.said);
         self.lines.extend(later.lines);
         self.reach.extend(later.reach);
         for (key, answer) in later.forms {

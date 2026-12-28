@@ -42,6 +42,8 @@ export const ceramic = {
   bodyRough: 0.55,
   /** Depth of the waves, pinholes and orange peel in the glaze; 0: flat. */
   relief: 1,
+  /** How pale the clay under it is: the asset's own colour times this, from near and far, up to white; 1: as the asset has it. */
+  lift: 1,
   /** Thick glaze: how strongly it colours, and what is left of white light after one thickness of it. */
   pool: 0.9,
   deep: '#86a88a',
@@ -165,7 +167,7 @@ registerLookFrame({
         shapes = new CeramicShapes((m, o) => lookMatches(c.of, m, o), (m, o) => !!trimOf(m, o, record) && !lookMatches(c.of, m, o));
       }
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
-      uniforms.uCeramicWear.value.set(c.pool, c.edge, 0, c.speckle);
+      uniforms.uCeramicWear.value.set(c.pool, c.edge, c.lift, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);

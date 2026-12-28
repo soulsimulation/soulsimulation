@@ -261,8 +261,8 @@ A build whose header differs from the one Eden's log was written under cannot re
 header-mismatch`), so release-v2's rehearsal refuses it. Pre-release, Eden starts fresh instead, under the same world
 name, so its name, routes, gateway and pairing stay as they are. From 0.133 it is a release step: `release.yml -f
 reseed=fresh` (or `release-v2.yml -f reseed=fresh`) runs it on the host after the stage and before the move, its
-pre-check first (a dry run runs only that), and `rollback-v2.yml -f reseed=<label>` undoes it; by hand, `bash
-v2/tools/ops/cutover/reseed-eden.sh <sha> check`, then `run` (root on the host, before release-v2;
+pre-check first (a dry run runs only that), and `rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it; by
+hand, `bash v2/tools/ops/cutover/reseed-eden.sh <sha> check`, then `run` (root on the host, before release-v2;
 `reseed-eden-undo.sh <label> check|run` undoes it). A release staged from 0.133 carries the scripts and the kinds at
 its commit. Every store call retries a dropped connection or a 5xx with back-off before it refuses. It sets the
 world's folder aside, seeds the same facts with the release's `worldd` on a fresh **store generation** (#4954), pins
