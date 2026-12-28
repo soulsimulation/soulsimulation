@@ -20,12 +20,12 @@ const towards = (a: number) => Math.atan2(-Math.cos(a), -Math.sin(a));
 /** What the page plays, tick by tick, of somebody who stands `from` (rad, 0: at the foot end) round a lying place, `off` m from it,
  *  looks `looks` rad away from it and lies down at `starts` s: each tick from the recording as it is when that tick is played.
  *  `into`: the world hands them into this place of the thing instead, which lies the other way round; `cut`: it is broken off then, s after its start;
- *  `steps`: it walks a step first. */
-function played(kind: string, from: number, looks: number, starts: number, { off = .9, into, cut, steps }: { off?: number; into?: number; cut?: number; steps?: boolean } = {}) {
+ *  `steps`: it walks a step first; `beside`: somebody sits in the first place, and they are handed into this one, which lies as it does. */
+function played(kind: string, from: number, looks: number, starts: number, { off = .9, into, cut, steps, beside }: { off?: number; into?: number; cut?: number; steps?: boolean; beside?: number } = {}) {
   const [file] = globSync(`content/kinds/*/${kind}.json`, { cwd: ROOT }), entry = JSON.parse(readFileSync(new URL(file, ROOT), 'utf8')), slots = Object.values(entry.slots) as any[], slot = slots[0]; if (into) slots[into - 1].yaw_mdeg = (slot.yaw_mdeg ?? 0) + 180_000;
   const turn = (a: number) => [Math.round(Math.cos(a / 2) * Q), 0, Math.round(Math.sin(a / 2) * Q), 0], yaw = (slot.yaw_mdeg ?? 0) / 1000 / DEG, [px, , pz] = slot.at_mm.map((v: number) => v * 1000);
   const stand = [Math.round(px + Math.sin(yaw + from) * off * 1e6), 0, Math.round(pz + Math.cos(yaw + from) * off * 1e6)], there = -towards(yaw + from), facing = turn(there + looks), by = steps ? 1.14 : 1, rests = [Math.round(px + (stand[0] - px) * by), 0, Math.round(pz + (stand[2] - pz) * by)];
-  const body = (in_: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, ...(in_ ? { parent: 'w.5', slot: into ?? 1, rot: turn(yaw + (into ? Math.PI : 0)) } : { parent: 'w.0', pos: rests, rot: facing }) });
+  const body = (in_: boolean, at: number | null) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at, ...(in_ ? { parent: 'w.5', slot: into ?? beside ?? 1, rot: turn(yaw + (into ? Math.PI : 0)) } : { parent: 'w.0', pos: rests, rot: facing }) });
   // and on the way there, as the part that has it says it at its end: it faces the place, not the way one lies there; whoever sits down faces as the seat does from its start
   const goes = (was: number[]) => ({ ...body(false, was[3]), pos: was.slice(4), rot: turn(slot.posture === 'sit' && was[3] >= S ? yaw - Math.PI / 2 : there) });
   const b = new V2Bridge({ rulesVersion: 'lying/1' }), S = us(starts), C = S + (slot.posture === 'sit' ? sitIn(off) : 1.1) * 1e6, ease = (u: number) => u * u * (3 - 2 * u), samples: unknown[] = [];
@@ -35,15 +35,15 @@ function played(kind: string, from: number, looks: number, starts: number, { off
   const put = (u: number, step = 0) => { const k = 1 + step - ease(Math.max(0, S + u <= X ? u : 2 * (X - S) - u) / (C - S)); samples.push(['b.7', 'w.0', null, S + u, Math.round(px + (stand[0] - px) * k), 0, Math.round(pz + (stand[2] - pz) * k)]); }, last = Math.min(C - S, 2 * (X - S)) / TICK_US;
   if (steps) { put(-2 * TICK_US, .14); put(-TICK_US, .06); } if (!steps || slot.posture === 'sit') put(0); // (whoever sits down is turned in that tick, and a body is sampled as it is turned)
   for (let k = 1, i = 0; k <= last; k += k + 4 > last ? 1 : [1, 1, 2, 4, 4, 2][i++ % 6]) put(k * TICK_US);
-  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${entry.kind}@1`, entry: Buffer.from(JSON.stringify(entry)) }, { ...world, id: 'w.5', kind: `${entry.kind}@1`, parent: 'w.0', origin: 'e_thing' }, body(false, null)], removed: [] } } as never);
-  const out: { s: number; yaw: number; p: readonly number[]; does: unknown }[] = [];
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${entry.kind}@1`, entry: Buffer.from(JSON.stringify(entry)) }, { ...world, id: 'w.5', kind: `${entry.kind}@1`, parent: 'w.0', origin: 'e_thing' }, ...(beside ? [{ ...body(true, null), id: 'b.8', soul: 'soul-8', name: 'Bo', slot: 1 }] : []), body(false, null)], removed: [] } } as never);
+  const out: { s: number; yaw: number; p: readonly number[]; does: unknown; to?: number[] }[] = [];
   for (let n = 0; n < 14; n++) {
     const a = T0 + n * PART, z = a + PART, here = (t: number) => t >= a && t < z;
-    const way = [...samples.filter((x) => here((x as number[])[3])), ...(cut === undefined && here(C + TICK_US) ? [['b.7', 'w.5', into ?? 1, C + TICK_US, 0, 0, 0]] : [])], at = way.at(-1) as number[] | undefined;
+    const way = [...samples.filter((x) => here((x as number[])[3])), ...(cut === undefined && here(C + TICK_US) ? [['b.7', 'w.5', into ?? beside ?? 1, C + TICK_US, 0, 0, 0]] : [])], at = way.at(-1) as number[] | undefined;
     b.receive({ t: 'part', p: { number: n, from: a, to: z, removed: [], samples: way, moves: [S, X].filter(here).map((t) => ({ body: 'b.7', name: `souls:${slot.posture}`, target: 'w.5', start: S, ends: [C, C + 600_000], run: 'r.1', ...(t === X ? { ended: { at: X } } : {}) })), nodes: !at ? [] : at[2] === null ? [goes(at)] : [body(true, null)] } } as never);
     for (let t = a - PLAY_DELAY * TICK_US; t < z - PLAY_DELAY * TICK_US; t += TICK_US) {
       const tick = t / TICK_US, c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick); if (!c) continue;
-      const e = Object.values(sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities).find((x) => x.activity !== undefined); if (e) out.push({ s: (t - T0) / 1e6, yaw: e.yaw, p: e.p, does: e.activity });
+      const [, e] = Object.entries(sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities).find(([id, x]) => x.activity !== undefined && !id.includes('b_8')) ?? []; if (e) out.push({ s: (t - T0) / 1e6, yaw: e.yaw, p: e.p, does: e.activity, to: (e.state?.seatMove as { at?: number[] } | null | undefined)?.at });
     }
   }
   return out;
@@ -104,6 +104,12 @@ test('handed into another seat than the page thought, which faces the other way:
     assert.ok(turnBy(then(all, starts + sitIn(.9) + .7), sits) < 1, `not turned into its seat 0.65 s after it was handed in, ${w}`);
   });
   assert.ok(turned > 10, `the page thought of the other seat only ${turned} times: nothing was tried`); assert.ok(by < TICK_MOST, what);
+});
+test('with somebody in the nearest seat, it sits down onto the free one beside it from the start, not onto them', () => {
+  most('bench', { beside: 2 }, (all, starts, w) => {
+    const on = all.filter((x) => x.to), before = on.filter((x) => x.s < starts + sitIn(.9)); assert.ok(before.length > 3, `no seat is known before the contact, ${w}`);
+    for (const x of before) assert.deepEqual(x.to, on.at(-1)!.to, `${(x.s - starts).toFixed(2)} s after its start it goes to another seat than it is handed into, ${w}`);
+  });
 });
 test('a sit broken off before the world hands it in: it gets up again and stands where it came from, without a jump', () => {
   for (const cut of [.5, .7, .95]) {
