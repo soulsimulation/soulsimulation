@@ -12506,6 +12506,15 @@ impl Engine {
             {
                 let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
                 let c = &mut b.runner.controller;
+                if let Err(no) = self.may_leave(tree, c, crew, now) {
+                    let why = crate::assembly::Stated {
+                        refusal: no.clone(),
+                        tested: None,
+                    };
+                    let cause = Because::Refused(0);
+                    self.looks_aside(tree, b, (parent, crew), (why, None), cause, now);
+                    return Err(no);
+                }
                 self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
                 self.told_walks.remove(&crew);
             }
@@ -13197,7 +13206,8 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
-            if let Err(r) = act(self, c, Verb::SetDown, BTreeMap::new()) {
+            let left = self.may_leave(tree, c, crew, now);
+            if let Err(r) = left.and_then(|()| act(self, c, Verb::SetDown, BTreeMap::new())) {
                 // An upright stalled over a single edge still needs its hands.
                 // Once the recorded obstruction really clears, retry the walk
                 // from here under all the ordinary checks, with those same hands.
@@ -13230,7 +13240,7 @@ impl Engine {
                         tested: near.map(|n| sim::activity::Tested::Body(n.0)),
                     };
                     let stood = near.map(|n| n.1);
-                    let cause = Because::Refused(carried_aside::GOES_BY);
+                    let cause = Because::Refused(carried_aside::goes_by(&r));
                     self.looks_aside(tree, b, (parent, crew), (why, stood), cause, now);
                 }
                 return Err(r);
@@ -13484,7 +13494,9 @@ impl Engine {
             if given_up.is_some() || up || continued {
                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
                 // again. Not while its landing is still being judged, which is no refusal.
-                if let Err(why) = act(self, c, Verb::SetDown, BTreeMap::new()) {
+                let left = self.may_leave(tree, c, crew, now);
+                let down = left.and_then(|()| act(self, c, Verb::SetDown, BTreeMap::new()));
+                if let Err(why) = down {
                     if let Some(asm) = self.asm.as_mut() {
                         asm.ask_again(crew);
                     }
@@ -13727,7 +13739,8 @@ impl Engine {
         };
         let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
         let c = &mut b.runner.controller;
-        if let Err(no) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
+        let left = self.may_leave(tree, c, crew, now);
+        if let Err(no) = left.and_then(|()| self.act(tree, c, &mut b.slots, &b.town, &a, now)) {
             if carried_aside::rests_elsewhere(&no) {
                 let cause = Because::Refused(0);
                 self.looks_aside(tree, b, (parent, crew), (reason, stood), cause, now);
@@ -13812,8 +13825,11 @@ impl Engine {
             reason.tested,
             Some(sim::activity::Tested::AtRest { loose: false, .. })
         );
-        let asked = self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now);
-        if let Err(no) = asked.map_err(Told::words_only) {
+        let asked = self.may_leave(tree, c, crew, now).and_then(|()| {
+            let asked = self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now);
+            asked.map_err(Told::words_only)
+        });
+        if let Err(no) = asked {
             // #9242: where it would tip, or come to rest on somebody, it goes aside first, as one refused at its place.
             if carried_aside::rests_elsewhere(&no) {
                 let cause = Because::Refused(0);
