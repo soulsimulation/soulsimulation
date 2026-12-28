@@ -373,7 +373,7 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
     for b in &s.solids {
         ring_bb(&mut bb, &b.ring);
     }
-    for f in s.footprints.iter().chain(&s.covers) {
+    for f in s.footprints.iter().chain(&s.covers).chain(&s.laid) {
         ring_bb(&mut bb, &f.ring);
     }
     for d in &s.doorways {
@@ -396,7 +396,7 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
 fn reaches(s: &Scene) -> Vec<[i64; 4]> {
     let mut out: Vec<[i64; 4]> = Vec::new();
     out.extend(s.solids.iter().filter_map(|b| ring_bounds(&b.ring)));
-    for f in s.footprints.iter().chain(&s.covers) {
+    for f in s.footprints.iter().chain(&s.covers).chain(&s.laid) {
         along(&f.ring, &mut out);
     }
     out.extend(s.doorways.iter().map(door_bb));
@@ -427,6 +427,7 @@ fn within(s: &Scene, window: &[i64; 4]) -> Scene {
         solids: s.solids.iter().filter(near).cloned().collect(),
         footprints: s.footprints.clone(),
         covers: s.covers.clone(),
+        laid: s.laid.clone(),
         tops: s.tops.clone(),
         doorways: s.doorways.clone(),
         waters: s.waters.clone(),
