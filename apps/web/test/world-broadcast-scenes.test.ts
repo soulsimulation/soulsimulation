@@ -125,6 +125,7 @@ test('where the drawn scene is never looked at the camera does not wait for a wa
 });
 test('staying on a ride: another side within a minute, the rider on it all along; automatic\'s ride keeps its one side', async () => {
   const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
+  // (4.5 s and not 3 before every picture is the ride's: by the boarding rule the picture on the ground stands 4 s before the shot of a ride that hasn't set off, scene-stay.ts `BOARDING.stands`)
   const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(90).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
   assert.ok(Math.max(...sides) - Math.min(...sides) > 2); assert.ok(Math.max(...sides.slice(1).map((s, i) => Math.abs(s - sides[i]!))) < .02, 'slowly'); w.close();
 });

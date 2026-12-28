@@ -253,7 +253,7 @@ async function gettingIn(bo: (s: number) => [number, number], seconds: number, d
   w.b.hints = () => ({ ...hints(), carriers: [{ id: 'ride', p: [at('ride', clock)[0], 0, seat], yaw: 0 }], chunks: knows ? [{ fromTick: 0, toTick: 100 + (clock + 1) * 20, take: { startTick: 0, tracks: tracks() } }] : [] }) as never;
   w.play(20); from = clock; let rides: number | null = null; const focus: string[] = [];
   const rows = w.play(seconds, () => { for (const id of ['ada', 'bo']) { const p = at(id, clock); w.put(id, p, [p[0]! + 1, p[1]!], 'walk'); } if (w.inner.framing?.path === 'ride') rides ??= clock - .05 - from; focus.push(w.inner.stay.staying?.focus ?? ''); });
-  w.close(); return { rides, cuts: cuts(rows).map((t) => t - from), focus };
+  const last = w.inner.framing?.path; w.close(); return { rides, last, cuts: cuts(rows).map((t) => t - from), focus };
 }
 /** The last of them is in after so many seconds. */
 const comesIn = (s: number): [number, number] => [30.4, Math.max(30, 36 - 1.2 * s)], IN = 5, late = (s: number): [number, number] => [30.4, Math.max(32.5, 36 - .6 * s)];
@@ -264,6 +264,10 @@ test('one of two sits in a ride and the other still comes: the picture stays on 
 test('it sets off before both are in, or as soon as they are: the ride is shown then, and what was cut to just before stands 2 s all the same', async () => {
   for (const [bo, at, fast] of [[late, 5, 2], [late, 5, .4], [comesIn, IN, 1], [comesIn, 3.2, 1]] as const) { const r = await gettingIn(bo, 14, (s) => Math.max(0, s - at) * fast);
     assert.ok(r.rides! >= at - 1.1 && r.rides! < at + 2.1, `sets off after ${at} s: ${r.rides}`); if (at !== IN || bo === late) assert.equal(r.focus.at(-1), 'ada'); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
+});
+test('the other stops at its very door and does not get in: when it leaves, the picture goes with who sits in it', async () => {
+  for (const off of [.7, .9, 1.1]) for (const fast of [1, 3]) { const r = await gettingIn((s) => [30, Math.max(30 + off, 36 - 1.2 * s)], 24, (s) => Math.max(0, s - 10) * fast);
+    assert.equal(r.focus.at(-1), 'ada', `${off} m off`); assert.ok(r.rides !== null && r.rides < 12.1, `${off} m off: the ride's shot after ${r.rides} s`); assert.equal(r.last, 'ride', `${off} m off`); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
 });
 test('the other stops on the way, turns away or never came, or the page knows nothing ahead: the ride is shown all the same', async () => {
   const cases: [string, (s: number) => [number, number], boolean][] = [['stops', (s) => [30.4, Math.max(33, 36 - 1.2 * s)], true], ['goes away', (s) => [30.4, 34 + s], true], ['stands there', () => [31, 34], true], ['not known', late, false]];

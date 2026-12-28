@@ -242,8 +242,9 @@ export class SceneStay {
     // (nobody of it is here any more: the last picture stays while the line counts down)
     if (!here.length) return this.b.choice?.kind === 'subjects' && this.b.choice.key === on.id ? this.b.choice : null;
     // (who still comes to a ride is filmed, also where the two are too far apart for one scene; a ride that set off, or for which
-    // nobody comes any more, is shown with who sits in it)
-    if (this.waits && !this.stillWaits(frame, tick, dt, now)) { const w = this.waits; this.waits = null; if (!this.aboard(w.who, frame)) { this.served = w.of; on.focus = w.of; on.since = now; } }
+    // nobody comes any more, is shown with who sat in it first: the other may only stand at its door)
+    if (this.waits && !this.stillWaits(frame, tick, dt, now)) this.overWaiting(frame, now);
+    if (this.served && !this.aboard(this.served, frame)) this.served = null;
     if (!this.waits && !here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
     // (Souls the planner films one at a time take turns, as long as the director holds one; a ride's shot stays with who sits in it)
     else if (!this.waits && !this.b.ride && !on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
@@ -539,11 +540,12 @@ export class SceneStay {
     return { pose: view, shot: `${choice.label}:plain` };
   }
   /** Who sits in a ride that waits for who else of the scene, and when that one last came nearer. `served`: whose ride was waited
-   *  for already, once is enough. `door`: the ride somebody got into, where it stood then. */
+   *  for in vain, once is enough while they sit in it. `door`: the ride somebody got into, where it stood then. */
   private waits: { of: string; who: string; came: number } | null = null; private served: string | null = null; private door: { of: string; at: V3; last: number } | null = null;
   private aboard(id: string, frame: Record<string, SampledEntity>): CarrierPose | null { return frame[id] ? this.of.ridingCarrier(frame[id].p, this.b.hints?.().carriers ?? []) : null; }
   /** Where somebody is as far ahead as the page knows, about a second, and in how many seconds. */
   private soon(id: string, tick: number, dt: number): { s: number; p: number[] } | null { const [s, ...p] = futureOf(this.b.hints?.().chunks ?? [], id, tick, dt).slice(-4); return p.length ? { s, p } : null; }
+  private steps(id: string, frame: Record<string, SampledEntity>, tick: number, dt: number): boolean { const p = frame[id].p, then = this.soon(id, tick, dt)?.p; return !!then && Math.hypot(then[0] - p[0], then[2] - p[2]) > BOARDING.step; }
   private comes(id: string, ride: CarrierPose, frame: Record<string, SampledEntity>, tick: number, dt: number): boolean {
     const p = frame[id]?.p, then = p && this.soon(id, tick, dt), far = (q: readonly number[]) => Math.hypot(q[0] - ride.p[0], q[2] - ride.p[2]);
     if (!then || far(p) > BOARDING.near || Math.abs(p[1] - ride.p[1]) > BOARDING.level) return false;
@@ -551,26 +553,33 @@ export class SceneStay {
   }
   /** The ride somebody sits in has set off: from where it stood when they got in, or by the end of what the page knows. */
   private setsOff(id: string, ride: CarrierPose, tick: number, dt: number, now: number): boolean {
-    const d = this.door?.of === id && now >= this.door.last && now - this.door.last < 1 ? this.door : this.door = { of: id, at: [...ride.p] as unknown as V3, last: now }, then = ride.id ? this.soon(ride.id, tick, dt)?.p : null; d.last = now;
+    const of = `${id} ${ride.id}`, d = this.door?.of === of && now >= this.door.last && now - this.door.last < 1 ? this.door : this.door = { of, at: [...ride.p] as unknown as V3, last: now }, then = ride.id ? this.soon(ride.id, tick, dt)?.p : null; d.last = now;
     return off((then ?? ride.p) as unknown as V3, d.at) > BOARDING.off || off(ride.p as V3, d.at) > BOARDING.off;
   }
-  /** The ride still stands there, and that one still comes. */
+  /** How long the picture before the ride's stands by now, if it is one of this scene. */
+  private stood(now: number): number { return this.b.rundownHeld()?.key === this.staying!.id ? now - this.cutAt : Infinity; }
+  /** The ride still stands there, and that one still comes or gets in (or the picture of them is too young to be left). */
   private stillWaits(frame: Record<string, SampledEntity>, tick: number, dt: number, now: number): boolean {
-    const w = this.waits, ride = w && this.aboard(w.of, frame);
-    if (!w || !ride || !frame[w.who] || this.aboard(w.who, frame) || this.setsOff(w.of, ride, tick, dt, now)) return false;
-    if (this.comes(w.who, ride, frame, tick, dt)) w.came = now;
-    return now >= w.came && now - w.came < BOARDING.pause;
+    const w = this.waits, ride = w && this.aboard(w.of, frame), age = this.stood(now);
+    if (!w || !ride || !frame[w.who]) return false;
+    const gone = this.setsOff(w.of, ride, tick, dt, now);
+    if (age < BOARDING.least) return true;
+    if (gone || now < w.came) return false;
+    const is = this.aboard(w.who, frame); if (!is && this.comes(w.who, ride, frame, tick, dt)) w.came = now;
+    return age < BOARDING.stands || now - w.came < BOARDING.pause && (!is || this.steps(w.who, frame, tick, dt));
   }
+  /** The wait is over: the camera is on the first of them again. */
+  private overWaiting(frame: Record<string, SampledEntity>, now: number): void { const w = this.waits!, on = this.staying!; this.waits = null; if (!this.aboard(w.who, frame)) this.served = w.of; if (frame[w.of]) { on.focus = w.of; on.since = now; } }
   /** The one the camera is on sits in a ride: the picture stays on the ground while they still get in (or out), or somebody else of the scene is
    *  on the way to it (then with that one), and for its own time. The ride's shot begins when all are in, when it sets off, or when
    *  nobody comes any more; only what was cut to a moment ago stands `least` s all the same. */
   boarding(ride: CarrierPose, focus: string, frame: Record<string, SampledEntity>, tick: number, dt: number, now: number): boolean {
-    const on = this.staying!, gone = this.setsOff(focus, ride, tick, dt, now), age = this.b.rundownHeld()?.key === on.id ? now - this.cutAt : Infinity;
-    if (this.waits?.of === focus) { if (this.stillWaits(frame, tick, dt, now)) return true; this.waits = null; this.served = focus; on.focus = focus; on.since = now; }
-    if (this.served && !this.aboard(this.served, frame)) this.served = null;
+    const on = this.staying!;
+    if (this.waits && (this.waits.of === focus || this.waits.who === focus)) { if (this.stillWaits(frame, tick, dt, now)) return true; this.overWaiting(frame, now); }
+    const gone = this.setsOff(focus, ride, tick, dt, now), age = this.stood(now);
     if (age < BOARDING.least) return true;
     if (gone) return false;
-    const p = frame[focus].p, then = this.soon(focus, tick, dt)?.p; if (then && Math.hypot(then[0] - p[0], then[2] - p[2]) > BOARDING.step) return true;
+    if (this.steps(focus, frame, tick, dt)) return true;
     const who = this.served === focus ? undefined : this.book.get(on.id.slice(6))?.members.find(id => id !== focus && !this.aboard(id, frame) && this.comes(id, ride, frame, tick, dt));
     if (who) { this.waits = { of: focus, who, came: now }; on.focus = who; on.since = now; return true; }
     return age < BOARDING.stands;
