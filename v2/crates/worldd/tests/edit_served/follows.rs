@@ -439,7 +439,7 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     let got = y.edit(vec![on]).await;
     assert_eq!(got.kind, 1, "a chair stands on the wall: {got:?}");
     let cage = y.things[1];
-    for (to, high) in [(1_100_000, 2_640), (1_000_000, 2_400)] {
+    for (to, high) in [(900_000, 2_160), (1_000_000, 2_400)] {
         let to = Op::Set {
             node: Ref::Node(cage),
             field: F_SCALE,
@@ -512,10 +512,10 @@ async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
     y.defines(&record("vault", CAGE, winch, key)).await;
     y.puts(4, [-20, -40], BTreeMap::new()).await;
     y.puts(5, [20, -40], BTreeMap::new()).await;
-    let named = show(body_of(&y.w, y.w.souls[0]));
 
     // Not while it stands under it; once it is inside, where the winch is.
     assert_eq!(y.walks(0, -20, -38).kind, 1, "it stands in the gate");
+    let named = show(body_of(&y.w, y.w.souls[0]));
     let got = y.acts(1, "turn_on", 4);
     println!("ROW under it: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
