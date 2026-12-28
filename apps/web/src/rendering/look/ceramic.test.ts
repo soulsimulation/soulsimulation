@@ -67,6 +67,13 @@ void test('only what the record names is glazed, on full only, and the shape lea
   const a = pot.geometry.attributes._curvature; assert.equal(a.count, pot.geometry.attributes.position.count); assert.ok(Math.abs(a.getX(40) - 1 / 3) < 0.03 && Math.abs(a.getY(40) - 1 / 1.6) < 0.05, `${a.getX(40)} ${a.getY(40)}`);
   look.set(false); assert.ok(!pot.geometry.attributes._curvature); assert.ok(!text(pot.material).fragmentShader.includes('uCeramic')); look.dispose();
 });
+void test('paler clay is a number, not another program: 1 leaves the asset\'s own colour, and no lift makes it paler than white', () => {
+  installNightLighting();
+  const at = (more: object) => { const r = run('full', { ceramic: { of: ['pot'], ...more } }), shader = r.text(r.pot.material), out = { text: shader.fragmentShader, key: r.pot.material.customProgramCacheKey(), lift: (shader.uniforms.uCeramicWear.value as THREE.Vector4).z }; r.look.dispose(); return out; };
+  const plain = at({}), pale = at({ lift: 1.5 }); assert.equal(plain.lift, 1); assert.equal(pale.lift, 1.5); assert.equal(pale.text, plain.text); assert.equal(pale.key, plain.key);
+  const line = /diffuseColor\.rgb = min\( diffuseColor\.rgb \* uCeramicWear\.z, max\( diffuseColor\.rgb, vec3\( 1\.0 \) \) \);/; assert.match(plain.text, line);
+  assert.ok(plain.text.search(line) < plain.text.indexOf('vec3 cColour = diffuseColor.rgb'), 'before the glaze reads it');
+});
 void test('a scanned head named one by one gets a clear coat over the artist\'s own surface, and none while its share is 0', () => {
   installNightLighting();
   const at = (share: number, model = 'kalama') => { const r = run('full', { ceramic: { of: ['pot'], scans: { of: ['body:kalama'], share, rough: 0.28, matt: [0.65, 0.9] } } }, (stone) => { stone.userData.bodyModel = model; }), out = r.text(r.stone.material).fragmentShader; const m = r.stone.material; assert.ok(m.roughness === 1 && !r.stone.geometry.attributes._curvature); r.look.dispose(); return out; };

@@ -83,6 +83,21 @@ test('#5568: the carry page reads only load-kind nodes, and a kind defined after
  assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
 });
 
+test('a hand on a flat piece of its load is told where the underside is, as the load is turned then; on anything else nothing is said',()=>{
+ for(const [size,flat] of [[[1829,19,1219],true],[[100,100,3000],false]] as const){
+  const parts=new CarriedParts({apply:()=>{}},bundledEntries({load:{kind:'fixture:part',points:{grip:{role:'grip',at_mm:[0,0,0]}},geometry:{bounds_mm:size},looks:{shape:{shapes:[{kind:'box',at:[0,size[1]/2,0],size}]}}}})),m=member('body0'),edge=size[0]*500;
+  parts.receive({t:'snapshot',s:{nodes:[n('ground',null),n('crew','ground',{slots:[[1,0,0,0]]}),n('load','crew',{slot:1}),n('body0','ground',{kind:'souls:body',soul:m.soul})],removed:[]}});
+  // the load goes up 2 m and is turned over about its long side (x) meanwhile
+  const hold:CarryGrips={crew:'crew',load:'load',phase:'souls:carried',sinceUs:0,holds:[{body:'body0',grip:'grip',gripUm:[edge,size[1]*500,0],handsUm:[[edge,size[1]*500,-100000],[edge,size[1]*500,100000]]}]};
+  parts.receive({t:'part',p:{number:1,from:0,to:1000000,nodes:[],removed:[],samples:[['crew','ground',null,0,0,1000000,0,I],['crew','ground',null,1000000,0,3000000,0,[0,Q,0,0]]],hash:true,carryChanges:[{at:0,node:'crew',members:[m]},{at:0,node:'crew',grips:hold}]}as unknown as PartRec});
+  const at=(us:number)=>carryPageAt(us,new Map([['body0','draw-body0']]),parts)!.bodies['draw-body0'];
+  if(!flat){assert.equal('under'in at(0),false);continue;}
+  const low=at(0),over=at(999999);
+  for(const side of ['left','right']as const){const u=low.under![side]!;assert(Math.abs(u.at[1]-1)<1e-6,'the face at the bottom');assert(Math.abs(low.hands[side][0]-u.at[0]-.09)<1e-3,'a palm in from the edge');assert(Math.abs(u.at[2]-low.hands[side][2])<1e-6);assert(u.down[1]<-.999);
+   const o=over.under![side]!;assert(o.down[1]<-.999);assert(Math.abs(o.at[1]-(over.hands[side][1]-.0095))<1e-4,'turned over, the other face');}
+ }
+});
+
 // Self-contained controls for the listed current-sample left/right drawing stand-in.
 function lateContact(at=1000000,rot=I,pair:CarryGrips['holds'][number]['handsUm']=[[0,0,-100000],[0,0,100000]]){
  const parts=new CarriedParts({apply:()=>{}}),byBody=new Map([['person','draw-person']]),m=member('person');

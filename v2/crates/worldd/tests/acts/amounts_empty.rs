@@ -62,6 +62,18 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:wardrobe" => include_str!("../../../../../content/kinds/storage/wardrobe.json"),
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
+        "eden:dumbbell_kit" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_kit.json")
+        }
+        "eden:dumbbell_2kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_2kg.json")
+        }
+        "eden:dumbbell_6kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_6kg.json")
+        }
+        "eden:dumbbell_10kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_10kg.json")
+        }
         _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
@@ -78,11 +90,14 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 4] = [
+const MADE: [&str; 7] = [
     "eden:tomato",
     "eden:weed_bundle",
     "eden:calendar_entry",
     "eden:clay_vase",
+    "eden:dumbbell_2kg",
+    "eden:dumbbell_6kg",
+    "eden:dumbbell_10kg",
 ];
 
 /// The kinds of `things`, and those their acts make.
@@ -836,6 +851,31 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     );
     assert_eq!(r.field(it(), 32), Some(Value::Uint(4)), "two of six served");
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
+    r.world.stop();
+}
+
+/// #11555: each of the kit's three dumbbells is taken apart from the hand that built it, and the kit has all its parts
+/// again. Before, the act took one that lay on the ground, which the world lets nobody take away (`not-held`).
+#[test]
+fn a_dumbbell_is_built_taken_apart_and_the_next_one_built() {
+    let kit = BTreeMap::from([(28, Value::Uint(1)), (29, Value::Uint(4))]);
+    let mut r = Round::new(vec![(it(), "eden:dumbbell_kit", it_at(), kit, None)]);
+    for kg in ["2kg", "6kg", "10kg"] {
+        r.act(it(), &format!("assemble_{kg}"), &[], 20);
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "{kg}: its handle");
+        assert_eq!(r.held().len(), 1, "{kg}: in the hand");
+        r.act(it(), &format!("take_apart_{kg}"), &[], 20);
+        assert_eq!(r.held(), [], "{kg}: taken apart");
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(1)), "{kg}: the handle");
+        assert_eq!(r.field(it(), 29), Some(Value::Uint(4)), "{kg}: the plates");
+    }
+    assert!(r.said.iter().all(|(_, end)| end.is_ok()), "{:?}", r.ends());
+    // With none in the hand it says so.
+    r.act(it(), "take_apart_2kg", &[], 20);
+    assert_eq!(
+        r.ends().last().map(String::as_str),
+        Some("take_apart_2kg: thing.none-selected")
+    );
     r.world.stop();
 }
 

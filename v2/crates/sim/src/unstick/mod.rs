@@ -1733,6 +1733,7 @@ impl Ladder {
         self.replan(runner, town);
         let ticked = runner.tick(town);
         self.faults(runner);
+        self.turned_back(runner, town);
         self.climb(runner, town);
         ticked
     }
@@ -1742,7 +1743,19 @@ impl Ladder {
     /// does after its own tick.
     pub fn after(&mut self, runner: &mut Runner, town: &mut Town) {
         self.faults(runner);
+        self.turned_back(runner, town);
         self.climb(runner, town);
+    }
+
+    /// #11442: whoever came to a door that was locked before them is planned again at once from where they stand: round
+    /// by another door, or refused by name.
+    fn turned_back(&mut self, runner: &mut Runner, town: &mut Town) {
+        for who in std::mem::take(&mut town.turned_back) {
+            if self.walkers.contains_key(&who) && runner.running(who) {
+                self.clocks.remove(&who);
+                let _ = self.reroute(runner, town, who);
+            }
+        }
     }
 
     /// Each walker refused in the last tick (its first refusal) whose walk the tick ended or whose walk-out was under

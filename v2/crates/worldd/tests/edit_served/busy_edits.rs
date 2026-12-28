@@ -511,13 +511,16 @@ fn i10418_ten_who_set_down_in_one_tick_share_one_map() {
             let got = socket_end(&mut soul.s);
             assert_eq!(got.kind, 1, "round {round}, Soul {k}: {got:?}");
         }
-        // The checker's thread takes a part in while it idles.
-        std::thread::sleep(Duration::from_secs(4));
-        let new: Vec<String> = served.lines.try_iter().collect();
+        // The checker's thread takes a part in while it idles, and its look is the last to be said.
+        let mut new: Vec<String> = Vec::new();
+        while !new.iter().any(|l| l.contains("test-own-town: ")) {
+            let line = served.lines.recv_timeout(Duration::from_secs(60));
+            let line = line.unwrap_or_else(|_| panic!("round {round}: compared: {new:?}"));
+            new.push(line);
+        }
         let tells = |what: &str| new.iter().filter(|l| l.contains(what)).count();
         println!("#10418 round {round}: {new:?}");
         assert_eq!(tells("test-several: 10 written"), 1, "round {round}");
-        assert!(tells("test-own-town: ") > 0, "round {round}: compared");
         said.extend(new);
     }
     let says = |what: &str| said.iter().filter(|l| l.contains(what)).cloned().collect();

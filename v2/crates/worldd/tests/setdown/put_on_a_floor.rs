@@ -1348,7 +1348,12 @@ fn village() -> (String, String, String) {
     let text = text.expect("the template's facts");
     let f = json::parse(&text).unwrap();
     let things = f.get("things").and_then(Json::arr).unwrap();
-    let of = |t: &Json, key: &str| t.get(key).and_then(Json::str).unwrap_or_default().to_owned();
+    let of = |t: &Json, key: &str| {
+        t.get(key)
+            .and_then(Json::str)
+            .unwrap_or_default()
+            .to_owned()
+    };
     let house = things.iter().find(|t| of(t, "name") == COTTAGE);
     let house = of(house.expect("the cottage"), "id");
     let inside = |t: &&Json| of(t, "name") == COTTAGE_TABLE && of(t, "parent") == house;
