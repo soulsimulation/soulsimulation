@@ -1018,6 +1018,8 @@ export class WorldDirector {
     // #11185: by day another Soul who begins to walk takes over from one who stands idle, as soon as a cut may come
     if (this.cast && this.turn === 'idle' && !night(input) && cur?.kind === 'subjects' && held >= MIN_CUT && !worth.length) { const walks = this.castTurn(input, floor); if (walks) return walks; }
     if (cur?.kind === 'subjects') {
+      // (a new side of one who only stands is a shot too: nobody who only stands takes it over sooner than that)
+      if (curNow && this.turns && now - this.turnedAt < MIN_HOLD && !worth.length) return this.keep(curNow);
       if (curNow && !this.isCooling(cur.key)) {
         // (#6510: a Soul and a thing take Souls on screen only by the rule above: at TIER2_AFTER s, never before a close)
         if (best?.tier === 2 && held < TIER2_AFTER) return this.keep(curNow);

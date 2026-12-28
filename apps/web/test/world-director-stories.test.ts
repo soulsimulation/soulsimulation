@@ -152,3 +152,11 @@ test('one who only stands, all there is while a ride has had its share, is shown
   assert.ok(longest('idle')<=STILL_HOLD+1&&longest('idle')>=MIN_CUT,`${longest('idle')} s`);
   assert.ok(longest('dance')>STILL_HOLD+1,`${longest('dance')} s`);
 });
+test('three who only stand: nobody is on screen for longer than the still hold, and a new side of one is no shorter than any shot', () => {
+  const d=new WorldDirector(3,{cast:true,stories:true}),shots:number[]=[];let begun=0,key='',turns=0;
+  for(let t=0;t<240;t+=.25){
+    const c=d.choose({bodies:[body('a',0,0,'idle'),body('b',30,5,'idle'),body('c',-20,9,'idle')],speaking:new Map(),now:t,landmarks:[],stories:[]} as DirectorInput),k=c?.key??'';
+    if(k!==key||d.turns!==turns){if(key)shots.push(t-begun);key=k;turns=d.turns;begun=t;}
+  }
+  assert.ok(shots.length>15&&Math.min(...shots)>=8&&Math.max(...shots)<=STILL_HOLD+1,shots.join());
+});
