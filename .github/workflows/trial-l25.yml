@@ -35,31 +35,38 @@ jobs:
       - name: Clippy
         if: matrix.part == 'rules'
         working-directory: v2
-        run: cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings
       - name: The ways over the water
         if: ${{ !cancelled() && matrix.part == 'rules' }}
         working-directory: v2
-        run: cargo test --locked -p sim --lib -- courses:: --test-threads=3
+        run: |
+          cargo test --locked -p sim --lib -- courses:: --test-threads=3
       - name: The world's own unit tests of what goes on a course
         if: ${{ !cancelled() && matrix.part == 'rules' }}
         working-directory: v2
-        run: cargo test --locked -p worldd --lib -- carrier hulls engine::driven --test-threads=3
+        run: |
+          cargo test --locked -p worldd --lib -- carrier hulls engine::driven --test-threads=3
       - name: Format
         if: ${{ !cancelled() && matrix.part == 'rules' }}
         working-directory: v2
-        run: cargo fmt --all --check || { cargo fmt --all; echo "PATCH BEGINS"; git diff; echo "PATCH ENDS"; exit 1; }
+        run: |
+          cargo fmt --all --check || { cargo fmt --all; echo "PATCH BEGINS"; git diff; echo "PATCH ENDS"; exit 1; }
       - name: Boats that keep off each other
         if: matrix.part == 'served'
         working-directory: v2
-        run: cargo test --locked -p worldd --test edit_served -- gives_way --test-threads=2
+        run: |
+          cargo test --locked -p worldd --test edit_served -- gives_way --test-threads=2
       - name: Every other served test of a boat, a ride and a line
         if: ${{ !cancelled() && matrix.part == 'served' }}
         working-directory: v2
-        run: cargo test --locked -p worldd --test edit_served -- placed:: named_seat afloat:: lines:: --skip gives_way --test-threads=2
+        run: |
+          cargo test --locked -p worldd --test edit_served -- placed:: named_seat afloat:: lines:: --skip gives_way --test-threads=2
       - name: The balloon
         if: ${{ !cancelled() && matrix.part == 'served' }}
         working-directory: v2
-        run: cargo test --locked -p worldd --test balloon_land -- --test-threads=2
+        run: |
+          cargo test --locked -p worldd --test balloon_land -- --test-threads=2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.part == 'eden'
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
