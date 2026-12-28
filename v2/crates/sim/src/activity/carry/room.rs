@@ -12,8 +12,9 @@
 //! - **Its estimate knows the way round.** How far the middle has yet to go past the boxes the load meets, by a flood from
 //!   the end ([`Room::left`]), and how far the crew has yet to turn, whichever is more. The front's distance alone, which
 //!   a turn through a door asks for, fills the whole pocket before a post that stands between the carriers first.
-//! - **Three tries:** with [`turn::MARGIN`] of room round the load, then with none, both with the load as it really goes too,
-//!   its back trailing ([`trailing`]); then by its carriers' places alone, so that a crew with no better way still goes.
+//! - **Four tries** ([`TRIES`]): with [`turn::MARGIN`] of room round the load, then with none, both with the load as it really
+//!   goes too, its back trailing ([`trailing`]); then both by its carriers' places alone, its one walk first, so that a crew
+//!   with no better way still goes.
 //! - **Two names for no way.** `carry-load-blocked` is proven: every pose the crew can reach was tried, or its end is
 //!   not clear. `carry-unproven` is not: the search gave up, or left its band.
 //! - **Poses are its two end carriers' own places.** The load is where it is held off them ([`super::Carry::held`]: one
@@ -43,6 +44,9 @@ const CLOSE: i64 = STEP * 3 / 4;
 pub const BUDGET: usize = 10_000;
 /// The most of them tried in each of the tries before the last.
 const SPARE: usize = 2_000;
+/// The tries, one after the other: the room left round the load, and whether the load must be clear as it really goes too,
+/// its back trailing.
+const TRIES: [(i64, bool); 4] = [(MARGIN, true), (0, true), (MARGIN, false), (0, false)];
 /// How many are tried in one go of a search that shares its thread ([`Search::go`]).
 pub const SLICE: usize = 200;
 /// The longest piece of a walk checked at once, µm: of the front's way and the back's turn together. The load is swept
@@ -136,11 +140,11 @@ pub fn walks_into(q: &Quad, from: Xz, to: Xz, r: i64) -> bool {
 
 /// A search for a crew's way, gone on with a slice at a time, so that a long one keeps no other crew waiting.
 pub struct Search {
-    margin: i64,
-    trails: bool,
+    /// Which of [`TRIES`] it is at.
+    at: usize,
     budget: usize,
     seek: Option<Seek>,
-    /// The poses tried at the margin before.
+    /// The poses tried in the tries before.
     before: usize,
 }
 
@@ -158,8 +162,7 @@ struct Seek {
 impl Search {
     pub fn new(budget: usize) -> Search {
         Search {
-            margin: MARGIN,
-            trails: true,
+            at: 0,
             budget,
             seek: None,
             before: 0,
@@ -169,15 +172,16 @@ impl Search {
     /// At most `slice` more poses of the way for `ask` on `fixed`, the same two each time. The answer, once there is one.
     pub fn go(&mut self, ask: &Ask, fixed: &Fixed, slice: usize) -> Option<R<Vec<Ends>>> {
         crate::commit::off_clock();
-        let room = match Room::new(ask, fixed, self.margin, self.trails) {
+        let (margin, trails) = TRIES[self.at];
+        let room = match Room::new(ask, fixed, margin, trails) {
             Ok(room) => room,
             Err(why) => return Some(Err(why)),
         };
-        let first = self.trails;
-        let budget = if first {
-            self.budget.min(SPARE)
-        } else {
+        let last = self.at + 1 == TRIES.len();
+        let budget = if last {
             self.budget
+        } else {
+            self.budget.min(SPARE)
         };
         let said = match &mut self.seek {
             Some(seek) => room.seek(seek, slice, budget),
@@ -190,10 +194,12 @@ impl Search {
                 Err(why) => Some(Err(why)),
             },
         };
-        if first && matches!(said, Some(Err(_))) {
+        if !last && matches!(said, Some(Err(_))) {
             self.before = self.tried();
-            (self.margin, self.trails, self.seek) = (0, self.margin > 0, None);
-            return None;
+            (self.at, self.seek) = (self.at + 1, None);
+            // No better way than its one walk, where that is clear by its carriers' places.
+            let one = trails && !TRIES[self.at].1 && walk_clear(ask, fixed);
+            return one.then(|| Ok(vec![ask.from, ask.to]));
         }
         said
     }

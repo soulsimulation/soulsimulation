@@ -1913,6 +1913,13 @@ struct CarryWait {
     held: bool,
 }
 
+/// Whether a front that stands at `at` was stopped before its walk was at its end: farther from `goal` than a walk is done
+/// from ([`crate::bodies::STOPPED_SHORT_MM`]).
+fn stopped_on_the_way(at: Vec3, goal: [i64; 2]) -> bool {
+    let near = i64::try_from(crate::bodies::STOPPED_SHORT_MM).unwrap_or(0) * 1000;
+    sim::reach::flat(goal, [at.x, at.z]) > near
+}
+
 /// One join can lead several walks. Reuse its Follow only on the same leg.
 /// A turn finishes where the leader actually stopped, even short of the goal.
 fn keep_leg(prior: engine::Led, next: engine::Led, turned: bool, going: bool) -> bool {
@@ -12933,7 +12940,14 @@ impl Clock {
                         let Some((_, here)) = b.pose(k.front) else {
                             continue;
                         };
-                        let to = here.plus(Vec3::new(w.place[0], 0, w.place[1]));
+                        // Of a front that stopped on the way of its turn: its place as the load is headed now.
+                        let place = match k.led.turn {
+                            Some((goal, _)) if stopped_on_the_way(here, goal) => {
+                                engine::on_plan(k.place, k.heading)
+                            }
+                            _ => w.place,
+                        };
+                        let to = here.plus(Vec3::new(place[0], 0, place[1]));
                         // Where a body is could not be read: it waits, and is asked again next tick.
                         // A body in the way of the load stops it as well as one in its own way.
                         let held = to.ok().and_then(|to| {
@@ -12946,7 +12960,7 @@ impl Clock {
                         if !w.held || held != Some(false) {
                             continue;
                         }
-                        again = Some(w.place);
+                        again = Some(place);
                         (false, true)
                     }
                     _ => (false, exact),
@@ -12971,11 +12985,9 @@ impl Clock {
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal. One
             // whose front stopped on the way there turns no further (#11678): the walk was looked at with the front
             // going, never the load swinging round it where it stands.
-            let on_the_way =
-                |goal| sim::reach::flat(goal, [here.x, here.z]) > crate::bodies::ON_PLACE;
             let turn = match (finish, k.led.turn) {
                 _ if exact => None,
-                (true, Some((goal, _))) if on_the_way(goal) => None,
+                (true, Some((goal, _))) if stopped_on_the_way(here, goal) => None,
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };

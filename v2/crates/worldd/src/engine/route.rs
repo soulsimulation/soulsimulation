@@ -105,11 +105,14 @@ pub(super) struct Route {
     /// How often its way was searched, and how many of those searches found one.
     tries: u32,
     found: u32,
+    /// The search for a way better than its one walk, clear by its carriers' places but not with its back trailing: one a
+    /// lift, not counted among the others.
+    better: Option<u64>,
 }
 
-/// What a crew's straight walk was last judged by, and whether it was clear: asked anew only once something of it has
-/// changed, however long the crew stands before it.
-pub(super) type Judged = (Errand, (Vec3, Vec3), Ends, Read, bool);
+/// What a crew's straight walk was last judged by, whether it was clear, and, once that was asked, with its back trailing
+/// too: asked anew only once something of it has changed, however long the crew stands before it.
+pub(super) type Judged = (Errand, (Vec3, Vec3), Ends, Read, (bool, Option<bool>));
 
 /// What a crew that stands with its part does next.
 pub(super) enum Next {
@@ -155,7 +158,7 @@ impl Engine {
         }
         r.state = match way {
             Ok(poses) => {
-                r.found += 1;
+                r.found += u32::from(r.better != Some(ask.number));
                 State::Walking(poses, 1, [false; 3])
             }
             Err(why) => {
@@ -357,7 +360,7 @@ impl Engine {
         to: Ends,
     ) -> Option<bool> {
         let read = self.read_now(tree, c, (crew, now))?;
-        if let Some((e, a, t, r, clear)) = self.ways_judged.get(&crew)
+        if let Some((e, a, t, r, (clear, _))) = self.ways_judged.get(&crew)
             && (*e, *a, *t) == (errand, at, to)
             && *r == read
         {
@@ -365,7 +368,28 @@ impl Engine {
         }
         let (ask, fixed, _) = self.crew_ask(tree, c, (crew, now), at, to)?;
         let clear = room::walk_clear(&ask, &fixed);
-        self.ways_judged.insert(crew, (errand, at, to, read, clear));
+        self.ways_judged
+            .insert(crew, (errand, at, to, read, (clear, None)));
+        Some(clear)
+    }
+
+    /// Whether the walk that [`Engine::way_clear`] has just found clear is so with the crew's back trailing too, kept with
+    /// that answer.
+    fn way_clear_trailing(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        who: (Id, Micros),
+        at: (Vec3, Vec3),
+        to: Ends,
+    ) -> Option<bool> {
+        if let (.., (_, Some(clear))) = self.ways_judged.get(&who.0)? {
+            return Some(*clear);
+        }
+        let (ask, fixed, _) = self.crew_ask(tree, c, who, at, to)?;
+        let clear = room::walk_clear_trailing(&ask, &fixed);
+        let (.., (_, kept)) = self.ways_judged.get_mut(&who.0)?;
+        *kept = Some(clear);
         Some(clear)
     }
 
@@ -573,18 +597,22 @@ impl Engine {
             front[1] - (z * span / n) as i64,
         ];
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
-        let (tries, found) = was.map_or((0, 0), |r| (r.tries, r.found));
-        if self.way_clear(tree, c, (crew, now), errand, at, (front, back)) != Some(false) {
-            // Its back trails: where the load would meet something so, a better way is searched for, once.
-            let trails = |(ask, fixed, _): (Ask, Cow<'_, Fixed>, Read)| {
-                room::walk_clear_trailing(&ask, &fixed)
-            };
-            let asked = self.crew_ask(tree, c, (crew, now), at, (front, back));
-            if tries > 0 || asked.is_none_or(trails) {
-                return go;
+        let (tries, found, better) = was.map_or((0, 0, None), |r| (r.tries, r.found, r.better));
+        // Its back trails: where the load would meet something so, a better way is searched for, once.
+        let clear = self.way_clear(tree, c, (crew, now), errand, at, (front, back));
+        let goes = match clear {
+            None => true,
+            Some(true) if better.is_some() => true,
+            Some(true) => {
+                self.way_clear_trailing(tree, c, (crew, now), at, (front, back)) != Some(false)
             }
+            Some(false) => false,
+        };
+        if goes {
+            return go;
         }
-        if tries >= TRIES {
+        let clear = clear == Some(true);
+        if tries >= TRIES && !clear {
             // Each way found was held up before its end, or what a search read has changed since.
             let held = match self.build_waits.get(&crew) {
                 Some(super::steps::BuildWait::Held(_, _, why)) => format!(": {}", why.detail),
@@ -616,8 +644,13 @@ impl Engine {
                 errand,
                 state: State::Asked(self.route_number),
                 read,
-                tries: tries + 1,
+                tries: tries + u32::from(!clear),
                 found,
+                better: if clear {
+                    Some(self.route_number)
+                } else {
+                    better
+                },
             },
         );
         self.routes_asked.push(CrewAsk {
@@ -703,23 +736,25 @@ mod tests {
 
     const M: i64 = 1_000_000;
 
-    /// A crew of two that holds a board between them along x at the origin, on ground with `posts` (a body's own
-    /// square each, floor to ceiling), and its errand.
+    /// A post: a body's own square, floor to ceiling.
+    fn square([x, z]: [i64; 2]) -> Quad {
+        let r = 100_000;
+        [
+            [x - r, z - r],
+            [x + r, z - r],
+            [x + r, z + r],
+            [x - r, z + r],
+        ]
+    }
+
+    /// A crew of two that holds a board between them along x at the origin, on ground with `posts` ([`square`]), and its
+    /// errand.
     fn crew(posts: &[[i64; 2]]) -> (Engine, Tree, Controller, Id, Errand) {
         let (mut e, tree, c, act) = fixture(None, 400_000);
         let crew = act.target.expect("a crew");
         let carry = &e.carries[&crew];
         let (ground, part) = (carry.ground, carry.board);
-        let square = |[x, z]: &[i64; 2]| {
-            let r = 100_000;
-            [
-                [x - r, z - r],
-                [x + r, z - r],
-                [x + r, z + r],
-                [x - r, z + r],
-            ]
-        };
-        let fixed = Fixed::new(posts.iter().map(square).collect());
+        let fixed = Fixed::new(posts.iter().copied().map(square).collect());
         let seated = Seated {
             fixed: Fixed::new(Vec::new()),
             parts: Vec::new(),
@@ -813,6 +848,36 @@ mod tests {
             Next::Free
         ));
         assert!(e.routes_asked().is_empty());
+    }
+
+    /// #11678: a post that the board meets only with the one behind late on a turn: a better way is searched, once a lift.
+    /// Held up on it, the crew goes its one walk, and no search it needs later is spent.
+    #[test]
+    fn a_better_way_is_searched_once_and_counts_for_none() {
+        let (e, tree, c, id, _) = crew(&[]);
+        let face = sim::activity::carry::yaw_toward([M, M]).unwrap();
+        let point = Vec3::new(2 * M, 0, 2 * M);
+        let axis = face.rotate(Vec3::new(3 * M, 0, 0)).unwrap();
+        let to = ([point.x, point.z], [point.x - axis.x, point.z - axis.z]);
+        let (ask, ..) = e.crew_ask(&tree, &c, (id, 0), AT, to).unwrap();
+        let met = |p: &[i64; 2]| {
+            let post = Fixed::new(vec![square(*p)]);
+            room::walk_clear(&ask, &post) && !room::walk_clear_trailing(&ask, &post)
+        };
+        let mut posts = (-60..60).flat_map(|x| (-60..60).map(move |z| [x * 50_000, z * 50_000]));
+        let post = posts.find(met).expect("a post met only with the back late");
+        let (mut e, tree, c, id, errand) = crew(&[post]);
+        let sent = |e: &mut Engine| e.way_there(&tree, &c, (id, 0), errand, AT, (point, face));
+        assert!(matches!(sent(&mut e), Next::Wait), "{post:?}");
+        let mut asked = e.routes_asked();
+        let way = found(&mut asked[0]);
+        assert!(way.is_ok(), "{way:?}");
+        e.route_back(&tree, &asked[0], way);
+        let r = &e.routes[&id];
+        assert_eq!((r.tries, r.found), (0, 0));
+        e.route_over(id);
+        assert!(matches!(sent(&mut e), Next::Go(p, _) if p == point));
+        assert!(e.routes_asked().is_empty(), "asked once");
     }
 
     /// Every thing at rest about the way of a crew that has none is watched, one that is no load as well: not a body, not
