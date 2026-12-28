@@ -1,0 +1,474 @@
+# Trial, never merged.
+name: trial l26 f1
+on: { push: { branches: [trial/l26-f1] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-f1, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB check"
+          cd v2
+          red=0
+          cargo fmt --all -- --check > fmt.log 2>&1 && echo "== FMT ok" || { red=1; echo "== FMT differs"; head -c 9000 fmt.log; }
+          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > clippy.log 2>&1 && echo "== CLIPPY ok" || { red=1; echo "== CLIPPY RED"; grep -aE '^(error|warning)' -A14 clippy.log | head -200; }
+          cargo test -p sim --lib --test room_way --locked > sim.log 2>&1 && echo "== SIM ok" || { red=1; echo "== SIM RED"; }
+          grep -aE "^test result|FAILED|panicked|^error" -A6 sim.log | cut -c1-400 | head -80
+          cargo test -p worldd --lib --locked > lib.log 2>&1 && echo "== LIB ok" || { red=1; echo "== LIB RED"; }
+          grep -aE "^test result|FAILED|panicked|^error" -A6 lib.log | cut -c1-400 | head -80
+          [ $red = 0 ]
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB parts"
+          cd v2
+          red=0
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 member_part:: member_wait:: member_bay:: member_choice:: member_crew:: member_frame:: member_join:: member_shade:: member_sheets:: member_steps:: > rows.log 2>&1 || red=1
+          grep -aE "^test result|^test .*(FAILED|ok|ignored)$|panicked" -A1 rows.log | cut -c1-500 | head -300
+          [ "$(grep -acE '^test .* ok$|^ok$' rows.log)" -gt 0 ] || { echo "== NO ROW RAN"; red=1; }
+          [ $red = 0 ] && echo "== f-parts ok" || echo "== f-parts RED"
+          [ $red = 0 ]
+  turned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB turned"
+          cd v2
+          red=0
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 parts_turned:: parts_anywhere:: hand_up:: member_onlooker:: member_storeys:: member_unloaded:: > rows.log 2>&1 || red=1
+          grep -aE "^test result|^test .*(FAILED|ok|ignored)$|panicked" -A1 rows.log | cut -c1-500 | head -300
+          [ "$(grep -acE '^test .* ok$|^ok$' rows.log)" -gt 0 ] || { echo "== NO ROW RAN"; red=1; }
+          [ $red = 0 ] && echo "== f-turned ok" || echo "== f-turned RED"
+          [ $red = 0 ]
+  down:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB down"
+          cd v2
+          red=0
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 storeys_down:: kept_holds:: > rows.log 2>&1 || red=1
+          grep -aE "^test result|^test .*(FAILED|ok|ignored)$|panicked" -A1 rows.log | cut -c1-500 | head -300
+          [ "$(grep -acE '^test .* ok$|^ok$' rows.log)" -gt 0 ] || { echo "== NO ROW RAN"; red=1; }
+          [ $red = 0 ] && echo "== f-down ok" || echo "== f-down RED"
+          [ $red = 0 ]
+  carry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB carry"
+          cd v2
+          red=0
+          cargo test -p worldd --test carry_served --locked -- --nocapture --test-threads=4 > rows.log 2>&1 || red=1
+          grep -aE "^error|^test result|^test .*(FAILED|ok|ignored)$|panicked|#11678" -A1 rows.log | cut -c1-500 | head -300
+          cargo test -p worldd --test follow_order --test landing_stranger --test restart_crew_walk --test orders --test tick --locked > more.log 2>&1 || red=1
+          grep -aE "^error|^test result|FAILED|panicked" -A3 more.log | cut -c1-500 | head -100
+          [ $red = 0 ] && echo "== f-carry ok" || echo "== f-carry RED"
+          [ $red = 0 ]
+  before:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB before"
+          cat > /tmp/src-before.patch <<'ROWS'
+          diff --git a/v2/crates/worldd/src/answers.rs b/v2/crates/worldd/src/answers.rs
+          index 040425a4cb..5abea919dd 100644
+          --- a/v2/crates/worldd/src/answers.rs
+          +++ b/v2/crates/worldd/src/answers.rs
+          @@ -12770,9 +12770,9 @@ impl Clock {
+               /// where it stood at the lift) as an offset from the front on the plan (parameter 4, `[x, z]` µm). When the front's
+               /// walk turns the crew (its heading at the goal named, or a pose of the carry's way, [`engine::Led`]) the order
+               /// names the goal and the offset there too (parameter 5): the place swings with the front, so one walk turns the
+          -    /// load square. When that walk ends at its goal or a spot short of it, the order is replaced by one that turns from
+          -    /// the load's heading then to the turned one, its goal where the front stands, so the turn is finished there (as a
+          -    /// pivot, at the skill's swing pace); one stopped on the way there leaves the load headed as it is. A loaded carrier never walks its own way (#5373: another
+          +    /// load square. When that walk ends, wherever the front stood (a spot short of its goal), the order is replaced by
+          +    /// one that turns from the load's heading then to the turned one, its goal where the front stands, so the turn is
+          +    /// finished there (as a pivot, at the skill's swing pace). A loaded carrier never walks its own way (#5373: another
+               /// walk is refused `in-a-crew`, or answered already done while the crew walks, `Engine::bound`). A new walk
+               /// of the front replaces the orders when it or the walk before turns the crew. An order is cancelled when its
+               /// carrier is no longer in the carry, or the carry is over. A carry that broke off (`souls:partner-left`,
+          @@ -12968,14 +12968,9 @@ impl Clock {
+                           continue;
+                       };
+                       self.next_intent += 1;
+          -            // Finished where the front stands: from the load's heading now to the turned one, the front at its goal. One
+          -            // whose front stopped on the way there turns no further (#11678): the walk was looked at with the front
+          -            // going, never the load swinging round it where it stands.
+          -            let on_the_way =
+          -                |goal| sim::reach::flat(goal, [here.x, here.z]) > crate::bodies::ON_PLACE;
+          +            // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
+                       let turn = match (finish, k.led.turn) {
+                           _ if exact => None,
+          -                (true, Some((goal, _))) if on_the_way(goal) => None,
+                           (true, Some((_, h))) => Some(([here.x, here.z], h)),
+                           (_, turn) => turn,
+                       };
+          diff --git a/v2/crates/worldd/src/assembly.rs b/v2/crates/worldd/src/assembly.rs
+          index 912949e02c..2f283be6ec 100644
+          --- a/v2/crates/worldd/src/assembly.rs
+          +++ b/v2/crates/worldd/src/assembly.rs
+          @@ -8489,16 +8489,6 @@ impl Assembly {
+                   Some(s.said.refusal.clone())
+               }
+           
+          -    /// `place`, just passed over for a time ([`Assembly::skip`]), is tried again as soon as its plan has not `filled` places
+          -    /// that hold a part any more, too: what the build says then.
+          -    pub(crate) fn until_filled(&mut self, place: (Id, u64), filled: usize) -> Option<Refusal> {
+          -        let s = self.skipped.get_mut(&place)?;
+          -        s.filled = Some(filled);
+          -        let until = "until another place is filled or emptied, ";
+          -        s.said.refusal.detail = s.said.refusal.detail.replacen("until ", until, 1);
+          -        Some(s.said.refusal.clone())
+          -    }
+          -
+               /// #11082: `body` said that it stays where it stands. Each place of `plan` that is passed over for it is still tried
+               /// again on the clock, for there may be another way in, but with nothing changed since each such wait is longer than the
+               /// last ([`minutes_after`]): nobody lifts the same part every minute for as long as somebody stands there.
+          @@ -8728,7 +8718,7 @@ impl Assembly {
+                       let due = s.again.is_some_and(|at| now >= at);
+                       if moved || refilled || joined {
+                           rounds.remove(&(*p, *slot));
+          -            } else if due && (s.about.is_some() || s.stays) {
+          +            } else if due && (s.filled.is_some() || s.stays) {
+                           let n = rounds.entry((*p, *slot)).or_default();
+                           *n = n.saturating_add(1);
+                       }
+          @@ -9697,55 +9687,6 @@ mod tests {
+                   assert!(w.asm.skipped(plan, slot).is_none());
+               }
+           
+          -    /// A place whose part was only taken out of the way of another is tried again once another place is filled, long before
+          -    /// its minute is over; one passed over for anything else waits that minute out.
+          -    #[test]
+          -    fn a_place_whose_part_made_way_is_tried_again_once_another_is_filled() {
+          -        let at = Vec3::new(8_000_000, 0, 3_000_000);
+          -        for made_way in [true, false] {
+          -            let mut w =
+          -                PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+          -            let (plan, slot) = (w.ground, 7);
+          -            let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+          -            let reason = Stated {
+          -                refusal: refusal("member.support-missing", "it lies in the way"),
+          -                tested: None,
+          -            };
+          -            let place = (plan, slot);
+          -            (w.asm).skip(&w.tree, place, reason, joins.clone(), None, 0);
+          -            if made_way {
+          -                let now = filled(&w.tree, plan);
+          -                let said = w.asm.until_filled(place, now).unwrap().detail;
+          -                let until = "place 7 is passed over until another place is filled or emptied, a minute has passed or a member joins: it lies in the way";
+          -                assert_eq!(said, until);
+          -            }
+          -            let again = |w: &mut PutWorld, now| {
+          -                w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, now);
+          -                w.asm.skipped(plan, slot).is_none()
+          -            };
+          -            assert!(!again(&mut w, 1), "nothing is filled yet");
+          -            let was = w.asm.skipped.get_mut(&place).unwrap();
+          -            was.filled = was.filled.map(|n| n + 1);
+          -            assert_eq!(again(&mut w, 2), made_way);
+          -            assert!(again(&mut w, TRIED_AGAIN_AFTER), "a minute has passed");
+          -        }
+          -        // Its minute over with nothing filled, a crew that then finds no way there waits one minute, not two.
+          -        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+          -        let place = (w.ground, 7);
+          -        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+          -        let reason = Stated {
+          -            refusal: refusal("member.support-missing", "it lies in the way"),
+          -            tested: None,
+          -        };
+          -        (w.asm).skip(&w.tree, place, reason.clone(), joins.clone(), None, 0);
+          -        w.asm.until_filled(place, filled(&w.tree, place.0));
+          -        let now = TRIED_AGAIN_AFTER;
+          -        (w.asm).retry_skipped(&w.tree, place.0, &joins, &|_| None, now);
+          -        let about = About::new(&w.tree, w.crew, [], Vec::new(), now);
+          -        let said = (w.asm).skip_no_way(&w.tree, place, reason, joins, None, about);
+          -        assert!(said.detail.contains("until a minute has passed"), "{said:?}");
+          -    }
+          -
+               /// #6034: a place its crew had no way to is tried again once a thing that lay about its way, and that no reason
+               /// names (a crate that shut the way round), is carried off, or a body that stood there holding something has gone, at
+               /// the soonest a few seconds on. The part that crew itself put down is no such thing.
+          diff --git a/v2/crates/worldd/src/engine/backs_out.rs b/v2/crates/worldd/src/engine/backs_out.rs
+          index ac7ad400b5..c02f83d148 100644
+          --- a/v2/crates/worldd/src/engine/backs_out.rs
+          +++ b/v2/crates/worldd/src/engine/backs_out.rs
+          @@ -178,8 +178,8 @@ impl Engine {
+                           let hands = self.activities.members(crew).unwrap_or_default();
+                           let m = hands.iter().find(|m| m.body == front).cloned();
+                           let gone = || refusal("member.work-changed", show(crew));
+          -                let walk = |m| Some(ApproachWalk::Lead(m, ground, point, face));
+          -                m.map(walk).ok_or_else(gone)
+          +                let leg = |m| Some(ApproachWalk::Leg(m, ground, point, face));
+          +                m.map(leg).ok_or_else(gone)
+                       }
+                       carried_aside::Step::Waits(said) => Err(said),
+                       carried_aside::Step::Rests(why, stood) => {
+          diff --git a/v2/crates/worldd/src/engine/lies_there.rs b/v2/crates/worldd/src/engine/lies_there.rs
+          index 134e781a2e..2a98848479 100644
+          --- a/v2/crates/worldd/src/engine/lies_there.rs
+          +++ b/v2/crates/worldd/src/engine/lies_there.rs
+          @@ -20,9 +20,8 @@ const TIMES: u32 = 3;
+           /// The builds' own parts that lie where another part is laid down to be raised, and who takes them aside (#11574).
+           #[derive(Default)]
+           pub(in crate::engine) struct OwnWay {
+          -    /// The crews that take one aside, with how many places of the plan held a part as they had it in their hands: none
+          -    /// while they are on their way to it.
+          -    crews: BTreeMap<Id, Option<usize>>,
+          +    /// The crews that take one aside, and whether they have it in their hands.
+          +    crews: BTreeMap<Id, bool>,
+               /// By part, how often that was done and when last.
+               times: BTreeMap<Id, (u32, Micros)>,
+           }
+          @@ -36,28 +35,21 @@ impl OwnWay {
+           
+               /// `crew` is to take its part aside.
+               pub(super) fn takes(&mut self, crew: Id) {
+          -        self.crews.insert(crew, None);
+          +        self.crews.insert(crew, false);
+               }
+           
+               pub(super) fn has(&self, crew: Id) -> bool {
+                   self.crews.contains_key(&crew)
+               }
+           
+          -    /// `crew` has `part` in its hands, `filled` places of its plan holding one now.
+          -    fn holds(&mut self, crew: Id, part: Id, filled: usize, now: Micros) {
+          -        let held = self.crews.entry(crew).or_default();
+          -        if held.is_none() {
+          -            *held = Some(filled);
+          +    /// `crew` has `part` in its hands.
+          +    fn holds(&mut self, crew: Id, part: Id, now: Micros) {
+          +        if self.crews.insert(crew, true) != Some(true) {
+                       let (times, last) = self.times.entry(part).or_default();
+                       (*times, *last) = (*times + 1, now);
+                   }
+               }
+           
+          -    /// How many places held a part as `crew` took its own up to make way. None for a crew that does not.
+          -    fn made_way(&self, crew: Id) -> Option<usize> {
+          -        self.crews.get(&crew).copied().flatten()
+          -    }
+          -
+               /// Whether `part` is to be taken aside now: each time after a longer wait, and [`TIMES`] times at the most.
+               fn may(&self, part: Id, now: Micros) -> bool {
+                   let of = self.times.get(&part);
+          @@ -145,8 +137,7 @@ impl Engine {
+           
+               /// The crew that has let its part down has its place `place` passed over, for `reason` (the body it names stood at
+               /// `stood`): where the part would tip, for what lay in the way there. Where that is another part that would do for
+          -    /// the place, as one the build itself laid aside, that one is taken next. Where the part itself was only taken out of
+          -    /// the way of another (#11574), its place is open again once that one stands.
+          +    /// the place, as one the build itself laid aside, that one is taken next.
+               pub(super) fn passes_over(
+                   &mut self,
+                   tree: &Tree,
+          @@ -170,7 +161,6 @@ impl Engine {
+                       things.any(|w| would_do(w.0) == Some(true))
+                   });
+                   let tried = tried.map(|l| l.part);
+          -        let made_way = self.own_way.made_way(crew);
+                   let Some(asm) = self.asm.as_mut() else {
+                       return reason.refusal;
+                   };
+          @@ -181,11 +171,7 @@ impl Engine {
+                           let lies = (&named[..], l.watch, tried);
+                           asm.skip_lying(tree, place, reason, joins, lies, now)
+                       }
+          -            None => {
+          -                let said = asm.skip(tree, place, reason, joins, stood, now);
+          -                let opens = made_way.and_then(|filled| asm.until_filled(place, filled));
+          -                opens.unwrap_or(said)
+          -            }
+          +            None => asm.skip(tree, place, reason, joins, stood, now),
+                   }
+               }
+           
+          @@ -322,9 +308,7 @@ impl Engine {
+                   part: Id,
+                   now: Micros,
+               ) -> Refusal {
+          -        let plan = goal_of(tree, crew).map(|(plan, _)| plan);
+          -        let filled = plan.map_or(0, |plan| crate::assembly::filled(tree, plan));
+          -        self.own_way.holds(crew, part, filled, now);
+          +        self.own_way.holds(crew, part, now);
+                   let why = Stated {
+                       refusal: refusal(WAITS_FOR, format!("{}: {LAY}", show(part))),
+                       tested: None,
+          @@ -383,15 +367,13 @@ mod tests {
+                       assert!(own.may(part, now));
+                       own.takes(crew);
+                       // Asked on every pass, it counts once.
+          -            assert_eq!(own.made_way(crew), None);
+          -            own.holds(crew, part, 3, now);
+          -            own.holds(crew, part, 4, now + 1);
+          -            assert_eq!(own.made_way(crew), Some(3), "as it was taken up");
+          +            own.holds(crew, part, now);
+          +            own.holds(crew, part, now + 1);
+                       assert!(!own.may(part, now + wait * MINUTE - 1));
+                       now += wait * MINUTE;
+                   }
+                   own.takes(id(20));
+          -        own.holds(id(20), part, 0, now);
+          +        own.holds(id(20), part, now);
+                   assert!(own.left(part) && !own.may(part, now + 1000 * MINUTE));
+                   own.retain(|_| true, |_| false);
+                   assert!(own.may(part, now) && !own.left(part));
+          diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+          index e19eefc27b..94747b717a 100644
+          --- a/v2/crates/worldd/src/steps.rs
+          +++ b/v2/crates/worldd/src/steps.rs
+          @@ -3370,10 +3370,13 @@ impl Engine {
+                                   }
+                                   if let Some(next) = next {
+                                       let path = match &next {
+          -                                ApproachWalk::Lead(m, ground, at, q) => {
+          -                                    ClearancePath::Travel(m.body, *ground, *at, *q)
+          +                                ApproachWalk::Lead(m, ground, at, _) => {
+          +                                    ClearancePath::Travel(m.body, *ground, *at)
+                                           }
+                                           ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
+          +                                ApproachWalk::Leg(m, ground, at, q) => {
+          +                                    ClearancePath::Leg(m.body, *ground, *at, *q)
+          +                                }
+                                       };
+                                       let request = self.joined_approach_clearance(
+                                           &tree,
+          @@ -3389,6 +3392,7 @@ impl Engine {
+                                       }
+                                       let (m, ground, at, face) = match next {
+                                           ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
+          +                                ApproachWalk::Leg(m, g, p, q) => (m, g, p, q),
+                                           ApproachWalk::Passage(_, r) => return Err(r),
+                                       };
+                                       todo.push((a, m.body, m.soul, ground, at, face));
+          @@ -4996,7 +5000,7 @@ impl Engine {
+                   };
+                   let (ground, passage) = match path {
+                       ClearancePath::Continue => (carry.ground, None),
+          -            ClearancePath::Travel(_, g, ..) => (g, None),
+          +            ClearancePath::Travel(_, g, _) | ClearancePath::Leg(_, g, ..) => (g, None),
+                       ClearancePath::Passage(w) => (carry.ground, Some(w)),
+                   };
+                   let eligible = |m: &Member| {
+          @@ -5058,7 +5062,7 @@ impl Engine {
+                   if !carry.way.is_empty()
+                       || carry.ground != ground
+                       || hands.len() < 2
+          -            || matches!(path, ClearancePath::Travel(leader, ..) if hands[0].body != leader)
+          +            || matches!(path, ClearancePath::Travel(leader, ..) | ClearancePath::Leg(leader, ..) if hands[0].body != leader)
+                   {
+                       return Ok(None);
+                   }
+          @@ -5078,12 +5082,12 @@ impl Engine {
+                   let boxed = Boxed {
+                       ground_version,
+                       walk: match path {
+          -                ClearancePath::Travel(_, _, at, _) => [at; 2],
+          +                ClearancePath::Travel(_, _, at) | ClearancePath::Leg(_, _, at, _) => [at; 2],
+                           ClearancePath::Passage(w) => [w.from, w.to],
+                           ClearancePath::Continue => [front; 2],
+                       },
+                       face: match path {
+          -                ClearancePath::Travel(.., q) => Some(q),
+          +                ClearancePath::Leg(.., q) => Some(q),
+                           _ => None,
+                       },
+                       stood: (crew.iter().map(|&(id, at)| (id, Some(at))))
+          @@ -5097,14 +5101,21 @@ impl Engine {
+                       return Err(refusal("member.clearance-waiting", show(*body)));
+                   }
+                   clearance.boxed = None;
+          -        // The crew's walk in straight pieces.
+          +        // The crew's walk in straight pieces, one where its heading stays.
+                   let pieces = match path {
+          -            // As it goes, its turn too, on every pass of the same walk: read as a slide, it would sweep over those whom it
+          -            // never comes near, and end for them half begun.
+          -            ClearancePath::Travel(_, _, goal, face) => {
+          -                if goal.y != front.y || goal == front {
+          +            ClearancePath::Travel(_, _, goal) => {
+          +                let delta = goal.minus(front).map_err(|_| invalid_station())?;
+          +                if delta.y != 0 || delta == Vec3::ZERO {
+                               return Ok(None);
+                           }
+          +                let (centre, face) = carry.node_at(front, back)?;
+          +                let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
+          +                let samples = carry.step_samples(now, (goal_centre, face))?;
+          +                let moved = |&(id, at): &(Id, Vec3)| Some((id, [at, at.plus(delta).ok()?]));
+          +                let crew = crew.iter().map(moved).collect::<Option<Vec<_>>>();
+          +                vec![(crew.ok_or_else(invalid_station)?, samples)]
+          +            }
+          +            ClearancePath::Leg(_, _, goal, face) => {
+                           super::route::pieces(carry, &crew, goal, face).ok_or_else(invalid_station)?
+                       }
+                       ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => {
+          @@ -11582,6 +11593,8 @@ use sim::activity::carry::raise::{Raise, Spec};
+           
+           enum ApproachWalk {
+               Lead(Member, Id, Vec3, Quat),
+          +    /// One walk of a crew's way with room for its part ([`super::route`]): it turns the crew, or goes round something.
+          +    Leg(Member, Id, Vec3, Quat),
+               Passage(crate::assembly::Walk, Refusal),
+           }
+           
+          @@ -11626,8 +11639,9 @@ const ABOUT_WAY: i64 = 5_000_000;
+           
+           enum ClearancePath {
+               Continue,
+          -    /// A crew's walk ([`ApproachWalk::Lead`]): its leader to the point, the carry headed so there.
+          -    Travel(Id, Id, Vec3, Quat),
+          +    Travel(Id, Id, Vec3),
+          +    /// One walk of a crew's way ([`ApproachWalk::Leg`]): its leader to the point, the carry headed so there.
+          +    Leg(Id, Id, Vec3, Quat),
+               Passage(crate::assembly::Walk),
+           }
+           
+          @@ -13328,7 +13342,7 @@ impl Engine {
+                   match self.on_route(tree, c, crew, errand, at, now) {
+                       Next::Free => {}
+                       Next::Wait => return Ok(None),
+          -            Next::Go(point, face) => return Ok(Some(ApproachWalk::Lead(m, ground, point, face))),
+          +            Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+                       Next::Turn(h) => {
+                           let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
+                           let turn = BTreeMap::from([(3, Value::Array(v))]);
+          ROWS
+          cd v2
+          git -C .. apply /tmp/src-before.patch
+          cargo test -p worldd --test edit_served --test carry_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=2 i11678 > a.log 2>&1 && echo "== edit_served i11678 GREEN without the change" || true
+          cargo test -p worldd --test carry_served --locked -- --nocapture i11678 > b.log 2>&1 && echo "== carry_served i11678 GREEN without the change" || true
+          grep -ahE "^test result|^test .*(FAILED|ok)$|panicked|#11678: stopped" -A1 a.log b.log | cut -c1-700
+          n=$(cat a.log b.log | grep -ac "^    .*i11678_"); echo "== $n named as failed of 3"; [ "$(cat a.log b.log | grep -a '^    .*i11678_' | sort -u | wc -l)" = 3 ]
