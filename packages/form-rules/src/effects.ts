@@ -34,7 +34,7 @@
 // - An event's name is `namespace:name`, the declaring kind's namespace before the name its entry writes.
 // No float decides anything; nothing here imports more than the rules.
 
-import { chosenSlots, decide, heldAsAsked, measure, tiesTo, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
+import { chosenSlots, decide, heldAsAsked, seatsIn, measure, tiesTo, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
 
 export type Place = { node: string; slot: string } | { node: string; hand: string } | { node: string };
 export type Change =
@@ -188,11 +188,12 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
   const whoLink = (entry.forms![act.form].who as { link?: unknown } | undefined)?.link;
   // The slot the actor already sits or lies in, when it is the one this form puts it in (a sleep asked by a Soul lying
   // in the bed, #7193): the form is done where it is, so that reparent and a link of the actor's own it already holds
-  // here change nothing, as the engine's (its sit is not made again), and their events carry no change.
+  // here change nothing, as the engine's (its sit is not made again), and their events carry no change. So is the place
+  // it holds on another thing, when the form seats it there (#11308).
   const inOwn = (e: (typeof effectList)[number]): boolean => {
     if (!e || e.change !== 'reparent' || e.what !== 'actor') return false;
     const p = slotPlace(e.into, actor);
-    if (typeof p === 'string' || !('slot' in p) || p.node !== self) return false;
+    if (typeof p === 'string' || !('slot' in p) || (p.node !== self && !seatsIn(entry.forms![act.form], e.into))) return false;
     const def = kinds[work[p.node]?.kind ?? '']?.slots?.[p.slot];
     return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
   };

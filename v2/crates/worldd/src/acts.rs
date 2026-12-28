@@ -6540,13 +6540,17 @@ type Open = (Option<i128>, Id, u64, Option<i128>);
 /// because another is as good (#9767). The third says it was so, for the act's end to name the seat.
 /// None free is refused by name, as on the act's own thing. `None` for a select of the node's own slots (`in`:
 /// `this`, or none), which [`Acts::start`]'s own pick takes.
+///
+/// #11308: the body's own seat, of a thing the select may choose, is no obstacle ([`own_seat`]): it is given that seat
+/// when it takes part from there, and with a form that says no distance when it is the one the select ranks. With no
+/// other free, the refusal says why not from there.
 #[allow(clippy::too_many_arguments)]
 fn other_seat(
     tree: &Tree,
     kinds: &Json,
     near: &OnceLock<Here>,
     b: &Bodies,
-    select: &Json,
+    (entry, f, select): (&Json, &Json, &Json),
     node: Id,
     body: Id,
     key: &str,
@@ -6570,13 +6574,33 @@ fn other_seat(
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
     // Never a thing private to someone else (#3700): the body's Soul, or the body with none, as `private_to` asks.
     let soul = soul_of(tree, body);
+    let (mut own, mut why_not) = (None, None);
+    match own_seat(tree, kinds, b, (entry, f, key), (node, body), now) {
+        // One of the things the select may choose, a private one too: the body sits there already.
+        Some(Ok(o)) if o.near => {
+            let set = Pickable::of(tree, kinds, &[], select, node, body, now).ok();
+            let n = tree.handle(o.on).and_then(|h| tree.node(h));
+            if set
+                .zip(n)
+                .is_some_and(|(set, n)| set.takes(&n, None).is_ok())
+            {
+                return Some(Ok((o.on, o.slot, false)));
+            }
+        }
+        Some(Ok(o)) => own = Some(o),
+        Some(Err(e)) => why_not = Some(e),
+        _ => {}
+    }
     // Each thing with a free seat, in the selector's order: its anchor distance, the seat, and the seat's stand
     // point's squared distance from the body across x and z.
     let open: Vec<Open> = ranked
         .into_iter()
         .filter(|(_, t)| replica::who_may::private_to(tree, *t, soul).is_none())
         .filter_map(|(far, t)| {
-            let s = b.slots.free_unless(c, body, t, &|s| taken(t, s))?;
+            let s = match &own {
+                Some(o) if o.on == t => o.slot,
+                _ => b.slots.free_unless(c, body, t, &|s| taken(t, s))?,
+            };
             let near = b
                 .slots
                 .place_in(t, s)
@@ -6591,10 +6615,111 @@ fn other_seat(
         None => open.len().checked_sub(1),
     };
     let Some(at) = at else {
-        return Some(Err(none_free_refusal(key)));
+        return Some(Err(why_not.unwrap_or_else(|| none_free_refusal(key))));
     };
     let ((_, thing, slot, _), even) = nearest_even(&open, at);
     Some(Ok((*thing, *slot, even)))
+}
+
+/// #11308: a body that sits or lies in a place of another thing, and is asked to take part in something from a place it
+/// is in already: how that place refuses it.
+const NOT_FROM_HERE: &str = "place.not-from-here";
+/// How near the thing a body in its own seat may be and need not face it, µm: it is at it.
+const AT_IT: i64 = 600_000;
+
+/// The seat a body already holds, as a form that would seat it finds it ([`own_seat`]).
+struct OwnSeat {
+    on: Id,
+    slot: u64,
+    /// Whether the form says how far its member may be ([`skills::form_runner::role_within`]), and the seat is no
+    /// farther.
+    near: bool,
+}
+
+/// #11308: a body's own seat is no obstacle to taking part in a thing it already reaches from there. The place `body`
+/// holds on another thing than `node`, when form `f` of `entry` takes one posture, in its slot argument `key`, and the
+/// body holds that place in that posture: it is where the form would put it (#7193, on a thing of its own). Refused
+/// when it is farther from `node` than the links the form makes let a member be (`within_mm`), or faces away from it.
+/// None for a body in no such place, or still on its way into it or out of it, and for a rider
+/// ([`sim::reach::rides`]): a boat that passes would carry the member off.
+fn own_seat(
+    tree: &Tree,
+    kinds: &Json,
+    b: &Bodies,
+    (entry, f, key): (&Json, &Json, &str),
+    (node, body): (Id, Id),
+    now: Micros,
+) -> Option<R<OwnSeat>> {
+    let (on, slot) = b.slots.seated_in(body).filter(|(t, _)| *t != node)?;
+    let frame = replica::pose::Frame {
+        node: on,
+        slot: Some(slot),
+    };
+    if sim::reach::rides(tree, frame) {
+        return None;
+    }
+    let step = seats_once(f)?;
+    let takes = f.get("steps").and_then(Json::arr)?.iter().any(|s| {
+        s.get("step").and_then(Json::str) == Some(step)
+            && s.get("slot").and_then(|v| v.get("arg")).and_then(Json::str) == Some(key)
+    });
+    let held = match b.slots.stance(body)? {
+        sim::controller::Stance::Sit => step == "sit",
+        sim::controller::Stance::Lie => step == "lie",
+        _ => false,
+    };
+    if !takes || !held {
+        return None;
+    }
+    let pose = b.runner.controller.body(body).map(|m| m.pose);
+    let me = body_where(tree, kinds, body, pose.as_ref(), now)?;
+    let it = node_where(tree, kinds, node, now)?;
+    let flat = |a: Vec3, b: Vec3| {
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        (d(a.x, b.x) + d(a.z, b.z)).isqrt()
+    };
+    let far = flat(me, it);
+    // The nearest of the reaches of the links it makes from the actor, as a tie's ([`Tie::near`]).
+    let within = (f.get("effects").and_then(Json::arr).unwrap_or(&[]).iter())
+        .filter(|e| {
+            e.get("change").and_then(Json::str) == Some("link")
+                && e.get("from").and_then(Json::str) == Some("actor")
+        })
+        .filter_map(|e| skills::form_runner::role_within(entry, e.get("link")?.str()?))
+        .min();
+    let refused = |why: String| {
+        Some(Err(refusal(
+            NOT_FROM_HERE,
+            format!("{key}: {why}; next: rise, then ask again once a place nearer it is free"),
+        )))
+    };
+    if let Some(w) = within.filter(|w| far > i128::from(*w)) {
+        // Up, so that what is said is never within the reach it is told to be beyond.
+        let dm = |um: i128| {
+            let dm = (um + 99_999) / 100_000;
+            format!("{}.{} m", dm / 10, dm % 10)
+        };
+        return refused(format!(
+            "from where you are it is {} away, and one takes part within {} of it",
+            dm(far),
+            dm(i128::from(w))
+        ));
+    }
+    let away = || {
+        let ahead = crate::setdown::ahead_in(tree, kinds, frame);
+        let from = carried_when(tree, Some(on), Vec3::ZERO, Some(now))?;
+        let to = carried_when(tree, Some(on), ahead, Some(now))?;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        Some(dx * i128::from(it.x - me.x) + dz * i128::from(it.z - me.z) < 0)
+    };
+    if far > i128::from(AT_IT) && away() == Some(true) {
+        return refused("you face away from it where you are".into());
+    }
+    Some(Ok(OwnSeat {
+        on,
+        slot,
+        near: within.is_some(),
+    }))
 }
 
 /// The place of `open` (in a selector's order) at `at`, or, of those whose things are equally far from the anchor,
@@ -7091,6 +7216,8 @@ impl Acts {
     /// The ties of the world as it stands, read once at the first tick (a restart's seated bodies, K18c): each body
     /// seated in a seat of another thing that a link from it to a node holds, where that node's entry has a form that
     /// sits the actor on a slot argument and makes that link from it. A tie a form made since is kept.
+    /// A body with links to several things from that one seat (#11308: a guest at a table who listens to the band from
+    /// its chair) has a tie to each, the first its own and the others as displaced ones, so it leaves them all with it.
     fn tie_from_state(&mut self, tree: &Tree, b: &Bodies) {
         self.near_from_state(tree, b);
         self.about_from_state(tree, b);
@@ -7132,7 +7259,7 @@ impl Acts {
                 let Some((sets, near)) = held.into_iter().map(|t| (t.sets, t.near)).next() else {
                     continue;
                 };
-                let t = self.ties.entry(body).or_insert(Tie {
+                let tie = Tie {
                     node,
                     on,
                     slot,
@@ -7143,8 +7270,18 @@ impl Acts {
                     own: false,
                     sets,
                     near,
-                });
-                if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
+                };
+                let mine = |(who, t): &(Id, Tie)| *who == body && t.node == node;
+                let t = if self.ties.get(&body).is_none_or(|t| t.node == node) {
+                    self.ties.entry(body).or_insert(tie)
+                } else {
+                    let at = self.displaced.iter().position(mine).unwrap_or_else(|| {
+                        self.displaced.push((body, tie));
+                        self.displaced.len() - 1
+                    });
+                    &mut self.displaced[at].1
+                };
+                if !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
                 }
             }
@@ -8361,6 +8498,12 @@ impl Acts {
                         } else if b.slots.holder_in(*on, *s).is_some_and(|h| h != body) {
                             taken =
                                 Some(slot_name(tree, &self.kinds, *on, *s).unwrap_or(key.clone()));
+                        } else if b.slots.holder_in(*on, *s) == Some(body)
+                            && let Some(Err(e)) =
+                                own_seat(tree, &self.kinds, b, (entry, f, key), (*node, body), now)
+                        {
+                            // #11308: its own seat, named, is judged as the one it is given is.
+                            other = Some(e);
                         }
                         continue;
                     }
@@ -8375,7 +8518,7 @@ impl Acts {
                                 &self.kinds,
                                 &near,
                                 b,
-                                select,
+                                (entry, f, select),
                                 *node,
                                 body,
                                 key,
@@ -9469,10 +9612,25 @@ impl Acts {
                         }
                     }
                     if let Asked::Started(_) = a
-                        && let Some(t) = tie_of(&entry, form, &all, *node, soul)
+                        && let Some(mut t) = tie_of(&entry, form, &all, *node, soul)
                     {
+                        // Its ties to this thing from this seat are one (#11308): a second role there joins the first,
+                        // and one displaced since is its own again.
+                        let mut joins = |old: &Tie| {
+                            let one = (old.node, old.on, old.slot) == (t.node, t.on, t.slot);
+                            if one && old.seated {
+                                t.links.extend(old.links.iter().cloned());
+                                t.links.sort();
+                                t.links.dedup();
+                            }
+                            one
+                        };
+                        self.displaced
+                            .retain(|(who, old)| *who != body || !joins(old));
+                        let older = self.ties.remove(&body).filter(|old| !joins(old));
+                        self.ties.insert(body, t);
                         // A tie of another thing whose seat the body still holds ends when it leaves that seat.
-                        if let Some(old) = self.ties.insert(body, t)
+                        if let Some(old) = older
                             && old.node != *node
                             && old.seated
                         {
