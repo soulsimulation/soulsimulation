@@ -24,7 +24,7 @@
 //           wilt    permille of how far the plants on the part hang (0 fresh, 1000 wilted)
 //   at      a table of field value (as text: "true", "hot", "3") to the amount; for bool and enum fields
 //   range   [min, max] whole numbers of a number field, with `to` [amount at min, amount at max]: linear between,
-//           clamped outside. A fractional field is carried in permille, so a half-full cup is 500.
+//           clamped outside, but for a rotate of whole turns without `over_us`, which goes on. A fractional field is carried in permille, so a half-full cup is 500.
 //   over_us the part takes this long, in microseconds, to get from the amount of the previous state to this one
 //
 // A timed field (SA-D1b, #2886) is held as its three stored numbers {value, per_s, set_us}; given `now_us` (world time
@@ -211,7 +211,11 @@ function amountOf(row: LookRow, state: Record<string, Value>, input: LooksInput)
   if (row.at) return row.at[String(v)];
   if (!isInt(v) || !row.range || !row.to) return undefined;
   const [lo, hi] = row.range, [a, b] = row.to;
-  const t = clamp(v, lo, hi) - lo;
+  // a row that turns a part whole times goes on turning beyond its range (a clock's hand by the time, a wheel by the way
+  // it has rolled): its two ends are one place, so nothing jumps. One that takes its time (`over_us`: a crank wound three
+  // times as a gate opens) stops at its ends: it is on its way from the one to the other
+  const round = (v < lo || v > hi) && row.over_us === undefined && row.do === 'rotate' && a !== b && (Number(b) - Number(a)) % 360_000 === 0;
+  const t = round ? (((v - lo) % (hi - lo)) + (hi - lo)) % (hi - lo) : clamp(v, lo, hi) - lo;
   if (typeof a === 'string' || typeof b === 'string') return t * 2 < hi - lo ? a : b;
   return lerp(a, b, t, hi - lo);
 }
