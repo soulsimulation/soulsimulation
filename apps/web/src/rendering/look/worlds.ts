@@ -123,6 +123,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
+    // a town some years old: damp at the foot of walls and runs under sills, stone, plaster and wood of more than one flat colour, #11531
+    weather: { walls: 0.67, things: 0.67 },
     // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
     // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
   },

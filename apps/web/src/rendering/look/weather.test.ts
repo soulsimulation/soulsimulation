@@ -6,6 +6,8 @@ import { DRIP } from '../../gen-mesh/drip.ts';
 import { MaterialLib } from '../../gen-mesh/materials.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
+import { lookLayers } from './presets.ts';
+import { WORLD_LOOKS } from './worlds.ts';
 import './index.ts';
 
 void test('rain and dust lie on walls where the record says, never on a phone, and are gone with the look (#11531)', () => {
@@ -14,6 +16,10 @@ void test('rain and dust lie on walls where the record says, never on a phone, a
   frame.frame!(at('full', asked)); assert.equal(edenLived.value.x, 0.5);
   frame.frame!(at('phone', asked)); assert.equal(edenLived.value.x, 0);
   frame.frame!(at('full', asked)); (undo as () => void)(); assert.equal(edenLived.value.x, 0);
+});
+
+void test('Eden is a town some years old, on computers only, and no other world is (#11531)', () => {
+  for (const id of Object.keys(WORLD_LOOKS)) { const { walls, things } = resolveLook('full', ...lookLayers(WORLD_LOOKS[id])).weather; assert.deepEqual([walls, things], id === 'eden-2026-1' ? [0.67, 0.67] : [0, 0], id); }
 });
 
 void test('stone, plaster and wood of the library get a grain around their own colour, nothing else does (#11531)', () => {
