@@ -101,7 +101,13 @@ pub(super) struct Beside<'a> {
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
     pub(super) until: Option<i64>,
+    /// The world ends, and is started again, while one of the build's own parts is carried out of another's way. From
+    /// there it runs until one place more holds its part, for three minutes at most.
+    pub(super) again: bool,
 }
+
+/// What a build says while one of its own parts is carried out of another's way.
+const ASIDE: &str = "is laid down to be raised. Its crew carries it";
 
 /// `crew` joins `plan`, whose parts lie as `lay` says, placed in its order (one it doesn't name isn't there), and the
 /// world runs until `enough` places hold their part or nothing more is set.
@@ -167,7 +173,7 @@ pub(super) fn goes_up_beside(
     );
     std::fs::write(w.dir.join("bodies.json"), &looks).unwrap();
     let socket = d.join("s");
-    let server = serve_clocked_env(&w, &socket, &crew.env);
+    let mut server = serve_clocked_env(&w, &socket, &crew.env);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let loose = |kind: &str, (dx, dz, yaw): Lies, n: usize| {
@@ -355,6 +361,45 @@ pub(super) fn goes_up_beside(
                 says = now;
             }
         }
+        let again = beside.again && says.contains(ASIDE);
+        if again {
+            let t = copy.tree();
+            let held_by = |part: Id| t.node(t.handle(part)?)?.parent();
+            let crew_of = |part: Id| held_by(part).filter(|by| ![w.ground, site].contains(by));
+            let (part, by) = (ids.values())
+                .find_map(|part| Some((*part, crew_of(*part)?)))
+                .expect("a part in hand");
+            let tick = world_tick(&w);
+            server.child.kill().unwrap();
+            server.child.wait().unwrap();
+            // From here the world runs on the machine's clock.
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            server = super::deck_kinds::member_part::restart_on_time(&w, tick);
+            server.line("listening ", 120);
+            for h in &mut hands {
+                let mut back = Hand::new(&w.dir.with_file_name("r"), &w, h.soul);
+                (back.sequence, back.crew) = (h.sequence, h.crew);
+                *h = back;
+            }
+            let since = std::time::Instant::now();
+            let (mut held, before) = (true, set);
+            while set == before && since.elapsed() < Duration::from_secs(180) {
+                std::thread::sleep(Duration::from_millis(500));
+                let (now, _) = served_copy(&w);
+                let t = now.tree();
+                if held && t.handle(part).and_then(|h| t.node(h)?.parent()) != Some(by) {
+                    held = false;
+                    let s = since.elapsed().as_secs();
+                    eprintln!("{tag}: {s} s after the restart its part is out of that crew's hands");
+                }
+                set = (1u64..=slots.len() as u64)
+                    .filter(|k| in_slot(t, site, *k).is_some())
+                    .count();
+            }
+            let s = since.elapsed().as_secs();
+            eprintln!("{tag}: {s} s after the restart {set} of {of} set");
+            assert!(!held, "that crew holds the part for good");
+        }
         let came = |says: String, longest: i64| Came {
             set,
             of,
@@ -367,7 +412,8 @@ pub(super) fn goes_up_beside(
             lifted,
             released,
         };
-        if set >= enough {
+        if set >= enough || again {
+            assert_eq!(again, beside.again, "SETUP: a part carried aside");
             return came(says, longest);
         }
         if world_tick(&w) - last > STOPPED {
