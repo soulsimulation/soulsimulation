@@ -35,15 +35,36 @@ export function handUnder(under: Under, shoulder: THREE.Vector3, front: THREE.Ve
 /** Lay the hand of `arm`, which is at `held`, under the thing as `u` says. `skin`: how far up along `N` the hand as drawn reaches (its dot
  *  product, world m). `by`: how far the arm is held there at all; it goes for the fingers only, the caller blends the arm back itself.
  *  Returns how far it lies there: none for a hand without fingers of its own. */
-export function layUnder(arm: Arm, held: THREE.Vector3, u: NonNullable<ReturnType<typeof handUnder>>, maxExt: number, body: THREE.Object3D, skin: (N: THREE.Vector3) => number, by = 1): number {
-  const own = axesOf(arm); if (!own) return 0;
+export function layUnder(arm: Arm, held: THREE.Vector3, u: NonNullable<ReturnType<typeof handUnder>>, maxExt: number, body: THREE.Object3D, skin: (N: THREE.Vector3) => number, by = 1): { w: number; turn: number } {
+  const own = axesOf(arm); if (!own) return { w: 0, turn: 0 };
   const T = V().crossVectors(u.F, u.N).multiplyScalar(-arm.side), local = new THREE.Matrix4().makeBasis(own.ahead, own.out, own.thumb).transpose();
-  const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(u.F, u.N, T).multiply(local)), u.w), goal = held.clone().lerp(u.at, u.w);
+  const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()), goal = held.clone().lerp(u.at, u.w);
+  const to = turned(own.ahead, q, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(u.F, u.N, T).multiply(local)), WAY * arm.side);
+  partly(own.ahead, q, to, u.w);
   for (const { o, q: open } of arm.rest) if (o !== arm.hand) o.quaternion.slerp(open, u.w * by);
   // the hand keeps its turn, so the arm brings the wrist to where the palm is on its place
   const bring = () => { setWorldQuat(arm.hand, q); const wrist = arm.hand.getWorldPosition(V()); ik(arm.upper, arm.lower, wrist, goal.clone().sub(palm(arm, V())).add(wrist), elbowPole(arm, body, V()), 1, maxExt); setWorldQuat(arm.hand, q); };
   bring();
   const into = Math.min(LOWER, skin(u.N) - u.at.dot(u.N) - PALM);
   if (into > 0) { goal.addScaledVector(u.N, -into * u.w); bring(); }
-  return u.w;
+  return { w: u.w, turn: to.a * u.w };
+}
+
+/** The way round a hand turns between the fist and flat, rad a side: there it is the short one at the start of a lift, and it stays between
+ *  about 20 and 260 degrees (measured), so it never comes round to the other side. */
+const WAY = -Math.PI;
+type Turn = { S: THREE.Quaternion; a: number };
+/** The turn from `from` to `to` in two: `a`, rad about the hand's own length, the way round that is nearest to `near`, and the rest. The
+ *  fist and the flat hand are about half a turn apart: there the shorter way changes sides from one picture to the next. */
+function turned(ahead: THREE.Vector3, from: THREE.Quaternion, to: THREE.Quaternion, near: number): Turn {
+  const D = from.clone().invert().multiply(to); let a = 2 * Math.atan2(D.x * ahead.x + D.y * ahead.y + D.z * ahead.z, D.w);
+  a -= 2 * Math.PI * Math.round((a - near) / (2 * Math.PI));
+  const S = D.multiply(new THREE.Quaternion().setFromAxisAngle(ahead, -a)); if (S.w < 0) S.set(-S.x, -S.y, -S.z, -S.w);
+  return { S, a };
+}
+/** `q` turned `w` of the way. */
+const partly = (ahead: THREE.Vector3, q: THREE.Quaternion, { S, a }: Turn, w: number) => q.multiply(new THREE.Quaternion().slerp(S, w)).multiply(new THREE.Quaternion().setFromAxisAngle(ahead, a * w));
+/** A hand laid flat goes back to the turn `rest` it had on its arm, `w` of it still laid: the way it came (`turn`, of `layUnder`). */
+export function turnBack(arm: Arm, rest: THREE.Quaternion, w: number, turn: number) {
+  const own = axesOf(arm)!, to = turned(own.ahead, rest, arm.hand.quaternion, turn); partly(own.ahead, arm.hand.quaternion.copy(rest), to, w);
 }

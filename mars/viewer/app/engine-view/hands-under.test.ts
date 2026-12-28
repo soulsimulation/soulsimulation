@@ -86,3 +86,26 @@ test('the fingers open and shut with the weight of the carry: nothing springs on
     }
   } finally { setHumanGround(null); }
 });
+
+test('a hand never turns over to the other side in one picture, through a lift of 0.6 s and down again', async () => {
+  const v = await figures(); setHumanGround(() => 0); const N = 72;
+  // how much further the hand as drawn turns in one picture than in both pictures beside it, m at its farthest point (its way through the air left out)
+  const jump = (model: string, start: number, Y: number, steps: (i: number) => { carryWeight: number; k: number }) => {
+    let last: number[][][] | null = null; const turns: number[] = [], id = 'one';
+    for (let i = 0; i <= N; i++) {
+      const { carryWeight, k } = steps(i), u = (z: number): Under => ({ at: [.39, Y - .00925, z], down: [0, -1, 0], k });
+      v.setFrame([{ id, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', bodyModel: model, hands: { left: [.3, Y, -.1], right: [.3, Y, .1] }, carryWeight, under: { left: u(-.1), right: u(.1) } } as SampledHuman], start + i / 60); v.render(1);
+      const by = new Map<string, number[][]>(); for (const q of v.meshPoints(id, 1)) if (/hand/i.test(q.part)) by.set(q.part, [...by.get(q.part) ?? [], q.p]);
+      const now = [...by.values()].map((ps) => { const c = [0, 1, 2].map((x) => ps.reduce((n, p) => n + p[x], 0) / ps.length); return ps.map((p) => p.map((x, y) => x - c[y])); });
+      if (last) turns.push(Math.max(...now.flatMap((ps, h) => ps.map((p, m) => Math.hypot(...p.map((x, y) => x - last![h][m][y])))))); last = now;
+    }
+    return Math.max(...turns.slice(1, -1).map((t, i) => t - Math.max(turns[i], turns[i + 2])));
+  };
+  const STARTS = [['woman', 101.3, 1.75], ['woman', 107.8, 1.75], ['woman', 111.7, 1.75], ['woman', 111.7, 1.85], ['casual', 104, 1.8]] as const; // the first three turned over by 16 cm
+  const lift = (i: number) => ({ carryWeight: Math.sin(i / N * Math.PI) ** 2, k: 1 });
+  try {
+    for (const [model, start, Y] of STARTS) { const j = jump(model, start, Y, lift); assert.ok(j < .03, `${model} from ${start} at ${Y}: ${j} m in one picture`); }
+    // half held, as the load begins to count for the hand: that beginning is no step either
+    const begins = jump('woman', 111.7, 1.8, (i) => ({ carryWeight: .5, k: i < 5 ? 0 : (i - 5) / N * .05 })); assert.ok(begins < .02, `${begins} m in one picture as it begins`);
+  } finally { v.clear(); setHumanGround(null); }
+});
