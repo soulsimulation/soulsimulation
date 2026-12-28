@@ -90,13 +90,17 @@ export function ownKinds(nodes: Iterable<NodeRec>): Map<string, Uint8Array> {
   return out;
 }
 
+/** #11612: a def by which the layer draws nothing: one made of other things (`parts`: a set of tables and chairs) or of none.
+ *  A thing of such a kind that a creator puts at a point is drawn by its entry's shape. */
+const NO_DRAWING: ReadonlySet<string> = new Set(['parts', 'none']);
+
 /** The library def a thing placed while the world runs draws by (creator-kinds.ts): a point thing's, or, given the
  *  node's shape (a creator's `place --path | --area`: its line, field 16, or its outline, field 11), a path's or an
  *  area's; none for a building's parts, places or the engine's own kinds. */
 export function placedDef(kind: string, shape?: { line?: number[][]; outline?: number[][] }): StoredDef | undefined {
   if (kind.startsWith('souls:') || NOT_THINGS.has(plainKind(kind).split(':').pop() ?? '')) return undefined;
   const d = libraryDef(kind);
-  if (d?.form === 'point') return d;
+  if (d?.form === 'point') return NO_DRAWING.has(d.make.kind) ? undefined : d;
   if (d?.form === 'path' && (shape?.line?.length ?? 0) >= 2) return d;
   if (d?.form === 'area' && (shape?.outline?.length ?? 0) >= 3) return d;
   return undefined;
