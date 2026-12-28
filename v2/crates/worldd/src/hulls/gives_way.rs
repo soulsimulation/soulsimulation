@@ -29,7 +29,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{self, HULL, Hull, Steer, first_box, takes_up};
+use sim::courses::punts::{self, Hull, Steer, first_box, takes_up};
 use sim::ground::scene::Solid;
 use sim::slots::Slots;
 
@@ -303,7 +303,7 @@ fn afloat(
         };
         let phase = gone % table.period.max(1);
         let entry = crate::edit_places::entry_of(live, about.entries, n.kind().as_str(), fields);
-        let hull = super::size(live, entry.as_deref(), id).unwrap_or(Hull { half: [HULL; 2] });
+        let hull = super::size(live, entry.as_deref(), id).unwrap_or(Hull::ROUND);
         let (at, _) = place_at(fields, placed.position, now);
         // Which way it lies: as it came there, and at its home as it was placed.
         let came = (table.legs.iter().rev())
@@ -570,7 +570,7 @@ impl Look<'_> {
                 b.at.x.max(to.x) + more,
                 b.at.z.max(to.z) + more,
             ];
-            let there = super::boxes(live, about.town, (b.id, b.ground), bb, self.now);
+            let there = super::boxes(live, about, (b.id, b.ground), bb, self.now);
             let others = self.taken.iter();
             let others = others.filter(|t| t.id != b.id && t.ground == b.ground);
             let others = others.map(|t| &t.solid);

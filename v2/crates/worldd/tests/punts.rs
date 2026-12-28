@@ -209,7 +209,7 @@ fn eden_boats_and_the_ways_they_have() {
         ("land-canal-canoe-north", 70.0),
         ("land-canal-boat-south", 40.0),
         ("canal-rowing-boat", 70.0),
-        ("canal-narrowboat-1", 50.0),
+        ("canal-narrowboat-1", 45.0),
         ("park-pond-rowing-boat", 5.0),
     ] {
         let (id, here) = boat(name);

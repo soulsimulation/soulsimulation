@@ -1,9 +1,11 @@
 //! The way a boat takes over the water, kept clear for the whole of it (#11169): its width and its length, off the shore,
 //! off what stands in the water or on it, and off whatever else lies there on a course of its own. It is a
-//! boat by what its entry says ([`crate::courses::boat_speed`]), a library's or a creator's own; how large it is, its own
-//! boxes say. The way itself is [`sim::courses::punts::reach_whole`], round what lies in it
+//! boat by what its entry says ([`crate::courses::boat_speed`]), a library's or a creator's own, and so is how large it is
+//! ([`size`]). The way itself is [`sim::courses::punts::reach_whole`], round what lies in it
 //! [`sim::courses::punts::through`]. Anything else on a course is steered as before.
 //! What it meets once it is under way is [`gives_way`]'s.
+
+use std::collections::BTreeMap;
 
 use replica::effects::Refusal;
 use replica::ids::Id;
@@ -14,9 +16,9 @@ use replica::schedule::course::{Course, place_at};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{ASIDE, HULL, Hull, Shut, first_box, reach, reach_whole, through};
+use sim::courses::punts::{ASIDE, Hull, Shut, first_box, reach, reach_whole, takes_up, through};
 use sim::ground::Terrain;
-use sim::ground::scene::{Solid, solids_there, solids_under};
+use sim::ground::scene::{F_SOLIDS, Solid, solids_there, solids_under};
 use sim::walk::town::Town;
 
 use crate::courses::Waters;
@@ -33,7 +35,7 @@ pub struct About<'a> {
     pub town: &'a Town,
 }
 
-/// The hull of `thing`, a boat: as large as its own boxes, its origin in the middle. `None` for what is no boat.
+/// The hull of `thing`, a boat ([`size`]). `None` for what is no boat.
 fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
     let n = live.node(live.handle(thing)?)?;
     let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields())?;
@@ -41,31 +43,45 @@ fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
     size(live, Some(&*entry), thing)
 }
 
-/// How large `thing` is on the water, its origin in the middle: by its own boxes, else by the bounds its `entry` says.
+/// How large `thing` is on the water, its origin in the middle: its hull by the boxes its `entry` says, else by its bounds,
+/// which its oars and its sail are in too, as [`Hull::wide`] is; one with no entry by its own boxes. Not by the boxes a
+/// seeded one has of its own: they are what a Soul bumps into aboard, a canoe's thwarts and no more of a sailboat than its
+/// mast.
 pub fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
     let h = live.handle(thing)?;
-    let boxes = solids_under(live, h, h).unwrap_or_default();
-    let far = |k: usize| {
-        let all = boxes.iter().flat_map(|b| b.ring);
-        all.map(|p| p[k].abs()).max()
-    };
-    let bounds = |k: usize| {
-        let b = entry?.get("geometry")?.get("bounds_mm")?.arr()?;
-        match b.get(k)? {
-            Json::Int(n) => i64::try_from(*n).ok()?.checked_mul(500),
-            _ => None,
+    let geometry = entry.and_then(|e| e.get("geometry"));
+    let said = geometry.and_then(|g| g.get("solids_mm")).and(entry);
+    let said = said.and_then(replica::kinds::defined::solids_of);
+    let rings: Vec<[[i64; 2]; 4]> = match (said, geometry) {
+        (Some(rows), _) => {
+            let of = BTreeMap::from([(F_SOLIDS, rows)]);
+            let boxes = replica::kinds::solid::now(&of, Vec3::ZERO, Quat::IDENTITY);
+            boxes.ok()?.iter().map(|b| b.ring).collect()
+        }
+        (None, Some(g)) if g.get("bounds_mm").is_some() => Vec::new(),
+        (None, _) => {
+            let boxes = solids_under(live, h, h).unwrap_or_default();
+            boxes.iter().map(|b| b.ring).collect()
         }
     };
+    let far = |k: usize| rings.iter().flatten().map(|p| p[k].abs()).max();
+    let bounds = |k: usize| match geometry?.get("bounds_mm")?.arr()?.get(k)? {
+        Json::Int(n) => i64::try_from(*n).ok()?.checked_mul(500),
+        _ => None,
+    };
+    let half = [far(0).or_else(|| bounds(0))?, far(1).or_else(|| bounds(2))?];
     Some(Hull {
-        half: [far(0).or_else(|| bounds(0))?, far(1).or_else(|| bounds(2))?],
+        half,
+        wide: bounds(0).unwrap_or(0).max(half[0]),
     })
 }
 
 /// The boxes within `bb` (x and z on `ground`, µm: least, then most) that `thing` may meet, each with the thing whose it
-/// is. What is on a course of its own is where it stands now, and one under way at its home, where it comes to stand.
+/// is. What is on a course of its own is where it stands now, and one under way at its home, where it comes to stand; a
+/// boat there with all of its hull.
 fn boxes(
     live: &Tree,
-    town: &Town,
+    about: About<'_>,
     (thing, ground): (Id, Id),
     bb: [i64; 4],
     now: Micros,
@@ -74,7 +90,7 @@ fn boxes(
         let n = live.handle(id).and_then(|h| live.node(h));
         n.is_some_and(|n| n.fields().get(&F_COURSE).and_then(Course::read).is_some())
     };
-    let mut out: Vec<_> = (town.boxes_near(bb, thing))
+    let mut out: Vec<_> = (about.town.boxes_near(bb, thing))
         .filter(|(id, _)| !goes(*id))
         .map(|(id, b)| (id, b.clone()))
         .collect();
@@ -102,14 +118,18 @@ fn boxes(
         let (at, speed) = place_at(n.fields(), placed.position, now);
         let at = if speed == Vec3::ZERO { at } else { home };
         let there = solids_there(live, c, (gh, at, placed.orientation), gh).unwrap_or_default();
-        out.extend(there.into_iter().filter(|b| meets(b)).map(|b| (id, b)));
+        let ahead = placed.orientation.rotate(Vec3::new(0, 0, 1_000_000)).ok();
+        let whole = hull(live, about.entries, id).zip(ahead);
+        let whole = whole.and_then(|(hull, d)| takes_up(at, [at.x + d.x, at.z + d.z], 0, hull));
+        let all = there.into_iter().chain(whole);
+        out.extend(all.filter(|b| meets(b)).map(|b| (id, b)));
     }
     out
 }
 
 /// The first thing `thing` meets on the straight leg of its way over the water from `from` to `to` on `ground`, with all of its
 /// width and length: `None` when it comes through (#11552). For whatever goes over water on a course, steered or on a round of
-/// its own; one that says no size is taken as large as a round is laid out for ([`HULL`]). The shore is not asked about.
+/// its own; one that says no size is taken as large as a round is laid out for ([`Hull::ROUND`]). The shore is not asked about.
 /// What is on a course of its own is where it stands at `now`, and one under way at its home.
 pub fn across(
     live: &Tree,
@@ -120,7 +140,7 @@ pub fn across(
 ) -> Option<Id> {
     let n = live.node(live.handle(thing)?)?;
     let entry = crate::edit_places::entry_of(live, about.entries, n.kind().as_str(), n.fields());
-    let hull = size(live, entry.as_deref(), thing).unwrap_or(Hull { half: [HULL; 2] });
+    let hull = size(live, entry.as_deref(), thing).unwrap_or(Hull::ROUND);
     let more = 2 * (hull.half[0] + hull.half[1]);
     let bb = [
         from.x.min(to[0]) - more,
@@ -128,7 +148,7 @@ pub fn across(
         from.x.max(to[0]) + more,
         from.z.max(to[1]) + more,
     ];
-    let there = boxes(live, about.town, (thing, ground), bb, now);
+    let there = boxes(live, about, (thing, ground), bb, now);
     let solids: Vec<&Solid> = there.iter().map(|(_, b)| b).collect();
     let (n, near) = first_box(from, to, hull, &solids)?;
     let (dx, dz) = (i128::from(to[0] - from.x), i128::from(to[1] - from.z));
@@ -176,7 +196,7 @@ pub fn way(
     let tops = about.town.open_ground().and_then(|(_, tops)| tops);
     let tops: Option<&Terrain> = tops.as_deref().or(terrain);
     let more = 2 * (hull.half[0] + hull.half[1]);
-    let near = |bb| boxes(live, about.town, (thing, ground), bb, now);
+    let near = |bb| boxes(live, about, (thing, ground), bb, now);
     let go = |to, near: &[(Id, Solid)]| {
         let solids: Vec<&Solid> = near.iter().map(|(_, b)| b).collect();
         reach_whole((waters, terrain, tops), here, to, hull, &solids)
