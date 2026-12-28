@@ -430,6 +430,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             ring: None,
             aim: None,
             taken: None,
+            around: None,
         },
     };
     let line = FormQuestion {
@@ -586,6 +587,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
@@ -670,6 +672,7 @@ fn i10418_a_way_lost_to_many_maps_is_waited_for() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let most = WAY_LOST_MOST;
     let maps: Vec<_> = (0..2 * most + 2)
@@ -747,6 +750,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -820,6 +824,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -6448,4 +6453,34 @@ fn i11708_a_table_in_the_next_room_is_not_reached_through_the_wall() {
         "in the table's own room, within reach: {at:?}"
     );
     assert_eq!(from_beside, Some(beside.pose.position), "it stays");
+}
+
+#[test]
+fn a_still_body_leaving_invalidates_an_outstanding_way_around_it() {
+    let node = Id::new(Scope([0xc9; 16]), 2).unwrap();
+    let walk = |around| FormQuery::Walk {
+        node,
+        at: Vec3::ZERO,
+        reach: skills::form_runner::SIT_REACH,
+        door: None,
+        ring: None,
+        aim: None,
+        taken: None,
+        around,
+    };
+    let by = Vec3::new(-1_000_000, 0, 0);
+    let outstanding = walk(Some(Box::new((by, 560_000))));
+    let initial = keep_around(None, (by, 560_000)).unwrap();
+    assert_eq!(
+        keep_around(Some(&outstanding), *initial),
+        Some(initial.clone())
+    );
+    assert_eq!(keep_around(Some(&outstanding), (by, 780_000)), None);
+    assert_eq!(keep_around(Some(&walk(None)), *initial), None);
+    assert!(same_question(&outstanding, &outstanding));
+    assert!(!same_question(&outstanding, &walk(None)));
+    assert!(!same_question(
+        &outstanding,
+        &walk(Some(Box::new((by, 780_000))))
+    ));
 }

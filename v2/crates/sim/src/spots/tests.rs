@@ -2173,7 +2173,12 @@ const FAR_WALL: (i64, i64) = (-1_000_000, 300_000);
 impl Divided {
     fn divider(&self) -> Option<[[i64; 2]; 4]> {
         let (w, e) = self.wall.map(|(x, _)| (x - 50_000, x + 50_000))?;
-        Some([[w, -9_000_000], [e, -9_000_000], [e, 9_000_000], [w, 9_000_000]])
+        Some([
+            [w, -9_000_000],
+            [e, -9_000_000],
+            [e, 9_000_000],
+            [w, 9_000_000],
+        ])
     }
 }
 
@@ -2188,8 +2193,8 @@ impl Ground for Divided {
         false
     }
     fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
-        let round = (self.divider())
-            .is_some_and(|d| crate::reach::crosses(&d, [a.x, a.z], [b.x, b.z]));
+        let round =
+            (self.divider()).is_some_and(|d| crate::reach::crosses(&d, [a.x, a.z], [b.x, b.z]));
         (!round || self.open).then(|| flat(a, b) + if round { 20_000_000 } else { 0 })
     }
     fn overflow_at(&self, n: Id, p: Vec3) -> Vec<(Id, Vec3)> {
@@ -2259,7 +2264,11 @@ fn a_new_order_to_the_same_target_sees_a_wall_put_up_since() {
         g.wall = Some((-600_000, 50_000));
         assert_eq!(asked(&mut g, 1), first, "the same order keeps it");
         let then = asked(&mut g, 2);
-        assert_eq!((then.at.x > -550_000, then.behind), (open, !open), "{then:?}");
+        assert_eq!(
+            (then.at.x > -550_000, then.behind),
+            (open, !open),
+            "{then:?}"
+        );
     }
 }
 

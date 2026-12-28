@@ -4079,7 +4079,14 @@ impl Bodies {
                     }
                     self.stopped_short.insert(
                         id,
-                        (mm, if crowd { HeldOff::Crowd } else { HeldOff::Ground }),
+                        (
+                            mm,
+                            if crowd {
+                                HeldOff::Crowd
+                            } else {
+                                HeldOff::Ground
+                            },
+                        ),
                     );
                 }
                 // #8513: a walk to a thing's own place is done only where the world has the thing as the walk ends. Its

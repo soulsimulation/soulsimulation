@@ -2068,8 +2068,9 @@ impl Spots {
                 continue;
             };
             let table = match h.size {
-                Size::Standard => (self.owners.get_mut(&h.target.node))
-                    .and_then(|m| m.get_mut(&h.target.at)),
+                Size::Standard => {
+                    (self.owners.get_mut(&h.target.node)).and_then(|m| m.get_mut(&h.target.at))
+                }
                 _ => self.sized.get_mut(&(h.size, h.target)),
             };
             if let Some(tb) = table.filter(|tb| !tb.clear) {
