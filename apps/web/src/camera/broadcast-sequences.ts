@@ -594,7 +594,7 @@ export class Lens extends Moves {
     // (#11310: past the limit of a wide screen only where a Soul of the shot is still out of the picture as it is drawn there)
     const first = this.several && m.mostOf && m.most ? Math.min(most, m.most / m.pose.fov) : most; k = Math.min(k, first);
     while (k < first && !this.seen(m, a, look, k)) k = Math.min(first, k + 0.025);
-    while (k < most && !this.seen(m, a, this.keep(m, look, k), k)) k = Math.min(most, k + 0.025);
+    if (first < most) while (k < most && !this.seen(m, a, this.keep(m, look, k), k)) k = Math.min(most, k + 0.025);
     return k * m.pose.fov;
   }
   /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */

@@ -236,6 +236,16 @@ test('a scene on a phone, in a room: the lens opens past the indoor limit of a w
   for (const z of [1, 1.5, 2, 3]) assert.ok(at(new Lens(), 0, [[0, 0, 0]], true, {}, undefined, [0, 1.5, z]).fov <= INTERIOR.direct.fov, `${z} m`);
 });
 
+test('several Souls near the edges of the picture, where no taller limit holds (outdoors, or a wide screen): the lens is to the number what it was before #11310', () => {
+  for (const [aspect, z, x, souls, indoors, fov] of [
+    [16 / 9, 9.3, -1, [[-4.4, 0, -0.9], [3.8, 0, -1]], true, 27.27626462631979], [1.5, 6.6, -0.8, [[4.1, 0, -0.8], [-3.5, 0, -1.2]], true, 39.7295096273436],
+    [1.5, 8, 1, [[4, 0, 0.9], [-1.7, 0, -0.1]], false, 30.490513718754467], [0.46, 6.2, 0, [[1.8, 0, 0.2], [-0.1, 0, 0]], false, 40.39712822280041], [0.46, 9.6, 0, [[-0.9, 0, -0.7], [0.9, 0, -0.7]], false, 22.828545389883875],
+  ] as [number, number, number, Vec3[], boolean, number][]) {
+    const out = new Lens().apply({ t: 0, pose: { eye: [0, 1.5, z], look: [x, 1, 0], fov: 45, cut: true }, aspect, beat: {}, kind: 'scene', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, ...(indoors ? { most: INTERIOR.direct.fov, tall: 0.2 } : {}) });
+    assert.ok(Math.abs(out.fov - fov) < 1e-9, `${aspect.toFixed(2)}, ${z} m: ${out.fov}, was ${fov}`);
+  }
+});
+
 test('somebody joins or leaves a scene in the middle of a beat, or the new first Soul has its head out: the picture turns there, it does not hop', () => {
   const a: Vec3 = [0, 0, 0], b: Vec3 = [1, 0, 0], c: Vec3 = [2.2, 0, 0.6], far: Vec3 = [1.5, 0, 4];
   for (const [was, now, anew] of [[[a, b], [a, b, c], false], [[a, b, c], [a, b], false], [[a], [far], true]] as const) {
