@@ -3175,24 +3175,6 @@ export class HumanViews {
     return out;
   }
 
-  /** Local camera composition of the visible surface swimmer, never canonical
-   * body/contact/capsule data. Other activities retain existing camera framing. */
-  cameraSubjects(){
-    const out:Record<string,{p:Vec3;yaw:number;height:number;points:Vec3[]}>={};
-    for(const [id,v]of this.views){
-      if(v.diag?.water?.kind!=='surface-swim'||!v.spine?.head)continue;
-      const bones=[v.spine.body,v.spine.head,...v.legs.map(l=>l.foot),...v.arms.map(a=>a.hand)];
-      const points=bones.map(b=>b.getWorldPosition(V()).toArray() as Vec3);
-      const min=points.reduce((a,p)=>a.map((n,i)=>Math.min(n,p[i])) as Vec3,[Infinity,Infinity,Infinity]);
-      const max=points.reduce((a,p)=>a.map((n,i)=>Math.max(n,p[i])) as Vec3,[-Infinity,-Infinity,-Infinity]);
-      if(![...min,...max].every(Number.isFinite))continue;
-      // Include hair/skin around bone centres without changing physical bounds.
-      points.push([min[0]-.12,min[1]-.12,min[2]-.12],[max[0]+.12,max[1]+.18,max[2]+.12]);
-      out[id]={p:[(min[0]+max[0])/2,min[1]-.12,(min[2]+max[2])/2],yaw:v.cur.yaw,height:max[1]-min[1]+.30,points};
-    }
-    return out;
-  }
-
   /** Rendered body surface after the last render: every `stride`-th skinned vertex (world) with its body part (e2e). */
   meshPoints(id: string, stride = 3) {
     const v = this.views.get(id);
