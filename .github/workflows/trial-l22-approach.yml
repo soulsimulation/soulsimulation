@@ -1,0 +1,81 @@
+# Trial, never merged.
+name: trial l22 approach
+on: { push: { branches: [trial/l22-approach-a] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-approach-a, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check || { cargo fmt --all; echo "== FORMATTED"; git diff; exit 1; }
+      - if: always()
+        run: cd v2; cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
+  rows-own:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*(FAILED|stand_covered|i11708)|^test result|panicked at|^from \[|^#11708' -A5 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t covered -p worldd --test acts -- stand_covered --nocapture --test-threads=1 || bad=1
+          t room -p worldd --test moves -- i11708 --nocapture || bad=1
+          t moves -p worldd --test moves || bad=1
+          # Without the change the planter's row must fail.
+          perl -0pi -e 's/let taken = taken\.or_else\(\|\| \{/let taken = taken.or_else(|| {\n            if true {\n                return None;\n            }/' crates/worldd/src/acts.rs
+          git diff --stat; t off -p worldd --test acts -- a_planter_by_a_wall --nocapture && { echo "== off STAYED GREEN"; bad=1; }
+          git checkout -q -- crates
+          t lib -p worldd --lib || bad=1
+          # The room's row on main's own code must fail, in the furnished room.
+          git checkout -q c67003a76092c28554fb1761fb1d21fda4904143 -- crates/sim crates/worldd/src
+          t main -p worldd --test moves -- i11708 --nocapture && { echo "== main STAYED GREEN"; bad=1; }
+          exit $bad
+  rows-acts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*(FAILED|stand_covered)|^test result|panicked at|^from \[' -A5 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t acts -p worldd --test acts || bad=1
+          exit $bad
+  rows-sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*(FAILED|stand_covered)|^test result|panicked at|^from \[' -A5 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t sim -p sim --lib --tests --no-fail-fast || bad=1
+          exit $bad
+  ticks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          build() { cat .github/l22-ticks.rs >> v2/crates/worldd/tests/acts/way_to_ones_place.rs
+            (cd v2; cargo test --release --locked -p worldd --test acts --no-run --message-format=json 2>build.log | grep -a '"executable":"' | sed 's/.*"executable":"\([^"]*\)".*/\1/' | tail -1 > /tmp/exe) || { tail -40 v2/build.log; exit 1; }
+            cp "$(cat /tmp/exe)" /tmp/$1; }
+          build head
+          git checkout -q -- v2; cp .github/l22-ticks.rs /tmp/ticks.rs
+          git checkout -q c95e3c9afe7632f533237ddc58a1a7695ec889ef -- v2; cp /tmp/ticks.rs .github/l22-ticks.rs
+          build base
+          cd v2/crates/worldd
+          for i in 1 2 3 4 5 6; do for a in base head; do /tmp/$a l22_ticks --nocapture --test-threads=1 > /tmp/t.log 2>&1 || { grep -a "panicked\|void\|did not start\|WHY\|TICKS" -A3 /tmp/t.log; exit 1; }; grep -a "did not start" /tmp/t.log && exit 1; grep -a "TICKS\|WHY" /tmp/t.log | sed "s/^.*TICKS/$a TICKS/"; done; done
