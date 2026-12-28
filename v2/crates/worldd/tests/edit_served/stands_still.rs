@@ -1,8 +1,12 @@
 //! A joined build always gets done: whatever holds a step up, after a minute the world does it. Up and down, with too few
 //! hands, with people and things in the way, over a restart.
+use super::member_bay::pinned;
+use super::member_storeys::lies;
 use super::parts_anywhere::{
     Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
 };
+use replica::rules::json::Value as J;
+use std::path::Path;
 
 /// How often the world did a step.
 fn forced(came: &Came) -> usize {
@@ -26,7 +30,10 @@ fn done(came: &Came) {
 fn two_storeys_go_up_round_one_who_cannot_lift() {
     let plan = PLANS[2];
     let crew = Crew::of(vec![USUAL]);
-    let lay = somewhere(plan, 3);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
     let came = goes_up_beside("still-up", plan, &lay, &crew, &Beside::default(), usize::MAX);
     done(&came);
     assert!(forced(&came) >= came.of, "{came:?}");

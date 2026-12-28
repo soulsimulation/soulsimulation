@@ -14313,7 +14313,8 @@ impl Engine {
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
         if self.overtaken(&r).is_err()
-            || r.step == crate::assembly::Step::GenericLanding && !self.same_landing(&r) {
+            || r.step == crate::assembly::Step::GenericLanding && !self.same_landing(&r)
+        {
             return false;
         }
         if r.step.seating() {

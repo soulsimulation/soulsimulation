@@ -1068,4 +1068,32 @@ mod tests {
         assert!(!p.stands_still(4, &[], s(241)));
         assert!(p.stands_still(4, &[], s(301)));
     }
+
+    /// What a crew sent to be written before the world did its step is never written after it, nor tried again.
+    #[test]
+    fn a_crews_late_step_is_not_written_after_the_worlds() {
+        let (mut e, tree, _, a) =
+            crate::engine::turning::support_tests::fixture(Some(Vec3::ZERO), 400_000);
+        let crew = a.target.unwrap();
+        let late = |step| Ready {
+            by: None,
+            activity: crew,
+            step,
+            effects: Vec::new(),
+            holders: Vec::new(),
+        };
+        let steps = [Step::Seated, Step::ExplicitPut, Step::Laid];
+        for step in steps {
+            assert!(e.ready_current(&late(step)).is_ok(), "{step:?}");
+        }
+        e.overtaken.insert(crew, 0);
+        let more = [Step::Taken, Step::GenericLift, Step::GenericLanding];
+        for step in steps.into_iter().chain(more) {
+            let no = e.ready_current(&late(step)).unwrap_err();
+            assert_eq!(no.name, "part.moved-meanwhile", "{step:?}");
+            assert!(!e.retry(late(step), 0, &tree), "{step:?}");
+        }
+        e.forced_for(&[], MOST);
+        assert!(e.ready_current(&late(Step::Laid)).is_ok(), "its time is over");
+    }
 }
