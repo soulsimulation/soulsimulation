@@ -2590,7 +2590,7 @@ export class HumanViews {
       const side=armSide(v,i),r=reaching[side],given=r&&v.given?.[side]!==undefined,has=r&&canonicalHeld?heldIn(side):undefined,by=has?besideAs(v,has.entry.id,has.current):0;
       const near=v.grips?.[side]?.at?v.grips[side]!.w:0; // (#11415: at the place itself the hand is as the handle asks)
       rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by)*(1-near));
-      gripHandle(arm,(round[i]??(has?Math.max(by,near)*heldHandle(has.current.picture):handled(r?.at)?1-smooth(Math.abs(r.age-REACH_AT)/GRASP):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
+      gripHandle(arm,(round[i]??(has?Math.max(by,near)*heldHandle(has.current.picture):r&&handled(r.at)?1-smooth(Math.abs(r.age-REACH_AT)/GRASP):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
     });
     // #11275: the arm that holds a thing is bent at the side: on the ground its elbow went into it, and the other hand on their way over from the pose before
     // #11415: a hand that reaches, empty or not, keeps to that however its body is: it came off a cup at their feet through the ground
