@@ -112,6 +112,11 @@ opening is cut in the same edit is not there. It is asked of a creator's edit an
 What stood through its building before the edit is nobody's fault, and that goes by pairs: a thing sunk more than 1 cm into
 the slab of its floor is not told of a wall either when it is moved.
 
+A free spot is found among the things alone, so it is named only once the world has checked the same edit with the thing
+there, through all that a commit is judged by, and nothing is shut off by it (#11668, `worldd::spots`): up to 8 spots
+within 5 m are tried one after another, 3 seconds at most. When none passes, none is named, and the refusal says why.
+The one in the refusal of a Soul's set-down is not tried so.
+
 The free spot is a fact of the refusal too, with the operation it is for (not for a door or a window, which belongs in an
 opening and not in front of the wall), and an edit that takes something away says in
 its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).

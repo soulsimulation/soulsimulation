@@ -176,11 +176,22 @@ fn cuts(way: [[i64; 2]; 2], ring: &[[i64; 2]; 4]) -> bool {
     })
 }
 
-/// The nearest spot found ([`free_spot`]) near where node `id` stands on `tree`, whose open ground is `ground`, where it
+/// The nearest spot found ([`free_spots`]) near where node `id` stands on `tree`, whose open ground is `ground`, where it
 /// stands through no other thing, has under it what it has where it stands and is on the same side of every wall: its
 /// position there, as its pose has it, µm. None when there is none so near, when the tests ran out first, or when it is
 /// in a slot and what holds it there is not known.
 pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<Vec3> {
+    spots_near(tree, ground, id, search, 1)?.first().copied()
+}
+
+/// [`spot_near`], up to `many` of them ([`free_spots`]); none as there.
+pub(super) fn spots_near(
+    tree: &Tree,
+    ground: Id,
+    id: Id,
+    search: Search<'_>,
+    many: usize,
+) -> Option<Vec<Vec3>> {
     let Search {
         within: reach,
         by,
@@ -251,12 +262,12 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<
         };
         Ok(up.filter(|up| there(*up)))
     };
-    let free = free_spot(tree, ga, id, tests, lift);
-    let [x, y, z] = free.ok()??.at;
+    let free = free_spots(tree, ga, id, (tests, many), lift).ok()?;
     // A slot's own point is not in the pose of what is in it.
     let point = n
         .slot()
         .map_or(Some(Vec3::ZERO), |s| slot_point(tree, up, s));
     let point = point?;
-    Some(Vec3::new(x - point.x, y - point.y, z - point.z))
+    let there = |f: Free| Vec3::new(f.at[0] - point.x, f.at[1] - point.y, f.at[2] - point.z);
+    Some(free.into_iter().map(there).collect())
 }

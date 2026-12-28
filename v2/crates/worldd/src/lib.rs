@@ -62,6 +62,7 @@ pub mod shipping;
 pub mod shuts;
 pub mod slides;
 mod slot_room;
+mod spots;
 pub mod stalled;
 pub mod start;
 mod state_values;

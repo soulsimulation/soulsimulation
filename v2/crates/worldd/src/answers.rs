@@ -165,7 +165,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope, Version};
-use replica::intents::{Answer, BULK_MOST, INTENT_MOST, Intent, Kind, NextStep, Target};
+use replica::intents::{Answer, BULK_MOST, INTENT_MOST, Intent, Kind, Target};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::Pose;
 use replica::pose::{Frame, Quat, Support, Vec3};
@@ -2709,6 +2709,8 @@ struct Again {
     /// How often it was looked at again whole, and how often only the bodies about it were placed again.
     whole: u32,
     placed: u32,
+    /// Once it is refused for a thing that would stand through another: the spots for that, which are tried.
+    spots: Option<Box<crate::spots::Tries>>,
 }
 
 /// What a crew that asks to raise a part is told when another beside it raised one all the while (#10418).
@@ -3067,9 +3069,9 @@ type Checked = (
     Option<crate::undo::said::Said>,
 );
 
-/// An edit back from the checker: checked, or refused; and the free spot of one refused for a thing that would stand
-/// through another ([`Planned::free_spot`], #11587).
-type EditBack = (Id, Result<Checked, Refused>, Option<NextStep>);
+/// An edit back from the checker: checked, or refused; and where the thing could stand instead, of one refused for a
+/// thing that would stand through another ([`Planned::room`], #11587).
+type EditBack = (Id, Result<Checked, Refused>, Option<Box<sim::edit::Room>>);
 
 /// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what is `said` of it beside, when there
 /// is something to say.
@@ -4536,13 +4538,63 @@ impl Clock {
         }
     }
 
-    /// [`Self::edit_refusal`], with the free `spot` of an edit refused for a thing that would stand through another.
-    fn no_room(&self, actor: Actor, sequence: u64, r: &Refused, spot: Option<NextStep>) -> Answer {
-        let mut answer = self.edit_refusal(actor, sequence, r);
-        if let Answer::Refused { next, .. } = &mut answer {
-            *next = spot.map(Box::new);
+    /// The edit `id` is refused for `r`, or one that tries a spot for it is. A refusal names a spot only once the edit with
+    /// the thing there has passed every check that it would be written by (#11668): so the spots of `room` are tried one
+    /// after another, each as the same edit sent to be checked only, before the first refusal is answered.
+    fn refuse_edit(&mut self, id: Id, now: Micros, r: Refused, room: Option<Box<sim::edit::Room>>) {
+        let Some(o) = self.open.get(&id) else {
+            return;
+        };
+        let (actor, sequence) = (o.actor, o.sequence);
+        let Some(asked) = self.asked_edits.get_mut(&id) else {
+            return self.end(id, |k| k.edit_refusal(actor, sequence, &r));
+        };
+        let tries = match (&mut asked.spots, room) {
+            (Some(tries), _) => {
+                tries.refused(&r);
+                tries
+            }
+            (none, Some(room)) if r.name == sim::edit::safety::OVERLAPS => {
+                none.insert(Box::new(crate::spots::Tries::new(*room, now)))
+            }
+            _ => return self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
+        };
+        // The same edit under the same ids, with the thing at the next spot.
+        let next = asked.edit.as_ref().and_then(|(sent, reserved, end)| {
+            let ops = tries.next(&sent.edit.ops, now)?;
+            let edit = Edit {
+                ops,
+                ..sent.edit.clone()
+            };
+            let stood = sent.stood.clone();
+            Some((Arc::new(Sent { edit, stood }), reserved.clone(), *end))
+        });
+        if let Some(next) = next {
+            asked.edit = Some(next);
+            (asked.whole, asked.placed) = (0, 0);
+            if self.edit_again(id) {
+                return;
+            }
         }
-        answer
+        self.says_room(id, false);
+    }
+
+    /// The edit `id`, whose spots are tried, is refused as it was at first, with the one that is tried now when it
+    /// `passed`, or why none is named.
+    fn says_room(&mut self, id: Id, passed: bool) {
+        let tries = (self.asked_edits.get_mut(&id)).and_then(|a| a.spots.take());
+        let (Some(tries), Some(o)) = (tries, self.open.get(&id)) else {
+            return;
+        };
+        let (actor, sequence) = (o.actor, o.sequence);
+        let (r, spot) = tries.over(passed);
+        self.end(id, |k| {
+            let mut answer = k.edit_refusal(actor, sequence, &r);
+            if let Answer::Refused { next, .. } = &mut answer {
+                *next = spot.map(Box::new);
+            }
+            answer
+        });
     }
 
     /// What goes with the things that `ops` takes away, on the world as it is now ([`crate::went_with`]).
@@ -5899,6 +5951,7 @@ impl Clock {
                 edit,
                 whole: 0,
                 placed: 0,
+                spots: None,
             };
             self.asked_edits.insert(id, once);
         } else {
@@ -7689,15 +7742,20 @@ impl Clock {
                 kept.push(std::mem::take(&mut maps.surfaces));
             }
         };
-        for (id, mut checked, spot) in std::mem::take(&mut self.edited) {
+        for (id, mut checked, room) in std::mem::take(&mut self.edited) {
             let Some(o) = self.open.get(&id) else {
                 spent.push(Box::new(checked));
                 continue;
             };
-            let (actor, sequence, check) = (o.actor, o.sequence, o.check);
+            // One that tries a spot for a refused edit is checked only, whatever the edit was.
+            let tried = (self.asked_edits.get(&id)).is_some_and(|a| a.spots.is_some());
+            let (actor, sequence, check) = (o.actor, o.sequence, o.check || tried);
             if expired(o.expiry, now) {
                 spent.push(Box::new(checked));
-                self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
+                match tried {
+                    true => self.says_room(id, false),
+                    false => self.end(id, |c| c.refusal(actor, sequence, "intent.expired")),
+                }
                 continue;
             }
             // Every guard first; bodies that walked on, came or went send the same edit back to have them placed again
@@ -7849,11 +7907,16 @@ impl Clock {
                 }
                 self.steps.remove(&id);
                 match judged {
+                    // Nor is a spot named where the thing would shut a way off.
+                    Ok(said) if tried => match crate::spots::shuts(said.as_ref()) {
+                        Some(r) => self.refuse_edit(id, now, r, None),
+                        None => self.says_room(id, true),
+                    },
                     Ok(said) => self.end(id, |_| {
                         let said = crate::went_with::and(said, went, true);
                         edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
                     }),
-                    Err(r) => self.end(id, |k| k.no_room(actor, sequence, &r, spot)),
+                    Err(r) => self.refuse_edit(id, now, r, room),
                 }
                 continue;
             }
@@ -7977,7 +8040,7 @@ impl Clock {
                         edit_receipt((actor, sequence, id), entries, c.names, said)
                     });
                 }
-                Err(r) => self.end(id, |k| k.no_room(actor, sequence, &r, spot)),
+                Err(r) => self.refuse_edit(id, now, r, room),
             }
         }
         self.let_go(kept, spent);
@@ -13789,6 +13852,11 @@ impl Clock {
             if seated == Some(true) {
                 continue;
             }
+            // Nor is an edit whose spots are tried (#11668): it is refused already, and says so without one.
+            if self.asked_edits.get(&id).is_some_and(|a| a.spots.is_some()) {
+                self.says_room(id, false);
+                continue;
+            }
             // #10418: nor is one told so that waits for the walkers' next map. Read before what it waits with is let go.
             if let Some(until) = self.waits_for_a_map(id, now) {
                 self.run_started(id, until, None, now);
@@ -17670,7 +17738,7 @@ fn edit_checker(
                 });
                 // #5006: the place a set of the world's arrival names, judged once the check takes the edit.
                 let arriving = births.then_some(entry).zip(arrival_named(&e));
-                let mut spot = None;
+                let mut room = None;
                 // #3958: a panic in the check or the plan answers the edit by name and keeps the thread (and every
                 // edit after it) going, on a town built again.
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -17807,7 +17875,7 @@ fn edit_checker(
                                 )
                                 .inspect_err(|r| {
                                     if r.name == sim::edit::safety::OVERLAPS {
-                                        spot = p.free_spot(&sim::structure::Structure::default());
+                                        room = p.room(&sim::structure::Structure::default());
                                     }
                                 })?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
@@ -17893,7 +17961,8 @@ fn edit_checker(
                 .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())))
                 .map_err(|r| unseen.as_sent(r));
                 measures::EDIT_CHECKS.checked(&stages);
-                if events.send(Event::Edited(Box::new((id, checked, spot)))).is_err() {
+                let back = (id, checked, room.map(Box::new));
+                if events.send(Event::Edited(Box::new(back))).is_err() {
                     break;
                 }
                 #[cfg(test)]

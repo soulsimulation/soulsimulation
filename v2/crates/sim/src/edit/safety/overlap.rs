@@ -34,9 +34,10 @@
 //!     change places or moves one of them below the subtree's top (a board placed in a frame placed with it), not
 //!     when it moves the whole subtree as it stands (a table moved with what rests on it).
 //! - **A free spot.** The refusal names the nearest spot found at the same height where the thing the change moves
-//!   stands clear of every other thing ([`free_spot`], within [`SPOT_REACH`]), or that there is none so near. The spot
-//!   is in the thing's parent, as the edit that stands it there gives it. It reads things only: the ground and the
-//!   bodies there are judged when the edit is sent. It is searched only when an overlap is found, for the first pair
+//!   stands clear of every other thing ([`free_spots`], within [`SPOT_REACH`]), or that there is none so near. The spot
+//!   is in the thing's parent, as the edit that stands it there gives it, on its own side of every wall and with the
+//!   same footing ([`spot`]). It reads things only: so a world names one only once it took the edit with the thing there
+//!   ([`Overlap::spots`], #11668). It is searched only when an overlap is found, for the first pair
 //!   of each combination of endpoint kinds and link types, with one group for all unlinked pairs.
 //!   This covers the first pair the structure rule refuses. All the searches of one change share [`SEARCH_TESTS`] box tests;
 //!   past them the refusal says the search stopped, never that there is no spot.
@@ -66,6 +67,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod spot;
 mod stood;
 mod walls;
+use spot::spots_near;
 pub use spot::{Search, spot_near};
 pub use stood::{Stood, from_under, stood};
 use walls::Inside;
@@ -82,6 +84,13 @@ pub const LOW: i64 = 50_000;
 /// How far from where a thing would stand a free spot is looked for, µm (5 m).
 pub const SPOT_REACH: i64 = 5_000_000;
 
+/// How many spots a refused pair is given to be tried ([`Overlap::spots`]), at most.
+pub const SPOTS_MOST: usize = 8;
+
+/// How far apart two of them are at least, µm, and how much room round one is a way for a body, µm.
+const APART: i64 = 300_000;
+const WAY: i64 = 700_000;
+
 /// How many box tests the free-spot searches of one change may make together, at most.
 pub const SEARCH_TESTS: u64 = 2_000_000;
 
@@ -90,7 +99,9 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
 /// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]). `opening`: it is
-/// a door or a window of that wall, which belongs in an opening and not where the free spot is.
+/// a door or a window of that wall, which belongs in an opening and not where the free spot is. `spots`: that free spot and
+/// others, in the order to try them in: it reads things only, so whoever names one to somebody first sees that the whole
+/// change passes with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
@@ -99,12 +110,13 @@ pub struct Overlap {
     pub links: Vec<String>,
     kinds: Option<[String; 2]>,
     pub free: Option<Free>,
+    pub spots: Vec<Free>,
     pub stopped: bool,
     pub inside: bool,
     pub opening: bool,
 }
 
-/// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
+/// A spot where nothing is in a thing's way ([`free_spots`]): the node of the change to stand there (the thing, or the
 /// one the change placed or moved it with) and its origin there in its parent's frame, µm (x, y, z), as an edit gives
 /// it. `parent`: that parent, none when it is the open ground.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,26 +134,19 @@ impl Overlap {
 
     /// [`Overlap::text`], each thing named by `name`.
     pub fn text_as(&self, name: impl Fn(Id) -> String) -> String {
-        let m = |v: [i64; 3]| {
-            let [x, y, z] = v.map(|v| format!("{:.2}", v as f64 / 1e6));
-            format!("({x}, {y}, {z}) m")
-        };
-        let (thing, other) = (name(self.thing), name(self.other));
         let free = match &self.free {
-            Some(f) => {
-                let who = match f.node == self.thing {
-                    true => String::new(),
-                    false => format!(" for {}", name(f.node)),
-                };
-                let within = f.parent.map(|p| format!(" in {}", name(p)));
-                format!("free spot{who}: {}{}", m(f.at), within.unwrap_or_default())
-            }
+            Some(f) => self.names(f, &name),
             None if self.stopped => {
                 format!("the search for a free spot stopped after {SEARCH_TESTS} box tests")
             }
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
-        let at = m(self.at);
+        self.told(&free, name)
+    }
+
+    /// The refusal's text with `free` in the place of a free spot.
+    pub fn told(&self, free: &str, name: impl Fn(Id) -> String) -> String {
+        let (thing, other, at) = (name(self.thing), name(self.other), metres(self.at));
         if self.inside {
             return format!(
                 "{thing} would stand through a wall of {other}, which it is in, at {at}; {free}; if it belongs in the \
@@ -149,6 +154,20 @@ impl Overlap {
             );
         }
         format!("{thing} would stand through {other} at {at}; {free}")
+    }
+
+    /// One of its spots, in words.
+    pub fn names(&self, f: &Free, name: impl Fn(Id) -> String) -> String {
+        let who = match f.node == self.thing {
+            true => String::new(),
+            false => format!(" for {}", name(f.node)),
+        };
+        let within = f.parent.map(|p| format!(" in {}", name(p)));
+        format!(
+            "free spot{who}: {}{}",
+            metres(f.at),
+            within.unwrap_or_default()
+        )
     }
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
@@ -163,6 +182,11 @@ impl Overlap {
     pub fn joined(&self, joining: impl Fn(&str) -> bool) -> bool {
         self.links.iter().any(|t| joining(t))
     }
+}
+
+fn metres(v: [i64; 3]) -> String {
+    let [x, y, z] = v.map(|v| format!("{:.2}", v as f64 / 1e6));
+    format!("({x}, {y}, {z}) m")
 }
 
 /// The first of `found` ([`overlaps`]) that is refused: one whose pair is not joined by a link type `joining` names.
@@ -404,6 +428,7 @@ fn read(
                 links: types,
                 kinds,
                 free: None,
+                spots: Vec::new(),
                 stopped: false,
                 inside,
                 opening: inside && walls::for_an_opening(&after, thing),
@@ -464,48 +489,54 @@ fn read(
             id
         };
         let mut who = mover(thing);
-        let free = if found[&k].inside {
-            spot_inside(&after, ground, (who, other), &budget)
-        } else {
-            if who == other || holds(&after, who, other) {
-                who = mover(other);
-            }
-            free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)))
+        let inside = found[&k].inside;
+        if !inside && (who == other || holds(&after, who, other)) {
+            who = mover(other);
+        }
+        // All that is in its way there, not only the other of this pair.
+        let with = |o: &Overlap| {
+            let ends = [(o.thing, o.other), (o.other, o.thing)];
+            ends.into_iter().find(|(a, _)| mover(*a) == who)
         };
+        let by: BTreeSet<Id> = found.values().filter_map(with).map(|(_, b)| b).collect();
+        let spots = spots_of(&after, ground, who, (&by, inside.then_some(other)), &budget);
         if let Some(o) = found.get_mut(&k) {
-            o.stopped = free.is_err();
-            o.free = free.unwrap_or(None);
+            o.stopped = spots.is_err();
+            o.spots = spots.unwrap_or_default();
+            o.free = o.spots.first().cloned();
         }
     }
     Ok(found.into_values().collect())
 }
 
-/// [`free_spot`] for `who`, which is in `holder` and goes through a wall of it, on its own side of that wall
-/// ([`spot_near`]).
-fn spot_inside(
+/// The spots ([`spots_near`]) for `who`: on its own side of every wall, and with under it what
+/// it has under it now. `by`: what it stands through; `holder`: what holds it, when it is a wall of that.
+fn spots_of(
     tree: &Tree,
     ground: Id,
-    (who, holder): (Id, Id),
+    who: Id,
+    (by, holder): (&BTreeSet<Id>, Option<Id>),
     tests: &Cell<u64>,
-) -> Result<Option<Free>, ()> {
+) -> Result<Vec<Free>, ()> {
     let up = parent(tree, who);
     let mut above = std::iter::successors(up, |p| parent(tree, *p));
-    if !above.any(|p| p == holder) {
-        return Ok(None);
+    if holder.is_some_and(|h| !above.any(|p| p == h)) {
+        return Ok(Vec::new());
     }
     let search = Search {
         within: SPOT_REACH,
-        by: &BTreeSet::new(),
+        by,
         tests,
     };
-    match spot_near(tree, ground, who, search) {
-        Some(at) => Ok(Some(Free {
-            node: who,
-            parent: up.filter(|p| *p != ground),
-            at: [at.x, at.y, at.z],
-        })),
+    let there = |at: Vec3| Free {
+        node: who,
+        parent: up.filter(|p| *p != ground),
+        at: [at.x, at.y, at.z],
+    };
+    match spots_near(tree, ground, who, search, SPOTS_MOST) {
+        Some(spots) => Ok(spots.into_iter().map(there).collect()),
         None if tests.get() == 0 => Err(()),
-        None => Ok(None),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -687,18 +718,22 @@ fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
 /// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
 /// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
 /// the same budget.
-fn free_spot(
+///
+/// `most` over 1: that one; then the nearest with room for a body to pass on every side ([`WAY`]), for what is nearer is
+/// often before somebody's seat or door; then the others, the nearest first, each [`APART`] from all before it.
+fn free_spots(
     tree: &Tree,
     ga: Handle,
     id: Id,
-    budget: &Cell<u64>,
+    (budget, most): (&Cell<u64>, usize),
     lift: impl Fn(i64, i64) -> Result<Option<i64>, ()>,
-) -> Result<Option<Free>, ()> {
+) -> Result<Vec<Free>, ()> {
+    let none = || Ok(Vec::new());
     let Some(h) = tree.handle(id) else {
-        return Ok(None);
+        return none();
     };
     let Ok(origin) = xform_to(tree, h, ga).map(|x| x.pos) else {
-        return Ok(None);
+        return none();
     };
     // Its parent's place in the open ground's frame, and its own origin there.
     let Some(up) = tree
@@ -706,15 +741,15 @@ fn free_spot(
         .and_then(|n| n.parent())
         .and_then(|p| tree.handle(p))
     else {
-        return Ok(None);
+        return none();
     };
     let (Ok(frame), Ok(local)) = (xform_to(tree, up, ga), xform_to(tree, h, up).map(|x| x.pos))
     else {
-        return Ok(None);
+        return none();
     };
     let Whole { ids, own, tops } = whole(tree, h, ga);
     if own.is_empty() && tops.is_empty() {
-        return Ok(None);
+        return none();
     }
     let b = bounds(own.iter().chain(tops.iter().map(|(s, _)| s)));
     let wide = [
@@ -776,24 +811,56 @@ fn free_spot(
     let steps = (1..=10).map(|k| k * 100_000);
     let steps = steps.chain((5..).map(|k| k * 250_000).take_while(|r| *r <= SPOT_REACH));
     let cm = |v: i64| (v + 5_000).div_euclid(10_000) * 10_000;
-    for r in steps {
-        for [x, z] in WAYS {
-            let (x, z) = (cm(local.x + r * x / 1000), cm(local.z + r * z / 1000));
-            let Ok(to) = frame.point(Vec3::new(x, local.y, z)) else {
-                return Ok(None);
-            };
-            let [dx, dz] = [to.x - origin.x, to.z - origin.z];
-            let Some(dy) = lift(dx, dz)? else { continue };
-            if clear([dx, dy, dz])? {
-                return Ok(Some(Free {
-                    node: id,
-                    parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
-                    at: [x, local.y + dy, z],
-                }));
+    let mut spots: Vec<([i64; 3], Free)> = Vec::new();
+    // Whether one of them has room on every side, so that no more are asked for it.
+    let mut roomy = false;
+    let apart = |a: &[i64; 3], b: &[i64; 3]| (a[0] - b[0]).abs().max((a[2] - b[2]).abs()) >= APART;
+    let room = |[dx, dy, dz]: [i64; 3]| -> Result<bool, ()> {
+        for [x, z] in &WAYS[..8] {
+            if !clear([dx + WAY * x.signum(), dy, dz + WAY * z.signum()])? {
+                return Ok(false);
             }
         }
+        Ok(true)
+    };
+    let search = |r: i64, [x, z]: [i64; 2]| -> Result<Option<([i64; 3], Free)>, ()> {
+        let (x, z) = (cm(local.x + r * x / 1000), cm(local.z + r * z / 1000));
+        let Ok(to) = frame.point(Vec3::new(x, local.y, z)) else {
+            return Ok(None);
+        };
+        let [dx, dz] = [to.x - origin.x, to.z - origin.z];
+        let Some(dy) = lift(dx, dz)? else {
+            return Ok(None);
+        };
+        let free = Free {
+            node: id,
+            parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
+            at: [x, local.y + dy, z],
+        };
+        let off = [dx, dy, dz];
+        Ok(clear(off)?.then_some((off, free)))
+    };
+    for (r, way) in steps.flat_map(|r| WAYS.map(|w| (r, w))) {
+        let (off, free) = match search(r, way) {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            // Those found before the tests ran out are free all the same.
+            Err(()) if spots.is_empty() => return Err(()),
+            Err(()) => break,
+        };
+        if most > 1 && !roomy && room(off).unwrap_or(false) {
+            roomy = true;
+            spots.insert(1.min(spots.len()), (off, free));
+        } else if spots.len() < most - usize::from(!roomy && most > 1)
+            && spots.iter().all(|(o, _)| apart(o, &off))
+        {
+            spots.push((off, free));
+        }
+        if spots.len() >= most {
+            break;
+        }
     }
-    Ok(None)
+    Ok(spots.into_iter().map(|(_, f)| f).collect())
 }
 
 /// The top of node `h` on its legs, where `x` places it in the open ground's frame: the plan of the box the ground puts
@@ -1837,6 +1904,7 @@ mod tests {
             links: Vec::new(),
             kinds: None,
             free: None,
+            spots: Vec::new(),
             stopped: true,
             inside: false,
             opening: false,

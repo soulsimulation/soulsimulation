@@ -4380,6 +4380,8 @@ mod sit_by_kind;
 mod shuts_off;
 #[path = "edit_served/six_beam.rs"]
 mod six_beam;
+#[path = "edit_served/spots.rs"]
+mod spots;
 #[path = "edit_served/slow_edit.rs"]
 mod slow_edit;
 

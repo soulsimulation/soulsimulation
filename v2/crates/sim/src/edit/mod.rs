@@ -40,7 +40,7 @@ use replica::ids::{Id, Minter, Scope};
 use replica::intents::NextStep;
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Support};
+use replica::pose::{Frame, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
@@ -177,12 +177,24 @@ impl Planned {
         self.overlaps.iter().find(|o| !o.joined_in(structure))
     }
 
-    /// The free spot that its refusal names for that pair, as a fact (#11587): none where there is no such pair or no spot,
-    /// where the edit doesn't give what would stand there a position itself, or puts it in something it makes, and for a
-    /// door or a window, which belongs in an opening.
-    pub fn free_spot(&self, structure: &Structure) -> Option<NextStep> {
-        let through = self.through(structure).filter(|o| !o.opening)?;
-        let safety::Free { node, parent, at } = through.free.clone()?;
+    /// Where what it is refused for could stand instead, by its own operation that puts it there: to be tried, for a spot
+    /// is found among the things alone, and the whole edit is judged by more. None where there is no such pair.
+    pub fn room(&self, structure: &Structure) -> Option<Room> {
+        let through = self.through(structure)?;
+        let mut room = Room {
+            refused: self.refused_for(through),
+            unnamed: through.told(NO_SPOT, |id| self.called(id)),
+            stopped: through.stopped,
+            opening: through.opening,
+            spots: Vec::new(),
+            op: None,
+            parent: None,
+            given: false,
+        };
+        let Some(first) = through.spots.first().filter(|_| !through.opening) else {
+            return Some(room);
+        };
+        let node = first.node;
         let new = self.placed.get(&node);
         let named = |r: &Ref| match r {
             Ref::Node(id) => *id == node,
@@ -193,18 +205,105 @@ impl Planned {
             Op::Move { node, at } if named(node) => Some(at.slot.is_none()),
             _ => None,
         };
-        // The last that says where it goes.
+        // The last that says where it goes, where that is no slot.
         let ops = self.checked.edit.ops.iter().enumerate().rev();
-        let (op, _) = ops
-            .filter_map(|(i, op)| Some((i, puts(op)?)))
-            .next()
-            .filter(|(_, free)| *free)?;
-        let made = parent.is_some_and(|p| self.placed.contains_key(&p));
-        (!made).then_some(NextStep::Put {
-            op: op as u64,
-            parent,
-            at,
-        })
+        let last = ops.filter_map(|(i, op)| Some((i, puts(op)?))).next();
+        room.op = last.filter(|(_, free)| *free).map(|(i, _)| i);
+        room.parent = first.parent;
+        room.given = first.parent.is_none_or(|p| !self.placed.contains_key(&p));
+        let told = |f: &safety::Free| (f.at, through.names(f, |id| self.called(id)));
+        room.spots = through.spots.iter().map(told).collect();
+        Some(room)
+    }
+
+    /// The first spot of [`Self::room`], as a fact (#11587).
+    pub fn free_spot(&self, structure: &Structure) -> Option<NextStep> {
+        let room = self.room(structure)?;
+        room.fact(room.spots.first()?.0)
+    }
+
+    /// `id` in words: a thing the edit places has no id until it commits, so it is named by its op.
+    fn called(&self, id: Id) -> String {
+        let new = self.placed.get(&id);
+        new.map_or_else(|| show(id), |n| format!("the edit's place {n}"))
+    }
+
+    /// The refusal for the pair `o`.
+    fn refused_for(&self, o: &safety::Overlap) -> Refused {
+        let new = |id: Id| self.placed.get(&id).copied();
+        // The op that places one of the two, or else the first that moves one of them.
+        let ops = &self.checked.edit.ops;
+        let pair = [o.thing, o.other];
+        let op = pair
+            .into_iter()
+            .find_map(new)
+            .and_then(|n| {
+                ops.iter().position(
+                    |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
+                )
+            })
+            .or_else(|| {
+                ops.iter().position(|op| match op {
+                    Op::Move { node: Ref::Node(id), .. } => pair.contains(id),
+                    Op::Move { node: Ref::New(n), .. } => pair.iter().any(|id| new(*id) == Some(*n)),
+                    _ => false,
+                })
+            });
+        Refused {
+            op,
+            name: safety::OVERLAPS,
+            detail: o.text_as(|id| self.called(id)),
+        }
+    }
+}
+
+/// What stands for the words about a free spot in [`Room::unnamed`].
+const NO_SPOT: &str = "{spot}";
+
+/// Where a thing that an edit would stand through another could stand instead ([`Planned::room`]).
+pub struct Room {
+    /// The edit's refusal, which names the first of `spots` untried.
+    pub refused: Refused,
+    /// Its words, [`NO_SPOT`] where they say where there is room.
+    unnamed: String,
+    /// The search for one reached its end first ([`safety::SEARCH_TESTS`]).
+    pub stopped: bool,
+    /// It is a door or a window, which belongs in an opening: none is named for it.
+    pub opening: bool,
+    /// Each spot in the frame the operation `op` puts the thing in, µm, and in words; in the order to try them in.
+    pub spots: Vec<([i64; 3], String)>,
+    /// The operation that puts the thing where it is; none when none of them gives it a position itself.
+    pub op: Option<usize>,
+    parent: Option<Id>,
+    /// Whether what holds it is in the world already, so that its id says which.
+    given: bool,
+}
+
+impl Room {
+    /// The refusal, with `free` said of where there is room.
+    pub fn saying(&self, free: &str) -> Refused {
+        Refused {
+            detail: self.unnamed.replacen(NO_SPOT, free, 1),
+            ..self.refused.clone()
+        }
+    }
+
+    /// The spot at `at` as a fact (#11587): none where the edit doesn't give what would stand there a position itself, or
+    /// puts it in something it makes.
+    pub fn fact(&self, at: [i64; 3]) -> Option<NextStep> {
+        let op = self.op.filter(|_| self.given)? as u64;
+        let parent = self.parent;
+        Some(NextStep::Put { op, parent, at })
+    }
+
+    /// `ops` with the thing at `at`; none where no operation gives it a position itself.
+    pub fn put(&self, ops: &[Op], [x, y, z]: [i64; 3]) -> Option<Vec<Op>> {
+        let mut ops = ops.to_vec();
+        match ops.get_mut(self.op?)? {
+            Op::Place { at, .. } | Op::Move { at, .. } => at.position = Vec3::new(x, y, z),
+            _ => return None,
+        }
+        Some(ops)
     }
 }
 
@@ -635,33 +734,7 @@ fn guarded(
         return Err(refused(first.name, detail.join("\n")));
     }
     if let Some(o) = planned.through(structure) {
-        // A thing the edit places has no id until it commits: it is named by its op.
-        let new = |id: Id| planned.placed.get(&id).copied();
-        // The op that places one of the two, or else the first that moves one of them.
-        let ops = &planned.checked.edit.ops;
-        let pair = [o.thing, o.other];
-        let op = pair
-            .into_iter()
-            .find_map(new)
-            .and_then(|n| {
-                ops.iter().position(
-                    |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
-                )
-            })
-            .or_else(|| {
-                ops.iter().position(|op| match op {
-                    Op::Move { node: Ref::Node(id), .. } => pair.contains(id),
-                    Op::Move { node: Ref::New(n), .. } => pair.iter().any(|id| new(*id) == Some(*n)),
-                    _ => false,
-                })
-            });
-        return Err(Refused {
-            op,
-            name: safety::OVERLAPS,
-            detail: o.text_as(|id| {
-                new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}"))
-            }),
-        });
+        return Err(planned.refused_for(o));
     }
     let names = names(checked, minter)?;
     let effects = effects(live.tree(), live.version(), checked, &names, at, timed)?;

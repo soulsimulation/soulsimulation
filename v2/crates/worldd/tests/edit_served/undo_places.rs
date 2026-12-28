@@ -130,7 +130,7 @@ impl Seats {
     }
 
     /// `soul` sits on `chair`, asked for by its name, or by its kind in `room`; and gets up again unless it `stays`.
-    fn sits(&self, (soul, body): (&mut Hand, Id), chair: Id, room: Option<Id>, stays: bool) {
+    pub(super) fn sits(&self, (soul, body): (&mut Hand, Id), chair: Id, room: Option<Id>, stays: bool) {
         match room {
             None => soul.send("eden:sit", chair, BTreeMap::new()),
             Some(node) => {
