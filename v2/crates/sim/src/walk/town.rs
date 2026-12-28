@@ -54,7 +54,7 @@
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
-use crate::ground::open::{Beside, Index, looking};
+use crate::ground::open::{Beside, Edge, Index, looking};
 use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
@@ -653,31 +653,6 @@ fn own_links(b: &Building) -> BTreeSet<Id> {
         .collect()
 }
 
-/// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
-/// cover, whatever the body's radius (`OpenGround::squares`): every box's footprint, each water's outline, the ground
-/// cover and the places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid.
-fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i64; 4]> {
-    let mut points: Vec<[i64; 2]> = Vec::new();
-    for s in parts {
-        points.extend(s.solids.iter().flat_map(|b| b.ring));
-        let waters = s.waters.iter().filter(|w| w.ring.len() >= 3);
-        points.extend(waters.flat_map(|w| w.ring.iter().copied()));
-        points.extend(s.covers.iter().flat_map(|c| c.ring.iter().copied()));
-        points.extend(s.areas.iter().flatten().copied());
-    }
-    let b = points.into_iter().fold(None, |b: Option<[i64; 4]>, p| {
-        Some(b.map_or([p[0], p[1], p[0], p[1]], |b| {
-            [
-                b[0].min(p[0]),
-                b[1].min(p[1]),
-                b[2].max(p[0]),
-                b[3].max(p[1]),
-            ]
-        }))
-    })?;
-    Some([b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000])
-}
-
 /// How far past a link's points on the open ground what places its end there may look, µm (#6815): a stair's foot is
 /// carried along its flight to the first ground it meets and 100 mm past it ([`crate::links::APRON_MAX`]), an end is
 /// stood on the nearest dry ground ([`END_ON_EDGE`]), and the map rounds by 60 mm. A body's radius is added per class.
@@ -1199,6 +1174,10 @@ impl Installing<'_> {
                     s.set_headroom(&after.open.headroom);
                     let mut next = s.replace(&gone, add);
                     for (sq, n) in numbers {
+                        if !after.open.squares.contains_key(&sq) {
+                            self.square_pieces.remove(&sq);
+                            continue;
+                        }
                         self.square_pieces.insert(sq, (next..next + n).collect());
                         next += n;
                     }
@@ -2150,6 +2129,11 @@ impl Town {
                 let buildings = match &fresh {
                     Fresh::Squares(squares, _, bs) => {
                         for s in squares {
+                            if !after.open.squares.contains_key(&s.at) {
+                                layout.squares.remove(&s.at);
+                                flags.remove(&s.at);
+                                continue;
+                            }
                             let end = layout.count + s.surface.len() as u32;
                             layout.squares.insert(s.at, (layout.count..end).collect());
                             layout.count = end;
@@ -2291,34 +2275,6 @@ impl Town {
                     .collect(),
             )
         };
-        let r = basis.index.recut(
-            before,
-            beside,
-            after,
-            ids,
-            basis.size.radius_mm(),
-            terrain,
-            &cut,
-        )?;
-        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
-        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
-        // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
-        // cut before). On each edge the cut reaches, the edge holds when what stands on the open ground after the
-        // change still reaches its square without being grown ([`inner`], from the index's parts, which reads no tree);
-        // else the squares a whole build cuts are read from the scene, read once for every class and prepared, not
-        // cut. A change that moves the edge builds the whole ground.
-        let edge = open
-            .squares
-            .keys()
-            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
-                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
-            });
-        let mut reached = [false; 4];
-        for ((i, j), ..) in &r.squares {
-            for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
-                reached[k] |= v == edge[k];
-            }
-        }
         let now = || {
             let scene = edge_scene
                 .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
@@ -2327,7 +2283,43 @@ impl Town {
             OpenGround::of_scene(scene, basis.size.radius_mm())
                 .map_err(|_| "the open ground's edge")
         };
-        if open.apart {
+        let edge = open
+            .squares
+            .keys()
+            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
+                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
+            });
+        let edge_now = || Ok(now()?.edge());
+        let r = basis.index.recut(
+            before,
+            beside,
+            after,
+            ids,
+            basis.size.radius_mm(),
+            terrain,
+            (!open.apart && !open.squares.is_empty()).then_some(Edge {
+                was: edge,
+                now: &edge_now,
+            }),
+            &cut,
+        )?;
+        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
+        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
+        // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
+        // cut before). On each edge the cut reaches, the edge holds when what stands on the open ground after the
+        // change still reaches its square without being grown ([`Index::inner`], which reads no tree);
+        // else the squares a whole build cuts are read from the scene, read once for every class and prepared, not
+        // cut. A change that moves the edge builds the whole ground; but one that brings tiles, or takes some, was cut
+        // in the squares a whole build cuts ([`crate::ground::open::Recut::tiled`]).
+        let mut reached = [false; 4];
+        for ((i, j), ..) in &r.squares {
+            for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
+                reached[k] |= v == edge[k];
+            }
+        }
+        if r.tiled {
+            // The squares are known.
+        } else if open.apart {
             // One cut only near its parts has the squares a whole build cuts, or is built whole: what came between them
             // brought squares of its own, and takes them with it, wherever in the box they lie (#10490).
             let near = now()?.squares();
@@ -2336,7 +2328,7 @@ impl Town {
                 return Err("a change that moves the squares of a ground whose parts lie apart");
             }
         } else if reached.contains(&true) {
-            let inner = inner(r.index.scenes());
+            let inner = r.index.inner();
             let sq = crate::ground::SQUARE * 1000;
             let holds = |k: usize| {
                 inner.is_some_and(|b| {
@@ -2436,6 +2428,22 @@ impl Town {
                 on,
             });
         }
+        // The squares the ground no longer has (#11626), given with nothing on them: they leave the basis here, and the
+        // map and the surface when they are put.
+        for sq in r.gone {
+            Arc::make_mut(&mut cut_open.headroom).update(sq, &Default::default());
+            moved.extend(cut(sq).unwrap_or_default().iter().map(|m| m.link));
+            reshaped.push(box_of(sq));
+            cut_open.squares.remove(&sq);
+            squares.push(Square {
+                at: sq,
+                surface: Vec::new(),
+                map: Ready::of(Vec::new(), Vec::new()),
+                on: Vec::new(),
+            });
+        }
+        let has = &cut_open.squares;
+        cut_open.meets.retain(|(s, _)| has.contains_key(s));
         // In the order a whole cut lists them: by square, z then x, and in each square as cut.
         cut_open.meets.sort_by_key(|(s, _)| (s.1, s.0));
         let basis = Basis {
