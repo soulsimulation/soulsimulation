@@ -483,7 +483,11 @@ fn i11548_what_is_kept_from_people_begins_nothing_elsewhere() {
     assert_eq!(value(&w, pegs(), N + 1), 0, "the owner's field");
     w.one(31, 60, w1(), "test:ring", sign, none())
         .expect("rung");
-    assert_eq!((value(&w, open, N), value(&w, shut, N)), (1, 1), "both rang");
+    assert_eq!(
+        (value(&w, open, N), value(&w, shut, N)),
+        (1, 1),
+        "both rang"
+    );
     assert_eq!(value(&w, pegs(), N), 1, "the one in the open alone");
     w.run.stop();
 }
@@ -519,12 +523,7 @@ fn i11548_somebody_who_hides_is_not_near() {
         entry(CART, &state, sees),
     ]);
     let statue = id(180);
-    let more = vec![create(
-        statue,
-        CART,
-        ground(),
-        spot(3_000_000, 5_500_000),
-    )];
+    let more = vec![create(statue, CART, ground(), spot(3_000_000, 5_500_000))];
     let made = laid_out(false, &[], more);
     let mut w = served(&made, &Mem::with(Vec::new()), &kinds);
     let has = |w: &Laid| (value(w, statue, N), value(w, statue, N + 1));
@@ -534,7 +533,11 @@ fn i11548_somebody_who_hides_is_not_near() {
         .expect("hid");
     assert_eq!(parent(&w.now(), w1()), (Some(pegs()), Some(3)));
     let there = written(&w, statue, N);
-    assert_eq!((&there[..], has(&w)), (&[1, 0][..], (0, 0)), "came, and hid");
+    assert_eq!(
+        (&there[..], has(&w)),
+        (&[1, 0][..], (0, 0)),
+        "came, and hid"
+    );
     let waved = w.one(200, 200 + 5 * S, w1(), "test:wave", w1(), none());
     println!("#11548 a wave from in there: {waved:?}");
     assert_eq!(has(&w), (0, 0), "nobody sees it");

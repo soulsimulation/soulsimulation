@@ -121,6 +121,12 @@ impl Known {
         Some(self.value(n, field) != Some(reactions::held(None, e.get("to"))))
     }
 
+    /// Whether act `form` sets a field of `n` to a value that it does not hold yet.
+    fn sets(&self, n: &NodeRef<'_>, form: &str) -> bool {
+        let does = effects(&self.entry, form);
+        does.iter().any(|e| self.to_set(n, e) == Some(true))
+    }
+
     /// Whether act `form` would leave `n` as it is.
     fn changes_nothing(&self, n: &NodeRef<'_>, form: &str) -> bool {
         effects(&self.entry, form).iter().all(|e| {
@@ -356,10 +362,7 @@ impl Reacts {
             // that somebody was. Without one nothing tells it, and nothing begins.
             for (id, t) in self.things.iter().filter(|(_, t)| t.spot.is_some()) {
                 let Some(n) = w.node(*id) else { continue };
-                let was = |b: &Begun| {
-                    let does = effects(&t.known.entry, &t.known.rules[b.rule].of.name);
-                    does.iter().any(|e| t.known.to_set(&n, e) == Some(true))
-                };
+                let was = |b: &Begun| t.known.sets(&n, &t.known.rules[b.rule].of.name);
                 for (r, _) in t.here.iter().filter(|(_, here)| here.is_empty()) {
                     begun.extend(leaves(*id, &t.known, *r).filter(was));
                 }
@@ -444,7 +447,9 @@ impl Reacts {
         let mut spot = known.reach().and_then(|r| w.spot(id, r));
         if spot.is_some() && self.watching >= NEAR_MOST {
             if !std::mem::replace(&mut self.too_many, true) {
-                eprintln!("worldd: over {NEAR_MOST} things look at what is near: the others see nothing");
+                eprintln!(
+                    "worldd: over {NEAR_MOST} things look at what is near: the others see nothing"
+                );
             }
             spot = None;
         }
