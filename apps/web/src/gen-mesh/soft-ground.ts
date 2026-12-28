@@ -2,7 +2,7 @@
 // its edge as salt and damp earth do along a water's. A lawn/1 whose kind gives a `fade` is drawn so. All of it is worked out
 // a pixel at a time from two numbers, the distance to the outline (in the corners' colour, `EDGE_M`) and the place, so the
 // ground under it needs few triangles and no picture.
-import { areaFrame } from '@souls/generators';
+import { areaFrame } from '../../../../packages/generators/src/areas.ts';
 import * as THREE from 'three';
 import { smallThings } from './small-scatter.ts';
 import { drapeAreaSteps, Soup } from './soup.ts';
