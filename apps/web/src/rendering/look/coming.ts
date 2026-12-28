@@ -1,10 +1,11 @@
-/** What will take the place of something seen a moment after the page's cover has gone (#11800): the Souls' bodies in place of their
- *  markers, a model's nearer version. Such a thing may not be left out of a picture, and nobody asked for its program before that
- *  draw: the page stood for a second in it. So the pictures behind the cover draw one triangle without size with each such material,
- *  into the page's picture and into the sun's shadows. The driver makes those programs beside all the others, the cover waits for
- *  them as for the rest, and nobody sees anything of it. */
+/** What will take the place of something seen a moment after the page's cover has gone (#11800): the Souls' composed bodies in place of
+ *  their markers, and models that stand several times, also those a Soul still to come will hold. Such a thing may not be left out of
+ *  a picture, and nobody asked for its program before that draw: the page stood for a second in it. So the pictures behind the cover
+ *  draw one triangle without size with each such material, into the page's picture and into the sun's shadows. The driver makes
+ *  those programs beside all the others, the cover waits for them as for the rest, and nobody sees anything of it. */
 import * as THREE from 'three';
 import { comesSoon } from '../newly-come.ts';
+import { isShadowProxyMaterial } from '../../gen-mesh/shadow-proxy.ts';
 import { kindOf } from './first-picture.ts';
 
 /** A thing so far beside the picture, metres, still counts as in it. */
@@ -17,7 +18,7 @@ export class Coming {
   readonly group = new THREE.Group();
   private queue: { mesh: THREE.Mesh; on: THREE.Object3D | null; at?: THREE.Matrix4 }[] = [];
   private readonly had = new WeakMap<THREE.Material, Set<string>>();
-  constructor() { this.group.name = 'look: kinds still to come'; }
+  constructor() { this.group.name = 'look: kinds still to come'; this.group.userData.toCome = true; }
 
   /** From now until `end` whoever knows of such a thing says so. */
   begin() { comesSoon.take = this.take; }
@@ -28,11 +29,15 @@ export class Coming {
     if (!this.queue.length) return;
     camera.updateMatrixWorld(); view.setFromProjectionMatrix(seen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     this.group.position.copy(camera.position); // beside the camera nothing is too far away for its shadow
-    for (const { mesh, on, at } of this.queue) if (!mesh.userData.shadowProxy && (!on || !shown(on, scene) || inView(mesh, on, at))) for (const material of [mesh.material].flat()) {
-      const kind = kindOf(mesh); let kinds = this.had.get(material); if (!kinds) this.had.set(material, kinds = new Set());
-      if (!kinds.has(kind) && !((material as THREE.MeshPhysicalMaterial).transmission > 0)) { kinds.add(kind); this.group.add(sizeless(mesh, material)); }
-    }
-    this.queue = []; if (this.group.children.length && !this.group.parent) scene.add(this.group);
+    this.queue = this.queue.filter(({ mesh, on, at }) => {
+      if (isShadowProxyMaterial(mesh.material)) return false; if (on && shown(on, scene) && !inView(mesh, on, at)) return true; // the camera may still turn
+      const kind = kindOf(mesh); for (const material of [mesh.material].flat()) {
+        let kinds = this.had.get(material); if (!kinds) this.had.set(material, kinds = new Set());
+        if (!kinds.has(kind) && !((material as THREE.MeshPhysicalMaterial).transmission > 0)) { kinds.add(kind); this.group.add(sizeless(mesh, material)); }
+      }
+      return false;
+    });
+    if (this.group.children.length && !this.group.parent) scene.add(this.group);
   }
   /** The first picture was whole, or there is none to wait for. */
   end() {
