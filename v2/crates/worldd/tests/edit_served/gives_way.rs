@@ -403,7 +403,11 @@ fn two_that_meet_in_a_canal_on_their_way_home_both_come_there() {
         .replace("[1500,", "[16000,")
         .replace("[0,0,700,", "[0,0,8000,");
     let one = y.makes(100, &raft, [28_000, -114_250]);
-    let two = y.makes(150, &raft.replace("yard:raft", "yard:float"), [28_000, -90_750]);
+    let two = y.makes(
+        150,
+        &raft.replace("yard:raft", "yard:float"),
+        [28_000, -90_750],
+    );
     let all = [a, b, one, two];
     y.lands(&mut ada, a);
     y.lands(&mut ben, b);

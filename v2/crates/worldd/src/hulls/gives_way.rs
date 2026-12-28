@@ -426,10 +426,7 @@ pub fn look(
             Does::On if b.waits().is_some() => (0, None),
             Does::On => (NEEDS, None),
             // One that has just been sent off has hardly any way on yet.
-            Does::Brakes => (
-                BRAKES,
-                b.course.clocked(now, 0, BRAKES.min(b.phase)).ok(),
-            ),
+            Does::Brakes => (BRAKES, b.course.clocked(now, 0, BRAKES.min(b.phase)).ok()),
             Does::Goes => (NEEDS, b.course.clocked(now, FULL_RATE, BRAKES).ok()),
             Does::Way(way) => {
                 let course = punts::once_through(b.at, &way, now, b.course.speed);

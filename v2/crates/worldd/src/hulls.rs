@@ -169,7 +169,9 @@ pub fn way(
 ) -> Result<Vec<Vec3>, Option<Refusal>> {
     let terrain = terrain.as_ref();
     let Some(hull) = hull(live, about.entries, thing) else {
-        return reach(waters, terrain, here, to).map(|p| vec![p]).ok_or(None);
+        return reach(waters, terrain, here, to)
+            .map(|p| vec![p])
+            .ok_or(None);
     };
     let tops = about.town.open_ground().and_then(|(_, tops)| tops);
     let tops: Option<&Terrain> = tops.as_deref().or(terrain);

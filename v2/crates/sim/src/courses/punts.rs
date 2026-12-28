@@ -722,18 +722,20 @@ fn by(
     };
     // Where it turns, its ends swing: it has the room for that too, but for what it lies against already.
     let lies = !clear_at(from, to, hull, boxes);
+    let leg = |here: Vec3, p: Vec3| {
+        (lies && here == from || clear_at(here, [p.x, p.z], hull, boxes))
+            && reach_whole(ground, here, [p.x, p.z], hull, boxes) == Ok(p)
+    };
     let open = |legs: &[Vec3]| {
         let mut here = from;
-        legs.iter().all(|&p| {
-            let leg = std::mem::replace(&mut here, p);
-            (lies && leg == from || clear_at(leg, [p.x, p.z], hull, boxes))
-                && reach_whole(ground, leg, [p.x, p.z], hull, boxes) == Ok(p)
-        })
+        legs.iter()
+            .all(|&p| leg(std::mem::replace(&mut here, p), p))
     };
-    for out in 0..6 {
+    for out in 0..=ASIDE / LANE {
         for side in sides {
             let side = side + side.signum() * out * LANE;
-            if side.abs() > ASIDE {
+            // Beside that box first: most ways are shut there.
+            if side.abs() > ASIDE || !leg(at([before, side]), at([past, side])) {
                 continue;
             }
             for slope in [3, 1] {

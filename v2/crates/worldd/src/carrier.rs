@@ -376,8 +376,7 @@ pub fn plan(
     let at_home = |p: &Vec3| *p == home;
     // The way home from here: on as the course it is on goes, when that ends at its home; else back along its wake
     // and round the rest of the lap it left.
-    let homeward =
-        || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
+    let homeward = || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
     let way_home = |s: &Steer| -> Vec<(Vec3, Micros)> {
         let pts = match at_home(&here) {
             true => vec![home],
@@ -386,9 +385,9 @@ pub fn plan(
         pts.into_iter().map(|p| (p, 0)).collect()
     };
     // Whether it waits on its way for what is in it (#11552).
-    let waits = course.load().is_ok_and(|t| {
-        t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None))
-    });
+    let waits = course
+        .load()
+        .is_ok_and(|t| t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None)));
     let next = match ask {
         Ask::Steer => {
             let (end, turns) = reached.split_last().unwrap_or((&here, &[]));
