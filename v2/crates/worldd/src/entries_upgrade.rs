@@ -782,7 +782,8 @@ fn repinned(
         named.map(|p| p.as_str().to_owned()).collect()
     };
     Ok(kinds
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|k| {
             more(k, &world[*k].1).is_none() || hashes(&only_more, k) != hashes(&now, k)
         })
