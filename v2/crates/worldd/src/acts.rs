@@ -1593,30 +1593,6 @@ impl Sight<'_> {
         })
     }
 
-    /// A node's place in the tree, its parents' positions added (their turns are not: things stand upright).
-    fn place(&self, node: Id) -> Option<Vec3> {
-        let mut at = Vec3::ZERO;
-        let mut id = node;
-        for _ in 0..64 {
-            let n = self.tree.node(self.tree.handle(id)?)?;
-            if let Some(p) = n.place() {
-                at = Vec3::new(
-                    at.x + p.position.x,
-                    at.y + p.position.y,
-                    at.z + p.position.z,
-                );
-            }
-            if let Some(s) = slot_at(self.tree, &n) {
-                at = at.plus(s).ok()?;
-            }
-            match n.parent() {
-                Some(p) => id = p,
-                None => return Some(at),
-            }
-        }
-        None
-    }
-
     /// Point `at` of node `node`'s frame carried onto the floor of `node` nearest its height (#3688), when `node` has
     /// floors: `None` when it has none. A floor's heights are its surfaces' (N1's `F_SURFACES`, mm in the thing's
     /// frame) and its rooms': every floor node stands at the thing's origin, so its place says nothing of its height
@@ -2046,12 +2022,9 @@ impl Sight<'_> {
         // A thing argument names no point of the thing (#4072): the walk goes to the nearest place on its own shape,
         // from where the body stands, carried into the thing's parent's frame.
         let me = self.bodies.get(&body)?;
-        let (frame, parent, p) = (
-            self.place(me.pose.frame.node)?,
-            self.place(node)?,
-            me.pose.position,
-        );
-        nearest_on_drawn_shape(&n, [frame.x + p.x - parent.x, frame.z + p.z - parent.z])
+        let p =
+            crate::swing::into_frame(self.tree, me.pose.frame.node, me.pose.position, node)?;
+        nearest_on_drawn_shape(&n, [p.x, p.z])
     }
 
     /// The footprint of the thing argument a body walks to at step `step` (#4072), when the thing is a child of `node`,
@@ -3048,12 +3021,12 @@ impl Sight<'_> {
     }
 
     /// Where body `b` is on a floor, seen for `body`'s build ([`Sight::body_now`], 0.135 E21): a seated, lying or
-    /// riding body at its slot's point of the thing it is in now (a rider where its seat's run has it, #8917), carried
-    /// onto the floor under it; any other at its pose.
+    /// riding body at its slot's point of the thing it is in now (a rider where its seat's run has it, #8917, and
+    /// where that thing's own course has it, #11715), carried onto the floor under it; any other at its pose.
     /// A seat whose entry or floor is not found leaves the pose as it is.
     fn body_on_floor(&self, body: Id, b: &Moved) -> (Id, Vec3) {
         let found = self.with_view(body, |view| {
-            self.body_now(&b.pose, |n, p| self.carry(view, n, p, &|_| true))
+            self.body_now(&b.pose, |n, p| self.carry_now(view, n, p, &|_| true))
         });
         found
             .flatten()
@@ -3470,10 +3443,11 @@ impl Reach for Sight<'_> {
         out
     }
 
-    /// To another body, from feet to feet, each where it is ([`Sight::body_on_floor`]: a seated one at its seat); to a
+    /// To another body, from feet to feet, each where it is ([`body_where`]: a seated one at its seat); to a
     /// thing, from the body's edge to its point or its nearest surface
-    /// ([`Sight::to_thing`]), else to its place in the tree; across x and z, and in height beyond the body's reach
-    /// above and below its feet ([`off_height`]).
+    /// ([`Sight::to_thing`]), else from its feet to the thing's place ([`node_where`]); across x and z, and in height
+    /// beyond the body's reach above and below its feet ([`off_height`]). Both ends are always read in one frame
+    /// (#11715): the body's floor's when that floor reaches the thing, else the zone's.
     fn distance(
         &self,
         body: Id,
@@ -3507,23 +3481,16 @@ impl Reach for Sight<'_> {
         if let Some(d) = self.to_thing(body, floor, a, target, point) {
             return Some(d);
         }
-        // Heights in the tree's frame: a body's feet on its floor's place, as a thing's place is found.
-        let height = |node: Id, y: i64| self.place(node).map(|p| p.y + y);
-        let (b, top) = match self.bodies.get(&target) {
-            Some(t) => {
-                let (on, b) = self.body_on_floor(body, t);
-                (b, height(on, b.y))
-            }
-            None => {
-                let b = self.place(target)?;
-                (b, Some(b.y))
-            }
+        // #11715: no floor holds both, so both are read in the zone's one frame, turns and courses included, as intake
+        // measures them: never one on its floor and the other in the zone, which is off by where the building stands.
+        let at = |b: &Moved| body_where(self.tree, self.kinds, b.id, Some(&b.pose), self.now);
+        let a = at(me)?;
+        let b = match self.bodies.get(&target) {
+            Some(t) => at(t)?,
+            None => node_where(self.tree, self.kinds, target, self.now)?,
         };
         let reach = sim::slots::standing_reach(*self.builds.get(&body)?);
-        let v = match (height(floor, a.y), top) {
-            (Some(feet), Some(y)) => off_height(feet, reach, y, y),
-            _ => 0,
-        };
+        let v = off_height(a.y, reach, b.y, b.y);
         Some(with_height(flat([a.x, a.z], [b.x, b.z]), v))
     }
 
