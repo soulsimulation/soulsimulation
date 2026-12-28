@@ -97,7 +97,7 @@ uniform sampler2D edenPatC;
 uniform float edenTime;
 uniform vec4 edenStyleU;
 #define edenStyle vec4(vEdenStyle,edenStyleU.w) // building role, wall pattern, roof pattern, building base y (a kit house: its 'wear')
-const float edenGrain=2.; // how much more brick, plaster and dressed stone are felt on a wall that is kept up
+const vec3 edenGrain=vec3(2.,1.,1.); // how much brick, plaster and dressed stone are felt on a wall that is kept up
 #ifndef EDEN_GOD_SURFACE
 // Pores and tool marks of a small surface: strokes, lumps and pits out of one pattern, as a height of about 0 to 1.
 float edenRelief(vec4 c,float strokes,float pits){return c.a+strokes*c.r-pits*(1.-smoothstep(.26,.4,c.b));}
@@ -332,14 +332,14 @@ ${GOD_PATTERNS}
      diffuseColor.rgb=paint*(.5+.7*v)*own;edenRough=mix(1.,.82,v);}
    }else if(edenStyle.y>4.5){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
     float hi=max(max(paint.r,paint.g),paint.b),stone=smoothstep(.45,.6,min(min(paint.r,paint.g),paint.b)/max(hi,1e-3))*smoothstep(.12,.25,hi);vec2 q=edenPlane(w,n);
-    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5)*(1.+edenGrain*stone*(1.-soil)),near);}
+    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5)*(1.+edenGrain.z*stone*(1.-soil)),near);}
     edenRough=mix(.62,1.,stone);
    }else{
-    float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y),lean=vec2(0.);float g=edenGrain*(1.-soil);
+    float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y),lean=vec2(0.);float g=edenGrain.z*(1.-soil);
     if(abs(face-${FOOT})<.05){ // the foot of the house: dressed blocks, paler where the house is kept up
      paint*=mix(1.5,1.,soil);vec3 mean=paint*.95;if(detail&&g>0.){vec2 s=vec2(.6,1.)/2.52;vec3 t=edenStone(vec2(q.x,w.y-vEdenO.y)*s,s,q,px,g);diffuseColor.rgb=mix(paint*t.x,mean,far);lean=t.yz;}else if(detail){float v=texture2D(edenPatA,vec2(q.x*.6,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
     }else if(face>.5&&up<.45){
-     float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;
+     float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;if(pat<1.5)g=edenGrain.x*(1.-soil);else if(pat>3.5)g=edenGrain.y*(1.-soil);
      vec3 mortar=mix(paint,vec3(.82,.79,.73),.65),mean=pat<1.5?mix(mortar,paint,.8):pat<2.5?mix(mortar*.85,paint*.95,.92):pat<3.5?paint*.885:paint*.97,col=mean;
      if(detail){vec3 c;
       if(g>0.&&pat<1.5){ // brick: soft, uneven arrises, joints that lie deeper, a coarse face
