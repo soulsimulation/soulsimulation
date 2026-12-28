@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { WorldBroadcast, riderPose } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, riderPose, ridingCarrier } from '../src/WorldBroadcast.ts';
 import { drawnSize, tryPlace, NEAR, nearBy, nearPose, nearShot, rideNear, wayOf, type Checks, type NearRide } from '../src/camera/ride-near.ts';
 
 const box = (x: number, z: number, w: number, d: number, h = 6) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.position.set(x, h / 2, z); return m; };
@@ -149,7 +149,7 @@ test('something comes before the rider as the shot begins: it stands its least t
   const all = shown(() => [0, 0, 0], 8, root, bike, undefined, (t, eye) => { if (eye && !begun) begun = t; if (t >= 1 && !cart.parent) { root.add(cart); cart.position.set(eye![0]! / 2, 1.25, eye![2]! / 2); } }), cut = all.find((r) => r.cut);
   assert.ok(cut && cut.t - begun >= NEAR.shot - .4 && cut.t - begun < NEAR.shot + 1.5, `${cut?.t} after ${begun}`);
 });
-type Halts = { ride: unknown; halt: unknown; rideFrom: number; halted(c: { p: number[]; yaw: number; id: string }, who: string, now: number, staying: boolean): boolean };
+type Halts = { ride: unknown; halt: unknown; reset(): void; gotOff(p: number[] | undefined, carriers: { p: number[]; yaw: number; id: string }[]): void; rideFrom: number; halted(c: { p: number[]; yaw: number; id: string }, who: string, now: number, staying: boolean): boolean };
 const at = (x: number, id = 'b') => ({ p: [x, 0, 0], yaw: 0, id });
 test('Broadcast: a small ride that stands for three seconds is a ride no more, until it goes on', () => {
   const cam = new WorldBroadcast() as unknown as Halts, on = { small: {}, of: 'b' };
@@ -168,4 +168,19 @@ test('Broadcast: two rides beside one another each have the shot of their own si
   const root = scene(thing('b', [0, 0, 0], [.5, 1.1, 1.75]), thing('balloon', [0, 0, 2.6], [8, 12.9, 8])); root.traverse((o) => { o.userData.cameraTransparent = true; });
   const far = (z: number, id: string, now: number) => { const e = cam.riderShot({ p: [0, 0, z], yaw: 0, id }, [0, 0, z], now, .03, [root], now, () => []).position; return Math.hypot(e[0], e[2] - z); };
   assert.ok(Math.abs(far(0, 'b', 10) - NEAR.least) < 1e-6); assert.ok(far(2.6, 'balloon', 11) > 12, 'the balloon from far off');
+});
+test('Broadcast: who gets off and on again rides anew; a picture without them, or without the ride, says nothing', () => {
+  const cam = new WorldBroadcast() as unknown as Halts, stood = () => { cam.halt = null; cam.ride = { small: {}, of: 'b' }; cam.rideFrom = 10; cam.halted(at(0), 'a', 10, false); cam.halted(at(0), 'a', 14, false); cam.ride = null; };
+  stood(); cam.gotOff([0, 0, 0], [at(0)]); cam.gotOff(undefined, [at(0)]); cam.gotOff([0, 0, 0], []); assert.equal(cam.halted(at(0), 'a', 20, false), true);
+  stood(); cam.gotOff([5, 0, 0], [at(0)]); assert.equal(cam.halted(at(0), 'a', 20, false), false, 'off, and on again');
+  stood(); cam.reset(); assert.equal(cam.halt, null);
+});
+test('of two rides in reach the rider is on the nearer one, whichever comes first', () => {
+  const two = [at(.8, 'parked'), at(.05, 'ridden')]; assert.equal(ridingCarrier([0, 0, 0], two)?.id, 'ridden'); assert.equal(ridingCarrier([0, 0, 0], two.reverse())?.id, 'ridden'); assert.equal(ridingCarrier([9, 0, 0], two), null);
+});
+test('Broadcast: from one ride straight to another, the second shot counts from its own beginning', () => {
+  const cam = new WorldBroadcast() as unknown as Halts & { onScreen: unknown; riderShot(c: { p: number[]; yaw: number; id: string }, rider: number[], now: number, step: number, roots: THREE.Object3D[], clock: number, future: () => number[]): unknown };
+  const root = scene(thing('b', [0, 0, 0], [.5, 1.1, 1.75]), thing('c', [20, 0, 0], [.5, 1.1, 1.75])); root.traverse((o) => { o.userData.cameraTransparent = true; });
+  for (const [x, id, now] of [[0, 'b', 10], [0, 'b', 12], [20, 'c', 14]] as const) cam.riderShot(at(x, id), [x, 0, 0], now, .03, [root], now, () => []);
+  assert.equal(cam.rideFrom, 14); assert.equal(cam.halted(at(20, 'c'), 'a', 14, false), false); assert.equal(cam.halted(at(20, 'c'), 'a', 16.5, false), false);
 });

@@ -46,11 +46,12 @@ export type PlannedMark = { shot: string; reason: string; high: boolean; cut: bo
 
 export type WorldCameraMode = 'broadcast' | 'manual' | 'follow';
 export type CarrierPose = { p: readonly number[]; yaw: number; id?: string };
-/** A body standing in a carrier's basket (within its footprint, at its floor) rides it. */
+/** A body standing in a carrier's basket (within its footprint, at its floor) rides it; of two so near, the one it is nearest to. */
 export function ridingCarrier(p: readonly number[], carriers: readonly CarrierPose[]): CarrierPose | null {
   const { length, width, height } = BALLOON.basket, reach = Math.hypot(length, width) / 2 + .15;
-  for (const c of carriers) if (Math.hypot(p[0] - c.p[0], p[2] - c.p[2]) <= reach && p[1] > c.p[1] - .4 && p[1] < c.p[1] + height) return c;
-  return null;
+  let best: CarrierPose | null = null, near = reach;
+  for (const c of carriers) { const d = Math.hypot(p[0] - c.p[0], p[2] - c.p[2]); if (d <= near && p[1] > c.p[1] - .4 && p[1] < c.p[1] + height && (!best || d < near)) { best = c; near = d; } }
+  return best;
 }
 /** The water at a place: how high it stands and the ground under it (m); null where there is none or the page cannot say. */
 export type WaterAt = (x: number, z: number) => { level: number; ground: number } | null;
@@ -479,7 +480,7 @@ export class WorldBroadcast {
     const started = performance.now();
     this.staged = null; this.framing = null;
     // (who gets off a ride and on again rides anew, whoever is shown meanwhile)
-    if (this.halt) { const p = frame[this.halt.who]?.p; if (!p || ridingCarrier(p, this.hints?.().carriers ?? [])?.id !== this.halt.of) this.halt = null; }
+    if (this.halt) this.gotOff(frame[this.halt.who]?.p, this.hints?.().carriers ?? []);
     let shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots), steady = false;
     // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
     const framing = this.framing as Framing | null;
@@ -811,6 +812,8 @@ export class WorldBroadcast {
     const on = this.ride?.of === c.id ? this.ride : null; this.halt!.small ||= !!on?.small;
     return !(staying && on) && this.halt!.small && now - Math.max(this.halt!.since, on ? this.rideFrom : -Infinity) >= NEAR.halt;
   }
+  /** (a picture without its rider or without the ride says nothing) */
+  private gotOff(p: readonly number[] | undefined, carriers: readonly CarrierPose[]) { const h = this.halt; if (h && p && carriers.some((c) => c.id === h.of) && ridingCarrier(p, carriers)?.id !== h.of) this.halt = null; }
   private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
   /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */
   private smallRide(c: CarrierPose, rider: readonly number[], now: number, clock: number, roots: readonly THREE.Object3D[], future: () => readonly number[]): CameraPose | 'soon' | null {
