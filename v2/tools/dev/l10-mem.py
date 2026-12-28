@@ -13,7 +13,7 @@ s=s[:i]+r"""
 import { spawn as go } from 'node:child_process';
 const most = new Map(); let polls = 0, seen = 0;
 const poll = () => { polls++; for (const p of readdirSync('/proc')) { if (!/^\d+$/.test(p)) continue; try {
-  const c = readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); if (!/worldd$/.test(c[0]) || !['try', 'serve'].includes(c[1])) continue;
+  const c = readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); if (!(/worldd$/.test(c[0]) && c[1] === 'serve') && !(c[1] === 'try' && /^\d+$/.test(c[2] ?? ''))) continue;
   const st = readFileSync(`/proc/${p}/status`, 'utf8'), n = (k) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(st)?.[1] ?? 0); const was = most.get(p) ?? { what: c.slice(1, 3).join(' '), hwm: 0, data: 0 };
   if (c[1] === 'try') seen++; most.set(p, { what: c[1] === 'try' ? c.slice(1, 3).join(' ') : 'serve', hwm: Math.max(was.hwm, n('VmHWM')), data: Math.max(was.data, n('VmData')) });
 } catch { /* it ended */ } } };
