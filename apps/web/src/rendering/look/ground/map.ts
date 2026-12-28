@@ -113,7 +113,7 @@ const CORNERS = 600_000, STRIPS = 4;
 /** Metres the camera's square may go on before the wide land is laid out again round it. */
 const FAR_STEP = FAR / 8;
 
-/** Has the camera been put elsewhere since the last frame, a cut and not a way gone? No walk or flight goes so far in one frame. */
+/** Has the camera come so far since the last frame that the square round it is another? A cut does, and a long flight at few frames a second, in each of them. */
 export const leapt = (from: THREE.Vector3, to: THREE.Vector3, square: number) => from.distanceTo(to) > square / 4;
 
 /** The pictures are made a piece a frame, beside the ones in use, and change places with them when they are done. All
@@ -161,7 +161,7 @@ export class GroundMap {
     if (this.work) this.farOld = true; // the wide picture may have been given up half way
     this.atOnce = atOnce; this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
-  /** The next piece, or all of them (`atOnce`) up to one that lacks a program, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
+  /** The next piece, or all of them (`atOnce`) up to one that lacks a program or that a busy driver has to wait for, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
   step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; let on = this.atOnce; this.whole = (draw, needed, small) => { const all = whole(draw, needed, small); on &&= all; return all; }; try { this.notes.step(until); do if (this.work?.next().done) this.work = null; while (on && this.work); } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));

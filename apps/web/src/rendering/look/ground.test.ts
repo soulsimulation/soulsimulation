@@ -364,14 +364,19 @@ void test('after a cut the pictures from above are made in one step, up to one t
   begin(5000, true); let turn = 0; map.step(Infinity, (draw) => { draw(); return ++turn !== 3; }); assert.deepEqual([turn, map.drawing, map.version], [3, true, 3], 'the driver has not got a program: not asked again in the same frame');
   map.step(); assert.deepEqual([map.version, map.region?.x], [4, 5000]); map.dispose();
 });
-void test('the ground is there in the first picture after a cut from far away; one who walks or turns gets the next square a piece a frame', () => {
-  const frame = lookFrames().find((f) => f.id === 'ground')!, { renderer } = counting(), scene = new THREE.Scene(), land = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ name: 'land' })); land.name = 'land'; scene.add(land); scene.updateMatrixWorld(true);
+void test('the ground is there in the first picture after a cut from far away, and where a fast flight ends; one who walks gets the next square a piece a frame', () => {
+  const frame = lookFrames().find((f) => f.id === 'ground')!, { seen, renderer } = counting(), scene = new THREE.Scene(), land = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ name: 'land' })); land.name = 'land'; scene.add(land); scene.updateMatrixWorld(true);
   const record = resolveLook('full', { ground: { of: ['land'], own: 1 } }), camera = new THREE.PerspectiveCamera(), sun = new THREE.DirectionalLight(); sun.position.set(0, 10, 0); let changed = true;
   const draw = () => { camera.updateMatrixWorld(true); frame.frame!({ renderer, scene, camera, record, tier: 'full', changed, light: { sun, hemi: new THREE.HemisphereLight() }, target: new THREE.Vector3(), shot: false, whole: (work: () => void) => { work(); return true; } } as unknown as LookFrameContext); changed = false; };
   const shown = () => groundUniforms.uGroundRegion.value.x, over = () => Math.abs(shown() - camera.position.x) <= 72; camera.position.set(0, 1.7, 0); let n = 0; for (; n < 60 && !groundUniforms.uGroundColour.value; n++) draw(); assert.ok(n > 8 && n < 60, `${n}`); assert.ok(over());
   camera.position.x = 1500; draw(); assert.ok(over(), `the first picture after it: ${shown()}`);
   camera.position.x = 0; draw(); assert.ok(over(), 'and back at once, while the page is still at its notes');
-  for (let i = 0; i < 400; i++) { draw(); } const was = shown(); let late = 0; for (; camera.position.x < 90; camera.position.x += 0.5) { const at = shown(); draw(); if (shown() !== at) late = camera.position.x; }
+  // a flight so fast that each frame comes far: all at once in its first two frames and where it ends
+  for (let i = 0; i < 60; i++) draw(); let whole = 0; for (let i = 0; i < 12; i++) { camera.position.x += 100; const n = seen.drawn; draw(); if (seen.drawn - n > 8) whole++; } assert.equal(whole, 2); draw(); assert.ok(over(), `where it ended: ${shown()}`);
+  camera.position.x = 0; draw(); assert.ok(over());
+  // a cut to where they are shown leaves nothing behind for the walk after it
+  for (let i = 0; i < 400; i++) { draw(); } camera.position.y += 90; draw(); camera.position.y -= 90; draw(); const was = shown();
+  let late = 0; for (; camera.position.x < 90; camera.position.x += 0.5) { const at = shown(); draw(); if (shown() !== at) late = camera.position.x; }
   assert.ok(late > 60 && shown() !== was, `on foot some frames after the 56 m: ${late}`);
   const undo = frame.start!({ scene } as unknown as LookFrameContext); if (undo) undo(); assert.equal(groundUniforms.uGroundColour.value, null);
 });
