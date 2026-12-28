@@ -75,7 +75,7 @@ export class Scenes {
   at(h: Pick<Happenings, 'now' | 'over'>, t: number, bodies: readonly SceneBody[]): Scene[] {
     const n = bodies.length, level = new Float64Array(n), stir = new Float64Array(n).fill(-Infinity), spoke = new Float64Array(n).fill(-Infinity), news = new Float64Array(n).fill(-Infinity), kin = new Map<number, Set<string>>(), soon = new Set<number>(), joint = new Uint8Array(n), walks = new Uint8Array(n);
     /** When each last stirred; last made a movement too short to count by itself; and all their movements of late. */
-    const life = new Float64Array(n).fill(-Infinity), short = new Float64Array(n).fill(-Infinity), moved: Span[][] = bodies.map(() => []), starts = new Uint8Array(n), acts = new Uint8Array(n), lives = (i: number, at: number) => { if (at <= t && at > life[i]) life[i] = at; };
+    const life = new Float64Array(n).fill(-Infinity), short = new Float64Array(n).fill(-Infinity), moved: Span[][] = bodies.map(() => []), starts = new Uint8Array(n), works = new Uint8Array(n), acts = new Uint8Array(n), lives = (i: number, at: number) => { if (at <= t && at > life[i]) life[i] = at; };
     const up = new Int32Array(n), size = new Int32Array(n).fill(1), index = new Map<string, number>(), begun: (Begun & { of: number })[] = [], until = new Float64Array(n), ends = new Float64Array(n);
     for (let i = 0; i < n; i++) { index.set(bodies[i].node, i); up[i] = i; level[i] = bodies[i].asleep ? DOING.asleep : bodies[i].ride ? DOING.does : DOING.idle; if (level[i] >= DOING.does) ends[i] = Infinity; }
     const root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
@@ -149,7 +149,7 @@ export class Scenes {
       } else if (x.what === 'act') {
         const on = x.begun !== null && began <= t;
         for (const i of who) {
-          raise(i, on && !brief ? DOING.does : DOING.way); goes(i, known(x)); heard(i, on ? began : s(x.since)); if (on && bodily(x)) if (!brief) lives(i, t); else if (known(x) - began >= BRIEF) starts[i] = 1;
+          raise(i, on && !brief ? DOING.does : DOING.way); goes(i, known(x)); heard(i, on ? began : s(x.since)); if (on && bodily(x)) if (!brief) { lives(i, began); works[i] = 1; } else if (known(x) - began >= BRIEF) starts[i] = 1;
           if (on && !brief && Number.isFinite(began)) begun.push({ id: x.id, at: began, who: [bodies[i].id], target: x.target, together: false, talk: false, of: i });
         }
       } else if (x.what === 'talk') together(who, DOING.does, x, s(x.since));
@@ -166,6 +166,8 @@ export class Scenes {
         if (crew.more && at.length > 1) begun.push({ id: x.id, at: crew.at, who: at.map((i) => bodies[i].id), target: null, together: true, talk: false, of: at[0] });
       }
     }
+    // one at work is busy by what is seen to move, a short movement too, not by how long the act goes on: after its first touch most only wait (a workbench, an easel)
+    for (let i = 0; i < n; i++) if (works[i] && !joint[i]) lives(i, short[i]);
     for (const i of said) if (!joint[i] && !walks[i]) {
       let k = -1, d = NEAR;
       for (let j = 0; j < n; j++) if (j !== i && !walks[j] && !bodies[j].asleep) { const e = far(i, j); if (e <= d) { d = e; k = j; } }

@@ -289,6 +289,16 @@ test('one who sits at a thing is busy by what they do, not by what the thing is 
   }
 });
 
+test('one at a bench who touches it once and then only stands there is left like any still scene, however long the act goes on; with a blow every few seconds they are stayed with', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [80, 0], cid: [160, 0] }, touch = (t: number): Fact => ({ what: 'move', who: ['ann'], from: t, end: t + 1, limbs: ['souls:hand-left'] });
+  for (let seed = 1; seed <= 10; seed++) for (const more of [[], [works('bob', -100, 200, 'easel')]]) {
+    // (the act begins while they are on screen: nobody else is lively before)
+    const on = (touches: number[]) => watch({ souls, facts: [{ ...works('ann', 0, 60, 'bench'), still: true }, ...touches.map(touch), ...more.map((f) => ({ ...f, from: 4, begun: 4 }))], views: 3 }, seed, 60);
+    const once = on([0]), first = once.findIndex((s) => s.who === 'ann'), left = (once[first + 1]?.at ?? 60) - Math.max(once[first].at, 1); assert.ok(left >= 6 && left <= 8 + RULES.still[1] + .5, `seed ${seed}: ${left}, ${list(once)}`);
+    const blows = on(every(5, 0, 60)), from = blows.findIndex((s) => s.who === 'ann'); assert.ok((blows[from + 1]?.at ?? 60) - blows[from].at >= 25, `seed ${seed}: ${list(blows)}`);
+  }
+});
+
 test('lively is what moves or is said, whatever it is called: a circle that only looks on, sits together or shifts in its seats is still; dancers, a teller, and who works are not', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [81, 0], eve: [160, 0], fay: [240, 0] }, who = ['ann', 'bob'], sit: Fact = { ...activity(who, -100, 400), still: true }, move = (id: string, from: number, end: number, limbs?: string[]): Fact => ({ what: 'move', who: [id], from, end, ...(limbs ? { limbs } : {}) });
   const first = (facts: Fact[], seed: number) => { const on = watch({ souls: { ann: souls.ann, bob: souls.bob, eve: souls.eve, fay: souls.fay }, facts, views: 3 }, seed, 40); return on[0].who === 'ann+bob' ? on[1]?.at ?? Infinity : NaN; };

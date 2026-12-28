@@ -4,7 +4,7 @@ import type { WorldFacts } from '../src/camera/world-facts.ts';
 import type { World } from '../src/camera/directors/newsroom.ts';
 
 /** `end`: when it is over; `known`: told beforehand; `quiet`: a talk that fell silent (nobody said that it is over). */
-export type Fact = { what: What; who: string[]; from: number; end?: number; begun?: number; target?: string; known?: boolean; quiet?: boolean; /** An activity in which nobody moves. */ still?: boolean; limbs?: string[] };
+export type Fact = { what: What; who: string[]; from: number; end?: number; begun?: number; target?: string; known?: boolean; quiet?: boolean; /** An act or activity in which nobody moves. */ still?: boolean; limbs?: string[] };
 export type Spot = readonly [number, number];
 export type Town = { souls: Record<string, Spot>; facts: Fact[]; views?: number; /** In a thing that moves. */ in?: Record<string, string> };
 export const S = 1e6;
@@ -19,8 +19,8 @@ export const activity = (who: string[], from: number, end?: number): Fact => ({ 
 export const works = (who: string, from: number, end: number, target: string): Fact => ({ what: 'act', who: [who], from, begun: from, end, target });
 
 export function world(town: Town): World {
-  // (in an activity everybody moves, from its start to its end)
-  const moves = town.facts.flatMap((f) => f.what === 'activity' && !f.still && f.begun !== undefined ? f.who.map((id): Fact => ({ what: 'move', who: [id], from: f.begun!, end: f.end })) : []);
+  // (in an act and an activity everybody moves, from its start to its end)
+  const moves = town.facts.flatMap((f) => (f.what === 'activity' || f.what === 'act') && !f.still && !f.limbs && f.begun !== undefined ? f.who.map((id): Fact => ({ what: 'move', who: [id], from: f.begun!, end: f.end })) : []);
   const all = [...town.facts, ...moves].map((f, i): { h: Happening; f: Fact } => ({ f, h: { id: `f${i}`, what: f.what, name: null, who: f.who, ...(f.limbs ? { limbs: f.limbs } : {}), target: f.target ?? null, since: f.from * S, begun: f.begun === undefined ? null : f.begun * S, ends: { sure: 'open', at: null, by: null }, ended: null } }));
   const told = (t: number, { h, f }: { h: Happening; f: Fact }): Happening => {
     const end = f.end === undefined ? null : f.end * S;
