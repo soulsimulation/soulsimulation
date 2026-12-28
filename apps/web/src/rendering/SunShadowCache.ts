@@ -40,6 +40,7 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
   if (last.half !== now.half || last.mapSize !== now.mapSize) return 'box';
   const [ax, ay, az] = last.dir, [bx, by, bz] = now.dir;
   const cos = (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz));
+  if (!last.exact !== !now.exact) return 'town';
   if (now.exact ? ax !== bx || ay !== by || az !== bz : !(cos >= Math.cos(BAKE_SUN_DEGREES * Math.PI / 180))) return 'sun';
   const room = (BAKE_MARGIN_TEXELS - BAKE_PAD_TEXELS) * (2 * now.half / now.mapSize);
   const [rx, ry, rz, ux, uy, uz] = lightAxes(last.dir), dx = now.cx - last.cx, dy = now.cy - last.cy, dz = now.cz - last.cz;
