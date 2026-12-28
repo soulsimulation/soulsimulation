@@ -1,4 +1,4 @@
-# Trial, never merged (#11615): main as it is; a Soul leaves a body and joins as a person.
+# Trial, never merged (#11615): a worn body of no bytes reads as none; the kit writes bytes.
 name: trial l4 rejoin
 on: { push: { branches: [trial/l4-rejoin] } }
 permissions: { contents: read }
@@ -17,4 +17,12 @@ jobs:
       - name: format
         run: |
           cargo fmt --all; echo PATCH-BEGIN; git diff; echo PATCH-END
-      - run: cargo test --locked -p worldd --test wear comes_back
+      - run: cargo test --locked -p skills --lib wear
+      - run: cargo test --locked -p worldd --test wear
+        if: always()
+      - run: cargo test --locked -p worldd --lib worn
+        if: always()
+      - run: cargo clippy --locked -p skills -p worldd -p replica --all-targets -- -D warnings
+        if: always()
+      - run: rustup target add wasm32-unknown-unknown && cargo clippy --locked -p replica --lib --target wasm32-unknown-unknown -- -D warnings
+        if: always()

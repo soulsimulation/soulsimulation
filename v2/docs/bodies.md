@@ -767,6 +767,10 @@ never keeps it out: with a body that is no longer among the world's it is born a
 where Souls arrive in the usual size with its look, and the join's receipt says so (`souls:worn-gone`). Retiring a Soul
 for good erases its records; a fork reads none of its parent's.
 
+So a Soul gets out of a body it wears by leaving and joining with a look and a body of no bytes (#11615; the client's
+`look set <look> --rejoin`): it is born a person, also where the world names a body for it, and its new body never had
+field 32. A field 32 of no bytes reads as none (`skills::wear::worn`, and on the page); no world writes it yet.
+
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.
 It is written only by the Soul's own `life:look` (parameter 1: the params' bytes, one JSON object of at most 2 KiB), one
