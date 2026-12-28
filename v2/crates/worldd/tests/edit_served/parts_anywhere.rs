@@ -452,6 +452,11 @@ pub(super) fn goes_up_beside(
                 says = now;
             }
         }
+        for l in server.lines.try_iter() {
+            if l.contains("is not done yet: ") || l.contains("panicked") {
+                eprintln!("{tag}: {l}");
+            }
+        }
         if leaves_at.is_some_and(|n| set >= n) {
             leaves_at = None;
             let got = hands[0].act("activity:leave", build, BTreeMap::new());
