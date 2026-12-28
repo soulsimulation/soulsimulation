@@ -247,13 +247,15 @@ fn eden_boats_and_the_ways_they_have() {
 
 /// #11552: Eden's rounds, a lap of the longest and a minute: who turns off its round or waits, how many entries an hour that
 /// is, and what a look at everything afloat takes. As they are; then with a boat 40 m long across each round, that nobody
-/// gets round: every look looks for a way in vain.
+/// gets round: every look looks for a way in vain. Then two boats that meet in the canal, each on its way home from beside
+/// the other's berth: both come home.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file"]
 fn eden_rounds_and_what_a_look_takes() {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest};
     use replica::rules::json::{self, Value as Json};
-    use replica::schedule::F_COURSE;
+    use replica::schedule::{F_COURSE, F_STEER};
+    use sim::courses::punts;
     use replica::schedule::course::{Course, Shape};
     use worldd::hulls::{About, gives_way};
     let mut entries = Vec::new();
@@ -277,7 +279,11 @@ fn eden_rounds_and_what_a_look_takes() {
     let facts = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
     let facts = std::fs::read_to_string(facts).unwrap();
     let facts = worldd::courses::facts(&facts, &entries, |_| ()).unwrap();
-    for shut in [false, true] {
+    for (n, what) in ["as they are", "each round shut", "two home in the canal"]
+        .into_iter()
+        .enumerate()
+    {
+        let (shut, canal) = (n == 1, n == 2);
         let im = import_eden::load(&facts).expect("Eden loads");
         let log = Header::read(&im.log.0).unwrap();
         let ground = im.nodes["ground"];
@@ -309,6 +315,56 @@ fn eden_rounds_and_what_a_look_takes() {
             let part = Part::of_effects(log.hash().to_bytes(), effects).unwrap();
             live.apply(&log, &part).unwrap();
         };
+        let set = |live: &replica::tree::Tree, node, fields: Vec<(u64, replica::encode::Value)>| {
+            let changes = fields.into_iter().map(|(field, to)| ChangeRec {
+                change: Change::Set {
+                    node,
+                    field,
+                    to,
+                    by: None,
+                },
+                rest: Rest::new(),
+            });
+            Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: live.node(live.handle(node).unwrap()).unwrap().audience(),
+                    node,
+                },
+                body: Body::Changes(changes.collect()),
+                events: None,
+                rest: Rest::new(),
+            }
+        };
+        let mut homeward = Vec::new();
+        if canal {
+            let rows = json::parse(&facts).unwrap();
+            let rows = rows.get("things").and_then(Json::arr).unwrap();
+            for (name, z) in [
+                ("land-canal-canoe-north", -7_000_000),
+                ("canal-narrowboat-1", 41_000_000),
+            ] {
+                let row = (rows.iter()).find(|r| r.get("name").and_then(Json::str) == Some(name));
+                let id = im.nodes[row.expect(name).get("id").and_then(Json::str).unwrap()];
+                let (_, _, own) = all.iter().find(|(boat, ..)| *boat == id).expect(name);
+                let home = own.stations[0].at;
+                let from = replica::pose::Vec3::new(home.x, home.y, z);
+                let way = punts::once_through(from, &[(home, 0)], 0, punts::ROWING).unwrap();
+                let steer = punts::Steer {
+                    by: im.nodes["world"],
+                    own: own.clone(),
+                    left: 0,
+                    wake: vec![home],
+                };
+                let fields = vec![(F_COURSE, way.to_value()), (F_STEER, steer.to_value())];
+                let put = set(&live, id, fields);
+                write(&mut live, vec![put]);
+                homeward.push((id, name, own.clone()));
+            }
+        }
         if shut {
             let long = "eden:rowing_boat";
             let kind = kinds.iter_mut().find(|(k, _)| k == long).unwrap();
@@ -323,28 +379,7 @@ fn eden_rounds_and_what_a_look_takes() {
                 let mid = replica::pose::Vec3::new((a.x + b.x) / 2, a.y, (a.z + b.z) / 2);
                 let mut lies = berth.clone();
                 lies.stations.iter_mut().for_each(|s| s.at = mid);
-                let change = Change::Set {
-                    node: *boat,
-                    field: F_COURSE,
-                    to: lies.to_value(),
-                    by: None,
-                };
-                let put = Effect {
-                    envelope: Envelope {
-                        sequence: 0,
-                        at: 0,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience: live.node(live.handle(*boat).unwrap()).unwrap().audience(),
-                        node: *boat,
-                    },
-                    body: Body::Changes(vec![ChangeRec {
-                        change,
-                        rest: Rest::new(),
-                    }]),
-                    events: None,
-                    rest: Rest::new(),
-                };
+                let put = set(&live, *boat, vec![(F_COURSE, lies.to_value())]);
                 write(&mut live, vec![put]);
             }
         }
@@ -378,7 +413,7 @@ fn eden_rounds_and_what_a_look_takes() {
             all.len(),
             rounds.len(),
             ends / 1_000_000,
-            if shut { "each round shut" } else { "as they are" },
+            what,
             took[took.len() / 2],
             took[took.len() * 99 / 100],
             took[took.len() - 1]
@@ -393,6 +428,12 @@ fn eden_rounds_and_what_a_look_takes() {
                 n * 3_600_000_000 / ends
             );
             assert!(shut || (n == 0 && as_it_was), "it keeps its round");
+        }
+        for (id, name, own) in &homeward {
+            let at = on(&live, *id).unwrap();
+            let home = at.stations == own.stations;
+            println!("{name}: {:?} entries; home: {home}", wrote.get(id));
+            assert!(home, "it lies at its berth again: {at:?}");
         }
     }
 }
