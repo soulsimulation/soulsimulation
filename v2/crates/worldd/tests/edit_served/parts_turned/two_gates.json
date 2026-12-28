@@ -1,0 +1,51 @@
+{
+ "format": "souls-entry/1",
+ "kind": "atelier:two_gates",
+ "owner": "thing",
+ "slots": {
+  "gate_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:gate"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    -1500
+   ]
+  },
+  "gate_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:wicket"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    1500
+   ],
+   "turn_mdeg": 180000
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   1900,
+   3100,
+   3200
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ }
+}

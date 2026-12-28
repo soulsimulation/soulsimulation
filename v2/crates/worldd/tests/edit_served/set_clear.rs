@@ -8,6 +8,12 @@ const GATEWAY: Plan = Plan {
     hash: "5f4eac77b254c265e8dbf39d6696a2d6b8799dcf378198b48b506607bfa7b03f",
 };
 
+/// The same without the lintels, its two gates of two kinds.
+const TWO_KINDS: Plan = Plan {
+    file: "../../v2/crates/worldd/tests/edit_served/parts_turned/two_gates",
+    hash: "ac9f572322541e3c6fa047c1c4d9aeeb9d4b3ab26ab0a362ddd34129a7d084ab",
+};
+
 /// The pile of a rack of two bays and two storeys, 43 parts, as six met it on 28 December 2026: the boards at the other end
 /// than usual, and all but the frames a little shifted and turned.
 const PILE: [(&str, Lies); 43] = [
@@ -79,28 +85,81 @@ fn i9242_a_rack_goes_on_from_a_pile_where_its_frames_lie_in_each_others_way() {
     assert!(came.set >= 4, "{came:?}");
 }
 
-/// The gateway's gates, `parts`, with a stool on the ground of each place that lies at one of `stools`, mm along z.
-fn gates(tag: &str, parts: &[(&str, Lies)], stools: &[i64]) -> Came {
+/// The gates of `plan`, `parts`, with a stool on the ground of each place that lies at one of `stools`, mm along z, in a
+/// world with the switches `env`.
+fn gates(
+    tag: &str,
+    plan: Plan,
+    parts: &[(&str, Lies)],
+    (stools, env): (&[i64], &[(&'static str, &'static str)]),
+    enough: usize,
+) -> Came {
     let stool = |z: &i64| ("eden:stool", (850, *z, 0));
     let beside = Beside {
         things: stools.iter().map(stool).collect(),
+        // With no ground a crew holds its part for a minute and a half first: time for what comes after it.
+        until: (!env.is_empty()).then_some(150),
         ..Beside::default()
     };
-    let crew = Crew::of(vec![USUAL; 5]);
-    goes_up_beside(tag, GATEWAY, &lay(parts), &crew, &beside, 1)
+    let mut crew = Crew::of(vec![USUAL; 5]);
+    crew.env = env.to_vec();
+    let came = goes_up_beside(tag, plan, &lay(parts), &crew, &beside, enough);
+    eprintln!("{tag}: {came:?}");
+    came
 }
 
-/// A gate lies across the ground of the first place, a stool on that of the second, and the crew comes with the other
-/// gate. It would tip there, and is set down clear of it: then the gate that lies there goes up.
+/// Two gates lie side by side across the ground of the first place, a stool on that of the second. The first that is
+/// brought there tips on the other. It is set down clear of that ground: then the other one goes up.
 #[test]
 fn i9242_a_gate_that_would_tip_is_set_down_clear_of_where_the_other_goes_up() {
     let parts = [
-        ("gate_1", (-7_500, -5_000, 0)),
-        ("gate_2", (1_500, -4_000, 0)),
+        ("gate_1", (-1_650, -4_000, 0)),
+        ("gate_2", (1_650, -4_000, 0)),
     ];
-    let came = gates("clear-gates", &parts, &[3_000]);
+    let came = gates("clear-gates", GATEWAY, &parts, (&[3_000], &[]), 1);
     assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
     assert!(came.set >= 1, "{came:?}");
+}
+
+/// Two gates of two kinds, so that neither will do for the other's place, and each lies on the other's ground. The one
+/// that tips first is not carried back there, and both go up.
+#[test]
+fn i9242_two_gates_on_each_others_ground_do_not_go_to_and_fro() {
+    let parts = [
+        ("gate_1", (1_500, 4_000, 0)),
+        ("gate_2", (1_500, -4_000, 0)),
+    ];
+    let came = gates("clear-two-kinds", TWO_KINDS, &parts, (&[], &[]), 2);
+    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert_eq!(came.set, 2, "{came:?}");
+}
+
+/// A gate from the ground of its own place would tip there on a stool, and there is no free ground near. Its crew looks
+/// farther off by itself, before the build has to say that it gets no further.
+#[test]
+fn i9242_with_no_ground_near_a_gate_that_would_tip_goes_farther_off() {
+    let parts = [("gate_1", (-1_500, -4_000, 0))];
+    let env = [("WORLDD_TEST_NO_GROUND", "near")];
+    let came = gates("clear-far", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
+    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert!(came.lifted >= 2, "{came:?}");
+    assert!(!came.told.contains_key("member.backs-out"), "{came:?}");
+}
+
+/// The same with no free ground near or far. The crew holds it until it is plain that it gets no further, then carries it
+/// back all the same, and lets go of it.
+#[test]
+fn i9242_with_no_ground_anywhere_a_gate_goes_back_to_its_places_own() {
+    let parts = [("gate_1", (-1_500, -4_000, 0))];
+    let env = [("WORLDD_TEST_NO_GROUND", "all")];
+    let came = gates("clear-back", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
+    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    // Which of the two it says goes by whether the build's own look or a refused set-down found the way.
+    let stuck = ["member.backs-out", "member.nothing-done"];
+    let stuck = stuck.iter().any(|n| came.told.contains_key(*n));
+    assert!(stuck, "SETUP: {came:?}");
+    // Let go of, or nobody could take it up again.
+    assert!(came.lifted >= 2, "{came:?}");
 }
 
 /// Only one gate, and a stool where it is laid down for either place. Nobody moves the stools: the build says until when
@@ -108,9 +167,9 @@ fn i9242_a_gate_that_would_tip_is_set_down_clear_of_where_the_other_goes_up() {
 #[test]
 fn i9242_a_build_with_nothing_else_to_do_tries_again_by_itself() {
     let parts = [("gate_1", (-6_000, 0, 0))];
-    let came = gates("clear-alone", &parts, &[-3_000, 3_000]);
+    let came = gates("clear-alone", GATEWAY, &parts, (&[-3_000, 3_000], &[]), 1);
     assert_eq!(came.set, 0, "SETUP: {came:?}");
     // Once for each place, and then again.
     assert!((3..=6).contains(&came.lifted), "{came:?}");
-    assert!(came.says.contains(" passed"), "{came:?}");
+    assert!(came.by_time >= 1, "{came:?}");
 }

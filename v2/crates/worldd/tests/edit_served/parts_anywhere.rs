@@ -93,6 +93,8 @@ pub(super) struct Came {
     pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
     pub(super) released: usize,
+    /// How often it said that it waits for a time to pass.
+    pub(super) by_time: usize,
 }
 
 /// What else there is about a plan: things that belong to none of its places (each its kind and where it lies), and
@@ -433,6 +435,10 @@ pub(super) fn goes_up_beside(
             first: first.clone(),
             lifted,
             released,
+            by_time: (said.iter())
+                .filter(|(words, _)| words.contains(" has passed") || words.contains(" have passed"))
+                .map(|(_, n)| n)
+                .sum(),
         };
         if set >= enough || again {
             assert_eq!(again, beside.again, "SETUP: a part carried aside");

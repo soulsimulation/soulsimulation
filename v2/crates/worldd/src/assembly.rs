@@ -1607,6 +1607,9 @@ struct Skipped {
     /// #9242: whether it is tried again for the time that passes only because its build had nothing else to go on with
     /// ([`Assembly::goes_by_time`]): as seldom as one like that.
     alone: bool,
+    /// #9242: what lay in the way and a crew of its own build has had in its hands since. Put back where it lay, it has not
+    /// moved ([`put_back`]).
+    had: std::collections::BTreeSet<Id>,
 }
 
 impl Skipped {
@@ -1770,6 +1773,14 @@ pub(crate) fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
     let n = tree.node(tree.handle(thing)?)?;
     let p = n.place()?;
     Some((n.parent(), n.slot(), p.position, p.orientation))
+}
+
+/// #9242: whether a thing that lay at `was` lies there again `now`, as near as a crew puts it back.
+fn put_back(now: Option<Rested>, was: Option<Rested>) -> bool {
+    now.zip(was).is_some_and(|(now, was)| {
+        let off = sim::reach::flat([now.2.x, now.2.z], [was.2.x, was.2.z]);
+        (now.0, now.1) == (was.0, was.1) && off <= sim::activity::carry::ORIGIN_NEAR
+    })
 }
 
 /// A crew that holds its part and has a carrier still on its way to its place by it (#8717): since when, and what the
@@ -8363,6 +8374,7 @@ impl Assembly {
                 amid: Vec::new(),
                 stays: false,
                 alone: false,
+                had: std::collections::BTreeSet::new(),
             },
         );
         refusal
@@ -8440,6 +8452,7 @@ impl Assembly {
             stepped: false,
             stays: false,
             alone: false,
+            had: std::collections::BTreeSet::new(),
         };
         self.skipped.insert((plan, slot), skipped);
         refusal
@@ -8514,10 +8527,17 @@ impl Assembly {
         }
     }
 
-    /// #9242: a build of `plan` has nothing to go on with but `open` places. Where it passes some of them over and none of
-    /// those is tried again for the time that passes, one is from `now` on, the one that was so the fewest times: a minute
-    /// on, and each time that changed nothing longer ([`minutes_after`]). Nobody else may ever be there to move what is
-    /// waited for. What that place says then.
+    /// #9242: whether a place of `plan` is passed over with no time after which it is tried again, and none is for want of
+    /// anything else to go on with.
+    pub(crate) fn has_untimed(&self, plan: Id) -> bool {
+        let mut of = self.skipped.range((plan, 0)..=(plan, u64::MAX));
+        of.clone().all(|(_, s)| !s.alone) && of.any(|(_, s)| s.again.is_none())
+    }
+
+    /// #9242: a build of `plan` has nothing to go on with but `open` places. Where it passes some of them over until
+    /// something changes and none of those is on this clock yet, one is from `now` on, the one that was so the fewest
+    /// times: a minute on, and each time that changed nothing longer ([`minutes_after`]). Nobody else may ever be there to
+    /// move what is waited for. What that place says then.
     pub(crate) fn goes_by_time(
         &mut self,
         plan: Id,
@@ -8525,10 +8545,11 @@ impl Assembly {
         now: Micros,
     ) -> Option<Refusal> {
         let of = self.skipped.range((plan, 0)..=(plan, u64::MAX));
-        let of = of.filter(|((_, slot), _)| open.contains(slot));
-        if of.clone().any(|(_, s)| s.again.is_some()) {
+        // One that is timed for a reason of its own, somebody who stands there, says nothing of the others.
+        if of.clone().any(|(_, s)| s.alone) {
             return None;
         }
+        let of = of.filter(|((_, slot), s)| open.contains(slot) && s.again.is_none());
         let round = |place: &(Id, u64)| self.rounds.get(place).copied().unwrap_or(0);
         let (rounds, place) = of.map(|(place, _)| (round(place), *place)).min()?;
         let minutes = minutes_after(rounds);
@@ -8672,6 +8693,9 @@ impl Assembly {
     /// to a place it is named for, or lay about, is open.
     pub(crate) fn lifted(&mut self, plan: Id, part: Id) {
         for (_, s) in self.skipped.range_mut((plan, 0)..=(plan, u64::MAX)) {
+            if s.also.iter().any(|(t, _)| *t == part) {
+                s.had.insert(part);
+            }
             if let Some(about) = &mut s.about {
                 about.lifted(part);
                 s.lifted |= s.thing.is_some_and(|(t, _)| t == part);
@@ -8724,11 +8748,11 @@ impl Assembly {
                 });
             // #6503: each of the things a part would tip over there counts by itself. One that a crew of this build has in
             // its hands does not: the place is open to that one ([`Assembly::skipped_with`]), and were it opened to all,
-            // two parts each in the other's way would be carried there in turns for good.
+            // two parts each in the other's way would be carried there in turns for good. Nor does one they put back.
             let ours = |now: Option<Rested>| now.and_then(crew).is_some_and(|(p, _)| p == plan);
             let also = (s.also.iter()).any(|(t, was)| {
                 let now = rested(tree, *t);
-                now != *was && !ours(now)
+                now != *was && !ours(now) && !(s.had.contains(t) && put_back(now, *was))
             });
             // What is named is one of them there, and counts as they do.
             let named = thing && !s.lifted && s.also.is_empty();
@@ -9173,6 +9197,40 @@ mod tests {
         passed(&mut w, 2, now);
         let said = w.asm.goes_by_time(plan, &open, now).expect("the one");
         assert!(said.detail.contains("or a minute has passed"));
+    }
+
+    /// #9242: a part its own build's crew put back where it lay, a little off, has not moved: the place it lies in the way
+    /// of stays shut. Moved so by anybody else, or put elsewhere by that crew, it has.
+    #[test]
+    fn i9242_a_part_put_back_where_it_lay_opens_no_place() {
+        let world = |x| {
+            let at = Vec3::new(x, 0, 3_000_000);
+            PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor)
+        };
+        for (off, ours, opens) in [
+            (50_000, true, false),
+            (50_000, false, true),
+            (300_000, true, true),
+        ] {
+            let (mut w, then) = (world(8_000_000), world(8_000_000 + off));
+            let (plan, thing) = (w.ground, w.holders[0]);
+            let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+            let reason = Stated {
+                refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
+                tested: Some(Tested::AtRest {
+                    thing: Some(thing),
+                    loose: true,
+                }),
+            };
+            let lies = (&[thing][..], vec![(thing, rested(&w.tree, thing))], None);
+            (w.asm).skip_lying(&w.tree, (plan, 7), reason, joins.clone(), lies, 0);
+            if ours {
+                w.asm.lifted(plan, thing);
+            }
+            (w.asm).retry_skipped(&then.tree, plan, &joins, &|_| None, 1);
+            let open = w.asm.skipped(plan, 7).is_none();
+            assert_eq!(open, opens, "{off} µm off, by its own crew: {ours}");
+        }
     }
 
     #[test]

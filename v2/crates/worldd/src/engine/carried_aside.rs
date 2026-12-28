@@ -9,7 +9,8 @@
 //!   they take ([`Engine::loose_ways`]) and of where the next of them is laid down to be raised ([`Engine::lays`]), for
 //!   it would shut their way there; then bare ground before a place on other things, where it lies too high to be
 //!   stepped over and shuts off its own ends. One that would tip where it is laid down to be raised is set down clear of
-//!   that ground too ([`Clear`]), or the next one brought there would tip on it.
+//!   that ground too ([`Clear`]), or the next one brought there would tip on it. For the same reason none goes back to
+//!   where it lay if a part still to come is laid down there: two parts, each on the other's ground, would go to and fro.
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
 //! - **When.** A crew stopped on its way goes aside once it has held its part there for [`GOES_BY`] more; at once where the
@@ -21,7 +22,7 @@
 //!   of two or more (#11082), at once where somebody beneath was asked aside and keeps that place. With no place, or past
 //!   them, the crew holds, the build says who stands where, and the set-down is asked again each pass, as before.
 //! - **A crew that gets no further** at all, whatever stopped it (#11485, [`super::backs_out`]), looks farther off, and
-//!   for a way of any shape.
+//!   for a way of any shape; also back to where it lay, whatever that ground is for, or nobody could ever let go of it.
 //! - **After it** the part lies free and its place is passed over ([`Engine::passes_over`]) until what stopped it has
 //!   moved: then the build takes the part up again by itself. With nothing else to go on with it does so for the time
 //!   that passes too ([`Engine::tries_again`]): nobody else may be there to move what is waited for.
@@ -399,12 +400,10 @@ impl Engine {
             let new = |w: &Return| !a.went.iter().any(|p| apart(*p, w.front) < RING);
             let here = (first.then(|| self.place_here(tree, b, crew, now)).flatten()).filter(new);
             let stays = here.is_some();
-            let tips_there = tips && refused;
-            // Not where another part for its own place would only tip on it in turn.
-            let goes_back = match tips_there {
-                true => !self.lay_where_it_goes(tree, crew),
-                false => first,
-            };
+            let tips_there = tips && refused && !a.stuck;
+            // Not where another part would only tip on it in turn, while its crew gets on at all.
+            let goes_back =
+                (tips_there || first) && (a.stuck || !self.lay_where_one_goes(tree, crew));
             let back = || {
                 goes_back
                     .then(|| self.place_back_within(tree, b, (crew, first), now, &mut None))
@@ -584,10 +583,16 @@ impl Engine {
     /// something is moved, one of them is tried again after a while as well ([`crate::assembly::Assembly::goes_by_time`]).
     pub(super) fn tries_again(&mut self, tree: &Tree, build: Id, now: Micros) {
         let waits = matches!(self.build_waits.get(&build), Some(BuildWait::Refused(..)));
-        if !waits || self.crew_at_work(tree, build).is_some() {
+        let plan = self.build_parent(tree, build).filter(|_| waits);
+        // (asked first: what is open is read from the whole plan)
+        let untimed = |p: &Id| self.asm.as_ref().is_some_and(|a| a.has_untimed(*p));
+        let Some(plan) = plan.filter(untimed) else {
+            return;
+        };
+        if self.crew_at_work(tree, build).is_some() {
             return;
         }
-        let Some((plan, asm)) = self.build_parent(tree, build).zip(self.asm.as_mut()) else {
+        let Some(asm) = self.asm.as_mut() else {
             return;
         };
         let open = asm.structure().waits(tree, plan).unwrap_or_default();
@@ -708,18 +713,17 @@ impl Engine {
         sim::activity::carry::resting_outline(load, load.lying(at.0).ok()?).ok()
     }
 
-    /// Whether `crew` took its part up from the ground where that is laid down to be raised at its own place.
-    fn lay_where_it_goes(&self, tree: &Tree, crew: Id) -> bool {
+    /// Whether `crew` took its part up from ground where a part is laid down to be raised at an open place, its own too.
+    fn lay_where_one_goes(&self, tree: &Tree, crew: Id) -> bool {
         let read = || {
             let k = self.carries.get(&crew)?;
-            let place = goal_of(tree, crew)?;
-            let node = tree.node(tree.handle(k.board)?)?;
-            let goes = self.lay_at(tree, k.ground, place, plain(node.kind().as_str()))?;
+            let (plan, _) = goal_of(tree, crew)?;
             let from = sim::activity::carry::origin(tree, k.board)
                 .filter(|o| o.frame.node == k.ground)?;
             let lay = k.load.lying((from.position, from.orientation)).ok()?;
             let lay = sim::activity::carry::resting_outline(&k.load, lay).ok()?;
-            Some(sim::activity::carry::overlap(&lay, &goes))
+            let mut goes = self.lays(tree, k.ground, (plan, None)).into_iter();
+            Some(goes.any(|l| sim::activity::carry::overlap(&lay, &l)))
         };
         read().unwrap_or(false)
     }
@@ -750,6 +754,9 @@ impl Engine {
         now: Micros,
         (went, clear): (&[Vec3], Clear),
     ) -> Option<(Return, i64)> {
+        if self.test_no_ground.is_some() {
+            return None;
+        }
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let all = self.bound_crew(tree, k)?.crew;

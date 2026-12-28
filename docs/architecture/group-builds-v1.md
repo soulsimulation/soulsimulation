@@ -165,15 +165,18 @@ build's way out of any stop (#11485, above) goes on with it. Back where it was t
 
 A part that would tip where it is laid down to be raised, because something lies there, is not held that long (#6503):
 half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot, and always clear of
-the ground where it tipped (#9242): the next part for that place would tip on it. The build names what
+the ground where it tipped (#9242): the next part for that place would tip on it. For the same reason it does not go back
+to where it lay if a part still to come is laid down there. Only a crew that gets no further at all (#11485) takes it
+back there all the same. The build names what
 lies there from the first, and who can carry it. The place is tried again once any of that is not where it was, also if
 it was moved while the crew was still on its way back, or a member has joined; with nothing to name, a minute on too.
 Where what lies there is another part that would do for that place, the crew takes that one next. Each is brought once:
-that the build's own crew has one in its hands does not have the others tried again.
+that the build's own crew has one in its hands, or has put it back where it lay, does not have the others tried again.
 
 A build with nobody at work, whose every open place is passed over until something is moved, does not wait for that alone
 (#9242): one of those places is tried again after a minute too, then the next, and each that changed nothing after two,
-four and so on, half an hour at most. The build says so.
+four and so on, half an hour at most. The build says so. A place that is tried again each minute for a reason of its own,
+such as somebody who stands there, does not keep the others from it.
 
 Where what lies there is a part of the build's own that everybody in it may know of, and the build has nothing else to
 begin, two with free hands take that part up and lay it aside (#11574): at most 3 m off, over nobody, and, while there

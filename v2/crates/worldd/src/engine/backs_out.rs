@@ -385,7 +385,8 @@ impl Engine {
         now: Micros,
         (went, from): (&[Vec3], &mut Option<usize>),
     ) -> Option<(Return, i64)> {
-        let first = from.take()?;
+        let none = self.test_no_ground.as_deref() == Some("all");
+        let first = from.take().filter(|_| !none)?;
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let plan = self.build_parent(tree, member_parent(tree, crew)?)?;
