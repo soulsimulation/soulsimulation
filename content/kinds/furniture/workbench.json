@@ -28,8 +28,8 @@
       "needs": [],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "slide", "at": "top" },
-        { "step": "wait", "us": 30000000 }
+        { "step": "move", "move": "craft", "at": "top", "for_s": 28 },
+        { "step": "wait", "us": 1200000 }
       ],
       "effects": [{ "change": "set", "field": "shavings", "by": 1, "event": "worked" }]
     },
@@ -39,8 +39,8 @@
       "needs": [],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "slide", "at": "top" },
-        { "step": "wait", "us": 30000000 }
+        { "step": "move", "move": "craft", "at": "top", "for_s": 28 },
+        { "step": "wait", "us": 1200000 }
       ],
       "effects": [{ "change": "set", "field": "shavings", "by": 1, "event": "built" }]
     },
@@ -50,8 +50,8 @@
       "needs": [],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "slide", "at": "top" },
-        { "step": "wait", "us": 30000000 }
+        { "step": "move", "move": "craft", "at": "top", "for_s": 28 },
+        { "step": "wait", "us": 1200000 }
       ],
       "effects": [{ "change": "set", "field": "shavings", "by": 1, "event": "repaired" }]
     },

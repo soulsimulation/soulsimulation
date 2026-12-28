@@ -682,6 +682,8 @@ const EAT_PALM = { fwd: 0.11, up: -0.06, side: 0.02 } as const;
  *  its stand-ins in one place yet (each is listed where it is drawn, as hold-line-pose.ts lists its own): this is its
  *  listing (AGENTS.md "Drawing follows the world's contacts"). */
 const EAT_PALM_OVER = 0.05;
+/** How much of its length an arm at work reaches out to: the elbow stays a little bent. */
+const WORK_REACH = 0.94;
 const INTERACT = new Set(['browse', 'post-letter', 'give', 'take', 'hand-over']);
 const PELVIS = 0.09; // m from the hip joints down to the sitting surface (thigh/buttock thickness)
 const PALM_LIFT = 0.02; // m: palm centre above a surface the hand lies flat on (half a hand's thickness)
@@ -2260,6 +2262,16 @@ export class HumanViews {
         // #10373: the eating hand is the one the record names
         const eats=armSide(v,i)===(v.loopHand??'right');
         if(act.mouth!==undefined&&eats&&mouthAt)t.set(mouthAt[0],mouthAt[1]+EAT_PALM_OVER,mouthAt[2]);
+        // A hand at work makes its strokes about the point the world names; the other is never above the work. Out of an arm's reach
+        // it stays at that height, as far out as it goes: the body does not stretch after it
+        if(act.work&&mouthAt&&q){
+          const {at,k}=act.work,over=mouthAt[1]+EAT_PALM_OVER;
+          if(eats){
+            const goal=V().set(mouthAt[0],over,mouthAt[2]).addScaledVector(toF,q[0]-at[0]).addScaledVector(toR,(left?-1:1)*(q[1]-at[1])).addScaledVector(UP,q[2]-at[2]).sub(_s);
+            const long=armLen(arm)*WORK_REACH,up=Math.max(-.9*long,Math.min(.9*long,goal.y)),out=Math.hypot(goal.x,goal.z),far=Math.min(1,Math.sqrt(long*long-up*up)/(out||1));
+            t.lerp(goal.set(goal.x*far,up,goal.z*far).add(_s),k);
+          } else t.y+=(Math.min(t.y,over)-t.y)*k;
+        }
         // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
         // #8439: a hand that holds the thing (a put's before its moment, a take's after) reaches from, and comes back to,
         // the carry point it is drawn at holding (CARRY_HAND), not from hanging: no drop of the arm and the thing between
