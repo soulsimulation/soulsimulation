@@ -2530,10 +2530,12 @@ impl<'a> Rules<'a> {
         }
         // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps
         // it, the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked
-        // lying, #7272): it is where it is.
+        // lying, #7272): it is where it is. So is its place on another thing, when that is the slot the form seats it in
+        // (#11308: a member who takes part from the seat it has); whether it is near enough there is the world's to say.
         let me = self.state.get("actor").and_then(Value::str);
-        let form = has(kind.get("forms"), &js_text(self.act.get("form")));
-        if at_node == this_id
+        let this_kind = self.entry_of(has(self.nodes(), &this_id));
+        let form = has(has(this_kind, "forms"), &js_text(self.act.get("form")));
+        if (at_node == this_id || select::seats_in(form, n.get("slot")))
             && select::held_as_asked(form, def, self.node(self.state.get("actor")))
             && me.is_some_and(|me| {
                 has(holder.get("slots"), &at_slot)

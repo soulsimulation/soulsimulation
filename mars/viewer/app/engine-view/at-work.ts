@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import type { HandGoal } from './activity-poses.ts';
+import type { Place } from './humans.ts';
 
 /** `off`: [left, right], from the named point: forward, outward (to that arm's own side) and up, metres; null: that hand lies by the work,
  *  or hangs where the work is too high for that.
@@ -18,7 +19,7 @@ const STEEP = 0.9;
 
 /** Moves goal `t` (world m) of the arm on `side` (0 left, 1 right) to its place at `point`. Out of reach it keeps that height and goes as far
  *  out as the arm does: the body does not stretch after it. Returns how far the hand stays off its place, m (0: it is there). */
-export function handAtWork(t: THREE.Vector3, work: Work, side: 0 | 1, point: readonly number[], shoulder: THREE.Vector3, arm: number, forward: THREE.Vector3, right: THREE.Vector3): number {
+export function handAtWork(t: THREE.Vector3, work: Work, side: 0 | 1, point: readonly number[] | Place, shoulder: THREE.Vector3, arm: number, forward: THREE.Vector3, right: THREE.Vector3): number {
   const off = work.off[side];
   if (!off) {
     const up = point[1] + BY - t.y, hang = Math.max(0, Math.min(1, (up - LIES) / (HANGS - LIES)));

@@ -135,6 +135,10 @@ pub struct Move {
     /// Goes once round its contact ([`Round`], #7374). Written `{13: {..}}`, and only when set, so a move without it
     /// keeps its hash.
     pub round: Option<Round>,
+    /// Made lying on a thing too (sit-ups on a bench, the sky watched from a hammock): a body lying in a slot makes it
+    /// with its legs left to the slot, as a seated move is made from a seat (`sim::forms`). Written `{14: 1}`, and only
+    /// when set, so a move without it keeps its hash.
+    pub lying: bool,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -183,7 +187,7 @@ impl Move {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 13) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 14) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -291,6 +295,11 @@ impl Move {
                 );
             }
         };
+        let lying = match m.get(&14) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => return refuse("not-a-move", "a move made lying on a thing is {14: 1}"),
+        };
         let round = match m.get(&13) {
             None => None,
             Some(Value::Map(r)) => {
@@ -346,6 +355,7 @@ impl Move {
             ground,
             uses_held,
             round,
+            lying,
         })
     }
 
@@ -420,6 +430,9 @@ impl Move {
                 13,
                 Value::Map(BTreeMap::from([(1, Value::Uint(side)), (2, int(r.length))])),
             );
+        }
+        if self.lying {
+            m.insert(14, Value::Uint(1));
         }
         Value::Map(m)
     }
@@ -517,6 +530,7 @@ impl Move {
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
             ground: matches!(e.get("ground"), Some(J::Bool(true))),
             uses_held: matches!(e.get("uses_held"), Some(J::Bool(true))),
+            lying: matches!(e.get("lying"), Some(J::Bool(true))),
             round: match e.get("round") {
                 None => None,
                 Some(r) => Some(Round {
@@ -996,6 +1010,26 @@ mod tests {
             assert_ne!(ground.hash(), mv.hash());
             assert_eq!(Move::from_value(&ground.to_value()).as_ref(), Ok(&ground));
             m.insert(11, Value::Uint(2));
+            let r = Move::from_value(&Value::Map(m)).expect_err("refused");
+            assert_eq!(r.name, "not-a-move");
+            // Made lying on a thing too: the same, at 14.
+            assert!(!mv.lying, "{}", f.display());
+            let lying = Move {
+                lying: true,
+                ..mv.clone()
+            };
+            let Value::Map(mut m) = lying.to_value() else {
+                panic!("a map");
+            };
+            assert_eq!(m.remove(&14), Some(Value::Uint(1)));
+            assert_eq!(
+                Value::Map(m.clone()),
+                mv.to_value(),
+                "only {{14: 1}} is added"
+            );
+            assert_ne!(lying.hash(), mv.hash());
+            assert_eq!(Move::from_value(&lying.to_value()).as_ref(), Ok(&lying));
+            m.insert(14, Value::Uint(2));
             let r = Move::from_value(&Value::Map(m)).expect_err("refused");
             assert_eq!(r.name, "not-a-move");
         }

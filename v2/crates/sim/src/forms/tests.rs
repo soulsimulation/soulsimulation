@@ -1930,12 +1930,14 @@ fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_sta
 /// holds standing (a place on a dance floor, a spot on a stage, a lectern) is refused `move-needs-ground`, the move
 /// and the slot's thing in its words: the slot keeps the body on its feet, so it would lie down where it is held
 /// standing. Its other moves (a wave, a dance, a jump) are still made there (#5430). A body standing on open ground
-/// makes the ground moves; a seated or lying body is answered as before (refused `resource-held` by the seat's hold:
-/// a ground move is not made from a seat).
+/// makes the ground moves; a seated body is refused them `resource-held` by the seat's hold: a ground move is not made
+/// from a seat. A body lying in a slot makes those that are made lying on a thing (`lying` in `content/moves`: sit-ups,
+/// stargazing) and is held there as before; push-ups and yoga stay refused there.
 #[test]
 fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     use skills::form_runner::Step;
     const GROUND: [&str; 4] = ["push_ups", "sit_ups", "stargaze", "yoga"];
+    const LYING: [&str; 2] = ["sit_ups", "stargaze"];
     const OTHER: [&str; 3] = ["wave", "dance", "jump"];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
     let (content, _) = crate::moves::library(&dir).expect("content/moves");
@@ -1956,6 +1958,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     for m in &moves {
         let bare = m.name.as_str().trim_start_matches("souls:");
         assert_eq!(m.ground, GROUND.contains(&bare), "{bare}: ground");
+        assert_eq!(m.lying, LYING.contains(&bare), "{bare}: lying");
     }
     // Each move asked once by the body; its run's end (how, and its words).
     let ask = |b: &mut Bench, body: Id, n: &str, k: u64| {
@@ -2007,6 +2010,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
                 Some((_, true)) => "done",
                 // As on main: the seat's hold keeps the legs a move claims and is not made from a seat.
                 Some(_) if n == &"wave" => "done",
+                Some((true, _)) if LYING.contains(n) => "done",
                 Some(_) => "resource-held",
             };
             assert_eq!(how, want, "{stance:?}: {n}");

@@ -156,3 +156,115 @@ async fn a_creator_sets_the_grounds_palette_in_one_edit_and_an_undo_takes_it_bac
     holds(&w, Some(&text("souls:desert")));
     drop(s);
 }
+
+/// A creator gives the world a mood and one ground its own colours, beside its palette, each in one edit that an undo
+/// takes back; a colour too dark to see by, a mood on another node and rows into it are refused by name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
+    use replica::mood::{F_GROUND_COLOURS, F_MOOD, MALFORMED};
+    let text = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("mood");
+    let w = seed(&d, &text, 1, (-40, 30));
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc9);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let rows = |rows: &[(&str, u64)]| {
+        let row = |&(n, x): &(&str, u64)| {
+            Value::Array(vec![Value::Text(Name::new(n).unwrap()), Value::Uint(x)])
+        };
+        Value::Array(rows.iter().map(row).collect())
+    };
+    let set = |node: Id, field: u64, to: Value| Op::Set {
+        node: Ref::Node(node),
+        field,
+        to,
+    };
+    let holds = |node: Id, field: u64, want: &Value| {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let (copy, _) = served_copy(&w);
+            let t = copy.tree();
+            let n = t.handle(node).and_then(|h| t.node(h));
+            let got = n.and_then(|n| n.fields().get(&field).cloned());
+            if got.as_ref() == Some(want) {
+                return;
+            }
+            assert!(Instant::now() < until, "field {field} is {got:?}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let evening = rows(&[("mood:horizon", 0xff_9ab0), ("mood:sight", 400)]);
+    let red = rows(&[("ground:base", 0x9c_3b22)]);
+    let mut version = 0;
+    let mut seq = 0;
+    for op in [
+        set(w.root, F_MOOD, rows(&[("mood:horizon", 0)])),
+        set(w.ground, F_MOOD, evening.clone()),
+        set(w.root, F_GROUND_COLOURS, red.clone()),
+        Op::Rows {
+            node: Ref::Node(w.root),
+            field: F_MOOD,
+            rows: vec![rows(&[("mood:sight", 400)])],
+        },
+    ] {
+        seq += 1;
+        let (got, _) = send(&mut ws, edit_intent(&w, creator, seq, version, op)).await;
+        assert_eq!((got.kind, got.reason.as_str()), (2, MALFORMED), "{got:?}");
+        version = got.version;
+    }
+    for (node, field, to) in [(w.root, F_MOOD, evening), (w.ground, F_GROUND_COLOURS, red)] {
+        seq += 1;
+        let op = set(node, field, to.clone());
+        let (got, _) = send(&mut ws, edit_intent(&w, creator, seq, version, op)).await;
+        assert_eq!(got.kind, 1, "{got:?}");
+        holds(node, field, &to);
+        seq += 1;
+        let undo = asked_intent(&w, creator, seq, got.version, &Asked::Undo);
+        let got = send(&mut ws, undo).await.0;
+        assert_eq!(got.kind, 1, "undone: {got:?}");
+        holds(node, field, &Value::Array(Vec::new()));
+        version = got.version;
+    }
+    // A weather that stays, with a fog; then one with that same end that says nothing of the fog, which would come back
+    // with it: refused, until it says there is none.
+    const STAYS: u64 = 9_000_000_000_000_000;
+    let weather = |kind: &str, fog: Option<Vec<Value>>| {
+        use replica::{mood::F_FOG, sky};
+        let mut ops: Vec<Op> = [
+            (sky::F_WEATHER, Value::Text(Name::new(kind).unwrap())),
+            (sky::F_CLOUD, Value::Uint(90)),
+            (sky::F_RAIN, Value::Uint(0)),
+            (sky::F_WIND, Value::Uint(20)),
+            (sky::F_WEATHER_UNTIL, Value::Uint(STAYS)),
+        ]
+        .into_iter()
+        .map(|(field, to)| set(w.root, field, to))
+        .collect();
+        ops.extend(fog.map(|f| set(w.root, F_FOG, Value::Array(f))));
+        ops
+    };
+    let foggy = vec![Value::Uint(70), Value::Uint(STAYS)];
+    for (ops, refused) in [
+        (weather("souls:cloudy", Some(foggy)), false),
+        (weather("souls:clear", None), true),
+        (weather("souls:clear", Some(Vec::new())), false),
+    ] {
+        seq += 1;
+        let asked = edit_batch_intent(&w, creator, seq, version, ops);
+        let (got, _) = send(&mut ws, asked).await;
+        let want = if refused {
+            sim::edit::weather::PARTIAL
+        } else {
+            ""
+        };
+        assert_eq!(got.reason, want, "{got:?}");
+        assert_eq!(got.kind, 1 + u64::from(refused), "{got:?}");
+        version = got.version;
+    }
+    drop(s);
+}
