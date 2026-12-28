@@ -14,7 +14,7 @@ import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
-import { declaredState, isTimed, looks as tableLooks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
+import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -66,12 +66,14 @@ const tableOf = (ctx: MeshCtx): LookRow[] => (Array.isArray(ctx.args?.looks_tabl
 /** The table's parts placed by the plain function, in whole units. The entry's whole numbers reach the function in their stated unit; the page holds a permille field as a fraction (`looks_units` names it), so only that is scaled back. Parts are found by role; the rest pose is kept so the same state gives the same picture every time. */
 /** SA-D1b: world time on this viewer in whole microseconds (null: not known yet). A timed field is drawn at it, worked
  *  out here from its three stored numbers each frame, with nothing sent by the world; the page that knows world time sets it. */
-let looksClock: () => number | bigint | null = () => null;
-export function setLooksClock(clock: () => number | bigint | null) { looksClock = clock; }
+let looksClock: () => number | bigint | null = () => null, dayHour: () => number | null = () => null;
+/** `hour`: the world's hour of day at that moment, as the sun and the sky have it (16.5 is half past four): a clock's hands follow it. */
+export function setLooksClock(clock: () => number | bigint | null, hour: () => number | null = () => null) { looksClock = clock; dayHour = hour; }
 /** That moment, for what else is drawn by world time; null while the page has none. */
 export const looksNow = (): number | bigint | null => looksClock();
 /** Things with a part that goes by itself (a clock's hand). They are placed before each picture, for the moment it is made
  *  from: placed while they are drawn, the first picture of a still or of a jump back would show where the hand was before. */
+const looksDay = (): number | undefined => { const h = dayHour(); return h === null ? undefined : Math.floor(h * 3600 + 1e-3) % 86_400; };
 type Goes = { root: THREE.Object3D; step(): void; away: number };
 const going = new Set<Goes>();
 /** Places every such thing for the moment `setLooksClock` tells; the page calls it once that moment is set. One that is in
@@ -89,17 +91,18 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
   const fields = (ctx.def.state ?? {}) as Record<string, { min?: number; max?: number }>;
-  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, fields });
+  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
   // a timed field: placed again each frame the picture is drawn, from the one record, when its placement has changed; the
   // hook rides on a mesh no row moves or hides (a hidden mesh is not drawn, so it would never show again)
-  if (Object.values(state).some(isTimed) && !root.userData.looksTimed) {
+  const byDay = (r: LookRow) => r.field === TIME_OF_DAY; // or the world's time of day
+  if ((table.some(byDay) || Object.values(state).some(isTimed)) && !root.userData.looksTimed) {
     const moved = new Set(table.flatMap((r) => [r.part, ...Object.values(r.at ?? {})]).filter((x): x is string => typeof x === 'string'));
     const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
     let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });
     // all of it moves (a mill's sails alone): on one that none hides
     if (!mesh && !table.some((r) => r.do === 'show' || r.do === 'pick' || r.do === 'scale')) root.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh ??= o; });
     // a part that goes by itself keeps its matrix live, as a turning wheel's does; one that only changes colour need not
-    const goes = new Set(table.filter((r) => { const v = state[r.field]; return (r.do === 'rotate' || r.do === 'slide') && isTimed(v) && Number(v.per_s) !== 0; }).map((r) => r.part));
+    const goes = new Set(table.filter((r) => { const v = state[r.field]; return (r.do === 'rotate' || r.do === 'slide') && (byDay(r) || isTimed(v) && Number(v.per_s) !== 0); }).map((r) => r.part));
     if (goes.size) root.traverse((o) => { if (goes.has(o.userData.role as string)) o.userData.animates = true; });
     let last = ''; const step = () => { const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
     const self: Goes | null = goes.size ? { root, step, away: 0 } : null;
@@ -117,7 +120,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   else if (was.key !== key) lastDrawn.set(ctx.entity.id, { key, state, prev: was.state, since: performance.now() });
   const now = lastDrawn.get(ctx.entity.id)!;
   if (now.prev && now.since !== undefined && span_ms > 0 && performance.now() - now.since < span_ms) {
-    const prev = now.prev, from = now.since, eased = () => tableLooks({ table, state, prev, t_us: Math.round((performance.now() - from) * 1000), now_us: looksClock() ?? undefined, fields });
+    const prev = now.prev, from = now.since, eased = () => tableLooks({ table, state, prev, t_us: Math.round((performance.now() - from) * 1000), now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
     const moved = new Set(table.map((r) => r.part).filter((x): x is string => typeof x === 'string'));
     const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
     let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });

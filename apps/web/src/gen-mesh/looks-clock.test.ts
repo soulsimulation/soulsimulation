@@ -55,3 +55,15 @@ test('what does not go by itself is not kept busy, and a thing taken away is let
     assert.ok(count() <= before, 'and goes with it');
   } finally { setLooksClock(() => null); }
 });
+
+test('clocks made at different times all show the world\'s time of day, in the first picture, after a jump and past midnight', () => {
+  const hands = [['hour', 43_200], ['minute', 3600]].map(([part, span]) => ({ part, field: '@time_of_day', do: 'rotate', axis: 'z', range: [0, span], to: [0, -360_000] }));
+  const scene = new THREE.Scene(), made: THREE.Object3D[][] = [], show = (hour: number | null) => { setLooksClock(() => SET, () => hour); placeGoing(); scene.updateMatrixWorld(); return made.map((h) => h.map(drawn)); };
+  const make = () => { const { root } = clock(['hour', 'minute'], hands, {}); scene.add(root); made.push(['hour', 'minute'].map((role) => root.children.find((c) => c.userData.role === role)!)); };
+  try {
+    make(); assert.deepEqual(show(null), [[0, 0]]); // no hour known yet: as built
+    show(9.25); make(); show(11); make();
+    assert.ok(made.flat().every((h) => h.userData.animates === true));
+    assert.deepEqual([12, 18, 14.5, 86_399 / 3600, 0].map((h) => { const all = show(h); assert.deepEqual(all[1], all[0]); assert.deepEqual(all[2], all[0]); return all[0]; }), [[0, 0], [180, 0], [75, 180], [359.99, 359.9], [0, 0]]);
+  } finally { setLooksClock(() => null); }
+});

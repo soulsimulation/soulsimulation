@@ -1840,7 +1840,13 @@ is a role of the model (the closed list of roles of the shape language, the one 
 thing's name. A plant draws on plant roles (`stem`, `leaf`, `bloom`, `fruit`, `root`, and `shoot.1` to `shoot.6`
 for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; a thing's further amounts beside `fill` on `fill.2` to `fill.5`, a part that slides along a guide on `slide`, one a hand turns or swings to clamp or lock on `handle`; never on a creature's limbs (`arm`,
 `wing`, `ear`, `leg`), which creature gaits move. The amount comes from `at` (field value to amount, for a bool or enum) or from
-`range` and `to` (a whole-number field, linear between its ends, clamped; a fractional field is carried in permille).
+`range` and `to` (a whole-number field, linear between its ends, clamped; a fractional field is carried in permille). A
+`rotate` whose `to` is whole turns apart, with no `over_us`, goes on turning beyond its range.
+A row whose `field` is `@time_of_day` follows the world's own clock in place of a state field: whole seconds since
+midnight, 0 to 86399, the hour the sun stands by, so every clock agrees, for every viewer and after a reload. It is for
+`rotate` and `slide`, with `range` and `to`. A clock's hands are two such rows and no state: the hour hand over
+`[0, 43200]`, the minute hand over `[0, 3600]`, each `to` `[0, -360000]` about the axis that comes out of the face, with
+the hands built pointing at twelve. A `timed` field counts from when the thing was made instead: a stopwatch, a mill.
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
 only, so Engine v2's encoding accepts them. `looks(input)` in `packages/form-rules/src/looks.ts` is the one plain
 function that turns a table, a state and the time since it changed into each part's placement, in whole numbers; its
@@ -1866,7 +1872,8 @@ a window of world time is `tuneNotes`, a pure function of time, so every viewer,
 ```json
 "table": [
   { "part": "fill", "field": "fullness", "do": "scale", "axis": "y", "range": [0, 1000], "to": [1, 1000] },
-  { "part": "drawer", "field": "open", "do": "slide", "axis": "z", "at": { "true": 280, "false": 0 } }
+  { "part": "drawer", "field": "open", "do": "slide", "axis": "z", "at": { "true": 280, "false": 0 } },
+  { "part": "needle", "field": "@time_of_day", "do": "rotate", "axis": "z", "range": [0, 3600], "to": [0, -360000] }
 ]
 ```
 
