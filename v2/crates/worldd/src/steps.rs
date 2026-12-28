@@ -6349,9 +6349,14 @@ impl Engine {
                 return Err(refusal(WAITS_FOR, first).into());
             }
             // #9142: where one crew had no way there with its part, one other like it is tried, the nearest to the place:
-            // it may lie on the side the place is still open to. For a place that others wait for, each is tried once.
-            let awaited = || self.awaited(tree, plan, &ready, slot);
-            let no_way = (asm.no_way(plan, slot)).filter(|n| shut && (n.len() == 1 || awaited()));
+            // it may lie on the side the place is still open to. For a place that others wait for, each is tried once, and
+            // so it is where what shuts the way can neither walk off nor be carried off (#9242).
+            let each = || asm.stays_shut(plan, slot) || self.awaited(tree, plan, &ready, slot);
+            let no_way = (asm.no_way(plan, slot)).filter(|n| shut && (n.len() == 1 || each()));
+            let brought = |part: &Id| {
+                let all = self.failed.brought((plan, slot));
+                all.is_some_and(|all| all.contains(part))
+            };
             let passed = asm.skipped(plan, slot).filter(|_| shut);
             if let Some(said) = passed.filter(|_| no_way.is_none()) {
                 return Err(said.refusal.clone().into());
@@ -6397,7 +6402,8 @@ impl Engine {
                     if avoid.contains(&(slot, n.id())) {
                         return None;
                     }
-                    if no_way.is_some_and(|tried| tried.contains(&n.id())) {
+                    let tried = brought(&n.id());
+                    if no_way.is_some_and(|no| tried || no.contains(&n.id())) {
                         return None;
                     }
                     let load = self.loads.get(k)?;
@@ -6449,7 +6455,8 @@ impl Engine {
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     // What lies on a floor of the build is fetched down when nothing else will do.
-                    let order = (geo.is_none(), up, !kept, !short, distance);
+                    // #9242: one brought in vain goes after those that were not: they may lie on another side.
+                    let order = (geo.is_none(), up, !kept, tried, !short, distance);
                     Some((order, n.id(), *h, load, takes, raise))
                 })
                 .collect();
@@ -6792,6 +6799,22 @@ impl Engine {
         if let Some(slot) = self.hand_ups.get(&build).map(hand_up::Planned::slot)
             && ready.get(&slot).is_some_and(Vec::is_empty)
             && let Ok(work) = pick(false, slot, &mut false)
+        {
+            return Ok(work);
+        }
+        // #9242: a place that is open again, and that nobody of them found a way to with any of the parts, goes after the
+        // others: the build goes on where it can.
+        let places = self.rules.kinds.get(parent.kind().as_str());
+        let in_vain = |slot: &u64| {
+            let allowed = places.and_then(|k| k.slots.get(slot));
+            let fits = (loose.iter()).filter(|(_, k, _)| allowed.is_some_and(|a| a.contains(*k)));
+            asm.skipped(plan, *slot).is_none()
+                && (self.failed).in_vain((plan, *slot), &sizes, fits.map(|(id, ..)| *id))
+        };
+        let mut first = ready.clone();
+        first.retain(|slot, needs| !needs.is_empty() || !in_vain(slot));
+        if first.len() < ready.len()
+            && let Ok(work) = Self::select_candidate(&first, |slot, yields| pick(false, slot, yields))
         {
             return Ok(work);
         }

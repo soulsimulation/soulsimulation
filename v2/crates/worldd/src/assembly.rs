@@ -8717,6 +8717,21 @@ impl Assembly {
         Some(&skipped.no_way).filter(|n| !n.is_empty())
     }
 
+    /// #9242: whether place `slot` of `plan` is passed over for want of a way there, and what shuts it is nothing that
+    /// could walk off or be carried off: from another side, with another part like it, there may be a way.
+    pub(crate) fn stays_shut(&self, plan: Id, slot: u64) -> bool {
+        (self.skipped.get(&(plan, slot)))
+            .is_some_and(|s| s.filled.is_some() && stands_fixed(s.said.tested))
+    }
+
+    /// #9242: whether place `slot` of `plan` is passed over for want of a way there, and what shuts it is nothing that is
+    /// known to walk off or be carried off: from another side, with another part like it, there may be a way.
+    pub(crate) fn stays_shut(&self, plan: Id, slot: u64) -> bool {
+        (self.skipped.get(&(plan, slot))).is_some_and(|s| {
+            s.filled.is_some() && matches!(s.said.tested, Some(Tested::AtRest { loose: false, .. }))
+        })
+    }
+
     /// Whether what kept a crew from place `slot` of `plan` is gone from there now, by the build's own doing alone
     /// (#9142): the place stays passed over while another is open, and is tried again when none is.
     pub(crate) fn stepped(&self, plan: Id, slot: u64) -> bool {

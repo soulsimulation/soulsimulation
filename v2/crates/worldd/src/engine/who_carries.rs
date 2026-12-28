@@ -5,6 +5,11 @@
 //! all have, they rest: nobody is given it again before something has changed there or its time is up, and the build goes
 //! on with its other places. Then it is anybody's again, and the build says who could try it instead. Where a time is
 //! waited for, it is longer each time; where only a change is, there is none.
+//!
+//! #9242: the parts that would do there lie on different sides of it. So each of them is brought once in such a round as
+//! well, whoever brings it, one not brought yet before the others, and the build says how many were. Where all crews and
+//! all those parts have been tried, the place is asked after the other open ones, also once it is open again: the build
+//! goes on elsewhere first.
 use super::*;
 use crate::assembly::Stated;
 use crate::engine::hand_up::{Frame, is_large, orders};
@@ -20,6 +25,8 @@ struct Went {
     /// Which crews have had it in this round: a new one begins as one of them finds no way again, the place having been
     /// passed over no more in between.
     had: BTreeSet<Vec<Frame>>,
+    /// The parts that were brought in this round.
+    parts: BTreeSet<Id>,
     /// Whose it is now, passed over no more, and until when.
     turn: Option<(Vec<Frame>, Micros)>,
     /// Whether it is open only because it was given to a crew that had not had it, whoever goes there then. It stays so
@@ -58,7 +65,49 @@ fn among(who: &[Frame], free: &[Frame]) -> bool {
     who.iter().all(|one| count(who, one) <= count(free, one))
 }
 
+impl Went {
+    /// Whether some `n` of those who are `free` have not had it.
+    fn others(&self, free: &[Frame], n: usize) -> bool {
+        orders(free).into_iter().any(|order| {
+            let who: Vec<Frame> = order.iter().take(n).map(|k| free[*k]).collect();
+            !self.had.contains(&least(&who, n))
+        })
+    }
+}
+
 impl Failed {
+    /// A crew found no way to `place` with `part`, just counted ([`Failed::went`]): how many parts were brought there in
+    /// this round.
+    fn brings(&mut self, place: (Id, u64), part: Id) -> usize {
+        self.0.get_mut(&place).map_or(0, |went| {
+            went.parts.insert(part);
+            went.parts.len()
+        })
+    }
+
+    /// The parts brought to `place` in vain in this round.
+    pub(super) fn brought(&self, place: (Id, u64)) -> Option<&BTreeSet<Id>> {
+        self.0.get(&place).map(|went| &went.parts)
+    }
+
+    /// Whether each crew there is of those who are `free` has had `place` in this round, and each of the `parts` that lie
+    /// there and would do was brought.
+    pub(super) fn in_vain(
+        &self,
+        place: (Id, u64),
+        free: &[Frame],
+        mut parts: impl Iterator<Item = Id>,
+    ) -> bool {
+        let Some(went) = self.0.get(&place) else {
+            return false;
+        };
+        let n = went.had.iter().map(Vec::len).max().unwrap_or(0);
+        let whole = n > 0 && n <= free.len() && !went.parts.is_empty();
+        whole && parts.all(|p| went.parts.contains(&p)) && {
+            went.had.contains(&least(&free[..n], n)) && !went.others(free, n)
+        }
+    }
+
     /// Whose `place` is, of those who are free, in the order they are asked in. `passed`: it is passed over.
     pub(super) fn whose(&self, place: (Id, u64), free: &[Frame], passed: bool) -> Whose {
         let Some(went) = self.0.get(&place) else {
@@ -80,12 +129,11 @@ impl Failed {
         if !went.had.contains(&asked) {
             return Whose::Theirs;
         }
-        let mut more = orders(free).into_iter();
-        let more = more.any(|order| {
-            let who: Vec<Frame> = order.iter().take(n).map(|k| free[*k]).collect();
-            !went.had.contains(&least(&who, n))
-        });
-        if more { others() } else { Whose::Anybodys }
+        if went.others(free, n) {
+            others()
+        } else {
+            Whose::Anybodys
+        }
     }
 
     /// Those who are asked first of `free` have `place` now, which was passed over: it is kept for them on their way there,
@@ -120,6 +168,7 @@ impl Failed {
         let went = self.0.entry(place).or_insert_with(|| Went {
             times: BTreeMap::new(),
             had: BTreeSet::new(),
+            parts: BTreeSet::new(),
             turn: None,
             given: false,
             said: said.clone(),
@@ -128,12 +177,14 @@ impl Failed {
         if went.built != built {
             went.times.clear();
             went.had.clear();
+            went.parts.clear();
         }
         let who = least(who, who.len());
         went.turn = None;
         let same_round = std::mem::take(&mut went.given) || passed;
         if !same_round && went.had.contains(&who) {
             went.had.clear();
+            went.parts.clear();
         }
         went.had.insert(who.clone());
         (went.said, went.built) = (said, built);
@@ -205,6 +256,16 @@ impl Engine {
                 .failed
                 .went(place, &who, reason.clone(), (built, passed));
             minutes = crate::assembly::minutes_after(times - 1).min(LONGEST);
+            let part = self.carries.get(&crew).map(|k| k.board);
+            let brought = part.map_or(0, |part| self.failed.brings(place, part));
+            if brought > 1 {
+                let said = &mut reason.refusal.detail;
+                let at = said.find("; ").unwrap_or(said.len());
+                said.insert_str(at, &format!("; {brought} parts like it were tried"));
+                if let Some(went) = self.failed.0.get_mut(&place) {
+                    went.said = reason.clone();
+                }
+            }
         } else if let Some(went) = self.failed.0.get_mut(&place) {
             went.given = false;
         }
@@ -339,4 +400,46 @@ fn i9142_once_each_crew_has_had_a_place_all_rest() {
     // Something has changed there, or its time is up: it was passed over no more, and all may try it anew.
     failed.went(place, &five[..2], said, (9, false));
     assert!(next(&failed).is_some());
+}
+
+/// #9242: three parts would do for a place that nobody finds a way to. Each is brought once, whoever brings it, and only
+/// when every crew has had it too is the place asked after the others: until another lies there or somebody else is free.
+/// With another part in the build a new round begins.
+#[test]
+fn i9242_a_place_is_tried_in_vain_once_each_part_and_each_crew_was_there() {
+    use replica::kinds::sizes::Size;
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let place = (id(1), 3);
+    let three = [1_840, 1_700, 1_800].map(|mm| (Size::Standard, mm));
+    let said = || Stated {
+        refusal: refusal("carry-load-blocked", "no way"),
+        tested: None,
+    };
+    let (parts, more) = ([id(11), id(12), id(13)], [id(11), id(12), id(13), id(14)]);
+    let mut failed = Failed::default();
+    let in_vain = |f: &Failed, free: &[Frame], parts: &[Id]| {
+        f.in_vain(place, free, parts.iter().copied())
+    };
+    assert!(!in_vain(&failed, &three, &parts), "nobody was there");
+    failed.went(place, &three[..2], said(), (9, false));
+    assert_eq!(failed.brings(place, parts[0]), 1);
+    failed.went(place, &three[..2], said(), (9, true));
+    assert_eq!(failed.brings(place, parts[1]), 2);
+    failed.went(place, &three[..2], said(), (9, true));
+    assert_eq!(failed.brings(place, parts[2]), 3);
+    assert!(!in_vain(&failed, &three, &parts), "others have not had it");
+    assert!(in_vain(&failed, &three[..2], &parts), "only these are free");
+    failed.went(place, &three[1..], said(), (9, true));
+    assert_eq!(failed.brings(place, parts[2]), 3);
+    failed.went(place, &[three[0], three[2]], said(), (9, true));
+    assert!(in_vain(&failed, &three, &parts));
+    assert!(!in_vain(&failed, &three, &more), "another part lies there");
+    assert!(!in_vain(&failed, &three[..1], &parts), "too few to tell");
+    // The place was open again, and there was no way once more: that is a new round.
+    failed.went(place, &three[..2], said(), (9, false));
+    assert_eq!(failed.brings(place, parts[0]), 1);
+    assert!(!in_vain(&failed, &three[..2], &parts));
+    failed.brings(place, parts[1]);
+    failed.went(place, &three[..2], said(), (10, true));
+    assert_eq!(failed.brings(place, parts[0]), 1, "the build has changed");
 }

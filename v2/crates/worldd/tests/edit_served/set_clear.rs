@@ -10,6 +10,12 @@ const GATEWAY: Plan = Plan {
     hash: "5f4eac77b254c265e8dbf39d6696a2d6b8799dcf378198b48b506607bfa7b03f",
 };
 
+/// A row of three arches with a span between each two: not a rack either.
+const ARCADE: Plan = Plan {
+    file: "../../v2/crates/worldd/tests/edit_served/parts_turned/arcade",
+    hash: "25e8e5f38f7a81059e16ca1a6e450739ea63b6d3294e78cfdd7a03e10fc71757",
+};
+
 /// Two gates of two kinds, 3 m apart in one row: each is laid down beside the other to be raised.
 const TWO_KINDS: Plan = Plan {
     file: "../../v2/crates/worldd/tests/edit_served/parts_turned/two_gates",
@@ -267,4 +273,104 @@ fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     let (first, again) = (6 + 1 + 1, 3 + 1);
     assert!(came.lifted <= first + again, "{came:?}");
     assert_eq!(came.by_time, 0, "{came:?}");
+    // It says that it is not for want of trying the other gates.
+    let tried = "parts like it were tried";
+    assert!(came.says.contains(tried), "{came:?}");
+}
+
+/// The first place of a gateway is inside four walls, and so is one of four gates. One walks in through the door, but a
+/// wall before it lets nothing long be carried in. The three gates outside lie nearer to that place. Each is brought there
+/// once, or goes to the second place; then the one inside is, and both gates stand. Before, only one more was tried after
+/// the first that found no way, the nearest, and the first place stayed empty beside the gate that would do.
+#[test]
+fn i9242_each_part_that_would_do_is_brought_once_and_one_has_a_way() {
+    let parts = [
+        ("gate_1", (-5_600, -1_500, 0)),
+        ("gate_1", (-5_600, 1_500, 0)),
+        ("gate_1", (6_200, -1_500, 0)),
+        ("gate_2", (0, -8_200, 0)),
+    ];
+    let beside = Beside {
+        things: vec![("atelier:fold", (500, -5_025, 0))],
+        ..Beside::default()
+    };
+    let mut crew = Crew::of(vec![USUAL; 5]);
+    crew.from = [-4_500, -5_500, -6_500, -7_500, -8_500]
+        .map(|z| (-6_500, z))
+        .to_vec();
+    let tag = "clear-fold";
+    let came = goes_up_beside(tag, GATEWAY, &lay(&parts), &crew, &beside, 2);
+    eprintln!("{tag}: {came:?}");
+    assert_eq!(came.set, 2, "{came:?}");
+    // Each of those outside once before the second gate stands and once after it, the one that goes there, and the last.
+    assert!(came.lifted <= 3 + 1 + 2 + 1, "{came:?}");
+}
+
+/// A rack of two bays with one beam of its upper row to come, as six had it on 28 December 2026: five are free, no two
+/// alike. Three beams lie east of it, and what stands at its end leaves them no way round to that place; one lies west,
+/// where the way is open, and farther off. It is brought there too, and goes in. Before, each two of them carried one of
+/// the three there, and the one in the west lay untouched.
+#[test]
+fn i9242_the_part_on_the_open_side_is_brought_when_those_on_the_other_find_no_way() {
+    let parts = [
+        ("beam_2_high_l", (4_800, 1_440, 0)),
+        ("beam_2_high_l", (4_870, -1_420, 0)),
+        ("beam_2_high_l", (5_700, 1_450, 0)),
+        ("beam_2_high_l", (-7_100, 1_450, 0)),
+    ];
+    let beside = Beside {
+        stands: vec![
+            "frame_1",
+            "frame_2",
+            "frame_3",
+            "beam_1_low_l",
+            "beam_1_low_r",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_2_low_l",
+            "beam_2_low_r",
+            "beam_2_high_r",
+            "beam_1_upper_l",
+            "beam_1_upper_r",
+            "beam_2_upper_l",
+            "beam_2_upper_r",
+        ],
+        // Where one of them held the last frame.
+        things: vec![("eden:stool", (-160, 2_900, 0))],
+        ..Beside::default()
+    };
+    let mut crew = Crew::of(vec![1_840, 1_700, 1_800, 1_760, 1_720]);
+    crew.from = [-3_000, -2_000, -1_000, 0, 1_000]
+        .map(|z| (3_000, z))
+        .to_vec();
+    let tag = "clear-west";
+    let came = goes_up_beside(tag, PLANS[2], &lay(&parts), &crew, &beside, 1);
+    eprintln!("{tag}: {came:?}");
+    assert_eq!(came.set, 1, "{came:?}");
+    // Each of the three at most once before it.
+    assert!((2..=4).contains(&came.lifted), "{came:?}");
+}
+
+/// Four walls with no way in stand round the first of an arcade's three places, and three arches lie outside. Four who all
+/// differ in height have it once, each two of them, and each arch is brought there. Then the other two go up one after the
+/// other: with one more arch in the build the first place is open again, but it comes last. Before, each two of them
+/// carried an arch to it again before the third went up.
+#[test]
+fn i9242_a_place_tried_in_vain_does_not_hold_up_the_others() {
+    let parts = [
+        ("arch_1", (-5_500, -3_500, 0)),
+        ("arch_2", (-5_500, 2_500, 0)),
+        ("arch_3", (5_500, 2_500, 0)),
+    ];
+    let beside = Beside {
+        things: vec![("atelier:pen", (0, -4_500, 0))],
+        ..Beside::default()
+    };
+    let crew = Crew::of(vec![1_840, 1_700, 1_800, 1_760]);
+    let tag = "clear-arcade";
+    let came = goes_up_beside(tag, ARCADE, &lay(&parts), &crew, &beside, 2);
+    eprintln!("{tag}: {came:?}");
+    assert_eq!(came.set, 2, "{came:?}");
+    // Six crews, one of them once more with another arch at the most, and one lift for each of the two.
+    assert!((8..=6 + 1 + 2).contains(&came.lifted), "{came:?}");
 }

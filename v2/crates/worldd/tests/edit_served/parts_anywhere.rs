@@ -2,6 +2,7 @@
 //! they never stop it for good. The plan, the parts' places and the number of builders are arguments.
 use super::member_bay::{field, pinned, place, slot_kind};
 use super::member_unloaded::flat;
+use super::member_wait::edit_more;
 use super::*;
 use replica::effects::Part;
 use replica::rules::json::Value as J;
@@ -104,6 +105,8 @@ pub(super) struct Came {
 /// have passed since the builders joined.
 #[derive(Default)]
 pub(super) struct Beside<'a> {
+    /// The places of the plan that hold their part from the start, by name: those are not counted among the ones set.
+    pub(super) stands: Vec<&'a str>,
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
     pub(super) until: Option<i64>,
@@ -211,6 +214,28 @@ pub(super) fn goes_up_beside(
     let of = lay.len();
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
+    let stand: Vec<Op> = (1u64..)
+        .zip(slots)
+        .filter(|(_, (label, _))| beside.stands.contains(&label.as_str()))
+        .map(|(k, (_, slot))| {
+            let mut op = loose(slot_kind(slot), (0, 0, 0), k as usize);
+            let Op::Place { parent, at, .. } = &mut op else {
+                unreachable!()
+            };
+            *parent = Ref::Node(site);
+            *at = Spot {
+                slot: Some(k),
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            };
+            op
+        })
+        .collect();
+    assert_eq!(stand.len(), beside.stands.len(), "SETUP: places by name");
+    if !stand.is_empty() {
+        edit_more(&w, &socket, author, &stand);
+    }
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (k, h) in (0i64..).zip(&mut hands) {
@@ -362,7 +387,8 @@ pub(super) fn goes_up_beside(
             }
             let now = (1u64..=slots.len() as u64)
                 .filter(|k| in_slot(t, site, *k).is_some())
-                .count();
+                .count()
+                - stand.len();
             if now != set {
                 eprintln!("{tag}: {s} s {now} of {of} set");
                 longest = longest.max((tick - last) * TICK_US / 1_000_000);
@@ -429,7 +455,8 @@ pub(super) fn goes_up_beside(
                 }
                 set = (1u64..=slots.len() as u64)
                     .filter(|k| in_slot(t, site, *k).is_some())
-                    .count();
+                    .count()
+                    - stand.len();
             }
             eprintln!("{tag}: {s} s after the restart {set} of {of} set");
             assert!(!held, "that crew holds the part for good");
