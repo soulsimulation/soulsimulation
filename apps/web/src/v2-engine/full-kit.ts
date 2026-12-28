@@ -9,7 +9,7 @@ type Kit = Record<string, unknown> & { shapes: unknown[] };
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('ownkit') === '0';
 export const drawnFull = (v: unknown): boolean => !OFF && v !== 1;
 /** Refusals of contract 2 that name a field which only does nothing: without it the shape is the same. */
-const IDLE = /has no effect on|needs an animation role|is not a kit field|would be clamped/;
+const IDLE = /has no effect on|needs an animation role|conflicts with another pivot|is not a kit field|would be clamped/;
 
 /** `args` in the kit's contract 2 with its materials' surfaces, or `args` itself when the kit takes it only as contract 1. */
 export function fullKit<T extends Kit>(args: T): T {

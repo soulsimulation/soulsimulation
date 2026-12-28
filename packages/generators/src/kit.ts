@@ -198,11 +198,11 @@ function validateKit(args: { v: 1 | 2; shapes: KitShape[]; round: number }, ctx:
       for (const other of (sh.holes ?? []).slice(0, j)) if (outlinesCross(hole, other) || inside(hole[0], other) || inside(other[0], hole)) issue(i, 'holes', `hole ${j} overlaps another hole`, 'use disjoint, nonnested interior outlines');
     }
   }
-  if (args.v === 2) {
-    const tris = args.shapes.reduce((n, sh) => n + kitShapeTriangles(sh, args.round, 2), 0);
+  if (args.v === 2 || args.shapes.length > 96) { // contract 1 took 96 shapes at most, and no bound of its triangles
+    const tris = args.shapes.reduce((n, sh) => n + kitShapeTriangles(sh, args.round, args.v), 0);
     if (tris > CREATION_LIMITS.defTris) ctx.addIssue({ code: 'custom', path: ['shapes'], message: `shapes: triangle estimate ${tris} exceeds ${CREATION_LIMITS.defTris}; fix: reduce shapes, segments, path points or outline vertices` });
     const faces = args.shapes.reduce((n, sh) => n + (sh.faces?.length ?? 0), 0); // XP8: every face is a draw and a texture
-    if (faces > FACE_LIMITS.perKit) ctx.addIssue({ code: 'custom', path: ['shapes'], message: `shapes: ${faces} faces after expansion exceed ${FACE_LIMITS.perKit} per kit; fix: put faces on fewer repeated shapes, or split the kit` });
+    if (args.v === 2 && faces > FACE_LIMITS.perKit) ctx.addIssue({ code: 'custom', path: ['shapes'], message: `shapes: ${faces} faces after expansion exceed ${FACE_LIMITS.perKit} per kit; fix: put faces on fewer repeated shapes, or split the kit` });
   }
 }
 

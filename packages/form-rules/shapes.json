@@ -1,6 +1,7 @@
 {
   "written_by": "packages/generators/src/shapes-list.ts",
   "shapes_most": 512,
+  "faces_most": 32,
   "kinds": {
     "box": ["size","round"],
     "rbox": ["size","round","segments"],

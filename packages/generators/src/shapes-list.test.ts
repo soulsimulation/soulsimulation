@@ -25,3 +25,9 @@ test('`shapes_most` is the most the page\'s own rules take', () => {
   const { shapes_most } = shapesList(), of = (n: number) => kitArgs.safeParse({ shapes: Array.from({ length: n }, () => ({ kind: 'box', at: [0, 0, 0] })) }).success;
   assert.deepEqual([of(shapes_most), of(shapes_most + 1)], [true, false]);
 });
+
+test('`faces_most` is the most faces a kind has on all its shapes together', () => {
+  const { faces_most } = shapesList(), face = { text: 'a' };
+  const of = (n: number) => kitArgs.safeParse({ v: 2, shapes: Array.from({ length: Math.ceil(n / 4) }, (_, i) => ({ kind: 'box', at: [0, 0, 0], faces: Array.from({ length: Math.min(4, n - i * 4) }, (_, k) => ({ side: ['front', 'back', 'left', 'right'][k], ...face })) })) }).success;
+  assert.deepEqual([of(faces_most), of(faces_most + 1)], [true, false]);
+});

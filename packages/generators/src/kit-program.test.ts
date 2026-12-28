@@ -161,6 +161,11 @@ test('v2 holes and loft outlines resolve numeric expressions before geometric va
   assert.deepEqual(expanded.shapes[0].holes, [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]);
   assert.deepEqual(expanded.shapes[1].top, expanded.shapes[0].holes![0]); assert.equal(expanded.shapes[1].h, 3);
 });
+test('many shapes are bounded by their triangles in contract 1 too; the 96 it always took are as they were', () => {
+  const ball = { kind: 'sphere', at: [0, 0, 0], r: 1, segments: 32 }, of = (n: number) => plainKitArgs.safeParse({ v: 1, shapes: Array.from({ length: n }, () => ball) }).success;
+  assert.ok(96 * kitShapeTriangles(ball as never, 0.04, 1) > L.defTris); assert.deepEqual([of(96), of(97)], [true, false]);
+  assert.equal(plainKitArgs.safeParse({ v: 1, shapes: Array.from({ length: L.kitShapes }, () => box) }).success, true);
+});
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/kit-programs/${name}.json`, import.meta.url), 'utf8'));
 const colliderKey = (o: unknown) => JSON.stringify(o, (_k, v) => typeof v === 'number' ? Math.round(v * 1e8) / 1e8 : v);
 for (const name of ['m4-gatehouse', 'm2-tower']) test(`${name}: declarative rewrite ≤25 entries, matching bake within 1 mm`, () => {

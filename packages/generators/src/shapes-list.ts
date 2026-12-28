@@ -11,6 +11,7 @@ import { realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { CREATION_LIMITS } from './creation-limits.ts';
+import { FACE_LIMITS } from './faces.ts';
 import { KIT_GEOMETRY_FIELDS, KIT_PRIMITIVES, kitPrimitiveFields, plainKitArgs } from './kit.ts';
 
 export const SHAPES_FILE = fileURLToPath(new URL('../../form-rules/shapes.json', import.meta.url));
@@ -20,7 +21,7 @@ const SQUARE = [[0, 0], [1, 0], [1, 1], [0, 1]], IN = [[0.2, 0.2], [0.4, 0.2], [
 /** A value of each geometry field that every primitive which reads it takes. */
 const VALUES: Record<string, unknown> = { size: [1, 1, 1], r: 0.5, r2: 0.2, h: 1, round: 0.02, segments: 6, arc: 1, profile: [[0.1, 0], [0.2, 0], [0.2, 0.2]], polygon: SQUARE, top: SQUARE, holes: [IN], path: [[0, 0, 0], [0, 1, 0]] };
 
-/** The lists: `shapes_most`, what each primitive reads of the geometry fields, each field's own rule (JSON Schema; lengths in
+/** The lists: `shapes_most`, `faces_most` (faces of all of a kind's shapes together), what each primitive reads of the geometry fields, each field's own rule (JSON Schema; lengths in
  *  metres, angles in radians, glow and scale as fractions, as the kit has them), and what is not drawn. The page's own meshes
  *  are held to them by apps/web/src/gen-mesh/kit-drawn.test.ts. */
 export function shapesList() {
@@ -35,6 +36,7 @@ export function shapesList() {
   const not: string[] = KIT_GEOMETRY_FIELDS.filter((f) => !kinds.some((kind) => reads(kind).includes(f)));
   return {
     shapes_most: CREATION_LIMITS.kitShapes,
+    faces_most: FACE_LIMITS.perKit,
     kinds: Object.fromEntries(kinds.map((kind) => [kind, reads(kind)])),
     fields: Object.fromEntries(Object.entries(fields).filter(([f]) => f !== 'kind' && !not.includes(f))),
     not_drawn: { kinds: KIT_PRIMITIVES.filter((kind) => !kinds.includes(kind)), fields: not },
@@ -44,7 +46,7 @@ export function shapesList() {
 /** The file's text: one line a primitive and a field, so a change shows as the line it is. */
 export function shapesText(list = shapesList()): string {
   const rows = (o: object) => `{\n${Object.entries(o).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`;
-  return `{\n  "written_by": "packages/generators/src/shapes-list.ts",\n  "shapes_most": ${list.shapes_most},\n  "kinds": ${rows(list.kinds)},\n  "fields": ${rows(list.fields)},\n  "not_drawn": ${JSON.stringify(list.not_drawn)}\n}\n`;
+  return `{\n  "written_by": "packages/generators/src/shapes-list.ts",\n  "shapes_most": ${list.shapes_most},\n  "faces_most": ${list.faces_most},\n  "kinds": ${rows(list.kinds)},\n  "fields": ${rows(list.fields)},\n  "not_drawn": ${JSON.stringify(list.not_drawn)}\n}\n`;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) writeFileSync(SHAPES_FILE, shapesText());
