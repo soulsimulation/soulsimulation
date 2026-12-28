@@ -55,7 +55,7 @@ type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number
   /** After that: this long after the moment the world turns it to face this way (degrees); a second thing taken (`then`) turns it too.
    *  The body's size class. All of it is on a thing that moves along its course, this far a second (mm). */
   turns?: { after: number; to: number }; size?: string; rides?: number; /** The take falls this long after the start of a part of the world's record, µs. */ into?: number;
-  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number]; /** its kind's size, mm */ size?: [number, number, number]; /** what it takes up, m */ box?: { min: [number, number, number]; max: [number, number, number] };
+  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number]; /** its kind's size, mm */ size?: [number, number, number]; /** a point its kind names on its rim, mm */ rim?: [number, number, number]; /** what it takes up, m */ box?: { min: [number, number, number]; max: [number, number, number] };
     /** #11415: how it stands turned on the table, degrees (its handle ahead of the body at 0) */ turned?: number } };
 const alongAt = (r: Reach, t: number) => (t - T0) / 1e6 * (r.rides ?? 0) / 1000;
 const DEG = Math.PI / 180;
@@ -72,7 +72,7 @@ function takesOf(r: Reach) {
   const lays = r.lays ? AT + r.lays.after : Infinity, then = r.then ? AT + r.then.after : Infinity, sat = r.sitsDown === undefined ? Infinity : AT + r.sitsDown + 500_000;
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(r.rides === undefined ? [] : [node('r.1', 'w.0', 'fixture:ride@1', [0, 0, 0], { course: new Uint8Array([1]) })]),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
-    ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', ...(r.thing.size ? { geometry: { bounds_mm: r.thing.size } } : {}), points: { grip: { role: 'grip', at_mm: r.thing.grip } } }) })] : []),
+    ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', ...(r.thing.size ? { geometry: { bounds_mm: r.thing.size } } : {}), points: { grip: { role: 'grip', at_mm: r.thing.grip }, ...(r.thing.rim ? { rim: { role: 'contact', at_mm: r.thing.rim } } : {}) } }) })] : []),
     node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && (r.then || r.faces) ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && (r.then || r.faces) ? 90_000 : 0, 1], [2, r.ahead ?? 450, (r.high ?? 800) - 40, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, (r.high ?? 800) - 40, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, (r.high ?? 800) - 40, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
     r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand, rot } : cup,
     // (so far off that the hands meet `ahead` and `aside` of it)
@@ -912,12 +912,18 @@ test('#11345: the hand that holds a cup by its handle is at the handle and not i
 const TURNS_FRAME = 60;
 test('#11415: a cup put down goes with the hand to its place, a hand that takes one goes to its handle, whatever way that points, and neither goes through it', async (t) => {
   setHumanGround(() => 0);
-  const R = .042, H = .09, grip: [number, number, number] = [62, 48, 0], box = { min: [-R, 0, -R] as [number, number, number], max: [.07, H, R] as [number, number, number] };
+  type Mm = [number, number, number];
+  // and Eden's cup of coffee by its own record, whose size has the handle in it: how far its side is, is said by its rim
+  const coffee = JSON.parse(await readFile(new URL('../../../../content/kinds/kitchen/cup_of_coffee.json', import.meta.url), 'utf8')) as { geometry: { bounds_mm: Mm }; points: { grip: { at_mm: Mm }; rim: { at_mm: Mm } } };
+  const every = [[400, 0], [700, 0], [1000, 0], ...[45, 90, 135, 180, 225, 270, 315].flatMap((a) => [[400, a], [700, a], [900, a]])];
+  const CUPS: { what: string; R: number; H: number; grip: Mm; size: Mm; rim?: Mm; cases: number[][] }[] = [{ what: 'a cup', R: .042, H: .09, grip: [62, 48, 0], size: [90, 90, 84], cases: every },
+    { what: 'a cup of coffee', R: .04, H: .088, grip: coffee.points.grip.at_mm, size: coffee.geometry.bounds_mm, rim: coffee.points.rim.at_mm, cases: [[400, 0], [900, 0], [700, 90], [700, 225]] }];
   try {
-    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const [ahead, turned] of [[400, 0], [700, 0], [1000, 0], ...[45, 90, 135, 180, 225, 270, 315].flatMap((a) => [[400, a], [700, a], [900, a]])]) await t.test(`${name}: ${mode}, ${hand === 1 ? 'left' : 'right'} hand, ${ahead / 1000} m, turned ${turned}`, () => {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const { what, R, H, grip, size, rim, cases } of CUPS) for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const [ahead, turned] of cases) await t.test(`${name}: ${what}, ${mode}, ${hand === 1 ? 'left' : 'right'} hand, ${ahead / 1000} m, turned ${turned}`, () => {
+      const box = { min: [-R, 0, -R] as Mm, max: [R + .028, H, R] as Mm };
       const side = hand === 1 ? 'left' : 'right', place = new THREE.Vector3(ahead, 760, 0).divideScalar(1000), p = new THREE.Vector3(); let skin: ReturnType<typeof skinOf> | undefined;
       const seen: { ms: number; off: number; cup: THREE.Vector3 }[] = [], deep = { by: -1, ms: 0 }, ways: THREE.Quaternion[] = [];
-      const f = play(tpl, { mode, hand, ahead, aside: 0, thing: { kind: 'fixture:held@1', grip, box, size: [90, 90, 84], turned } }, 5, (x) => {
+      const f = play(tpl, { mode, hand, ahead, aside: 0, thing: { kind: 'fixture:held@1', grip, box, size, rim, turned } }, 5, (x) => {
         if (x.ms < -520 || x.ms > 1000) return;
         const held = x.holds && [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
@@ -931,7 +937,7 @@ test('#11415: a cup put down goes with the hand to its place, a hand that takes 
       const at = mode === 'put' ? seen.at(-1)! : seen.find((x) => x.ms > 5)!, palms = f.map((x) => x.palm[side]);
       const cups = Math.max(...seen.slice(1).map((x, k) => x.ms - seen[k].ms < 20 && (mode === 'put' || seen[k].ms > 5) ? x.cup.distanceTo(seen[k].cup) : 0)), hands = Math.max(...palms.slice(1).map((x, k) => x.distanceTo(palms[k])));
       const turns = Math.max(...ways.slice(1).map((q, k) => q.angleTo(ways[k]))) / DEG;
-      t.diagnostic(`${name}, ${mode}, ${side}, ${ahead / 1000} m, turned ${turned}: the cup is ${(at.off * 1000).toFixed(1)} mm from its place at ${at.ms.toFixed(0)} ms, goes ${(cups * 1000).toFixed(0)} mm in a frame at most, the hand ${(hands * 1000).toFixed(0)} and ${turns.toFixed(0)} degrees; skin ${(deep.by * 1000).toFixed(0)} mm in it at ${deep.ms.toFixed(0)} ms`);
+      t.diagnostic(`${name}, ${what}, ${mode}, ${side}, ${ahead / 1000} m, turned ${turned}: the cup is ${(at.off * 1000).toFixed(1)} mm from its place at ${at.ms.toFixed(0)} ms, goes ${(cups * 1000).toFixed(0)} mm in a frame at most, the hand ${(hands * 1000).toFixed(0)} and ${turns.toFixed(0)} degrees; skin ${(deep.by * 1000).toFixed(0)} mm in it at ${deep.ms.toFixed(0)} ms`);
       assert.ok(at.off < .01, `the cup is ${(at.off * 1000).toFixed(0)} mm from its place as the hand ${mode === 'put' ? 'lets go' : 'has it'}`);
       assert.ok(cups <= hands + (turned ? .015 : .002), // (one that turns in the hand swings about it: 12 mm at most)
         `the cup goes ${(cups * 1000).toFixed(0)} mm in one frame, the hand ${(hands * 1000).toFixed(0)}`);

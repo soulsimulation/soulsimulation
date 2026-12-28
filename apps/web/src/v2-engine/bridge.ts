@@ -786,8 +786,11 @@ export class V2Bridge {
   private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
     const n = this.nodes.get(id), size = n && (this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
     if (!size || !at || !top) return null;
-    const [w, h, d] = size, side = Math.min(w, d) / 2, up = top[2] - at[2];
-    return side < 150 && h > side && Math.max(w, d) < 4 * side && up > 0.98 * h && top[2] - touch[2] < 120 && Math.hypot(touch[0] - at[0], touch[1] - at[1]) >= side + 10 ? [at[0], at[1], side, top[2]] : null;
+    const [w, h, d] = size, half = Math.min(w, d) / 2, up = top[2] - at[2], out = Math.hypot(touch[0] - at[0], touch[1] - at[1]);
+    if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return null;
+    // a size that has the handle in it (Eden's cup of coffee) does not say where the side is: a point its kind names on the rim does
+    const side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2])).filter((r) => r > 20));
+    return out >= side + 10 ? [at[0], at[1], side, top[2]] : null;
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
