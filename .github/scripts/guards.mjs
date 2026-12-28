@@ -78,7 +78,7 @@ function sniffBinary(file) {
 }
 
 /** Whether `file` is a WebAssembly module of at most 1 MiB, the most a world takes. */
-function sniffModule(file) {
+export function sniffModule(file) {
   try {
     const bytes = readFileSync(resolve(ROOT, file));
     return bytes.length <= 1 << 20 && bytes.subarray(0, 8).equals(Buffer.from('\0asm\x01\0\0\0', 'latin1'));
@@ -101,11 +101,13 @@ export function checkAddon(changes) {
   const [name] = names, problems = [];
   if (outside.length) problems.push(`${outside[0].file}${outside.length > 1 ? ` and ${outside.length - 1} more` : ''}: outside the add-on's own folder v2/addons/${name}/, so this is an engine change. It is not refused for that: it goes the way of one (CONTRIBUTING.md, "Before you write code"). Or hand in the folder alone`);
   if (names.length > 1) problems.push(`${names.join(', ')}: one add-on at a time`);
-  const has = ['rule.rs', 'days.json', moduleOf(name)];
+  // Its own test says by its name which question it answers: the weather of days, or the paces of walks (#11543).
+  const tests = ['days.json', 'paces.json'], own = parts.filter(p => p.name === name && p.mode !== '000000').map(p => p.file.split('/').pop());
+  const test = tests.find(t => own.includes(t)) ?? tests[0], has = ['rule.rs', test, moduleOf(name)];
   for (const { file, mode, name: of } of parts) {
     if (of !== name) continue;
     const last = file.slice(`v2/addons/${name}/`.length);
-    if (![...has, 'README.md'].includes(last)) problems.push(`${file}: an add-on is ${has.join(', ')} and, if you like, a README.md`);
+    if (![...has, 'README.md'].includes(last)) problems.push(`${file}: an add-on is rule.rs, ${tests.join(' or ')}, ${moduleOf(name)} and, if you like, a README.md`);
     else if (mode === '000000' && has.includes(last)) problems.push(`${file}: taken away, and an add-on needs it`);
     else if (!['100644', '100755', '000000'].includes(mode)) problems.push(`${file}: a link (mode ${mode}), not a file`);
   }

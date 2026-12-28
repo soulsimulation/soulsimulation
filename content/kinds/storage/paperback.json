@@ -1,0 +1,25 @@
+{
+  "format": "souls-entry/1",
+  "kind": "mars:paperback",
+  "owner": "thing",
+  "state": {},
+  "points": { "spine": { "role": "grip", "at_mm": [-72, 15, 0] } },
+  "geometry": { "bounds_mm": [150, 50, 220] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:paperback",
+    "shape": {
+      "round": 15,
+      "shapes": [
+        { "kind": "box", "at": [0, 15, 0], "size": [150, 30, 220], "tint": "cover" },
+        { "kind": "box", "at": [4, 15, 0], "size": [140, 26, 210], "tint": "pages" }
+      ],
+      "palette": { "cover": "#b3482f", "pages": "#f3eee2" },
+      "tags": ["item", "book"]
+    }
+  },
+  "text": { "card": "A paperback book you can carry by its spine.", "reading": "reading", "book": "book" },
+  "card": { "text": "card", "category": "reading", "synonyms": ["book"] }
+}

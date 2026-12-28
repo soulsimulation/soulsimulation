@@ -5,9 +5,9 @@
 # (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
-#   v2/tools/dev/run.sh --copy <template or export file> [--page] [--at <x,z>] [--port <n>] [--client <folder>]
+#   v2/tools/dev/run.sh --copy <template or export file> [--page] [--with-soul] [--at <x,z>] [--port <n>] [--client <folder>]
 #   v2/tools/dev/run.sh --copy <template or export file> --dir <folder> [...]   a copy that stays; from then on:
-#   v2/tools/dev/run.sh --dir <folder> [--page]
+#   v2/tools/dev/run.sh --dir <folder> [--page] [--with-soul]
 #   v2/tools/dev/run.sh --dir <folder> --back [<number>]   the world as it was before another engine ran it
 #   each with --plan: says what it would download and build, with sizes, and does nothing
 #
@@ -33,9 +33,9 @@
 #           world yet.
 #   --copy  a throwaway copy of a template's world (`worlds/templates/<template>/facts.json`, such as pond-village) on
 #           the engine built from this checkout, to try a change with a Soul (#9623; docs/development.md, "Try an
-#           engine change"). It lives in a new folder of the system's temporary folder, holds one test Soul already
-#           paired (`<folder>/soul look`), its creator's commands are `<folder>/god`, for this copy alone, and it is gone
-#           when this command ends, however it ends (copy.mjs). Its world is named `<template>-copy-<build>` and every
+#           engine change"). It lives in a new folder of the system's temporary folder. No Souls client starts with
+#           it: the first `<folder>/soul look` pairs one test Soul and starts its client, the first `<folder>/god map` the
+#           creator's, both for this copy alone; --with-soul starts the test Soul's at the start. The copy is gone when this command ends, however it ends (copy.mjs). Its world is named `<template>-copy-<build>` and every
 #           answer carries `X-Souls-Copy`. Its programs get none of the shell's environment. No --facts, --bodies,
 #           --stock or --host beside it. While it runs it keeps its past, in its own folder.
 #           With --dir <folder>, new or empty, it is a copy that stays (#10887): named `<template>`, and at its end its
@@ -65,6 +65,7 @@
 #           and `pnpm assets:pull` (270 MB, no account) first. So a kind whose own shape you changed is drawn changed;
 #           one the page has an older drawing of is not (docs/development.md, "Try an engine change"). One more program,
 #           the page's launcher, on port + 4, ends with the copy (copy-page.mjs, #9856).
+#   --with-soul  with --copy, or the --dir of a copy that stays: starts the test Soul's client with the copy.
 #   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
 #   --plan  with the options of the run it is about: prints what that run would download and build on this machine, with
 #           sizes, and ends. It asks which kits are published and writes nothing. Exit 1: the run would stop, and why.
@@ -91,7 +92,7 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= PLAN= EXPORT= AT= GIVEN= WORLD=dev
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= WITH_SOUL= PLAN= EXPORT= AT= GIVEN= WORLD=dev
 FOLDER= PORTED= STAYS= BORN= BACK= NTH=   # --dir as given, --port as given; whether the copy stays, and since when its world is there
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
@@ -99,6 +100,7 @@ while [ $# -gt 0 ]; do
     --port) PORT=$2 PORTED=$2; shift 2 ;;
     --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name or a world's export file" >&2; exit 2; }; COPY=$2; shift 2 ;;
     --page) PAGE=1; shift ;;
+    --with-soul) WITH_SOUL=1; shift ;;
     --plan) PLAN=1; shift ;;
     --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
     --dir) DIR=$2 FOLDER=$2; shift 2 ;;
@@ -108,7 +110,7 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,67p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,71p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -120,11 +122,12 @@ node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.ex
 if [ -n "$FOLDER" ] && [ -z "$PLAN" ]; then node "$V2/tools/dev/before.mjs" settle "$DIR" || exit 1; fi
 [ -z "$PLAN" ] || [ ! -e "${DIR%/}.before/note" ] || { echo "run.sh: the last start of $DIR was broken off; the next one puts that right first"; exit; }
 if [ -n "$BACK" ]; then
-  [ -n "$FOLDER" ] && [ -z "$COPY$PAGE$PLAN$AT$GIVEN$PORTED" ] || die "--back goes with --dir <folder>, and with nothing else"
+  [ -n "$FOLDER" ] && [ -z "$COPY$PAGE$WITH_SOUL$PLAN$AT$GIVEN$PORTED" ] || die "--back goes with --dir <folder>, and with nothing else"
   exec node "$V2/tools/dev/before.mjs" back "$DIR" $NTH
 fi
 [ -z "$FOLDER" ] || { [ -z "$COPY" ] && [ ! -e "$DIR/stays" ]; } || STAYS=1
 [ -z "$PAGE" ] || [ -n "$COPY$STAYS" ] || die "--page goes with --copy, or with the --dir of a copy that stays"
+[ -z "$WITH_SOUL" ] || [ -n "$COPY$STAYS" ] || die "--with-soul goes with --copy, or with the --dir of a copy that stays"
 [ -z "$PAGE" ] || [ "$PORT" -le 65500 ] || die "--port is at most 65500 with --page"
 # What this run lacks, said and then fetched (ready.mjs). An outside front door serves a client of its own.
 ready() {
@@ -535,11 +538,17 @@ if [ -n "$COPY" ]; then
   FROM=$(git -C "$V2" rev-parse --short=10 HEAD 2> /dev/null || echo "no commit") CHANGED=$(git -C "$V2/.." status --porcelain -- v2 content 2> /dev/null | wc -l | tr -d ' ')
   echo "copy  a $([ -n "$STAYS" ] && echo "copy of $COPY that stays," || echo "throwaway copy of $COPY") on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
   [ -e soul.paired ] && WHICH="the Soul it had" || WHICH="one test Soul"
-  if COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
-    echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; $WHICH, paired with this copy only)"
-    echo "god   $DIR/god map   (then: describe, place, move, remove; this copy's creator, on this machine, and no other world's)"
+  if ! COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" commands "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
+    echo "soul  none: its commands could not be written (above); the world is served all the same"
   else
-    echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
+    if [ -z "$WITH_SOUL" ]; then
+      echo "soul  $DIR/soul look   (not started: this command starts the client of $WHICH, for this copy only; --with-soul starts it with the copy. Then: act <id> --wait, say, help)"
+    elif node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
+      echo "soul  $DIR/soul look   (started: the client of $WHICH, for this copy only. Then: act <id> --wait, say, help)"
+    else
+      echo "soul  none: the test Soul could not be started (above); the world is served all the same"
+    fi
+    echo "god   $DIR/god map   (not started: this command starts the client of this copy's creator, on this machine, and no other world's. Then: describe, place, move, remove)"
   fi
   [ -z "$PAGE" ] || echo "page  $BASE/w/$WORLD/   (open it in a browser: the world drawn by this checkout's page, live)"
   [ -z "$EXPORT" ] || echo "from  your file, its kinds as this checkout has them: $(cat left)"

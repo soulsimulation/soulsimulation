@@ -1529,8 +1529,8 @@ pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
 /// `worldd::words::tell`). No field where nothing was ever damaged.
 pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
-/// #10895: how the world's own rule for its weather does (`addons` in `health.json`; `worldd::addons::On::tell`). No
-/// field for a world without one.
+/// #10895: how the world's own rules do, one word for each question (`addons` in `health.json`; `worldd::addons::On`).
+/// No field for a world without one.
 pub static ADDONS: Stream = Stream(Mutex::new(String::new()));
 /// #10197: what was asked of a world made before its tiles were kept in blocks, and what came of it (`tiles` in
 /// `health.json`; `supervisor::tiles`). No field where nothing was ever asked.

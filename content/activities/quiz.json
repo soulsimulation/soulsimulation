@@ -18,7 +18,7 @@
   "points": {
     "tally": { "role": "contact", "at_mm": [0, 1220, -1360] }
   },
-  "geometry": { "bounds_mm": [2800, 1700, 3200] },
+  "geometry": { "bounds_mm": [2800, 1700, 3200], "solids_mm": [[0, -1400, 550, 150, 0, 0, 1660]] },
   "roles": {
     "side_a": {
       "need": "required",
