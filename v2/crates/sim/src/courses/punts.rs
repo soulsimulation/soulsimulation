@@ -1111,19 +1111,36 @@ mod tests {
         for x in [5 * m, 15 * m, 20 * m, 22 * m] {
             let legs = goes(&lake, Vec3::new(x, m, 20 * m), to, &[&one]).expect("a way round");
             let least = legs.iter().map(|p| p.z).min().unwrap();
-            assert!(least < 18 * m, "from {x}: to the side it lies less: {legs:?}");
+            assert!(
+                least < 18 * m,
+                "from {x}: to the side it lies less: {legs:?}"
+            );
             assert!(legs.iter().all(|p| p.z <= 20 * m), "{legs:?}");
         }
-        let more = [lies(25 * m, 20 * m), lies(25 * m, 16 * m), lies(25 * m, 24 * m)];
+        let more = [
+            lies(25 * m, 20 * m),
+            lies(25 * m, 16 * m),
+            lies(25 * m, 24 * m),
+        ];
         let all: Vec<&Solid> = more.iter().collect();
         let legs = goes(&lake, Vec3::new(5 * m, m, 20 * m), to, &all).expect("round all three");
-        assert!(legs.iter().any(|p| (p.z - 20 * m).abs() > 6 * m), "{legs:?}");
+        assert!(
+            legs.iter().any(|p| (p.z - 20 * m).abs() > 6 * m),
+            "{legs:?}"
+        );
         let canal = water(5 * m);
         let across = lies(25 * m, 2_500_000);
         let (from, on) = (Vec3::new(5 * m, m, 2_500_000), [50 * m, 2_500_000]);
-        assert_eq!(goes(&canal, from, on, &[&across]), None, "no room beside it");
+        assert_eq!(
+            goes(&canal, from, on, &[&across]),
+            None,
+            "no room beside it"
+        );
         assert_eq!(goes(&canal, from, [25 * m, 2_500_000], &[&across]), None);
-        assert_eq!(goes(&lake, Vec3::new(5 * m, m, 5 * m), [50 * m, 5 * m], &[&one]), None);
+        assert_eq!(
+            goes(&lake, Vec3::new(5 * m, m, 5 * m), [50 * m, 5 * m], &[&one]),
+            None
+        );
     }
 
     /// #11552: a round left while it stands and waits is kept as far gone as it is, with no clock of its own: the way home is

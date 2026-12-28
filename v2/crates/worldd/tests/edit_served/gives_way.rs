@@ -114,7 +114,10 @@ impl Shore {
         assert_eq!(got.kind, 1, "off it goes: {got:?}");
         let end = self.course(boat).unwrap();
         let ends = |s: &replica::schedule::course::Station| {
-            (s.at.x / 1_000 - to[0]).abs().max((s.at.z / 1_000 - to[1]).abs()) < 1_000
+            (s.at.x / 1_000 - to[0])
+                .abs()
+                .max((s.at.z / 1_000 - to[1]).abs())
+                < 1_000
         };
         assert!(end.stations.iter().any(ends), "all the way there: {end:?}");
     }
