@@ -113,6 +113,16 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
+/// What held a walk off the point it was sent to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldOff {
+    /// No way nearer: ground nobody stands on, or bodies on the way.
+    Ground,
+    /// The others at the point: it is done as near as they allow.
+    Crowd,
+    /// A wall between: no place on the point's own side could be walked to.
+    Wall,
+}
 /// How far from a point in a doorway's or a stair's clearance a walk there may end and be done, mm: from the middle of a
 /// passage some 4 m wide to a walker's room beside it (the test hall's double door, 2.4 m wide: 2.1 m).
 pub const PASSAGE_MOST_MM: u64 = 4 * (sim::spots::CLEAR / 1_000).unsigned_abs();
@@ -396,9 +406,9 @@ pub struct Bodies {
     ended: Vec<(Id, Result<(), String>)>,
     /// The walks that ended `done` as near their goal as a crowd there allows (A2-4), until the answer is written.
     pub short: BTreeSet<Id>,
-    /// #5254: each walk to a point that ended more than [`STOPPED_SHORT_MM`] from it, how far (mm) and whether a crowd
-    /// held it off, until its answer is written: it answers `walk.stopped-short`, never as an arrival.
-    pub stopped_short: BTreeMap<Id, (u64, bool)>,
+    /// #5254: each walk to a point that ended more than [`STOPPED_SHORT_MM`] from it, how far (mm) and what held it off,
+    /// until its answer is written: it answers `walk.stopped-short`, never as an arrival, but for a crowd.
+    pub stopped_short: BTreeMap<Id, (u64, HeldOff)>,
     /// #5254: each walk done at a place moved off the point it was sent to (that point in a passage's clearance or off
     /// its ground), how far, mm, and the passage it cleared (the thing it belongs to and its kind; none off the
     /// ground), until its answer is written.
@@ -4067,7 +4077,10 @@ impl Bodies {
                     if crowd {
                         self.short.insert(id);
                     }
-                    self.stopped_short.insert(id, (mm, crowd));
+                    self.stopped_short.insert(
+                        id,
+                        (mm, if crowd { HeldOff::Crowd } else { HeldOff::Ground }),
+                    );
                 }
                 // #8513: a walk to a thing's own place is done only where the world has the thing as the walk ends. Its
                 // place read again: moved (to another node, or more than a walker's goal tolerance on the level; taken
@@ -4117,7 +4130,8 @@ impl Bodies {
                                 }
                                 let mm = self.gap_of(world, t, body);
                                 self.thing_moved.insert(id, mm);
-                                self.stopped_short.insert(id, (mm.unwrap_or(0), false));
+                                self.stopped_short
+                                    .insert(id, (mm.unwrap_or(0), HeldOff::Ground));
                             }
                             Err(r) => {
                                 how = Err(r.name.to_owned());
@@ -4135,7 +4149,8 @@ impl Bodies {
                         .and_then(|p| self.gap_to(body, t, p))
                         .or_else(|| self.gap_of(world, t, body));
                     self.short.remove(&id);
-                    self.stopped_short.insert(id, (mm.unwrap_or(0), false));
+                    self.stopped_short
+                        .insert(id, (mm.unwrap_or(0), HeldOff::Wall));
                 }
                 self.aimed.remove(&id);
                 self.walked_again.remove(&id);

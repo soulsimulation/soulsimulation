@@ -4919,38 +4919,31 @@ impl Grounds<'_> {
     }
 
     /// The rings of the boxes `keep` keeps, in `node`'s frame: the open ground's that meet `bb` (x and z, µm: least, then
-    /// most), or all those of the thing whose floor `node` is.
+    /// most), or all those of the thing whose floor `node` is. `None` when they cannot be read.
     fn boxes(
         &self,
         node: Id,
         bb: [i64; 4],
         keep: &dyn Fn(&crate::ground::scene::Solid) -> bool,
-    ) -> Vec<[[i64; 2]; 4]> {
+    ) -> Option<Vec<[[i64; 2]; 4]>> {
         use crate::ground::scene::{solids_under, xform_to};
         if node == self.ground {
             let near = self.index.solids_near(bb, node);
-            return near.filter(|s| keep(s)).map(|s| s.ring).collect();
+            return Some(near.filter(|s| keep(s)).map(|s| s.ring).collect());
         }
-        let read = || {
-            let of = self
-                .buildings
-                .iter()
-                .find(|b| b.floors.contains_key(&node))?;
-            let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
-            let mut boxes = solids_under(self.tree, top, top).ok()?;
-            // From the thing's frame into the floor's.
-            let of = xform_to(self.tree, floor, top).ok()?;
-            for b in &mut boxes {
-                for c in &mut b.ring {
-                    let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
-                    *c = [q.x, q.z];
-                }
-                (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
+        let of = (self.buildings.iter()).find(|b| b.floors.contains_key(&node))?;
+        let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+        let mut boxes = solids_under(self.tree, top, top).ok()?;
+        // From the thing's frame into the floor's.
+        let of = xform_to(self.tree, floor, top).ok()?;
+        for b in &mut boxes {
+            for c in &mut b.ring {
+                let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
+                *c = [q.x, q.z];
             }
-            Some(boxes)
-        };
-        let boxes = read().unwrap_or_default();
-        boxes.iter().filter(|s| keep(s)).map(|s| s.ring).collect()
+            (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
+        }
+        Some((boxes.iter().filter(|s| keep(s)).map(|s| s.ring)).collect())
     }
 
     /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
@@ -5001,6 +4994,7 @@ impl Ground for Grounds<'_> {
             near && high && !s.loose && !holds
         };
         self.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &divides)
+            .unwrap_or_default()
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -6256,7 +6250,8 @@ impl<'a> View<'a> {
             mouths: true,
             water: self.water,
         };
-        let boxes = g.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &between);
+        // Boxes that cannot be read are no open way: the move is refused as before.
+        let boxes = g.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &between)?;
         let open =
             |a: [i64; 2], b: [i64; 2]| !boxes.iter().any(|ring| crate::reach::crosses(ring, a, b));
         let from = (node_of(from), from.pose.position);

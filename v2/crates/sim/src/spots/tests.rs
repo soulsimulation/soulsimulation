@@ -2158,33 +2158,58 @@ fn the_last_of_four_ends_farther_off_where_the_nearer_place_is_a_longer_walk() {
     assert_eq!(given(0), [&three[..], &[(606, -350)]].concat(), "0.7 m off");
 }
 
-/// A target in a box nobody stands in, half a metre round it, and a wall 1 m west of it. The way round the wall is 20 m,
+/// A target in a box nobody stands in, half a metre round it, and a wall west of it. The way round the wall is 20 m,
 /// when `open`; else there is none.
 struct Divided {
     open: bool,
+    /// The wall's middle west to east, and how near that nobody stands, µm; none when it is not built.
+    wall: Option<(i64, i64)>,
+    /// Whether nobody stands between 1.5 m and 7.4 m of the target east of the wall (they walk there).
+    moat: bool,
 }
 
-const DIVIDER: [[i64; 2]; 4] = [
-    [-1_050_000, -9_000_000],
-    [-950_000, -9_000_000],
-    [-950_000, 9_000_000],
-    [-1_050_000, 9_000_000],
-];
+const FAR_WALL: (i64, i64) = (-1_000_000, 300_000);
+
+impl Divided {
+    fn divider(&self) -> Option<[[i64; 2]; 4]> {
+        let (w, e) = self.wall.map(|(x, _)| (x - 50_000, x + 50_000))?;
+        Some([[w, -9_000_000], [e, -9_000_000], [e, 9_000_000], [w, 9_000_000]])
+    }
+}
 
 impl Ground for Divided {
     fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
-        let kept = p.x.abs().max(p.z.abs()) < 500_000 || (p.x + 1_000_000).abs() < 300_000;
-        (!kept).then_some((p, p))
+        let off = p.x.abs().max(p.z.abs());
+        let in_wall = (self.wall).is_some_and(|(x, half)| (p.x - x).abs() < half);
+        let in_moat = self.moat && p.x > -1_000_000 && (1_500_000..7_400_000).contains(&off);
+        (off >= 500_000 && !in_wall && !in_moat).then_some((p, p))
     }
     fn passage(&self, _: Id, _: Vec3) -> bool {
         false
     }
     fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
-        let round = crate::reach::crosses(&DIVIDER, [a.x, a.z], [b.x, b.z]);
+        let round = (self.divider())
+            .is_some_and(|d| crate::reach::crosses(&d, [a.x, a.z], [b.x, b.z]));
         (!round || self.open).then(|| flat(a, b) + if round { 20_000_000 } else { 0 })
     }
+    fn overflow_at(&self, n: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        vec![(n, p)]
+    }
     fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
-        vec![DIVIDER]
+        self.divider().into_iter().collect()
+    }
+}
+
+/// Asker `n`'s order `order` to the divided target, from `x` west to east and `z`, µm.
+fn to_divided(n: u64, order: u64, x: i64, z: i64) -> Ask {
+    let id = |s, n| Id::new(replica::ids::Scope([s; 16]), n).unwrap();
+    Ask {
+        who: id(0x21, n),
+        order: id(0x22, order),
+        node: node(),
+        from: Vec3::new(x, 0, z),
+        target: target(0),
+        carried: false,
     }
 }
 
@@ -2192,19 +2217,16 @@ impl Ground for Divided {
 /// wall only when no way leads there, and then the grant says so. A new order asks again: the way may have opened.
 #[test]
 fn a_place_beside_a_target_is_behind_a_wall_only_when_no_way_leads_round_it() {
-    let order = |n| Id::new(replica::ids::Scope([0x22; 16]), n).unwrap();
-    let ask = |n| Ask {
-        who: node(),
-        order: order(n),
-        node: node(),
-        from: Vec3::new(-3_000_000, 0, 0),
-        target: target(0),
-        carried: false,
-    };
     let mut spots = Spots::new();
-    let mut asked = |open: bool, n: u64| {
-        spots.write(&mut Divided { open }, &[ask(n)], 0).unwrap();
-        let got = spots.granted(node(), &target(0)).expect("answered");
+    let mut asked = |open: bool, order: u64| {
+        let mut g = Divided {
+            open,
+            wall: Some(FAR_WALL),
+            moat: false,
+        };
+        let ask = to_divided(1, order, -3_000_000, 0);
+        spots.write(&mut g, &[ask], 0).unwrap();
+        let got = spots.granted(ask.who, &target(0)).expect("answered");
         let got = got.expect("granted");
         (got.at.x > -1_000_000, got.behind)
     };
@@ -2212,4 +2234,56 @@ fn a_place_beside_a_target_is_behind_a_wall_only_when_no_way_leads_round_it() {
     assert_eq!(asked(true, 1), (false, true), "the same order keeps it");
     assert_eq!(asked(true, 2), (true, false), "a new one goes round");
     assert_eq!(asked(false, 2), (true, false), "and keeps that");
+}
+
+/// A wall put up between a body's place and the target since the place was granted: the same order keeps the place, a
+/// new one to the same target asks which side it is on, and goes round, or is told when no way leads there.
+#[test]
+fn a_new_order_to_the_same_target_sees_a_wall_put_up_since() {
+    for open in [true, false] {
+        let mut g = Divided {
+            open,
+            wall: None,
+            moat: false,
+        };
+        let mut spots = Spots::new();
+        let mut asked = |g: &mut Divided, order: u64| {
+            let ask = to_divided(1, order, -3_000_000, 0);
+            spots.write(g, &[ask], order as i64).unwrap();
+            let got = spots.granted(ask.who, &target(0)).expect("answered");
+            spots.invalidate_geometry();
+            got.expect("granted")
+        };
+        let first = asked(&mut g, 1);
+        assert!(first.at.x < -650_000 && !first.behind, "{first:?}");
+        g.wall = Some((-600_000, 50_000));
+        assert_eq!(asked(&mut g, 1), first, "the same order keeps it");
+        let then = asked(&mut g, 2);
+        assert_eq!((then.at.x > -550_000, then.behind), (open, !open), "{then:?}");
+    }
+}
+
+/// A crowd fills the target's own side: the others are given places of the overflow round it, none behind the wall.
+#[test]
+fn a_crowd_overflows_on_the_targets_own_side_of_a_wall() {
+    let mut g = Divided {
+        open: true,
+        wall: Some(FAR_WALL),
+        moat: true,
+    };
+    let asks: Vec<Ask> = (0..30)
+        .map(|k| to_divided(1 + k, 100 + k, 20_000_000, k as i64 * 1_000_000))
+        .collect();
+    let mut spots = Spots::new();
+    for at in 0..20 {
+        spots.write(&mut g, &asks, at).unwrap();
+    }
+    let got = granted_all(&spots, &asks);
+    let overflowed = got.iter().flatten().filter(|p| p.overflow).count();
+    println!("{overflowed} of {} overflowed", got.len());
+    assert!(overflowed > 0, "its own side is full: {got:?}");
+    for p in &got {
+        let p = p.expect("a place for each");
+        assert!(!p.behind && p.at.x > -1_000_000, "on its own side: {p:?}");
+    }
 }

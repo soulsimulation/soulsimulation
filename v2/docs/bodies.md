@@ -170,9 +170,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the nearest such ground, unless reaching it means walking round an obstacle (a pond, a bench, a wall) for 3 m or
    more for each metre nearer; then it stops on its own side. Never on the other side of a wall, though: the place is
    on the point's side of every box 0.8 m high or higher (a wall, a fence, a counter), however long the way round, and
-   whether the walk is to a point or to a thing among furniture. Only when no such place can be walked to does it stop
-   behind one, and then the walk is no arrival: it ends `walk.stopped-short` with how far off it stands. A new order
-   to the same target looks for the way again. Crowds are
+   whether the walk is to a point or to a thing among furniture. When those are
+   all taken, the overflow round the point comes next (A2-5, below). Only when neither gives a place does it stop
+   behind a wall, and then the walk is no arrival: it ends `walk.stopped-short` with how far off it stands. A new order
+   to the same target looks for the way again, and sees a wall put up since. Crowds are
    served in id order, each body taking the least-cost free place. There is no second step that sends a body farther
    round for a smaller gain. A body that holds another place for that point
    keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is

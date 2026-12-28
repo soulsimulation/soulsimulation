@@ -914,7 +914,10 @@ impl Table {
 
     /// The grounds a crowded target `t` overflows onto ([`Ground::overflow_at`]), each with its points; `own` is the
     /// target's own table. A ground with no anchor (no standing at its centre and no own place) gives none.
-    fn rounds(g: &dyn Ground, t: Target, own: &Table) -> Vec<(Round, Table)> {
+    fn rounds(g: &dyn Ground, t: Target, own: &mut Table) -> Vec<(Round, Table)> {
+        if !own.clear {
+            own.sides(g, t);
+        }
         g.overflow_at(t.node, t.point())
             .into_iter()
             .filter_map(|(node, p)| {
@@ -927,6 +930,7 @@ impl Table {
                         let q = own
                             .places
                             .iter()
+                            .filter(|q| !q.behind)
                             .min_by_key(|q| (flat(q.world, p), q.ring, q.k))?;
                         ((t.node, q.at), q.world)
                     }
@@ -1004,7 +1008,8 @@ impl Table {
 
     /// Whether the target's own places failed `ask` for the crowd alone (A2-5): one held by another, or kept from it
     /// for another's room (`blocked`), is one its walk reaches (and, for a clear target, joined to it). A target the
-    /// asker cannot reach at all is no crowd: it does not overflow.
+    /// asker cannot reach at all is no crowd: it does not overflow. Nor are those behind a wall from a target nobody
+    /// stands on.
     fn crowded(&mut self, g: &mut dyn Ground, ask: &Ask, blocked: &Kept) -> bool {
         let Some((_, a)) = g.stand(ask.node, ask.from) else {
             return false;
@@ -1015,6 +1020,7 @@ impl Table {
             .places
             .iter()
             .enumerate()
+            .filter(|(_, p)| self.clear || !p.behind)
             .map(|(i, p)| (flat(p.world, a), i))
             .collect();
         taken.sort_unstable();
@@ -1096,10 +1102,12 @@ impl Table {
             Some(None) => unreached = true,
             None => {}
         }
-        let found = match self.clear {
-            true => self.nearest_by(g, ask, a, blocked, true, false),
-            false => self.nearest_beside(g, ask, a, blocked),
-        };
+        // Of a target nobody stands on (in a box, in a doorway's clearance), those on its own side of every wall.
+        if !self.clear {
+            self.sides(&*g, ask.target);
+        }
+        let side = (!self.clear).then_some(false);
+        let found = self.nearest_by(g, ask, a, blocked, side);
         // A clear target the asker's walk does not reach (a pocket under a desk, #4072) is bound to the nearest place
         // beside it, as a target in a box is. A crowd that holds every joined place of a reached target is still
         // refused. The walk to the target is not measured again when it found no way above.
@@ -1110,28 +1118,27 @@ impl Table {
                         || g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
                             .is_none()) =>
             {
-                self.nearest_beside(g, ask, a, blocked)
+                self.sides(&*g, ask.target);
+                (self.nearest_by(g, ask, a, blocked, Some(false)))
+                    .or_else(|no| self.nearest_behind(g, ask, blocked).ok_or(no))
             }
             r => r,
         }
     }
 
-    /// [`Table::nearest`] of a target nobody stands on (in a box, in a doorway's clearance, in a pocket): the nearest
-    /// place on its own side of every wall. Behind one only when none of those can be walked to; the grant says so.
-    fn nearest_beside(
+    /// The nearest place behind a wall from a target nobody stands on, for an asker whom neither a place on the target's
+    /// own side nor one of the overflow round it took: the grant says so ([`Granted::behind`]).
+    fn nearest_behind(
         &mut self,
         g: &mut dyn Ground,
         ask: &Ask,
-        a: Vec3,
         blocked: &Kept,
-    ) -> Result<(usize, i64), &'static str> {
-        self.sides(&*g, ask.target);
-        match self.nearest_by(g, ask, a, blocked, false, false) {
-            Err(_) if self.places.iter().any(|p| p.behind) => {
-                self.nearest_by(g, ask, a, blocked, false, true)
-            }
-            r => r,
+    ) -> Option<(usize, i64)> {
+        if !self.places.iter().any(|p| p.behind) {
+            return None;
         }
+        let (_, a) = g.stand(ask.node, ask.from)?;
+        self.nearest_by(g, ask, a, blocked, Some(true)).ok()
     }
 
     /// Marks each place a wall divides from the target `t` ([`Ground::walls`]), once a table. Where walls divide every
@@ -1173,16 +1180,15 @@ impl Table {
         })
     }
 
-    /// [`Table::nearest`] from the asker's place in the ground's frame `a`; with `joined`, only places joined on foot
-    /// to the target count; without `any`, none behind a wall.
+    /// [`Table::nearest`] from the asker's place in the ground's frame `a`: with no `side`, among the places joined on
+    /// foot to the target; else among those behind a wall from it, or those that are not.
     fn nearest_by(
         &mut self,
         g: &mut dyn Ground,
         ask: &Ask,
         a: Vec3,
         blocked: &Kept,
-        joined: bool,
-        any: bool,
+        side: Option<bool>,
     ) -> Result<(usize, i64), &'static str> {
         let t = ask.target;
         let gap = |p: &Place| flat(p.at, t.point());
@@ -1192,7 +1198,7 @@ impl Table {
             .places
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.holder.is_none() && (any || !p.behind))
+            .filter(|(_, p)| p.holder.is_none() && side.is_none_or(|b| p.behind == b))
             .map(|(i, p)| (flat(p.world, a) + WEIGHT * gap(p), p.ring, p.k, i))
             .collect();
         order.sort_unstable();
@@ -1206,7 +1212,7 @@ impl Table {
                 continue;
             }
             if !g.may_reach(ask.node, ask.from, t.node, self.places[i].at)
-                || joined && !self.joined(g, t, i)
+                || side.is_none() && !self.joined(g, t, i)
             {
                 continue;
             }
@@ -2051,6 +2057,30 @@ impl Spots {
             self.stood.remove(who);
         }
         self.revoked.extend(shut.iter().copied());
+        // A wall may have been put up or taken away since a place was granted: for a new order its side is read again.
+        for (a, size) in asks {
+            let Some(h) = self.held.get_mut(&a.who).filter(|h| {
+                h.order != a.order
+                    && h.target == a.target
+                    && h.size == *size
+                    && h.overflow.is_none()
+            }) else {
+                continue;
+            };
+            let table = match h.size {
+                Size::Standard => (self.owners.get_mut(&h.target.node))
+                    .and_then(|m| m.get_mut(&h.target.at)),
+                _ => self.sized.get_mut(&(h.size, h.target)),
+            };
+            if let Some(tb) = table.filter(|tb| !tb.clear) {
+                let g = Selected {
+                    ground: grounds,
+                    size: h.size,
+                };
+                tb.sides(&g, h.target);
+                h.behind = tb.places.get(h.index).is_some_and(|p| p.behind);
+            }
+        }
         let gone: Vec<(Id, &'static str)> = self
             .held
             .iter()
@@ -2401,6 +2431,19 @@ impl Spots {
                             break;
                         }
                     }
+                }
+            }
+            // Behind a wall only when the target's own side and the overflow round it gave none.
+            if found.is_err() {
+                let tb = match *size {
+                    Size::Standard => self.owners.get_mut(&t.node).and_then(|m| m.get_mut(&t.at)),
+                    _ => self.sized.get_mut(&(*size, t)),
+                };
+                if let Some((i, cost)) = tb
+                    .filter(|tb| !tb.clear)
+                    .and_then(|tb| tb.nearest_behind(&mut g, a, &|g, p| kept(&self.held, g, p)))
+                {
+                    found = Ok((i, cost, None));
                 }
             }
             match found {
