@@ -21,7 +21,7 @@ pub(super) struct Seats {
 }
 
 impl Seats {
-    fn new(tag: &str) -> Seats {
+    pub(super) fn new(tag: &str) -> Seats {
         let (text, chair) = seat_world();
         let at = clear_row(&text);
         Seats::of(tag, &text, chair, at)
