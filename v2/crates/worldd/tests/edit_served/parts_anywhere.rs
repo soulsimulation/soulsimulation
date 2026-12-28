@@ -8,7 +8,7 @@ use replica::rules::json::Value as J;
 use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::{F_MEMBER_WAIT, carry};
-use sim::ground::scene::{Solid, solids_under};
+use sim::ground::scene::{Solid, carried, solids_there, solids_under};
 use skills::wear::{Catalogue, built};
 use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
@@ -111,7 +111,7 @@ impl Walks {
     /// `part`'s track says `what`, with the world as `t` has it. It is on its way once it is lifted, turned as it stands
     /// too, until it is let down, set in or raised. What it is in as it is lifted it may leave.
     fn said(&mut self, t: &Tree, [ground, site]: [Id; 2], things: &[Id], part: Id, what: &str) {
-        let own = |id: Id| solids_under(t, t.handle(id)?, t.handle(ground)?).ok();
+        let own = |id: Id| boxes_on(t, id, ground);
         let rests = |id: &&Id| {
             let by = t.handle(**id).and_then(|h| t.node(h)?.parent());
             by == Some(ground) || by == Some(site)
@@ -120,7 +120,7 @@ impl Walks {
             .filter_map(|id| Some((*id, own(*id)?)))
             .collect();
         if what == "souls:lifted" {
-            let at = own(part).expect("a part in hand");
+            let at = own(part).unwrap_or_default();
             let met = self.still.iter().filter(|(_, it)| in_each_other(&at, it));
             self.began.insert(part, met.map(|(id, _)| *id).collect());
         } else if what != "souls:turn" {
@@ -131,9 +131,12 @@ impl Walks {
     /// The world is as `t` has it at `s` seconds.
     fn look(&mut self, t: &Tree, ground: Id, s: i64) {
         for (part, began) in &mut self.began {
-            let at = (t.handle(*part).zip(t.handle(ground)))
-                .and_then(|(h, on)| solids_under(t, h, on).ok())
-                .expect("a part in hand");
+            let at = boxes_on(t, *part, ground).unwrap_or_default();
+            if at.is_empty() {
+                self.through
+                    .push(format!("{s} s: no box of {} to look at", show(*part)));
+                continue;
+            }
             self.looks += 1;
             for (id, it) in &self.still {
                 if !in_each_other(&at, it) {
@@ -146,6 +149,20 @@ impl Walks {
                 }
             }
         }
+    }
+}
+
+/// The boxes of `id` on `ground`, as `t` has it. A part in a crew's hands lies in the crew, and the crew's motion moves it.
+fn boxes_on(t: &Tree, id: Id, ground: Id) -> Option<Vec<Solid>> {
+    let (h, on) = (t.handle(id)?, t.handle(ground)?);
+    let n = t.node(h)?;
+    let held = n.slot().is_some() && carried(t, h);
+    match held {
+        true => {
+            let (crew, at) = (t.handle(n.parent()?)?, n.place()?);
+            solids_there(t, h, (crew, at.position, at.orientation), on).ok()
+        }
+        false => solids_under(t, h, on).ok(),
     }
 }
 
