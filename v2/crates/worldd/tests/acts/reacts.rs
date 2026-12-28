@@ -624,7 +624,7 @@ fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
         world_sets(r, vec![(replica::sky::F_LIGHT, Value::Text(name(to)))])
     };
     let mut acts = worldd::acts::Acts::new(
-        worldd::acts::pin_made(kinds_with(vec![entry(SIGN, &flag("lit", N), more)]), &[]),
+        kinds_with(vec![entry(SIGN, &flag("lit", N), more)]),
         worldd::acts::library().expect("the moves"),
         header(ground()),
         Scope([0x63; 16]),
