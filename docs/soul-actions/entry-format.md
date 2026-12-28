@@ -1489,6 +1489,8 @@ of its own, and has the same needs and changes as a form:
 - **It lasts.** A reaction is due on the thing as it begins, in the same tick's record, and is done in the next one. A
   world started again goes on with what was due, and holds what was changed. `body_left` begins at a start only where
   nobody is near and a plain `set` of it is not so yet: that field tells that somebody was there.
+- **The world comes to them one after another.** Each thing sees the light, the weather and the hours up to two seconds
+  late, always as late for the same thing. So a street of lamps lights lamp by lamp, however many there are.
 - **Its limits.** 32 to a kind. At most 1000 things of a world look at what is near; one more is refused
   `kind.too-many`. At most 64 begin in one tick, the others in those after it. A thing nothing happens near costs nothing.
 

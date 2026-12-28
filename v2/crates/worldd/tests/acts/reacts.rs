@@ -2,7 +2,7 @@
 //! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
 //! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is
 //! there, one that draws, a clock, and a chain that ends; what is kept from people begins nothing. And 770 lamps at
-//! dusk, looked at alone.
+//! dusk, one after another (#11677).
 //! `cargo test -p worldd --test acts reacts -- --nocapture`.
 use super::*;
 
@@ -374,8 +374,8 @@ fn world_sets(r: &mut Replica, fields: Vec<(u64, Value)>) -> Vec<Effect> {
     set
 }
 
-/// A clock strikes each hour of a day of 48 s, one that waits for the third hour only then, and a world started again
-/// goes on with the hours.
+/// A clock strikes each hour of a day of 240 s, up to two seconds late; one that waits for the third hour only then;
+/// and a world started again goes on with the hours.
 #[test]
 fn i11548_a_clock_strikes_each_hour_of_the_worlds_day() {
     let more = r#""reactions": {
@@ -385,7 +385,7 @@ fn i11548_a_clock_strikes_each_hour_of_the_worlds_day() {
     let kinds = kinds_with(vec![entry(PEGS, &state, more)]);
     let mut made = laid_out(false, &[], Vec::new());
     let day = replica::sky::Calendar {
-        day_s: 48,
+        day_s: 240,
         origin: 0,
         offsets: vec![(0, 0)],
     };
@@ -396,13 +396,13 @@ fn i11548_a_clock_strikes_each_hour_of_the_worlds_day() {
         ran_to(w, tick);
         (value(w, pegs(), N), value(w, pegs(), N + 1))
     };
-    assert_eq!(has(&w, 30), (0, 0), "before one");
-    assert_eq!(has(&w, 50), (1, 0), "one o'clock");
-    assert_eq!(has(&w, 90), (2, 0));
+    assert_eq!(has(&w, 195), (0, 0), "before one");
+    assert_eq!(has(&w, 245), (1, 0), "one o'clock");
+    assert_eq!(has(&w, 445), (2, 0));
     w.run.stop();
     let w = served(&made, &store, &kinds);
-    assert_eq!(has(&w, 130), (3, 1), "three, after a restart");
-    assert_eq!(has(&w, 170), (4, 1));
+    assert_eq!(has(&w, 645), (3, 1), "three, after a restart");
+    assert_eq!(has(&w, 845), (4, 1));
     w.run.stop();
 }
 
@@ -601,62 +601,124 @@ fn i11548_a_clock_of_one_tick_goes_on() {
     w.run.stop();
 }
 
-/// 770 lamps that light at dusk where they are not lit yet: 64 begin in one tick, those past them in the next ones,
-/// each once; a tick where nothing happens looks at nothing.
-#[test]
+/// How many lamps look at the light.
+const LAMPS: [usize; 1] = [770];
+
+/// A street of `n` lamps that light at dusk and dim at night, half a second later: what the log says of each lamp, in
+/// order (its number, the tick, the field), the world being started again at each tick of `stops`. The longest tick as
+/// it gets dark and one before that are printed.
 #[allow(clippy::disallowed_methods)] // (what it costs is a measure, not world time)
-fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
-    const LAMPS: usize = 770;
+fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
     let more = r#""reactions": {
         "lights": { "when": { "on": "world", "field": "light", "is": "dusk" },
           "needs": [{ "need": "state", "field": "lit", "is": false }],
-          "do": [{ "change": "set", "field": "lit", "to": true }] },
-        "goes_out": { "when": { "on": "world", "field": "light", "is": "day" },
+          "do": [{ "change": "set", "field": "lit", "to": true }, { "change": "add", "field": "turned", "by": 1 }] },
+        "dims": { "when": { "on": "world", "field": "light", "is": "night" },
           "needs": [{ "need": "state", "field": "lit", "is": true }],
-          "do": [{ "change": "set", "field": "lit", "to": false }] } }"#;
-    let lamps = (0..LAMPS).map(|i| {
-        let (n, of) = (i64::try_from(i).unwrap(), 2_000_000);
-        let at = spot(n % 40 * of, 10_000_000 + n / 40 * of);
+          "do": [{ "change": "set", "field": "dim", "to": true }, { "change": "add", "field": "turned", "by": 1 }] } }"#;
+    let state = [flag("lit", N), flag("dim", N + 1), count("turned", N + 2)].join(", ");
+    let kinds = kinds_with(vec![entry(SIGN, &state, more)]);
+    let lamps = (0..n).map(|i| {
+        let (i, of) = (i64::try_from(i).unwrap(), 2_000_000);
+        let at = spot(i % 100 * of, 10_000_000 + i / 100 * of);
         create(id(2_000 + u64::try_from(i).unwrap()), SIGN, ground(), at)
     });
     let mut made = laid_out(false, &[], lamps.collect());
-    let light = |r: &mut Replica, to: &str| {
-        world_sets(r, vec![(replica::sky::F_LIGHT, Value::Text(name(to)))])
+    // An hour is 10 s: it gets dark as the first one is over, and night 3 minutes later.
+    let hour = replica::sky::DAY_US / 24;
+    let sky = sim::daylight::Config {
+        cal: replica::sky::Calendar {
+            day_s: 240,
+            origin: 0,
+            offsets: vec![(0, 0)],
+        },
+        table: vec![
+            (0, name("souls:day")),
+            (hour, name("souls:dusk")),
+            (hour + hour / 20, name("souls:night")),
+        ],
+        seed: 1,
+        until: None,
     };
-    let mut acts = worldd::acts::Acts::new(
-        kinds_with(vec![entry(SIGN, &flag("lit", N), more)]),
-        worldd::acts::library().expect("the moves"),
-        header(ground()),
-        Scope([0x63; 16]),
-    );
-    let mut due = |r: &Replica, effects: &[Effect]| {
-        let began = std::time::Instant::now();
-        let out = acts.reactions(r.tree(), None, effects, 1_000_000);
-        (out, began.elapsed())
+    let set = world_sets(&mut made, sky.fields());
+    let first = Effect {
+        envelope: Envelope {
+            sequence: made.version(),
+            ..set[0].envelope.clone()
+        },
+        body: Body::Timers(vec![replica::effects::TimerRec::Set {
+            timer: id(1_999),
+            due: 50_000,
+            name: name(replica::sky::T_LIGHT),
+        }]),
+        ..set[0].clone()
     };
-    light(&mut made, "souls:evening");
-    let (none, first) = due(&made, &[]);
-    assert_eq!(none.len(), 0);
-    let dusk = light(&mut made, "souls:dusk");
-    let (set, all) = due(&made, &dusk);
-    assert_eq!(set.len(), LAMPS);
-    let mut ticks = BTreeMap::<i64, usize>::new();
-    for e in &set {
-        let Body::Timers(t) = &e.body else {
-            panic!("{e:?}")
-        };
-        let [replica::effects::TimerRec::Set { due, .. }] = t[..] else {
-            panic!("{t:?}")
-        };
-        *ticks.entry(due).or_default() += 1;
+    sim::commit::write(&mut made, &[first]).expect("written");
+    let store = Mem::with(Vec::new());
+    let mut w = served(&made, &store, &kinds);
+    let mut took = Vec::new();
+    for tick in 1..=270 {
+        let from = std::time::Instant::now();
+        ran_to(&w, tick);
+        took.push(from.elapsed());
+        if stops.contains(&tick) {
+            w.run.stop();
+            w = served(&made, &store, &kinds);
+        }
     }
-    assert_eq!(ticks.len(), LAMPS.div_ceil(64), "{ticks:?}");
-    assert!(ticks.values().all(|n| *n <= 64), "{ticks:?}");
-    let same = light(&mut made, "souls:dusk");
-    assert_eq!(due(&made, &same).0.len(), 0, "dusk already");
-    let (still, idle) = due(&made, &[]);
-    assert_eq!(still.len(), 0);
+    let most = |from: usize, to: usize| took[from..to].iter().max().copied().unwrap_or_default();
     println!(
-        "#11548 {LAMPS} lamps: taken up in {first:?}, begun at dusk in {all:?}, a still tick {idle:?}"
+        "#11677 {n} lamps, stopped at {stops:?}: the longest tick by day {:?}, as it gets dark {:?}",
+        most(100, 190),
+        most(195, 260)
     );
+    let r = w.now();
+    let t = r.tree();
+    let root = t.node(t.root()).expect("the world").id();
+    let left = t.timers_on(root).map(|(_, t)| t.name.as_str().to_owned());
+    let left: Vec<_> = left.filter(|n| n.starts_with("souls:comes")).collect();
+    assert!(left.is_empty(), "nothing is on its way: {left:?}");
+    w.run.stop();
+    let log = store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records;
+    let of = records.iter().filter(|r| !sim::recorder::is_input(r));
+    of.flat_map(|r| Part::read(r).unwrap().effects)
+        .flat_map(|e| match e.body {
+            Body::Changes(all) => all.into_iter().map(|c| (e.envelope.at, c)).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .filter_map(|(at, c)| match c.change {
+            Change::Set { node, field, .. } if (N..N + 3).contains(&field) => {
+                Some((node.counter().checked_sub(2_000)?, at / 50_000, field))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lamps that light at dusk light one after another within two seconds, each once and in the same order each time, also
+/// where the world is started again in between; and where it is night before they are all lit, each one lights and then
+/// dims.
+#[test]
+fn i11677_the_light_comes_to_all_that_look_at_it_one_after_another() {
+    let runs = LAMPS.map(|n| (n, dusk_falls(n, &[]), dusk_falls(n, &[205, 222, 240])));
+    for (n, all, again) in runs {
+        assert_eq!(all, again, "the same, over three restarts");
+        let mut of = BTreeMap::<u64, Vec<(i64, u64)>>::new();
+        for (lamp, tick, field) in all {
+            of.entry(lamp).or_default().push((tick, field));
+        }
+        assert_eq!(of.len(), n, "every lamp");
+        let mut ticks = BTreeMap::<i64, usize>::new();
+        for (lamp, did) in &of {
+            let at = did[0].0;
+            let want = [(at, N), (at, N + 2), (at + 10, N + 1), (at + 10, N + 2)];
+            assert_eq!(did[..], want, "lamp {lamp}");
+            *ticks.entry(at).or_default() += 1;
+        }
+        let most = ticks.values().max().expect("lit");
+        println!("#11677 {n} lamps: lit over {} ticks, {most} in one at most", ticks.len());
+        assert_eq!(ticks.len(), 40, "{ticks:?}");
+        assert!(*most < n / 40 * 2, "{ticks:?}");
+    }
 }

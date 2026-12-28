@@ -10089,6 +10089,7 @@ impl Acts {
             let Body::Timers(ts) = &e.body else { continue };
             for t in ts {
                 match t {
+                    TimerRec::Set { name, .. } if crate::reacts::keeps(name) => {}
                     TimerRec::Set { timer, due, name } => {
                         let set = self.due.set(Timer {
                             node: e.envelope.node,

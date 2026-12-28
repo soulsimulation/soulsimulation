@@ -13,6 +13,9 @@
 //!   of reactions is refused (`reactions::ring`).
 //! - **What would change nothing** isn't begun: a lamp that is lit is not lit again.
 //! - **An hour of the day** is a timer of its own, set as the thing is there and again as it was.
+//! - **The world comes to them one after another** (#11677): each thing sees its light, weather and hours up to
+//!   [`SHARES`] ticks late, by its id. So however many look at it, a tick has a share of them; and a timer on the
+//!   world's node says after a restart which of them still have it before them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -39,6 +42,10 @@ use crate::roam::floor_of;
 /// How many begin in one tick, and how much later those past them do, µs.
 const A_TICK: usize = 64;
 const TICK: Micros = 50_000;
+/// The ticks over which a change of the world comes to all that look at it: 2 s.
+const SHARES: i64 = 40;
+/// What the name of the timer that says so begins with; then what changed, and to what.
+const COMES: &str = "souls:comes-";
 /// How many reactions may begin one after the other.
 const CHAIN_MOST: u8 = 8;
 /// How many times one that counts may be still to come on one thing.
@@ -58,6 +65,8 @@ const HOUR: i64 = DAY_US / HOURS;
 const MOVED: &str = "souls:form-move";
 /// What of the world's own node a reaction may look at.
 const SKY: [(u64, &str); 2] = [(sky::F_LIGHT, "light"), (sky::F_WEATHER, "weather")];
+/// What comes to those that look at the world where its hours come at other times from now on.
+const HOURS_MOVE: &str = "hours";
 
 /// One reaction of a kind.
 struct Rule {
@@ -217,6 +226,19 @@ struct Stood {
     moved: bool,
 }
 
+/// A change of the world that is on its way to those that look at it.
+struct Coming {
+    /// What changed, by its name in [`SKY`], or [`HOURS_MOVE`]; and what it came to be.
+    what: String,
+    now: Json,
+    cause: Cause,
+    since: Micros,
+    /// The next share that it comes to.
+    next: i64,
+    /// Its timer on the world's node, due when it has come to all; none before it is written.
+    timer: Option<Id>,
+}
+
 /// One reaction that is to begin: rule `rule` of `thing`, for `cause`, with `chain` before it.
 struct Begun {
     thing: Id,
@@ -280,17 +302,18 @@ impl<'a> Now<'a> {
         Some(Spot { floor, at, reach })
     }
 
-    /// When the hour that `r` begins at comes next, by the world's own clock.
-    fn hour(&self, r: &Reaction) -> Option<Micros> {
+    /// When the hour that `r` begins at comes next to one that sees it `late` µs late, by the world's own clock.
+    fn hour(&self, r: &Reaction, late: Micros) -> Option<Micros> {
         let root = self.tree.node(self.tree.root())?;
         let c = Calendar::read(root.fields())?;
-        let local = c.local(self.at).ok()?;
-        let offset = c.segment(self.at).0;
+        let at = (self.at - late).max(0);
+        let local = c.local(at).ok()?;
+        let offset = c.segment(at).0;
         let line = c.line().ok()?;
         (1..=HOURS).find_map(|n| {
             let hour = local.div_euclid(HOUR) + n;
             let of_day = Json::Int(i128::from(hour.rem_euclid(HOURS)));
-            let due = || line.x_of(hour * HOUR - offset).ok();
+            let due = || Some(line.x_of(hour * HOUR - offset).ok()? + late);
             r.takes(&of_day).then(due)?
         })
     }
@@ -313,6 +336,19 @@ fn within(a: Vec3, b: Vec3, r: i64) -> bool {
     x * x + z * z <= i128::from(r) * i128::from(r)
 }
 
+/// How many ticks late thing `id` sees a change of the world. Ids made one after another come apart by it.
+fn share(id: Id) -> i64 {
+    let mut b = id.scope().0.to_vec();
+    b.extend(id.counter().to_be_bytes());
+    let h = replica::ids::sha256(&b);
+    i64::from(u16::from_be_bytes([h[0], h[1]])) % SHARES
+}
+
+/// Whether a timer of this name is [`Reacts`]' own, to be fired by nobody: it ends with its change ([`COMES`]).
+pub fn keeps(timer: &Name) -> bool {
+    timer.as_str().starts_with(COMES)
+}
+
 /// The things a world's kinds give reactions to, and what each last saw.
 #[derive(Default)]
 pub struct Reacts {
@@ -323,9 +359,11 @@ pub struct Reacts {
     /// Who looks at the things of a kind near them, and who at gestures.
     lookers: BTreeMap<String, BTreeSet<Id>>,
     gestures: BTreeSet<Id>,
-    /// Who looks at what is tied to them, and who at the world.
+    /// Who looks at what is tied to them.
     tied: BTreeSet<Id>,
-    world: BTreeSet<Id>,
+    /// Who looks at the world, by how many ticks late; and the changes of it on their way to them.
+    world: BTreeMap<i64, BTreeSet<Id>>,
+    coming: Vec<Coming>,
     /// What each field somebody looks at last held.
     seen: BTreeMap<(Id, String), Json>,
     /// Who looks at what is near, by the cells they look at; how many; and those that came to stand where they do.
@@ -356,6 +394,7 @@ impl Reacts {
         for e in effects {
             self.follow(w, e, &mut begun, &mut hours);
         }
+        self.come(w, &mut begun, &mut hours);
         self.look(w, first, &mut begun);
         if first {
             // Who was near when the world stopped may be gone: a field that is still to be set as nobody is there says
@@ -370,6 +409,7 @@ impl Reacts {
         }
         let mut out = self.set(w, begun, mint);
         self.set_hours(w, hours, mint, &mut out);
+        self.keep_coming(w, mint, &mut out);
         out
     }
 
@@ -379,6 +419,7 @@ impl Reacts {
         for id in &all {
             self.take_up(w, *id, hours);
         }
+        self.still_coming(w);
         if self.things.is_empty() {
             return;
         }
@@ -432,7 +473,7 @@ impl Reacts {
                     self.tied.insert(id);
                 }
                 On::World => {
-                    self.world.insert(id);
+                    self.world.entry(share(id)).or_default().insert(id);
                 }
                 On::Gesture(..) => {
                     self.gestures.insert(id);
@@ -477,7 +518,13 @@ impl Reacts {
     fn let_go(&mut self, id: Id) -> Option<Thing> {
         let t = self.things.remove(&id)?;
         self.tied.remove(&id);
-        self.world.remove(&id);
+        let late = share(id);
+        if let Some(who) = self.world.get_mut(&late) {
+            who.remove(&id);
+            if who.is_empty() {
+                self.world.remove(&late);
+            }
+        }
         self.gestures.remove(&id);
         self.fresh.remove(&id);
         self.lookers.retain(|_, who| {
@@ -632,7 +679,7 @@ impl Reacts {
                     self.remember(w, *node);
                 }
                 Change::Set { node, field, .. } if Some(*node) == root => {
-                    self.sky(w, *field, (cause, chain), begun, hours);
+                    self.sky(w, *field, cause);
                 }
                 Change::Set { node, field, .. } => {
                     for (name, who) in self.looked_at(w, *node, Some(*field)) {
@@ -735,46 +782,109 @@ impl Reacts {
         }
     }
 
-    /// What field `field` of the world's own node, which this tick wrote, begins.
-    fn sky(
-        &mut self,
-        w: &Now<'_>,
-        field: u64,
-        (cause, chain): (Cause, u8),
-        begun: &mut Vec<Begun>,
-        hours: &mut BTreeSet<Id>,
-    ) {
+    /// Field `field` of the world's own node, which this tick wrote: from now on it comes to those that look at it.
+    fn sky(&mut self, w: &Now<'_>, field: u64, cause: Cause) {
         if self.world.is_empty() {
             return;
         }
         // The hours come at other times from now on.
-        if [sky::F_DAY_S, sky::F_CIVIL_ORIGIN, sky::F_OFFSETS].contains(&field) {
-            hours.extend(&self.world);
-        }
-        let Some((_, name)) = SKY.iter().find(|(f, _)| *f == field) else {
-            return;
+        let (what, now) = if [sky::F_DAY_S, sky::F_CIVIL_ORIGIN, sky::F_OFFSETS].contains(&field) {
+            (HOURS_MOVE, Json::Null)
+        } else {
+            let Some((_, name)) = SKY.iter().find(|(f, _)| *f == field) else {
+                return;
+            };
+            let Some(root) = w.tree.node(w.tree.root()) else {
+                return;
+            };
+            let now = reactions::held(root.fields().get(&field), None);
+            let key = (root.id(), (*name).to_owned());
+            if self.seen.insert(key, now.clone()).as_ref() == Some(&now) {
+                return;
+            }
+            (*name, now)
         };
+        self.coming.push(Coming {
+            what: what.to_owned(),
+            now,
+            cause,
+            since: w.at,
+            next: 0,
+            timer: None,
+        });
+    }
+
+    /// The changes that were on their way as the world stopped, by their timers: the ticks before this one are done.
+    fn still_coming(&mut self, w: &Now<'_>) {
         let Some(root) = w.tree.node(w.tree.root()) else {
             return;
         };
-        let now = reactions::held(root.fields().get(&field), None);
-        let key = (root.id(), (*name).to_owned());
-        if self.seen.insert(key, now.clone()).as_ref() == Some(&now) {
-            return;
+        for (timer, t) in w.tree.timers_on(root.id()) {
+            let Some(name) = t.name.as_str().strip_prefix(COMES) else {
+                continue;
+            };
+            let (what, now) = name.split_once('-').unwrap_or((name, ""));
+            let since = t.due - SHARES * TICK;
+            self.coming.push(Coming {
+                what: what.to_owned(),
+                now: Json::s(now),
+                cause: Cause::World,
+                since,
+                next: (w.at - since).max(0) / TICK,
+                timer: Some(timer),
+            });
         }
-        let who = self.world.iter();
-        for (thing, t) in who.filter_map(|id| Some((*id, self.things.get(id)?))) {
-            for (rule, r) in t.known.rules.iter().enumerate() {
-                let looks = r.of.on == On::World && r.of.field.as_deref() == Some(*name);
-                if looks && r.of.takes(&now) {
-                    begun.push(Begun {
-                        thing,
-                        rule,
-                        cause,
-                        chain,
-                    });
-                }
+        self.coming.sort_by_key(|c| (c.since, c.timer));
+    }
+
+    /// The share of those that look at the world to which each change of it comes in this tick, in the order it changed.
+    fn come(&mut self, w: &Now<'_>, begun: &mut Vec<Begun>, hours: &mut BTreeSet<Id>) {
+        for c in &mut self.coming {
+            let to = ((w.at - c.since) / TICK + 1).min(SHARES);
+            let who = (c.next..to).filter_map(|n| self.world.get(&n)).flatten();
+            c.next = c.next.max(to);
+            if c.what == HOURS_MOVE {
+                hours.extend(who);
+                continue;
             }
+            for (thing, t) in who.filter_map(|id| Some((*id, self.things.get(id)?))) {
+                let looks = |r: &Rule| {
+                    r.of.on == On::World && r.of.field.as_ref() == Some(&c.what) && r.of.takes(&c.now)
+                };
+                let rules = t.known.rules.iter().enumerate();
+                begun.extend(rules.filter(|(_, r)| looks(r)).map(|(rule, _)| Begun {
+                    thing,
+                    rule,
+                    cause: c.cause,
+                    chain: 0,
+                }));
+            }
+        }
+    }
+
+    /// The timers on the world's node that say what is still on its way: set as it begins, cleared as it has come to all.
+    fn keep_coming(&mut self, w: &Now<'_>, mint: &mut Minter, out: &mut Vec<Effect>) {
+        let mut timers = Vec::new();
+        for c in &mut self.coming {
+            if c.next >= SHARES {
+                timers.extend(c.timer.map(|timer| TimerRec::Clear { timer }));
+            } else if c.timer.is_none() {
+                // (one whose value makes no name goes on, and ends with a restart)
+                let name = match &c.now {
+                    Json::Str(now) => format!("{COMES}{}-{now}", c.what),
+                    _ => format!("{COMES}{}", c.what),
+                };
+                let set = Name::new(&name).zip(mint.mint().ok());
+                timers.extend(set.map(|(name, timer)| {
+                    c.timer = Some(timer);
+                    let due = c.since + SHARES * TICK;
+                    TimerRec::Set { timer, due, name }
+                }));
+            }
+        }
+        self.coming.retain(|c| c.next < SHARES);
+        if let Some(root) = w.tree.node(w.tree.root()).filter(|_| !timers.is_empty()) {
+            out.push(timers_of(w, &root, timers));
         }
     }
 
@@ -925,7 +1035,7 @@ impl Reacts {
             };
             let mut timers = Vec::new();
             for rule in t.known.at_hours() {
-                let due = w.hour(&rule.of);
+                let due = w.hour(&rule.of, share(id) * TICK);
                 let pending = w.tree.timers_on(id).filter(|(_, t)| t.name == rule.timer);
                 let pending: Vec<(Id, Micros)> = pending.map(|(timer, t)| (timer, t.due)).collect();
                 if matches!(pending[..], [(_, at)] if Some(at) == due) {
@@ -942,20 +1052,25 @@ impl Reacts {
             if timers.is_empty() {
                 continue;
             }
-            out.push(Effect {
-                envelope: Envelope {
-                    sequence: 0,
-                    at: w.at,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience: n.audience(),
-                    node: id,
-                },
-                body: Rec::Timers(timers),
-                events: None,
-                rest: Rest::new(),
-            });
+            out.push(timers_of(w, &n, timers));
         }
+    }
+}
+
+/// The world's own entry of `timers` on `n`.
+fn timers_of(w: &Now<'_>, n: &NodeRef<'_>, timers: Vec<TimerRec>) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: w.at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: n.audience(),
+            node: n.id(),
+        },
+        body: Rec::Timers(timers),
+        events: None,
+        rest: Rest::new(),
     }
 }
 
