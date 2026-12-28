@@ -20,8 +20,9 @@ const TIMES: u32 = 3;
 /// The builds' own parts that lie where another part is laid down to be raised, and who takes them aside (#11574).
 #[derive(Default)]
 pub(in crate::engine) struct OwnWay {
-    /// The crews that take one aside, and whether they have it in their hands.
-    crews: BTreeMap<Id, bool>,
+    /// The crews that take one aside, with how many places of the plan held a part as they had it in their hands: none
+    /// while they are on their way to it.
+    crews: BTreeMap<Id, Option<usize>>,
     /// By part, how often that was done and when last.
     times: BTreeMap<Id, (u32, Micros)>,
 }
@@ -35,19 +36,26 @@ impl OwnWay {
 
     /// `crew` is to take its part aside.
     pub(super) fn takes(&mut self, crew: Id) {
-        self.crews.insert(crew, false);
+        self.crews.insert(crew, None);
     }
 
     pub(super) fn has(&self, crew: Id) -> bool {
         self.crews.contains_key(&crew)
     }
 
-    /// `crew` has `part` in its hands.
-    fn holds(&mut self, crew: Id, part: Id, now: Micros) {
-        if self.crews.insert(crew, true) != Some(true) {
+    /// `crew` has `part` in its hands, `filled` places of its plan holding one now.
+    fn holds(&mut self, crew: Id, part: Id, filled: usize, now: Micros) {
+        let held = self.crews.entry(crew).or_default();
+        if held.is_none() {
+            *held = Some(filled);
             let (times, last) = self.times.entry(part).or_default();
             (*times, *last) = (*times + 1, now);
         }
+    }
+
+    /// How many places held a part as `crew` took its own up to make way. None for a crew that does not.
+    fn made_way(&self, crew: Id) -> Option<usize> {
+        self.crews.get(&crew).copied().flatten()
     }
 
     /// Whether `part` is to be taken aside now: each time after a longer wait, and [`TIMES`] times at the most.
@@ -137,7 +145,8 @@ impl Engine {
 
     /// The crew that has let its part down has its place `place` passed over, for `reason` (the body it names stood at
     /// `stood`): where the part would tip, for what lay in the way there. Where that is another part that would do for
-    /// the place, as one the build itself laid aside, that one is taken next.
+    /// the place, as one the build itself laid aside, that one is taken next. Where the part itself was only taken out of
+    /// the way of another (#11574), its place is open again once that one stands.
     pub(super) fn passes_over(
         &mut self,
         tree: &Tree,
@@ -161,6 +170,7 @@ impl Engine {
             things.any(|w| would_do(w.0) == Some(true))
         });
         let tried = tried.map(|l| l.part);
+        let made_way = self.own_way.made_way(crew);
         let Some(asm) = self.asm.as_mut() else {
             return reason.refusal;
         };
@@ -171,7 +181,11 @@ impl Engine {
                 let lies = (&named[..], l.watch, tried);
                 asm.skip_lying(tree, place, reason, joins, lies, now)
             }
-            None => asm.skip(tree, place, reason, joins, stood, now),
+            None => {
+                let said = asm.skip(tree, place, reason, joins, stood, now);
+                let opens = made_way.and_then(|filled| asm.until_filled(place, filled));
+                opens.unwrap_or(said)
+            }
         }
     }
 
@@ -308,7 +322,9 @@ impl Engine {
         part: Id,
         now: Micros,
     ) -> Refusal {
-        self.own_way.holds(crew, part, now);
+        let plan = goal_of(tree, crew).map(|(plan, _)| plan);
+        let filled = plan.map_or(0, |plan| crate::assembly::filled(tree, plan));
+        self.own_way.holds(crew, part, filled, now);
         let why = Stated {
             refusal: refusal(WAITS_FOR, format!("{}: {LAY}", show(part))),
             tested: None,
@@ -367,13 +383,15 @@ mod tests {
             assert!(own.may(part, now));
             own.takes(crew);
             // Asked on every pass, it counts once.
-            own.holds(crew, part, now);
-            own.holds(crew, part, now + 1);
+            assert_eq!(own.made_way(crew), None);
+            own.holds(crew, part, 3, now);
+            own.holds(crew, part, 4, now + 1);
+            assert_eq!(own.made_way(crew), Some(3), "as it was taken up");
             assert!(!own.may(part, now + wait * MINUTE - 1));
             now += wait * MINUTE;
         }
         own.takes(id(20));
-        own.holds(id(20), part, now);
+        own.holds(id(20), part, 0, now);
         assert!(own.left(part) && !own.may(part, now + 1000 * MINUTE));
         own.retain(|_| true, |_| false);
         assert!(own.may(part, now) && !own.left(part));

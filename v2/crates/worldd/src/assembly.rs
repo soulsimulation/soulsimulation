@@ -8489,6 +8489,16 @@ impl Assembly {
         Some(s.said.refusal.clone())
     }
 
+    /// `place`, just passed over for a time ([`Assembly::skip`]), is tried again as soon as its plan has not `filled` places
+    /// that hold a part any more, too: what the build says then.
+    pub(crate) fn until_filled(&mut self, place: (Id, u64), filled: usize) -> Option<Refusal> {
+        let s = self.skipped.get_mut(&place)?;
+        s.filled = Some(filled);
+        let until = "until another place is filled or emptied, ";
+        s.said.refusal.detail = s.said.refusal.detail.replacen("until ", until, 1);
+        Some(s.said.refusal.clone())
+    }
+
     /// #11082: `body` said that it stays where it stands. Each place of `plan` that is passed over for it is still tried
     /// again on the clock, for there may be another way in, but with nothing changed since each such wait is longer than the
     /// last ([`minutes_after`]): nobody lifts the same part every minute for as long as somebody stands there.
@@ -8718,7 +8728,7 @@ impl Assembly {
             let due = s.again.is_some_and(|at| now >= at);
             if moved || refilled || joined {
                 rounds.remove(&(*p, *slot));
-            } else if due && (s.filled.is_some() || s.stays) {
+            } else if due && (s.about.is_some() || s.stays) {
                 let n = rounds.entry((*p, *slot)).or_default();
                 *n = n.saturating_add(1);
             }
@@ -9685,6 +9695,55 @@ mod tests {
         was.filled = was.filled.map(|n| n + 1);
         w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, 0);
         assert!(w.asm.skipped(plan, slot).is_none());
+    }
+
+    /// A place whose part was only taken out of the way of another is tried again once another place is filled, long before
+    /// its minute is over; one passed over for anything else waits that minute out.
+    #[test]
+    fn a_place_whose_part_made_way_is_tried_again_once_another_is_filled() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        for made_way in [true, false] {
+            let mut w =
+                PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+            let (plan, slot) = (w.ground, 7);
+            let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+            let reason = Stated {
+                refusal: refusal("member.support-missing", "it lies in the way"),
+                tested: None,
+            };
+            let place = (plan, slot);
+            (w.asm).skip(&w.tree, place, reason, joins.clone(), None, 0);
+            if made_way {
+                let now = filled(&w.tree, plan);
+                let said = w.asm.until_filled(place, now).unwrap().detail;
+                let until = "place 7 is passed over until another place is filled or emptied, a minute has passed or a member joins: it lies in the way";
+                assert_eq!(said, until);
+            }
+            let again = |w: &mut PutWorld, now| {
+                w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, now);
+                w.asm.skipped(plan, slot).is_none()
+            };
+            assert!(!again(&mut w, 1), "nothing is filled yet");
+            let was = w.asm.skipped.get_mut(&place).unwrap();
+            was.filled = was.filled.map(|n| n + 1);
+            assert_eq!(again(&mut w, 2), made_way);
+            assert!(again(&mut w, TRIED_AGAIN_AFTER), "a minute has passed");
+        }
+        // Its minute over with nothing filled, a crew that then finds no way there waits one minute, not two.
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let place = (w.ground, 7);
+        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+        let reason = Stated {
+            refusal: refusal("member.support-missing", "it lies in the way"),
+            tested: None,
+        };
+        (w.asm).skip(&w.tree, place, reason.clone(), joins.clone(), None, 0);
+        w.asm.until_filled(place, filled(&w.tree, place.0));
+        let now = TRIED_AGAIN_AFTER;
+        (w.asm).retry_skipped(&w.tree, place.0, &joins, &|_| None, now);
+        let about = About::new(&w.tree, w.crew, [], Vec::new(), now);
+        let said = (w.asm).skip_no_way(&w.tree, place, reason, joins, None, about);
+        assert!(said.detail.contains("until a minute has passed"), "{said:?}");
     }
 
     /// #6034: a place its crew had no way to is tried again once a thing that lay about its way, and that no reason
