@@ -26,6 +26,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
 use replica::pose::{Quat, Vec3};
+use skills::close::TICK;
 
 use super::trail::trailing;
 use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
@@ -619,7 +620,8 @@ impl<'a> Room<'a> {
             (b.0[1] - b.1[1]) - (a.0[1] - a.1[1]),
         ];
         // A step goes at most 1.42 [`STEP`] or turns by 15 degrees, a chord of 0.26 of the span.
-        if len([n[0] - m[0], n[1] - m[1]]) <= STEP * 3 / 2 && len(turned) <= self.ask.span * 3 / 10 {
+        if len([n[0] - m[0], n[1] - m[1]]) <= STEP * 3 / 2 && len(turned) <= self.ask.span * 3 / 10
+        {
             return true;
         }
         let far = self.round.max(self.ask.span) + TRAILS;
@@ -635,13 +637,17 @@ impl<'a> Room<'a> {
     }
 
     /// Where the crew really is on one walk from `a` to `b`, a tick at a time ([`trailing`]), and there at its end. Nothing
-    /// where its front only turns.
+    /// where its front only turns. With its front there, a back that is a tick from its place is at it: a follow goes a
+    /// little past a place that stops, a body does not where something stands.
     fn trail(&self, a: Ends, b: Ends) -> Vec<Ends> {
+        let tick = self.ask.pace * TICK / 1_000_000;
+        let there = |e: &Ends| e.0 == b.0 && len([b.1[0] - e.1[0], b.1[1] - e.1[1]]) <= tick;
         let real = trailing(a, b, self.ask.pace);
-        match real.is_empty() {
-            true => real,
-            false => [vec![a], real, vec![b]].concat(),
+        if real.is_empty() {
+            return real;
         }
+        let on = real.into_iter().take_while(|e| !there(e));
+        std::iter::once(a).chain(on).chain([b]).collect()
     }
 
     /// What the load meets where it is sent, or on its one walk there.

@@ -427,7 +427,6 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
     for (name, ask, fixed) in cases {
         let mut search = Search::new(BUDGET);
         let mut slices = 1;
-        let began = std::time::Instant::now();
         let way = loop {
             match search.go(&ask, &fixed, 100) {
                 Some(said) => break said.unwrap_or_else(|r| panic!("{name}: {}", r.detail)),
@@ -435,10 +434,9 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
             }
         };
         println!(
-            "{name}: {} poses tried, {} walks, {} ms",
+            "{name}: {} poses tried, {} walks",
             search.tried(),
-            way.len() - 1,
-            began.elapsed().as_millis()
+            way.len() - 1
         );
         assert_eq!((way[0], way[way.len() - 1]), (ask.from, ask.to), "{name}");
         assert!(
@@ -552,7 +550,10 @@ fn a_load_that_swings_into_a_post_is_led_round_it() {
             let d = [w[1].0[0] - w[0].0[0], w[1].0[1] - w[0].0[1]];
             let long = d.iter().any(|d| d.abs() > 1_200_000);
             assert!(!long || clear(post, &really(w[0], w[1])), "{post:?}: {w:?}");
-            assert!(clear(post, &led(w[0], w[1], 100).unwrap()), "{post:?}: {w:?}");
+            assert!(
+                clear(post, &led(w[0], w[1], 100).unwrap()),
+                "{post:?}: {w:?}"
+            );
         }
     }
 }

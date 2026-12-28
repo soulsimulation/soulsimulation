@@ -17602,7 +17602,13 @@ fn blocked_by(
         })
     };
     let of = |but: &[sim::activity::carry::Quad]| lies(but).or_else(|| part(but));
-    let thing = of(&but).or_else(|| if beside.len() < but.len() { of(&beside) } else { None });
+    let thing = of(&but).or_else(|| {
+        if beside.len() < but.len() {
+            of(&beside)
+        } else {
+            None
+        }
+    });
     let Some((l, bodies)) = lead else {
         return (thing, Vec::new());
     };
