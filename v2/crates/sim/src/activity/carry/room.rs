@@ -612,6 +612,10 @@ impl<'a> Room<'a> {
     /// Where the crew really is on one walk from `a` to `b`, its back a little off its place all the way ([`trailing`]).
     /// Nothing where its front only turns.
     fn trail(&self, a: Ends, b: Ends) -> Vec<Ends> {
+        static NONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *NONE.get_or_init(|| std::env::var_os("NO_TRAIL").is_some()) {
+            return Vec::new();
+        }
         let real = trailing(a, b, self.ask.pace);
         match real.is_empty() {
             true => real,

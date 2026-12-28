@@ -54,6 +54,7 @@ pub struct CrewAsk {
     ask: Ask,
     fixed: Arc<Fixed>,
     search: room::Search,
+    us: u128,
 }
 
 /// The way found ([`room::room_way`]), or why there is none and what is in the way ([`room::stopped_by`]).
@@ -62,7 +63,20 @@ pub type CrewWay = Result<Vec<Ends>, (Refusal, Option<Stop>)>;
 impl CrewAsk {
     /// A slice of its search ([`room::SLICE`]): the way or why there is none, once that is known.
     pub fn go_on(&mut self) -> Option<CrewWay> {
-        let said = self.search.go(&self.ask, &self.fixed, room::SLICE)?;
+        let t = std::time::Instant::now();
+        let said = self.search.go(&self.ask, &self.fixed, room::SLICE);
+        self.us += t.elapsed().as_micros();
+        let said = said?;
+        eprintln!(
+            "worldd: DBGS crew {} poses {} ms {} end {} from {:?} to {:?} began {:?}",
+            replica::world_model::show(self.crew),
+            self.search.tried(),
+            self.us / 1000,
+            said.as_ref().map_or_else(|r| r.name.to_string(), |_| "found".into()),
+            self.ask.from,
+            self.ask.to,
+            self.ask.began
+        );
         Some(said.map_err(|why| (why, room::stopped_by(&self.ask, &self.fixed))))
     }
 }
@@ -363,7 +377,16 @@ impl Engine {
             return Some(*clear);
         }
         let (ask, fixed, _) = self.crew_ask(tree, c, (crew, now), at, to)?;
+        let t = std::time::Instant::now();
         let clear = room::walk_clear(&ask, &fixed);
+        let us = t.elapsed().as_micros();
+        eprintln!(
+            "worldd: DBGW crew {} us {us} clear {clear} from {:?} to {:?} by {:?}",
+            replica::world_model::show(crew),
+            ask.from,
+            ask.to,
+            (!clear).then(|| room::stopped_by(&ask, &fixed))
+        );
         self.ways_judged.insert(crew, (errand, at, to, read, clear));
         Some(clear)
     }
@@ -618,6 +641,7 @@ impl Engine {
             ask,
             fixed,
             search: room::Search::new(room::BUDGET),
+            us: 0,
         });
         Next::Wait
     }
@@ -982,6 +1006,7 @@ mod tests {
                 ask: asked[0].ask.clone(),
                 fixed: asked[0].fixed.clone(),
                 search: room::Search::new(room::BUDGET),
+            us: 0,
             };
             e.route_back(&tree, &stale, blocked("carry-load-blocked"));
             assert!(matches!(
