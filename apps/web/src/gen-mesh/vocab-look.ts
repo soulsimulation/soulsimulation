@@ -77,7 +77,14 @@ const going = new Set<Goes>();
 /** Places every such thing for the moment `setLooksClock` tells; the page calls it once that moment is set. One that is in
  *  no scene for AWAY pictures is let go of, and taken up again when it is drawn. */
 const AWAY = 300;
-export function placeGoing(): void { for (const g of going) { if (g.root.parent) g.away = 0; else if (++g.away > AWAY) { going.delete(g); continue; } g.step(); } }
+export function placeGoing(): void {
+  for (const g of going) {
+    // a look that stretches the thing, or a building site, hangs it in a wrapper, and that is what leaves the scene
+    let top = g.root; while (top.parent) top = top.parent;
+    if ((top as THREE.Scene).isScene) g.away = 0; else if (++g.away > AWAY) { going.delete(g); continue; }
+    g.step();
+  }
+}
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);

@@ -49,5 +49,9 @@ test('what does not go by itself is not kept busy, and a thing taken away is let
     const scene = new THREE.Scene(), { root } = clock(); scene.add(root); assert.equal(count(), before + 1); scene.remove(root);
     for (let i = 0; i < 400; i++) placeGoing();
     assert.ok(count() <= before, 'gone');
+    const site = new THREE.Group(); site.add(clock().root); scene.add(site); for (let i = 0; i < 400; i++) placeGoing();
+    assert.equal(count(), before + 1, 'one in a wrapper stays while that is in the scene'); scene.remove(site);
+    for (let i = 0; i < 400; i++) placeGoing();
+    assert.ok(count() <= before, 'and goes with it');
   } finally { setLooksClock(() => null); }
 });

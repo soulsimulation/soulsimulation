@@ -97,7 +97,16 @@ test('a timed field passes the page hook as its three numbers, untouched', () =>
 
 test('a row that turns a part whole times goes on turning beyond its range; any other stops at its ends', () => {
   const turned = (to: [number, number], minute: number) => looks({ table: [{ part: 'hand', field: 'minute', do: 'rotate', axis: 'z', range: [0, 3600], to }], state: { minute } }).hand!.rotate_mdeg![2];
-  assert.deepEqual([0, 900, 3600, 4500, 36_900, -900].map((m) => turned([0, -360_000], m)), [0, -90_000, 0, -90_000, -90_000, -270_000]);
+  assert.deepEqual([0, 900, 3600, 4500, 36_900, -900].map((m) => turned([0, -360_000], m)), [0, -90_000, -360_000, -90_000, -90_000, -270_000]);
   assert.deepEqual([4500, -900].map((m) => turned([0, 720_000], m)), [180_000, 540_000]);
   assert.deepEqual([4500, -900].map((m) => turned([0, -90_000], m)), [-90_000, 0]);
+});
+
+test('a part wound whole turns in its time is wound, there and back, and stops at the ends', () => {
+  const table = [{ part: 'crank', field: 'open', do: 'rotate' as const, axis: 'x' as const, range: [0, 1] as [number, number], to: [0, 1_080_000] as [number, number], over_us: 4_000_000 }];
+  const at = (open: number, prev: number, t_us: number) => looks({ table, state: { open }, prev: { open: prev }, t_us }).crank!.rotate_mdeg![0];
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((s) => at(1, 0, s * 1_000_000)), [0, 270_000, 540_000, 810_000, 1_080_000, 1_080_000]);
+  assert.deepEqual([0, 1, 4].map((s) => at(0, 1, s * 1_000_000)), [1_080_000, 810_000, 0]);
+  const vice = (turned: number) => looks({ table: [{ part: 'vice', field: 'jaw', do: 'rotate', axis: 'x', range: [0, 100], to: [0, 14_400_000] }], state: { jaw: turned } }).vice!.rotate_mdeg![0];
+  assert.deepEqual([90, 100].map(vice), [12_960_000, 14_400_000]);
 });
