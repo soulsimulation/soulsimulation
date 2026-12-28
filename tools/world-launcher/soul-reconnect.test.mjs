@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { skillVersionOf } from './soul/home.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
-const OWN_CHILDREN = `--import=${JSON.stringify(new URL('./soul-guide-own-children.mjs', import.meta.url).href)}`;
 const ours = /const VERSION = "([0-9.]+)"/.exec(readFileSync(cli, 'utf8'))[1];
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -64,7 +64,7 @@ async function world(t, { client = null, bundle = null, skill = null, feed = nul
   return { base, souls, live, hits, approve, approvals, flags, mints: () => mints };
 }
 const startIn = (cwd, home) => (...args) => {
-  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, OWN_CHILDREN].filter(Boolean).join(' '), HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, ...OWN_CHILDREN, HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const exited = new Promise((resolve) => child.once('exit', resolve));
   const done = new Promise((resolve, reject) => {
     let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
