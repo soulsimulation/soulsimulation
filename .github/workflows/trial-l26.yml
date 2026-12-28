@@ -1,0 +1,95 @@
+# Trial, never merged.
+name: trial l26 f4
+on: { push: { branches: [trial/l26-f4] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-f4, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB parts"
+          cd v2
+          red=0
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 member_part:: member_wait:: member_bay:: member_choice:: member_crew:: member_frame:: member_join:: member_shade:: member_sheets:: member_steps:: > rows.log 2>&1 || red=1
+          { grep -aE "^test result|^test .*FAILED|^failures:|^    [a-z_0-9]+::[a-z_0-9:]+$|panicked" -A1 rows.log || true; } | cut -c1-700 | awk 'NR<=300'
+          echo "== rows that passed"; { grep -aoE "^test [a-z_0-9:]+" rows.log || true; } | sort | awk '{print "row " $2}' 
+          [ "$(grep -acE '^test .* ok$|^ok$' rows.log)" -gt 0 ] || { echo "== NO ROW RAN"; red=1; }
+          [ $red = 0 ] && echo "== f-parts ok" || echo "== f-parts RED"
+          [ $red = 0 ]
+  find:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB find"
+          cat > /tmp/find.rows <<'ROWS'
+          deck_single 6 41
+          deck_single 6 42
+          deck_single 6 43
+          deck_single 6 44
+          deck_single 6 45
+          deck_single 6 46
+          deck_single 6 47
+          deck_single 6 48
+          deck_single 6 49
+          deck_single 6 50
+          deck_single 6 51
+          deck_single 6 52
+          deck_single 6 53
+          deck_single 6 54
+          deck_single 6 55
+          deck_single 6 56
+          deck_single 6 57
+          deck_single 6 58
+          deck_single 6 59
+          deck_single 6 60
+          deck_single 6 61
+          deck_single 6 62
+          deck_single 6 63
+          deck_single 6 64
+          deck_single 6 65
+          deck_single 6 66
+          deck_single 6 67
+          deck_single 6 68
+          deck_single 6 69
+          deck_single 6 70
+          deck_single 6 71
+          deck_single 6 72
+          deck_single 6 73
+          deck_single 6 74
+          deck_single 6 75
+          deck_single 6 76
+          deck_single 6 77
+          deck_single 6 78
+          deck_single 6 79
+          deck_single 6 80
+          deck_single 6 81
+          deck_single 6 82
+          deck_single 6 83
+          deck_single 6 84
+          deck_single 6 85
+          deck_single 6 86
+          deck_single 6 87
+          deck_single 6 88
+          deck_single 6 89
+          deck_single 6 90
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | awk 'NR<=150'; exit 1; }
+          PARTS_ANYWHERE=/tmp/find.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > find.log 2>&1 || true
+          echo "== rows $(grep -ac "ROW" find.log) of $(grep -c . /tmp/find.rows)"
+          grep -a "ROW" find.log | cut -c1-400 | sed "s/^/up /"
+          echo "== who beside a lift, or where a part would turn"
+          grep -aE "says \"(member.lift-held|site.occupied)|told .*(lift-held|site.occupied)" find.log | cut -c1-500
+          [ "$(grep -ac "ROW" find.log)" = "$(grep -c . /tmp/find.rows)" ]
