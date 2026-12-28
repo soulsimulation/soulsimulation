@@ -21,7 +21,7 @@ export const within = (cat: string, id: string) => cat === id || cat.startsWith(
 export type VocabDef = {
   name: string; ref?: string; description?: string; tags?: string[]; category?: string; synonyms?: string[];
   form?: 'point' | 'path' | 'area'; layer?: string;
-  make: { kind: string; gen?: string; asset?: string; args?: unknown; parts?: { def: string }[] };
+  make: { kind: string; gen?: string; asset?: string; args?: unknown; /** a prefab's defs, or the moving pieces of a mesh by name */ parts?: ({ def: string } | { name: string })[] };
   params?: Record<string, FieldInput>; state?: Record<string, FieldInput>;
   slots?: { id: string; kind: string; capacity?: number }[]; components?: Record<string, unknown>; actions?: Pick<Action, 'name' | 'label'>[] | { name: string; label: string; when?: unknown[]; then?: unknown[] }[];
   size?: { box: [number, number, number]; scale?: [number, number] }; budget?: { tris: number; bytes: number }; hash?: string;
