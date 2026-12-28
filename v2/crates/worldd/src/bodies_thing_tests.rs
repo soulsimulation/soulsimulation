@@ -1809,3 +1809,50 @@ fn i11335_who_leads_another_by_the_hand_ends_a_walk_facing_the_way_it_went() {
         }
     }
 }
+
+/// #11708: a walk to a room by its id, and to the table on its middle, from the next room, by the wall between them:
+/// 3.5 m through the wall and some 11 m by the doors. It goes round, as it does to the bare room. Before, the place it
+/// stood on was the cheapest, and the walk was done there, in the wrong room.
+#[test]
+fn i11708_a_walk_to_a_furnished_room_or_a_thing_in_it_ends_in_that_room() {
+    let table = solid("desk", (0, 0), (585, 385), 735)
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0c"}"#,
+        )
+        .replace(r#""world": [0, 0, 0, 0], "#, "");
+    let bare: &[String] = &[];
+    let furnished = std::slice::from_ref(&table);
+    for (what, more, target) in [
+        ("the bare room", bare, "building/r0c"),
+        ("the room", furnished, "building/r0c"),
+        ("its table", furnished, "desk"),
+    ] {
+        let floor = "building/floor-0";
+        // The north room's middle is (500, 3000); the other body is out of the way in the east room.
+        let (mut b, live, closed) = bench_on(more, floor, [(500, -500), (7_000, -4_700)]);
+        b.closed = Arc::new(closed);
+        let walker = live.nodes["walker"];
+        let id = Id::new(Scope([0x88; 16]), 41).unwrap();
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: live.nodes[target],
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (on, at) = b.pose(walker).expect("standing");
+        println!("#11708 {what}: {ended:?} at {at:?}");
+        assert_eq!(ended, Some((id, Ok(()))), "{what}");
+        assert_eq!(on, live.nodes[floor], "{what}");
+        // The room is 4.8 m by 5.8 m clear, from z 100 mm.
+        let inside = at.z > 100_000 && (at.x - 500_000).abs() < 2_400_000;
+        assert!(inside, "{what}, in the north room: {at:?}");
+    }
+}
