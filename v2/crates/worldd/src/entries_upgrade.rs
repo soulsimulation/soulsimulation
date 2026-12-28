@@ -730,11 +730,15 @@ fn grown(old: &Json, new: &Json) -> Option<Json> {
     Some(Json::Obj(fields))
 }
 
-/// Of the entries `goes` of a fork, each with the release's, those the fork must keep because a kind would get another
-/// hash (#10234) by more than places added at the end of its list ([`grown`], #11664), each with why. The world is built from its facts with its own entries (`was`, built once) and with the
+/// Of the entries `goes` of the fork at `dir`, each with the release's, those the fork must keep because a kind would
+/// get another hash (#10234), each with why: but for one that gets no more than places added at the end of its list
+/// ([`grown`], #11664), where the fork's start takes the kind it pins from the kinds text it keeps
+/// ([`serve::kept_pins`]). The world is built from its facts with its own entries (`was`, built once) and with the
 /// release's; one that does not build, or that moves another kind's hash than its own, is no matter here: the plan's
 /// last build says so and refuses it.
 fn repinned(
+    dir: &Path,
+    header: Option<&replica::effects::Header>,
     facts: &str,
     world: &BTreeMap<String, (PathBuf, Json)>,
     goes: &BTreeMap<&str, &Json>,
@@ -769,6 +773,7 @@ fn repinned(
             .any(|p| *p == kind || p.strip_suffix("_activity") == Some(kind))
     };
     let why = "its kind would get another hash, and the world's history names the one it has";
+    let of_kind = |p: &str, kind: &str| p == kind || p.strip_suffix("_activity") == Some(kind);
     let kinds: Vec<&str> = goes.keys().copied().filter(|k| of(k)).collect();
     // The hashes the world's own entries give with nothing but the release's added places.
     let more = |k: &str, e: &Json| kinds.contains(&k).then(|| grown(e, goes[k])).flatten();
@@ -777,16 +782,28 @@ fn repinned(
         false => Vec::new(),
     };
     let hashes = |pins: &[Name], kind: &str| -> BTreeSet<String> {
-        let of = |p: &str| p == kind || p.strip_suffix("_activity") == Some(kind);
-        let named = pins.iter().filter(|p| of(plain(p.as_str())));
+        let named = pins.iter().filter(|p| of_kind(plain(p.as_str()), kind));
         named.map(|p| p.as_str().to_owned()).collect()
+    };
+    let grows = |k: &str| {
+        more(k, &world[k].1).is_some() && hashes(&only_more, k) == hashes(&now, k)
+    };
+    // The pins of the header a start would neither make nor take from the fork's kept kinds text.
+    let lost: Vec<&Name> = match header {
+        Some(header) if kinds.iter().any(|k| grows(k)) => {
+            let Ok(mut built) = serve::build_with(None, facts, &next) else {
+                return Ok(Vec::new());
+            };
+            let kept = serve::kept_pins(dir, header, &mut built);
+            let has = |k: &Name| now.contains(k) || kept.contains(k);
+            header.kinds.iter().filter(|k| !has(k)).collect()
+        }
+        _ => Vec::new(),
     };
     Ok(kinds
         .iter()
         .copied()
-        .filter(|k| {
-            more(k, &world[*k].1).is_none() || hashes(&only_more, k) != hashes(&now, k)
-        })
+        .filter(|k| !grows(k) || lost.iter().any(|p| of_kind(plain(p.as_str()), k)))
         .map(|k| {
             (
                 k.to_owned(),
@@ -906,9 +923,17 @@ pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
         }
         p.made = Some(made);
     }
+    let header =
+        match std::fs::read(dir.join("header")) {
+            Ok(bytes) => Some(replica::effects::Header::read(&bytes).map_err(|e| {
+                format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail)
+            })?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io(&dir.join("header"))(e)),
+        };
     let was = std::cell::OnceCell::new();
     let more: &More = &|goes| match fork {
-        true => repinned(&facts, &world, goes, &was),
+        true => repinned(dir, header.as_ref(), &facts, &world, goes, &was),
         false => Ok(Vec::new()),
     };
     judge(
@@ -938,14 +963,6 @@ pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
             }
         }
     }
-    let header =
-        match std::fs::read(dir.join("header")) {
-            Ok(bytes) => Some(replica::effects::Header::read(&bytes).map_err(|e| {
-                format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail)
-            })?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(io(&dir.join("header"))(e)),
-        };
     // A fork's start takes an extra entry only of a kind its header pins by no revision, nor its activity
     // (`serve`'s fork check): one its facts already make is not added.
     let pinned = |kind: &str| {
@@ -2051,6 +2068,7 @@ mod tests {
         let (unread, empty) = (Err("no log".to_owned()), Ok(Things::default()));
         let mut one = Things::default();
         one.add(
+            id(1),
             "a:b@00",
             &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
         );
@@ -2555,6 +2573,7 @@ mod tests {
         let of = |text: &str| json::parse(text).unwrap();
         let mut one = Things::default();
         one.add(
+            id(1),
             "a:b@00",
             &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
         );
@@ -2599,7 +2618,8 @@ mod tests {
 
     /// #10234: an entry that would give its kind another hash is kept by name, and a release's other changes go. #11664:
     /// but for places added at the end of its list, for things and for Souls: those go. One put before
-    /// another, and one that admits something else by then, are held as before.
+    /// another, and one that admits something else by then, are held as before; and so is every one in a world that keeps
+    /// no kinds text to take its own pin from, while the release's other changes go.
     #[test]
     fn a_fork_keeps_an_entry_whose_kind_would_get_another_hash() {
         let d = scratch("pins");
@@ -2613,6 +2633,10 @@ mod tests {
         let two = r#""high": {"admits": "thing", "most": 1, "at_mm": [0, 700, 0], "fits_mm": [300, 300, 300]}"#;
         let old = [("stool.json", stool("first")), ("rack.json", rack(one))];
         let w = fork_with(&d, &library(&d.join("old"), &old));
+        // As `worldd fork` leaves it: the kinds text its pins are read from.
+        let (_, text) = serve::template_pins(&w).unwrap();
+        let kept = w.join("world.kinds");
+        std::fs::write(&kept, &text).unwrap();
         let asked = |places: &str| {
             let release = [("stool.json", stool("second")), ("rack.json", rack(places))];
             let p = plan(&w, &library(&d.join("release"), &release), By::Release).unwrap();
@@ -2636,6 +2660,22 @@ mod tests {
         ] {
             let both = vec!["test:rack".into(), "test:stool".into()];
             assert_eq!(asked(&added), (both, vec![]), "{added}");
+            // Without the text, and with one that lacks the rack.
+            let others = text.lines().filter(|l| !l.contains("\"test:rack\""));
+            let others: String = others.map(|l| format!("{l}\n")).collect();
+            assert_ne!(others, text, "SETUP: the text names the rack");
+            for text in [None, Some(others)] {
+                match &text {
+                    None => std::fs::remove_file(&kept).unwrap(),
+                    Some(text) => std::fs::write(&kept, text).unwrap(),
+                }
+                let (changes, held) = asked(&added);
+                assert_eq!(changes, ["test:stool"], "{added}: {text:?}");
+                assert_eq!(held.len(), 1, "{added}: {held:?}");
+                let why = "entries.pin-changed: test:rack: ";
+                assert!(held[0].starts_with(why), "{added}: {held:?}");
+            }
+            std::fs::write(&kept, &text).unwrap();
         }
         let for_souls = body.replace("beside", "low");
         for other in [

@@ -81,9 +81,7 @@ impl User {
 /// The world's things, as far as the entries go.
 #[derive(Default)]
 pub(crate) struct Things {
-    /// How many nodes carry each field, by the kind (and the entry) they are of.
-    carry: BTreeMap<String, BTreeMap<u64, usize>>,
-    /// How many links of each type are at them, by the same kinds.
+    /// How many links of each type are at them, by the kind (and the entry) they are of.
     linked: BTreeMap<String, BTreeMap<String, usize>>,
     /// Who uses each of their slots, by the same kinds and the slot's number.
     users: BTreeMap<String, BTreeMap<u64, Vec<User>>>,
@@ -128,8 +126,7 @@ impl Things {
     ) {
         let names = |n: &NodeState| Self::names(n.kind.as_str(), &n.fields);
         for (id, n) in nodes {
-            self.add(n.kind.as_str(), &n.fields);
-            self.add_node(*id, n);
+            self.add(*id, n.kind.as_str(), &n.fields);
             let mut uses = Vec::new();
             if let (Some(on), Some(slot)) = (n.parent, n.slot) {
                 uses.push((on, slot, Use::In));
@@ -194,17 +191,17 @@ impl Things {
         names
     }
 
-    /// One node by its id: its kind, its values, and who takes part in it when it is an activity.
-    fn add_node(&mut self, id: Id, n: &NodeState) {
-        let kind = plain(n.kind.as_str());
-        for name in Self::names(kind, &n.fields) {
+    /// One node by its id: its kind, what it carries, and who takes part in it when it is an activity.
+    pub fn add(&mut self, id: Id, kind: &str, fields: &BTreeMap<u64, Value>) {
+        let kind = plain(kind);
+        for name in Self::names(kind, fields) {
             let values = self.values.entry(name.clone()).or_default();
-            for (field, v) in &n.fields {
+            for (field, v) in fields {
                 values.entry(*field).or_default().push((id, v.clone()));
             }
             if kind.ends_with("_activity") {
                 self.opened.entry(name.clone()).or_default().push(id);
-                let rows = n.fields.get(&replica::activity::F_MEMBERS);
+                let rows = fields.get(&replica::activity::F_MEMBERS);
                 let rows = match rows {
                     Some(Value::Array(rows)) => rows.as_slice(),
                     _ => &[],
@@ -223,20 +220,9 @@ impl Things {
         }
     }
 
-    /// One node and the fields it carries.
-    pub fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
-        for name in Self::names(kind, fields) {
-            let carry = self.carry.entry(name).or_default();
-            for n in fields.keys() {
-                *carry.entry(*n).or_default() += 1;
-            }
-        }
-    }
-
     /// How many things of `kind` carry field `n`.
     pub fn carrying(&self, kind: &str, n: u64) -> usize {
-        let of = self.carry.get(kind).and_then(|c| c.get(&n));
-        of.copied().unwrap_or(0)
+        self.values(kind, n).len()
     }
 
     /// How many links of the tree's type `ty` are at things of `kind`.
@@ -459,13 +445,19 @@ mod tests {
     #[test]
     fn i7412_a_thing_counts_for_its_kind_and_for_the_entry_it_borrows() {
         let mut t = Things::default();
+        let id = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
         let entry = Value::Text(Name::new("test:stool").unwrap());
         t.add(
+            id(1),
             "test:sofa@00",
             &BTreeMap::from([(import_eden::F_ENTRY, entry), (62, Value::Uint(0))]),
         );
-        t.add("test:stool@11", &BTreeMap::from([(62, Value::Uint(5))]));
-        t.add("test:stool_activity@22", &BTreeMap::new());
+        t.add(
+            id(2),
+            "test:stool@11",
+            &BTreeMap::from([(62, Value::Uint(5))]),
+        );
+        t.add(id(3), "test:stool_activity@22", &BTreeMap::new());
         assert_eq!(t.carrying("test:stool", 62), 2);
         assert_eq!(t.carrying("test:sofa", 62), 1);
         assert_eq!(t.carrying("test:stool", 63), 0);

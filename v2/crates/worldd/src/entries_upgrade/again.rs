@@ -22,13 +22,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::time::Instant;
 
+use sim::clock::Clock as _;
 use supervisor::deploy::{ENTRIES_BEFORE, ENTRIES_SERVED, entries_digest};
 
 use super::{Made, R, copy_owned, exchange, io, judge, name_of, sha256, sync_all, world_entries};
 use crate::held_entries::{Kept, Things};
 use crate::serve;
+use crate::watchdog::Real;
 
 /// The mix, as it is written beside `entries/`.
 const MIX: &str = ".entries.mix";
@@ -48,7 +49,8 @@ fn look(dir: &Path) -> R<Vec<String>> {
     if !fresh(dir) {
         return Ok(Vec::new());
     }
-    let began = Instant::now();
+    let mut clock = Real::start();
+    let began = clock.now();
     let (live, before) = (dir.join("entries"), dir.join(ENTRIES_BEFORE));
     let (mut was, mut now) = (BTreeMap::new(), BTreeMap::new());
     world_entries(&before, &mut was)?;
@@ -87,10 +89,10 @@ fn look(dir: &Path) -> R<Vec<String>> {
             .is_some_and(|((_, old), new)| old.to_json() != new.to_json())
     };
     held.retain(|kind, _| changed(kind));
-    let looked = |n: usize| {
+    let mut looked = |n: usize| {
         format!(
             "looked again at who uses what goes, in {} ms: {n} kinds keep the world's own entry",
-            began.elapsed().as_millis()
+            (clock.now() - began) / 1000
         )
     };
     if held.is_empty() {

@@ -24,6 +24,9 @@ struct Yard {
     starts: u32,
 }
 
+/// The fields of a section of an entry.
+type Section = Vec<(String, json::Value)>;
+
 /// The files under `at`, by name.
 fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
     let all = std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path());
@@ -33,7 +36,7 @@ fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// The entry in `file` with its `section` changed `by`.
-fn change(file: PathBuf, section: &str, by: &dyn Fn(&mut Vec<(String, json::Value)>)) {
+fn change(file: PathBuf, section: &str, by: &dyn Fn(&mut Section)) {
     let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let json::Value::Obj(o) = &mut e else {
         panic!("an entry")
@@ -180,7 +183,7 @@ impl Yard {
     fn why(&self) -> String {
         let show = replica::world_model::show;
         format!(
-            "eden:bench: slot right is gone, and {} (eden:humanoid) is in it at {}",
+            "eden:bench: slot right is gone, and {} (souls:body) is in it at {}",
             show(self.body),
             show(self.bench)
         )
