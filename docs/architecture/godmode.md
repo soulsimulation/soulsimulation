@@ -129,6 +129,9 @@ thing is refused with its place and turn in the building, which the client sends
 at once it is refused, unless one is in the other, a stage in a house: then it is the inner one's. A floor that covers the
 ground (a terrace, a lawn) is no building's, and a part of something is never taken out of it for this. From a Soul, a
 helper or an operator the parameter is refused `edit.not-through`.
+Two limits: whether a thing goes past the wall is asked of the corners of its boxes, so one long box over a yard between
+two wings, with every corner in the house, is not seen; and a cellar that reaches out under the open ground counts as the
+house there. In both, people outside walk through the part that is over the ground.
 
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
