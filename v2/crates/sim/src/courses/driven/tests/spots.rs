@@ -172,3 +172,80 @@ fn where_nothing_is_nearer_it_says_so() {
     }
     assert!(none > 0, "it is never told that nothing is nearer");
 }
+
+/// Over a yard no way leads into, and yards of all sorts: at whatever moment whoever steers waits no longer, to a free
+/// place and to one that another stands at, what it names is nearer to the point asked for than where the thing stands,
+/// and no farther off than what it named before; and that no place there will do it says only once it knows.
+#[test]
+fn what_it_names_is_nearer_and_no_farther_than_before() {
+    let mut asked: Vec<(Ground, Make, Pose, Xz, String)> = Vec::new();
+    for yaw in [0, 60, 130, 270] {
+        let from = Pose {
+            at: [3 * M, -12 * M],
+            yaw: yaw * 1_000,
+        };
+        for to in [[0, 0], [5 * M, 2 * M]] {
+            asked.push((gates(), car(), from, to, format!("gates, facing {yaw}")));
+        }
+    }
+    for n in 0..6 {
+        let make = if n % 2 == 0 { car() } else { sofa() };
+        let (ground, what) = strewn(n, &make);
+        let mut d = Dice(n + 277);
+        let mut stand = || Pose {
+            at: [0, 1].map(|_| d.roll(-25_000, 25_000) * 1_000),
+            yaw: d.roll(0, 359) * 1_000,
+        };
+        let Some(from) = (0..200).map(|_| stand()).find(|p| ground.clear(&make, *p)) else {
+            continue;
+        };
+        asked.push((ground, make, from, stand().at, format!("{n} ({what})")));
+    }
+    let mut places = 0;
+    for (ground, make, from, to, what) in &asked {
+        let stood = off(from.at, *to);
+        for taken in [false, true] {
+            let there = Parked {
+                make: make.clone(),
+                at: Pose { at: *to, yaw: 0 },
+            };
+            let kept: Arc<[Parked]> = vec![there].into();
+            let mut last = stood;
+            for turns in [20, 60, 200, 600, 1_000_000] {
+                let s = Search::new(ground.clone(), make.clone(), *from, *to);
+                let mut s = match taken {
+                    true => s.near(6 * M, kept.clone()),
+                    false => s.asks_room(),
+                };
+                let ended = (0..turns).find_map(|_| s.go(8));
+                let over = ended.is_some();
+                let found = ended.unwrap_or_else(|| s.so_far());
+                let what = format!("{what} to {to:?}, taken {taken}, {turns} turns: {found:?}");
+                let at = match found {
+                    Found::Unsure(at) | Found::None(at) => at,
+                    Found::Kept(at) => Some(at),
+                    Found::Taken(_) => {
+                        assert!(over, "{what}");
+                        break;
+                    }
+                    _ => break,
+                };
+                let by = match at.filter(|at| *at != from.at) {
+                    Some(at) => {
+                        places += 1;
+                        assert!(off(at, *to) <= stood - SQUARE, "no nearer: {what}");
+                        off(at, *to)
+                    }
+                    None => stood,
+                };
+                assert!(by <= last, "{last} off before: {what}");
+                last = by;
+                if over {
+                    break;
+                }
+            }
+        }
+    }
+    println!("driven: {places} places named over {} drives", asked.len());
+    assert!(places > 20);
+}

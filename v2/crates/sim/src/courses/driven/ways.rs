@@ -1136,8 +1136,12 @@ impl Search {
         (self.failed.places >= PLACES).then(|| self.cut_off())
     }
 
-    /// A way was found to `at`: kept, if it is nearer to the point than any before.
+    /// A way was found to `at`: kept, if it is nearer to the point than any before. One that is no nearer to the point asked
+    /// for than where the thing stands, though it is to the place near it that was looked for, is where it stands.
     fn comes_to(&mut self, at: Option<Xz>) {
+        let least = apart(self.from.at, self.asked) - SQUARE;
+        let nearer = |p: Xz| apart(p, self.asked) <= least;
+        let at = at.map(|p| if nearer(p) { p } else { self.from.at });
         let came = self.failed.came.into_iter().chain(at);
         self.failed.came = came.min_by_key(|p| apart(*p, self.asked));
     }
@@ -1155,7 +1159,7 @@ impl Search {
     }
 
     /// What is known by now, for whoever waits no longer: the way by the roads, where a shorter one was still looked for; or
-    /// the nearest place it can come to.
+    /// the nearest place it can come to. Never that no place near the point will do: only the time was over.
     pub fn so_far(&mut self) -> Found {
         if let Some((way, _)) = self.way.take() {
             return Found::Way(way);
@@ -1168,7 +1172,10 @@ impl Search {
         }
         self.failed.unsure = true;
         self.room = self.others.take().or(self.room.take());
-        self.cut_off()
+        match self.cut_off() {
+            Found::Taken(None) => Found::Unsure(None),
+            found => found,
+        }
     }
 
     /// No way leads to any place near the point: the nearest to it that the thing can come to is named, never one that

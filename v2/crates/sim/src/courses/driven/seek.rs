@@ -294,11 +294,19 @@ impl Seek {
             .filter(|(by, _)| *by < least)
             .collect();
         near.sort_unstable();
-        near.retain(|(_, k)| self.lets_off(self.tried[*k].pose));
-        for (by, k) in near.into_iter().take(NEAREST) {
+        let mut most = NEAREST;
+        for (by, k) in near {
+            let pose = self.tried[k].pose;
+            if most == 0 {
+                break;
+            }
+            if !self.lets_off(pose) {
+                continue;
+            }
+            most -= 1;
             let way = self.way(k, Vec::new());
             if self.slips(&way).is_none() {
-                self.nearest = Some((by, self.tried[k].pose.at));
+                self.nearest = Some((by, pose.at));
                 break;
             }
         }
@@ -494,10 +502,13 @@ impl Seek {
         }
         if self.short {
             let off = |p: Pose| len([p.at[0] - self.point[0], p.at[1] - self.point[1]]);
-            let end = way.last().copied();
-            let nearer = end.filter(|p| off(*p) <= off(self.from) - SQUARE);
-            let nearer = nearer.filter(|p| self.lets_off(*p));
-            return Some(self.told(Some(nearer.unwrap_or(self.from).at)));
+            let end = way.last().map(|p| (off(*p), *p));
+            let end = end.filter(|(by, _)| *by <= off(self.from) - SQUARE);
+            let end = end.filter(|(_, p)| self.lets_off(*p));
+            // Or one that a line before came nearer by.
+            let all = self.nearest.into_iter().chain(end.map(|(by, p)| (by, p.at)));
+            let nearest = all.min_by_key(|(by, _)| *by);
+            return Some(self.told(Some(nearest.map_or(self.from.at, |(_, at)| at))));
         }
         Some(Found::Way(way))
     }
