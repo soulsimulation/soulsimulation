@@ -267,11 +267,12 @@ Soul client (15 MB, once, checked by its hash) comes with `gh` when that is sign
 is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
-serves a throwaway copy of the template's world on this machine only. When it is up it prints six lines: `ready` (the
+serves a throwaway copy of the template's world on this machine only. When it is up it prints these lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
 that drives a test Soul), `god` (the command that acts as the copy's creator) and `end`. **It starts no Souls client:** the first
 `soul` command pairs the test Soul and starts its client, which takes some seconds, and the first `god` command the creator's.
-Each starts a client program on your machine, which runs until the copy ends. `--with-soul` starts the test Soul's with the copy. To keep the world and go on with
+Each starts a client program on your machine, which runs until the copy ends. `--with-soul` starts the test Soul's with the copy, and that of every Soul in it with rules of its own; else a line
+`rules` names those Souls and the command that wakes them. To keep the world and go on with
 it another day, give it a folder ([a copy that stays](#a-copy-that-stays)). In a second terminal, with
 the folder the `soul` line names:
 

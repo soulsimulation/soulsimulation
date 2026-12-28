@@ -541,16 +541,14 @@ if [ -n "$COPY" ]; then
   if ! COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" commands "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
     echo "soul  none: its commands could not be written (above); the world is served all the same"
   else
-    RULES=rest
     if [ -z "$WITH_SOUL" ]; then
       echo "soul  $DIR/soul look   (not started: this command starts the client of $WHICH, for this copy only; --with-soul starts it with the copy. Then: act <id> --wait, say, help)"
     elif node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
-      RULES=awake
       echo "soul  $DIR/soul look   (started: the client of $WHICH, for this copy only. Then: act <id> --wait, say, help)"
     else
       echo "soul  none: the test Soul could not be started (above); the world is served all the same"
     fi
-    node "$V2/tools/dev/copy.mjs" rules "$DIR" "$RULES" || true
+    node "$V2/tools/dev/copy.mjs" rules "$DIR" || true
     echo "god   $DIR/god map   (not started: this command starts the client of this copy's creator, on this machine, and no other world's. Then: describe, place, move, remove)"
   fi
   [ -z "$PAGE" ] || echo "page  $BASE/w/$WORLD/   (open it in a browser: the world drawn by this checkout's page, live)"

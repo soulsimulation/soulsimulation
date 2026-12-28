@@ -13,7 +13,9 @@
 //   node copy.mjs commands <folder> <base> <world>  writes `<folder>/soul` and `<folder>/god`, in a folder that
 //                                                stays `<folder>/rule` too (rule.mjs), and starts nothing
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder; in one
-//                                                that stays, starts the Soul it has: `<folder>/soul` does, once a run
+//                                                that stays, starts the Soul it has, and with it each other one there with rules
+//                                                of its own: `<folder>/soul` does, once a run
+//   node copy.mjs rules <folder>                 says which Souls there have rules of their own, and whether they rest
 //   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once a run
 //
 // What is ended: a process whose id one of the copy's programs (or a command of its Soul) wrote into `<folder>/pids`
@@ -22,6 +24,7 @@
 // `pond2` while `pond` ends. What is removed is a folder `mktemp` made (`souls-copy.XXXXXX`), marked by run.sh as a copy
 // (`copy`) and not as one that stays (`stays`); any other is refused.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -218,19 +221,23 @@ async function client(dir, world) {
 const saved = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')) ?? {}; } catch { return {}; } };
 /** The Souls paired in this home, by id, the copy's own first. */
 const paired = (dir) => Object.keys(saved(join(dir, 'home/.souls/config.json')).souls ?? {});
+/** How many entries of a schedule may still come: one whose `until` is over does not, nor one for a single time that the client has marked; an owner's note is none. */
+const timed = (text, marks, now) => text.split('\n').map((l) => l.trimEnd()).filter((l) => {
+  const [, id, when] = /^- (s\d+) · ([^·]+) · /.exec(l) ?? [], until = / · until (\S+)/.exec(l)?.[1];
+  return id && !(Date.parse(until) <= now) && (when.startsWith('every ') || !marks?.[`${id}@${createHash('sha256').update(l).digest('hex').slice(0, 12)}`]);
+}).length;
 /** The Souls of this home with rules of their own (`soul rule`), `[name, how many, id]`, read from what their client saved:
- *  they rest until a client runs. One its owner quit is not among them. */
+ *  they rest until a client runs. One its owner quit or retired is not among them. */
 export function rules(dir, now = Date.now()) {
   const root = join(dir, 'home/.souls'), list = (r) => (Array.isArray(r?.rules) ? r.rules : []);
   let ids = [];
   try { ids = readdirSync(join(root, 'souls')).filter((id) => id.startsWith('s_') && !existsSync(join(root, 'souls', id, 'runtime/quit.json'))); } catch { /* no Soul yet */ }
   const names = saved(join(root, 'config.json')).souls;
-  return ids.map((id) => {
+  return ids.filter((id) => !names?.[id]?.retiredAt).map((id) => {
     const at = join(root, 'souls', id), kept = saved(join(at, 'runtime/daemon.json'));
-    const timed = read(join(at, 'memory/schedule.md'));
     const own = [...list(kept.habits), ...list(kept.wake), ...list(kept.reflex).filter((r) => !(r?.fired >= r?.max))].filter((r) => !Number.isFinite(r?.expiresAt) || r.expiresAt > now);
     // a name is its owner's words: one line, nothing a terminal obeys
-    return [String(names?.[id]?.name ?? id).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 60) || id, own.length + timed.split('\n').filter((l) => l.startsWith('- ')).length, id];
+    return [String(names?.[id]?.name ?? id).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 60) || id, own.length + timed(read(join(at, 'memory/schedule.md')), kept.schedule?.marks, now), id];
   }).filter(([, n]) => n);
 }
 const said = (all) => all.map(([name, n]) => `${name}'s ${n === 1 ? 'rule' : `${n} rules`}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -276,8 +283,9 @@ if (isMain(import.meta.url)) {
     else if (what === 'models') takeModels(own(dir), rest[0]);
     else if (what === 'commands') commands(dir, ...rest);
     else if (what === 'rules') {
-      const all = rules(own(dir)), many = all.reduce((sum, [, n]) => sum + n, 0) > 1;
-      if (all.length) console.log(`rules  ${said(all)} ${rest[0] === 'awake' ? (many ? 'are awake' : 'is awake') : `${many ? 'rest' : 'rests'} until you wake ${many ? 'them' : 'it'}: ${join(dir, 'soul')} look${paired(dir).length > 1 ? ` --soul ${all[0][2]}` : ''}`}`);
+      // a Soul's rules are awake while its client runs, by the client's own lock
+      const live = running(own(dir)), up = (id) => live.includes(Number(saved(join(dir, 'home/.souls/souls', id, 'runtime/daemon.lock')).pid)), all = rules(dir), on = all.filter(([, , id]) => up(id)), off = all.filter(([, , id]) => !up(id)), many = (l) => l.reduce((sum, [, n]) => sum + n, 0) > 1;
+      if (all.length) console.log(`rules  ${[on.length && `${said(on)} ${many(on) ? 'are' : 'is'} awake`, off.length && `${said(off)} ${many(off) ? 'rest' : 'rests'} until you wake ${many(off) ? 'them' : 'it'}: ${join(dir, 'soul')} look${paired(dir).length > 1 ? ` --soul ${off[0][2]}` : ''}`].filter(Boolean).join('; ')}`);
     } else if (what === 'soul') await once(own(dir), 'soul.up', () => soul(own(dir), ...rest));
     else if (what === 'creator') await once(own(dir), 'god.up', () => creator(own(dir), ...rest));
     else throw new Error('usage: copy.mjs clean|end|guard|read|models|commands|rules|soul|creator <folder> ...');

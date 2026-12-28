@@ -331,17 +331,31 @@ const world = (...nodes) => ({ format: 'souls-world/1', world: 'mine', names: {}
 const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0, 0, 0], support: { which: 1, node: support, height: 0 } });
 const ids = (got) => got.nodes.map((x) => x.id);
 
-test('the start names each Soul with rules of its own, that they rest, and the command that wakes them', () => {
-  const d = folder(), root = join(d, 'home/.souls'), says = (how) => spawnSync(process.execPath, [COPY, 'rules', d, how], { encoding: 'utf8' }), now = Date.now();
-  assert.deepEqual([rules(d), says('rest').stdout, says('rest').status], [[], '', 0]);
+test('the start names each Soul with rules of its own, that they rest, and the command that wakes them', async () => {
+  const d = folder(), root = join(d, 'home/.souls'), says = () => spawnSync(process.execPath, [COPY, 'rules', d], { encoding: 'utf8' }), now = Date.now();
+  assert.deepEqual([rules(d), says().stdout, says().status], [[], '', 0]);
   const soul = (id, kept, timed) => { for (const f of ['runtime', 'memory']) mkdirSync(join(root, 'souls', id, f), { recursive: true }); writeFileSync(join(root, 'souls', id, 'runtime/daemon.json'), typeof kept === 'string' ? kept : JSON.stringify(kept)); if (timed) writeFileSync(join(root, 'souls', id, 'memory/schedule.md'), timed); };
   soul('s_1', { habits: { rules: [{ id: 'h1' }] }, wake: { rules: [{ id: 'w1', expiresAt: null }, { id: 'w2', expiresAt: now - 1 }] }, reflex: { rules: [{ id: 'r1', fired: 3, max: 3 }] } }, '# By the clock\n\n- s1 · every day 08:00 · act walk:x\n');
   soul('s_2', '{"habits": {"ru'); // cut short
   soul('s_3', { habits: { rules: [] } });
   writeFileSync(join(root, 'config.json'), JSON.stringify({ souls: { s_1: { name: 'Wren\n\u001b[31m' }, s_4: { name: 'Moss' }, s_5: { name: 'Quit' } } }));
-  assert.equal(says('rest').stdout, `rules  Wren[31m's 3 rules rest until you wake them: ${d}/soul look --soul s_1\n`, 'a home of several Souls asks which');
+  assert.equal(says().stdout, `rules  Wren[31m's 3 rules rest until you wake them: ${d}/soul look --soul s_1\n`, 'a home of several Souls asks which');
   soul('s_4', { habits: { rules: [{ id: 'h1' }] } }); soul('s_5', { habits: { rules: [{ id: 'h1' }] } }); writeFileSync(join(root, 'souls/s_5/runtime/quit.json'), '{}');
-  assert.equal(says('awake').stdout, "rules  Wren[31m's 3 rules and Moss's rule are awake\n");
+  const p = await program(`${d}/soul.mjs`); writeFileSync(join(root, 'souls/s_4/runtime/daemon.lock'), JSON.stringify({ pid: p.pid }));
+  assert.equal(says().stdout, `rules  Moss's rule is awake; Wren[31m's 3 rules rest until you wake them: ${d}/soul look --soul s_1\n`, 'awake is one whose client runs');
+  p.kill();
+});
+
+test('what is over, a note of its owner and a retired Soul are no rules that rest', () => {
+  const d = folder(), root = join(d, 'home/.souls'), now = Date.parse('2026-12-27T12:00:00Z'), once = '- s2 · 2026-12-27T08:00:00Z · act walk:x', key = (l) => `s2@${createHash('sha256').update(l).digest('hex').slice(0, 12)}`;
+  const soul = (id, lines, marks = {}) => { for (const f of ['runtime', 'memory']) mkdirSync(join(root, 'souls', id, f), { recursive: true }); writeFileSync(join(root, 'souls', id, 'runtime/daemon.json'), JSON.stringify({ schedule: { marks } })); writeFileSync(join(root, 'souls', id, 'memory/schedule.md'), `# Schedule\n\n${lines.join('\n')}\n`); };
+  soul('s_1', [once], { [key(once)]: { at: 1 } });
+  soul('s_2', ['- s1 · every day 08:00 · act walk:x · until 2026-12-27T11:59:00Z']);
+  soul('s_3', ['- buy seeds', '- s of · every day']);
+  soul('s_4', ['- s1 · every day 08:00 · act walk:x']);
+  soul('s_5', [once, '- s1 · every 5m · wake look · until 2026-12-28T00:00:00Z'], { 's1@000000000000#4': { at: 1 } });
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ souls: { s_4: { name: 'Gone', retiredAt: '2026-12-01T00:00:00Z' }, s_5: { name: 'Moss' } } }));
+  assert.deepEqual(rules(d, now), [['Moss', 2, 's_5']]);
 });
 
 test('what a file holds beside a world\'s things stays out of its copy', () => {
