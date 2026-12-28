@@ -80,7 +80,7 @@ test('a thing that goes into a hand while a diff names it does not stop the log'
   let held = false; setHandStep((_, __, again) => { const d = due; due = []; if (d.length) held = true; return (d.length ? d : again && held && p.self.model.entities.has('last') ? [{ type: 'edge', kind: 'world-diff', seq: 0, at: 0, by: 'engine', handed: ['last'], diff: { upserts: [], removes: ['last'], defs: [], tiles: [] } }] : []) as never; }); t.after(() => setHandStep(null));
   p.say([thing('last', 60)]); p.say([thing('near', 90)]); p.say([thing('far', 91)]);
   assert.deepEqual([p.at('near'), p.self.seq, p.self.model.entities.has('last')], [90, 13, false]);
-  await p.filled(); assert.deepEqual([p.at('far'), p.self.drawn.has('last')], [91, false]); p.layer.dispose();
+  await p.filled(); p.layer.update(0.05, 100); p.layer.update(0.05, 200); assert.deepEqual([p.at('far'), p.self.drawn.has('last')], [91, false]); p.layer.dispose();
 });
 
 test('one thing that cannot be drawn does not end the filling', async () => {
