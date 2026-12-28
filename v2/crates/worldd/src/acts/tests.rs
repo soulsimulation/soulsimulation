@@ -6375,3 +6375,186 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
         );
     }
 }
+
+/// #11715: how far a Soul is from what stands on another floor is measured with both in the zone's one frame, however
+/// far from the origin its building stands and however it is turned. The synthetic world's building (60 m west, turned
+/// 33°), its hall, the yard's beam on the open ground, and the ring read as content's motorboat on a course of its own:
+/// from inside to a thing and to a Soul outside, from outside to a thing inside, from a floor to one of another
+/// building, from upstairs to the ground, and from a rider under way to the shore and back. Before, the Soul was read
+/// on its own floor and the thing in the zone, so the building's place was added to every distance.
+#[test]
+fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
+    use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::schedule::course::{Course, Shape, Station};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let nodes = imported.nodes;
+    let (ground, boat) = (nodes["ground"], nodes["ring"]);
+    let header = import_eden::header(nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let placed = |tree: &Tree, id: Id| tree.node(tree.handle(id).unwrap()).unwrap().place().unwrap();
+    // The boat goes 20 m south at 5 m/s from world time 0, and stays there.
+    let home = placed(&tree, boat).position;
+    let there = Vec3::new(home.x, home.y, home.z - 20_000_000);
+    let still = |at| Station { at, dwell: 0 };
+    let course = Course {
+        stations: vec![still(home), still(there)],
+        shape: Shape::Once,
+        speed: 5_000_000,
+        t0: 0,
+        within: 20_000_000,
+        going: Default::default(),
+    };
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: boat,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: replica::effects::Change::Set {
+                node: boat,
+                field: replica::schedule::F_COURSE,
+                to: course.to_value(),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the boat's course laid");
+    let motorboat = content_entry("vehicles/motorboat");
+    let slots = motorboat.get("slots").unwrap().obj().unwrap();
+    let helm = slots.iter().position(|(k, _)| k == "helm").unwrap();
+    let helm_at = sim::reach::um(slots[helm].1.get("at_mm")).unwrap();
+    let kinds = Json::Obj(vec![(
+        plain(tree.node(tree.handle(boat).unwrap()).unwrap().kind()).to_owned(),
+        motorboat.clone(),
+    )]);
+    // Where a point of a building's frame is in the world, by its place alone.
+    let from = |id: Id, p: Vec3| {
+        let at = placed(&tree, id);
+        at.position.plus(at.orientation.rotate(p).unwrap()).unwrap()
+    };
+    let (building, hall, beam) = (nodes["building"], nodes["hall"], nodes["yard-beam-1"]);
+    let (r0, r1) = (nodes["building/r0a"], nodes["building/r1a"]);
+    let hall_room = nodes["hall/hall"];
+    let room = |id: Id| placed(&tree, id).position;
+    let beside = |id: Id| room(id).plus(Vec3::new(0, 0, 3_000_000)).unwrap();
+    let out = Vec3::new(
+        (testworld::BUILDING_LENGTH / 2 + 1_500) * 1000,
+        0,
+        0,
+    );
+    // Each one's place in the world, worked out here.
+    let (in_r0, in_r1) = (from(building, beside(r0)), from(building, beside(r1)));
+    let outside = from(building, out);
+    let rider = there.plus(helm_at).unwrap();
+    let (the_beam, the_hall) = (room(beam), from(hall, room(hall_room)));
+    let (the_r0, at_r0, at_r1) = (from(building, room(r0)), beside(r0), beside(r1));
+    let mut town =
+        Town::new(tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let id = |n: u64| Id::new(Scope([0xcf; 16]), n).unwrap();
+    let standing = |n: u64, floor: Id, at: Vec3| {
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        (
+            id(n),
+            town.surfaces[&floor]
+                .place(id(n), frame, at, Quat::IDENTITY)
+                .unwrap(),
+        )
+    };
+    let seated = Moved {
+        height_mm: Build::STANDARD.height_mm,
+        id: id(4),
+        pose: replica::pose::Pose {
+            frame: Frame {
+                node: boat,
+                slot: Some(1 + helm as u64),
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: replica::pose::Support::Slot,
+        },
+        linear: Vec3::ZERO,
+        piece: 0,
+        tri: 0,
+    };
+    let bodies = BTreeMap::from([
+        standing(1, nodes["building/floor-0"], at_r0),
+        standing(2, nodes["building/floor-1"], at_r1),
+        standing(3, ground, outside),
+        (id(4), seated),
+    ]);
+    let split = town.split(1);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(bodies.clone()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        closed: closed_of(&kinds),
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: Default::default(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        now: 60_000_000,
+        map: Arc::new(Versions::default()),
+    };
+    let p = Name::new("p").unwrap();
+    let mut wrong = Vec::new();
+    for (what, body, target, a, b) in [
+        ("inside to a thing outside", 1, beam, in_r0, the_beam),
+        ("inside to a Soul outside", 1, id(3), in_r0, outside),
+        ("a Soul outside to one inside", 3, id(1), outside, in_r0),
+        ("outside to a room inside", 3, r0, outside, the_r0),
+        ("a floor to another building's", 1, hall_room, in_r0, the_hall),
+        ("upstairs to a thing outside", 2, beam, in_r1, the_beam),
+        ("a rider under way to a thing ashore", 4, beam, rider, the_beam),
+        ("a rider under way to a Soul ashore", 4, id(3), rider, outside),
+        ("a Soul ashore to a rider under way", 3, id(4), outside, rider),
+        ("the open ground alone", 3, beam, outside, the_beam),
+    ] {
+        let reach = sim::slots::standing_reach(Build::STANDARD);
+        let true_way = with_height(
+            flat([a.x, a.z], [b.x, b.z]),
+            off_height(a.y, reach, b.y, b.y),
+        );
+        let got = sight
+            .distance(id(body), &Effector::Aim, None, target, &p)
+            .expect("measured");
+        println!("#11715 {what}: {got} µm, truly {true_way}");
+        if (got - true_way).abs() > 10_000 {
+            wrong.push((what, got, true_way));
+        }
+    }
+    assert!(wrong.is_empty(), "measured wrong: {wrong:?}");
+}
