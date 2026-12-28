@@ -3,8 +3,9 @@ import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts'
 /** A roof takes no light from the lamps under it: how much of a pool a surface keeps, by how far it lies above the pool's
  *  base (`rise`, metres) and how far it faces up (`up`: 1 a floor, 0 a wall, -1 a ceiling). Walls, ceilings and everything
  *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs.
- *  Only in a world with no light on an upper storey (setUnderRoofs): storeys that share a layer share a mean floor, and an
- *  upstairs floor would be taken for a roof. There every light stays as it was. */
+ *  For the ground's pools only in a world with no light on an upper storey (setUnderRoofs): an upstairs floor would be taken for a
+ *  roof. For an upper storey's pools where all that meet in its layer stand on one floor (`NightSource.sole`): storeys that share a
+ *  layer share a mean floor, and the higher one's would be taken for a roof. There every light stays as it was. */
 const ROOF_FROM=2,ROOF_FULL=2.5;
 export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
  return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
@@ -50,7 +51,16 @@ export type NightSource={x:number;z:number;radius:number;intensity:number;color:
  /** The map layer: 0 (default) the ground's, 1..STOREY_LAYERS an upper storey's. */
  layer?:number;
  /** Indoors on an upper storey: the outline of that storey's rooms, where the pool ends (middle, half sizes, the house's turn). */
- room?:{x:number;z:number;hx:number;hz:number;yaw:number}};
+ room?:{x:number;z:number;hx:number;hz:number;yaw:number};
+ /** On an upper storey: no pool that meets this one in its layer, directly or through others, stands on another floor (storeyLayers). */
+ sole?:boolean};
+type Outline=NonNullable<NightSource['room']>;
+/** Whether two outlines lie over each other, however they are turned: apart, there is a line along a side of one between them. */
+function outlinesMeet(a:Outline,b:Outline):boolean{
+ const dx=b.x-a.x,dz=b.z-a.z,c=Math.abs(Math.cos(a.yaw-b.yaw)),d=Math.abs(Math.sin(a.yaw-b.yaw));
+ const apart=(o:Outline,p:Outline)=>{const co=Math.cos(o.yaw),si=Math.sin(o.yaw);return Math.abs(dx*co-dz*si)>=o.hx+p.hx*c+p.hz*d||Math.abs(dx*si+dz*co)>=o.hz+p.hx*d+p.hz*c;};
+ return !apart(a,b)&&!apart(b,a);
+}
 /** #6678: upper-storey map layers. Two keep three stacked storeys (ground and two above) apart; a fourth stacked storey
  *  shares a layer with one of them, and where their pools overlap the layer holds their mean floor. */
 export const STOREY_LAYERS=2;
@@ -59,12 +69,19 @@ export const STOREY_LAYERS=2;
 export function storeyLayers(upper:readonly NightSource[],layers=STOREY_LAYERS){
  const placed:NightSource[][]=Array.from({length:layers},()=>[]);
  const reach=(s:NightSource)=>1.5*Math.max(s.radius,s.halo??s.radius*2.5);
+ const meet=(s:NightSource,t:NightSource)=>Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t)&&(!s.room||!t.room||outlinesMeet(s.room,t.room));
  for(const s of [...upper].sort((a,b)=>(a.base??0)-(b.base??0))){
   let best=0,least=Infinity;
   for(let l=0;l<layers;l++){let clashes=0;
-   for(const t of placed[l])if(Math.abs((t.base??0)-(s.base??0))>.5&&Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t))clashes++;
+   for(const t of placed[l])if(Math.abs((t.base??0)-(s.base??0))>.5&&meet(s,t))clashes++;
    if(clashes<least){least=clashes;best=l;}if(!clashes)break;}
   placed[best].push(s);s.layer=best+1;
+ }
+ for(const all of placed){const left=new Set(all);
+  for(const first of all)if(left.delete(first)){
+   const group=[first];for(const s of group)for(const t of left)if(meet(s,t)){left.delete(t);group.push(t);}
+   const floors=group.map(s=>s.base??0),sole=Math.max(...floors)-Math.min(...floors)<=.5;for(const s of group)s.sole=sole;
+  }
  }
 }
 export type LightPattern='steady'|'blink'|'twinkle'|'chase'|'pulse'|'flicker';
@@ -254,11 +271,13 @@ vEdenNightWorld=(modelMatrix*edenNightWorld).xyz;
 struct EdenNightMap { sampler2D map; vec4 bounds; float raw; float layers; float roofs; };
 uniform EdenNightMap uEdenLightMap;
 uniform vec4 uEdenNight;
-vec4 edenNightLayer(vec2 uv,float layer){
+vec4 edenNightLayer(vec2 uv,float layer,out bool sole){
+ sole=false;
  float rows=max(uEdenLightMap.layers,1.0);
  vec4 l=texture2D(uEdenLightMap.map,rows>1.5?vec2(uv.x,(layer+clamp(uv.y,0.001,0.999))/rows):uv);
  if(uEdenLightMap.raw>0.5){
   l.a/=max(dot(l.rgb,vec3(0.2126,0.7152,0.0722)),0.0001);
+  sole=l.a<0.0;l.a=abs(l.a); // the pools of one floor alone (NightSource.sole) come with their height turned negative
   l.rgb=min(vec3(1.0),1.25*l.rgb/(vec3(1.0)+l.rgb));
  }
  l.a=${f(BASE_MIN)}+l.a*${f(BASE_RANGE)};
@@ -270,15 +289,16 @@ ${UNDER_ROOF_GLSL}
 if(uEdenNight.x>0.0){
  vec2 edenUv=(vEdenNightWorld.xz-uEdenLightMap.bounds.xy)/uEdenLightMap.bounds.zw;
  if(edenUv.x>0.0&&edenUv.x<1.0&&edenUv.y>0.0&&edenUv.y<1.0){
-  vec4 edenLight=edenNightLayer(edenUv,0.0);
+  bool edenSole;vec4 edenLight=edenNightLayer(edenUv,0.0,edenSole);
   // Light pools hug the ground under them (alpha = ground height): roofs and tree tops receive less.
   vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
   if(uEdenLightMap.roofs>0.5)edenSum*=edenUnderRoof(vEdenNightWorld.y-edenLight.a,dot(geometryNormal,viewMatrix[1].xyz));
   vec2 edenAhead=${f(AHEAD)}*vec2(dot(nonPerturbedNormal,viewMatrix[0].xyz),dot(nonPerturbedNormal,viewMatrix[2].xyz))/uEdenLightMap.bounds.zw;
   for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
-   vec4 edenUpper=edenNightLayer(edenUv+edenAhead,float(edenI));
+   vec4 edenUpper=edenNightLayer(edenUv+edenAhead,float(edenI),edenSole);
    float edenRise=vEdenNightWorld.y-edenUpper.a;
+   if(edenSole)edenUpper.rgb*=edenUnderRoof(edenRise,dot(geometryNormal,viewMatrix[1].xyz));
    edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
@@ -386,7 +406,7 @@ export class PatternNightMap {
   this.bounds=bounds;this.material.uniforms.bounds.value.set(bounds.x0,bounds.z0,bounds.x1-bounds.x0,bounds.z1-bounds.z0);
   const g=new THREE.InstancedBufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,1,1,0,-1,-1,0,1,1,0,-1,1,0],3));
   const centers:number[]=[],shapes:number[]=[],colors:number[]=[],kinds:number[]=[],rows:number[]=[],rooms:number[]=[],turns:number[]=[],c=new THREE.Color();
-  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS,s.layer??0)));rooms.push(s.room?.x??s.x,s.room?.z??s.z,s.room?.hx??1e4,s.room?.hz??1e4);turns.push(Math.cos(s.room?.yaw??0),Math.sin(s.room?.yaw??0));}
+  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,(s.sole?-1:1)*Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS,s.layer??0)));rooms.push(s.room?.x??s.x,s.room?.z??s.z,s.room?.hx??1e4,s.room?.hz??1e4);turns.push(Math.cos(s.room?.yaw??0),Math.sin(s.room?.yaw??0));}
   for(const [key,data,size] of [['center',centers,2],['shape',shapes,4],['tint',colors,4],['kind',kinds,1],['layer',rows,1],['room',rooms,4],['turn',turns,2]] as const)g.setAttribute(key,new THREE.InstancedBufferAttribute(new Float32Array(data),size));
   let layers=1;for(const r of rows)layers=Math.max(layers,r+1);if(layers!==this.layers){this.layers=layers;this.target.setSize(SIZE[0],SIZE[1]*layers);}this.material.uniforms.layers.value=layers;
   g.instanceCount=sources.length;this.geometry.dispose();this.geometry=g;this.mesh.geometry=g;

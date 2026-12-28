@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { installNightLighting, PatternNightMap, ROOM_EDGE_GLSL } from './WorldNightLights.ts';
+import { installNightLighting, type NightSource, PatternNightMap, ROOM_EDGE_GLSL, storeyLayers } from './WorldNightLights.ts';
 import { housesOf, storeyRoom } from './world-env.ts';
 
 const [, args, body] = /float edenRoomEdge\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(ROOM_EDGE_GLSL)!;
@@ -45,5 +45,18 @@ test('the map gets each lamp\'s outline, a lamp without one a boundless one; the
   const g = (map as unknown as { geometry: THREE.InstancedBufferGeometry }).geometry, room = Array.from(g.getAttribute('room').array), turn = Array.from(g.getAttribute('turn').array);
   assert.deepEqual(room, [0, 0, 1e4, 1e4, 1, 2, 3, 4]); assert.ok(turn[0] === 1 && turn[1] === 0 && Math.abs(turn[2]) < 1e-6 && turn[3] === 1); map.dispose();
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.match(end, /edenNightLayer\(edenUv\+edenAhead,float\(edenI\)\)/); assert.match(end, /edenNightLayer\(edenUv,0\.0\)/); assert.match(THREE.ShaderChunk.normal_fragment_begin, /vec3 nonPerturbedNormal = normal;/);
+  assert.match(end, /edenNightLayer\(edenUv\+edenAhead,float\(edenI\),edenSole\)/); assert.match(end, /edenNightLayer\(edenUv,0\.0,edenSole\)/); assert.match(THREE.ShaderChunk.normal_fragment_begin, /vec3 nonPerturbedNormal = normal;/);
+});
+
+test('the roof over a lit storey stays dark where only one floor lights its layer; where storeys share one, all stays as it was', () => {
+  const lamp = (x: number, base: number, room?: NightSource['room']): NightSource => ({ x, z: 0, radius: 3, halo: 6, intensity: 1, color: '#fff', base, layer: 1, room }), box = (x: number, yaw = 0) => ({ x, z: 0, hx: 3, hz: 3, yaw });
+  const told = (...all: NightSource[]) => { storeyLayers(all); return all.map((s) => [s.layer, s.sole]); };
+  assert.deepEqual(told(lamp(0, 3), lamp(2, 3.2)), [[1, true], [1, true]], 'one storey');
+  assert.deepEqual(told(lamp(0, 3), lamp(0, 6)), [[1, true], [2, true]], 'two storeys, a layer each');
+  assert.deepEqual(told(lamp(0, 3), lamp(0, 6), lamp(0, 9)).map((s) => s[1]).sort(), [false, false, true], 'three: two of them share');
+  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4))), [[1, true], [1, true]], 'houses side by side at different heights: each pool ends at its own walls');
+  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4, Math.PI / 4))), [[1, true], [2, true]], 'one that is turned reaches over the other');
+  const map = new PatternNightMap(), one = lamp(0, 3), two = { ...lamp(0, 3), sole: true }; map.setSources([one, two], { x0: -50, z0: -50, x1: 50, z1: 50 });
+  const tint = (map as unknown as { geometry: THREE.InstancedBufferGeometry }).geometry.getAttribute('tint'); assert.ok(tint.getW(0) > 0); assert.equal(tint.getW(1), -tint.getW(0)); map.dispose();
+  assert.match(THREE.ShaderChunk.lights_fragment_end, /if\(edenSole\)edenUpper\.rgb\*=edenUnderRoof/);
 });
