@@ -333,6 +333,12 @@ pub(super) fn goes_up_beside(
                         first.entry(name.clone()).or_insert(s);
                         *told.entry(name).or_default() += 1;
                     }
+                    // Why a crew whose carry broke off still holds its part.
+                    if ev.name.as_str() == "souls:set-down-waiting"
+                        && let Some(Value::Text(why)) = ev.fields.get(&4)
+                    {
+                        *told.entry(why.as_str().to_owned()).or_default() += 1;
+                    }
                     if ev.name.as_str() == "souls:carry-track" {
                         if let Some(Value::Text(what)) = ev.fields.get(&3) {
                             lifted += usize::from(what.as_str() == "souls:lifted");

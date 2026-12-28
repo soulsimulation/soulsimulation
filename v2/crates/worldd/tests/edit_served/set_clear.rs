@@ -16,16 +16,17 @@ const TWO_KINDS: Plan = Plan {
     hash: "fa03e90e649ec5e3c0ad72222f079a9aa178ee425e6a748160e7ee01a6ff4f21",
 };
 
-/// The pile of a rack of two bays and two storeys, 43 parts, as six met it on 28 December 2026: the boards at the other end
-/// than usual, and all but the frames a little shifted and turned.
+/// The parts of a rack of two bays and two storeys, 43, as six had them round it on 28 December 2026: the boards at the
+/// other end than usual, all but the frames a little shifted and turned, and the frames as they lay once one was brought
+/// to its place and another, that tipped, was set down again on its way.
 const PILE: [(&str, Lies); 43] = [
-    ("frame_2", (-2_900, 3_048, 270_000)),
-    ("frame_1", (2_900, 3_048, 90_000)),
+    ("frame_1", (-8, 3_048, 270_000)),
+    ("frame_2", (2_900, 3_048, 90_000)),
     ("beam_1_low_l", (-4_807, 1_411, 1_394)),
     ("beam_1_low_r", (4_813, 1_440, 393)),
     ("beam_1_high_l", (-6_286, 1_437, 2_752)),
     ("beam_1_high_r", (6_273, 1_454, 1_340)),
-    ("frame_3", (0, -6_500, 270_000)),
+    ("frame_3", (-778, -6_440, 283_270)),
     ("beam_2_low_l", (-4_808, -1_438, 2_083)),
     ("beam_2_low_r", (4_873, -1_423, 357_656)),
     ("beam_2_high_l", (-6_289, -1_410, 1_681)),
@@ -76,12 +77,12 @@ fn lay(parts: &[(&str, Lies)]) -> Vec<(String, Lies)> {
 fn i9242_a_rack_goes_on_from_a_pile_where_its_frames_lie_in_each_others_way() {
     let mut crew = Crew::of(vec![1_720, 1_840, 1_750, 1_700, 1_800, 1_760]);
     crew.from = vec![
-        (6_000, -6_000),
-        (-9_600, -6_800),
-        (8_000, 3_600),
-        (-11_200, 2_000),
-        (-1_600, 11_600),
-        (2_400, -11_600),
+        (5_500, -1_000),
+        (-5_500, -1_500),
+        (5_500, 1_800),
+        (-5_500, 1_300),
+        (-600, 7_400),
+        (0, -3_700),
     ];
     let came = goes_up("clear-pile", PLANS[2], &lay(&PILE), &crew, 4);
     assert!(came.set >= 4, "{came:?}");
@@ -184,10 +185,9 @@ fn i11485_a_crew_whose_walk_broke_off_over_no_ground_goes_on_by_itself() {
     let parts = [("gate_1", (-1_500, -4_000, 0))];
     let env = [("WORLDD_TEST_NO_GROUND", "all"), ("WORLDD_TEST_APART", "1")];
     let came = gates("clear-broken", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
-    assert!(
-        came.told.contains_key("carry.unbalanced"),
-        "SETUP: {came:?}"
-    );
+    for why in ["carry.unbalanced", "souls:carriers-apart"] {
+        assert!(came.told.contains_key(why), "SETUP: {came:?}");
+    }
     assert!(came.lifted >= 2, "{came:?}");
 }
 
