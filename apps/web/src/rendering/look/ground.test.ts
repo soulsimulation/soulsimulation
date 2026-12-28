@@ -167,10 +167,10 @@ void test('sand meets a wall that runs across the squares in a calm line, not in
   }
 });
 
-void test('a rock the world has placed singly lies: its reach each way stays, it is about three fifths as high as long, a third of it is in the ground, and no two break alike', () => {
+void test('a rock the world has placed singly lies: its reach each way stays, it is at most two thirds as high as long, a third of it is in the ground, and no two break alike', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).rotateY(0.4).translate(0.1, 0.7, 0), reach = (of: THREE.BufferGeometry, way: number) => { const p = of.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) far = Math.max(far, p.getX(i) * Math.cos(way) + p.getZ(i) * Math.sin(way)); return far; };
   const a = boulder(g, [], 4000, 3), b = boulder(g, [], 4000, 4); g.computeBoundingBox();
-  for (const now of [a, b]) { const { min, max } = now.boundingBox!, long = g.boundingBox!.max.x - g.boundingBox!.min.x; assert.ok(max.y <= g.boundingBox!.max.y && max.y > 0.35 * long && max.y < 0.66 * long, `${max.y} high, ${long} long`); assert.ok(-min.y > 0.4 * max.y, 'deep in the sand'); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.32, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
+  for (const now of [a, b]) { const { min, max } = now.boundingBox!, long = g.boundingBox!.max.x - g.boundingBox!.min.x; assert.ok(max.y <= g.boundingBox!.max.y && max.y > 0.38 * long && max.y < 0.68 * long, `${max.y} high, ${long} long`); assert.ok(-min.y > 0.4 * max.y, 'deep in the sand'); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.32, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
   assert.notDeepEqual(Array.from(a.attributes.position.array.slice(0, 90)), Array.from(b.attributes.position.array.slice(0, 90)));
 });
 void test('a thin plate at the foot of a rock that stands alone is left out, and the sand line goes by height above the ground', () => {

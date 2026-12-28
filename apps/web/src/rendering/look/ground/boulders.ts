@@ -26,11 +26,11 @@ function outlined(geometry: THREE.BufferGeometry): Part[] {
     return { box, turn, middle, reach: reachOf(of!.length, (k) => { const a = p.getX(of![k]) - middle.x, b = p.getZ(of![k]) - middle.y; return [a * c + b * s - mx, b * c - a * s - mz]; }) };
   });
 }
-/** A rock that stands alone: a round body inside each outline, at most three fifths as high as long, and what has come off it, at its
+/** A rock that stands alone: a round body inside each outline, at most two thirds as high as long, never higher than it was, and what has come off it, at its
  *  foot: one or two stones of its own, half in the sand, and crumbs. The stones lie at its outline, crumbs a step beside it: all of it low enough to walk over. */
 function crumbled(stand: Part[], floor: number, alone: number): Part[] {
   const r = (k: number, s: number) => hash(k, alone, s), long = (p: Part) => Math.max(p.box.max.x - p.box.min.x, p.box.max.z - p.box.min.z), out = [...stand].sort((a, b) => long(b) - long(a));
-  for (const [k, p] of out.entries()) p.box.max.y = Math.min(p.box.max.y, floor + (0.52 + 0.12 * r(k, 91)) * long(p));
+  for (const [k, p] of out.entries()) p.box.max.y = Math.min(p.box.max.y, floor + (0.62 + 0.10 * r(k, 91)) * long(p));
   const main = out[0], [x, z] = [(main.box.min.x + main.box.max.x) / 2, (main.box.min.z + main.box.max.z) / 2], half = long(main) / 2, c = Math.cos(main.turn), s = Math.sin(main.turn), first = r(1, 92) * 6.2832; if (half < 0.3) return out;
   const own = main.reach, stones = 2 + Math.floor(2 * r(2, 92)) - Math.min(2, out.length - 1), crumbs = 7 + Math.floor(5 * r(3, 92));
   for (let k = 0; k < stones + crumbs; k++) { // most on the side where the first of them fell
