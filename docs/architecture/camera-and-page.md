@@ -103,7 +103,8 @@ v2 adapter turns the engine's public stream into that frame's input.
    lies about level and the arm's shoulder is under it, the palm lies flat on the underside with the fingers open
    (`hands-under.ts`). **A stand-in:** the world names one point for a hand, at the piece's edge and half its thickness, and
    neither the face it is on nor which way the palm looks; so the page moves the palm up to 9 cm in from the edge. A load
-   at the hip or one that stands is held as the world says it.
+   at the hip or one that stands is held as the world says it. It ends when the world gives a hold on the thing's surface that
+   says which way the palm faces (#11590).
    A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
    The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
