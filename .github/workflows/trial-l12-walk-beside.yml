@@ -1,0 +1,65 @@
+# Trial, never merged: a walk to where a table stands goes to the place beside it (#11675).
+name: trial-l12-walk-beside
+on: { push: { branches: [trial/l12-walk-beside] } }
+permissions: { contents: read }
+concurrency: { group: trial-l12-walk-beside, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BRAIN_MODE: fake
+  ENGINE_WITH: ''
+  CLIENT_WITH: ''
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: A walk to where a table stands
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p worldd --test setdown i11675 -- --nocapture
+      - name: Restarts and decks
+        if: always()
+        working-directory: v2
+        run: |
+          cargo test --locked --no-fail-fast -p worldd --test landing_stranger restarts_after_a_set_down
+          cargo test --locked --no-fail-fast -p worldd --test edit_served deck_bay_a_soul_on_the_deck_walks
+      - name: The engine's walks
+        if: always()
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p sim --test mars_kitchen --test shores --test walk --test ground
+      - name: Clippy
+        if: always()
+        working-directory: v2
+        run: cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings
+      - name: Format
+        if: always()
+        working-directory: v2
+        run: cargo fmt; git diff --exit-code
+      - name: Without the change the new row is red
+        if: always()
+        working-directory: v2
+        run: |
+          git checkout -q -- .
+          git fetch -q --depth 1 origin c67003a76092c28554fb1761fb1d21fda4904143
+          git checkout -q FETCH_HEAD -- crates/sim crates/worldd/src; rm -f crates/sim/src/walk/town_beside.rs
+          if cargo test --locked --no-fail-fast -p worldd --test setdown i11675 -- --nocapture > red.log 2>&1; then echo "green without the change"; exit 1; fi
+          grep -E "i11675|panicked|#11675|error" red.log
+          grep -qE "^test .*i11675.*FAILED|^    .*i11675" red.log
