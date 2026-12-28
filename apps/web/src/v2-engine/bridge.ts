@@ -1231,16 +1231,17 @@ export class V2Bridge {
     const slot = (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.filter((s) => s.hang).sort((a, b) => beside(a.hang!) - beside(b.hang!))[0], h = slot?.hang;
     return h && beside(h) < .3 ? { in: n.origin ?? entityOf(target), at: m, pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, way: h.held ? SWUNG : ROCKED, seat: [slot.row[1] / 1000, slot.row[2] / 1000, slot.row[3] / 1000], faces: Math.round((h.axis === 'x' ? Math.cos : Math.sin)(slot.row[4] / 180_000 * Math.PI)), p: [w.p[0] / 1e6, w.p[1] / 1e6, w.p[2] / 1e6], yaw: 2 * Math.atan2(w.q[2], w.q[0]) } : null;
   }
-  /** #11539: the seat of `thing` that body `id` goes to: the nearest free one, by which it sits down and turns from its start. The world says which
+  /** #11539: the seat of `thing` that body `id` goes to: the nearest free one of those that face as the world has turned the body for it, or of all, by which it sits down and turns from its start. The world says which
    *  only as it hands the body in, at the contact; until then it was drawn standing, its back to the seat it faces out of. A ride's place is none. */
   private seatAhead(id: string, thing: string, m: SeatMove): void {
     const n = this.nodes.get(thing), t = this.tracks.get(id), at = t && positionAt(t.samples, m.start); if (!n || !at) return;
-    const taken = new Set([...this.nodes.childrenOf(thing)].flatMap((o) => o.id !== id && o.slot !== null && isBody(o) ? [o.slot] : []));
+    const taken = new Set([...this.nodes.childrenOf(thing)].flatMap((o) => o.id !== id && o.slot !== null && isBody(o) ? [o.slot] : [])), faces = t.turns?.filter((x) => x.at >= (m.from ?? m.start) && x.at <= m.contact).at(-1)?.to;
     let best = Infinity, goes: SeatMove['goes'];
     for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
       if (s.posture !== 'sit' || taken.has(s.row[0])) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); const to = m.goes as WorldSample | undefined; if (!to?.seat || to.seat.ride) continue;
-      const off = Math.hypot(to.p[0] - at[0], to.p[1] - at[1], to.p[2] - at[2]); if (off < best) [best, goes] = [off, to];
+      const heading = to.seat.heading, away = faces !== undefined && heading !== undefined && Math.cos(heading - faces) < .95;
+      const off = Math.hypot(to.p[0] - at[0], to.p[1] - at[1], to.p[2] - at[2]) + (away ? 1e6 : 0); if (off < best) [best, goes] = [off, to];
     }
     if (goes) [m.goes, m.faces] = [goes, goes.seat!.heading]; else delete m.goes;
   }
