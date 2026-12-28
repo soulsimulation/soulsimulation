@@ -1,53 +1,61 @@
-/** Of the solid things that are drawn after one another, those that fill much of the picture come first: whatever is painted before a
- *  house or a dome that stands in front of it is worked out in full and then covered. The rest keeps three's own order, by material and
- *  then from near to far, so a picture has no more changes of material than before. The land comes last by its own order (ground-order.ts).
- *
- *  A thing counts by the box around it as it lies on the screen. One that the eye is inside of does not count: it is around everything
- *  else, not in front of it. Nor do many copies drawn at once, whose box is mostly air. */
+/** What stands in front of a picture is drawn before what it hides. three.js draws solid things by the age of their material: the plants
+ *  in a glass dome before the dome, each worked out in full and then covered. So a material whose things together fill much of the picture
+ *  comes first, if the eye is outside of the box around them all: a building seen from the street, not the hall one stands in, nor a town
+ *  all round. The rest keeps three's order, by material and then from near to far, so a picture has no more changes of material than
+ *  before. The land comes last by its own order (ground-order.ts). Many copies drawn at once don't count: their box is mostly air. */
 import type * as THREE from 'three';
 
 type Item = { id: number; object: THREE.Object3D; geometry: THREE.BufferGeometry | null; material: THREE.Material; groupOrder: number; renderOrder: number; z: number; materialVariant?: number };
 type Eye = { projectionMatrix: { elements: ArrayLike<number> }; matrixWorldInverse: { elements: ArrayLike<number> } };
+/** Least x, y, z, then most, in the world. */
+export type Box = [number, number, number, number, number, number];
 
-/** The part of the picture, 0 to 1, that the box around a thing takes; 0 where the eye is in the box. */
-export function shareOfPicture(object: THREE.Object3D, geometry: THREE.BufferGeometry, eye: Eye, least = 0): number {
-  const s = geometry.boundingSphere, w = object.matrixWorld.elements, v = eye.matrixWorldInverse.elements, p = eye.projectionMatrix.elements; if (!s) return 0;
-  // the ball around it first: most things are far too small, and are done with here
-  const { x, y, z } = s.center, X = w[0]! * x + w[4]! * y + w[8]! * z + w[12]!, Y = w[1]! * x + w[5]! * y + w[9]! * z + w[13]!, Z = w[2]! * x + w[6]! * y + w[10]! * z + w[14]!;
-  const deep = -(v[2]! * X + v[6]! * Y + v[10]! * Z + v[14]!), r = s.radius * Math.sqrt(Math.max(w[0]! ** 2 + w[1]! ** 2 + w[2]! ** 2, w[4]! ** 2 + w[5]! ** 2 + w[6]! ** 2, w[8]! ** 2 + w[9]! ** 2 + w[10]! ** 2));
-  if (deep + r <= 0 || deep > r && r * r * p[0]! * p[5]! < least * (deep - r) ** 2) return 0;
-  const b = geometry.boundingBox ?? (geometry.computeBoundingBox(), geometry.boundingBox!), at: [number, number, number][] = [];
-  for (let i = 0; i < 8; i++) {
-    const a = i & 1 ? b.max.x : b.min.x, c = i & 2 ? b.max.y : b.min.y, d = i & 4 ? b.max.z : b.min.z;
-    const gx = w[0]! * a + w[4]! * c + w[8]! * d + w[12]!, gy = w[1]! * a + w[5]! * c + w[9]! * d + w[13]!, gz = w[2]! * a + w[6]! * c + w[10]! * d + w[14]!;
-    at.push([p[0]! * (v[0]! * gx + v[4]! * gy + v[8]! * gz + v[12]!), p[5]! * (v[1]! * gx + v[5]! * gy + v[9]! * gz + v[13]!), -(v[2]! * gx + v[6]! * gy + v[10]! * gz + v[14]!)]);
+/** Makes `box` hold a thing too. A geometry that has no box yet gives the one around its ball: nothing is worked out here. */
+export function holdToo(box: Box, object: THREE.Object3D, geometry: THREE.BufferGeometry): void {
+  const w = object.matrixWorld.elements, b = geometry.boundingBox, s = geometry.boundingSphere; if (!b && !s) return;
+  const c = b ? [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2] : [s!.center.x, s!.center.y, s!.center.z], h = b ? [(b.max.x - b.min.x) / 2, (b.max.y - b.min.y) / 2, (b.max.z - b.min.z) / 2] : [s!.radius, s!.radius, s!.radius];
+  for (let i = 0; i < 3; i++) {
+    const at = w[i]! * c[0]! + w[i + 4]! * c[1]! + w[i + 8]! * c[2]! + w[i + 12]!, far = Math.abs(w[i]!) * h[0]! + Math.abs(w[i + 4]!) * h[1]! + Math.abs(w[i + 8]!) * h[2]!;
+    box[i] = Math.min(box[i]!, at - far); box[i + 3] = Math.max(box[i + 3]!, at + far);
   }
-  const NEAR = 0.1; let x0 = 1, x1 = -1, y0 = 1, y1 = -1; const seen = (sx: number, sy: number) => { x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); };
-  for (let i = 0; i < 8; i++) {
-    const a = at[i]!; if (a[2] >= NEAR) seen(a[0] / a[2], a[1] / a[2]);
-    // where an edge of the box goes past the eye, it is seen up to there
-    for (const k of [1, 2, 4]) { const c = at[i ^ k]!; if (i & k || a[2] >= NEAR === c[2] >= NEAR) continue; const t = (NEAR - a[2]) / (c[2] - a[2]); seen((a[0] + (c[0] - a[0]) * t) / NEAR, (a[1] + (c[1] - a[1]) * t) / NEAR); }
-  }
-  const share = Math.max(0, Math.min(1, x1) - Math.max(-1, x0)) * Math.max(0, Math.min(1, y1) - Math.max(-1, y0)) / 4; if (share <= least) return 0;
-  // is the eye in the box? Asked in the thing's own measure: the box has no turn there
-  const ex = -(v[0]! * v[12]! + v[1]! * v[13]! + v[2]! * v[14]!) - w[12]!, ey = -(v[4]! * v[12]! + v[5]! * v[13]! + v[6]! * v[14]!) - w[13]!, ez = -(v[8]! * v[12]! + v[9]! * v[13]! + v[10]! * v[14]!) - w[14]!;
-  const own = (i: number) => (w[i]! * ex + w[i + 1]! * ey + w[i + 2]! * ez) / (w[i]! ** 2 + w[i + 1]! ** 2 + w[i + 2]! ** 2 || 1), ox = own(0), oy = own(4), oz = own(8);
-  return ox > b.min.x && ox < b.max.x && oy > b.min.y && oy < b.max.y && oz > b.min.z && oz < b.max.z ? 0 : share;
 }
 
-/** For `renderer.setOpaqueSort`. The things that fill more than `least` of the picture are found once a picture, as its order is asked for. */
+/** The part of the picture, 0 to 1, that a box takes; 0 where the eye is in it. */
+export function shareOfPicture(box: Box, eye: Eye): number {
+  const v = eye.matrixWorldInverse.elements, p = eye.projectionMatrix.elements, NEAR = 0.1, own = (i: number) => -(v[i]! * v[12]! + v[i + 1]! * v[13]! + v[i + 2]! * v[14]!), at: [number, number, number][] = [];
+  if ([0, 1, 2].every((i) => own(i * 4) > box[i]! && own(i * 4) < box[i + 3]!)) return 0;
+  for (let i = 0; i < 8; i++) {
+    const x = box[i & 1 ? 3 : 0]!, y = box[i & 2 ? 4 : 1]!, z = box[i & 4 ? 5 : 2]!;
+    at.push([p[0]! * (v[0]! * x + v[4]! * y + v[8]! * z + v[12]!), p[5]! * (v[1]! * x + v[5]! * y + v[9]! * z + v[13]!), -(v[2]! * x + v[6]! * y + v[10]! * z + v[14]!)]);
+  }
+  let x0 = 1, x1 = -1, y0 = 1, y1 = -1; const seen = (x: number, y: number) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+  for (let i = 0; i < 8; i++) {
+    const a = at[i]!; if (a[2] >= NEAR) seen(a[0] / a[2], a[1] / a[2]);
+    // an edge of the box that goes past the eye is seen up to there
+    for (const k of [1, 2, 4]) { const c = at[i ^ k]!; if (i & k || a[2] >= NEAR === c[2] >= NEAR) continue; const t = (NEAR - a[2]) / (c[2] - a[2]); seen((a[0] + (c[0] - a[0]) * t) / NEAR, (a[1] + (c[1] - a[1]) * t) / NEAR); }
+  }
+  return Math.max(0, Math.min(1, x1) - Math.max(-1, x0)) * Math.max(0, Math.min(1, y1) - Math.max(-1, y0)) / 4;
+}
+
+/** The materials that come first in a picture of these things: those that take more than `least` of it. */
+export function inFront(items: readonly Item[], eye: Eye, least: number): Set<THREE.Material> {
+  const boxes = new Map<THREE.Material, Box>(), first = new Set<THREE.Material>();
+  for (const { object, geometry, material, renderOrder } of items) {
+    const many = object as THREE.InstancedMesh & THREE.BatchedMesh & THREE.SkinnedMesh;
+    if (renderOrder !== 0 || !geometry || many.isInstancedMesh || many.isBatchedMesh || many.isSkinnedMesh || (geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry) continue;
+    let box = boxes.get(material); if (!box) boxes.set(material, box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    holdToo(box, object, geometry);
+  }
+  for (const [material, box] of boxes) if (box[0] <= box[3] && shareOfPicture(box, eye) > least) first.add(material);
+  return first;
+}
+
+/** For `renderer.setOpaqueSort`: what comes first is found once a picture, as its order is asked for. */
 export function largeFirst(renderer: Pick<THREE.WebGLRenderer, 'info' | 'renderLists'>, scene: THREE.Scene, eye: Eye, least = 1 / 6): (a: Item, b: Item) => number {
-  const large = new Set<THREE.Object3D>(); let picture = -1;
-  const find = () => {
-    large.clear();
-    for (const { object: o, geometry: g, renderOrder } of renderer.renderLists.get(scene, 0).opaque as Item[]) {
-      const many = o as THREE.InstancedMesh & THREE.BatchedMesh & THREE.SkinnedMesh;
-      if (renderOrder === 0 && g && !many.isInstancedMesh && !many.isBatchedMesh && !many.isSkinnedMesh && !(g as THREE.InstancedBufferGeometry).isInstancedBufferGeometry && shareOfPicture(o, g, eye, least) > least) large.add(o);
-    }
-  };
+  let first = new Set<THREE.Material>(), picture = -1;
   return (a, b) => {
-    if (renderer.info.render.frame !== picture) { picture = renderer.info.render.frame; find(); }
-    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || (large.size ? +large.has(b.object) - +large.has(a.object) : 0)
+    if (renderer.info.render.frame !== picture) { picture = renderer.info.render.frame; first = inFront(renderer.renderLists.get(scene, 0).opaque as Item[], eye, least); }
+    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || (first.size && a.material !== b.material ? +first.has(b.material) - +first.has(a.material) : 0)
       || a.material.id - b.material.id || (a.materialVariant ?? 0) - (b.materialVariant ?? 0) || a.z - b.z || a.id - b.id;
   };
 }
