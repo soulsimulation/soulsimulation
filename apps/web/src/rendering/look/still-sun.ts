@@ -10,7 +10,7 @@
  *  triangles a frame, into a spare map, which takes the other's place once it is complete. A change in between begins the
  *  round again. Until the first one is complete the page keeps its own. What moves keeps its shadow in the sun's own map. */
 import * as THREE from 'three';
-import type { StillShadow } from '../SunShadowCache.ts';
+import { stillMap, type ShadowRender, type StillShadow } from '../SunShadowCache.ts';
 import { dress, follow, passOver, StillSides, type Box, type Sides } from './still-sides.ts';
 import { holdsAll, standOf, StillThings, type Stand } from './still-things.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
@@ -54,12 +54,12 @@ float lookSunAt( vec3 world ) {
 	return all( greaterThan( at, vec3( 0.0 ) ) ) && all( lessThan( at, vec3( 1.0 ) ) ) ? texture( tSunStill, at ) : 1.0;
 }`;
 function tellSunAt({ sun, baked }: { sun: THREE.DirectionalLight; baked: THREE.DirectionalLight | null }) {
-  const shadow = (baked?.shadow?.map ? baked : sun)?.shadow; if (!shadow) return;
+  const kept = stillMap(baked), shadow = kept?.map ? kept : sun?.shadow; if (!shadow) return;
   sunAtUniforms.tSunStill.value = shadow.map?.depthTexture ?? null; sunAtUniforms.uSunStill.value.copy(shadow.matrix);
 }
 
 /** A part of one mesh: all of it, or a run of its corners when it alone is more than a portion; of copies on both sides of the walls the ones inside. */
-type Part = { mesh: THREE.Mesh; triangles: number; start: number; count: number; sides?: Sides };
+export type Part = { mesh: THREE.Mesh; triangles: number; start: number; count: number; sides?: Sides };
 const cornersOf = (g: THREE.BufferGeometry) => Math.min((g.index ?? g.attributes.position)?.count ?? 0, g.drawRange.start + g.drawRange.count) - g.drawRange.start;
 /** What casts under these roots, now (before the page hides for a draw what the camera does not need). */
 export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): Part[] {
@@ -76,6 +76,42 @@ export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): 
   };
   for (const r of roots) walk(r);
   return out;
+}
+
+
+/** A light that shines on nothing, for its shadow map. */
+export function mapLight(wide: number, high: number, name = 'sun (still things)'): THREE.DirectionalLight {
+  const l = new THREE.DirectionalLight(0x000000, 0), { shadow } = l; l.castShadow = true; shadow.mapSize.set(wide, high);
+  // one byte of colour nobody reads instead of three's four, and 16 bits of depth: a centimetre over the whole depth
+  const map = shadow.map = new THREE.WebGLRenderTarget(wide, high, { format: THREE.RedFormat, generateMipmaps: false }), depth = map.depthTexture = new THREE.DepthTexture(wide, high, THREE.UnsignedShortType);
+  depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.name = map.texture.name = name;
+  return l;
+}
+/** Aims it at the box along the light, which comes from `dir`. */
+export function aimAt(l: THREE.DirectionalLight, box: Box, dir: THREE.Vector3): number {
+  const { shadow } = l, { x: wide, y: high } = shadow.mapSize, cam = shadow.camera, { texel, up, deep, far } = fitSun(box, dir.toArray(), wide, high); cam.up.set(...up);
+  l.target.position.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); l.position.copy(l.target.position).addScaledVector(dir, deep);
+  Object.assign(cam, { left: -wide / 2 * texel, right: wide / 2 * texel, top: high / 2 * texel, bottom: -high / 2 * texel, near: 0, far }); cam.updateProjectionMatrix();
+  l.updateMatrixWorld(); l.target.updateMatrixWorld(); return texel;
+}
+/** Draws some parts into its map; the first ones clear it. */
+export function drawParts(renderer: THREE.WebGLRenderer, light: THREE.DirectionalLight, parts: readonly Part[], from: number, to: number, top: THREE.Object3D, root: THREE.Object3D, render: ShadowRender, camera: THREE.Camera) {
+  const map = renderer.shadowMap, { autoUpdate, needsUpdate } = map, clear = renderer.clear, undo: (() => void)[] = [], draw: THREE.Object3D[] = []; let cleared = from > 0;
+  const flush = () => { root.children = draw; map.needsUpdate = true; render.call(map, [light], root as unknown as THREE.Scene, camera); draw.length = 0; renderer.clear = () => {}; cleared = true; };
+  try {
+    map.autoUpdate = false; if (from > 0) renderer.clear = () => {};
+    for (let i = from; i < to; i++) {
+      const { mesh, start, count, sides } = parts[i], { visible, castShadow, children } = mesh; if (topOf(mesh) !== top) continue;   // gone since the round began
+      if (sides?.inside) { draw.push(dress(sides.inside, mesh)); continue; }
+      if (sides) undo.push(passOver(mesh as THREE.BatchedMesh, sides.out));
+      // drawn alone: whatever hangs on it has a part of its own
+      mesh.visible = mesh.castShadow = true; mesh.children = []; undo.push(() => { mesh.visible = visible; mesh.castShadow = castShadow; mesh.children = children; });
+      draw.push(mesh);
+      if (start < 0) continue;
+      const range = mesh.geometry.drawRange, { start: s, count: c } = range; mesh.geometry.setDrawRange(start, count); flush(); mesh.geometry.setDrawRange(s, c);
+    }
+    if (draw.length || !cleared) flush();
+  } finally { for (const u of undo.reverse()) u(); root.children = []; renderer.clear = clear; map.autoUpdate = autoUpdate; map.needsUpdate = needsUpdate; }
 }
 
 /** What casts in a map, as it stood when it was drawn. */
@@ -132,13 +168,6 @@ export class StillSun implements StillShadow {
   get ready(): boolean { return !!this.shown; }
   /** The map shown holds what it is meant to hold: no round is under way, and none is due. */
   get settled(): boolean { return !this.shown || this.at < 0 && !this.stale; }
-  private light(): THREE.DirectionalLight {
-    const l = new THREE.DirectionalLight(0x000000, 0), { shadow } = l; l.castShadow = true; shadow.mapSize.set(WIDE, HIGH);
-    // one byte of colour nobody reads instead of three's four, and 16 bits of depth: a centimetre over the whole depth
-    const map = shadow.map = new THREE.WebGLRenderTarget(WIDE, HIGH, { format: THREE.RedFormat, generateMipmaps: false }), depth = map.depthTexture = new THREE.DepthTexture(WIDE, HIGH, THREE.UnsignedShortType);
-    depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.name = map.texture.name = 'sun (still things)';
-    return l;
-  }
   /** Before each draw, when the page has set the sun and before it hides anything. `view` is the camera it draws with; without one every pass counts as the page's. */
   aim(box: Box, sun: THREE.DirectionalLight, now: number, atOnce = false, view?: THREE.Camera) { const from = performance.now(); this.view = view; this.plan(box, sun, now, atOnce); this.stats.aim = Math.max(this.stats.aim, performance.now() - from); }
   private plan(box: Box, sun: THREE.DirectionalLight, now: number, atOnce: boolean) {
@@ -194,44 +223,23 @@ export class StillSun implements StillShadow {
     return () => { for (const u of undo) u(); };
   }
   private begin(box: Box) {
-    const l = (this.spare ??= this.light()), { shadow } = l, cam = shadow.camera, { texel, up, deep, far } = fitSun(box, this.dir.toArray()); cam.up.set(...up);
-    l.target.position.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); l.position.copy(l.target.position).addScaledVector(this.dir, deep);
-    Object.assign(cam, { left: -WIDE / 2 * texel, right: WIDE / 2 * texel, top: HIGH / 2 * texel, bottom: -HIGH / 2 * texel, near: 0, far }); cam.updateProjectionMatrix();
-    l.updateMatrixWorld(); l.target.updateMatrixWorld(); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts; this.roundOf = this.cast;
+    const texel = aimAt((this.spare ??= mapLight(WIDE, HIGH)), box, this.dir); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts; this.roundOf = this.cast;
     this.stats.begun++; this.stats.texel = texel;
   }
 
   /** In the page's shadow pass, every frame: the next portion. Returns what this map holds, for the sun's own to leave out. */
-  draw(render: THREE.WebGLRenderer['shadowMap']['render'], camera: THREE.Camera): readonly THREE.Object3D[] | undefined {
+  draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined {
     // The page's scene is drawn with other cameras too, before its own picture: the ground from above (ground-light.ts), a hall for its
     // mirror. They hide things and clear in their own way: a portion drawn there would lack what they hide, and a map begun where depth
     // is cleared to 0 would hold the whole box in shade until the next round
     if (this.at >= 0 && (!this.view || camera === this.view)) {
       const began = performance.now(), from = this.at; let triangles = 0;
       while (this.at < this.round.length && (this.at === from || triangles + this.round[this.at].triangles <= this.portion)) triangles += this.round[this.at++].triangles;
-      this.drawParts(from, this.at, render, camera); this.stats.frames++; this.stats.triangles += triangles;
+      drawParts(this.renderer, this.spare!, this.round, from, this.at, topOf(this.baked), this.root, render, camera); this.stats.frames++; this.stats.triangles += triangles;
       if (this.at >= this.round.length) this.swap();
       this.stats.draw = Math.max(this.stats.draw, performance.now() - began);
     }
     return this.shown ? this.out : undefined;
-  }
-  private drawParts(from: number, to: number, render: THREE.WebGLRenderer['shadowMap']['render'], camera: THREE.Camera) {
-    const { renderer } = this, map = renderer.shadowMap, { autoUpdate, needsUpdate } = map, clear = renderer.clear, top = topOf(this.baked), undo: (() => void)[] = [], draw: THREE.Object3D[] = []; let cleared = from > 0;
-    const flush = () => { this.root.children = draw; map.needsUpdate = true; render.call(map, [this.spare!], this.root as unknown as THREE.Scene, camera); draw.length = 0; renderer.clear = () => {}; cleared = true; };
-    try {
-      map.autoUpdate = false; if (from > 0) renderer.clear = () => {};
-      for (let i = from; i < to; i++) {
-        const { mesh, start, count, sides } = this.round[i], { visible, castShadow, children } = mesh; if (topOf(mesh) !== top) continue;   // gone since the round began
-        if (sides?.inside) { draw.push(dress(sides.inside, mesh)); continue; }
-        if (sides) undo.push(passOver(mesh as THREE.BatchedMesh, sides.out));
-        // drawn alone: whatever hangs on it has a part of its own
-        mesh.visible = mesh.castShadow = true; mesh.children = []; undo.push(() => { mesh.visible = visible; mesh.castShadow = castShadow; mesh.children = children; });
-        draw.push(mesh);
-        if (start < 0) continue;
-        const range = mesh.geometry.drawRange, { start: s, count: c } = range; mesh.geometry.setDrawRange(start, count); flush(); mesh.geometry.setDrawRange(s, c);
-      }
-      if (draw.length || !cleared) flush();
-    } finally { for (const u of undo.reverse()) u(); this.root.children = []; renderer.clear = clear; map.autoUpdate = autoUpdate; map.needsUpdate = needsUpdate; }
   }
   private swap() {
     const next = this.spare!, { shadow } = this.baked, { texel } = this.stats; if (!this.shown) this.was = shadow.map as THREE.WebGLRenderTarget | null;
@@ -245,7 +253,7 @@ export class StillSun implements StillShadow {
     if (this.shown) shadow.map = this.was; for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.parts = []; this.held = this.out = NONE; this.groups = []; this.split = []; this.both = new Map(); this.sides.dispose(); this.cast = this.roundOf = this.shownOf = NOTHING;
   }
 }
-function topOf(o: THREE.Object3D) { let p = o; while (p.parent) p = p.parent; return p; }
+export function topOf(o: THREE.Object3D) { let p = o; while (p.parent) p = p.parent; return p; }
 
 export function stillSun(): LookFrame {
   let still: StillSun | null = null;

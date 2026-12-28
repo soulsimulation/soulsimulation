@@ -7,6 +7,7 @@ import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
 import { sunShadePatch } from '../sun-shade.ts';
+import { townShadePatch, townSun } from '../town-sun.ts';
 import { lookMatches } from './subjects.ts';
 export const light = {
   /** The sun. */
@@ -18,7 +19,10 @@ export const light = {
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
-  /** With them: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
+  /** Every still thing where the world is built throws its shadow, however far from the camera: from a coarse map of them all
+   *  (../town-sun.ts), into which the page's own fine square near by fades. For a town, wider than `wholeShadows` can show. Computers only. */
+  townShadows: false,
+  /** With `wholeShadows`: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
   placedReads: true,
   /** The sun's share of the light on open flat ground on a clear day with the sun overhead, 0 to 1; 0: as the page divides it.
    *  At every hour that ground stays as bright as the page makes it, sun and sky together: only the shares change, at a low
@@ -58,6 +62,8 @@ export const divided = { sun: 1, hemi: 1, skyShare: 1, sky: 0 };
 const close = (a: number, b: number) => Math.abs(a - b) <= 0.002 * Math.max(a, b);
 registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);
+registerLookFrame(townSun());
+registerLookPatch(townShadePatch);
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; },

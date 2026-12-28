@@ -8,6 +8,7 @@
  *  where it leaves it or meets a surface. The light fades out towards the sides of that box, so its edge draws no line. */
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import { stillMap } from '../SunShadowCache.ts';
 import type { LookRecord } from './record.ts';
 import { lookPatches } from './registry.ts';
 
@@ -56,14 +57,14 @@ float airIntoSun( vec3 dir ) { return smoothstep( 0.35, 0.9, dot( dir, uAirToSun
 `;
 /** The two maps, their matrices and the sun, as this frame draws them. False: no sun or no shadow map. */
 export function readAirLight(light: Daylight, k: LookRecord['air'], box: LookRecord['subjects']['box'] = null): boolean {
-  const u = airLight, { sun, baked } = light, map = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
+  const u = airLight, { sun, baked } = light, map = sun.shadow.map?.depthTexture ?? null, kept = stillMap(baked), still = kept?.map?.depthTexture ?? null;
   u.uAirShape.value.set(k.forward, k.aside, k.height);
   if (box) { u.uAirMin.value.set(box[0], box[1], box[2]); u.uAirMax.value.set(box[3], box[4], box[5]); } else { u.uAirMin.value.setScalar(-1e5); u.uAirMax.value.setScalar(1e5); }
   u.uAirToSun.value.copy(sun.position).sub(sun.target.position).normalize();
   u.uAirSun.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
   // the page keeps still things in a map of their own (SunShadowCache.ts); without it the one map holds everything
   u.tAirSunMoving.value = map; u.tAirSunStill.value = still ?? map;
-  u.uAirSunMoving.value = sun.shadow.matrix; u.uAirSunStill.value = still ? baked!.shadow.matrix : sun.shadow.matrix;
+  u.uAirSunMoving.value = sun.shadow.matrix; u.uAirSunStill.value = still ? kept!.matrix : sun.shadow.matrix;
   if (map && sun.intensity > 0.01) return true;
   u.uAirSun.value.setRGB(0, 0, 0);
   return false;

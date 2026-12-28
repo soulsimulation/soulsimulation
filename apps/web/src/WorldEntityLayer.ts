@@ -1747,6 +1747,8 @@ export class WorldEntityLayer {
     this.cullStats.culled = this.culled.length;
   }
   uncull() { for (const o of this.culled) o.visible = true; this.culled.length = 0; }
+  /** Shown again until the function that comes back is called: for a shadow map that outlasts this picture (#11785). */
+  uncover(): () => void { const hid = this.culled; for (const o of hid) o.visible = true; return () => { for (const o of hid) o.visible = false; }; }
   cullPx = 1.25;
   private readonly sunFrustum = new THREE.Frustum();
   readonly cullStats = { culled: 0 };

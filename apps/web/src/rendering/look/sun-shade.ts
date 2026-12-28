@@ -26,7 +26,8 @@ export function tellSunRim(square: THREE.DirectionalLightShadow | undefined) { c
 /** One map at a place in it: is there an answer at all. */
 const HELD = /* glsl */`at.z += bias;
 	if ( any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at.xy, vec2( 1.0 ) ) ) || at.z > 1.0 ) return 1.0;`;
-const PLACED = /* glsl */`
+/** Four reads over 4 x 4 texels: for one more map of the sun (town-sun.ts) too. */
+export const SUN_FOUR = /* glsl */`
 /** Four reads over 4 x 4 texels. A read between two texels gives both, in shares; all weights are 1 - t * t, with t = 1 at the rim. */
 float sunFour( sampler2DShadow map, vec2 size, float bias, float radius, vec3 at ) {
 	${HELD}
@@ -34,7 +35,8 @@ float sunFour( sampler2DShadow map, vec2 size, float bias, float radius, vec3 at
 	vec2 a = 1.0 - 0.25 * ( 1.0 + f ) * ( 1.0 + f ) + w1, b = 1.0 - 0.25 * ( 1.0 - f ) * ( 1.0 - f ) + w3, u = ( i - 0.5 + w1 / a ) / size, v = ( i + 1.5 + w3 / b ) / size, sum = a + b;
 	return ( a.y * ( a.x * texture( map, vec3( u, at.z ) ) + b.x * texture( map, vec3( v.x, u.y, at.z ) ) )
 		+ b.y * ( a.x * texture( map, vec3( u.x, v.y, at.z ) ) + b.x * texture( map, vec3( v, at.z ) ) ) ) / ( sum.x * sum.y );
-}
+}`;
+const PLACED = /* glsl */`${SUN_FOUR}
 /** The weight of texels so far from the point; the edge is as wide as a disc of this radius makes it, up to 6 texels. */
 vec2 sunWeight( vec2 off, float radius ) { float wide = clamp( radius + 0.4, 1.0, 3.0 ); return max( 1.0 - off * off / ( wide * wide ), 0.0 ); }
 /** Nine reads over 6 x 6 texels. */

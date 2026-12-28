@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { SunShadowCache, stillMap } from '../SunShadowCache.ts';
+import { builtBox, NEAR_MOST, placesOf, TownSun, turnFor } from './town-sun.ts';
+
+/** A renderer that only notes which shadow map is drawn and what is handed to it. */
+function rig() {
+  const passes: { light: string; drawn: string[]; half: number }[] = [], names = new Map<THREE.Light, string>();
+  const renderer = { capabilities: { maxTextureSize: 8192 }, clear() {} } as unknown as THREE.WebGLRenderer;
+  const map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
+    if (!this.autoUpdate && !this.needsUpdate) return;
+    for (const l of lights) {
+      if (!l.shadow.autoUpdate && !l.shadow.needsUpdate) continue;
+      const drawn: string[] = []; passes.push({ light: names.get(l) ?? 'town', drawn, half: l.shadow.camera.right }); l.shadow.updateMatrices(l); l.shadow.needsUpdate = false;
+      const walk = (o: THREE.Object3D) => { if (!o.visible) return; if ((o as THREE.Mesh).isMesh && o.castShadow) drawn.push(o.name); for (const c of o.children) walk(c); }; walk(root);
+    }
+    this.needsUpdate = false;
+  } };
+  Object.assign(renderer, { shadowMap: map });
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'near'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = false;
+  scene.add(sun, sun.target, baked, baked.target);
+  const mesh = (name: string, x: number, z: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(4, 6, 4)); m.name = name; m.position.set(x, 3, z); m.castShadow = true; scene.add(m); m.updateMatrixWorld(true); return m; };
+  const still = [mesh('house', 0, 0), mesh('mill', 200, 60), mesh('chair', 20, 0)], state = { revision: 1, up: 60, enabled: true, half: 24 }; mesh('Soul', 5, 5);
+  const cache = new SunShadowCache(renderer, scene, sun, baked, { enabled: () => state.enabled, statics: () => still, revision: () => state.revision, uncover: () => { still[2].castShadow = true; return () => { still[2].castShadow = false; }; } });
+  const town = new TownSun(renderer, baked);
+  const frame = (now: number) => {
+    passes.length = 0; const u = state.up * Math.PI / 180; sun.position.set(Math.cos(u), Math.sin(u), 0).multiplyScalar(80); Object.assign(sun.shadow.camera, { left: -state.half, right: state.half, top: state.half, bottom: -state.half });
+    town.aim(sun, now); still[2].castShadow = false;   // as the page does with what is small and far from the camera
+    map.needsUpdate = true; cache.prepare(true, now); map.render([sun, baked], scene); still[2].castShadow = true;
+    return passes.map((p) => ({ ...p }));
+  };
+  const drawn = (of: ReturnType<typeof frame>, light: string) => of.filter((p) => p.light === light).flatMap((p) => p.drawn).sort();
+  return { frame, drawn, town, state, still, scene, baked, sun, mesh };
+}
+
+void test('the whole town is in its map, whatever the camera hides, and is not in the sun\'s own', () => {
+  const { frame, drawn, town, baked } = rig(), first = frame(0);
+  assert.deepEqual(drawn(first, 'town'), ['chair', 'house', 'mill']); assert.ok(town.ready);
+  assert.deepEqual(drawn(first, 'sun'), ['Soul']); assert.ok(stillMap(baked) === town.shadow);
+  for (const [x, z] of [[0, 0], [200, 60], [212, 60]]) { const p = new THREE.Vector3(x, 0, z).applyMatrix4(town.shadow!.matrix); assert.ok([p.x, p.y, p.z].every((v) => v > 0 && v < 1), `${x}, ${z} lies in the map`); }
+  assert.deepEqual(drawn(frame(20), 'town'), [], 'nothing changed: nothing is drawn');
+});
+
+void test('near by the fine square holds small things too, along the same light; from high up it is not drawn', () => {
+  const { frame, drawn, state, town, baked } = rig(); frame(0);
+  const near = frame(40); assert.deepEqual(drawn(near, 'near'), ['chair', 'house', 'mill']);
+  const along = baked.position.clone().sub(baked.target.position).normalize(); assert.ok(along.angleTo(town.dir) < 1e-6);
+  state.up = 60.02; assert.deepEqual(drawn(frame(60), 'near'), [], 'a turn the town\'s map does not follow yet');
+  state.half = NEAR_MOST + 8; state.up = 61; const high = frame(80); assert.deepEqual(drawn(high, 'near'), []); assert.deepEqual(drawn(high, 'sun'), ['Soul']); assert.deepEqual(drawn(high, 'town'), ['chair', 'house', 'mill']);
+  state.half = 24; assert.deepEqual(drawn(frame(100), 'near'), ['chair', 'house', 'mill'], 'back at the ground, with the new light');
+});
+
+void test('what comes is taken up once it has been quiet for a while; what stands still but is not enabled yet waits', () => {
+  const { frame, drawn, state, still, mesh, town } = rig(); state.enabled = false; assert.deepEqual(drawn(frame(0), 'town'), []); assert.equal(town.ready, false);
+  state.enabled = true; frame(3000); still.push(mesh('barn', -30, 0)); state.revision++;
+  assert.deepEqual(drawn(frame(3100), 'town'), []); assert.deepEqual(drawn(frame(6000), 'town'), ['barn', 'chair', 'house', 'mill']);
+});
+
+void test('a low sun is followed in smaller steps', () => {
+  assert.ok(turnFor(Math.sin(10 * Math.PI / 180)) < turnFor(Math.sin(30 * Math.PI / 180))); assert.ok(turnFor(0.05) > 0); assert.ok(turnFor(1) < 0.003);
+});
+
+void test('where a world is built: strays do not widen it, small changes do not move it, and a world too wide has none', () => {
+  const town: number[] = []; for (let i = 0; i < 400; i++) town.push(i % 20 * 10, Math.floor(i / 20) * 8, 0, 6, 3);
+  const box = builtBox(town)!; assert.ok(box[0] <= -3 && box[3] >= 193 && box[2] <= -3 && box[5] >= 155); assert.deepEqual([box[1], box[4]], [0, 6]);
+  assert.deepEqual(builtBox([...town, 900, 900, 0, 6, 3]), box, 'a boat house far out');
+  assert.equal(builtBox([...town, 60, 60, 0, 6, 3], box), box); assert.notDeepEqual(builtBox([...town, 60, 60, 0, 30, 3], box), box, 'a tower is taken in');
+  assert.equal(builtBox([]), null); assert.equal(builtBox(town.map((v, i) => i % 5 < 2 ? v * 9 : v)), null);
+});
+
+void test('every copy counts where it stands', () => {
+  const many = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 3), at = new THREE.Matrix4(); many.setMatrixAt(0, at.makeTranslation(10, 0, 5)); many.setMatrixAt(1, at.makeTranslation(-20, 0, 7)); many.setMatrixAt(2, at.makeScale(0, 0, 0)); many.position.set(100, 0, 0); many.updateMatrixWorld();
+  const p = placesOf([{ mesh: many }]); assert.equal(p.length, 10); assert.deepEqual([p[0], p[1], p[5], p[6]], [110, 5, 80, 7]);
+});
