@@ -136,7 +136,7 @@ test('two colours one after the other: the last wins', async () => {
 
 test('to the meadow and away from it: the square takes the other material too', async () => {
   const place = (of: string) => `${of}~~~~~221913.2a1f18.4a413b.221913@-20,-20 30,-20 30,40 -20,40`;   // one place in it with colours of its own
-  for (const [from, to] of [['meadow', 'desert'], ['desert', 'meadow'], ['meadow', place('meadow')], [place('meadow'), 'meadow'], [place('meadow'), 'desert'], ['desert', place('meadow')], ['desert', place('desert')]]) { const { layer, self, palette, picture, asNew } = await raising(500, from); for (let i = 0; i < 4; i++) await picture(); palette(to); while (self.groundMaker!.busy) await picture(); asNew(`${from} to ${to}`); layer.dispose(); }
+  for (const [from, to] of [['meadow', 'desert'], ['desert', 'meadow'], ['meadow', place('meadow')], [place('meadow'), 'meadow'], [place('meadow'), 'desert'], ['desert', place('meadow')], ['desert', place('desert')]]) { const { layer, self, palette, picture, asNew } = await raising(500, from.split('~')[0]); if (from.includes('~')) palette(from); for (let i = 0; i < 4; i++) await picture(); assert.ok(self.groundMaker!.busy); palette(to); while (self.groundMaker!.busy) await picture(); asNew(`${from} to ${to}`); layer.dispose(); }
 });
 
 test('a large world: the far form and the edges of the squares near by have the new colour as well', async () => {
