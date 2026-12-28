@@ -2835,15 +2835,22 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
     let mut found = Vec::new();
     entries(Path::new(&format!("{root}/content/kinds")), &mut found);
     let said: BTreeMap<&str, &Json> = found.iter().map(|(k, e)| (k.as_str(), e)).collect();
+    // A start gives a thing without boxes those of its entry; the facts read here are from before one.
+    let started = |p: &sim::slots::PlaceAt, entry: &Json| {
+        use replica::kinds::solid::{F_SOLIDS, now};
+        let (h, f) = town.tree.handle(p.thing).zip(town.tree.handle(p.floor))?;
+        let at = sim::ground::scene::xform_to(&town.tree, h, f).ok()?;
+        let boxes = [(F_SOLIDS, sim::ground::scene::solids_for_entry(entry).ok()??)].into();
+        let boxes = now(&boxes, at.pos, at.rot).ok()?;
+        Some(boxes.into_iter().map(|b| b.ring).collect::<Vec<_>>())
+    };
     let (mut own, mut boards) = (Vec::new(), BTreeMap::new());
     for p in &places {
         let node = town.tree.node(town.tree.handle(p.thing).unwrap()).unwrap();
         let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
         let boxes = worldd::places::footprint(&town.tree, p.thing, p.floor);
-        own.push(match said.get(entry) {
-            Some(e) => worldd::places::sides(&town.tree, e, p.thing, p.floor),
-            None => boxes.clone(),
-        });
+        let given = said.get(entry).filter(|_| boxes.is_empty());
+        own.push(given.and_then(|e| started(p, e)).unwrap_or(boxes.clone()));
         let slots = said.get(entry).and_then(|e| e.get("slots")?.obj());
         if slots.is_some_and(|s| s.iter().any(|(_, s)| s.get("board_mm").is_some())) {
             boards.insert(

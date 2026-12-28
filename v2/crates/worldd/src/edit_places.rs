@@ -52,14 +52,11 @@ type Delta = (
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
     Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
-    sim::slots::Footprint,
 );
 
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
 /// runs again and the world writes its courses again), and the refreshed boxes of each thing above an edited one (E11d:
 /// a box placed, moved or removed under a seat's thing changes what a climb out of it may pass over).
-///
-/// Last of each, its sides ([`crate::places::sides`], #11181): where it lies as seen by whoever boards it.
 ///
 /// And the free places near the edit (#8544): the planned guard, and each thing near the boxes it newly stands that the
 /// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
@@ -1265,7 +1262,6 @@ impl Projection {
             let mut runs = Vec::new();
             let mut trips = Vec::new();
             let mut holds = Vec::new();
-            let mut sides = Vec::new();
             if let Some(n) = preview
                 .tree()
                 .handle(thing)
@@ -1285,9 +1281,6 @@ impl Projection {
                             (p, floor, reach)
                         })
                         .collect();
-                    if let Some((p, ..)) = places.iter().find(|(.., reach)| *reach > 0) {
-                        sides = crate::places::sides(preview.tree(), entry, thing, p.floor);
-                    }
                     // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up), and
                     // so does one that is given its course here.
                     let flies = n.fields().contains_key(&replica::schedule::F_COURSE)
@@ -1330,7 +1323,7 @@ impl Projection {
                     }
                 }
             }
-            deltas.push((named(thing), places, own, runs, trips, holds, sides));
+            deltas.push((named(thing), places, own, runs, trips, holds));
         }
         let given = given.into_iter().map(|(id, c)| (named(id), c)).collect();
         Self(deltas, refresh, near, None, given)
@@ -1488,7 +1481,7 @@ impl Projection {
         let mut boxes = crate::places::Boxes::default();
         let mut floors = boards.then(crate::places::Floors::default);
         let mut found = Boarded::default();
-        for (thing, places, _, runs, .., sides) in &mut self.0 {
+        for (thing, places, own, runs, ..) in &mut self.0 {
             // The nearest of its places that lies too far off, while none lies near enough. A ride's is where it stops.
             let mut far: Option<(Id, sim::slots::Apart)> = None;
             let mut near = !boards || !runs.is_empty();
@@ -1499,7 +1492,7 @@ impl Projection {
                 if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
                     found.none.insert((*thing, p.place.slot));
                 } else if *reach > 0 && !near {
-                    match sim::slots::apart(view, p, sides) {
+                    match sim::slots::apart(view, p, own) {
                         Some(a) if far.is_none_or(|(_, f)| a.gap < f.gap) => {
                             far = Some((p.thing, a))
                         }
@@ -1629,7 +1622,7 @@ impl Projection {
             nobody: unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect(),
             apart: found.apart.into_iter().map(|(r, a)| (id(r), a)).collect(),
         };
-        for (named, places, own, runs, trips, holds, _) in self.0 {
+        for (named, places, own, runs, trips, holds) in self.0 {
             let thing = id(named);
             slots.footprint(thing, own);
             let floor = places.first().map(|(p, ..)| p.floor);
@@ -1913,7 +1906,6 @@ mod tests {
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
-                    Vec::new(),
                 )],
                 Vec::new(),
                 None,
@@ -2003,7 +1995,6 @@ mod tests {
                         Ref::Node(ground),
                         0,
                     )],
-                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
@@ -2211,7 +2202,6 @@ mod tests {
                         Ref::Node(ground),
                         0,
                     )],
-                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
@@ -2440,7 +2430,6 @@ mod tests {
                     vec![(place, Ref::Node(ground), 0)],
                     Vec::new(),
                     runs,
-                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )],

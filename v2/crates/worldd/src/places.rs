@@ -27,31 +27,6 @@ pub fn footprint(tree: &replica::tree::Tree, thing: Id, floor: Id) -> sim::slots
         .collect()
 }
 
-/// Where `thing`'s sides lie on `floor`, for whoever boards it from there (#11181): its own boxes ([`footprint`]); one that
-/// has none recorded, as a boat out of a template, has those that `entry`, the entry it reads its places from, gives a
-/// thing newly placed. Only how far off it lies is told by them: what a body passes over is its own boxes alone.
-pub fn sides(
-    tree: &replica::tree::Tree,
-    entry: &Json,
-    thing: Id,
-    floor: Id,
-) -> sim::slots::Footprint {
-    use replica::kinds::{defined, solid};
-    let said = || {
-        let (h, f) = tree.handle(thing).zip(tree.handle(floor))?;
-        if tree.node(h)?.fields().contains_key(&solid::F_SOLIDS) {
-            return None;
-        }
-        let at = sim::ground::scene::xform_to(tree, h, f).ok()?;
-        let boxes = [(solid::F_SOLIDS, defined::solids_of(entry)?)].into();
-        solid::now(&boxes, at.pos, at.rot).ok()
-    };
-    match said() {
-        Some(boxes) => boxes.into_iter().map(|b| b.ring).collect(),
-        None => footprint(tree, thing, floor),
-    }
-}
-
 pub fn register(
     town: &mut Town,
     kinds: &[(String, Json)],

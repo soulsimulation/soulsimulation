@@ -588,8 +588,8 @@ fn i11181_a_boat_farther_off_than_a_step_says_where_it_would_lie_right() {
     quiet("its move done again", &s.asks(&Asked::Redo));
 }
 
-/// #11181: a boat that came with the world, its boxes not recorded, as every rowing boat out of a template: its creator is
-/// told as well when they move it too far out, by the boxes its entry gives a new one.
+/// #11181: a boat that came with the world, no boxes in its facts, as every rowing boat out of a template: the world's start
+/// gives it those of its entry, so its creator is told as well when they move it too far out.
 #[test]
 fn i11181_a_boat_out_of_a_template_says_it_too() {
     // The pond's canoe, and south of it a rowing boat without boxes.
@@ -611,7 +611,8 @@ fn i11181_a_boat_out_of_a_template_says_it_too() {
     let copy = served_copy(&s.w).0;
     let node = copy.tree().node(copy.tree().handle(boat).unwrap()).unwrap();
     let boxes = node.fields().get(&replica::kinds::solid::F_SOLIDS);
-    assert_eq!(boxes, None, "no boxes recorded");
+    println!("#11181 out of a template, its boxes from the start: {boxes:?}");
+    assert!(boxes.is_some(), "the start gave it its entry's boxes");
     let show = replica::world_model::show(boat);
     let moves = |x: i64| {
         let mut at = s.spot([0, 8]);
