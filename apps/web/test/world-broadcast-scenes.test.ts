@@ -11,6 +11,7 @@ import { loadScenes } from '../src/scenes-load.ts';
 import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
 import { speakingNow } from '../src/dialogue-speaking.ts';
+import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -259,4 +260,16 @@ test('a press from one ride to another is a marked cut', async () => {
   const w = await onAda(), hints = w.b.hints!; w.put('bo', .4, 'paint'); w.put('dov', 40.4, 'dance'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
   assert.equal(w.play(6).at(-1)!.path, 'ride'); const who = (r: Row) => (r.souls.some((x) => x === 'ada' || x === 'bo') ? 'car' : r.souls.some((x) => x === 'cass' || x === 'dov') ? 'van' : ''); let rows: Row[] = [];
   for (let i = 0; i < 4 && who(rows.at(-1) ?? w.play(.05).at(-1)!) !== 'van'; i++) { channels.step(1); rows = w.play(.05); } assert.equal(who(rows[0]!), 'van'); assert.equal(rows[0]!.path, 'ride'); assert.ok(rows[0]!.cut); assert.ok(w.play(5).every((r) => !r.cut)); w.close();
+});
+test('a channel pressed while the page stands on its overview, travels from it, or has just arrived (#11377): that scene on the next picture, a marked cut, and no travel ever after', async () => {
+  arrivalMark('card-done'); const OVER = 'tour:push:world:first', on = (r: Row) => r.shot === OVER ? 'over' : r.shot === 'first-move' ? 'move' : 'scene';
+  for (const [at, is] of [[1.5, 'over'], [6, 'move'], [0, 'scene']] as const) {
+    const w = await open(), inner = w.b as unknown as { cardAt: number; opener: unknown; overview: unknown; stage: { arriving?: unknown; stays?: number } }; inner.cardAt = 0; w.b.opening = { id: 'world:heart', p: [80, 60, 80], target: [0, 3, 0] };
+    w.put('eli', 90, 'swim'); w.play(.2); while (!inner.opener) await loaded(); let rows = at ? w.play(at - .2) : []; if (!at) { while (inner.overview && w.now() < 25) rows = w.play(.05); rows = w.play(2); }
+    assert.equal(on(rows.at(-1)!), is, `${w.now()}`); assert.equal(channels.read().count, 3, `${is}: every scene is in the list, also those it can\'t travel to`);
+    channels.step(1);
+    const after = w.play(40); assert.ok(after.every(r => r.key === 'scene:' + channels.on && on(r) === 'scene'), `${is}: ${[...new Set(after.map(r => r.key + ' ' + on(r)))]}`);
+    assert.ok(after[0]!.cut, `${is}: marked`); assert.ok(!after.slice(1, 40).some(r => r.cut), 'once'); assert.ok(!inner.stage.arriving);
+    channels.automatic(); assert.ok(w.play(60).every(r => on(r) === 'scene'), `${is}: automatic goes on from there`); w.close();
+  }
 });
