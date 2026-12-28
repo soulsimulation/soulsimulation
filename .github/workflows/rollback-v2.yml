@@ -2,12 +2,14 @@
 # O7's `deploy rollback`, which refuses (rollback.wrong-from, changing nothing) unless the world is pinned to `from`,
 # and refuses a build that cannot read what the bad one wrote. Code rolls back; data never does. Docs:
 # v2/docs/release.md#a-rollback.
-#   gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..." [-f target=production]
+#   gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..." -f dry_run=false
+# Without dry_run=false it is a dry run: it says which build each world is pinned to, and changes nothing.
 # A reseed's undo (0.133 R13), on the machine, by the undo the release the reseed moved Eden to carries: Eden's old
 # folder, store objects and build back (reseed-eden-undo.sh; its pre-check first, then the undo; to, from and worlds
 # are not used):
-#   gh workflow run rollback-v2.yml --ref main -f target=production -f reseed=<label>
+#   gh workflow run rollback-v2.yml --ref main -f reseed=<label> -f dry_run=false     (the dry run: its pre-check alone)
 name: rollback-v2
+run-name: rollback-v2${{ inputs.dry_run && ' (dry run)' || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -24,10 +26,14 @@ on:
         description: 'Instead: undo the reseed with this label (YYYYMMDDTHHMMSSZ, printed by release-v2''s reseed step); to, from and worlds are then not used'
         required: false
       target:
-        description: The GitHub environment that names the machine (scratch or production)
+        description: The GitHub environment that names the machine
         type: choice
-        options: [scratch, production]
-        default: scratch
+        options: [production]
+        default: production
+      dry_run:
+        description: Look only; no world and nothing of a reseed is taken back. false takes them back
+        type: boolean
+        default: true
 permissions:
   contents: read
 # The code rollback has no group shared with a release: it never waits behind one. A reseed's undo moves Eden's store
@@ -54,8 +60,15 @@ jobs:
           RESEED: ${{ inputs.reseed }}
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+          HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS != '' }}
         run: |
-          [ -n "$SIM_DEPLOY_HOST" ] && [ -n "$SIM_DEPLOY_USER" ] || { echo "::error::the environment names no machine (SIM_DEPLOY_HOST, SIM_DEPLOY_USER)"; exit 1; }
+          missing=
+          [ -n "$SIM_DEPLOY_HOST" ] || missing+=" SIM_DEPLOY_HOST"
+          [ -n "$SIM_DEPLOY_USER" ] || missing+=" SIM_DEPLOY_USER"
+          [ "$HAS_KEY" = true ] || missing+=" DEPLOY_SSH_KEY"
+          [ "$HAS_KNOWN_HOSTS" = true ] || missing+=" SIM_DEPLOY_KNOWN_HOSTS"
+          [ -z "$missing" ] || { echo "::error::This job did nothing: the environment production has no value for$missing. Set it in the repository's settings, under Environments, and start this again."; exit 1; }
           echo "::add-mask::$SIM_DEPLOY_HOST"
           echo "::add-mask::$SIM_DEPLOY_USER"
           [ "$REF" = refs/heads/main ] || { echo "::error::rollback-v2 runs from main only (got $REF)"; exit 1; }
@@ -81,13 +94,16 @@ jobs:
           TO: ${{ inputs.to }}
           FROM: ${{ inputs.from }}
           WORLDS: ${{ inputs.worlds }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set +e
+          look=check
+          [ "$DRY_RUN" != false ] || look=
           # shellcheck disable=SC2086 # the worlds, one argument each
-          bash v2/tools/ops/release/release.sh remote rollback "$TO" "$FROM" $WORLDS > "$RUNNER_TEMP/rollback.txt" 2>&1
+          bash v2/tools/ops/release/release.sh remote rollback $look "$TO" "$FROM" $WORLDS > "$RUNNER_TEMP/rollback.txt" 2>&1
           status=$?
           cat "$RUNNER_TEMP/rollback.txt"
-          { echo "rollback exit $status"; echo '```'; cat "$RUNNER_TEMP/rollback.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "rollback${look:+ (dry run)} exit $status"; echo '```'; cat "$RUNNER_TEMP/rollback.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
       - name: Remove deploy credentials
         if: always()
@@ -114,8 +130,15 @@ jobs:
           RESEED: ${{ inputs.reseed }}
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+          HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS != '' }}
         run: |
-          [ -n "$SIM_DEPLOY_HOST" ] && [ -n "$SIM_DEPLOY_USER" ] || { echo "::error::the environment names no machine (SIM_DEPLOY_HOST, SIM_DEPLOY_USER)"; exit 1; }
+          missing=
+          [ -n "$SIM_DEPLOY_HOST" ] || missing+=" SIM_DEPLOY_HOST"
+          [ -n "$SIM_DEPLOY_USER" ] || missing+=" SIM_DEPLOY_USER"
+          [ "$HAS_KEY" = true ] || missing+=" DEPLOY_SSH_KEY"
+          [ "$HAS_KNOWN_HOSTS" = true ] || missing+=" SIM_DEPLOY_KNOWN_HOSTS"
+          [ -z "$missing" ] || { echo "::error::This job did nothing: the environment production has no value for$missing. Set it in the repository's settings, under Environments, and start this again."; exit 1; }
           echo "::add-mask::$SIM_DEPLOY_HOST"
           echo "::add-mask::$SIM_DEPLOY_USER"
           [ "$REF" = refs/heads/main ] || { echo "::error::rollback-v2 runs from main only (got $REF)"; exit 1; }
@@ -138,9 +161,11 @@ jobs:
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           RESEED: ${{ inputs.reseed }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -o pipefail
           bash v2/tools/ops/release/release.sh remote reseed-undo "$RESEED" check 2>&1 | tee "$RUNNER_TEMP/undo.txt"
+          [ "$DRY_RUN" = false ] || { echo "a dry run: the pre-check alone, nothing was undone" | tee -a "$RUNNER_TEMP/undo.txt"; exit 0; }
           bash v2/tools/ops/release/release.sh remote reseed-undo "$RESEED" run 2>&1 | tee -a "$RUNNER_TEMP/undo.txt"
       - name: The undo's output
         if: always()

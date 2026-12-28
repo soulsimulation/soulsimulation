@@ -82,8 +82,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      <sha> check`, then `run`; a dry run runs only the check. A label resumes a reseed that stopped; `fresh` refuses,
      naming the label to resume, when Eden is already pinned to this build or a reseed to it is not undone. Eden is
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
-     is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
-     connection, a stall or a 5xx with back-off (world-aside's `tried`).
+     is `rollback-v2.yml -f reseed=<label> -f dry_run=false`, which takes a turn in the `release` group. Store calls
+     retry a dropped connection, a stall or a 5xx with back-off (world-aside's `tried`).
    - **What a start reads (`release.sh reads`).** Read only, in a dry run too, and asked again by the move before it
      changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
      read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
@@ -342,8 +342,13 @@ by its owner only, the last 20,000 lines).
 ## A rollback
 
 ```sh
-gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..."
+gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..."  # the dry run (default)
+gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..." -f dry_run=false
 ```
+
+The dry run asks the machine whether both builds are there and which build each world is pinned to, says so for each
+world, and changes nothing. It doesn't ask whether the old build can read a world: only the rollback itself does, and it
+leaves a world it can't take back as it is.
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
@@ -409,9 +414,10 @@ when one of them cannot be read:
 
 ## Configuration
 
-The workflows run in a GitHub environment chosen by the input `target`: `scratch` (a throwaway machine) or
-`production`. Each environment holds `DEPLOY_SSH_KEY` and `SIM_DEPLOY_KNOWN_HOSTS` (secrets) and `SIM_DEPLOY_HOST`
-and `SIM_DEPLOY_USER` (variables or secrets), as `install-v2.yml`; the machine is one O17's install made.
+The workflows run in the GitHub environment `production`, the only choice of the input `target`. They need
+`DEPLOY_SSH_KEY` and `SIM_DEPLOY_KNOWN_HOSTS` (secrets) and `SIM_DEPLOY_HOST` and `SIM_DEPLOY_USER` (variables or
+secrets), as `install-v2.yml`; the machine is one O17's install made. When one has no value, the job stops before it
+does anything and names it.
 
 ## Proving it without a machine
 
@@ -437,8 +443,7 @@ dies when served (`plant`), or one that never serves (`mute`).
 
 ## Known limits
 
-- The workflows have not been dispatched: a new workflow runs only once it is on main, and the `scratch` and
-  `production` environments wait for the owner's checklist. Every step they run was run on a scratch machine.
+- `rollback-v2.yml` has never been dispatched. The steps it runs were run on a scratch machine.
 - `install.sh apply` with an older bundle writes its own page, directoryd, origin and their units over released ones.
 - The scratch machine runs no directory and no origin (`scratch.sh` sets `RELEASE_SERVICES` empty), so its move skips
   them; `release.test.mjs` proves that step with stand-ins for `systemctl` and `curl`.
