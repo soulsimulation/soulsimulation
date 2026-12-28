@@ -1,0 +1,27 @@
+# Trial, never merged: what a tick, a judged walk and a slice of a search cost, before and after; and the row of 43 before.
+name: trial l21 took
+on: { push: { branches: [trial/l21-took] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-took, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  took:
+    strategy: { fail-fast: false, matrix: { head: [d3f3510b7e16af4062ce0bc7ba8d74b06be330b0, 985048c065bcc93b6762e8bd1494f190bea31e5d] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.head }}' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked --no-run
+          cargo test -p worldd --test edit_served --locked -- --include-ignored --nocapture --test-threads=1 storeys_down::i11082_a_row_goes_up_where_one_who_says_nothing_stands > row.log 2>&1 || red=1
+          { grep -aE '^test result|panicked at|of 43|^error' -A3 row.log || true; } | cut -c1-900; grep -aq '^running 1 test$' row.log || red=1; echo "== ROW43 red=$red"; { grep -a 'TOOK' row.log || true; } | tail -1
+          { grep -aE '^tick .*(SAYS|fitted)' row.log || true; } | cut -c1-300 | tail -120
+          for n in 1 2 3 5 8 21 30; do echo "deck_single 6 $n" > /tmp/rows
+            PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=1 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > one.log 2>&1 || true
+            { grep -a '^ROW' one.log || true; } | cut -c1-120; { grep -a 'TOOK' one.log || true; } | tail -1; done
+          exit $red
