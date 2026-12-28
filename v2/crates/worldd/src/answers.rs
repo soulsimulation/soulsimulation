@@ -4720,9 +4720,18 @@ impl Clock {
             self.checking = true;
         }
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
-        if let Some(id) = self.in_flight.get(&(key.clone(), sequence)) {
-            if let Some(o) = self.open.get_mut(id) {
-                o.waiters.push(reply);
+        if let Some(&id) = self.in_flight.get(&(key.clone(), sequence)) {
+            if let Some(o) = self.open.get_mut(&id) {
+                o.waiters.push(reply.clone());
+                // #11637: its client asks what became of it (a cancel that names itself): it is under way, and goes on.
+                if intent.verb.as_str() == "souls:cancel"
+                    && intent.replaces == Some(sequence)
+                    && !self.progress.iter().any(|p| p.0 == id)
+                    && let Some(due) = self.deadlines.of(id)
+                {
+                    self.progress
+                        .push((id, vec![reply], actor, sequence, (due - now).max(0), None));
+                }
             }
             return;
         }
