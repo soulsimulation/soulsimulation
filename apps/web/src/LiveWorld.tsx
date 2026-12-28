@@ -626,7 +626,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       body:captureBody,ground:captureGround,
       pin:(eye,at,clear)=>{let e:readonly number[]=eye;if(clear){const o=new THREE.Vector3(...at),d=new THREE.Vector3(...eye).sub(o),len=d.length();d.normalize();const ray=new THREE.Raycaster(o,d,.5,len),hit=ray.intersectObjects(visualObstructionRoots() as THREE.Object3D[],true)[0];if(hit)e=o.addScaledVector(d,Math.max(.8,hit.distance-.3)).toArray();}  // a thing indoors: the eye in front of the wall between
         const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};},
-      rooms:shotRooms({camera,controls,roots:visualObstructionRoots,model:()=>entityLayer.worldNow(),nodes:buildNodes,lens:v=>{logicalFov=v;}})}):null;
+      rooms:shotRooms({camera,controls,roots:()=>visualObstructionRoots(),model:()=>entityLayer.worldNow(),nodes:buildNodes,lens:v=>{logicalFov=v;}})}):null;
     const games=new WorldGames();scene.add(games.group);
     const platformDraw=new WorldPlatforms();scene.add(platformDraw.group);
     const placeActivity=new WorldPlaceActivity();scene.add(placeActivity.group);
