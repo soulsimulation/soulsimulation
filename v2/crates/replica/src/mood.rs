@@ -3,12 +3,13 @@
 //! and undone like any other. Display only: no rule reads them, and the world's clock runs on.
 //!
 //! - [`F_MOOD`], on the world's own node: rows `[name, number]`, the names those of [`PARTS`].
-//! - [`F_GROUND_COLOURS`], on the open ground for the whole of it, or on a place with an outline for that area alone:
+//! - [`F_GROUND_COLOURS`], on the open ground for the whole of it, or on a place on it with an outline for that area alone:
 //!   rows `[name, rgb]`, the names those of [`GROUND`]. It stands beside the ground's palette
 //!   (`ground_palette::F_GROUND_PALETTE`), which says what the ground is made of; this says what colour that has.
 //! - [`F_FOG`], on the world's own node: `[level, end]`, the fog of a creator's weather, 0 to 100, and the world time that
 //!   weather ends at. It is in force while the weather's next change is that end (`sky::F_WEATHER_NEXT`), so it goes with
-//!   the weather it was set with and nothing has to clear it.
+//!   the weather it was set with. A later weather with that same end says its own fog, or that it has none
+//!   (`edit.weather-partial` in `sim`).
 //!
 //! A name that is not there is the page's own, and the empty list is none at all, which an undo of the first set writes
 //! (`edit::claims::neutral`, `sky::unset_on_world`). A colour is a whole number from 0 to 0xffffff. So that a world stays
@@ -21,7 +22,7 @@ use crate::tint::RGB_MOST;
 
 /// The mood of the whole world, on its own node.
 pub const F_MOOD: u64 = 176;
-/// The ground's own colours, on the open ground or on a place.
+/// The ground's own colours, on the open ground or on a place that lies on it.
 pub const F_GROUND_COLOURS: u64 = 177;
 /// The fog of a creator's weather, on the world's own node.
 pub const F_FOG: u64 = 178;
@@ -133,7 +134,8 @@ pub fn fog(v: &Value) -> Option<(i64, i64)> {
 }
 
 /// Whether `to` may be written to `field` of a node of `kind`: any write to another field may. `root` whether the node is
-/// the world's own, `outlined` whether it has an outline. Otherwise the refusal's words.
+/// the world's own, `outlined` whether it lies on the open ground and has an outline (a room has one in its own frame, and
+/// no ground). Otherwise the refusal's words.
 pub fn check(
     field: u64,
     kind: &str,
@@ -153,7 +155,7 @@ pub fn check(
         },
         F_GROUND_COLOURS if crate::arrival::is_ground(kind) || outlined() => rows(to, &GROUND),
         F_GROUND_COLOURS => Err(format!(
-            "the ground's colours are set on the open ground or on a place with an outline, not on {}",
+            "the ground's colours are set on the open ground or on a place with an outline that lies on it, not on {}",
             crate::world_model::plain(kind)
         )),
         _ => Ok(()),

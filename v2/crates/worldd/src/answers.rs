@@ -9839,9 +9839,10 @@ impl Clock {
         now: Micros,
     ) -> Result<Option<sim::edit::weather::Asked>, Refused> {
         let tree = self.replica.tree();
-        let Some(world) = tree.node(tree.root()).map(|n| n.id()) else {
+        let Some(root) = tree.node(tree.root()) else {
             return Ok(None);
         };
+        let world = root.id();
         let Some(asked) = sim::edit::weather::asked(ops, world) else {
             return Ok(None);
         };
@@ -9854,6 +9855,8 @@ impl Clock {
             });
         }
         sim::edit::weather::check(asked.levels, now, asked.until)?;
+        let fog = root.fields().get(&replica::mood::F_FOG);
+        sim::edit::weather::fog_left(ops, world, fog, asked.until)?;
         Ok(Some(asked))
     }
 

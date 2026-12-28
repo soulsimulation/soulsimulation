@@ -1,7 +1,7 @@
 //! G5's A4 (#2762): the creator's weather is E6's one effect, seen in every view of the world, ended by its timer, and
 //! no second weather field exists. `cargo test -p sim --lib weather -- --nocapture`.
 
-use super::{ENDED, LEVEL, PARTIAL, asked, set};
+use super::{ENDED, LEVEL, PARTIAL, asked, fog_left, set};
 use crate::daylight::{Config, Daylight, Write};
 use crate::timers::DueList;
 use replica::effects::{
@@ -400,4 +400,29 @@ fn i11569_a_weather_of_the_kind_that_follows_it_takes_its_levels_with_it() {
         .fire(&name(sky::T_WEATHER), until, &after)
         .expect("the fire");
     assert!(quiet.event.is_none() && quiet.changes.len() == 1);
+}
+
+/// An earlier weather's fog never comes back with a later one of the same end ("until its creator changes it" is one end
+/// for all): the later one says its fog, or that it has none.
+#[test]
+fn i11569_a_later_weather_with_the_same_end_says_its_own_fog() {
+    use replica::edit::{Op, Ref};
+    let world = Id::new(Scope([0x65; 16]), 1).expect("an id");
+    let fog = |end| Value::Array(vec![sky::int(70), sky::int(end)]);
+    let none = Value::Array(Vec::new());
+    let left = |ops: &[Op], held: Option<&Value>| fog_left(ops, world, held, HOUR);
+    let why = left(&[], Some(&fog(HOUR))).expect_err("it would come back");
+    assert_eq!(why.name, PARTIAL);
+    assert!(why.detail.contains("[] for none"), "{}", why.detail);
+    for held in [None, Some(&none), Some(&fog(2 * HOUR))] {
+        assert_eq!(left(&[], held), Ok(()), "{held:?}");
+    }
+    for to in [none.clone(), fog(HOUR)] {
+        let said = Op::Set {
+            node: Ref::Node(world),
+            field: replica::mood::F_FOG,
+            to,
+        };
+        assert_eq!(left(&[said], Some(&fog(HOUR))), Ok(()));
+    }
 }

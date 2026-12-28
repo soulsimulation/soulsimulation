@@ -1132,7 +1132,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
                         return refuse(here, crate::ground_palette::UNKNOWN, why);
                     }
-                    let outlined = || initial_fields.contains_key(&crate::arrival::OUTLINE);
+                    let outlined = || {
+                        crate::arrival::is_ground(&pk)
+                            && initial_fields.contains_key(&crate::arrival::OUTLINE)
+                    };
                     if let Err(why) = crate::mood::check(*f, k, false, outlined, v) {
                         return refuse(here, crate::mood::MALFORMED, why);
                     }
@@ -1189,7 +1192,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
                 }
-                let outlined = || value(*node, crate::arrival::OUTLINE).is_some();
+                let on_ground = |p: Ref| named(p).is_ok_and(|(k, _)| crate::arrival::is_ground(&k));
+                let outlined = || {
+                    parent.is_some_and(on_ground) && value(*node, crate::arrival::OUTLINE).is_some()
+                };
                 if let Err(why) = crate::mood::check(*field, &k, parent.is_none(), outlined, to) {
                     return refuse(here, crate::mood::MALFORMED, why);
                 }
