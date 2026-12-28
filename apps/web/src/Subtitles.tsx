@@ -57,7 +57,7 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   stood.current=now;
   // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when none is raised
   const raised=[...now.values()].some(l=>l.up);if(!raised&&!aside.current)return;aside.current=false;
-  const buttons=[...frame.querySelectorAll<HTMLElement>('.conversation-marker')].map(el=>{const r=el.getBoundingClientRect(),was=-Number.parseFloat(el.style.marginLeft)||0;return {el,was,left:r.left+was,right:r.right+was,top:r.top,bottom:r.bottom};}).sort((a,b)=>b.left-a.left);
+  const buttons=[...frame.querySelectorAll<HTMLElement>('.conversation-marker')].map(el=>{const r=el.getBoundingClientRect(),was=-Number.parseFloat(el.style.marginLeft)||0,by=-Number.parseFloat(getComputedStyle(el).marginLeft)||0;return {el,was,left:r.left+by,right:r.right+by,top:r.top,bottom:r.bottom};}).sort((a,b)=>b.left-a.left);
   for(const {el,was,...at} of buttons){const by=raised?besideWords(at,free,was):0;if(by!==was)el.style.marginLeft=by?`${-by}px`:'';if(by)aside.current=true;free.push({...at,left:at.left-by,right:at.right-by});}
  };
   // once more when the world stands still: a line is painted a moment after the dock is told of it

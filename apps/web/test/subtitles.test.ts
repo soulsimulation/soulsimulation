@@ -315,6 +315,7 @@ test('words over the heads are calm: two heads that cross do not make their line
   assert.equal(up.length, 2, up.join(', ')); assert.equal(up[0], 'on on');
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(160, 293, 0, 22)]), [0, 22], 'its head moved a little: the line keeps its height');
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22)]), [0, 22], 'its head is free again: the line stays where it is until it ends');
+  assert.deepEqual([140, 160].map((was) => liftOver(undefined, [said(100, 300), said(300, 290, 0, was)])[1]), [140, 0], 'unless it would hang far above its head');
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22), said(310, 266)]), [0, 22, 30], 'and a new one goes over it');
   assert.deepEqual(liftOver(undefined, [said(300, 390, 0, 214)]), [0], 'but none hangs far above a free head');
   const over = { left: 300, right: 430, top: 296, bottom: 325, since: 2 };
@@ -330,13 +331,13 @@ test('words over the heads are calm: two heads that cross do not make their line
 });
 test('the button of a conversation stands beside the words that went up, not over them', () => {
   const button = { left: 400, right: 438, top: 118, bottom: 156 }, line = (left: number, bottom: number) => ({ left, right: left + 130, top: bottom - 29, bottom });
-  assert.equal(besideWords(button, [line(420, 154), line(350, 122), line(300, 90)]), 91, 'left of both lines at its height; the one above does not count');
+  assert.equal(besideWords(button, [line(420, 154), line(350, 122), line(300, 90)]), 100, 'left of both lines at its height; the one above does not count');
   assert.equal(besideWords(button, [line(300, 90), line(460, 154)]), 0, 'it covers none: it stays'); assert.equal(besideWords(button, []), 0);
   assert.equal(besideWords(button, [line(20, 154), line(140, 154), line(270, 154), line(398, 154)]), 0, 'no room beside them: it stays');
-  assert.equal(besideWords(button, [line(404, 154)], 41), 41, 'the words moved a little to the right: the button stays aside'); assert.equal(besideWords(button, [line(396, 154)], 41), 45, 'to the left: it goes with them');
-  assert.equal(besideWords(button, [line(600, 154)], 41), 41, 'free again: it stays while words are raised'); assert.equal(besideWords(button, [line(600, 154)], 141), 0, 'but not far away');
-  const wide = (left: number) => ({ left, right: left + 240, top: 125, bottom: 154 }); assert.deepEqual([162, 160, 158, 150].map((left, i) => besideWords(button, [wide(left)], [0, 279, 279, 279][i])), [279, 279, 283, 0], 'a line that only just touches it does not make it hop');
-  assert.deepEqual([117, 118, 119, 109].map((bottom) => besideWords(button, [line(396, bottom)], 45)), [45, 45, 45, 45]); assert.deepEqual([117, 119].map((bottom) => besideWords(button, [{ ...wide(162), top: bottom - 29, bottom }], 279)), [279, 279], 'nor one that sways at its upper edge');
+  assert.equal(besideWords(button, [line(404, 154)], 41), 41, 'the words moved a little to the right: the button stays aside'); assert.equal(besideWords(button, [line(396, 154)], 41), 54, 'to the left: it goes with them');
+  assert.equal(besideWords(button, [line(600, 154)], 41), 41, 'free again: it stays while words are raised'); assert.equal(besideWords(button, [line(600, 154)], 160), 0, 'but not far away');
+  const wide = (left: number) => ({ left, right: left + 240, top: 125, bottom: 154 }); assert.deepEqual([162, 160, 158, 145].map((left, i) => besideWords(button, [wide(left)], [0, 288, 288, 288][i])), [288, 288, 288, 0], 'a line that only just touches it does not make it hop');
+  assert.deepEqual([117, 118, 119, 109].map((bottom) => besideWords(button, [line(396, bottom)], 54)), [54, 54, 54, 54]); assert.deepEqual([117, 119].map((bottom) => besideWords(button, [{ ...wide(162), top: bottom - 29, bottom }], 288)), [288, 288], 'nor one that sways at its upper edge');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
