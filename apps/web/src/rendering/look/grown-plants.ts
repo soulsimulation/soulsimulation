@@ -40,8 +40,8 @@ type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: 
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
 /** Drawn before the page's other solid things (0). Those of one order are drawn by the age of their material, and this one is young: whatever
- *  stands behind a crown was painted in full and then covered. On an Apple M1 Pro that was 4.9 ms of the 6.8 that Eden's trees cost. */
-const BEFORE = -0.5;
+ *  stands behind a crown was painted in full and then covered. On an Apple M1 Pro that was 4.9 ms of the 6.8 that Eden's trees cost. The far ones come after the near ones, which hide them. */
+const BEFORE = -0.5, FAR = -0.4;
 type Grown = { error: number; sooner: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number; /** Drawn as a copy; where, and its shade. */ far: boolean; at: THREE.Matrix4; shade: THREE.Color; /** All of it. */ around: THREE.Sphere };
 
@@ -194,7 +194,7 @@ class Kind {
     this.grown.forEach((_, v) => {
       let g = had[v]?.geometry as THREE.BufferGeometry | undefined;
       if (!g) { const parts = this.coarse[v]; g = parts.length > 1 ? mergeGeometries(parts) : parts[0]; if (parts.length > 1) for (const p of parts) p.dispose(); }
-      const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.renderOrder = BEFORE; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
+      const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.renderOrder = FAR; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
       Object.assign(m.userData, { keepDetail: true, cameraTransparent: true }); m.raycast = () => {};
       // all of them for every other eye (the sun's, a mirror's, the light from the ground), and for one that takes no hooks
       let all = -1; const give = () => { if (all >= 0) { m.count = all; all = -1; } }; this.counted.push(() => { all = -1; });
