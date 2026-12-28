@@ -27,8 +27,8 @@ use replica::pose::{Quat, Vec3};
 use super::trail::trailing;
 use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
 use super::{
-    Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
-    way, yaw_toward,
+    Fixed, Load, Meets, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse,
+    scale, way, yaw_toward,
 };
 use crate::ground::scene::Xz;
 use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM, HUMAN_RADIUS};
@@ -505,8 +505,8 @@ impl<'a> Room<'a> {
         }
         self.load_goes(held, b).err()?;
         let but: Vec<Quad> = self.still_in(held).ok()?.iter().map(|b| b.0).collect();
-        let band = self.ask.load.as_held().ok()?.1;
-        let met = self.fixed.hit_but(&self.outline(b).ok()?, band, &but);
+        let (own, (front, back)) = (Meets::of(&self.ask.load).ok()?, self.node(b));
+        let met = (self.fixed).hit_but(&own.at(front, back), own.band, &but);
         met.map(|f| Stop::Load(*f))
     }
 

@@ -113,6 +113,12 @@ one keeps them. The turn's sweep is not checked before it starts: each step is C
 is set down there (`souls:carry-blocked`). A walk that names no heading and goes to no pose leaves the load turned as it
 is.
 
+**A load meets things with its own rectangle (#11617).** Held level it is read as it lies, on every step and on a turn on
+the spot, as a set-in and a set-down read it: a beam with a carrier to either side of it lies across the line between them,
+and the box round it along that line, more than a metre wide, would be stopped at posts the beam passes. Between two looks
+no corner goes further than the load is wide, 10 to 50 mm. What a carry began in is still told by that box: carriers who
+stand right beside a post may drift.
+
 
 **Bound while loaded (#5373).** From the lift (or take) until the load rests or is seated, a carrier walks only with
 its crew: a walk that names the crew (walk parameter 4, the crew's id: the client's `carry to`) leads it, whoever of
