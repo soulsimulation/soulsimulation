@@ -2732,9 +2732,19 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_boats_at_the_canals_and_the_ponds_banks() {
     for (at, boat, tag, bank) in [
-        ("132.5,12.0", "land-canal-boat-south", "seatsouth", 132.0..=133.6),
+        (
+            "132.5,12.0",
+            "land-canal-boat-south",
+            "seatsouth",
+            132.0..=133.6,
+        ),
         ("140.5,42.0", "canal-rowing-boat", "seateast", 139.4..=141.0),
-        ("-18.7,112.0", "park-pond-rowing-boat", "seatpond", -20.0..=-17.4),
+        (
+            "-18.7,112.0",
+            "park-pond-rowing-boat",
+            "seatpond",
+            -20.0..=-17.4,
+        ),
     ] {
         boards_from_the_bank_and_rises_onto_it(at, boat, tag, bank);
     }
