@@ -1046,7 +1046,8 @@ export class FollowPlanner {
     const ctx = this.scene(t, s, view), b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.max(2.4, Math.hypot(from[0] - c[0], from[2] - c[2])), h0 = from[1] - c[1];
     const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: Math.max(move === 'arc' ? T.arc : T.push, (1.875 * Math.hypot(d - d0, d0 * wrap(b - b0))) / KEEP.pace), move });
     const fits = (to: Shot) => {
-      if (this.crosses(s, to)) return false;
+      // (nor does it end where a back stands before a face, or the Soul's own is turned away, if it doesn't now)
+      if (this.crosses(s, to) || this.rank(s, to.anchor!) > this.rank(s, from)) return false;
       const v = judge(this.space, s, to, from, t, this.distrusted, true, ctx);
       if (!v.ok || v.lasts < NEVER || !this.whole(s, to, from, to.over!)) return false;
       if (this.real(s, to.anchor!)) return true;
