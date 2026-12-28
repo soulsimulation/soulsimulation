@@ -61,7 +61,7 @@ import { closeRound, layRound } from './hand-round.ts';
 import type { Round } from './round-thing.ts';
 import { handUnder, layUnder, turnBack } from './hands-under.ts';
 import type { Unders } from './plate-thing.ts';
-import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, ik, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
+import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armWay, armsOf, byTheFront, clamp01, contact, curlHand, ik, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
@@ -2187,6 +2187,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
+      const restWays=armBase.length&&proneW===0?v.arms.map(armWay):null;
       if (sitW > 0 && v.rounds) leanToHold(v, targets, sitW * (v.carryWeight ?? 1));
       const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
@@ -2215,7 +2216,9 @@ export class HumanViews {
         if (k[i] < 1) { bones.forEach((o, j) => { if (o !== arm.hand) o.quaternion.slerp(was[j], 1 - k[i]); else if (w > 0) turnBack(arm, was[j], k[i], turn); }); arm.upper.updateMatrixWorld(true); }
         return w;
       });
+      const heldWays=restWays&&v.arms.map(armWay);
       for(const b of armBase){const i=v.arms.findIndex((arm)=>arm.hand===b.o);if(i>=0&&unders[i]>0)turnBack(v.arms[i],b.q,b.w,turns[i]);else b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
+      if(restWays)v.arms.forEach((arm,i)=>targets[i]&&byTheFront(arm,restWays[i],heldWays![i],_fwd,armW(i)));
       // the drawn mug sits in the drawn hand: the planned pose moved by where the palm actually got to (an arm short of its
       // target carries the mug short with it, never leaves the hand off the mug)
       if(cupPlan&&cf&&cm){const pm=palm(v.arms[cupPlan.arm],V()),p=cupPlan.pose,dx=pm.x-p.palm[0],dy=pm.y-p.palm[1],dz=pm.z-p.palm[2];
