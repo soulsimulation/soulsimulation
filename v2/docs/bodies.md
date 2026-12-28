@@ -667,6 +667,19 @@ before the field; an hour that ran out while the world was down); one already as
 lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
 
+**Out of the way in one's sleep (#11528).** Whoever sleeps on a floor before the only way of somebody's walk (a doorway, a
+step or stairs, at its near end or its far one, with no room beside) is walked aside by the world. Once that walk has come
+no nearer for 3 s it is planned again round the shut way (`Town::plan_off`), so a second way out is taken first; with none,
+the ladder names who lies there (`sim::unstick::lying`), and `Bodies::sleepers_aside` has the sleeper rise, walk a few steps
+straight ahead and lie down again. The place is the nearest on that floor whose middle, head and feet are clear of every
+way's end near it, so whoever is moved is moved once; nobody goes twice for one walk, and a second walk that waits meanwhile
+waits for the same sleeper. The walk's clock stands while it waits, 20 s at most, and its act is timed anew from there. The
+sleeper stays `asleep` since when it was and keeps what it holds; its agent's next act has the body at once, and a restart
+on the way leaves it lying where it is. Written on the sleeper as `souls:step-aside`: 1 the walker, 2 its order, 3 the
+sleeper, 4 from, 5 to, and 7 the way it slept before. Never moved: one awake, in a place of a thing, held by an act, an order
+or a carry, or who takes part in an activity or holds somebody. With one of those in the way, or nowhere to lie, the walk ends
+`goal-unreachable` and says who is there.
+
 ## The code hatch, shape only
 
 10. **The hatch is one pure function named by the hash of its module** (SA-F9, #3000): `{1: module (its SHA-256

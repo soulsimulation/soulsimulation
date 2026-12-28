@@ -203,7 +203,7 @@ pub(crate) fn way_closed(
     closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
 }
 
-/// [`way_closed`] when all who close the way sleep there (#11528): they are not asked, for they step aside for nobody.
+/// [`way_closed`] when all who close the way sleep there (#11528): they are not asked, and the world had nowhere to walk them.
 pub(crate) fn way_slept(
     closed: &crate::closed::Closed,
     tree: &Tree,

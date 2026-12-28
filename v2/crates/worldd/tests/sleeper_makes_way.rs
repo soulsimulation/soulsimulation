@@ -215,6 +215,7 @@ impl World {
         let read = |v: &Value| replica::effects::read_id(v).unwrap();
         (self.aside.iter())
             .flat_map(|e| e.events.iter().flatten())
+            .filter(|v| v.fields.contains_key(&7))
             .map(|v| (read(&v.fields[&3]), read(&v.fields[&1]), read(&v.fields[&7])))
             .collect()
     }

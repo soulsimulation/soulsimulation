@@ -32,10 +32,9 @@ use sim::walk::town::Town;
 
 /// The ladder of a served world, which walks one who sleeps before a way out of it ([`crate::bodies`], #11528).
 fn ladder() -> Ladder {
-    Ladder {
-        asks_who_lies: true,
-        ..Ladder::served()
-    }
+    let mut ladder = Ladder::served();
+    ladder.asks_who_lies = true;
+    ladder
 }
 
 /// The ladder over a served world's walkers. Its records are taken from it as they are written ([`Unstuck::after`]),

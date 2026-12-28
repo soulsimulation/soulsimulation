@@ -7047,10 +7047,10 @@ impl Town {
         let links = self.buildings.iter().flat_map(|b| &b.links);
         let ends = links.flat_map(|l| [(l.ends[0], l.ends[1]), (l.ends[1], l.ends[0])]);
         ends.filter_map(|(e, other)| {
-            let e = e.filter(|e| e.floor == node && flat2(e.middle(), at) <= sq128(reach))?;
+            let e = e.filter(|e| e.floor == node && flat2(e.middle(), at) <= sq(reach))?;
             // Square to the end, away from the way: the side the other end isn't on, where that is in one frame.
             let (dx, dz) = (e.b.x - e.a.x, e.b.z - e.a.z);
-            let long = i64::try_from((sq128(dx) + sq128(dz)).isqrt()).ok()?.max(1);
+            let long = i64::try_from((sq(dx) + sq(dz)).isqrt()).ok()?.max(1);
             Some(WayEnd {
                 a: e.a,
                 b: e.b,

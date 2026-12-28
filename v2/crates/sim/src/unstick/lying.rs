@@ -13,7 +13,7 @@
 use super::*;
 use crate::walk::town::LAND;
 
-/// How long a walk waits at most for those who lie before it to be out of the way, µm: up, some ten steps and down again.
+/// How long a walk waits at most for those who lie before it to be out of the way, µs: up, some ten steps and down again.
 const GOING: Micros = 20_000_000;
 /// How long it waits for the plan that keeps off the way they lie before, µs.
 const PLANS: Micros = 5_000_000;
@@ -234,8 +234,8 @@ pub(super) fn lie_at(
 
 /// The nearest place on its own floor where `who`, who lies there, shuts no way out: its middle, head and feet clear of
 /// every end of a doorway, a step or stairs, with the ground just before each free as well where there is such a place;
-/// clear of every other body, of where walks are on their way to, and of `kept`; where its walk may end, straight ahead
-/// if it can be. None within [`FAR`].
+/// clear of every other body, of where walks are on their way to, and of `kept`; where a walk may end, and straight
+/// ahead: a few steps in its sleep, round no corner and over no step. None within [`FAR`].
 pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Option<(Id, Vec3)> {
     let c = &runner.controller;
     let body = c.body(who)?;
@@ -266,7 +266,7 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
         .filter(|&(d, ..)| d > 0 && d <= most * most)
         .collect();
     tried.sort_unstable();
-    let place = |(straight, ahead): (bool, i64)| {
+    let place = |ahead: i64| {
         tried.iter().find_map(|&(_, i, j)| {
             let (dx, dz) = (i * PITCH, j * PITCH);
             let to = Vec3::new(from.x + dx, from.y, from.z + dz);
@@ -281,9 +281,8 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
             let stands = |p: Vec3| town.walk_spot(body, node, p);
             (clear && lies[1..].iter().all(|&p| stands(p).is_some())).then_some(())?;
             let to = stands(to)?;
-            (!straight || town.walks_straight(body, to)).then_some((node, to))
+            town.walks_straight(body, to).then_some((node, to))
         })
     };
-    let in_turn = [(true, AHEAD), (true, 0), (false, AHEAD), (false, 0)];
-    in_turn.into_iter().find_map(place)
+    place(AHEAD).or_else(|| place(0))
 }

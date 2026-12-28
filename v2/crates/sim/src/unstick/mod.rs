@@ -1963,6 +1963,9 @@ impl Ladder {
                     continue;
                 }
             };
+            let Some(c) = self.clocks.get_mut(&who) else {
+                continue;
+            };
             if idle >= END || !lies.is_empty() {
                 // E16: the ending names a next step, as every refusal does.
                 let way =

@@ -5157,13 +5157,15 @@ impl Bodies {
     /// anything or holds anybody; with one of those in the way, or no such place, the walk ends and says who is there. The
     /// step is written on whoever makes way, as any other's: for whom, from where to where, and (7) before which way they slept.
     fn sleepers_aside(&mut self, at: Micros) {
+        let ground = WindGround { b: &*self };
         let there: Vec<Id> = (self.asides.keys().copied())
-            .filter(|&b| !WindGround { b: self }.walking(b))
+            .filter(|&b| !ground.walking(b))
             .collect();
         for body in there {
             self.wind_moves.remove(&body);
             self.lie_ground(body);
-            if let Some(spot) = (WindGround { b: self }).at(body) {
+            let spot = WindGround { b: &*self }.at(body);
+            if let Some(spot) = spot {
                 self.wind.moved(body, spot);
             }
             self.aside_over(body);
