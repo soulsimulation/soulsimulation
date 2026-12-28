@@ -10,7 +10,7 @@
  *  The page's square then takes the same direction of the sun, so that both throw every shadow to the same place. Until the
  *  first map is complete the page has its shadows as without it, and the change is a fade. What moves is in the sun's own map. */
 import * as THREE from 'three';
-import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
+import { cardGone } from '../../arrival-marks.ts';
 import type { ShadowRender, TownShadow } from '../SunShadowCache.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
@@ -22,7 +22,7 @@ import { SUN_FOUR } from './sun-shade.ts';
 /** The map's height, of its width. */
 const HIGH = 3 / 4;
 /** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun is further ahead than JUMP, radians. */
-const PORTION = 60_000, MESHES = 30, HURRY = 12, JUMP = 0.02;
+const PORTION = 60_000, MESHES = 30, HURRY = 4, JUMP = 0.02;
 /** What reaches less far from its middle than this, metres, is lost between the map's texels and is not drawn. */
 const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
@@ -249,8 +249,8 @@ export function townSun(): LookFrame {
     frame({ renderer, camera, target, light, daylight, tier, shot, dt, record: { light: k, subjects: { box } } }: LookFrameContext) {
       const { sun, baked } = light;
       if (!k.townShadows || (k.wholeShadows && box) || tier !== 'full' || !baked || renderer.capabilities.maxTextureSize < k.townShadows || (town && town.wide !== k.townShadows)) { if (town) stop(); return; }
-      // until the world has a clock the page puts up a sun of its own; and the first picture comes first
-      if (!town && (daylight === null || arrivalGate.pending())) return;
+      // until the world has a clock the page puts up a sun of its own; and the first visit's card goes first
+      if (!town && (daylight === null || !cardGone())) return;
       (town ??= new TownSun(renderer, baked, k.townShadows)).aim(sun, performance.now(), shot, camera);
       const { value } = uTown, step = shot ? 1 : dt / FADE, half = sun.shadow.camera.right, wants = half <= NEAR_MOST ? 1 : 0, go = (v: number, to: number) => v + Math.min(step, Math.max(-step, to - v));
       value.x = go(value.x, town.ready ? 1 : 0); value.y = go(value.y, wants);
