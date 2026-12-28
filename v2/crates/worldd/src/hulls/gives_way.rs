@@ -627,9 +627,7 @@ impl Look<'_> {
         let waited = b.waits().map_or(0, |since| self.now - since);
         let (why, way) = match b.back(self.now) {
             Some(back) => (Turns::Home, (waited >= self.most(b, n)).then_some(back)),
-            None if waited >= 2 * WAITS && self.waits_for(n, b) => {
-                (Turns::MakesWay, b.makes_way())
-            }
+            None if waited >= 2 * WAITS && self.waits_for(n, b) => (Turns::MakesWay, b.makes_way()),
             None => (Turns::Home, None),
         };
         way.map_or(Does::Waits(n), |way| Does::Way(why, way))

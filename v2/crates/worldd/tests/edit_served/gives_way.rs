@@ -129,7 +129,10 @@ impl Shore {
                 Value::Uint(n) => *n,
                 _ => panic!("a number: {ev:?}"),
             });
-            let on = ev.fields.get(&2).map(|v| replica::effects::read_id(v).unwrap());
+            let on = ev
+                .fields
+                .get(&2)
+                .map(|v| replica::effects::read_id(v).unwrap());
             (on, ev.fields.contains_key(&5), does)
         };
         let parts = logged(&self.w);
