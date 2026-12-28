@@ -1588,7 +1588,7 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `move`, `moves`, `on_beat`, `follows`), and:
+(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
