@@ -153,16 +153,17 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  /** What a world's builders publish on their groups: the balloons' landing, the sky palette (MARSLAND-FAR), and (W2b) a god
   *  world's drifting balloons and its sea fog band (GodWorldLiving publishes them): the first of each in scene order. */
  function scanPublished(){
-  let landing:readonly number[]|null=null,pal:unknown=null,tracks:unknown=null,band:unknown=null;
+  let landing:readonly number[]|null=null,pal:unknown=null,at:THREE.Object3D|null=null,tracks:unknown=null,band:unknown=null;
   scene.traverse(o=>{const u=o.userData;if(!u)return;const p=u.edenBalloonLanding;
    if(!landing&&Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)){o.updateWorldMatrix(true,false);landing=new THREE.Vector3(...p as [number,number,number]).applyMatrix4(o.matrixWorld).toArray();}
-   if(pal===null&&typeof u.edenSkyPalette==='string')pal=u.edenSkyPalette;
+   if(pal===null&&typeof u.edenSkyPalette==='string'){pal=u.edenSkyPalette;at=o;}
    if(o===root)return;if(tracks===null&&Array.isArray(u.edenBalloonTracks))tracks=u.edenBalloonTracks;if(band===null&&Array.isArray(u.edenFogBand))band=u.edenFogBand;});
   balloons.setLanding(landing);
   worldBalloons=Array.isArray(tracks)&&tracks.length>0;worldFog=Array.isArray(band)&&band.length>=4;
   if(worldBalloons)balloons.setTracks(tracks as number[][]);else balloons.setTracks(null);
-  fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palLook=skyLook(pal);desert=pal==='mars-desert';
+  fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palAt=at;setPalette(pal);
  }
+ function setPalette(pal:unknown){palShown=pal;palLook=skyLook(pal);desert=pal==='mars-desert';}
  function scanLighthouses(){
   // W2: a god world's lighthouses (GodWorldLiving publishes their lanterns); at most four beam pairs
   const lanterns:THREE.Vector3[]=[];scene.traverse(o=>{const l=o.userData?.edenLighthouses;if(o===root||!Array.isArray(l))return;o.updateWorldMatrix(true,false);for(const a of l)if(Array.isArray(a)&&a.length===3&&a.every(Number.isFinite)&&lanterns.length<4)lanterns.push(new THREE.Vector3(a[0],a[1],a[2]).applyMatrix4(o.matrixWorld));});
@@ -282,7 +283,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   rain.lines.visible=rainWanted&&!ortho&&!indoors;rain.uniforms.uCam.value.copy(camAt);
   sky.mesh.visible=skyWanted&&!ortho;if(!ortho){sky.mesh.position.copy(camAt);sky.mesh.updateMatrix();sky.mesh.updateMatrixWorld(true);}
  }
- let skyWanted=false,palLook:SkyLook|null=null,frameDustDrift=0;
+ let skyWanted=false,palLook:SkyLook|null=null,palAt:THREE.Object3D|null=null,palShown:unknown=null,frameDustDrift=0;
  // Capture the callback value; disposal restores this exact function, and invocation below supplies its Scene receiver.
  const previousBeforeRender=Reflect.get(scene,'onBeforeRender') as THREE.Object3D['onBeforeRender'];
  const beforeRender:THREE.Object3D['onBeforeRender']=function(this:THREE.Object3D,renderer,s,camera,geometry,material,group){
@@ -306,6 +307,8 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    // `eden` means the expansion is in the scene this frame: scan now so wind patches compile with its pre-warm.
    if(expansionSeen<0){expansionSeen=seconds;nextScan=seconds;}
    if(step<scanSteps.length)goOn();else if(seconds>=nextScan)scan(seconds);
+   // #11318: a creator's palette shows in the frame its publisher names it, not with the next scan.
+   if(palAt&&palAt.userData.edenSkyPalette!==palShown)setPalette(palAt.userData.edenSkyPalette);
    // Lamp switches publish a new source array. Refresh just the halos immediately;
    // unchanged frames compare a few publisher references, not every world entity.
    if(lightPublishers.some(p=>p.node!==scene&&!p.node.parent))collectLights();

@@ -752,8 +752,12 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
 fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
     use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_KIND_WORDS, F_ZONES};
     use replica::fields::{On, WORDS, reserved, world_only};
+    use replica::mood::{F_FOG, F_GROUND_COLOURS, F_MOOD};
     use replica::who_may::{F_ACCESS, F_OWNER};
     let others = [
+        F_MOOD,
+        F_GROUND_COLOURS,
+        F_FOG,
         F_DISTRICTS,
         F_CLAIMS,
         F_ZONES,
@@ -1511,6 +1515,37 @@ fn i9771_undo_twice_across_weathers_that_ended() {
         w.undo(&mut ok()).expect("and the claim before them");
         assert_eq!(w.on_root(F_CLAIMS), Some(Value::Array(Vec::new())));
     }
+}
+
+/// #11569: a weather that stays takes the place of another that stays, and says that it has no fog: undone, the weather
+/// before it is back with its fog, and that one undone the fog is gone too.
+#[test]
+fn i11569_a_fog_comes_back_with_its_weather_and_goes_with_it() {
+    use replica::mood::F_FOG;
+    let mut w = W::new(KEPT_MOST);
+    w.furnish(None);
+    w.fires(weather_facts(1, 900_000));
+    let (root, until) = (w.root, 9_000_000);
+    let fog = Value::Array(vec![Value::Uint(70), Value::Uint(until)]);
+    let none = Value::Array(Vec::new());
+    let set = |w: &mut W, kind: u64, fog: &Value| {
+        let mut ops = weather(root, kind, until);
+        ops.push(Op::Set {
+            node: Ref::Node(root),
+            field: F_FOG,
+            to: fog.clone(),
+        });
+        w.edit(ops, None);
+    };
+    set(&mut w, 2, &fog);
+    set(&mut w, 3, &none);
+    assert_eq!(w.on_root(F_FOG), Some(none.clone()));
+    w.undo(&mut ok()).expect("the weather with none");
+    assert!(w.holds(weather_facts(2, until)));
+    assert_eq!(w.on_root(F_FOG), Some(fog));
+    w.undo(&mut ok()).expect("the weather with a fog");
+    assert!(w.holds(weather_facts(1, 900_000)));
+    assert_eq!(w.on_root(F_FOG), Some(none));
 }
 
 /// #9771: a creator's weather that comes back comes back whole, also the facts it shares with the weather it replaced,

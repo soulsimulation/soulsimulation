@@ -119,6 +119,14 @@ const RESERVED: &[Reserved] = &[
         "ground_palette::F_GROUND_PALETTE (import_eden::F_GROUND_PALETTE)",
         On::Thing,
     ),
+    // A world's own mood: its sky, light and haze as numbers, its ground's colours, and the fog of a creator's weather.
+    r(crate::mood::F_MOOD, "mood::F_MOOD", On::Thing),
+    r(
+        crate::mood::F_GROUND_COLOURS,
+        "mood::F_GROUND_COLOURS",
+        On::Thing,
+    ),
+    r(crate::mood::F_FOG, "mood::F_FOG", On::Thing),
     // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
     r(104, "import_eden::F_WHILE_JOINED", On::Thing),
     // The Soul catalog (docs/design/soul-catalog.md, K01 #6051): a creator's description of any node, a named
@@ -188,15 +196,21 @@ pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, fi
 }
 
 /// Whether setting `field` on a node whose fields are `on` changes only how a thing looks or is named, never its shape,
-/// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]) or how weathered it is
-/// ([`crate::weathered::F_WORN`]). The world moves, supports and seats nothing
+/// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]), how weathered it is
+/// ([`crate::weathered::F_WORN`]) or its ground's colours. The world moves, supports and seats nothing
 /// by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905, #7607). An activity's node is no thing
 /// ([`sets_words`]).
 pub fn sets_appearance(
     on: &std::collections::BTreeMap<u64, crate::encode::Value>,
     field: u64,
 ) -> bool {
-    (WORDS.contains(&field) || matches!(field, crate::tint::F_TINT | crate::weathered::F_WORN))
+    (WORDS.contains(&field)
+        || [
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::mood::F_GROUND_COLOURS,
+        ]
+        .contains(&field))
         && crate::activity::Node::from_fields(on).is_err()
 }
 
