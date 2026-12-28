@@ -1606,3 +1606,68 @@ fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
     w.leave(crew, 0).expect("left");
     opens(&mut w, 1, OTHER, site).expect("the first is over");
 }
+
+/// #11433: an offered activity whose members the world gives their work is one activity, begun by the world as a proposed
+/// one: an accept joins it and neither begins it nor leaves a pair waiting. Its offer's lapse leaves it to whoever is in
+/// it, begun or not, and takes it only when nobody but the asker is.
+#[test]
+fn i11433_an_accepted_offer_of_worked_members_is_begun_by_the_world() {
+    let offered = |accepts: &[usize]| {
+        let mut w = world();
+        let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
+        let bay = bay.kind().as_str().to_owned();
+        let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+        admits.insert(plain(CREW_KIND).to_owned());
+        w.acts.set_worked(std::collections::BTreeSet::from([
+            plain(CREW_KIND).to_owned()
+        ]));
+        let (mut due, site) = (DueList::new(), w.bay);
+        let ask = w.ask(0);
+        w.sync();
+        let asked = w.bodies[1..4].iter().copied().collect();
+        let (tree, mint, body) = (&mut w.tree, &mut w.mint, w.bodies[0]);
+        let (kind, role) = (n(CREW_KIND), n(ROLES[0]));
+        let offer = w
+            .acts
+            .offer(
+                tree, mint, &mut due, ask, body, &kind, &role, site, asked, None,
+            )
+            .expect("offered");
+        for k in accepts {
+            let (ask, body) = (w.ask(*k), w.bodies[*k]);
+            w.sync();
+            let (tree, mint) = (&mut w.tree, &mut w.mint);
+            let got = w
+                .acts
+                .accept(tree, mint, &mut w.c, &mut due, ask, body, offer)
+                .expect("accepted");
+            assert_eq!(got, offer, "one activity, whoever accepts");
+            assert!(!w.acts.started(offer), "the world begins it");
+        }
+        (w, due, offer)
+    };
+    let lapse = |w: &mut W, due: &mut DueList| {
+        while let Some(t) = due.fire(w.t + 6_000_000_000) {
+            w.sync();
+            w.acts
+                .lapse(&mut w.tree, &mut w.c, due, &t)
+                .expect("an offer's timer")
+                .expect("lapsed");
+        }
+    };
+
+    let (mut w, mut due, offer) = offered(&[1, 2]);
+    lapse(&mut w, &mut due);
+    assert_eq!(w.acts.members(offer).map(<[_]>::len), Some(3));
+    w.t += 7_000_000_000;
+    assert!(!w.acts.expiring(w.t), "it waits as long as they are in it");
+    let ask = w.ask(1);
+    w.sync();
+    w.acts
+        .start_members(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun by the world");
+
+    let (mut w, mut due, offer) = offered(&[]);
+    lapse(&mut w, &mut due);
+    assert!(w.acts.members(offer).is_none() && w.tree.handle(offer).is_none());
+}

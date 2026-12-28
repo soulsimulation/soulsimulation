@@ -1003,15 +1003,20 @@ impl Activities {
     }
 
     /// Why `activity`, not started, is not: the refusal its accepted pair's last start met (a member held by another
-    /// activity, say), or that no one has accepted its offer yet. None once it has started, or when it is not live.
+    /// activity, say), that no one has accepted its offer yet, or that a role it needs is still free. None once it has
+    /// started, or when it is not live.
     pub fn unstarted_why(&self, activity: Id) -> Option<String> {
-        if self.started(activity) || !self.live.contains_key(&activity) {
+        let l = self.live.get(&activity)?;
+        if self.started(activity) {
             return None;
         }
         Some(match self.offers.why.get(&activity) {
             Some(r) => format!("its start was refused {}: {}", r.name, r.detail),
             None if self.offers.pairs.contains_key(&activity) => {
                 "its pair waits behind its asker's earlier one".to_owned()
+            }
+            None if l.node.members.len() > 1 => {
+                "nobody has started it yet, or a role it needs is still free".to_owned()
             }
             None => "no one has accepted its offer yet".to_owned(),
         })
