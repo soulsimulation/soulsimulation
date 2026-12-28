@@ -5744,8 +5744,8 @@ fn w14_a_soul_eats_a_slice_from_edens_borrowed_pie_pack() {
 /// W14 follow-up (#4090, after #5231): a planter box (today's e_3157342d, at (41.0, 27.6) m) borrows `eden:planter`,
 /// a compost heap borrows `eden:compost_bin`, and the planter's `feed` moves one `compost` from the nearest heap within
 /// 20 m of the Soul (today's e_2ea05a09, 2 m off) into the box: a transfer between two borrowed things that number the
-/// field differently (the bin's 28, the planter's 34). A Soul walks to the box, sows it, then feeds it, on a served full
-/// Eden. `feed` needs the box well watered, so it is served with the planter's water seeded full and not drying
+/// field differently (the bin's 28, the planter's 34). A Soul walks to the box, clears it, sows it, then feeds it, on a
+/// served full Eden. `feed` needs the box well watered, so it is served with the planter's water seeded full and not drying
 /// (watering needs a can in hand, and `feed` a free hand). A box further than 20 m from any heap finds none
 /// (`thing.none-selected`).
 #[test]
@@ -5770,6 +5770,8 @@ fn w14_a_soul_feeds_a_borrowed_planter_box_from_a_borrowed_compost_heap() {
         "w14feed",
         &[
             ("e_3157342d", "walk", &[], "done"),
+            // #11687: the town's boxes start in flower, so it is cleared first
+            ("e_3157342d", "clear", &[], "done"),
             ("e_3157342d", "sow", &[], "done"),
             ("e_3157342d", "feed", &[], "done"),
         ],

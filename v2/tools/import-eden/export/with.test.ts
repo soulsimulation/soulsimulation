@@ -3,10 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { coreLibrary, type StoredDef } from '../../../../packages/world-compiler/src/index.ts';
 import { knownKinds, type Row } from './known-kinds.ts';
-import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
+import { entriesIn, slotNumbers, startMap, withMap, withThings } from './with.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const entries = entriesIn(`${root}content/kinds`);
@@ -111,6 +114,33 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
   for (const w of ['core-picnic-table@1 seat_1: surface top', 'core-parasol-table@1 seat_1: surface top', 'core-canoe@1 back: seat front', 'core-narrowboat@1 stern: bed berth']) {
     assert.ok(before.includes(w), `${w} in ${JSON.stringify(before)}`);
   }
+});
+
+// #11687
+test("a map row's fixed start is one its entry can hold, and every placed copy of the kind starts so", () => {
+  type Field = { type: string; values?: string[] };
+  const map = `${root}content/worlds/eden/map.json`, startOf = startMap(map);
+  assert.deepEqual(startOf('core/planter-box@1'), { stage: 'flowering', weeds: false });
+  assert.deepEqual(startOf('core/garden-bed@1'), {}, 'the garden beds start bare: there one sows at once');
+  for (const r of JSON.parse(readFileSync(map, 'utf8')).rows as { def: string; entry?: string }[]) {
+    const fields = (entries.get(r.entry ?? '')?.entry as { state?: Record<string, Field> } | undefined)?.state ?? {};
+    for (const [k, v] of Object.entries(startOf(r.def))) {
+      const f = fields[k];
+      assert.ok(f && (f.type === 'enum' ? f.values!.includes(String(v)) : f.type === 'bool' ? typeof v === 'boolean' : f.type === 'int' && Number.isSafeInteger(v)), `${r.def} ${k}: ${v}`);
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'export-start-'));
+  try {
+    const place = (def: string, name: string, at: object) => ({ op: 'place', def, name, ...at });
+    writeFileSync(join(dir, 'template.json'), JSON.stringify({ schema: 'genesis/1', name: 'Boxes', constants: { extent: 50, ground: 'land' }, batches: [{ group: 'boxes', ops: [place('core/planter-box@1', 'box', { p: [0, 0] }), place('core/garden-bed@1', 'bed', { shape: { area: [[6, -1], [10, -1], [10, 1], [6, 1]] } })] }] }));
+    const facts = (...args: string[]) => {
+      execFileSync(process.execPath, [`${root}v2/tools/import-eden/export/export.ts`, '--template', join(dir, 'template.json'), '--out', join(dir, 'facts.json'), ...args], { stdio: ['ignore', 'ignore', 'inherit'] });
+      const things = JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).things as { name?: string; entry?: string; state?: unknown }[];
+      return ['box', 'bed'].map((name) => { const t = things.find((x) => x.name === name)!; return [t.entry, t.state]; });
+    };
+    assert.deepEqual(facts('--map', map), [['eden:planter', { stage: 'flowering', weeds: false }], ['eden:planter', undefined]]);
+    assert.deepEqual(facts(), [[undefined, undefined], [undefined, undefined]], 'without a map nothing is given');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // known-kinds.ts (#11113); tools/template-clear holds its list to the templates.

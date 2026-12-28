@@ -5,7 +5,7 @@
   "about": [
     "One row per kind and revision placed in the template: the entry each placed copy becomes, or waiting.",
     "forms: own = the entry has forms of its own; base = a card and the base forms only (go to, look at, point at, touch, lean on, wait by).",
-    "state: entry field <- today's field. {from} takes the placed copy's value (its place state, else today's default); values maps it where the types differ; 'default' takes the entry's own default.",
+    "state: entry field <- today's field. {from} takes the placed copy's value (its place state, else today's default); values maps it where the types differ; {is} starts every placed copy at that value, unless the copy has its own; 'default' takes the entry's own default.",
     "dropped: today's fields with no place in the entry. with: entries placed beside or in each copy (at_mm and yaw_mdeg in the copy's frame, or its slot).",
     "base rows with card 'description' take their card from today's def. Waiting rows name the content task that writes their entry, or none.",
     "A copy keeps its position, turn and parent. A thing set in a surface slot an entry dropped stands on that surface where it is (Engine v2 E4).",
@@ -57,7 +57,7 @@
     {"def": "core/hall@5", "placed": 64, "entry": "eden:hall", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
     {"def": "core/cottage@5", "placed": 60, "entry": "eden:cottage", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
     {"def": "eden-pendant@1", "placed": 60, "entry": "eden:pendant", "forms": "own", "pr": 3034, "state": {"on": {"from": "on"}}},
-    {"def": "core/planter-box@1", "placed": 46, "entry": "eden:planter", "forms": "own", "state": {"stage": "default", "water": "default"}, "note": "a raised planter box borrows the planter's forms (sow, plant, weed, feed, water, pick): its soil point (0.37 m up, the middle) is in the box and its stand point (0.6 m out) clear of the box's 0.68 m depth; no seat or bed. Today's shrubs are the look; the entry starts bare"},
+    {"def": "core/planter-box@1", "placed": 46, "entry": "eden:planter", "forms": "own", "state": {"stage": {"is": "flowering"}, "weeds": {"is": false}, "water": "default"}, "note": "a raised planter box borrows the planter's forms (sow, plant, weed, feed, water, pick): its soil point (0.37 m up, the middle) is in the box and its stand point (0.6 m out) clear of the box's 0.68 m depth; no seat or bed. The town's boxes start in flower, without weeds, and stay so until somebody waters them (a day later they fruit) or clears them: then they are sown or planted anew (#11687)"},
     {"def": "core/school-desk@1", "placed": 41, "entry": "eden:school_desk", "forms": "own", "pr": 3039, "issue": 6232, "state": {"pages": "default"}},
     {"def": "core/bench@1", "placed": 40, "entry": "eden:bench", "forms": "own", "pr": 3039},
     {"def": "core/bookcase@1", "placed": 34, "entry": "eden:bookcase", "forms": "own", "pr": 3043, "state": {"books": "default", "neat": "default"}},

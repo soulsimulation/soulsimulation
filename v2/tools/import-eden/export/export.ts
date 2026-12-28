@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { WorldModel, applyBatch, coreLibrary, correctKitDefines, type Entity } from '../../../../packages/world-compiler/src/index.ts';
 import { TileSampler, mediaTile, tileOf } from '../../../../packages/ground/src/index.ts';
-import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
+import { entriesIn, slotNumbers, startMap, withMap, withThings } from './with.ts';
 
 type V2 = [number, number];
 type Pose = { x: number; y: number; z: number; yaw: number };
@@ -54,6 +54,8 @@ if (!live) m.library = coreLibrary();
 const MAP = live ? '' : arg('--map', '');
 const entryOf = MAP ? backup.entryMap(MAP) : null;
 // A row may name the kind its copies are (`kind`): the rack yard's stand, frames, beams and bay are the construction kinds.
+// What every copy of a kind starts with where the row says so (`is`, #11687); a backup's things keep what they are.
+const startOf = MAP && existsSync(MAP) ? startMap(MAP) : () => ({});
 const kindOf = backup.kindMap(arg('--map', live ? 'content/worlds/eden/map.json' : ''));
 // What a placed copy holds when the world starts (the map's `with` rows: a stand's guitar, a piano's bench), each made a
 // thing of its entry's kind (with.ts).
@@ -198,7 +200,7 @@ for (const e of m.entities.values()) {
   // meaning, so a lamp on today starts on, a burning fire lit and a game on its turn
   const enums = (slotEntries.get(entryNameOf(e))?.entry as { state?: Record<string, { type?: string; values?: unknown[] }> } | undefined)?.state ?? {};
   const listed = (k: string, v: string) => enums[k]?.type === 'enum' && (enums[k]?.values ?? []).includes(v);
-  const captured = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries((d.state ?? {}) as Record<string, { default?: unknown }>).map(([k, f]) => [k, f?.default])), ...(e.state ?? {}) })
+  const captured = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries((d.state ?? {}) as Record<string, { default?: unknown }>).map(([k, f]) => [k, f?.default])), ...startOf(ref), ...(e.state ?? {}) })
     .filter(([k, v]) => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) || (typeof v === 'string' && listed(k, v))));
   if (Object.keys(captured).length) rec.state = captured;
   if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(lineWidth(e) !== undefined ? { width: mm(lineWidth(e)!) } : {}), ...(roadOf(e) ? { road: roadOf(e) } : {}) };

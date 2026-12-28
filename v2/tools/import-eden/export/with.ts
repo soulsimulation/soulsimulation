@@ -8,7 +8,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type With = { entry: string; slot?: string; at_mm?: [number, number, number]; yaw_mdeg?: number; why?: string };
-type Row = { def: string; entry?: string; with?: With[] };
+type Row = { def: string; entry?: string; with?: With[]; state?: Record<string, unknown> };
 /** A content entry, the fields read here. */
 type Entry = { kind: string; slots?: Record<string, { at_mm?: number[]; admits?: string }> };
 
@@ -19,6 +19,17 @@ export function withMap(mapPath: string): (ref: string) => With[] {
   const rows = (JSON.parse(readFileSync(mapPath, 'utf8')).rows as Row[]).filter((r) => r.with?.length);
   const by = new Map(rows.map((r) => [mapKey(r.def), r.with!]));
   return (ref) => by.get(mapKey(ref)) ?? [];
+}
+
+/** What every placed copy of a def ref starts with, by the entry's field, from a world map's rows (`"state": {"stage":
+ *  {"is": "flowering"}}`, #11687): the town's planter boxes are in flower. A copy's own state goes before it. */
+export function startMap(mapPath: string): (ref: string) => Record<string, unknown> {
+  const by = new Map<string, Record<string, unknown>>();
+  for (const r of JSON.parse(readFileSync(mapPath, 'utf8')).rows as Row[]) {
+    const start = Object.entries(r.state ?? {}).flatMap(([k, v]) => (v && typeof v === 'object' && 'is' in v ? [[k, v.is] as const] : []));
+    if (start.length) by.set(mapKey(r.def), Object.fromEntries(start));
+  }
+  return (ref) => by.get(mapKey(ref)) ?? {};
 }
 
 /** Every content entry (`content/kinds/<family>/<name>.json`) by its kind, with its text's SHA-256. */
