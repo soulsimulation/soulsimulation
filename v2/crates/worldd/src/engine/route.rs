@@ -104,6 +104,8 @@ pub(super) struct Route {
     /// How often its way was searched, and how many of those searches found one.
     tries: u32,
     found: u32,
+    /// Where the crew stood with its part as its way was searched first, and where to: the middle of its ends, on the plan.
+    way: [[i64; 2]; 2],
 }
 
 /// What a crew's straight walk was last judged by, and whether it was clear: asked anew only once something of it has
@@ -576,6 +578,9 @@ impl Engine {
         }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
         let (tries, found) = was.map_or((0, 0), |r| (r.tries, r.found));
+        let middle = |a: [i64; 2], b: [i64; 2]| [0, 1].map(|k| a[k] / 2 + b[k] / 2);
+        let from = middle([at.0.x, at.0.z], [at.1.x, at.1.z]);
+        let way = was.map_or([from, middle(front, back)], |r| r.way);
         if tries >= TRIES {
             // Each way found was held up before its end, or what a search read has changed since.
             let held = match self.build_waits.get(&crew) {
@@ -610,6 +615,7 @@ impl Engine {
                 read,
                 tries: tries + 1,
                 found,
+                way,
             },
         );
         self.routes_asked.push(CrewAsk {
@@ -620,6 +626,12 @@ impl Engine {
             search: room::Search::new(room::BUDGET),
         });
         Next::Wait
+    }
+
+    /// From where to where `crew` was to bring `part` to `place` when its way was searched first ([`Route::way`]).
+    pub(super) fn way_of(&self, crew: Id, part: Id, place: (Id, u64)) -> Option<[[i64; 2]; 2]> {
+        let route = self.routes.get(&crew)?;
+        (route.errand.part == part && route.errand.goal == place).then_some(route.way)
     }
 
     /// The ways of crews that are no more are forgotten.

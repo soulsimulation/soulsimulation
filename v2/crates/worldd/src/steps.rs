@@ -6355,7 +6355,7 @@ impl Engine {
             let no_way = (asm.no_way(plan, slot)).filter(|n| shut && (n.len() == 1 || each()));
             let brought = |part: &Id| {
                 let all = self.failed.brought((plan, slot));
-                all.is_some_and(|all| all.contains(part))
+                all.is_some_and(|all| all.contains_key(part))
             };
             let passed = asm.skipped(plan, slot).filter(|_| shut);
             if let Some(said) = passed.filter(|_| no_way.is_none()) {

@@ -1642,11 +1642,9 @@ pub(crate) fn may_go(tree: &Tree, plan: Id, thing: Id) -> bool {
 /// `tested`, where a thing that nobody can carry reads as loose for what is in it or lies on it: an assembly that stands, a
 /// table with something on it. It stands fixed, and so does what is in its place in `plan` (#9242).
 pub(crate) fn as_it_stands(tree: &Tree, plan: Id, tested: Option<Tested>) -> Option<Tested> {
-    let for_others = |thing: Id| {
-        let boxes = tree.handle(thing).map(|h| sim::ground::scene::solids_under(tree, h, h));
-        let loose = boxes.is_some_and(|b| b.is_ok_and(|b| b.iter().any(|s| s.loose)));
-        loose && !can_be_carried(tree, thing)
-    };
+    // (a world always knows which of its kinds are carried)
+    let kinds = !tree.carried_kinds().is_empty();
+    let for_others = |thing: Id| kinds && !can_be_carried(tree, thing);
     match tested {
         Some(Tested::AtRest { thing, loose }) => Some(Tested::AtRest {
             thing,
@@ -1656,13 +1654,36 @@ pub(crate) fn as_it_stands(tree: &Tree, plan: Id, tested: Option<Tested>) -> Opt
     }
 }
 
-/// Whether `thing` is `plan` or a part in its places, or in theirs.
-fn is_of(tree: &Tree, thing: Id, plan: Id) -> bool {
-    let holds = |id: &Id| {
+/// `thing`, then what it is in a place of, and what that is in a place of, and so on.
+fn holders(tree: &Tree, thing: Id) -> impl Iterator<Item = Id> {
+    std::iter::successors(Some(thing), move |id| {
         let node = tree.node(tree.handle(*id)?)?;
         node.parent().filter(|_| node.slot().is_some())
+    })
+}
+
+/// Whether `thing` is `plan` or a part in its places, or in theirs.
+pub(crate) fn is_of(tree: &Tree, thing: Id, plan: Id) -> bool {
+    holders(tree, thing).any(|id| id == plan)
+}
+
+/// `tested`, as those who build `plan` are told it (#9242): a part in its place there is nothing for anybody to move, nor
+/// is what they build, so neither is named. What is in a place elsewhere is out of the way only with all that it stands
+/// in: that is named.
+pub(crate) fn to_move(tree: &Tree, plan: Option<Id>, tested: Option<Tested>) -> Option<Tested> {
+    let Some(Tested::AtRest {
+        thing: Some(t),
+        loose,
+    }) = tested
+    else {
+        return tested;
     };
-    std::iter::successors(Some(thing), holds).any(|id| id == plan)
+    let ours = plan.is_some_and(|plan| is_of(tree, t, plan));
+    let whole = holders(tree, t).last().unwrap_or(t);
+    Some(Tested::AtRest {
+        thing: (!ours).then_some(whole),
+        loose: loose && !ours && (whole == t || can_be_carried(tree, whole)),
+    })
 }
 
 /// Who can do something about what nobody can carry.
@@ -8545,7 +8566,8 @@ impl Assembly {
         let wait = minutes_after(self.rounds.get(&(plan, slot)).copied().unwrap_or(0));
         let again = timed.then_some(about.since + wait * TRIED_AGAIN_AFTER);
         let mut until = match (thing, stood) {
-            // (nobody is asked to move what is being built)
+            // Nobody is asked to move what is being built, or a part that is in its place there.
+            (Some((t, _)), _) if is_of(tree, t, plan) => String::new(),
             (Some((t, _)), _) if fixed && !rides_slot(tree, Some(t)) => {
                 format!("{} is moved ({CREATOR_CAN}), ", show(t))
             }
@@ -9588,6 +9610,44 @@ mod tests {
             passed.own = passed.own.map(|held| held + 1);
             assert!(!shut(&mut w, now + 1));
         }
+        // The same of a place with no way to it that others wait for.
+        for thing in [plan, part] {
+            let mut about = About::new(&w.tree, w.bodies[1], [thing], Vec::new(), now);
+            about.awaited = true;
+            let reason = Stated {
+                refusal: refusal("carry-load-blocked", "no way".to_owned()),
+                tested: Some(Tested::AtRest {
+                    thing: Some(thing),
+                    loose: thing == part,
+                }),
+            };
+            let (place, all) = ((plan, slot), joins.clone());
+            let said = (w.asm).skip_no_way(&w.tree, place, reason, all, None, about);
+            assert!(!said.detail.contains("is moved"), "{}", said.detail);
+            assert_eq!(said.detail.contains(" passed, "), thing == plan);
+        }
+    }
+
+    /// #9242: those who build are not told to move a part that is in its place in what they build. Of what is in a place
+    /// elsewhere they are told what it stands in.
+    #[test]
+    fn i9242_nobody_is_told_to_move_a_part_that_is_in_its_place() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        // (the crew stands for an assembly, with one part in a place of it)
+        let (plan, part, lies) = (w.crew, w.asm.held[&w.crew], w.holders[0]);
+        let told = |plan, thing, loose| {
+            let thing = Some(thing);
+            match to_move(&w.tree, Some(plan), Some(Tested::AtRest { thing, loose })) {
+                Some(Tested::AtRest { thing, loose }) => (thing, loose),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(told(plan, part, true), (None, false));
+        assert_eq!(told(plan, plan, false), (None, false));
+        assert_eq!(told(w.ground, part, true), (Some(plan), false));
+        assert_eq!(told(plan, lies, true), (Some(lies), true));
+        assert_eq!(told(plan, lies, false), (Some(lies), false));
     }
 
     /// #9242: a part was set down on the way twice for what nobody can carry. It is not lifted again for the time that

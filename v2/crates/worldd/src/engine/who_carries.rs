@@ -26,7 +26,7 @@ struct Went {
     /// passed over no more in between.
     had: BTreeSet<Vec<Frame>>,
     /// The parts that were brought in this round.
-    parts: BTreeSet<Id>,
+    parts: Brought,
     /// Whose it is now, passed over no more, and until when.
     turn: Option<(Vec<Frame>, Micros)>,
     /// Whether it is open only because it was given to a crew that had not had it, whoever goes there then. It stays so
@@ -75,18 +75,70 @@ impl Went {
     }
 }
 
+/// Parts brought to a place, each with the side of it that it came from where that is known.
+type Brought = BTreeMap<Id, Option<&'static str>>;
+
+/// The sides of a place, x to the east and z to the south.
+const SIDES: [&str; 4] = ["north", "east", "south", "west"];
+
+/// The side of `to` that `from` lies on.
+fn side([from, to]: [[i64; 2]; 2]) -> &'static str {
+    let [x, z] = [0, 1].map(|k| from[k].saturating_sub(to[k]));
+    let along_x = x.unsigned_abs() >= z.unsigned_abs();
+    SIDES[match (along_x, x > 0, z > 0) {
+        (true, true, _) => 1,
+        (true, false, _) => 3,
+        (false, _, true) => 2,
+        (false, _, false) => 0,
+    }]
+}
+
+/// What a build says of the `parts` that were brought to a place in vain: how many, from which sides, and, if there is a
+/// `next`, what its members can do, those of a crew being `carry`. Only what is known: nothing of sides where that of one
+/// of them isn't.
+fn tried(parts: &Brought, carry: usize, next: bool) -> String {
+    let list = |of: &[&str], last: &str| match of.split_last() {
+        Some((one, [])) => (*one).to_owned(),
+        Some((one, rest)) => format!("{} {last} {one}", rest.join(", ")),
+        None => String::new(),
+    };
+    let known = parts.values().all(Option::is_some);
+    let is = |s: &&str| parts.values().any(|p| *p == Some(*s));
+    let (from, not): (Vec<&str>, Vec<&str>) = SIDES.into_iter().partition(is);
+    let from = match known {
+        true => format!(", from the {},", list(&from, "and")),
+        false => String::new(),
+    };
+    let mut said = match parts.len() {
+        0 => return String::new(),
+        1 => format!("; one part that would do was tried{from} and did not get there"),
+        n => format!("; {n} parts like it were tried{from} and none got there"),
+    };
+    if next && known && !not.is_empty() {
+        said.push_str(&format!(
+            "; next: one from the {} of it may get there: {carry} of you leave the build, carry one to that side and join again",
+            list(&not, "or")
+        ));
+    }
+    said
+}
+
 impl Failed {
-    /// A crew found no way to `place` with `part`, just counted ([`Failed::went`]): how many parts were brought there in
-    /// this round.
-    fn brings(&mut self, place: (Id, u64), part: Id) -> usize {
-        self.0.get_mut(&place).map_or(0, |went| {
-            went.parts.insert(part);
-            went.parts.len()
-        })
+    /// A crew found no way to `place` with `part`, just counted ([`Failed::went`]), which came from that `side` of it: all
+    /// that were brought there in this round.
+    fn brings(
+        &mut self,
+        place: (Id, u64),
+        part: Id,
+        side: Option<&'static str>,
+    ) -> Option<&Brought> {
+        let went = self.0.get_mut(&place)?;
+        went.parts.insert(part, side);
+        Some(&went.parts)
     }
 
     /// The parts brought to `place` in vain in this round.
-    pub(super) fn brought(&self, place: (Id, u64)) -> Option<&BTreeSet<Id>> {
+    pub(super) fn brought(&self, place: (Id, u64)) -> Option<&Brought> {
         self.0.get(&place).map(|went| &went.parts)
     }
 
@@ -103,7 +155,7 @@ impl Failed {
         };
         let n = went.had.iter().map(Vec::len).max().unwrap_or(0);
         let whole = n > 0 && n <= free.len() && !went.parts.is_empty();
-        whole && parts.all(|p| went.parts.contains(&p)) && {
+        whole && parts.all(|p| went.parts.contains_key(&p)) && {
             went.had.contains(&least(&free[..n], n)) && !went.others(free, n)
         }
     }
@@ -168,7 +220,7 @@ impl Failed {
         let went = self.0.entry(place).or_insert_with(|| Went {
             times: BTreeMap::new(),
             had: BTreeSet::new(),
-            parts: BTreeSet::new(),
+            parts: Brought::new(),
             turn: None,
             given: false,
             said: said.clone(),
@@ -235,19 +287,21 @@ impl Engine {
         let apart = frames(self.activities.everyone(crew)).len() > who.len();
         let mut minutes = 1;
         if !clears && !apart && !who.is_empty() {
+            let mut next = true;
             let least_go = least(&all, who.len()) == least(&who, who.len());
             if least_go && who.iter().any(|f| is_large(*f)) {
                 let ms = self.activities.members(crew).unwrap_or_default().iter();
                 let large = ms.filter(|m| is_large(hand_up::frame_of(c, m.body)));
                 let large: Vec<_> = large.map(|m| seen_as(tree, &self.closed, m.body)).collect();
-                let next = format!(
+                next = false;
+                let one = format!(
                     "; next: one no wider or taller than most joins, or takes the place of {}",
                     large.join(" or ")
                 );
                 // After what was in the way, before how it was looked for: the end of long words is cut off.
                 let said = &mut reason.refusal.detail;
                 let at = said.find("; ").unwrap_or(said.len());
-                said.insert_str(at, &next);
+                said.insert_str(at, &one);
             }
             let built = tree.handle(place.0).and_then(|h| tree.children(h));
             let built = built.map_or(0, <[_]>::len);
@@ -257,11 +311,13 @@ impl Engine {
                 .went(place, &who, reason.clone(), (built, passed));
             minutes = crate::assembly::minutes_after(times - 1).min(LONGEST);
             let part = self.carries.get(&crew).map(|k| k.board);
-            let brought = part.map_or(0, |part| self.failed.brings(place, part));
-            if brought > 1 {
+            let way = part.and_then(|part| self.way_of(crew, part, place));
+            let brought = part.and_then(|part| self.failed.brings(place, part, way.map(side)));
+            if let Some(brought) = brought {
+                let words = tried(brought, who.len(), next);
                 let said = &mut reason.refusal.detail;
                 let at = said.find("; ").unwrap_or(said.len());
-                said.insert_str(at, &format!("; {brought} parts like it were tried"));
+                said.insert_str(at, &words);
                 if let Some(went) = self.failed.0.get_mut(&place) {
                     went.said = reason.clone();
                 }
@@ -420,26 +476,64 @@ fn i9242_a_place_is_tried_in_vain_once_each_part_and_each_crew_was_there() {
     let in_vain = |f: &Failed, free: &[Frame], parts: &[Id]| {
         f.in_vain(place, free, parts.iter().copied())
     };
+    let brings =
+        |f: &mut Failed, part| f.brings(place, part, None).map_or(0, |all| all.len());
     assert!(!in_vain(&failed, &three, &parts), "nobody was there");
     failed.went(place, &three[..2], said(), (9, false));
-    assert_eq!(failed.brings(place, parts[0]), 1);
+    assert_eq!(brings(&mut failed, parts[0]), 1);
     failed.went(place, &three[..2], said(), (9, true));
-    assert_eq!(failed.brings(place, parts[1]), 2);
+    assert_eq!(brings(&mut failed, parts[1]), 2);
     failed.went(place, &three[..2], said(), (9, true));
-    assert_eq!(failed.brings(place, parts[2]), 3);
+    assert_eq!(brings(&mut failed, parts[2]), 3);
     assert!(!in_vain(&failed, &three, &parts), "others have not had it");
     assert!(in_vain(&failed, &three[..2], &parts), "only these are free");
     failed.went(place, &three[1..], said(), (9, true));
-    assert_eq!(failed.brings(place, parts[2]), 3);
+    assert_eq!(brings(&mut failed, parts[2]), 3);
     failed.went(place, &[three[0], three[2]], said(), (9, true));
     assert!(in_vain(&failed, &three, &parts));
     assert!(!in_vain(&failed, &three, &more), "another part lies there");
     assert!(!in_vain(&failed, &three[..1], &parts), "too few to tell");
     // The place was open again, and there was no way once more: that is a new round.
     failed.went(place, &three[..2], said(), (9, false));
-    assert_eq!(failed.brings(place, parts[0]), 1);
+    assert_eq!(brings(&mut failed, parts[0]), 1);
     assert!(!in_vain(&failed, &three[..2], &parts));
-    failed.brings(place, parts[1]);
+    brings(&mut failed, parts[1]);
     failed.went(place, &three[..2], said(), (10, true));
-    assert_eq!(failed.brings(place, parts[0]), 1, "the build has changed");
+    assert_eq!(brings(&mut failed, parts[0]), 1, "the build has changed");
+}
+
+/// #9242: a build says how many parts were tried, from which sides, and what its members can do: only what it knows.
+#[test]
+fn i9242_a_build_says_from_which_sides_its_parts_were_tried() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let of = |sides: &[Option<&'static str>]| -> Brought {
+        (11..).map(id).zip(sides.iter().copied()).collect()
+    };
+    let to = [2_000_000, 3_000_000];
+    for (from, is) in [
+        ([9_000_000, 4_000_000], "east"),
+        ([-3_000_000, 3_000_000], "west"),
+        ([2_500_000, -3_000_000], "north"),
+        ([1_000_000, 9_000_000], "south"),
+    ] {
+        assert_eq!(side([from, to]), is);
+    }
+    let (east, south) = (Some("east"), Some("south"));
+    assert_eq!(
+        tried(&of(&[east, south, east]), 2, true),
+        "; 3 parts like it were tried, from the east and south, and none got there; next: one from the north or west of it may get there: 2 of you leave the build, carry one to that side and join again"
+    );
+    assert_eq!(
+        tried(&of(&[east]), 2, false),
+        "; one part that would do was tried, from the east, and did not get there"
+    );
+    // Of one it isn't known from where: then nothing is said of sides.
+    assert_eq!(
+        tried(&of(&[east, None]), 2, true),
+        "; 2 parts like it were tried and none got there"
+    );
+    let all = tried(&of(&SIDES.map(Some)), 2, true);
+    let every = "from the north, east, south and west, and none got there";
+    assert!(all.ends_with(every), "{all}");
+    assert_eq!(tried(&of(&[]), 2, true), "");
 }

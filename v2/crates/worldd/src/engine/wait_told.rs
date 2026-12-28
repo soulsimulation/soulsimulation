@@ -294,7 +294,10 @@ impl Engine {
     /// What a wait of `activity` was tested against, as every one of its members may be told it.
     fn way_told(&self, tree: &Tree, activity: Id, tested: Option<Tested>) -> Way {
         let told = |id: Id| self.told_of(tree, activity, id);
-        match tested {
+        // A crew's goal is in what it builds, and a build is on it.
+        let on = || tree.node(tree.handle(activity)?)?.parent();
+        let plan = goal_of(tree, activity).map(|g| g.0).or_else(on);
+        match crate::assembly::to_move(tree, plan, tested) {
             Some(Tested::Body(b)) if !told(b) => (None, true),
             Some(Tested::AtRest {
                 thing: Some(t),
