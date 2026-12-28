@@ -22,7 +22,7 @@ import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } f
 import { errorText, retryImport } from './retry-import.ts';
 import { loadAlone } from './quietly.ts';
 import { futureOf, type ChunkLike } from './camera/future.ts';
-import { drawnSize, looksNow, movedOn, NEAR, nearBy, nearPose, rideNear, unplaced, wayOf, type NearRide } from './camera/ride-near.ts';
+import { drawnSize, looksNow, movedOn, NEAR, nearBy, nearShot, rideNear, unplaced, wayOf, type NearRide } from './camera/ride-near.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
 import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
@@ -45,7 +45,7 @@ const VIEW_MOVED = 15;
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
 export type WorldCameraMode = 'broadcast' | 'manual' | 'follow';
-export type CarrierPose = { p: readonly number[]; yaw: number };
+export type CarrierPose = { p: readonly number[]; yaw: number; id?: string };
 /** A body standing in a carrier's basket (within its footprint, at its floor) rides it. */
 export function ridingCarrier(p: readonly number[], carriers: readonly CarrierPose[]): CarrierPose | null {
   const { length, width, height } = BALLOON.basket, reach = Math.hypot(length, width) / 2 + .15;
@@ -671,7 +671,8 @@ export class WorldBroadcast {
     const ridden = frame[focus] && records[focus]?.body?.family !== 'floater' ? ridingCarrier(frame[focus].p, this.hints?.().carriers ?? []) : null;
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the ride shot, a cut: it waits
     // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
-    if (ridden && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
+    // (a small ride that has stood for a while is no ride until it goes on: the planner films who sits on it)
+    if (ridden && !this.halted(ridden, wallSeconds, !!on()) && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots, tick * dt, () => futureOf(this.hints?.().chunks ?? [], focus, tick, dt));
       // (its first place is still looked for: the picture on screen stands for these few)
@@ -800,6 +801,14 @@ export class WorldBroadcast {
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }
+  /** Whether a small ride has stood still for NEAR.halt s since it was first filmed. */
+  private halted(c: CarrierPose, now: number, staying: boolean): boolean {
+    const h = this.halt, moved = !!h && Math.hypot(c.p[0] - h.p[0], c.p[1] - h.p[1], c.p[2] - h.p[2]) > NEAR.stir;
+    if (!h || h.of !== c.id || moved || now < h.since) this.halt = { of: c.id, p: [...c.p], since: now, small: h?.of === c.id && h?.small || false };
+    this.halt!.small ||= !!this.ride?.small;
+    return !staying && this.halt!.small && now - this.halt!.since >= NEAR.halt;
+  }
+  private halt: { of?: string; p: readonly number[]; since: number; small: boolean } | null = null;
   /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */
   private smallRide(c: CarrierPose, rider: readonly number[], now: number, clock: number, roots: readonly THREE.Object3D[], future: () => readonly number[]): CameraPose | 'soon' | null {
     const r = this.ride, jumped = !!r?.at && Math.hypot(c.p[0] - r.at[0], c.p[1] - r.at[1], c.p[2] - r.at[2]) > 3, same = !!r && (!jumped || !!c.id && r.of === c.id), known = same ? r!.small : undefined;
@@ -815,11 +824,11 @@ export class WorldBroadcast {
       { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1 }, whole);
     // (what is drawn is listed anew once a second, on a picture of its own; the ride waits for that one before its first place is looked for)
     const looks = looksNow(was, now), lists = looks && (!r || jumped || now - this.rideListed >= 1 || now < this.rideListed);
-    if (lists) { dr.prepare(roots); this.rideListed = now; if (!whole) { const small = was ?? unplaced(size, now); small.cut = false; this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: false, small, at: c.p, of: c.id }; return small.place && !jumped ? nearPose(c.p, size, small.place) : 'soon'; } }
+    if (lists) { dr.prepare(roots); this.rideListed = now; if (!whole) { const small = was ?? unplaced(size, now); small.cut = false; this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: false, small, at: c.p, of: c.id }; return small.place && !jumped ? nearShot(small, c.p) : 'soon'; } }
     const small = looks ? dr.drawn(next) : next();
     if (small.place && !was?.place) this.rideSide = (this.rideSide + 1) % 8;
     this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: small.cut, small, at: c.p, of: c.id };
-    return small.place ? nearPose(c.p, size, small.place) : 'soon';
+    return small.place ? nearShot(small, c.p) : 'soon';
   }
   /** #10979: the page's first picture, pushed in on slowly (firstPose), while the rest is built (nobody is filmed: the ground
    *  they stand on isn't there) and then until somebody has their figure (FIGURE_WAIT s at most). It is on screen as it

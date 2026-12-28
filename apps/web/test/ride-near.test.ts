@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { WorldBroadcast, riderPose } from '../src/WorldBroadcast.ts';
-import { drawnSize, tryPlace, NEAR, nearBy, nearPose, rideNear, wayOf, type Checks, type NearRide } from '../src/camera/ride-near.ts';
+import { drawnSize, tryPlace, NEAR, nearBy, nearPose, nearShot, rideNear, wayOf, type Checks, type NearRide } from '../src/camera/ride-near.ts';
 
 const box = (x: number, z: number, w: number, d: number, h = 6) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.position.set(x, h / 2, z); return m; };
 const scene = (...of: THREE.Object3D[]) => { const g = new THREE.Group(); g.add(...of); g.updateMatrixWorld(true); return g; };
@@ -20,7 +20,7 @@ function ride(root: THREE.Object3D, path: (m: number) => number[], seconds: numb
   for (let t = 0; t < seconds; t += 1 / 30) {
     const p = path(t * 4), future: number[] = []; for (let s = .1; s <= 1; s += .1) future.push(s, ...path((t + s) * 4));
     r = rideNear(r, BIKE, wayOf(p, p, future), 0, t, t, staying, 0, checks(v), true);
-    const eye = nearPose(p, BIKE, r.place!).position, head = [p[0], 1.6, p[2]], off = eye.map((x, k) => x - p[k]);
+    const eye = nearShot(r, p).position, head = [p[0], 1.6, p[2]], off = eye.map((x, k) => x - p[k]);
     if (r.cut) cuts.push(t); else if (last) { moved = Math.max(moved, dist(off, last.off)); if (v.reach(last.eye, eye) !== Infinity) through++; }
     if (v.reach(eye, head) < dist(eye, head) - .6) hidden.push(t); if (!v.clear(eye, .15)) inside++; fars.push(Math.hypot(off[0], off[2])); last = { eye, off };
   }
@@ -98,4 +98,31 @@ test('something comes to stand before a ride that stands: the rider is hidden fo
   const cart = box(0, 0, 2, 2, 2.5), bike = thing('ride', [0, 0, 0], [.5, 1.1, 1.75]), root = scene(bike);
   const all = shown(() => [0, 0, 0], 16, root, bike, undefined, (t, eye) => { if (t >= 7 && !cart.parent) { root.add(cart); cart.position.set(eye![0]! / 2, 1.25, eye![2]! / 2); } }), hid = all.filter((r) => r.hid).length / 30;
   assert.ok(hid > .1 && hid < 1.6, `hidden ${hid} s`); assert.equal(all.filter((r) => r.cut).length, 1);
+});
+
+/** The same ride on open ground or in `root`, `stands` s before it goes along `path`: what the camera sees of the rider's face. */
+function seen(root: THREE.Object3D, path: (m: number) => number[], stands: number, seconds: number) {
+  const v = new WorldRenderedVisibility(); v.prepare([root]); let r: NearRide | null = null, before: number[] | null = null; const cuts: number[] = [], rows: { t: number; off: number; still: boolean }[] = [], at = (t: number) => path(Math.max(0, t - stands) * 4);
+  for (let t = 0; t < seconds; t += 1 / 30) {
+    const p = at(t), a = at(Math.max(t, stands)), b = at(Math.max(t, stands) + .1), future: number[] = []; for (let s = .1; s <= 1; s += .1) future.push(s, ...at(t + s));
+    r = rideNear(r, BIKE, wayOf(p, p, future), -Math.PI / 2 - Math.atan2(b[2] - a[2], b[0] - a[0]), t, t, false, 0, checks(v), true); if (r.cut) cuts.push(t);
+    const eye = nearShot(r, p).position, d = Math.atan2(eye[2] - p[2], eye[0] - p[0]) - Math.atan2(b[2] - a[2], b[0] - a[0]);
+    rows.push({ t, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))), still: !!before && dist(before, eye) < 1e-6 }); before = eye;
+  }
+  return { cuts, rows };
+}
+test('the camera stands while the ride does, turns after it until it is past, then goes along where the face is seen', () => {
+  const { cuts, rows } = seen(scene(box(0, 90, 1, 1)), (m) => [m, 0, 0], 1.8, 20);
+  assert.equal(cuts.length, 1, `cuts at ${cuts}`); assert.ok(cuts[0] >= 1.8 + NEAR.shot - .3 && cuts[0] < 8, `${cuts[0]} s`);
+  assert.ok(rows.filter((x) => x.t > .1 && x.t < cuts[0] - .01).every((x) => x.still)); assert.ok(rows.filter((x) => x.t < 1.8 || x.t > cuts[0]).every((x) => x.off < 1.4));
+});
+test('the ride turns its back to the camera at a corner: another side shows the face within seven seconds', () => {
+  const { rows } = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, m - 40], 0, 24), other = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, 40 - m], 0, 24).rows;
+  for (const of of [rows, other]) assert.ok(of.filter((x) => x.t > 17).every((x) => x.off < 1.8), 'face or side at the end');
+});
+test('Broadcast: a small ride that stands for three seconds is a ride no more, until it goes on', () => {
+  const cam = new WorldBroadcast() as unknown as { ride: unknown; halted(c: { p: number[]; yaw: number; id: string }, now: number, staying: boolean): boolean }, c = (x: number) => ({ p: [x, 0, 0], yaw: 0, id: 'b' });
+  cam.ride = { small: {} }; assert.equal(cam.halted(c(0), 10, false), false); assert.equal(cam.halted(c(0), 12.9, false), false); assert.equal(cam.halted(c(0), 13.1, false), true);
+  cam.ride = null; assert.equal(cam.halted(c(0), 20, false), true, 'also when it is shown again'); assert.equal(cam.halted(c(0), 20, true), false, 'not while the viewer stays'); assert.equal(cam.halted(c(1), 21, false), false);
+  const big = new WorldBroadcast() as unknown as typeof cam; big.ride = {}; big.halted(c(0), 10, false); assert.equal(big.halted(c(0), 60, false), false, 'a balloon is a ride all the time');
 });

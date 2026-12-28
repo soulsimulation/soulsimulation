@@ -2,8 +2,10 @@ import * as THREE from 'three';
 /** The camera of a ride that is small as drawn (a bicycle, a cart): near it, low, on the open street. A ride as big as a balloon keeps
  *  the shot from far off (`riderPose`), and so does one whose size the page cannot say.
  *
- *  A shot stands in one direction and at one distance from its rider for as long as it lasts, and travels along. Before it is taken
- *  it is tried on the way ahead: the place, the camera's own way from one place to the next, and the line to the rider's head. A
+ *  By a ride that stands the camera stands too, and turns after it when it goes, until it is past. By one that goes a shot stands in
+ *  one direction and at one distance from its rider for as long as it lasts, and travels along: beside and a little ahead, where the
+ *  face is seen, else beside, else behind and aside, straight behind only where nothing else is free. Before it is taken it is tried on
+ *  the way ahead: the place, the camera's own way from one place to the next, and the line to the rider's head. A
  *  wall ahead ends the shot before it hides the rider: by a cut to the place that lasts longest. */
 export type Checks = { /** Room about a point. */ clear(p: readonly number[], radius: number): boolean; /** Nothing drawn stands between, seen from `a`. */ sees(a: readonly number[], b: readonly number[]): boolean;
   /** How far from `a` towards `b` the first thing is, seen from either side; Infinity: nothing. */ reach(a: readonly number[], b: readonly number[]): number };
@@ -13,10 +15,12 @@ export type Size = { /** Its longest side, m. */ long: number; /** Half its narr
 export type Place = { azimuth: number; far: number };
 /** What is known of a place on the way ahead, in the world's time (s): tried up to `to`, where the ride is at `p`; since when the rider is hidden; the moments they were; when the place ends. */
 type Tried = { to: number; p: readonly number[]; hid: number | null; posts: readonly number[]; ends: { at: number; wall: boolean } | null };
-type Found = Place & { /** The seconds it stays free (Infinity: as far as was tried). */ lasts: number; /** How often something passes before the rider in that time. */ posts: number };
+type Found = Place & { /** The seconds it stays free (Infinity: as far as was tried). */ lasts: number; /** How often something passes before the rider in that time. */ posts: number; /** How much of the face it shows, as `worth` counts it. */ shows: number };
 export type NearRide = { size: Size; /** Null: its first place is still looked for, one direction a picture. */ place: Place | null; tried: Tried | null; /** When this shot began, when it was last looked at, when the next is looked for at the earliest. */ since: number; checked: number; again: number;
   /** How many shots it has had; whether this picture is the first of one. */ n: number; cut: boolean; travel: number | null;
   /** Since when, at each look, the rider is hidden where the ride is now: by what came in between, also while the ride stands (s, the page's clock). */ bad: number | null;
+  /** Where the camera stands, by a ride that stood when the shot began; null: it travels along. Since when the rider's back is to it. */
+  stands: readonly number[] | null; away: number | null;
   /** Looking for the next place: the directions still to try, the best so far; `other`: only for a change, nothing is in the way. */ search: { left: number[]; best: Found | null; other: boolean } | null };
 
 export const NEAR = {
@@ -36,10 +40,14 @@ export const NEAR = {
   bad: .35, ask: .5,
   /** No cut sooner after another, but where the camera itself would meet a wall (s); while the viewer stays, another side after so long (s). */
   cut: 4, anew: 48,
-  /** The first place is looked for so long at most, if one is found by then (s). */ first: .3,
+  /** The first place is looked for so long at most, if one is found by then (s). */ first: .4,
+  /** A camera that stands does so at least this long (s) while the rider is seen, and until the ride is so much farther than the place was. */
+  shot: 2.5, past: 1.7,
+  /** The rider's back is to the camera (it turned a corner) for so long: another side, if one shows the face (s). */ away: 2.5,
+  /** A ride that has stood still for so long is no ride any more: whoever sits on it is filmed as anybody who sits (s), until it moves this far (m). */ halt: 3, stir: .3,
 } as const;
-/** The directions tried, from straight behind (radians): behind and a little aside, beside, ahead and aside, then the ends. */
-const SIDES = [.6, -.6, 1.2, -1.2, 1.75, -1.75, 2.4, -2.4, 0, Math.PI];
+/** The directions tried, from straight behind (radians), on one side of the rider: those that show the face, best first; then beside, and behind aside. */
+const FACE = [2.1, 1.8, 2.5], REST = [1.45, 1, .6];
 const HEAD = 1.6;
 
 /** How far off a ride of this size is filmed; null: from far off, as a balloon is. */
@@ -87,18 +95,19 @@ export function tryPlace({ at }: Way, size: Size, place: Place, see: Checks, clo
   }
   return t;
 }
-/** What a place is worth: first that it lasts, then that it isn't much nearer than it should be and little passes before the rider. 2: nothing better is looked for. */
-const worth = (p: Found, full: number) => Math.min(1, p.lasts / NEAR.ahead) + Math.min(1, p.far / full / NEAR.room) - .2 * p.posts;
+/** What a place is worth: first that it lasts, then that it isn't much nearer than it should be and little passes before the rider, then how
+ *  much of the face it shows. Without the last, FREE: nothing after it in the order is looked for. */
+const FREE = 2.5, worth = (p: Found, full: number) => 1.5 * Math.min(1, p.lasts / NEAR.ahead) + Math.min(1, p.far / full / NEAR.room) - .2 * p.posts + p.shows;
 /** The place in one direction: as far off as it should be, or as the first wall behind the rider leaves; null: no room. */
-function placeAt(way: Way, size: Size, azimuth: number, see: Checks, clock: number): Found | null {
+function placeAt(way: Way, size: Size, azimuth: number, travel: number, see: Checks, clock: number): Found | null {
   const [, x, y, z] = way.at, full = nearBy(size)!, eye = nearPose([x, y, z], size, { azimuth, far: full }).position;
   const free = size.half + see.reach([x + Math.cos(azimuth) * size.half, y + HEAD, z + Math.sin(azimuth) * size.half], eye), room = free === Infinity ? full : Math.min(full, free - NEAR.off);
-  let best: Found | null = null;
+  let best: Found | null = null; const off = apart(azimuth, travel), shows = off < 1.4 ? .6 : off < 1.8 ? .4 : off < 2.7 ? .2 : 0;
   for (const far of room > full * NEAR.room ? [room, full * .6] : [room]) {
     if (far < NEAR.tight) continue;
-    const t = tryPlace(way, size, { azimuth, far }, see, clock, NEAR.ahead), lasts = (t.ends?.at ?? t.hid ?? Infinity) - clock, p = { azimuth, far, lasts, posts: t.posts.length };
+    const t = tryPlace(way, size, { azimuth, far }, see, clock, NEAR.ahead), lasts = (t.ends?.at ?? t.hid ?? Infinity) - clock, p = { azimuth, far, lasts, posts: t.posts.length, shows };
     if (lasts > 0 && (!best || worth(p, full) > worth(best, full))) best = p;
-    if (worth(p, full) >= 2) break;
+    if (worth(p, full) - shows >= FREE) break;
   }
   return best;
 }
@@ -108,41 +117,56 @@ function heading({ at }: Way, was: number | null, yaw: number): number {
   for (let i = at.length - 4; i > 0; i -= 4) { const x = at[i + 1] - at[1], z = at[i + 3] - at[3]; if (Math.hypot(x, z) > .4) return Math.atan2(z, x); }
   return was ?? -Math.PI / 2 - yaw;
 }
+/** Whether it goes, in what is known of its way. */
+const goes = ({ at, known }: Way) => { for (let i = 4; i < at.length && at[i] <= known + 1e-6; i += 4) if (Math.hypot(at[i + 1] - at[1], at[i + 3] - at[3]) > .4) return true; return false; };
+/** The shot of a ride that has its place. */
+export function nearShot(r: NearRide, at: readonly number[]) { const pose = nearPose(at, r.size, r.place!); return r.stands ? { ...pose, position: [...r.stands] as [number, number, number] } : pose; }
 /** A ride that has no place yet; `n`: another picture of it was shown before (its first place is a cut then). */
-export const unplaced = (size: Size, now: number, n = 0): NearRide => ({ size, place: null, tried: null, since: now, checked: now, again: -Infinity, n, cut: false, travel: null, bad: null, search: null });
+export const unplaced = (size: Size, now: number, n = 0): NearRide => ({ size, place: null, tried: null, since: now, checked: now, again: -Infinity, n, cut: false, travel: null, bad: null, stands: null, away: null, search: null });
 /** The same ride, somewhere else from one picture to the next (the page stood still for a moment): its place is looked at anew, before anything else. */
-export const movedOn = (r: NearRide): NearRide => ({ ...r, tried: null, bad: null, search: null, checked: -Infinity, cut: false });
+export const movedOn = (r: NearRide): NearRide => ({ ...r, tried: null, bad: null, stands: null, away: null, search: null, checked: -Infinity, cut: false });
 /** Whether this picture asks for what is drawn. */
 export const looksNow = (r: NearRide | null, now: number) => !r?.place || !!r.search || now - r.checked >= NEAR.look || now < r.checked;
-/** This picture's place by a small ride. `now`: the page's clock, `clock`: the world's (s). `turn`: which direction is tried first, another each time a ride is shown.
+/** This picture's place by a small ride. `now`: the page's clock, `clock`: the world's (s). `turn`: which side is tried first, the other each time a ride is shown.
  *  `whole`: there is no picture to stand while the first place is looked for, so it is found on this one. */
 export function rideNear(was: NearRide | null, size: Size, way: Way, yaw: number, now: number, clock: number, staying: boolean, turn: number, see: Checks, whole = false): NearRide {
-  const travel = heading(way, was?.travel ?? null, yaw), order = (first: number) => SIDES.map((_, k) => travel + Math.PI + SIDES[k < 8 ? (k + first) % 8 : k]);
-  const full = nearBy(size)!, better = (a: Found | null, b: Found | null) => !a || b && worth(b, full) > worth(a, full) + .05 ? b : a, good = (p: Found | null) => !!p && worth(p, full) >= 2;
-  const begun = (p: Place | null, n: number): NearRide => ({ size, place: p ? { azimuth: p.azimuth, far: p.far } : { azimuth: travel + Math.PI, far: NEAR.tight }, tried: null, since: now, checked: now, again: -Infinity, n, cut: n > 0, travel, bad: null, search: null });
+  const travel = heading(way, was?.travel ?? null, yaw), going = goes(way), p = way.at.slice(1, 4);
+  const order = (k: number) => [...FACE.map((x) => k * x), ...FACE.map((x) => -k * x), ...REST.flatMap((x) => [k * x, -k * x]), 0].map((x) => travel + Math.PI + x);
+  const full = nearBy(size)!, better = (a: Found | null, b: Found | null) => !a || b && worth(b, full) > worth(a, full) + .05 ? b : a, good = (q: Found | null) => !!q && worth(q, full) - q.shows >= FREE;
+  const begun = (q: Place | null, n: number): NearRide => {
+    const place = q ? { azimuth: q.azimuth, far: q.far } : { azimuth: travel + Math.PI, far: NEAR.tight };
+    return { size, place, tried: null, since: now, checked: now, again: -Infinity, n, cut: n > 0, travel, bad: null, stands: going ? null : nearPose(p, size, place).position, away: null, search: null };
+  };
   if (!was?.place) {
-    const r = was ?? unplaced(size, now), q = r.search ??= { left: order(turn), best: null, other: false };
-    do q.best = better(q.best, placeAt(way, size, q.left.shift()!, see, clock)); while (whole && q.left.length && !good(q.best));
+    const r = was ?? unplaced(size, now), q = r.search ??= { left: order(turn % 2 ? -1 : 1), best: null, other: false };
+    do q.best = better(q.best, placeAt(way, size, q.left.shift()!, travel, see, clock)); while (whole && q.left.length && !good(q.best));
     return !q.left.length || good(q.best) || q.best && now - r.since >= NEAR.first ? begun(q.best, r.n) : r;
   }
   const r = was, here = was.place; r.cut = false; r.travel = travel;
-  const old = staying && now - r.since >= NEAR.anew, hid = () => r.bad !== null && now - r.bad >= NEAR.bad, left = () => hid() ? 0 : (r.tried?.ends?.at ?? Infinity) - clock;
+  const eye = r.stands ?? nearPose(p, size, here).position, from = Math.atan2(eye[2] - p[2], eye[0] - p[0]), behind = Math.atan2(Math.sin(from - travel - Math.PI), Math.cos(from - travel - Math.PI));
+  const old = staying && now - r.since >= NEAR.anew, hid = () => r.bad !== null && now - r.bad >= NEAR.bad;
+  // (a camera that stands: the ride has gone past)
+  const past = !!r.stands && now - r.since >= NEAR.shot && Math.hypot(eye[0] - p[0], eye[2] - p[2]) > here.far * NEAR.past;
+  const left = () => hid() || past ? 0 : (r.tried?.ends?.at ?? Infinity) - clock;
   if (now - r.checked >= NEAR.look || now < r.checked) {
-    const p = way.at.slice(1, 4), eye = nearPose(p, size, here).position, blind = see.reach(eye, riderAt(p, eye, size)) !== Infinity; // (a ray of its own: what was seen a while ago is no answer)
+    const blind = see.reach(eye, riderAt(p, eye, size)) !== Infinity; // (a ray of its own: what was seen a while ago is no answer)
     // (it went on without a picture: a place that is no good there isn't shown)
     if (blind && r.checked === -Infinity) return { ...unplaced(size, now, r.n + 1), travel };
     r.bad = blind ? r.bad ?? now : null; r.checked = now;
     // (what hid the rider is passed: the way is tried from here again; so it is when the time shown went back)
     if (r.tried && (left() < -NEAR.each || r.tried.to - clock > 2 * NEAR.ahead)) r.tried = null;
-    r.tried = tryPlace(way, size, here, see, clock, Math.min(way.known, NEAR.soon), r.tried);
-    const ends = !!r.tried.ends?.wall || (!!r.tried.ends || hid()) && now - r.since >= NEAR.cut;
-    if (!ends && !old) r.search = null;
-    // (its own direction last: nearer, where there is no other)
-    else if ((!r.search || ends && r.search.other) && now >= r.again) r.search = { left: [...order(0), here.azimuth], best: null, other: !ends };
+    if (!r.stands) r.tried = tryPlace(way, size, here, see, clock, Math.min(way.known, NEAR.soon), r.tried);
+    r.away = !r.stands && going && Math.abs(behind) < Math.PI - 1.8 ? r.away ?? now : null;
+    const ends = past || !!r.tried?.ends?.wall || (!!r.tried?.ends || hid()) && now - r.since >= (r.stands ? NEAR.shot : NEAR.cut);
+    const back = r.away !== null && now - r.away >= NEAR.away && now - r.since >= NEAR.cut;
+    if (!ends && !old && !back) r.search = null;
+    // (on the side it is on first; its own direction last: nearer, where there is no other)
+    else if ((!r.search || ends && r.search.other) && now >= r.again) r.search = { left: [...order(behind < 0 ? -1 : 1), ...r.stands ? [] : [here.azimuth]], best: null, other: !ends };
   }
   const q = r.search; if (!q) return r;
   for (let k = left() < NEAR.soon / 2 ? 3 : 1; k > 0 && q.left.length && !good(q.best); k--) {
-    const a = q.left.shift()!, by = apart(a, here.azimuth); if (q.other ? by > 1 : by > .3 || !q.left.length) q.best = better(q.best, placeAt(way, size, a, see, clock));
+    const a = q.left.shift()!, by = apart(a, from);
+    if (r.stands && !q.other || (q.other ? r.away !== null ? apart(a, travel) < 1.4 : by > 1 : by > .3 || !q.left.length)) q.best = better(q.best, placeAt(way, size, a, travel, see, clock));
   }
   if (q.left.length && !good(q.best)) return r;
   if (q.best && (q.other ? q.best.lasts === Infinity : q.best.lasts > left() + .3)) return begun(q.best, r.n + 1);
