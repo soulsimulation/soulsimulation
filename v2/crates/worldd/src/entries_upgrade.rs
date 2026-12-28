@@ -269,6 +269,9 @@ fn int(v: &Json, key: &str) -> Option<i128> {
 pub(crate) struct World<'a> {
     pub things: &'a dyn Fn() -> &'a R<Things>,
     pub kept: Vec<(&'a str, &'a Json)>,
+    /// Whether the first start on the new entries asks once more who uses what goes ([`again`]). A rollback's starts a
+    /// build that may not: there whatever goes is taken to be used.
+    pub again: bool,
 }
 
 impl World<'_> {
@@ -280,6 +283,9 @@ impl World<'_> {
         let (Some(n), false) = (n, old.get("owner").and_then(Json::str) == Some("family")) else {
             return Some("things may hold it".into());
         };
+        if !self.again && old.get("roles").is_some() {
+            return Some("an open activity of it may go by it".into());
+        }
         if !open(old, field, was) {
             return Some("things may hold it, for not everyone to see".into());
         }
@@ -312,6 +318,9 @@ impl World<'_> {
     fn used(&self, old: &Json, users: &dyn Fn(&Things) -> Vec<String>) -> Option<String> {
         if old.get("owner").and_then(Json::str) == Some("family") {
             return Some(format!("{ALWAYS}: it is a body's"));
+        }
+        if !self.again {
+            return Some(format!("{ALWAYS} until the restart"));
         }
         let users = match (self.things)() {
             Ok(t) => users(t),
@@ -762,6 +771,7 @@ fn judge<'a>(
                 .filter(|(k, _)| keeps(k))
                 .map(|(k, (_, e))| (k.as_str(), e))
                 .collect(),
+            again: true,
         };
         let mut more = Vec::new();
         dropped.clear();
@@ -1803,12 +1813,18 @@ mod tests {
 
     /// Why `a:b`'s entry of `old` may not give way to that of `new` among `things`.
     fn keeps(things: &R<Things>, old: &str, new: &str) -> Vec<String> {
-        let of = |inner: &str| json::parse(&format!(r#"{{"owner": "thing", {inner}}}"#)).unwrap();
+        let (old, new) = (of_thing(old.into()), of_thing(new.into()));
         let world = World {
             things: &|| things,
             kept: Vec::new(),
+            again: true,
         };
-        unfit("a:b", &of(old), &of(new), &world, &mut Vec::new())
+        unfit("a:b", &old, &new, &world, &mut Vec::new())
+    }
+
+    /// The entry of a thing with the sections `inner`.
+    fn of_thing(inner: String) -> Json {
+        json::parse(&format!(r#"{{"owner": "thing", {inner}}}"#)).unwrap()
     }
 
     /// Each use of a slot that goes, and each that does not count.
@@ -1848,6 +1864,15 @@ mod tests {
         let unread = Err("no log".to_owned());
         let said = keeps(&unread, &slots("body"), &less("body")).concat();
         assert!(said.contains("not read: no log") && !passes(&said), "{said}");
+        // Nor is it asked for a rollback, whose start does not ask again.
+        let (old, new) = [slots("body"), less("body")].map(of_thing).into();
+        let world = World {
+            things: &|| unreachable!("the world is not read"),
+            kept: Vec::new(),
+            again: false,
+        };
+        let said = unfit("a:b", &old, &new, &world, &mut Vec::new()).concat();
+        assert!(said.ends_with("somebody may use it until the restart"), "{said}");
     }
 
     /// A slot that takes less is held by what is over or of another kind, not by what still fits.
@@ -1911,6 +1936,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             let mut dropped = Vec::new();
             let why = unfit("a:b", &old, &new, &world, &mut dropped);
@@ -1953,6 +1979,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             unfit("a:b", &old, &new, &world, &mut Vec::new()).concat()
         };
@@ -1977,6 +2004,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             unfit("a:b", &of("level"), &of("tilt"), &world, &mut Vec::new()).concat()
         };
@@ -2458,6 +2486,7 @@ mod tests {
             let world = World {
                 things: &|| &one,
                 kept: Vec::new(),
+                again: true,
             };
             unfit_after("a:b", &old, left, new, &world, &mut Vec::new()).join("\n")
         };

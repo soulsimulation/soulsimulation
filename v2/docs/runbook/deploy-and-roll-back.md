@@ -87,8 +87,7 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    build reads as it is keeps the release's entry too while the world uses what only that entry has: a link of a type
    the earlier entry lacks (`entries.link-removed`), or a thing in a slot that only the release's forms take things
    out of (`entries.slot-unopened`). A kind the old build leaves out goes back all the same, since nothing of it could
-   be used otherwise, and the timeline says `unserved: entries.<name>: <world>: <kind>: ...` for each such use. A place, a
-   role or a value that goes holds a kind only while somebody or something uses it, whom the line names. The
+   be used otherwise, and the timeline says `unserved: entries.<name>: <world>: <kind>: ...` for each such use. The
    world runs on while this is read: what a Soul does between then and the restart is not seen. The old build is then asked once more on the scratch copy with the mix.
    A world made from a template, where a release changed entries it was made with (#10234), needs those on a build from
    before that: it starts with no other. So they are made ready as `entries.back` before the old build is asked anything,
