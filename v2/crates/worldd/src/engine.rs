@@ -1225,6 +1225,8 @@ pub struct Engine {
     asides: BTreeMap<Id, steps::Aside>,
     /// What lies in the way where each crew's part is to be laid down to be raised, and would tip (#6503).
     lies: BTreeMap<Id, steps::Lies>,
+    /// The builds' own parts that lie so, and who takes them aside (#11574).
+    own_way: steps::OwnWay,
     no_asides: bool,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
     asides_up: usize,
@@ -4874,6 +4876,7 @@ impl Engine {
             departures: steps::Departures::default(),
             asides: BTreeMap::new(),
             lies: BTreeMap::new(),
+            own_way: Default::default(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
