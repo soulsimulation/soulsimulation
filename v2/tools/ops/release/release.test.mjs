@@ -1191,6 +1191,22 @@ test('the engine\'s release and rollback name one machine, are a dry run unless 
       assert.match(say({}).stdout, /no value for SIM_DEPLOY_HOST SIM_DEPLOY_USER DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS\./);
     }
   }
+  // Its last line is the real one's command, without a world's name; one that could not run says so instead.
+  const m = join(dir, 'rollback-step'), w = `${'a'.repeat(32)}-${'b'.repeat(32)}-0`;
+  const step = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8')
+    .match(/- name: deploy rollback, world by world\n[^]*?run: \|\n([^]*?)\n {6}- name/)[1];
+  const does = (dry, says, code) => {
+    exe(join(m, 'v2/tools/ops/release/release.sh'), `echo "$*" > ${m}/args\n${says}\nexit ${code}`);
+    const got = spawnSync('bash', ['-e', '-c', step], { cwd: m, encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: m, GITHUB_STEP_SUMMARY: join(m, 'summary'), TO: 'T', FROM: 'F', WORLDS: w, DRY_RUN: dry } });
+    return { code: got.status, args: readFileSync(join(m, 'args'), 'utf8').trim(), last: got.stdout.trim().split('\n').at(-1) };
+  };
+  const real = 'Nothing was changed. The real switch back: gh workflow run rollback-v2.yml --ref main -f target=production -f to=T -f from=F -f worlds="<the same worlds>" -f dry_run=false';
+  assert.deepEqual(does('true', 'echo fine', 0), { code: 0, args: `remote rollback check T F ${w}`, last: real });
+  assert.deepEqual(does('true', "echo 'refused: rollback.would-stay: [world]'", 3), { code: 3, args: `remote rollback check T F ${w}`, last: real });
+  assert.match(does('true', "echo 'refused: rollback.to-missing: T'", 3).last, /^Nothing was changed\. A real switch back would stop here too/);
+  assert.equal(does('', 'echo fine', 0).args, `remote rollback check T F ${w}`, 'only the word false is a real one');
+  assert.deepEqual(does('false', 'echo gone', 0), { code: 0, args: `remote rollback T F ${w}`, last: 'gone' });
   // A rollback's dry run only looks: both of its jobs change something under dry_run=false alone.
   const back = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8');
   assert.match(back, /look=check\n {10}\[ "\$DRY_RUN" != false \] \|\| look=\n[^]*?remote rollback \$look "\$TO"/);

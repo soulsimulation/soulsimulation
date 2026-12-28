@@ -348,7 +348,8 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 The dry run asks the machine whether both builds are there and which build each world is pinned to, says so for each
 world, and changes nothing. It doesn't ask whether the old build can read a world: only the rollback itself does, and it
-leaves a world it can't take back as it is.
+leaves a world it can't take back as it is. Its last line is the command of the real rollback, but for the worlds' names,
+which the public log never shows: put in the same ones.
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps

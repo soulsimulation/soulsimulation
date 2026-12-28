@@ -102,6 +102,15 @@ jobs:
           # shellcheck disable=SC2086 # the worlds, one argument each
           bash v2/tools/ops/release/release.sh remote rollback $look "$TO" "$FROM" $WORLDS > "$RUNNER_TEMP/rollback.txt" 2>&1
           status=$?
+          # A dry run ends with the command of the real one, so nobody has to look it up in a hurry. This log is public:
+          # the worlds are not named in it.
+          if [ -n "$look" ]; then
+            if [ "$status" = 0 ] || grep -q '^refused: rollback\.would-stay: ' "$RUNNER_TEMP/rollback.txt"; then
+              echo "Nothing was changed. The real switch back: gh workflow run rollback-v2.yml --ref main -f target=production -f to=$TO -f from=$FROM -f worlds=\"<the same worlds>\" -f dry_run=false"
+            else
+              echo "Nothing was changed. A real switch back would stop here too; the lines above say why."
+            fi >> "$RUNNER_TEMP/rollback.txt"
+          fi
           cat "$RUNNER_TEMP/rollback.txt"
           { echo "rollback${look:+ (dry run)} exit $status"; echo '```'; cat "$RUNNER_TEMP/rollback.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
@@ -165,7 +174,7 @@ jobs:
         run: |
           set -o pipefail
           bash v2/tools/ops/release/release.sh remote reseed-undo "$RESEED" check 2>&1 | tee "$RUNNER_TEMP/undo.txt"
-          [ "$DRY_RUN" = false ] || { echo "a dry run: the pre-check alone, nothing was undone" | tee -a "$RUNNER_TEMP/undo.txt"; exit 0; }
+          [ "$DRY_RUN" = false ] || { echo "Nothing was changed. The real undo: gh workflow run rollback-v2.yml --ref main -f target=production -f reseed=$RESEED -f dry_run=false" | tee -a "$RUNNER_TEMP/undo.txt"; exit 0; }
           bash v2/tools/ops/release/release.sh remote reseed-undo "$RESEED" run 2>&1 | tee -a "$RUNNER_TEMP/undo.txt"
       - name: The undo's output
         if: always()
