@@ -2,11 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { ALONE } from './app-cdn.ts';
 import { IN_REACH, travels, worldArrivalPose } from './arrival-shot.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { godTourViews } from './world-env.ts';
 import { HEART, type HeartView } from './camera/heart.ts';
-import { loadHeart } from './camera/heart-load.ts';
+import { heartPiece, loadHeart } from './camera/heart-load.ts';
 import { WorldBroadcast } from './WorldBroadcast.ts';
 import { openingMove } from './WorldTour.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
@@ -43,7 +45,10 @@ const layer = {
 test('#11376: where the overview\'s own part has not come when the world\'s records have, a computer opens exactly as before, and that stands', async () => {
   const page = { ...layer }, open = (l: typeof layer, device: 'phone' | 'computer' = 'computer') => on(device, 2, '', () => worldArrivalPose(l, 16 / 9));
   const before = open(layer, 'phone'); assert.deepEqual(before.opening, { id: 'god:e_big', tour: true });
-  assert.deepEqual(open(page), before); await loadHeart();
+  assert.deepEqual(open(page), before);
+  // it fails twice: the page is not loaded anew for it, and who asks later gets it
+  const errors: Error[] = [], hook = registerHooks({ resolve(at, ctx, next) { if (at === './heart.ts' && errors.length < 2) { errors.push(new Error('offline')); throw errors.at(-1); } return next(at, ctx); } }), alive = setInterval(() => {}, 100);
+  try { await loadHeart(); assert.equal(errors.length, 2); assert.equal(heartPiece(), null); for (const e of errors) assert.ok((globalThis as unknown as Record<string, WeakSet<object>>)[ALONE].has(e)); await loadHeart(); } finally { hook.deregister(); clearInterval(alive); }
   assert.deepEqual(open(page), before, 'it does not change under a visitor'); assert.equal(open({ ...layer }).opening?.id, HEART, 'the next world has it');
 });
 
