@@ -1861,6 +1861,7 @@ impl Engine {
         let stood = match members.iter().any(|m| m.body == body) {
             true => None,
             // Read as it is read again to see whether they have moved: of one in a seat, where that seat is.
+            false if crate::l21_mut("widepose") => c.body(body).map(|b| b.pose.position),
             false => super::steps::stands_at(tree, &self.entries, c, body, now),
         };
         let Some(asm) = self.asm.as_mut() else {

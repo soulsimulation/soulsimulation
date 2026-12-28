@@ -246,7 +246,7 @@ impl Engine {
     ) -> Vec<(Id, Standing)> {
         let mine = self.activities.members(crew).unwrap_or(&[]);
         let build = super::steps::member_parent(tree, crew);
-        let keeps = |b: Id| build.is_some_and(|build| self.asked_aside.keeps_there(build, b, now));
+        let keeps = |b: Id| !crate::l21_mut("nokeeps") && build.is_some_and(|build| self.asked_aside.keeps_there(build, b, now));
         let moving = |a: &Id| {
             self.carries.contains_key(a)
                 || self.carry_landings.contains_key(a)
@@ -263,7 +263,7 @@ impl Engine {
                 .and_then(|a| holds_on(tree, a))
                 .is_some_and(|h| h.of(b).is_some())
         };
-        let lies = |b: Id| c.input(b).is_some_and(|i| i.stance == Stance::Lie);
+        let lies = |b: Id| !crate::l21_mut("nolies") && c.input(b).is_some_and(|i| i.stance == Stance::Lie);
         let site = super::goal_of(tree, crew).and_then(|(plan, _)| {
             let n = tree.node(tree.handle(plan)?)?;
             n.place().filter(|_| n.parent() == Some(ground))
@@ -285,7 +285,7 @@ impl Engine {
                 return None;
             }
             // As much room as each step of the crew keeps from them.
-            let beyond = super::carry_room::beyond(c, b)?;
+            let beyond = if crate::l21_mut("circle") { 0 } else { super::carry_room::beyond(c, b)? };
             let near = (mine.iter())
                 .map(|m| body_class(c, m.body).apart_mm(body_class(c, b.id)) * 1000)
                 .max();

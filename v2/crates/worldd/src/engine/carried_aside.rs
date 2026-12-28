@@ -344,7 +344,7 @@ impl Engine {
         }
         // A way it was on is over, or this would not be asked: with no other, the crew goes on with its ordinary part.
         a.way = None;
-        if a.went.len() < WALKS && a.looked.is_none_or(|t| now - t >= a.waits()) {
+        if a.went.len() < (if crate::l21_mut("aside1") { 1 } else if crate::l21_mut("aside99") { 99 } else { WALKS }) && a.looked.is_none_or(|t| now - t >= a.waits()) {
             a.looked = Some(now);
             let below = self.beneath(tree, &b.runner.controller, crew, now);
             let members = self.activities.everyone(parent).unwrap_or_default();

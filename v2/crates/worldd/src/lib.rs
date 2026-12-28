@@ -78,3 +78,9 @@ pub mod view_out;
 pub mod views;
 pub mod words;
 pub mod worn;
+
+/// Scratch: whether this run leaves the rule `what` out.
+pub fn l21_mut(what: &str) -> bool {
+    static ON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ON.get_or_init(|| std::env::var("L21_MUT").unwrap_or_default()) == what
+}

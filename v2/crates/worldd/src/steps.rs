@@ -1350,7 +1350,7 @@ fn i9306_a_late_unnamed_bystander_is_watched_from_the_first_set_down() {
 
 /// Moving a little within the blocked route does not open it.
 fn retry_after_clearance(was: Vec3, now: Option<Vec3>, clear: impl FnOnce() -> bool) -> bool {
-    now.is_none_or(|at| apart(was, at) >= HELD_CLEAR) && clear()
+    !crate::l21_mut("nowalkon") && now.is_none_or(|at| apart(was, at) >= HELD_CLEAR) && clear()
 }
 
 #[test]
@@ -1401,7 +1401,7 @@ pub(super) enum Stalled {
 
 pub(super) fn led_stalled(since: Micros, now: Micros) -> Stalled {
     match now - since {
-        t if t >= LED_GIVEN_UP => Stalled::GivenUp,
+        t if t >= LED_GIVEN_UP && !crate::l21_mut("nogiveup") => Stalled::GivenUp,
         t if t >= LED_SAID => Stalled::Said,
         _ => Stalled::Going,
     }
@@ -2601,7 +2601,7 @@ impl Engine {
     ) -> Vec<(Id, Vec3)> {
         let part = self.carries.get(&crew).map(|k| k.board);
         let found = part.map(|p| self.asked_aside.take_found(parent, p));
-        if reason.tested.is_some() {
+        if reason.tested.is_some() || crate::l21_mut("noleft") {
             return Vec::new();
         }
         let mut who = found.unwrap_or_default();
@@ -6517,7 +6517,7 @@ impl Engine {
                         let stands = spread(load, (at, world.rot.then(turn).ok()?))?;
                         Some(shuts_in(stands, spread(load, (p.position, p.orientation))?))
                     };
-                    *last = shut() != Some(true);
+                    *last = crate::l21_mut("noshut") || shut() != Some(true);
                 }
             }
             stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
@@ -6574,7 +6574,7 @@ impl Engine {
                 who.is_some_and(|who| self.asked_aside.remains_there(build, who))
             };
             let open = |place: u64| lies(place).filter(|_| !shut(&place));
-            if needs.is_some()
+            if !crate::l21_mut("nohold") && needs.is_some()
                 && let Some(left) = ready.keys().find(|k| shut(k))
                 && let Some(said) = asm.skipped(plan, *left)
                 && (asm.structure().hands_to_brace(tree, plan, slot, open, ours)).is_none()

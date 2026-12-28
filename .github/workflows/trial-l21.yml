@@ -1,0 +1,34 @@
+# Trial, never merged: rows of joined builds with one rule left out.
+name: trial l21
+on: { push: { branches: [trial/l21-left] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-left, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [ { name: nleft, rows: '-:2:i11082_a_shade_goes_up_where_one_who_says_nothing,i11082_a_shade_goes_up_round_one_who_stays,i11635 noleft:2:i11082_a_shade_goes_up_where_one_who_says_nothing,i11082_a_shade_goes_up_round_one_who_stays,i11635' }, { name: nside, rows: '-:1:variant_12_two_stand_at_its_side_with_no noshut:1:variant_12_two_stand_at_its_side_with_no' }, { name: units, rows: '-:4:units' }, { name: wait, rows: '-:4:member_wait::' }, { name: nhands, rows: '-:1:i11082_a_shade_waits_for_two noleft:1:i11082_a_shade_waits_for_two' }, { name: shades, rows: '-:3:i11082_a_shade,i11082_a_long' } ]
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          red=0; cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          rustup component add rustfmt > /dev/null 2>&1; cargo fmt; echo "== FMT"; git diff; echo "== FMT END"
+          for x in ${{ matrix.rows }}; do
+            IFS=: read -r m j r <<< "${x//::/;;}"; r=${r//;;/::}; [ "$m" = - ] && m=; I=; case "$r" in variant_*|i9142_six_*|*_bay*|*row_comes*|*but_for*) I=--include-ignored;; esac
+            [ "$r" = clean ] && { rustup component add clippy; git checkout -q -- .; cargo fmt --check || red=1; cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tail -80; [ "${PIPESTATUS[0]}" = 0 ] || red=1; continue; }
+            case "$r" in layout_*) echo "deck_single 6 ${r#layout_}" > $PWD/lay.txt; SERVED_ECHO=1 PARTS_ANYWHERE=$PWD/lay.txt PARTS_AT_ONCE=1 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > row.log 2>&1 || red=1; grep -aE '^test result|^ROW|panicked at|anywhere-|L21DBG' row.log | sed -E 's/Bytes\(\[[0-9, ]*\]\), //g; s/scope: Scope\(\[[0-9, ]*\]\), //g' | awk '!s[$0]++' | cut -c1-1500 | tail -1500; continue;; esac
+            [ "$r" = units ] && { cargo test -p worldd --lib --locked -- steps:: route:: carried_aside asks_aside carry_room raise:: backs_out quiet fit_room lift_room holding_stance lowering:: assembly:: > row.log 2>&1 || red=1; grep -aE '^test result|FAILED|panicked at' -A3 row.log || grep -aE '^error' -A14 row.log | head -80; continue; }
+            L21_MUT=$m cargo test -p worldd --test edit_served --locked -- $I --nocapture --test-threads=$j ${r//,/ } > row.log 2>&1 || { [ -n "$m" ] || red=1; }
+            echo "== $x $(date +%T)"; grep -aE "^test result|panicked at" -A2 row.log | cut -c1-900 || true
+            awk '/^test .* \.\.\. /{t=$2} /L21DBG leave/{sub(/.*L21DBG leave/,""); k=t; n[k]++; w[k]=$0} END{for(k in n) print "LEFT",k,n[k],w[k]}' row.log
+            echo "-- failed"; sed -n '/^failures:$/,$p' row.log | grep -aE '^    [a-z_0-9:]+$' | sort -u || true
+            case "${{ matrix.name }}" in three|n*|d*|bay*|rows|wait) ;; *) false;; esac && { grep -a '^L21DBG' row.log | sed -E 's/scope: Scope\(\[[0-9, ]*\]\), //g' | awk '{k=$0; sub(/ t [0-9]+/,"",k)} !s[k]++' | head -400 | cut -c1-700; { awk "/^STORY/ { k=substr(\$0,14); if (s[k]++) next } /L21DBG/ { if (n++ > 1500) next } 1" row.log; } | grep -avE "^start-up|^worldd: |^places|^walk points|souls:order |10=1:" | cut -c1-600 | tail -60; } || true
+          done; exit $red

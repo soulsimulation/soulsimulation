@@ -314,6 +314,51 @@ struct Seeded {
     wall: Name,
 }
 
+thread_local! { static STORY: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; }
+
+fn story_shown(v: &Value) -> String {
+    if let Ok(id) = replica::effects::read_id(v) {
+        return replica::world_model::show(id);
+    }
+    match v {
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        Value::Text(t) => t.as_str().to_owned(),
+        Value::Uint(n) => n.to_string(),
+        Value::Map(m) => m.iter().map(|(k, v)| format!("{k}={}", story_shown(v))).collect::<Vec<_>>().join(" "),
+        Value::Array(a) => format!("[{}]", a.iter().map(story_shown).collect::<Vec<_>>().join(",")),
+        v => format!("{v:?}"),
+    }
+}
+
+fn story_of(dir: &Path) {
+    let Ok(log) = std::fs::read(dir.join("log")) else { return };
+    let Ok(log) = sim::log::recover(&log) else { return };
+    for r in log.records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        let Ok(p) = replica::effects::Part::read(r) else { continue };
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                let n = ev.name.as_str();
+                if ["carry-grips", "step", "words", "walk-", "order-input", "souls:placed", "souls:changed", "light-changed", "new-day", "weather"].iter().any(|x| n.contains(x) && n != "souls:step-aside") { continue }
+                let f: Vec<_> = ev.fields.iter().map(|(k, v)| format!("{k}={}", story_shown(v))).collect();
+                eprintln!("STORY {:.1} {} {n} {}", e.envelope.at as f64 / 1e6, replica::world_model::show(e.envelope.node), f.join(" "));
+            }
+        }
+    }
+}
+
+fn story_hook(dir: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    STORY.with(|s| *s.borrow_mut() = Some(dir.to_owned()));
+    ONCE.call_once(|| {
+        let was = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |i| {
+            was(i);
+            let dir = STORY.try_with(|s| s.borrow_mut().take()).ok().flatten();
+            if let Some(dir) = dir { story_of(&dir) }
+        }));
+    });
+}
+
 /// `worldd seed` from the facts `text`, with `souls` Souls 2 m apart along x from (x m, z m).
 fn seed(d: &Path, text: &str, souls: u64, at: (i64, i64)) -> Seeded {
     seed_entries(d, text, souls, at, None)
@@ -388,6 +433,7 @@ fn seed_by(
         .unwrap()
         .try_into()
         .unwrap();
+    story_hook(&dir);
     Seeded {
         dir,
         souls: (1..=souls)

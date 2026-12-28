@@ -299,7 +299,9 @@ fn comes_up_first(
         }
     }
     if let (Some(Some(Past::Round(Still::OnAStool))), Some((dx, dz))) = (built, stand.last()) {
-        ops.push(loose("eden:stool", dx + 200, dz - 2_700, 0, ops.len() + 1));
+        let moved = std::env::var("L21_MUT").ok().and_then(|v| { let (x, z) = v.strip_prefix('s')?.split_once('_')?; Some((x.parse::<i64>().ok()?, z.parse::<i64>().ok()?)) });
+        let (sx, sz) = moved.map_or((dx + 200, dz - 2_700), |(x, z)| (dx + x, dz + z));
+        ops.push(loose("eden:stool", sx, sz, 0, ops.len() + 1));
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {

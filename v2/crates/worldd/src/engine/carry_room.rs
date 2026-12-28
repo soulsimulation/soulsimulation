@@ -31,7 +31,7 @@ pub(super) fn beyond(c: &Controller, body: &Body) -> Option<i64> {
     let half = height / 2 - build.size.radius_mm() * 1000;
     Some(match (body.pose.frame.slot.is_some(), lies) {
         (true, true) => height,
-        (true, false) => height / 2,
+        (true, false) => if crate::l21_mut("wide") || crate::l21_mut("widepose") { height } else { height / 2 },
         (false, true) => c.lies_along(body).map_or(height, |_| half.max(0)),
         (false, false) => 0,
     })
@@ -647,7 +647,8 @@ fn goes_off(tree: &Tree, carry: &Carry, [from, to]: [Sample; 2], body: Path) -> 
         Some((hangs, sweeps))
     };
     let room = body.size.radius_mm() * 1000 + body.length;
-    carry.hoist.is_none()
+    !crate::l21_mut("nogoesoff")
+        && carry.hoist.is_none()
         && body.feet[1] == place
         && hangs_and_sweeps().is_some_and(|(hangs, sweeps)| only_behind(&hangs, &sweeps, room))
 }

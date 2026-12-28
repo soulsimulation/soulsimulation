@@ -332,6 +332,9 @@ impl Engine {
         self.asked_aside
             .0
             .retain(|(build, id), w| *build != parent || w.is_there(b, *id, now));
+        if crate::l21_mut("noask") {
+            return;
+        }
         // Who said that it stays is moved for nobody's walk either, and the builders walk past it.
         let said = self.asked_aside.0.iter();
         let said =
@@ -471,7 +474,7 @@ impl Engine {
             }
             // Its agent ended the walk with no answer: it is led on. Where no way was found it is tried less often.
             let again = if up && !b.broke_lead(by) { LEADS } else { ASKS };
-            if at != At::Nothing || !had || way.led.is_some_and(|at| now - at < again) {
+            if crate::l21_mut("nolead") || at != At::Nothing || !had || way.led.is_some_and(|at| now - at < again) {
                 continue;
             }
             way.led = Some(now);
