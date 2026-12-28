@@ -1,0 +1,296 @@
+# Trial, never merged.
+name: trial l26 last-n
+on: { push: { branches: [trial/l26-last-n] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-last-n, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB up"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/forty.rows <<'ROWS'
+          deck_single 6 1
+          deck_single 6 2
+          deck_single 6 3
+          deck_single 6 4
+          deck_single 6 5
+          deck_single 6 6
+          deck_single 6 7
+          deck_single 6 8
+          deck_single 6 9
+          deck_single 6 10
+          deck_single 6 11
+          deck_single 6 12
+          deck_single 6 13
+          deck_single 6 14
+          deck_single 6 15
+          deck_single 6 16
+          deck_single 6 17
+          deck_single 6 18
+          deck_single 6 19
+          deck_single 6 20
+          deck_single 6 21
+          deck_single 6 22
+          deck_single 6 23
+          deck_single 6 24
+          deck_single 6 25
+          deck_single 6 26
+          deck_single 6 27
+          deck_single 6 28
+          deck_single 6 29
+          deck_single 6 30
+          deck_single 6 31
+          deck_single 6 32
+          deck_single 6 33
+          deck_single 6 34
+          deck_single 6 35
+          deck_single 6 36
+          deck_single 6 37
+          deck_single 6 38
+          deck_single 6 39
+          deck_single 6 40
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          PARTS_ANYWHERE=/tmp/forty.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > forty.log 2>&1 || true
+          grep -a "^ROW" forty.log | awk '{split($0,a," "); print a[5] "\t" $0}' | sort -n | cut -f2- | awk '{$2=$5-1; print}' | sed "s/^ROW/up ROW/"
+          echo "== LOG up"; grep -avE "^start-up|^walk points" forty.log | cut -c1-420 | sed "s/^/up /" | tail -12000
+  down1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB down1"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/down.rows <<'ROWS'
+          deck_single 6 1
+          deck_single 6 4
+          deck_single 6 7
+          deck_single 6 10
+          deck_single 6 13
+          deck_single 6 16
+          deck_single 6 19
+          deck_single 6 22
+          deck_single 6 25
+          deck_single 6 28
+          deck_single 6 31
+          deck_single 6 34
+          deck_single 6 37
+          deck_single 6 40
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(cargo test -p worldd --test edit_served --locked --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              if l[0]=="{":
+                  d=json.loads(l)
+                  if d.get("executable") and d["target"]["name"]=="edit_served": print(d["executable"])' | tail -1); echo "binary $B"; cd crates/worldd
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' "$(cut -d' ' -f3 <<<"$l")" "$l"; done < /tmp/down.rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; f=/tmp/down.$n; DOWN_ROW="${1#*$'\t'}" timeout 1500 "$B" --nocapture --ignored storeys_down::down_row > $f 2>&1; c=$?
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | complete $([ $c = 0 ] && echo yes || echo no) | out $(grep -ac '^tick [0-9]* OUT' $f) lies $(grep -ac '^tick [0-9]* LIES' $f) of $(grep -a '^START' $f | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' $f | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' $f) | $(grep -a '^RESULT' $f | head -1 | cut -c1-500) | $(grep -aE 'panicked' -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table | sed 's/^ROW/down ROW/'
+          for f in /tmp/down.*[0-9]; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-420 | tail -500; done
+  down2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB down2"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/down.rows <<'ROWS'
+          deck_single 6 2
+          deck_single 6 5
+          deck_single 6 8
+          deck_single 6 11
+          deck_single 6 14
+          deck_single 6 17
+          deck_single 6 20
+          deck_single 6 23
+          deck_single 6 26
+          deck_single 6 29
+          deck_single 6 32
+          deck_single 6 35
+          deck_single 6 38
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(cargo test -p worldd --test edit_served --locked --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              if l[0]=="{":
+                  d=json.loads(l)
+                  if d.get("executable") and d["target"]["name"]=="edit_served": print(d["executable"])' | tail -1); echo "binary $B"; cd crates/worldd
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' "$(cut -d' ' -f3 <<<"$l")" "$l"; done < /tmp/down.rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; f=/tmp/down.$n; DOWN_ROW="${1#*$'\t'}" timeout 1500 "$B" --nocapture --ignored storeys_down::down_row > $f 2>&1; c=$?
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | complete $([ $c = 0 ] && echo yes || echo no) | out $(grep -ac '^tick [0-9]* OUT' $f) lies $(grep -ac '^tick [0-9]* LIES' $f) of $(grep -a '^START' $f | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' $f | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' $f) | $(grep -a '^RESULT' $f | head -1 | cut -c1-500) | $(grep -aE 'panicked' -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table | sed 's/^ROW/down ROW/'
+          for f in /tmp/down.*[0-9]; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-420 | tail -500; done
+  down3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB down3"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/down.rows <<'ROWS'
+          deck_single 6 3
+          deck_single 6 6
+          deck_single 6 9
+          deck_single 6 12
+          deck_single 6 15
+          deck_single 6 18
+          deck_single 6 21
+          deck_single 6 24
+          deck_single 6 27
+          deck_single 6 30
+          deck_single 6 33
+          deck_single 6 36
+          deck_single 6 39
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(cargo test -p worldd --test edit_served --locked --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              if l[0]=="{":
+                  d=json.loads(l)
+                  if d.get("executable") and d["target"]["name"]=="edit_served": print(d["executable"])' | tail -1); echo "binary $B"; cd crates/worldd
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' "$(cut -d' ' -f3 <<<"$l")" "$l"; done < /tmp/down.rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; f=/tmp/down.$n; DOWN_ROW="${1#*$'\t'}" timeout 1500 "$B" --nocapture --ignored storeys_down::down_row > $f 2>&1; c=$?
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | complete $([ $c = 0 ] && echo yes || echo no) | out $(grep -ac '^tick [0-9]* OUT' $f) lies $(grep -ac '^tick [0-9]* LIES' $f) of $(grep -a '^START' $f | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' $f | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' $f) | $(grep -a '^RESULT' $f | head -1 | cut -c1-500) | $(grep -aE 'panicked' -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table | sed 's/^ROW/down ROW/'
+          for f in /tmp/down.*[0-9]; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-420 | tail -500; done
+  six:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB six"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(ls -t target/debug/deps/edit_served-* | grep -v '\.' | head -1); cd crates/worldd
+          one() { f=/tmp/six.$(tr -c 'a-z0-9_\n' _ <<<"$1"); "$B" --nocapture --ignored --exact "$1" > $f 2>&1; c=$?
+            echo "six ROW $1 | complete $([ $c = 0 ] && echo yes || echo no) | $(grep -a '^RESULT' $f | tail -1 | cut -c1-400) | $(grep -a panicked -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          B=$OLDPWD/$B; export -f one; export B; "$B" --list --ignored 2>/dev/null | sed -n 's/^\(storeys_down::i9142_six[a-z_0-9]*\): test$/\1/p' | xargs -P 4 -I{} bash -c 'one "$1"' _ {} | tee /tmp/table || true
+          for f in /tmp/six.*; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-400 | tail -900; done
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB rows"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cat > /tmp/few.rows <<'ROWS'
+          deck_single 4 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 5 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          ROWS
+          cat > /tmp/eight.rows <<'ROWS'
+          deck_single 6 beam_1_high_l:-5012,1481,90000 beam_1_high_r:5495,4647,330000 beam_1_low_l:-6234,-1403,240000 beam_1_low_r:1053,6141,255000 frame_1:2729,3153,30000 frame_2:-3294,5871,195000 joist_1_1:7424,-5331,300000 joist_1_2:684,-5293,225000 joist_1_3:4672,7292,15000 joist_1_4:-7844,-6208,210000 joist_1_5:1209,-4452,60000 sheet_1_1:4733,-414,30000 sheet_1_2:6219,-3440,0
+          deck_single 6 beam_1_high_l:7890,6808,225000 beam_1_high_r:5559,1272,45000 beam_1_low_l:-4527,2127,225000 beam_1_low_r:6307,-5147,285000 frame_1:2767,3033,180000 frame_2:3237,-3402,330000 joist_1_1:-7846,7176,345000 joist_1_2:-7711,-897,165000 joist_1_3:-2027,3512,225000 joist_1_4:7872,4253,240000 joist_1_5:-7513,4125,0 sheet_1_1:-7570,2111,90000 sheet_1_2:-4992,6715,60000
+          deck_single 6 beam_1_high_l:4146,-6318,135000 beam_1_high_r:4525,-4008,105000 beam_1_low_l:2236,6520,225000 beam_1_low_r:-6455,6209,15000 frame_1:5262,1442,60000 frame_2:511,6554,315000 joist_1_1:-7162,-4378,300000 joist_1_2:7726,4293,240000 joist_1_3:4089,-3220,15000 joist_1_4:6449,-2352,30000 joist_1_5:-3793,-2528,105000 sheet_1_1:3092,-7832,225000 sheet_1_2:-5792,-91,75000
+          deck_single 6 beam_1_high_l:-4757,-3708,225000 beam_1_high_r:-3315,7757,15000 beam_1_low_l:-4630,3377,255000 beam_1_low_r:-4806,-1886,255000 frame_1:-7606,4100,300000 frame_2:1574,-6028,165000 joist_1_1:2255,-3602,135000 joist_1_2:441,5497,285000 joist_1_3:-2631,-2995,150000 joist_1_4:-5047,4494,150000 joist_1_5:7778,-2151,60000 sheet_1_1:6235,7686,315000 sheet_1_2:6833,2735,165000
+          deck_single 6 beam_1_high_l:2076,7514,345000 beam_1_high_r:4477,-4203,240000 beam_1_low_l:5091,-7244,60000 beam_1_low_r:-4439,5704,345000 frame_1:-5649,-1888,45000 frame_2:-5828,2188,225000 joist_1_1:7467,5810,195000 joist_1_2:-1978,4221,30000 joist_1_3:-7808,6793,105000 joist_1_4:3317,2017,75000 joist_1_5:7897,-3883,150000 sheet_1_1:6071,3600,75000 sheet_1_2:-297,-6960,330000
+          deck_single 6 beam_1_high_l:5253,957,120000 beam_1_high_r:1240,-7429,135000 beam_1_low_l:-4055,3551,105000 beam_1_low_r:7301,-1693,120000 frame_1:-7841,7310,90000 frame_2:-4604,960,60000 joist_1_1:1985,-3209,345000 joist_1_2:4926,-4311,300000 joist_1_3:-2098,-3294,210000 joist_1_4:-7818,-6096,165000 joist_1_5:-3559,4674,165000 sheet_1_1:7844,-6167,180000 sheet_1_2:-6294,-1460,315000
+          deck_single 6 beam_1_high_l:-5352,786,135000 beam_1_high_r:-3268,7348,60000 beam_1_low_l:4302,3748,270000 beam_1_low_r:-979,4634,75000 frame_1:7911,2157,45000 frame_2:4778,5456,15000 joist_1_1:-6032,7989,270000 joist_1_2:-3469,-1611,210000 joist_1_3:-6205,-4441,90000 joist_1_4:3329,-5462,270000 joist_1_5:1070,-7450,150000 sheet_1_1:-18,-4241,105000 sheet_1_2:6864,-2448,180000
+          deck_single 6 beam_1_high_l:5646,2991,15000 beam_1_high_r:-4399,1686,285000 beam_1_low_l:5086,5435,75000 beam_1_low_r:-4645,-2732,60000 frame_1:6900,-3793,105000 frame_2:-3784,7473,45000 joist_1_1:-6645,5952,105000 joist_1_2:4553,-3942,90000 joist_1_3:-1114,-4032,90000 joist_1_4:5845,7905,195000 joist_1_5:1107,4871,90000 sheet_1_1:-7913,-2006,15000 sheet_1_2:3055,3652,45000
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -220; exit 1; }
+          t() { n=$1; shift; cargo test -p worldd --test edit_served --locked -- --nocapture "$@" > $n.log 2>&1 && echo "== $n ok" || echo "== $n RED"; grep -aE "^test result|^test .*(FAILED|ok)$|panicked" -A1 $n.log | cut -c1-600 | head -60; }
+          t own --test-threads=3 i11574
+          for k in few eight; do
+          PARTS_ANYWHERE=/tmp/$k.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > $k.log 2>&1 || true
+          grep -a "^ROW" $k.log | sort -t' ' -k2n | sed "s/^ROW/$k ROW/"; done
+          for k in own few eight; do echo "== LOG $k"; grep -avE "^start-up|^walk points" $k.log | cut -c1-420 | sed "s/^/$k /" | tail -6000; done
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB checks"
+          cd v2
+          cargo fmt --all -- --check > fmt.log 2>&1 && echo "== FMT clean" || { echo "== FMT differs"; head -c 9000 fmt.log; }
+          cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings > clippy.log 2>&1 && echo "== CLIPPY ok" || { echo "== CLIPPY RED"; grep -aE '^(error|warning)' -A14 clippy.log | head -200; }
