@@ -302,7 +302,7 @@ export class WorldEntityLayer {
   /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
   private groundStep(until: number) {
     const far = this.far; if (!far || !this.streamEyeSet) return;
-    if (this.landChanged.size) { const tiles = this.landChanged; this.landChanged = new Set(); this.rebuildTerrain(tiles); this.groundChanges.count++; return; }
+    if (this.landChanged.size) { const tiles = this.landChanged; this.landChanged = new Set(); this.layGround({ land: true, tiles }); this.groundChanges.count++; return; }
     // the tiles are asked for before the square is drawn from them, and kept as long as it can be drawn
     if (this.land) this.land.want(far.wanted(this.streamEye, this.perM, EVERY));
     const made = this.groundMade, wanted = far.wanted(this.streamEye, this.perM, made.size ? { has: (k) => this.sectors.has(k) || made.has(k) } : this.sectors), want = new Set(wanted);
@@ -800,7 +800,7 @@ export class WorldEntityLayer {
     if (retargeted.size) for (const e of m.entities.values()) if (!upserted.has(e.id) && retargeted.has(e.def)) queue.push({ id: e.id, ease: false });
     if (lit) this.lightSeq++;
     if (delta.defs.some((d) => m.defs.get('sha:' + d.hash) === (d as unknown)) || retargeted.size || groundChanged || stateChanged || constantsChanged) changed = true;
-    if (groundChanged) { this.rebuildTerrain(); this.rebuildWater(); this.buildHorizon(); this.sites.refreshAll(true); } else if (paletteChanged) { this.rebuildTerrain(); this.buildHorizon(); }
+    if (groundChanged) { this.layGround({ land: true, water: true, horizon: true }); this.sites.refreshAll(true); } else if (paletteChanged) this.layGround({ land: true, horizon: true });
     const seen = new Set<string>();
     for (let i = 0; i < queue.length;) {
       const until = performance.now() + RESYNC_SLICE_MS;
@@ -1020,8 +1020,8 @@ export class WorldEntityLayer {
       if (!lit) lit = d.diff.upserts.some(e => this.model!.subtree(e.id).some(id => this.lit(id)));
       if (lit) this.lightSeq++;
       if ((d.diff as { constants?: WorldModel['constants'] }).constants) this.model.constants = (d.diff as { constants?: WorldModel['constants'] }).constants!;   // GOD-ENV: the world grew
-      if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.rebuildTerrain(new Set(d.diff.tiles)); this.rebuildWater(); if (grew) this.buildHorizon(); }
-      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
+      if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.layGround({ land: true, tiles: new Set(d.diff.tiles), water: true, horizon: grew }); }
+      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) this.layGround({ land: true, horizon: true }); }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       if (d.diff.removes.length) dropLate(() => [...this.model!.entities.values()].map((e) => this.model!.resolvedDef(e.def)));   // first: their places are for what comes in this diff
       if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
@@ -1048,6 +1048,24 @@ export class WorldEntityLayer {
     }
   }
   private drawAgain() { for (const [id, u] of this.undrawn) { const e = this.model?.entities.get(id); if (!e) this.undrawn.delete(id); else if (this.now >= u.at) this.tryDraw(e, false, true); } }
+
+  /** Ground that could not be drawn when it changed: which of it, what lies on which tiles, how often it was tried, and when it
+   *  is tried again (Infinity: not until the ground changes). The model has the new ground by then, so nothing else asks for it. */
+  private groundLeft: { land: boolean; water: boolean; horizon: boolean; tiles: Set<string>; n: number; at: number } | null = null;
+  /** The model's ground has changed: draws what is named of it, each by itself, with what was left before. What cannot be drawn
+   *  keeps nothing else of the change waiting; it is tried again a few times, longer and longer after. */
+  private layGround(what: { land?: boolean; water?: boolean; horizon?: boolean; tiles?: Set<string> }, tried = 0) {
+    const was = this.groundLeft, tiles = new Set([...was?.tiles ?? [], ...what.tiles ?? []]), whole = was?.land || !what.tiles;
+    const due = { land: !!(was?.land || what.land), water: !!(was?.water || what.water), horizon: !!(was?.horizon || what.horizon) };
+    const draws = { land: () => { this.rebuildTerrain(whole ? undefined : tiles); if (whole && tiles.size) this.settle(tiles); }, water: () => { this.rebuildWater(); }, horizon: () => this.buildHorizon() };
+    this.groundLeft = null;
+    for (const part of ['land', 'water', 'horizon'] as const) if (due[part]) try { draws[part](); due[part] = false; } catch (error) { this.stats.lastError = `ground, ${part}: ${String(error)}`; }
+    if (!due.land && !due.water && !due.horizon) return;
+    const n = tried + 1; this.groundLeft = { ...due, tiles: due.land ? tiles : new Set(), n, at: n < 5 ? this.now + 500 * 2 ** (n - 1) : Infinity };
+    if (n >= 5) console.warn(`the ground could not be drawn, not tried again until it changes: ${this.stats.lastError}`);
+  }
+  /** What was left, on the ground as it is by now. It is the present's: looking back, or on the way from there, it waits. */
+  private groundAgain() { const left = this.groundLeft!; if (this.now >= left.at && this.pastUpTo === Infinity && !this.back && !this.groundComes && !this.building && !this.filling) this.layGround({}, left.n); }
 
   /** E-life B7: god things that follow a native engine entity of the same name (a god balloon flying as its native ride,
    *  server god/rides.ts): world position from the recording, or none (back at its own pose). */
@@ -1318,6 +1336,7 @@ export class WorldEntityLayer {
     if (!this.active) return;
     this.sites.update(nowMs);
     if (this.undrawn.size) this.drawAgain();
+    if (this.groundLeft) this.groundAgain();
     if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
@@ -1947,7 +1966,7 @@ export class WorldEntityLayer {
     for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
     if (this.horizon) { this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); this.horizon = null; }
-    this.active = false; this.model = null;
+    this.active = false; this.model = null; this.groundLeft = null;
   }
 
   // ---------- terrain ----------
@@ -1999,14 +2018,14 @@ export class WorldEntityLayer {
   /** `tiles` null: on the square whose pictures were made beforehand (`layAhead`). What waits for its turn to be drawn (`streamStep`) comes on the new ground by itself. */
   /** What lies on these tiles is laid on them again. What is not drawn yet comes later, a few ms a frame, on the ground as it is then: from
    *  the queue (`streamStep`), or, while the page fills in, from the fill, which draws all that its list has before it ends. */
-  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = this.drawn.get(e.id)?.world; if (world === undefined && (this.filling || this.streamQueued.has(e.id))) continue; this.draw(e, false, !!world && this.reaches(e, tiles)); } }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = this.drawn.get(e.id)?.world; if (world === undefined && (this.filling || this.streamQueued.has(e.id))) continue; this.tryDraw(e, false, this.undrawn.has(e.id) || !!world && this.reaches(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
   private *farSteps(onlyTiles: Set<string> | undefined, from: readonly (readonly number[])[]): Generator<void, Set<string> | null> {
     if (!this.farGroundOn()) { this.dropFar(); return null; }
     if (!farGround) { // a world that grew large while it was open: whole until the file is here
-      const m = this.model; void loadFarGround().then((got) => { if (got && m && this.model === m && !this.far && !this.building) this.rebuildTerrain(); });
+      const m = this.model; void loadFarGround().then((got) => { if (got && m && this.model === m && !this.far && !this.building) this.layGround({ land: true }); });
       return null;
     }
     if (!onlyTiles) this.dropGroundWork(); else for (const k of new Set([...onlyTiles].map(squareOf))) { if (this.groundWork?.key === k) this.dropWork(); this.dropMade(k); } // begun on the old ground
@@ -2190,7 +2209,7 @@ export class WorldEntityLayer {
     if (land !== this.land) { this.groundMaker?.drop(); this.landFrom(land); this.groundShown = land ? null : to as Heights; this.dropFar(); }
     const next = new Terrain({ ...m.ground(), extent: [...extent] as Ground['extent'] }); fixTerrain(next, to); m.terrain = next;
     (m.constants as { extent: number }).extent = Math.max(extent[2] - extent[0], extent[3] - extent[1]);
-    this.rebuildTerrain(); this.buildHorizon(); this.rebuildWater(); this.groundChanges.count++;
+    this.layGround({ land: true, water: true, horizon: true }); this.groundChanges.count++;
     // what was laid where there was no ground yet lies on it now
     const [x0, z0, x1, z1] = this.tileRange(), fresh = new Set<string>(); for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (x < had[0] || x > had[2] || z < had[1] || z > had[3]) fresh.add(`${x},${z}`);
     if (fresh.size) this.settle(fresh); this.sites.refreshAll(true);
