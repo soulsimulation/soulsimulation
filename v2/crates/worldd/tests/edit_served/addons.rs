@@ -155,29 +155,29 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
         let args = ["--ahead", &rule, "--from", "2026-12-31", "--days", days];
         addon(&w.dir, &args)
     };
-    let said = |by_chance: bool, first: &str, second: &str| {
+    let two_days = |by_chance: bool, first: &str, second: &str| {
         Ok(format!(
             r#"{{"by_chance":{by_chance},"days":{{"2026-12-31":{first},"2027-01-01":{second}}}}}"#
         ))
     };
     let rain = "[0,0,0,0,0,0,0,0,0,2,0,0]";
-    assert_eq!(ahead(ANSWERS, "2"), said(false, rain, rain));
+    assert_eq!(ahead(ANSWERS, "2"), two_days(false, rain, rain));
     assert_eq!(
         ahead(&[0x42, 0], "2"),
-        said(false, "null", "null"),
+        two_days(false, "null", "null"),
         "left to the core"
     );
     // The seed's last bit: `i64.load` of the input's last word, `i64.and 1`.
     let by_seed = [0x41, 0, 0x29, 3, 48, 0x42, 1, 0x83];
-    assert_eq!(ahead(&by_seed, "2"), said(true, rain, rain));
+    assert_eq!(ahead(&by_seed, "2"), two_days(true, rain, rain));
     // Rain only while a word at 1024 is 0, which it then sets: it is 0 again the next day.
     let keeps = [
         0x41, 0, 0x29, 3, 0x80, 8, 0x41, 0, 0x42, 1, 0x37, 3, 0x80, 8, 0x50, 0xad,
     ];
-    assert_eq!(ahead(&keeps, "2"), said(false, rain, rain));
+    assert_eq!(ahead(&keeps, "2"), two_days(false, rain, rain));
     // Rain only when it does not get 16 pages of memory more.
     let grows = [0x41, 16, 0x40, 0, 0x41, 0x7f, 0x46, 0xad];
-    assert_eq!(ahead(&grows, "2"), said(false, rain, rain));
+    assert_eq!(ahead(&grows, "2"), two_days(false, rain, rain));
     // It fails in 2026, which no check of 2027 sees: that day says why.
     let late = [
         0x41, 0, 0x29, 3, 24, 0x42, 0xea, 0x0f, 0x51, 0x04, 0x40, 0, 0x0b, 0x42, 1,
@@ -185,10 +185,7 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = ahead(&late, "2").unwrap();
     println!("{line}");
     assert!(line.contains(r#""2026-12-31":"hatch-trapped"#), "{line}");
-    assert!(
-        line.contains(&format!(r#""2027-01-01":{rain}"#)),
-        "{line}"
-    );
+    assert!(line.contains(&format!(r#""2027-01-01":{rain}"#)), "{line}");
     for (body, days, why) in [
         (LOOPS, "2", "hatch-"),
         (ANSWERS, "401", "--days: 1 to 400"),
