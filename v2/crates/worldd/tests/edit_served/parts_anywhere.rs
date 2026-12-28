@@ -55,7 +55,12 @@ impl Crew {
     /// As tall as said, from [`STARTS`], all at once.
     pub(super) fn of(tall: Vec<i64>) -> Self {
         Crew {
-            from: STARTS[..tall.len()].to_vec(),
+            from: (0..tall.len())
+                .map(|k| {
+                    let ((x, z), out) = (STARTS[k % 6], 2_700 * (k / 6) as i64);
+                    (x, z - out)
+                })
+                .collect(),
             after: vec![0; tall.len()],
             env: Vec::new(),
             tall,
@@ -424,7 +429,7 @@ pub(super) fn goes_up_beside(
                 .filter(|k| in_slot(t, site, *k).is_some())
                 .count();
             if now != set {
-                eprintln!("{tag}: {s} s {now} of {of} set");
+                let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");
                 longest = longest.max((tick - last) * TICK_US / 1_000_000);
                 (set, last) = (now, tick);
             }

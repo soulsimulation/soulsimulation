@@ -10845,6 +10845,7 @@ impl Clock {
             let forms = &self.forms.forms;
             let tree = self.replica.tree();
             e.those_asked(|body| (forms.running(body), forms.is_down(tree, body)));
+            let pass_began = std::time::Instant::now();
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -10860,6 +10861,7 @@ impl Clock {
                 },
                 &place_walks,
             );
+            eprintln!("worldd: DBGM {} {}", pass_began.elapsed().as_micros(), place_walks.len());
             for body in e.acts_to_end() {
                 let tree = self.replica.tree();
                 self.forms.leave(tree, Some(&mut *b), body, None, now);
@@ -12854,6 +12856,33 @@ impl Clock {
             }
             return;
         }
+        {
+            static SEEN: std::sync::Mutex<BTreeMap<(Id, Id), (bool, Option<Vec3>, Option<Id>)>> =
+                std::sync::Mutex::new(BTreeMap::new());
+            let show = replica::world_model::show;
+            for k in &running {
+                let going = b.moving(k.front) == Some(k.led.walk);
+                let order = b.orders.open(k.walker).map(|o| o.intent);
+                let new = (going, k.led.goal, order);
+                let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+                if seen.insert((k.activity, k.walker), new) != Some(new) {
+                    let at = |x| b.pose(x).map(|p| [p.1.x / 1000, p.1.z / 1000]);
+                    eprintln!(
+                        "worldd: DBGK {} crew {} going {going} front {:?} goal {:?} walker {} at {:?} order {:?} turn {:?} place {:?} heading {:?}",
+                        now / 1000,
+                        show(k.activity),
+                        at(k.front),
+                        k.led.goal.map(|g| [g.x / 1000, g.z / 1000]),
+                        show(k.walker),
+                        at(k.walker),
+                        order.map(show),
+                        k.led.turn,
+                        k.place,
+                        k.heading
+                    );
+                }
+            }
+        }
         let keep: BTreeSet<(Id, Id)> = running.iter().map(|r| (r.activity, r.walker)).collect();
         let gone: Vec<(Id, Id)> = self
             .carry_follows
@@ -13041,6 +13070,14 @@ impl Clock {
             };
             match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
+                    eprintln!(
+                        "worldd: DBGO {} crew {} walker {} going {going} exact {exact} finish {finish} at {at:?} turn {turn:?} ends {ends:?} front {:?} own {:?}",
+                        now / 1000,
+                        replica::world_model::show(a),
+                        replica::world_model::show(walker),
+                        [here.x / 1000, here.z / 1000],
+                        b.pose(walker).map(|p| [p.1.x / 1000, p.1.z / 1000])
+                    );
                     self.carry_waits.remove(&(a, walker));
                     self.carry_follows.insert(
                         (a, walker),
@@ -13457,6 +13494,16 @@ impl Clock {
         said: Option<&Refusal>,
         now: Micros,
     ) {
+        if let Some(e) = self.engine.as_ref() {
+            for k in e.carry_follows().iter().filter(|k| k.led.walk == id) {
+                eprintln!(
+                    "worldd: DBGE {} crew {} its walk ended {how:?} said {:?}",
+                    now / 1000,
+                    replica::world_model::show(k.activity),
+                    said.map(|r| (r.name, r.detail.clone()))
+                );
+            }
+        }
         // A walk that ended as near its goal as the crowd there allows says so (A2-4); taken off first, so a move no
         // longer open leaves nothing behind.
         let short = self.bodies.as_mut().is_some_and(|b| b.short.remove(&id));
