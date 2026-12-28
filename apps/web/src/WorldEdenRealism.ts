@@ -119,6 +119,9 @@ vec2 edenPlane(vec3 w,vec3 n){vec3 a=abs(n);return a.y>max(a.x,a.z)?w.xz:(a.x>a.
 #ifdef EDEN_GOD_SURFACE
 varying vec3 vEdenL;
 varying vec2 vEdenKS;
+// Ring count and seed of the shape. Both are set back on their step here, once: some cards interpolate a constant with other last
+// digits in every pixel, and the seed goes into hashes, which would scatter joints and tones. Its step is seedOf's (kit-surfaces.ts).
+#define edenKS vec2(floor(vEdenKS.x+.5),floor(vEdenKS.y*1000.+.5)*.001)
 uniform float edenPattern;
 #endif
 varying float vEdenFace;
@@ -128,7 +131,7 @@ varying float vEdenFace;
 const GOD_PATTERNS=/* glsl */`
  #ifdef EDEN_GOD_SURFACE
  if(edenPattern>.5){
-  float pat=edenPattern,ring=floor(vEdenKS.x+.5),sd0=vEdenKS.y;vec3 L=vEdenL;
+  float pat=edenPattern,ring=edenKS.x,sd0=edenKS.y;vec3 L=vEdenL;
   float px=max(max(fwidth(L.x),fwidth(L.y)),fwidth(L.z));bool cyl=ring>.5&&abs(n.y)<.7;
   vec2 q=cyl?vec2(atan(L.z,L.x)*length(L.xz),L.y):edenPlane(L,n);
   if(pat<1.5){ // marble: thin turbulent veins with a soft halo (solid, so seam-free), broken hairlines, a faint cloud
@@ -188,7 +191,7 @@ float edenRough=1.,edenBump=0.,edenBumpAmt=0.,edenAged=1.;vec3 edenTilt=vec3(0.)
   // still while a thing eases in, moves, turns or swings; the face normal is the screen-derivative one, oriented by
   // the interpolated world normal.
   {vec3 fl=cross(dFdx(vEdenL),dFdy(vEdenL)),fw=cross(dFdx(vEdenW),dFdy(vEdenW));
-   n=normalize(fl+vec3(0.,1e-12,0.))*(dot(fw,vEdenN)<0.?-1.:1.);w=vEdenL+vEdenKS.y*vec3(41.,0.,29.);obj=edenHash(vec2(vEdenKS.y*97.,7.1));}
+   n=normalize(fl+vec3(0.,1e-12,0.))*(dot(fw,vEdenN)<0.?-1.:1.);w=vEdenL+edenKS.y*vec3(41.,0.,29.);obj=edenHash(vec2(edenKS.y*97.,7.1));}
  #endif
  // What years without upkeep leave on plaster and roofs: stains, streaks, moss. A kit house has it by its own 'wear': none at 0, all of it from .3 on, where nothing of the kept-up look is left; everything else as ever.
  float soil=1.;bool trim=false;

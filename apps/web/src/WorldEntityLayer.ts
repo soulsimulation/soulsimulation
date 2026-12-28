@@ -52,6 +52,8 @@ import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
 import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
+import { ownShare } from './gen-mesh/own-ground.ts';
+import { OWN_GROUND, bareOwnGround } from './gen-mesh/own-ground-shader.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { edgePaint } from './gen-mesh/areas.mesh.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
@@ -1035,7 +1037,7 @@ export class WorldEntityLayer {
       if (lit) this.lightSeq++;
       if ((d.diff as { constants?: WorldModel['constants'] }).constants) this.model.constants = (d.diff as { constants?: WorldModel['constants'] }).constants!;   // GOD-ENV: the world grew
       if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.rebuildTerrain(new Set(d.diff.tiles)); this.rebuildWater(); if (grew) this.buildHorizon(); }
-      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
+      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); this.repaintLaid(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       if (d.diff.removes.length) dropLate(() => [...this.model!.entities.values()].map((e) => this.model!.resolvedDef(e.def)));   // first: their places are for what comes in this diff
       if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
@@ -2134,7 +2136,8 @@ export class WorldEntityLayer {
     const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array((nx + 1) * (nz + 1) * 3);
     const c = new THREE.Color();
     const palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
-    const terrainColor = terrainColorFor(palette), deferred = deferMottle ? terrainColorDeferred(palette) : null;
+    const own = groundRealismFor(palette) ? ownShare(palette) : null, ownAt = own && new Float32Array((nx + 1) * (nz + 1));   // #11569: where the turf's shader gives way to a place's own colours
+    const terrainColor = terrainColorFor(palette, !!own), deferred = deferMottle ? terrainColorDeferred(palette) : null;
     const [ex0, ez0, ex1, ez1] = m.ground().extent, painted = x0 < ex0 || z0 < ez0 || x0 + w > ex1 || z0 + d > ez1 ? edgePaint(m) : null;   // the last metres, past the world's edge, wear the paint that reaches it
     const nv = (nx + 1) * (nz + 1), rgb = deferred ? new Float64Array(nv * 3) : null, xz = deferred ? new Float64Array(nv * 2) : null, mottled: number[] = [];
     for (let j = 0; j <= nz; j++) { if (j % 16 === 15) yield; for (let i = 0; i <= nx; i++) {
@@ -2148,16 +2151,16 @@ export class WorldEntityLayer {
         if (on) c.setRGB(...on); else if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
         rgb![k] = c.r; rgb![k + 1] = c.g; rgb![k + 2] = c.b; xz![k / 3 * 2] = x; xz![k / 3 * 2 + 1] = z;
       } else if (on) c.setRGB(...on); else terrainColor(c, y, slope, m.constants.base, x, z);
-      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; if (ownAt) ownAt[k / 3] = own!(x, z);
     } }
     yield;
     const idx: number[] = [];
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, cc = a + nx + 1, dd = cc + 1; idx.push(a, cc, b, b, cc, dd); }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); if (ownAt) g.setAttribute(OWN_GROUND, new THREE.BufferAttribute(ownAt, 1)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
     // Eden's meadow turf also takes the Eden realism ground shader (its own material, so a palette change never leaves it patched)
     const realism = groundRealismFor((m.state as { ground?: { palette?: string } }).ground?.palette);
-    const mesh = new THREE.Mesh(g, this.material(realism ? 'terrain-meadow' : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
+    const mesh = new THREE.Mesh(g, this.material(realism ? (own ? 'terrain-meadow-own' : 'terrain-meadow') : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
     mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true;
     const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
@@ -2168,7 +2171,7 @@ export class WorldEntityLayer {
         colour.needsUpdate = true; done();
       }, palette);
     } else done();
-    if (realism) applyWorldRealism(mesh, { classify: () => 'ground' });
+    if (realism) { applyWorldRealism(mesh, { classify: () => 'ground' }); if (own) bareOwnGround(mesh.material as THREE.Material); }
     return mesh;
   }
   /** The heights drawn now, of a world drawn from its stream; `groundNext`: those being made (ground-maker.ts). */
@@ -2290,6 +2293,8 @@ export class WorldEntityLayer {
 
   // ---------- things ----------
 
+  /** #11569: the lawns and bare grounds laid over an outline, made anew when the ground's colours change: their rims run out into it. */
+  private repaintLaid() { for (const e of [...this.model!.entities.values()]) { const make = this.drawn.has(e.id) && this.model!.resolvedDef(e.def)?.make; if (make && make.kind === 'gen' && make.gen === 'lawn/1') this.draw(e, false, true); } }
   private draw(e: Entity, ease: boolean, force = false, existingParent = false) {
     const m = this.model!; const def = m.resolvedDef(e.def);
     if (!def) return;
@@ -2549,10 +2554,11 @@ function skirt(mesh: THREE.Mesh, miss: number, nx: number, nz: number) {
   const w = nx + 1, rim: number[] = [];
   for (let i = 0; i < nx; i++) rim.push(i); for (let j = 0; j < nz; j++) rim.push(j * w + nx); for (let i = nx; i > 0; i--) rim.push(nz * w + i); for (let j = nz; j > 0; j--) rim.push(j * w);
   const g = new THREE.BufferGeometry(), n = rim.length, idx: number[] = [];
-  for (const name of ['position', 'normal', 'color']) {
-    const from = mesh.geometry.attributes[name].array, to = new Float32Array(n * 6);
-    rim.forEach((v, i) => { for (let e = 0; e < 3; e++) to[i * 3 + e] = to[(n + i) * 3 + e] = from[v * 3 + e]; if (name === 'position') to[(n + i) * 3 + 1] -= miss + 0.05; });
-    g.setAttribute(name, new THREE.BufferAttribute(to, 3));
+  for (const name of ['position', 'normal', 'color', OWN_GROUND]) {
+    const at = mesh.geometry.attributes[name]; if (!at) continue;
+    const from = at.array, s = at.itemSize, to = new Float32Array(n * 2 * s);
+    rim.forEach((v, i) => { for (let e = 0; e < s; e++) to[i * s + e] = to[(n + i) * s + e] = from[v * s + e]; if (name === 'position') to[(n + i) * 3 + 1] -= miss + 0.05; });
+    g.setAttribute(name, new THREE.BufferAttribute(to, s));
   }
   for (let i = 0; i < n; i++) { const b = (i + 1) % n; idx.push(i, b, n + i, b, n + b, n + i); }
   g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; mesh.add(wall);

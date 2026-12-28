@@ -1,0 +1,24 @@
+{
+  "format": "souls-entry/1",
+  "kind": "mars:sketch_pad",
+  "owner": "thing",
+  "state": {},
+  "points": { "grip": { "role": "grip", "at_mm": [-140, 6, 0] } },
+  "geometry": { "bounds_mm": [300, 50, 220] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:sketch_pad",
+    "shape": {
+      "round": 15,
+      "shapes": [
+        { "kind": "box", "at": [0, 6, 0], "size": [300, 12, 220], "tint": "paper" }
+      ],
+      "palette": { "paper": "#f6f2e8" },
+      "tags": ["item", "paper", "drawing"]
+    }
+  },
+  "text": { "card": "A sketch pad you can pick up by the edge.", "art": "art", "pad": "pad", "paper": "paper" },
+  "card": { "text": "card", "category": "art", "synonyms": ["pad", "paper"] }
+}

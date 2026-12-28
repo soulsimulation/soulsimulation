@@ -186,9 +186,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool, a stand of one place and a box that
     // everyone sees into.
     let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
-    let two = stand.replace(
-        "\"stand\": \"front\" } }",
-        "\"stand\": \"front\" }, \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] } }",
+    let two = stand.replacen(
+        "\"slots\": { ",
+        "\"slots\": { \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] }, ",
+        1,
     );
     assert_ne!(two, stand);
     let open = rack(700, 400, "box").replace("eden:trial_rack", "eden:trial_box");
@@ -207,7 +208,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         ],
     );
     // The release: the rack's place is 50 mm higher and 400 mm wide, and the rack has a turn and says another name; the
-    // stand has a place more; the stool is wider; only the world's creator sees into the box.
+    // stand has a place more, before the one it had; the stool is wider; only the world's creator sees into the box.
     let release = library(
         &d.join("release"),
         &[
