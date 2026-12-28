@@ -46,6 +46,9 @@ const TALK = 30;
 const NEARER = 25;
 /** Who stands takes less of the picture's height than this: small. */
 const SMALL = .5;
+/** Who tells the others something is seen from the front from here on (1: straight on), and what that is worth: more than two half
+ *  turned faces and a back are above one face and two cheeks (.4), less than two cheeks are above two backs (.6). */
+const FRONT = .8, FRONTAL = .55;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
 /** A scene's row while only the number of scenes is shown. */
@@ -340,7 +343,7 @@ export class SceneStay {
     const kept = (v: CameraPose) => { const p = v.position as V3; return (pair.every((x, i) => !i || left(p, pair[i - 1], x) === left(from, pair[i - 1], x)) ? SIDES : 0) - (other?.at.before && near(p, other.at.before) ? BEFORE : 0); };
     const speaker = this.speaker(of), teller = this.teller(of), shows = (v: CameraPose, x: string | undefined) => !!x && turned(this.frame[x], v.position as V3) > .2;
     // (the face of who tells before those of all who listen, but nobody hidden for it)
-    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 : 0);
+    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 + (turned(this.frame[teller!], v.position as V3) > FRONT ? FRONTAL : 0) : 0);
     const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 - told(v) : -told(v), worse = (v: CameraPose) => small(v) - (other ? kept(v) : 0);
     const all = (yield* this.places(room, of, aspect)).filter(v => !other || !near(v.position as V3, from)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - worse(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;

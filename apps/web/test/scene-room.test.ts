@@ -428,6 +428,19 @@ test('who tells the others something: the first place shows that face, and so do
     const w = await stay(who, [30, 1.6, 40], true, aspect, true); for (const id of ids) w.put(id, who[id]!.at, [30, 30], id === 'ada' ? tells : 'listen'); w.again(); const rows = w.play(70), at = cuts(rows);
     for (const p of [rows[0]!.pose.position, ...at.map((t) => rows.find((r) => r.t === t)!.pose.position)]) { assert.ok(w.face(p, 'ada'), `${n}, ${aspect.toFixed(2)}, ${tells}`); /* (five on a phone: no place shows more than four) */ assert.ok(ids.filter((id) => w.sees(p, id)).length >= (n === 5 && aspect < 1 ? 4 : n), `${n}, ${aspect.toFixed(2)}, ${tells}: seen`); } w.close(); }
 });
+test('who tells is shown from the front where the others are seen as well; not where more backs are the price', async () => {
+  const into = (w: Stage, id: string, p: V) => { const e = w.frame[id]!, x = p[0]! - e.p[0]!, z = p[2]! - e.p[2]!; return (x * Math.cos(e.yaw) + z * Math.sin(e.yaw)) / Math.hypot(x, z); };
+  for (const aspect of [16 / 9, .4615]) for (const tells of ['ada', 'bo', 'cy']) { // (three in a ring: half turned beside another and a back, or from the front and two cheeks)
+    const ids = ['ada', 'bo', 'cy'], ring: Who = Object.fromEntries(ids.map((id, i) => [id, { at: [30 + 1.2 * Math.cos(i * 2 * Math.PI / 3), 30 + 1.2 * Math.sin(i * 2 * Math.PI / 3)] as [number, number], to: [30, 30] as [number, number] }]));
+    const w = await stay(ring, [30, 1.6, 40], true, aspect, true); for (const id of ids) w.put(id, ring[id]!.at, [30, 30], id === tells ? 'tell-story' : 'listen'); w.again(); const p = w.at(); assert.ok(into(w, tells, p) > .8, `${tells} at ${aspect.toFixed(2)}: ${into(w, tells, p).toFixed(2)}`); assert.equal(ids.filter((id) => w.sees(p, id)).length, 3);
+    for (const id of ids) w.put(id, ring[id]!.at, [30, 30], 'listen'); w.again(); assert.ok(ids.filter((id) => into(w, id, w.at()) > .2).length >= 2, 'nobody tells: two faces as before'); w.close(); }
+  const at = (deg: number, x: number, z: number) => ({ at: [x, z] as [number, number], to: [x + Math.cos(deg * Math.PI / 180), z + Math.sin(deg * Math.PI / 180)] as [number, number] });
+  const front: V = [35, 1.6, 30], half: V = [30, 1.6, 35], look: V = [30, 1.2, 30.8];
+  for (const [name, bo, cy, from, to] of [['half turned, all of them', 130, 130, .2, 1], ['half turned, and two cheeks', 195, 172, -.35, .2]] as const) for (const order of [[front, half], [half, front]]) {
+    const who: Who = { ada: at(30, 30, 30), bo: at(bo, 31, 31.2), cy: at(cy, 29, 31.2) }, w = await stay(who, [30, 1.6, 40], true, 16 / 9, true); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, id === 'ada' ? 'tell-story' : 'listen');
+    assert.ok(into(w, 'ada', front) > .8 && into(w, 'ada', half) > .2 && into(w, 'ada', half) < .8); for (const id of ['bo', 'cy']) assert.ok(into(w, id, front) < -.35 && into(w, id, half) > from && into(w, id, half) < to, `${id} ${into(w, id, front).toFixed(2)} ${into(w, id, half).toFixed(2)}`);
+    places(w, order, look); w.again(); assert.deepEqual(w.at(), half, name); w.close(); }
+});
 test('a newcomer is taken in while the camera turns after the others: the turn goes on, it does not stop dead', async () => {
   let taken = 0; for (let k = 0; k < 24; k++) for (const wait of [1.6, 2.2]) {
     const w = await stay(LAWN, [30.8, 1.6, 40]), ids = [...Object.keys(LAWN), 'dee'], a = k * Math.PI / 12; w.play(15); w.put('dee', [30.8 + 1.5 * Math.cos(a), 30.5 + 1.5 * Math.sin(a)], [30.8, 30.5], 'idle'); if (!ids.every((id) => whole(w, id))) { w.close(); continue; } w.play(wait);
