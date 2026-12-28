@@ -1,8 +1,8 @@
 # Trial, never merged: what each branch meant for the next release writes, started on the engine before it.
-name: trial l27 new
-on: { push: { branches: [trial/l27-new] } }
+name: trial l27 new2
+on: { push: { branches: [trial/l27-new2] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: trial-l27-new, cancel-in-progress: true }
+concurrency: { group: trial-l27-new2, cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -13,18 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { pr: '11615-as-first-written', sha: '5769c8b927', tests: 'new_look_over', env: '' }
-          - { pr: '11619', sha: '7e8c68ccbf', tests: 'new_weathered', env: 'NEW_FIELD=175' }
-          - { pr: '11625', sha: 'bbb7f8e074', tests: 'ground_palette::', env: '' }
-          - { pr: '11595', sha: '87a46617c8', tests: 'addons::', env: '' }
-          - { pr: '11493', sha: '715b68d8ae', tests: 'passing::', env: '' }
-          - { pr: '11169', sha: '917b48ccf2', tests: 'own_driven:: placed_rides::', env: '' }
-          - { pr: '11597', sha: '9d656f8a75', tests: 'own_tower::', env: '' }
-          - { pr: '11631', sha: '30c2d825bd', tests: 'undo_places::', env: '' }
-          - { pr: '11617', sha: 'c1e3f6e7b4', tests: 'sleepers:: hand_up:: member_sheets:: stands_back::', env: '' }
-          - { pr: '11485', sha: 'a39211f227', tests: 'backs_out:: parts_turned::', env: '' }
-          - { pr: '11532', sha: '01f2cac42e', tests: 'shuts_off::', env: '' }
-          - { pr: '11596', sha: '7223218a3c', tests: 'overturned::', env: '' }
+          - { pr: '11615-as-first-written', sha: '91ab62eb3c', tests: 'new_look_over', env: '' }
+          - { pr: '11485', sha: '1328595bab', tests: 'backs_out:: parts_turned::', env: '' }
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,5 +52,5 @@ jobs:
       - run: |
           cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -120; exit 1; }
       - run: |
-          cd v2; L27_PINS=1 LIVE_WORLDD=/tmp/live/worldd timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture new_a_place_used > /tmp/log 2>&1 || echo "ended with $?"
+          cd v2; L27_PINS=1 LIVE_WORLDD=/tmp/live/worldd timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture --test-threads=1 added_place::new_ > /tmp/log 2>&1 || echo "ended with $?"
           grep -aE "^NEW|^entries|^kept|^refused|^unserved|panicked|^test |^header|^kinds" -A1 /tmp/log | cut -c1-600 | head -300
