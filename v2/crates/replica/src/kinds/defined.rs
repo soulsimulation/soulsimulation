@@ -87,10 +87,31 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 23] = [
-    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams", "moves", "building",
+const SECTIONS: [&str; 24] = [
+    "from",
+    "format",
+    "kind",
+    "owner",
+    "state",
+    "links",
+    "points",
+    "slots",
+    "children",
+    "geometry",
+    "motion",
+    "loose",
+    "forms",
+    "roles",
+    "looks",
+    "text",
+    "card",
+    "howtos",
+    "ground",
+    "crew",
+    "roams",
+    "moves",
+    "reactions",
+    "building",
 ];
 /// What is said of a `vehicle` section, also where a file brings the record along.
 const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
@@ -713,6 +734,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
     super::roams::Roams::read(&entry).or_else(invalid)?;
+    // What it begins by itself, each as an act of the world's (#2853).
+    super::reactions::read_in(&mut entry, held.then_some(&newer)).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -834,8 +857,17 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                !["forms", "roles", "looks", "text", "card", "ground", "moves"]
-                    .contains(&k.as_str())
+                ![
+                    "forms",
+                    "roles",
+                    "looks",
+                    "text",
+                    "card",
+                    "ground",
+                    "moves",
+                    "reactions",
+                ]
+                .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
@@ -956,6 +988,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     super::act_words::acts_worded(&d.entry)?;
     effect_words_checked(&d.entry)?;
     super::newer::acts_known(&d.entry)?;
+    super::reactions::no_ring(&[(&d.full, &d.entry)], &d.full)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -1668,8 +1701,23 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
 /// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
 /// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
-pub const EFFECT_WORDS: [(&str, &[&str]); 9] = [
+pub const EFFECT_WORDS: [(&str, &[&str]); 11] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
+    ("add", &["field", "by"]),
+    (
+        "draw",
+        &[
+            "outcomes",
+            "outcomes[].name",
+            "outcomes[].weight",
+            "outcomes[].weight.field",
+            "outcomes[].event",
+            "outcomes[].set",
+            "outcomes[].set[].field",
+            "outcomes[].set[].to",
+            "outcomes[].set[].to.arg",
+        ],
+    ),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
     ("link", &["link", "from", "from.next"]),
     ("unlink", &["link", "from", "to", "to.next"]),
@@ -1685,7 +1733,10 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 9] = [
         ],
     ),
     ("remove", &["what", "what.arg", "what.held"]),
-    ("timer", &["form", "after_us", "keep_pending"]),
+    (
+        "timer",
+        &["form", "after_us", "after_us.arg", "keep_pending"],
+    ),
     ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",
@@ -1807,6 +1858,41 @@ pub(super) fn words_known(
 /// The most full names said for a kind that a `create` names without its hash, or with another's.
 const FITS_SAID: usize = 3;
 
+/// The forms of `entry` that change what stands of it by one of the states `followed` names: those that write one, and
+/// those that write a field at whose change a reaction of the thing's own does.
+fn lays<'a>(entry: &'a Json, followed: &[super::follows::While]) -> Vec<&'a str> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let list = |v: &'a Json, key| v.get(key).and_then(Json::arr).unwrap_or(&[]);
+    let field = |v: &'a Json| v.get("field").and_then(Json::str);
+    let writes = |f: &'a Json, any: &[String]| {
+        list(f, "effects").iter().any(|e| {
+            let drawn = || list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
+            let fields: Vec<&str> = match e.get("change").and_then(Json::str) {
+                Some("set" | "add") => field(e).into_iter().collect(),
+                Some("draw") => drawn().filter_map(field).collect(),
+                _ => Vec::new(),
+            };
+            fields.iter().any(|w| any.iter().any(|a| a == w))
+        })
+    };
+    let mut any: Vec<String> = followed.iter().map(|w| w.field.clone()).collect();
+    let mut left = match any.is_empty() {
+        true => Vec::new(),
+        false => super::reactions::of(entry),
+    };
+    left.retain(|r| r.on == super::reactions::On::Changed && r.field.is_some());
+    while let Some(k) = left.iter().position(|r| {
+        let act = forms.iter().find(|(name, _)| *name == r.name);
+        act.is_some_and(|(_, f)| writes(f, &any))
+    }) {
+        any.extend(left.swap_remove(k).field);
+    }
+    (forms.iter())
+        .filter(|(_, f)| writes(f, &any))
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
 /// ([`effect_words_checked`]), one that the world would refuse each time it ran `kind.effects` (#3697 review): a
 /// `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
@@ -1831,11 +1917,7 @@ pub fn effects_checked(
     // A state that boxes follow (#11564) makes the walkers a new map each time: a form that sets one starts itself again
     // no sooner than [`super::follows::LEAST_US`].
     let followed = super::follows::read(entry).unwrap_or_default();
-    let follows = |e: &Json| {
-        let field = e.get("field").and_then(Json::str);
-        (followed.iter()).any(|w| Some(w.field.as_str()) == field)
-    };
-    let mut lays: Vec<&str> = Vec::new();
+    let lays = lays(entry, &followed);
     let most = match followed.is_empty() {
         true => TIMER_LEAST_US,
         false => super::follows::LEAST_US,
@@ -1852,7 +1934,6 @@ pub fn effects_checked(
         }
         for e in f.get("effects").and_then(Json::arr).unwrap_or(&[]) {
             match e.get("change").and_then(Json::str) {
-                Some("set") if follows(e) => lays.push(form.as_str()),
                 Some("offer") => {
                     if let Err((under, why)) = super::handed::offered(entry, f, e) {
                         return no(format!("{form}: offer.{under}: {why}"));
@@ -1902,8 +1983,13 @@ pub fn effects_checked(
                     }
                 }
                 Some("timer") => {
-                    if let (Some(to), Some(Json::Int(us))) =
-                        (e.get("form").and_then(Json::str), e.get("after_us"))
+                    // One given with the act may be the shortest there is.
+                    let us = match e.get("after_us") {
+                        Some(Json::Int(us)) => Some(us),
+                        Some(Json::Obj(_)) => Some(&1),
+                        _ => None,
+                    };
+                    if let (Some(to), Some(us)) = (e.get("form").and_then(Json::str), us)
                         && *us < i128::from(most)
                     {
                         let soonest = quick
@@ -2597,13 +2683,13 @@ mod tests {
                 "forms.light.effects.0.set.0.too: this world does not know the word \"too\"; here it knows field, to",
             ),
             (
-                r#"{"change": "timer", "form": "light", "after_us": {"arg": "long"}, "event": "armed"}"#,
-                "forms.light.effects.0.after_us.arg: this world does not know the word \"arg\"; \
+                r#"{"change": "timer", "form": {"arg": "which"}, "after_us": 5, "event": "armed"}"#,
+                "forms.light.effects.0.form.arg: this world does not know the word \"arg\"; \
                  a plain value stands here, not an object",
             ),
             (
                 r#"{"change": "sett", "field": "lit", "to": true, "event": "lit"}"#,
-                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, reparent,",
+                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, add, draw,",
             ),
             (
                 r#"{"chnage": "set", "field": "lit", "to": true, "event": "lit"}"#,
@@ -2813,6 +2899,64 @@ mod tests {
                 }
                 assert_eq!(v, &Json::Int(read_to), "{at}");
             }
+        }
+    }
+
+    /// #11548: a timer's wait may be given with the act; as it may be the shortest there is, no two acts that start each
+    /// other may both wait so.
+    #[test]
+    fn i11548_a_wait_given_with_the_act_makes_no_quick_ring() {
+        let asked = |back: &str| {
+            let after = r#"{"arg": "wait"}"#;
+            let act = |to: &str, after: &str| {
+                format!(
+                    r#"{{"who": "anyone", "starts": "act", "takes": {{"wait": {{"type": "duration"}}}}, "steps": [], "effects": [{{"change": "timer", "form": "{to}", "after_us": {after}, "event": "set"}}]}}"#
+                )
+            };
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:stall", "owner": "thing", "forms": {{"open": {}, "shut": {}}}}}"#,
+                act("shut", after),
+                act("open", back)
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        assert_eq!(asked("60000000"), Ok(()));
+        let (name, why) = asked(r#"{"arg": "wait"}"#).unwrap_err();
+        assert_eq!(name, "kind.effects");
+        assert!(why.contains("starts itself again by timer"), "{why}");
+    }
+
+    /// #11564: a clock that changes what stands of its thing goes round no sooner than every 2 s, whatever writes the
+    /// state: a set, a draw, or a reaction to what the clock counts.
+    #[test]
+    fn i11564_what_stands_changes_by_a_clock_no_sooner_than_every_two_seconds() {
+        let asked = |does: &str, after: i64, reactions: &str| {
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:gate", "owner": "thing",
+                "geometry": {{"bounds_mm": [3000, 3000, 3000], "solids_mm": [], "while": [
+                  {{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1000, 60, 0, 0, 3000]]}}]}},
+                "state": {{"shut": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}},
+                  "beats": {{"n": 29, "type": "int", "min": 0, "max": 9, "default": 0, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{"tick": {{"who": "world", "starts": "timer", "steps": [], "effects": [{does},
+                  {{"change": "timer", "form": "tick", "after_us": {after}, "event": "ticks"}}]}}}},
+                "reactions": {{{reactions}}}}}"#
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        let count = r#"{"change": "add", "field": "beats", "by": 1, "event": "beat"}"#;
+        let shut = r#"{"change": "set", "field": "shut", "to": true, "event": "shuts"}"#;
+        let draw = r#"{"change": "draw", "outcomes": [{"name": "a", "weight": 1, "event": "shuts",
+            "set": [{"field": "shut", "to": true}]}], "event": "drawn"}"#;
+        let at_five = r#""shuts": {"when": {"on": "changed", "field": "beats", "is": 5},
+            "do": [{"change": "set", "field": "shut", "to": true}]}"#;
+        assert_eq!(asked(count, 100_000, ""), Ok(()), "it only counts");
+        for (does, reactions) in [(shut, ""), (draw, ""), (count, at_five)] {
+            assert_eq!(asked(does, 2_000_000, reactions), Ok(()), "{does}");
+            let (name, why) = asked(does, 1_999_999, reactions).unwrap_err();
+            assert_eq!(name, "kind.effects");
+            assert!(why.contains("under 2000000, the least for one"), "{why}");
         }
     }
 

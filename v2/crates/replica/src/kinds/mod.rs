@@ -49,6 +49,7 @@ pub mod newer;
 pub mod own_moves;
 pub mod parts;
 pub mod place;
+pub mod reactions;
 pub mod roams;
 pub mod sizes;
 pub mod solid;

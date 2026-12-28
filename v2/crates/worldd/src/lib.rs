@@ -54,6 +54,7 @@ pub mod parts;
 pub mod passing;
 pub mod place_classes;
 pub mod places;
+pub mod reacts;
 pub mod refill;
 pub mod removal;
 pub mod roam;

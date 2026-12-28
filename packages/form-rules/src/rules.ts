@@ -139,6 +139,8 @@ export type Entry = {
   geometry?: { parts?: Record<string, { field: string; axis?: string; pivot_mm: number[]; edge_mm?: number[]; turn_mdeg: Record<string, number> }> };
   slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
+  /** What it begins by itself (SA-F15, reactions.ts). */
+  reactions?: Record<string, { when: { on: string } }>;
   /** A closed kind: the fields it names take the container's audience and declare none of their own (SA-F8, #2849). */
   closed?: { audience: Audience; fields?: string[] };
   motion?: { how?: string };
@@ -245,11 +247,12 @@ const UNSURE = 'unsure';
  * `to` and in how many whole seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along
  * the way. When it never does but would if every other field were as its forms want, `stops`: the first form whose turn
  * it was (its needs on this field held) that another field refuses, with that field, what it will be then and what was
- * wanted. Null when there is none of these.
+ * wanted. Null when there is none of these, and for a kind that answers its own changes (`reactions`, #11548).
  */
 function changesOf(entry: Entry, self: Node, field: string, value: unknown, meets: (v: unknown) => boolean, now_us: unknown): Record<string, unknown> | null {
   const def = entry.state?.[field];
   if (!int(now_us) || !def || def.type === 'timed') return null;
+  if (Object.values(entry.reactions ?? {}).some((r) => r?.when?.on === 'changed')) return null;
   const forms = entry.forms ?? {};
   type Due = { at: bigint; form: string | null };
   const pending: Due[] = [];
@@ -287,8 +290,13 @@ function changesOf(entry: Entry, self: Node, field: string, value: unknown, meet
         next.push({ at: at + BigInt(e.after_us), form: e.form });
         continue;
       }
-      if (e.change !== 'set' || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
+      if (!(e.change === 'set' || e.change === 'add') || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
       const d = entry.state![e.field], v = stored(fields, e.field);
+      if (e.change === 'add') {
+        if (!whole(v) || !whole(e.by)) return null;
+        fields.set(e.field, Math.max(d.min ?? 0, Math.min(d.max ?? Number.MAX_SAFE_INTEGER, v + e.by)));
+        continue;
+      }
       if (d.type === 'timed') {
         const was = valueAt(d, v, at);
         if (typeof was === 'object' || !whole(e.rate) || (e.to !== undefined && !whole(e.to))) return null;

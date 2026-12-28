@@ -65,7 +65,7 @@ use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Outcome, Place, Step, Weight};
 
 use crate::compare::{Boxes, Pairs};
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
@@ -611,6 +611,8 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
     match e {
         Bound::Set { .. }
         | Bound::Add { .. }
+        | Bound::AddWithin { .. }
+        | Bound::Draw { .. }
         | Bound::Link { .. }
         | Bound::Unlink { .. }
         | Bound::Timer { .. }
@@ -827,6 +829,8 @@ impl Cx<'_> {
             e,
             Bound::Set { .. }
                 | Bound::Add { .. }
+                | Bound::AddWithin { .. }
+                | Bound::Draw { .. }
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
@@ -1214,6 +1218,64 @@ impl Cx<'_> {
                     rest: Rest::new(),
                 }]),
             )]),
+            // One of its outcomes, by weight (#2785): what it sets, all in one part, also when that is nothing.
+            Bound::Draw { outcomes } => {
+                let weighs = |o: &Outcome| -> R<u64> {
+                    let field = match o.weight {
+                        Weight::Is(n) => return Ok(n),
+                        Weight::Held(field) => field,
+                    };
+                    let l = self.limit(self.node, field)?;
+                    let has = self.view.amount(self.node, field).unwrap_or(l.default);
+                    Ok(u64::try_from(has).unwrap_or(0))
+                };
+                let weights = outcomes.iter().map(weighs).collect::<R<Vec<_>>>()?;
+                let total = weights.iter().fold(0u64, |t, w| t.saturating_add(*w));
+                if total == 0 {
+                    return refuse(
+                        "nothing-to-draw",
+                        "none of its outcomes weighs anything now",
+                    );
+                }
+                let r = super::chance::below(mint(m)?, self.now, total);
+                let drawn = super::chance::pick(&weights, r).and_then(|i| outcomes.get(i));
+                let sets = drawn
+                    .into_iter()
+                    .flat_map(|o| &o.sets)
+                    .map(|(field, to)| ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: to.clone(),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    });
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(sets.collect()),
+                )])
+            }
+            // One moved as far as its least and its capacity let it (#2853).
+            Bound::AddWithin { field, by } => {
+                let l = self.limit(self.node, *field)?;
+                let has = self.view.amount(self.node, *field).unwrap_or(l.default);
+                let to = has.saturating_add(*by).max(l.min.unwrap_or(0));
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(vec![ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: value(l.max.map_or(to, |m| to.min(m))),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    }]),
+                )])
+            }
             // A count moved by a whole number (C22): its value now (or its default) plus `by`, within its least and
             // its capacity, written as a plain set, as today's engine writes it; nothing balances it.
             Bound::Add { field, by } => {

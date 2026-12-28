@@ -3905,6 +3905,9 @@ pub fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
         entries
             .into_iter()
             .map(|(name, mut entry)| {
+                for word in replica::kinds::reactions::take_in(&mut entry) {
+                    eprintln!("worldd: {name}: {word} is left out: this version does not run it");
+                }
                 if let Some(Json::Obj(forms)) = obj_mut(&mut entry, "forms") {
                     for (_, f) in forms.iter_mut() {
                         if let Some(Json::Arr(effects)) = obj_mut(f, "effects") {
@@ -4147,6 +4150,8 @@ pub struct Acts {
     again: BTreeMap<(Id, Name), u32>,
     /// The stocks that refill ([`crate::refill`]).
     refills: crate::refill::Refills,
+    /// The things that begin something by themselves ([`crate::reacts`]).
+    reacts: crate::reacts::Reacts,
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
@@ -7052,6 +7057,7 @@ impl Acts {
             timed_defaults,
             again: BTreeMap::new(),
             refills: Default::default(),
+            reacts: Default::default(),
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
         }
@@ -10198,6 +10204,37 @@ impl Acts {
     pub fn refills(&mut self, tree: &Tree, effects: &[Effect], now: Micros) -> Vec<Effect> {
         let entry = |n: &replica::tree::NodeRef<'_>| entry_as_written(&self.kinds, tree, n);
         (self.refills).due(tree, effects, &entry, &mut self.mint, now)
+    }
+
+    /// After a tick's commits, `effects`: the timers of the reactions they begin ([`crate::reacts`]), to be written by the
+    /// world and handed back to [`Acts::effect_timers`].
+    pub fn reactions(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        effects: &[Effect],
+        now: Micros,
+    ) -> Vec<Effect> {
+        let entry = |n: &replica::tree::NodeRef<'_>| {
+            entry_as_written(&self.kinds, tree, n).map(std::borrow::Cow::into_owned)
+        };
+        let ready = |node: Id, entry: &Json, form: &str| {
+            let entries = Entries::of(&self.kinds, &self.closed);
+            let (out, none) = (&self.forms.out, skills::form_runner::Args::new());
+            crate::needs::check(
+                tree, bodies, entries, out, node, node, entry, form, &none, now,
+            )
+            .is_ok()
+        };
+        let world = crate::reacts::Now {
+            tree,
+            bodies,
+            closed: &self.closed,
+            entry: &entry,
+            ready: &ready,
+            at: now,
+        };
+        self.reacts.due(&world, effects, &mut self.mint)
     }
 
     /// Install timers only once their effect group is accepted for writing.

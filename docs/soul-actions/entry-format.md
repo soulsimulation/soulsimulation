@@ -95,6 +95,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 25 | `ground` | What the kind is as ground cover (#8371): `cover`, `plants` (grown over an outline: a meadow, a wood, reeds) or `ground` (laid on one: a lawn, sand, gravel), and `palettes` (optional; when given, 1 to 8 lower-case names, none twice): the ground palettes whose own ground it lays. A thing or a place, never a body's family. It sits beside the kind, so a kind that says it keeps its name. The world publishes it with the kind (`editKinds`' `ground`), and a creator's client reads it to find the cover laid in an area and the kind that lays a palette, never from a kind's name. Eden's cover kinds say it, and Eden's kind export carries an entry's `ground` into its kind's line. A creator's own kind (`define`) carries `ground` too: checked when it is defined (a bad one is `kind.invalid`, `kinds::defined`) and listed by `definedKinds` as a boot kind's is. The fact is additive: the entry check and a definition refuse a bad one (`replica::world_model::check_cover`, the same rules as `format.mjs`), but a kinds line whose section 25 does not read still loads its kind, with no cover, so a kept line of an older form never stops a world |
 | 26 | `crew` | Where a load's crew stands (#9006), for a Soul's client to stand its carriers and holders where the world's own rows do: `carry_mm`, its two carriers' places (the back's, then the front's), and `hold_mm`, its two holders' to hold it standing (the left's, then the right's), each `[x, y, z]` whole mm in its own frame; `put_off_mm`, how far outside the line of a place it goes into its crew stops to put it in or take it out, across that line along the place's own axis. Carriers taken from a place it is seated in stand as far along it, `put_off_mm` off its line, outside what it is seated in; a holder stands its `|z|` off the part's plane on the side away from what the part is seated in (the side the part's middle lies from that thing's origin; within 1 mm of level with it, +z), and with a part seated in nothing on the side its own `z` says; a Soul's client does the same (`carry.mjs`, `holdSpot`, #9114), for a standard body. It sits beside the kind, so a kind that says it keeps its name; every number is whole mm within 1000000 of zero (`replica::kinds::crew`, the same rules and words as `format.mjs`). `carry_mm` is read along the part's own long axis from its middle (`p[axis] - middle`, the middle half its height when that axis is y, else 0), so each place is written on that axis. The world's own build (a crew joined once, `worldd`'s `steps::stations`) reads it too (#9070): its carriers stand as far along the part as a client's do. Across the line the two differ by design: the world stands them `put_off_mm` off the line on opposite sides (the front on its left; else across as `carry_mm` says), a client on the line while the part is not seated. A standing part's holders stand at `hold_mm`, a larger body as much farther out as it reaches more, refused `part.grip-out-of-reach` beyond a grip's reach, and the world's holding stance keeps a seated part's holders at the same places (#9091); a part with no section is carried from its own places on its line, and a frame held 0.35 m beyond its edge. It replaces the retired state fields `member_stand_mm` and `member_across_mm`. The rack beam, deck beam, timber rail, rack frame, 12 ft upright, plywood sheet, two-by-four and stair flight say it; the engine's served rows (`worldd/tests/edit_served`) and the rack-bay playtest read their places from it |
 | 27 | `moves` | Movements of the kind's own, by name: how each goes and how it looks (#10933; below, "A movement of a kind's own"). It sits beside the kind in this file's provisional hash; the full name the world gives a definition covers it, as it covers the whole record |
+| 28 | `reactions` | What the thing begins by itself: somebody comes near or waves, a field changes, the light, the weather, an hour (below, "Things that begin something by themselves") |
 
 **What things are set down on** (section 7's `tops`, [#10175](https://github.com/soulsimulation/soulsimulation/issues/10175)).
 `[{"top_mm", "size_mm": [x, z], "at_mm": [x, z]}]`: a rectangle `size_mm` about `at_mm` (the middle when left out) at
@@ -190,7 +191,8 @@ floors that are there only while a state of the thing has a value.
   shut on it when only the castle's gate opens from inside. Nor does a cell shut from inside while somebody else is
   shut in the yard who couldn't open it: the castle's winch may be in there. The world asks as it shuts, and not again when the key is given
   away, a door on the way is locked, a crate is put before the winch or an edit walls it off.
-- What a form of the thing can't do: start itself again by timer sooner than every 2 s when it sets such a state.
+- What a form of the thing can't do: start itself again by timer sooner than every 2 s when it sets such a state,
+  itself or by a reaction to what it writes.
 - Not with a `building`, `roams`, `vehicle` or `ride` section, with `deck`, `border` or `doorway`, for a thing that can be
   carried, or where a stair or a ladder ends on such a floor. What should open for whoever walks through it, or for some
   people only, is a gate (above), with a lock.
@@ -268,8 +270,6 @@ step explicitly, checking its receipt before dependent work; if `--wait` reports
 sequence with `receipt <sequence>`. Declaring a recipe does not make its full text or chain visible in these replies.
 `can` is an advisory local check: `unknown` means it cannot decide locally, not that the world refused the act.
 The chosen act's authoritative receipt or refusal determines what actually happened.
-
-Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
 
 **A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
 `{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
@@ -1395,6 +1395,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
   ([#6372](https://github.com/soulsimulation/soulsimulation/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
+  `after_us` may be a `duration` argument of the act, `{"arg": "wait"}` (#11548): how long is said by who does it, up to a
+  year. A stall that opens at each full moon is wound once with the wait to the next one, and winds itself from then on.
   A stock's refill needs no act to begin ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483)): where
   an act takes from a whole number and sets the timer of a world form that fills it again (no steps, no need but counts
   `at_most` so many, `set` to a number or `by` more), the world sets that timer itself where the count is no more than
@@ -1413,7 +1415,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   an entry writes its own node; an unlink of the actor's may add `"to": {"next": <role>}`, #6485: the link it held
   passes on to that role's next holder after it, and when it was the role's last holder the link is only taken down,
   the round over; it comes before the actor's own unlink of that role, or it finds no next holder, and the format
-  refuses it `pass-after-role-unlink`, #7028),
+  refuses it `pass-after-role-unlink`, #7028), `add` (`field`, `by`: moves an `int` field by so many as far as its `min`
+  and `max` let it, and is never refused),
   `create` (a kind, `here`, in a slot or in the hand; `set`, a list of `{field, to}`, gives the made thing fields chosen at
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
@@ -1473,11 +1476,73 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   holds nothing of the thing, so several do it there at once.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
-  number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
-  number below the total and passes it in as data; with no draw the answer is unknown and lists the whole table. A
-  draw carries its events on its rows, not on itself.
+  number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws one as the
+  effect lands, by an id minted for that draw alone, and writes what it sets: that is in the log, so a replay and a world
+  started again show the same and draw nothing. Where nothing weighs anything it is refused `nothing-to-draw`. Asked
+  beforehand, the rules answer unknown and list the whole table. A draw carries its events on its rows, not on itself.
 
 A form owned by a body's family or a kind of ground is written the same way (`owner: "family"` or `"place"`).
+
+## Things that begin something by themselves (`reactions`)
+
+A form is what somebody does. A reaction is what the thing does when nobody does anything to it
+([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548), the rules of
+[#2853](https://github.com/soulsimulation/soulsimulation/issues/2853)). It is written on the thing that changes, by a name
+of its own, and has the same needs and changes as a form:
+
+```json
+"state": {
+  "running": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+  "visited": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+},
+"forms": {
+  "falls_silent": { "who": "world", "starts": "timer", "steps": [],
+    "needs": [{ "need": "state", "field": "visited", "is": false }],
+    "effects": [{ "change": "set", "field": "running", "to": false, "event": "fell_silent" }] }
+},
+"reactions": {
+  "wakes": { "when": { "on": "body_entered", "within_mm": 3000 },
+    "do": [{ "change": "set", "field": "running", "to": true }, { "change": "set", "field": "visited", "to": true }] },
+  "is_left": { "when": { "on": "body_left", "within_mm": 3000 },
+    "do": [{ "change": "set", "field": "visited", "to": false },
+           { "change": "timer", "form": "falls_silent", "after_us": 20000000 }] }
+}
+```
+
+- **What begins it** (`when.on`):
+
+  | `on` | Begins when | Also says |
+  |---|---|---|
+  | `body_entered` | somebody comes within `within_mm`, once for each who comes; with `at_least`, once as so many are there | `within_mm` 500 to 20000, `at_least` 2 to 100 |
+  | `body_left` | the last of those who were that near has gone (0.5 m farther) | `within_mm` |
+  | `gestured` | somebody that near makes this gesture, at it or at nothing | `gesture` (`wave`), `within_mm` |
+  | `changed` | a field of its own changes | `field` |
+  | `linked_changed` | a field of the thing it is tied to by this link changes, however far that stands | `link`, `field` |
+  | `near_changed` | a field of a thing of this kind changes, that near and on one floor | `kind`, `field`, `within_mm` |
+  | `world` | the light or the weather changes, or an hour of the world's day begins | `field`: `light`, `weather` or `hour` |
+
+  One that looks at a value may say which, with `is` or `not`: `{"on": "world", "field": "light", "is": "dusk"}`.
+  Somebody who rides in something is near where it stops, not as it goes by. Who sleeps there is there.
+- **What it doesn't see.** What not everybody may see begins nothing on another thing: a field whose `audience` is not
+  `everyone`, a thing in a closed container, somebody who hides in one. A thing's own fields it always sees.
+- **What it needs** (`needs`): `state`, `sum`, `any`, `slot_free`, `linked` and `unlinked`, as a form's, about the thing
+  itself. Where one does not hold, nothing happens and nothing is said. There is no "otherwise": write a second one with
+  the other need.
+- **What it does** (`do`): `set`, `add` (by so many, as far as `min` and `max` let it), `rate` (`per_s`, of a `timed`
+  field) and `timer` (start a form of its own later). It changes its own thing. For another thing to change, that one
+  looks at this one (`near_changed`, `linked_changed`).
+- **It is about things.** A reaction moves, speaks for and decides for no Soul, makes no offer and joins nobody to an
+  activity. It never draws either: start a form by a `timer`, and that form may (`draw`, above).
+- **It ends.** Reactions that would set each other off without end are refused as the kind is defined, `kind.effects`,
+  naming them in their order. One that puts a timer of 50 ms or more between is a clock and may go round. In a world, at
+  most eight begin one after the other; the next is not begun, and the thing's history says `too-many-steps`.
+- **It lasts.** A reaction is due on the thing as it begins, in the same tick's record, and is done in the next one. A
+  world started again goes on with what was due, and holds what was changed. `body_left` begins at a start only where
+  nobody is near and a plain `set` of it is not so yet: that field tells that somebody was there.
+- **Its limits.** 32 to a kind. At most 1000 things of a world look at what is near; one more is refused
+  `kind.too-many`. At most 64 begin in one tick, the others in those after it. A thing nothing happens near costs nothing.
+
+An act that waits stays refused: a Soul does something now or not at all (rule 6), and what happens later is the thing's.
 
 ## An activity (`roles`)
 
