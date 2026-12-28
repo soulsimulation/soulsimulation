@@ -56,12 +56,35 @@ fn turned_chair() -> Id {
     id(126)
 }
 
+/// 6.4 m from the band, turned its way, on a course of its own (as a boat is), at its first stop for an hour.
+fn ferry() -> Id {
+    id(127)
+}
+
+/// The fields of thing `n`: the ferry's course.
+pub(super) fn fields(n: Id) -> BTreeMap<u64, Value> {
+    use replica::schedule::course::{Course, Shape, Station};
+    if n != ferry() {
+        return BTreeMap::new();
+    }
+    let stop = |at, dwell| Station { at, dwell };
+    let course = Course {
+        stations: vec![stop(by(-4, 19), 3_600_000_000), stop(by(-4, 60), 0)],
+        shape: Shape::Once,
+        speed: 1_000_000,
+        t0: 0,
+        within: 3_700_000_000,
+        going: Default::default(),
+    };
+    BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
+}
+
 /// `x` and `z` m from the first walker, north of the lectures.
 fn by(x: i64, z: i64) -> Vec3 {
     Vec3::new(at1().x + x * 1_000_000, 0, at1().z + z * 1_000_000)
 }
 
-pub(super) fn things() -> [(Id, &'static str, Vec3); 7] {
+pub(super) fn things() -> [(Id, &'static str, Vec3); 8] {
     [
         (band(), BAND, by(0, 24)),
         (table(), TABLE, by(8, 24)),
@@ -70,6 +93,7 @@ pub(super) fn things() -> [(Id, &'static str, Vec3); 7] {
         (wall(), WALL, by(-8, 20)),
         (far_bench(), BENCH, by(-14, 23)),
         (turned_chair(), CHAIR, by(0, 31)),
+        (ferry(), BENCH, by(-4, 19)),
     ]
 }
 
@@ -87,6 +111,8 @@ pub(super) fn seats() -> Vec<(Id, u64, Vec3)> {
         on(t[5], 1, -400_000, 465_000),
         on(t[5], 2, 400_000, 465_000),
         on(t[6], 1, 0, 470_000),
+        on(t[7], 1, -400_000, 465_000),
+        on(t[7], 2, 400_000, 465_000),
     ]
 }
 
@@ -108,6 +134,21 @@ impl Hall {
             initial,
             t: 0,
             sent: 0,
+        }
+    }
+
+    /// The same world stopped and started again from its log.
+    fn again(self, tag: &str) -> Self {
+        self.world.stop();
+        let (world, store, _, _) = hall_gone(tag, true, self.store, 600_000_000, None);
+        let (_, t, _) = run_to(&world, 0, None);
+        let (_, t, _) = run_to(&world, t + 20, None);
+        Self {
+            world,
+            store,
+            initial: self.initial,
+            t,
+            sent: self.sent,
         }
     }
 
@@ -268,4 +309,58 @@ fn i11308_asked_again_it_stays_one_listener() {
     assert_eq!(parent(&r, w1()), there, "sits there still");
     assert_eq!(listeners(&r, table()), 1, "one link");
     h.world.stop();
+}
+
+/// Two memberships in one chair: a listener at the table's talk who listens to the band from there too. It keeps both
+/// while it sits and leaves both when it gets up and walks off, also after a restart, and with the first asked again.
+#[test]
+fn i11308_two_memberships_in_one_seat_end_as_it_walks_off() {
+    for (tag, restart, asked_again) in [
+        ("seat-two", false, false),
+        ("seat-two-asked", false, true),
+        ("seat-two-restart", true, false),
+        ("seat-two-both", true, true),
+    ] {
+        let mut h = Hall::new(tag);
+        h.ok("eden:sit", Some(chair()), BTreeMap::new());
+        h.ok("eden:attend", Some(table()), BTreeMap::new());
+        h.ok("eden:join_listener", Some(band()), BTreeMap::new());
+        if asked_again {
+            h.ok("eden:attend", Some(table()), BTreeMap::new());
+        }
+        if restart {
+            h = h.again(tag);
+        }
+        let r = h.now();
+        assert_eq!(parent(&r, w1()), (Some(chair()), Some(1)), "{tag}: sits");
+        let both = (listeners(&r, table()), listeners(&r, band()));
+        assert_eq!(both, (1, 1), "{tag}: listens to both");
+        h.ok("eden:walk", Some(ground()), point(by(0, 0)));
+        let t = h.t + 100;
+        let _ = run_to(&h.world, t, None);
+        let r = h.now();
+        let left = (listeners(&r, table()), listeners(&r, band()));
+        println!("#11308 {tag}: walked off, listeners {left:?}");
+        assert_eq!(left, (0, 0), "{tag}: no link left behind");
+        h.world.stop();
+    }
+}
+
+/// A rider is no member from a seat that would carry it off: refused as before, named or not, and nothing changes.
+#[test]
+fn i11308_a_rider_does_not_join_from_its_moving_seat() {
+    for named in [false, true] {
+        let mut h = Hall::new(&format!("seat-rider-{named}"));
+        h.ok("eden:sit", Some(ferry()), seat(ferry(), 1));
+        let args = match named {
+            true => seat(ferry(), 1),
+            false => BTreeMap::new(),
+        };
+        let (name, words) = h.refused("eden:join_listener", band(), args);
+        println!("#11308 rider, its seat named {named}: {name}: {words}");
+        let r = h.now();
+        assert_eq!(parent(&r, w1()), (Some(ferry()), Some(1)), "rides on");
+        assert_eq!(listeners(&r, band()), 0, "joined nothing");
+        h.world.stop();
+    }
 }

@@ -189,7 +189,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
   // The slot the actor already sits or lies in, when it is the one this form puts it in (a sleep asked by a Soul lying
   // in the bed, #7193): the form is done where it is, so that reparent and a link of the actor's own it already holds
   // here change nothing, as the engine's (its sit is not made again), and their events carry no change. So is the place
-  // it holds on another thing, when the form seats it there (#11308); a link it already holds is then refused as ever.
+  // it holds on another thing, when the form seats it there (#11308).
   const inOwn = (e: (typeof effectList)[number]): boolean => {
     if (!e || e.change !== 'reparent' || e.what !== 'actor') return false;
     const p = slotPlace(e.into, actor);
@@ -197,7 +197,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
     const def = kinds[work[p.node]?.kind ?? '']?.slots?.[p.slot];
     return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
   };
-  const there = effectList.some((e) => inOwn(e) && (slotPlace(e.into, actor) as { node: string }).node === self);
+  const there = effectList.some(inOwn);
   // Whether the actor holds a place in some thing's slot now (#7943): a form that moves it rises from there first.
   const placed = Object.values(work).some((n) => Object.values(n?.slots ?? {}).some((held) => (held as unknown[]).includes(actor)));
   for (let i = 0; i < effectList.length; i++) {

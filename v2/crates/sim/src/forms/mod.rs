@@ -2725,12 +2725,13 @@ impl Forms {
         // #11308: so is one that seats the actor in the very place it holds on another thing, in the posture it holds
         // there (a Soul on a bench joins what its form would seat it on that bench for): it stays seated, its sit and
         // the walk to that place dropped, so nothing rises. Only when that walk is all the walking the form does. A
-        // link of its own it already holds is kept, as above: asked again, it is one member still.
+        // link of its own it already holds is kept ([`links::link`]): asked again, it is one member still. Never for a
+        // rider ([`rides`]): its seat would carry the member off.
         let at_other = w
             .places
             .as_ref()
             .and_then(|p| p.slots.seated_in(body))
-            .filter(|(thing, _)| *thing != node)
+            .filter(|(thing, _)| *thing != node && !rides(w, body))
             .filter(|(thing, held)| {
                 let mut posture = steps
                     .iter()
@@ -2754,11 +2755,6 @@ impl Forms {
             steps.retain(
                 |s| !matches!(s, Step::Sit { slot, on: None, stand: false, .. } if *slot == held),
             );
-        }
-        if at_other.is_some() {
-            steps.retain(|s| !matches!(s, Step::WalkTo { .. } | Step::Sit { .. }));
-        }
-        if at_own.is_some() || at_other.is_some() {
             let soul = match intent.actor {
                 Actor::Soul(s) => s,
                 _ => body,
@@ -2778,6 +2774,9 @@ impl Forms {
                 }
                 _ => true,
             });
+        }
+        if at_other.is_some() {
+            steps.retain(|s| !matches!(s, Step::WalkTo { .. } | Step::Sit { .. }));
         }
         // #8530: a form that walks to a point of its own thing and makes a move there (a campfire's `light`: to its
         // `stand`, then a press at its logs), asked by a body seated in one of that thing's places that does not reach

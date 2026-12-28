@@ -124,6 +124,18 @@
               { "event": "eden:sat_down", "node": "h1", "changes": [] }
             ]
           }
+        },
+        {
+          "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
+          "receipt": "hs2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [
+              { "event": "eden:joined_the_audience", "node": "h1", "changes": [] },
+              { "event": "eden:sat_down", "node": "h1", "changes": [] }
+            ]
+          }
         }
       ]
     }

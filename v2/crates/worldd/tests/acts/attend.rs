@@ -487,7 +487,7 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::new(),
         ),
     ];
-    all.extend(ones_seat::things().map(|(n, kind, at)| (n, kind, at, BTreeMap::new())));
+    all.extend(ones_seat::things().map(|(n, kind, at)| (n, kind, at, ones_seat::fields(n))));
     all
 }
 

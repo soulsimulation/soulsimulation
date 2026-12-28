@@ -6569,7 +6569,8 @@ struct OwnSeat {
 /// holds on another thing than `node`, when form `f` of `entry` takes one posture, in its slot argument `key`, and the
 /// body holds that place in that posture: it is where the form would put it (#7193, on a thing of its own). Refused
 /// when it is farther from `node` than the links the form makes let a member be (`within_mm`), or faces away from it.
-/// None for a body in no such place, or still on its way into it or out of it.
+/// None for a body in no such place, or still on its way into it or out of it, and for a rider
+/// ([`sim::reach::rides`]): a boat that passes would carry the member off.
 fn own_seat(
     tree: &Tree,
     kinds: &Json,
@@ -6579,6 +6580,13 @@ fn own_seat(
     now: Micros,
 ) -> Option<R<OwnSeat>> {
     let (on, slot) = b.slots.seated_in(body).filter(|(t, _)| *t != node)?;
+    let frame = replica::pose::Frame {
+        node: on,
+        slot: Some(slot),
+    };
+    if sim::reach::rides(tree, frame) {
+        return None;
+    }
     let step = seats_once(f)?;
     let takes = f.get("steps").and_then(Json::arr)?.iter().any(|s| {
         s.get("step").and_then(Json::str) == Some(step)
@@ -6627,10 +6635,6 @@ fn own_seat(
         ));
     }
     let away = || {
-        let frame = replica::pose::Frame {
-            node: on,
-            slot: Some(slot),
-        };
         let ahead = crate::setdown::ahead_in(tree, kinds, frame);
         let from = carried_when(tree, Some(on), Vec3::ZERO, Some(now))?;
         let to = carried_when(tree, Some(on), ahead, Some(now))?;
@@ -7139,6 +7143,8 @@ impl Acts {
     /// The ties of the world as it stands, read once at the first tick (a restart's seated bodies, K18c): each body
     /// seated in a seat of another thing that a link from it to a node holds, where that node's entry has a form that
     /// sits the actor on a slot argument and makes that link from it. A tie a form made since is kept.
+    /// A body with links to several things from that one seat (#11308: a guest at a table who listens to the band from
+    /// its chair) has a tie to each, the first its own and the others as displaced ones, so it leaves them all with it.
     fn tie_from_state(&mut self, tree: &Tree, b: &Bodies) {
         self.near_from_state(tree, b);
         self.about_from_state(tree, b);
@@ -7180,7 +7186,7 @@ impl Acts {
                 let Some((sets, near)) = held.into_iter().map(|t| (t.sets, t.near)).next() else {
                     continue;
                 };
-                let t = self.ties.entry(body).or_insert(Tie {
+                let tie = Tie {
                     node,
                     on,
                     slot,
@@ -7191,8 +7197,18 @@ impl Acts {
                     own: false,
                     sets,
                     near,
-                });
-                if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
+                };
+                let mine = |(who, t): &(Id, Tie)| *who == body && t.node == node;
+                let t = if self.ties.get(&body).is_none_or(|t| t.node == node) {
+                    self.ties.entry(body).or_insert(tie)
+                } else {
+                    let at = self.displaced.iter().position(mine).unwrap_or_else(|| {
+                        self.displaced.push((body, tie));
+                        self.displaced.len() - 1
+                    });
+                    &mut self.displaced[at].1
+                };
+                if !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
                 }
             }
@@ -9525,6 +9541,11 @@ impl Acts {
                     if let Asked::Started(_) = a
                         && let Some(t) = tie_of(&entry, form, &all, *node, soul)
                     {
+                        // Its tie to this thing from this seat, displaced since, is its own again (#11308).
+                        let here = (*node, t.on, t.slot);
+                        self.displaced.retain(|(who, old)| {
+                            *who != body || (old.node, old.on, old.slot) != here
+                        });
                         // A tie of another thing whose seat the body still holds ends when it leaves that seat.
                         if let Some(old) = self.ties.insert(body, t)
                             && old.node != *node
