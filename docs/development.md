@@ -215,10 +215,11 @@ What is said of a weather rule holds for it too, and a world may have one of eac
   what a Soul holds, so no rule keeps somebody in a seat or a part, or a thing in their hands. An act that uses the
   thing up is asked (a letter posted, a log on the fire, a book put back on the shelf), and so is one that takes one
   thing for another.
-- Nor is it asked of what somebody in a vehicle does with it, `steer` above all, so nobody is kept out on the water. A
-  rule against boats looks at `ride` and `board`.
+- Nor is it asked of what somebody in a vehicle does with it, `steer` above all, so nobody is kept out on the water.
 - Nor of a walk, which opens a shut door or gate as ever, of what the world does by itself, or of two or more who lift
   a load together.
+- It is told one act and one kind at a time, never a group of them, so a rule lists the kinds it means. One against
+  boats goes by the boats' kinds and not by the act's name: into a canoe it is `ride`, into a sailboat `sail`.
 - It gets how many things the act puts into the Soul's hands and how many they hold, the local date and time, the
   weather, where the body stands, the body's number and the world's seed; and as text the act, the kind and the id of the
   thing it is done to, the kind and the id of the thing whose act it is, and the id of what the body stands on. The head of
