@@ -41,7 +41,7 @@ use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::schedule::calls::{Calls, F_CALLS};
-use replica::schedule::course::{Course, place_at};
+use replica::schedule::course::{Clock, Course, place_at};
 use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use replica::sky::as_int;
 use replica::time::Micros;
@@ -354,23 +354,25 @@ pub fn plan(
     let at_home = |p: &Vec3| *p == home;
     // The way home from here: on as the course it is on goes, when that ends at its home; else back along its wake
     // and round the rest of the lap it left.
+    let homeward =
+        || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
     let way_home = |s: &Steer| -> Vec<(Vec3, Micros)> {
-        let pts = if at_home(&here) {
-            vec![home]
-        } else {
-            match punts::rest_of(course, now) {
-                Some(r) if r.last().is_some_and(at_home) => r,
-                _ => punts::back(s),
-            }
+        let pts = match at_home(&here) {
+            true => vec![home],
+            false => homeward().unwrap_or_else(|| punts::back(s)),
         };
         pts.into_iter().map(|p| (p, 0)).collect()
     };
+    // Whether it waits on its way for what is in it (#11552).
+    let waits = course.load().is_ok_and(|t| {
+        t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None))
+    });
     let next = match ask {
         Ask::Steer => {
             s.wake.push(here);
             let mut pts = vec![(reached.unwrap_or(here), HOLD)];
             pts.extend(punts::back(&s).into_iter().map(|p| (p, 0)));
-            punts::once_through(here, &pts, now, speed)?
+            waiting_on(course, punts::once_through(here, &pts, now, speed)?, now)
         }
         Ask::Land if !steered => {
             // On its own course it is already on its way to its stop: nothing to land from.
@@ -394,7 +396,12 @@ pub fn plan(
                 },
             ));
         }
-        Ask::Land => punts::once_through(here, &way_home(&s), now, speed)?,
+        // One that waits on its way home goes on waiting there, since when it has.
+        Ask::Land if waits && homeward().is_some() => course.clone(),
+        Ask::Land => {
+            let next = punts::once_through(here, &way_home(&s), now, speed)?;
+            waiting_on(course, next, now)
+        }
         Ask::Stop => {
             let boarding = !steered
                 && course
@@ -413,6 +420,25 @@ pub fn plan(
         }
     };
     Ok((next, s))
+}
+
+/// `next`, which goes on from where the thing is at `now`, with its clock where that has it stand and wait on `course`, or
+/// brake to (#11552): the look sets it going when its way is free, so that however often it is asked it gains nothing on
+/// what it waits for.
+fn waiting_on(course: &Course, mut next: Course, now: Micros) -> Course {
+    if let Ok(t) = course.load()
+        && let Some(c) = t.clock.filter(|c| c.to == 0)
+        && let Ok((_, from)) = t.phase(now)
+    {
+        next.going.clock = Some(Clock {
+            since: now,
+            phase: 0,
+            from,
+            to: 0,
+            over: (c.since + c.over - now).max(0),
+        });
+    }
+    next
 }
 
 /// The home of a thing on a course ([`act`]): its steer's, else its course's first station. `None` on none.
@@ -580,8 +606,12 @@ pub fn settle(
             }
             continue;
         }
-        // One that left its round by itself (#11552) takes it up again with whoever rides it: its stop comes first.
-        let free = s.by == punt || slots.holders(punt).is_empty();
+        // One that left its round by itself (#11552) takes it up again where its way back is over, with whoever rides it:
+        // its stop comes first.
+        let free = match s.by == punt {
+            true => gone >= course.within,
+            false => slots.holders(punt).is_empty(),
+        };
         if !(stopped && at_home && free) {
             continue;
         }
