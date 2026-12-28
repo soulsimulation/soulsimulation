@@ -2310,12 +2310,7 @@ impl Bodies {
     /// seat's stand point) is that place or none. Any other is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only). With the
     /// target, what stands at the point when the walk goes beside it, read once here for the walk's end.
-    fn ground_point(
-        &mut self,
-        body: Id,
-        p: Vec3,
-        sent: bool,
-    ) -> R<(Target, Option<Beside>)> {
+    fn ground_point(&mut self, body: Id, p: Vec3, sent: bool) -> R<(Target, Option<Beside>)> {
         let ground = self.town.ground;
         let Some(b) = self.runner.controller.body(body).cloned() else {
             return Ok((Target::new(ground, p), None));

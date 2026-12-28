@@ -1230,7 +1230,9 @@ fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
         closed: &closed,
     };
     let at = Vec3::new(4 * M, 0, 26 * M);
-    let sent = b.goal(Some(&world), walker, ground, Some(at)).expect("beside it");
+    let sent = b
+        .goal(Some(&world), walker, ground, Some(at))
+        .expect("beside it");
     let off = level(sent.point(), at);
     assert_eq!(sent.node, ground);
     assert!((600_000..=1_500_000).contains(&off), "{off} µm");
