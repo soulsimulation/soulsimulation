@@ -160,7 +160,7 @@ export class WorldEntityLayer {
   /** The first build is under way (start): nothing to draw or diff yet. */
   building = false;
   /** P1 phones: the first build drew what is near the arrival and start() returned; the rest is drawn now, nearest first,
-   *  in small slices between frames. Edge diffs still wait for it (applyEdge). */
+   *  in small slices between frames. Of the edge diffs, those that bring something new wait for it (applyEdge). */
   filling = false;
   private model: WorldModel | null = null;
   /** Experimental distance streaming (StreamRing.ts): with
@@ -934,10 +934,13 @@ export class WorldEntityLayer {
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
   fill: Promise<void> = Promise.resolve();
+  /** The things whose turn in the fill is still to come: a diff changes their record, and the fill draws them from that. */
+  private toFill = new Set<string>();
   /** #7047: `inView` = the things up to it are in the arrival camera's view (viewFirst's shown and next): the fill draws
    *  them first, before it refines coarse ground, in longer slices (VIEW_FILL_SLICE_MS), so what the visitor looks at
    *  is not held back by the parts the big things are now built in. */
   private async fillRest(m: WorldModel, all: readonly Entity[], from: number, pending: Map<string, Promise<void>>, signal: AbortSignal, workersNow: boolean, inView = from) {
+    const left = this.toFill = new Set(all.slice(from).map((e) => e.id));
     try {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
@@ -951,18 +954,22 @@ export class WorldEntityLayer {
         if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
         const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
+          const { id } = all[i], e = left.has(id) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already
+          if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.draw(e, false); this.dropParts(); }
+          left.delete(id); i++; if (performance.now() >= until) break;
+        } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */
   readonly stats = { edgeSeen: 0, applied: 0, resyncs: 0, leafWrites: 0, lastError: null as string | null };
   applyEdge(msgs: readonly { type: string; kind?: string; seq?: unknown; rev?: unknown }[], depictedTick=Infinity) {
     this.depictedTick = depictedTick;
-    if (this.immutable || !this.model || this.building || this.filling) return;
+    if (this.immutable || !this.model || this.building) return;
     for(const m of msgs)if(m.kind==='world-diff'&&typeof m.seq==='number')this.bufferedSeq=Math.max(this.bufferedSeq,m.seq);
     this.hands(depictedTick);
     for (const m of msgs) {
@@ -972,12 +979,16 @@ export class WorldEntityLayer {
       // #11064: looking back, the moment shown never reaches today's time: a change waits for the work on the past alone, which draws what was another then
       const reached = this.pastUpTo === Infinity ? depictedTick : Infinity;
       if (lightDiffAhead(this.model,m,reached)||wateringDiffAhead(this.model,m,reached)||itemDiffAhead(this.model,m,reached)||((m as DiffMsg).at??-Infinity)>=this.pastUpTo) return;
+      if (this.filling && (m.seq > this.seq + 1 || this.afterFill(m as unknown as DiffMsg))) return;
       this.stats.edgeSeen++;
       if (m.seq > this.seq + 1) { void this.resync(); return; }  // a gap: something was missed; take the whole picture again
       try { this.applyDiff(m as unknown as DiffMsg); this.stats.applied++; this.hands(depictedTick, true); } catch (e) { this.stats.lastError = String(e); this.seq = m.seq; }
     }
     if (this.pastUpTo === Infinity) this.lookedBack = false;
   }
+  /** Whether a diff waits, with all behind it, until the fill is done: one that brings a thing the layer does not have, or
+   *  another ground. What it says of things the layer has is right at once, or the page would show them as they were saved. */
+  private afterFill(d: DiffMsg): boolean { return !!d.ground || 'ground' in (d.diff.world ?? {}) || d.diff.upserts.some((e) => !this.model!.entities.has(e.id)); }
   /** #8364, #8850: a thing into or out of a hand changes on the tick the hand does: what the stream has for the frame about to
    *  be drawn, outside the log of diffs, so it waits for none (picture-hands.ts). */
   private hands(tick: number, again = false) {
@@ -1028,14 +1039,16 @@ export class WorldEntityLayer {
       this.dropping = alone; if (handed.size) this.fromHand = new Set([...handed].flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       const upserted = new Set(d.diff.upserts.map(e => e.id));
+      for (const id of handed) this.toFill.delete(id);   // out of a hand: drawn now
+      const drawNow = (e: Entity) => !this.toFill.has(e.id) || this.drawn.has(e.id);   // the others on their turn, from this record
       try {
-        try { for (const e of d.diff.upserts) this.tryDraw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
+        try { for (const e of d.diff.upserts) if (drawNow(e)) this.tryDraw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
         // children ride with a moved parent: refresh their targets without easing
-        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.tryDraw(c, this.gliding.has(cid)); }
+        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
-      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
+      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && drawNow(e) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
     }
   }
   /** #11023: the things of a diff whose drawing failed, by how often, and when each is tried again. */
