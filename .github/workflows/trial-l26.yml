@@ -1,0 +1,215 @@
+# Trial, never merged.
+name: trial l26 g1
+on: { push: { branches: [trial/l26-g1] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-g1, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB a"
+          cat > /tmp/find-a.rows <<'ROWS'
+          deck_single 6 91
+          deck_single 6 92
+          deck_single 6 93
+          deck_single 6 94
+          deck_single 6 95
+          deck_single 6 96
+          deck_single 6 97
+          deck_single 6 98
+          deck_single 6 99
+          deck_single 6 100
+          deck_single 6 101
+          deck_single 6 102
+          deck_single 6 103
+          deck_single 6 104
+          deck_single 6 105
+          deck_single 6 106
+          deck_single 6 107
+          deck_single 6 108
+          deck_single 6 109
+          deck_single 6 110
+          deck_single 6 111
+          deck_single 6 112
+          deck_single 6 113
+          deck_single 6 114
+          deck_single 6 115
+          deck_single 6 116
+          deck_single 6 117
+          deck_single 6 118
+          deck_single 6 119
+          deck_single 6 120
+          deck_single 6 121
+          deck_single 6 122
+          deck_single 6 123
+          deck_single 6 124
+          deck_single 6 125
+          deck_single 6 126
+          deck_single 6 127
+          deck_single 6 128
+          deck_single 6 129
+          deck_single 6 130
+          deck_single 6 131
+          deck_single 6 132
+          deck_single 6 133
+          deck_single 6 134
+          deck_single 6 135
+          deck_single 6 136
+          deck_single 6 137
+          deck_single 6 138
+          deck_single 6 139
+          deck_single 6 140
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | awk 'NR<=150'; exit 1; }
+          PARTS_ANYWHERE=/tmp/find-a.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > find.log 2>&1 || true
+          echo "== rows $(grep -ac "ROW" find.log) of $(grep -c . /tmp/find-a.rows)"
+          grep -a "ROW" find.log | cut -c1-400 | sed "s/^/up /"
+          echo "== who beside a lift, or where a part would turn"
+          grep -aE "says \"(member.lift-held|site.occupied)|told .*(lift-held|site.occupied)" find.log | cut -c1-500
+          [ "$(grep -ac "ROW" find.log)" = "$(grep -c . /tmp/find-a.rows)" ]
+  b:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB b"
+          cat > /tmp/find-b.rows <<'ROWS'
+          deck_single 5 1
+          deck_single 5 2
+          deck_single 5 3
+          deck_single 5 4
+          deck_single 5 5
+          deck_single 5 6
+          deck_single 5 7
+          deck_single 5 8
+          deck_single 5 9
+          deck_single 5 10
+          deck_single 5 11
+          deck_single 5 12
+          deck_single 5 13
+          deck_single 5 14
+          deck_single 5 15
+          deck_single 5 16
+          deck_single 5 17
+          deck_single 5 18
+          deck_single 5 19
+          deck_single 5 20
+          deck_single 5 21
+          deck_single 5 22
+          deck_single 5 23
+          deck_single 5 24
+          deck_single 5 25
+          deck_single 5 26
+          deck_single 5 27
+          deck_single 5 28
+          deck_single 5 29
+          deck_single 5 30
+          deck_single 5 31
+          deck_single 5 32
+          deck_single 5 33
+          deck_single 5 34
+          deck_single 5 35
+          deck_single 5 36
+          deck_single 5 37
+          deck_single 5 38
+          deck_single 5 39
+          deck_single 5 40
+          deck_single 5 41
+          deck_single 5 42
+          deck_single 5 43
+          deck_single 5 44
+          deck_single 5 45
+          deck_single 5 46
+          deck_single 5 47
+          deck_single 5 48
+          deck_single 5 49
+          deck_single 5 50
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | awk 'NR<=150'; exit 1; }
+          PARTS_ANYWHERE=/tmp/find-b.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > find.log 2>&1 || true
+          echo "== rows $(grep -ac "ROW" find.log) of $(grep -c . /tmp/find-b.rows)"
+          grep -a "ROW" find.log | cut -c1-400 | sed "s/^/up /"
+          echo "== who beside a lift, or where a part would turn"
+          grep -aE "says \"(member.lift-held|site.occupied)|told .*(lift-held|site.occupied)" find.log | cut -c1-500
+          [ "$(grep -ac "ROW" find.log)" = "$(grep -c . /tmp/find-b.rows)" ]
+  c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB c"
+          cat > /tmp/find-c.rows <<'ROWS'
+          shade_site 6 25
+          shade_site 6 26
+          shade_site 6 27
+          shade_site 6 28
+          shade_site 6 29
+          shade_site 6 30
+          shade_site 6 31
+          shade_site 6 32
+          shade_site 6 33
+          shade_site 6 34
+          shade_site 6 35
+          shade_site 6 36
+          shade_site 6 37
+          shade_site 6 38
+          shade_site 6 39
+          shade_site 6 40
+          shade_site 6 41
+          shade_site 6 42
+          shade_site 6 43
+          shade_site 6 44
+          shade_site 6 45
+          shade_site 6 46
+          shade_site 6 47
+          shade_site 6 48
+          shade_site 6 49
+          shade_site 6 50
+          shade_site 6 51
+          shade_site 6 52
+          shade_site 6 53
+          shade_site 6 54
+          shade_site 6 55
+          shade_site 6 56
+          shade_site 6 57
+          shade_site 6 58
+          shade_site 6 59
+          shade_site 6 60
+          shade_site 6 61
+          shade_site 6 62
+          shade_site 6 63
+          shade_site 6 64
+          shade_site 6 65
+          shade_site 6 66
+          shade_site 6 67
+          shade_site 6 68
+          shade_site 6 69
+          shade_site 6 70
+          shade_site 6 71
+          shade_site 6 72
+          shade_site 6 73
+          shade_site 6 74
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | awk 'NR<=150'; exit 1; }
+          PARTS_ANYWHERE=/tmp/find-c.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > find.log 2>&1 || true
+          echo "== rows $(grep -ac "ROW" find.log) of $(grep -c . /tmp/find-c.rows)"
+          grep -a "ROW" find.log | cut -c1-400 | sed "s/^/up /"
+          echo "== who beside a lift, or where a part would turn"
+          grep -aE "says \"(member.lift-held|site.occupied)|told .*(lift-held|site.occupied)" find.log | cut -c1-500
+          [ "$(grep -ac "ROW" find.log)" = "$(grep -c . /tmp/find-c.rows)" ]
