@@ -484,8 +484,9 @@ Cases are data: `tools/entry/cases/motion.json` and `packages/form-rules/cases/b
 A `put` step may carry `place` instead of a `slot`: `{"at": word, "anchor": {"arg": ...}, "facing": ...}`. The words are one closed
 list in `packages/form-rules/placements.json`, which the format reads and nothing else repeats: `on`, `in`, `here`, `next_to`,
 `in_front_of`, `behind`, `against`, `facing`, `middle` (of this room). The anchor is an argument of type thing, named or described
-by a selector (a `takes` entry with `select`). `facing` is `{"toward": argument}`, `as_it_was` or `to_wall`; the word `facing`
-turns a thing where it stands, so the position is not touched and no `facing` field is written beside it. A kind with no front
+by a selector (a `takes` entry with `select`). `facing` is `{"toward": argument}`, `as_it_was` (also where none is given: as it is
+held, and a cup or a bowl with its hold to the side of the hand that had it) or `to_wall`; the word `facing` turns a thing where it
+stands, so the position is not touched and no `facing` field is written beside it. A kind with no front
 (a round table) says `geometry.front: "none"`; the default is `"z"`, the front the frame names. `place(thing, placement,
 {anchor, facingAnchor, node, anchorNode})` decides only what plain data can: the thing may be moved (`fixed` is refused), the
 anchor is named and is another node (`self` is decided by node id, so two chairs of one kind may stand next to each other), a
@@ -1676,7 +1677,9 @@ for `aim`) and `phases` in whole microseconds:
 `start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
 `locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
-slot holds standing is refused it `move-needs-ground`. `round: {side, turn_us}` (#7374) makes a move go once round
+slot holds standing is refused it `move-needs-ground`. `lying: true` marks a move that is made lying on a thing too, whatever the
+thing (sit-ups on a gym bench, the sky watched from a hammock): a body lying in a slot makes it with its legs left to
+the slot; one who sits there is refused it as before. `round: {side, turn_us}` (#7374) makes a move go once round
 its contact: from contact the hand on `side` (`left` or `right`) keeps hold of the point while the world's mover takes
 the body round it at the distance it stood, in `turn_us` (1 to 8 s; never faster than a walk). A round claims
 `locomotion` (every leg), reaches with a `hand` and ends in `hold_us`, which the round ends: `done` once round,
@@ -1692,7 +1695,8 @@ point and then to a second one. Five more hand moves share that shape (SA-D4b, [
 `knock` and `lock` (one contact, like `press`, with their own timing). The middle phase of the first three is named
 `slide_us` and is the same straight path; an arc or a rotation is the viewer's to draw. `turn` grips a thing and
 holds there while it turns over in place (a sand timer): its middle phase keeps the hand on the grip (the record's
-second point is the grip). A rope pull is a `tug`. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
+second point is the grip). A rope pull is a `tug`. `push_along` (#11213) is for a push at somebody in a place that hangs and goes to and fro: the hand stays with them for one beat, and its `at` is the point
+where they come to at that end of their way. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
 `held_point`: a named point of the thing in the hand (a spout), so the reach is measured from it. Its `pour_us` is a
 contact window after start-up (a move slides or pours, not both); the record adds `effector_mm`, the point's offset from
 the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/soulsimulation/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/soulsimulation/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
