@@ -838,16 +838,25 @@ impl<'a> Climb<'a> {
     /// Whether the straight line from `from` to `to` is a way out, sampled every [`CLIMB_SAMPLE`]: each point off the
     /// floor lies over water or wading ground, or on the boxes of the thing climbed out of (grown by the body's
     /// clearance), never on another cut (a wall, a fence, a box, another hull); and once on the floor it stays on it.
-    /// Between the water and the floor may lie a strip that is neither, as long as it is narrower than the clearance: a
-    /// bank too steep to stand on, which a body steps over (#11181). A cut is never that narrow, since each takes the
-    /// clearance from the floor on both its sides.
     fn way_out(&self, to: Vec3) -> bool {
+        self.way(to, 0)
+    }
+
+    /// [`Climb::way_out`] for a sit, whose body stands at `to` already: between the water and the floor there may lie a
+    /// strip that is neither, narrower than the body's clearance: a bank too steep to stand on, which it steps over
+    /// (#11181). A cut is never that narrow, since each takes the clearance from floor and water on both its sides.
+    fn way_in(&self, to: Vec3) -> bool {
+        let clearance = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
+        self.way(to, clearance / CLIMB_SAMPLE)
+    }
+
+    /// [`Climb::way_out`], with at most `steep` samples between the water and the floor that are neither.
+    fn way(&self, to: Vec3, steep: i64) -> bool {
         let from = self.from;
         let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let len = (dx * dx + dz * dz).isqrt() as i64;
         let n = len / CLIMB_SAMPLE + 1;
-        let steep = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000 / CLIMB_SAMPLE;
         let (mut on, mut over, mut bank) = (false, false, 0);
         for k in 0..=n {
             let p = Vec3::new(
@@ -864,6 +873,8 @@ impl<'a> Climb<'a> {
                 if !over || bank > steep {
                     return false;
                 }
+            } else if bank > 0 && self.ground.wet(p) {
+                return false;
             }
             over |= !here && self.ground.wet(p);
             on |= here;
@@ -4707,7 +4718,7 @@ impl Slots {
     /// A sit's glide onto its seat over its start-up (P4d D2): from where `body` stands to its place `spot` in seat
     /// `at` on the floor's frame (its own height kept where the place is level with it), arriving at the move's contact.
     /// None, and no glide (it is handed over at contact as before), when it does not stand on the seat's floor, the way from the seat to it is
-    /// no way out ([`Climb::way_out`], as a step off's), or it is nearer than [`STEP_OFF_MIN`]. Where it began.
+    /// no way in ([`Climb::way_in`]), or it is nearer than [`STEP_OFF_MIN`]. Where it began.
     /// A place above or below ([`Slots::raised`], `rise` its height) is glided up or down to as well, the start-up
     /// lasting at least [`climb_glide`] (#5695, #11089); where it would be no glide, it glides in height only, and the
     /// hand-in at contact moves it the rest of the way as before. Never down where it stands with its place somewhere
@@ -4777,7 +4788,7 @@ impl Slots {
             base: at.point.y + d.y - at.place.height,
             build,
         };
-        if !clear.way_out(p.position) {
+        if !clear.way_in(p.position) {
             return up(c, false);
         }
         let g = crate::controller::Glide {

@@ -232,7 +232,7 @@ impl Footing for Quay {
 /// step by step, from another 4 cm beside it it stood and then sat in the boat.
 ///
 /// Nor is a strip narrower than a body's clearance: the bank of a canal, too steep to stand on, from which a canoe is
-/// boarded. A wider one leaves no way, as a wall does.
+/// boarded. A wider one leaves no way, as a wall does, and nobody who gets out is sent over one.
 #[test]
 fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
     let to = Vec3::new(0, 0, 2_000_000);
@@ -242,28 +242,31 @@ fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
         .find(|z| z % 1000 >= 500 && *z > 200_000)
         .expect("a sample past the half millimetre");
     let edge = (sample + 500) / 1000 * 1000;
-    let way = |shore: i64| {
+    let way = |shore: i64, sits: bool| {
         let ground = Quay { shore, edge };
-        Climb {
+        let climb = Climb {
             ground: &ground,
             own: &[],
             taken: &|_| false,
             from: Vec3::new(0, 0, 0),
             base: 0,
             build: STANDARD_BUILD,
+        };
+        match sits {
+            true => climb.way_in(to),
+            false => climb.way_out(to),
         }
-        .way_out(to)
     };
     let quay = Quay { shore: edge, edge };
     let at = Vec3::new(0, 0, sample);
     assert!(!quay.holds(at) && !quay.wet(at), "neither at {sample}");
-    assert!(way(edge), "the way over the edge");
-    assert!(way(edge - 200_000), "a steep bank of 0.2 m");
+    assert!(way(edge, false), "the way over the edge");
+    assert!(way(edge, true), "the same way in");
+    assert!(way(edge - 200_000, true), "in over 0.2 m of steep bank");
+    assert!(!way(edge - 200_000, false), "nobody is put out on one");
     let wall = 2 * clearance();
-    assert!(!way(edge - wall), "the least a wall takes, {wall} um");
-    assert!(
-        !way(edge - clearance() - 2 * CLIMB_SAMPLE),
-        "nor half of it"
-    );
-    assert!(!way(-1_000_000), "and no water before it: no way at all");
+    assert!(!way(edge - wall, true), "the least a wall takes, {wall} um");
+    let half = edge - clearance() - 2 * CLIMB_SAMPLE;
+    assert!(!way(half, true), "nor half of it");
+    assert!(!way(-1_000_000, true), "and no water before it: no way");
 }
