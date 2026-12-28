@@ -3013,7 +3013,10 @@ impl Bodies {
         }
         there.sort_unstable();
         let told = |id: Id| world.is_none_or(|w| w.closed.tells_of(w.tree, id, Some(body)));
-        let ids: Vec<Option<Id>> = there.iter().map(|&(_, id)| told(id).then_some(id)).collect();
+        let ids: Vec<Option<Id>> = there
+            .iter()
+            .map(|&(_, id)| told(id).then_some(id))
+            .collect();
         Some(format!(
             "no place by it is free: {} {} there; next: ask for room, or walk to it again once somebody has left",
             crate::acts::named(&ids),

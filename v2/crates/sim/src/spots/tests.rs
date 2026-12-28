@@ -2577,13 +2577,21 @@ fn a_full_kitchen_sends_nobody_to_the_next_room() {
             .map(|a| spots.granted(a.who, &target(0)).expect("answered"))
             .collect();
         let inside = |p: &Granted| p.at.x < DOOR_X && !p.overflow;
-        let (by, off): (Vec<&Granted>, Vec<&Granted>) = got.iter().flatten().partition(|p| inside(p));
+        let (by, off): (Vec<&Granted>, Vec<&Granted>) =
+            got.iter().flatten().partition(|p| inside(p));
         let none = got.iter().filter(|p| **p == Err("spot-none-free")).count();
-        println!("named {named}, open {open}: {} by it, {} off, {none} refused", by.len(), off.len());
+        println!(
+            "named {named}, open {open}: {} by it, {} off, {none} refused",
+            by.len(),
+            off.len()
+        );
         assert!(by.len() > 1, "the kitchen has places");
         let shut = named && !open;
         assert_eq!((off.is_empty(), none > 0), (shut, shut), "{got:?}");
-        assert!(off.iter().all(|p| !p.behind), "none is told it stopped short: {off:?}");
+        assert!(
+            off.iter().all(|p| !p.behind),
+            "none is told it stopped short: {off:?}"
+        );
     }
 }
 
@@ -2624,7 +2632,10 @@ fn a_full_porch_is_no_full_room() {
     let got = granted_all(&spots, &asks);
     assert!(got.iter().all(Option::is_some), "each has a place: {got:?}");
     let first = got[0].unwrap();
-    assert!(first.at.x < DOOR_X && !first.behind, "on the porch: {first:?}");
+    assert!(
+        first.at.x < DOOR_X && !first.behind,
+        "on the porch: {first:?}"
+    );
 }
 
 /// One who got up beside the table is at it, though another stands so near that no place is free: it stays where it is.
@@ -2635,9 +2646,15 @@ fn one_who_stands_by_a_thing_already_is_at_it() {
         let id = Id::new(replica::ids::Scope([0x23; 16]), n).unwrap();
         (id, node(), Vec3::new(x, 0, z), Size::Standard)
     };
-    // Those at rest fill the kitchen's floor: about the table, and by the asker, 0.55 m from it.
+    // Those at rest fill the kitchen's floor: about the table, and by the asker, half a metre from it.
     let full: Vec<_> = [
-        (-600, 700), (0, 800), (600, 700), (1_150, 450), (1_150, -200), (600, -750), (-650, -750),
+        (-600, 700),
+        (0, 800),
+        (600, 700),
+        (1_150, 450),
+        (1_150, -200),
+        (530, -760),
+        (-650, -750),
         (-750, 100),
     ]
     .iter()

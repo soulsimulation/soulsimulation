@@ -5102,7 +5102,9 @@ impl Ground for Grounds<'_> {
     fn room(&self, node: Id, p: Vec3) -> Option<Id> {
         let kids = self.tree.children(self.tree.handle(node)?)?;
         (kids.iter().filter_map(|&h| self.tree.node(h)))
-            .filter(|n| replica::world_model::plain(n.kind().as_str()) == crate::ground::scene::ROOM)
+            .filter(|n| {
+                replica::world_model::plain(n.kind().as_str()) == crate::ground::scene::ROOM
+            })
             .map(|n| n.id())
             .filter(|&room| self.in_room(room, node, p))
             .min()

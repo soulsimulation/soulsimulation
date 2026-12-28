@@ -1403,7 +1403,7 @@ impl Table {
             return false;
         }
         let on = |s: i64| {
-            let part = |a: i64, b: i64| a + (b - a) / 1_000 * (s / 1_000) / (far / 1_000);
+            let part = |a: i64, b: i64| a + (b - a) / 1_000 * s / (far / 1_000);
             Vec3::new(part(from.x, p.x), part(from.y, p.y), part(from.z, p.z))
         };
         // Where the way leaves the room, to within a few millimetres: a doorway before that is not between.
@@ -1446,7 +1446,12 @@ impl Table {
         if away || through(&self.dividing(g, t), at, t.point()) {
             return None;
         }
-        let k = self.places.iter().filter(|p| p.ring == 0).map(|p| p.k).max();
+        let k = self
+            .places
+            .iter()
+            .filter(|p| p.ring == 0)
+            .map(|p| p.k)
+            .max();
         let place = Place {
             ring: 0,
             k: k.unwrap_or(0) + 1,
@@ -2747,7 +2752,8 @@ impl Spots {
             if walls && moved.is_none() {
                 let apart = |w: Vec3| {
                     let near = |p: Vec3| (p.y - w.y).abs() < LEVEL && flat(p, w) < HOLDER_ROOM;
-                    let stays = still.iter().any(|b| near(b.1)) || holders.iter().any(|b| near(b.1));
+                    let stays =
+                        still.iter().any(|b| near(b.1)) || holders.iter().any(|b| near(b.1));
                     let mut held = self.held.iter().filter(|(who, _)| **who != a.who);
                     !stays && !held.any(|(_, h)| near(h.world))
                 };
