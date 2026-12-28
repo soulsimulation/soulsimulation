@@ -1,0 +1,131 @@
+# Trial, never merged: whoever sleeps before the only way out makes way (#11528).
+name: trial-l12-makes-way
+on: { push: { branches: [trial/l12-makes-way] } }
+permissions: { contents: read }
+concurrency: { group: trial-l12-makes-way, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BRAIN_MODE: fake
+  ENGINE_WITH: ''
+  CLIENT_WITH: ''
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: The engine's rows
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p sim --test sleeper_by_a_door -- --nocapture --test-threads=1
+  world:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: The world's rows
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p worldd --test sleeper_makes_way -- --nocapture --test-threads=1
+      - name: Without the world's part the only way stays shut, and the row is red
+        working-directory: v2
+        run: |
+          sed -i 's/ladder.asks_who_lies = true;/ladder.asks_who_lies = false;/' crates/worldd/src/unstick.rs
+          git diff --quiet && exit 1
+          cargo test --locked -p worldd --test sleeper_makes_way --no-run
+          if cargo test --locked -p worldd --test sleeper_makes_way i11528_whoever -- --nocapture > red.log 2>&1; then cat red.log; exit 1; fi
+          grep -c "goal-unreachable" red.log
+          grep "test result" red.log
+  others:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: The engine's walks, turns and the never-stuck ladder
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p sim --test unstick --test turns --test step_aside_way --test rest_room --test stair_meeting --test walk --test crossing_room --test close_ends --test sizes --test stair_foot --test planner
+      - name: The wind-down rule
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p skills wind_down
+      - name: The world's walks, sleepers and restarts
+        working-directory: v2
+        run: cargo test --locked --no-fail-fast -p worldd --test wind_down --test own_moves --test step_off_restart --test first_walk --test landing_bounds --test landing_stranger --test orders --test roam --test restart_places --test make_way_view --test stopped --test acts --test edit_served
+  tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal -c clippy,rustfmt --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Format
+        working-directory: v2
+        run: cargo fmt; git diff --exit-code
+      - name: Clippy
+        if: always()
+        working-directory: v2
+        run: cargo clippy --locked -p sim -p skills -p worldd --all-targets -- -D warnings
