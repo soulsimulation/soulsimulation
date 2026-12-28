@@ -1377,6 +1377,7 @@ impl Town {
             surfaces,
             passages,
             water,
+            basis,
             ..
         } = self;
         let tree: &Tree = tree;
@@ -1386,6 +1387,7 @@ impl Town {
             surfaces,
             buildings,
             ground: *ground,
+            index: &basis.index,
             passages,
             door: None,
             mouths: true,
@@ -1411,6 +1413,7 @@ impl Town {
             passages,
             water,
             classes,
+            basis,
             ..
         } = self;
         let tree: &Tree = tree;
@@ -1420,6 +1423,7 @@ impl Town {
             surfaces,
             buildings,
             ground: *ground,
+            index: &basis.index,
             passages,
             door: None,
             mouths: true,
@@ -1434,6 +1438,7 @@ impl Town {
                 surfaces: &c.surfaces,
                 buildings: &c.buildings,
                 ground: *ground,
+                index: &basis.index,
                 passages: &c.passages,
                 door: None,
                 mouths: true,
@@ -4820,6 +4825,8 @@ struct Grounds<'a> {
     surfaces: &'a BTreeMap<Id, Surface>,
     buildings: &'a [Building],
     ground: Id,
+    /// The open ground's boxes, by the child of it whose they are ([`Ground::walls`]).
+    index: &'a Index,
     /// The buildings' [`Passages`], kept with them.
     passages: &'a Passages,
     /// A door whose own doorway is not a passage here ([`in_passage_but`]).
@@ -4895,6 +4902,11 @@ impl ClassGround for ClassGrounds<'_> {
             .get(&size)
             .is_none_or(|g| g.walk_ends_on(body, from, node, p))
     }
+    fn walls(&self, size: Size, node: Id, at: Vec3, far: i64) -> Vec<[[i64; 2]; 4]> {
+        self.0
+            .get(&size)
+            .map_or_else(Vec::new, |g| g.walls(node, at, far))
+    }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.start(node, p)
     }
@@ -4932,6 +4944,55 @@ impl Ground for Grounds<'_> {
 
     fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
         self.map.get().local(node, w)
+    }
+
+    /// The open ground's boxes, or those of the thing whose floor `node` is, on that floor's level.
+    fn walls(&self, node: Id, at: Vec3, far: i64) -> Vec<[[i64; 2]; 4]> {
+        use crate::ground::scene::{Solid, solids_under, xform_to};
+        let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
+        let divides = |s: &Solid| {
+            let p = [at.x, at.z];
+            // Strictly inside: a thing that hangs on a wall is on one side of it.
+            let turn = |i: usize| {
+                let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
+                i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+                    - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+            };
+            let holds = (0..4).all(|i| turn(i) > 0) || (0..4).all(|i| turn(i) < 0);
+            let near = (0..2).all(|i| {
+                s.ring.iter().any(|q| q[i] >= lo[i]) && s.ring.iter().any(|q| q[i] <= hi[i])
+            });
+            let high = s.y1 >= at.y + crate::spots::WALL && s.y0 < at.y + crate::spots::WALL;
+            near && high && !s.loose && !holds
+        };
+        if node == self.ground {
+            let near = self.index.solids_near([lo[0], lo[1], hi[0], hi[1]], node);
+            return near.filter(|s| divides(s)).map(|s| s.ring).collect();
+        }
+        let read = || {
+            let of = self
+                .buildings
+                .iter()
+                .find(|b| b.floors.contains_key(&node))?;
+            let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+            let mut boxes = solids_under(self.tree, top, top).ok()?;
+            // From the thing's frame into the floor's.
+            let of = xform_to(self.tree, floor, top).ok()?;
+            for b in &mut boxes {
+                for c in &mut b.ring {
+                    let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
+                    *c = [q.x, q.z];
+                }
+                (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
+            }
+            Some(boxes)
+        };
+        let boxes = read().unwrap_or_default();
+        boxes
+            .iter()
+            .filter(|s| divides(s))
+            .map(|s| s.ring)
+            .collect()
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -5122,6 +5183,7 @@ impl World for Town {
             classes,
             passages,
             water,
+            basis,
             ..
         } = self;
         let mut gs = BTreeMap::new();
@@ -5133,6 +5195,7 @@ impl World for Town {
                 surfaces,
                 buildings,
                 ground: *ground,
+                index: &basis.index,
                 passages,
                 door: None,
                 mouths: false,
@@ -5148,6 +5211,7 @@ impl World for Town {
                     surfaces: &g.surfaces,
                     buildings: &g.buildings,
                     ground: *ground,
+                    index: &basis.index,
                     passages: &g.passages,
                     door: None,
                     mouths: false,
@@ -5995,6 +6059,7 @@ impl<'a> View<'a> {
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door: None,
             mouths: false,
@@ -6028,6 +6093,7 @@ impl<'a> View<'a> {
             surfaces,
             buildings,
             ground,
+            index: self.index,
             passages: self.passages,
             door,
             mouths,
@@ -6136,6 +6202,7 @@ impl<'a> View<'a> {
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door: None,
             mouths: true,
@@ -6155,6 +6222,7 @@ impl<'a> View<'a> {
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door,
             mouths: true,

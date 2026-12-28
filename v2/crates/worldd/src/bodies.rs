@@ -113,6 +113,9 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
+/// How far from a point in a doorway's or a stair's clearance a walk there may end and be done, mm: a walker's room off
+/// the passage from any point of its clearance, and one more body's beside another's that stands there.
+pub const PASSAGE_MOST_MM: u64 = 3 * (sim::spots::CLEAR / 1_000).unsigned_abs();
 /// How near a point another body has taken a walker must stand to be beside that body, mm: within a pace and a body's room
 /// of the point. Its walk is done as near as the crowd allows there, though the never-stuck ladder gave it up (#7115) or
 /// nobody can stand on the point itself (#10036).
@@ -3961,12 +3964,17 @@ impl Bodies {
                         },
                     );
                 }
+                // One that came to a place a wall divides from its target ([`sim::spots::Granted::behind`]): no arrival,
+                // however near.
+                let behind = how.is_ok() && self.runner.behind.contains(&body);
                 // #5254: a walk to a point that ended short of it is sent again while bodies may be moving off its way,
                 // [`WALK_AGAIN`] times (some three seconds); then it answers how far short it stopped, and why.
                 // #5254: one that came to the place it was granted off the point it was sent to is done there and says
                 // so (`goal_moved`): that point in a doorway's or a stair's clearance, moved out to [`sim::spots::CLEAR`]
-                // off the passage (A3), however far that is; or off its ground, nearer than a walker's goal tolerance.
+                // off the passage (A3), at most [`PASSAGE_MOST_MM`]; or off its ground, nearer than a walker's goal
+                // tolerance.
                 if how.is_ok()
+                    && !behind
                     && !self.short.contains(&id)
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Some(g) = self.runner.granted.get(&body).copied()
@@ -3976,9 +3984,10 @@ impl Bodies {
                     && there <= 50
                 {
                     match self.town.passage_at(t, p) {
-                        Some(why) => {
+                        Some(why) if asked <= PASSAGE_MOST_MM => {
                             self.goal_moved.insert(id, (asked, Some(why)));
                         }
+                        Some(_) => {}
                         // #7483: a point another body keeps (its place, or it stands there, within both radii) on ground
                         // the walker may stand on and reach (`View::stand_reached`, as the crowd below; a point off its
                         // ground is moved by the ground, not the crowd), the walk at a fine place beside it
@@ -4003,6 +4012,7 @@ impl Bodies {
                     }
                 }
                 if how.is_ok()
+                    && !behind
                     && !self.goal_moved.contains_key(&id)
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Some(mm) = self.gap_to(body, t, p).filter(|mm| *mm > STOPPED_SHORT_MM)
@@ -4115,6 +4125,17 @@ impl Bodies {
                             }
                         }
                     }
+                }
+                if behind
+                    && how.is_ok()
+                    && !self.thing_moved.contains_key(&id)
+                    && let Some(&(t, p)) = self.walked_to.get(&id)
+                {
+                    let mm = p
+                        .and_then(|p| self.gap_to(body, t, p))
+                        .or_else(|| self.gap_of(world, t, body));
+                    self.short.remove(&id);
+                    self.stopped_short.insert(id, (mm.unwrap_or(0), false));
                 }
                 self.aimed.remove(&id);
                 self.walked_again.remove(&id);

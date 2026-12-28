@@ -41,6 +41,18 @@ pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
+/// Whether the straight line from `a` to `b` meets the box `ring` (its corners in order), its edge too.
+pub fn crosses(ring: &[[i64; 2]; 4], a: [i64; 2], b: [i64; 2]) -> bool {
+    [(ring[0], ring[1]), (ring[1], ring[2]), (a, b)]
+        .into_iter()
+        .all(|(p, q)| {
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            let along = |v: &[i64; 2]| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]);
+            let (r, l) = (ring.each_ref().map(along), [along(&a), along(&b)]);
+            r.iter().min() <= l.iter().max() && l.iter().min() <= r.iter().max()
+        })
+}
+
 /// Whole millimetres `[x, y, z]` in µm.
 pub fn um(v: Option<&Json>) -> Option<Vec3> {
     let n = |v: &Json| match v {
