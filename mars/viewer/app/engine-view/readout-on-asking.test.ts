@@ -53,11 +53,11 @@ test('read when asked is read at once, to the last digit, on moving bodies; and 
     if(k%7)continue;
     // also when the next frame is in already and not yet drawn
     if(k%2)later.setFrame(frame(k+1),1000+(k+1)/60);
-    // and when the page has moved the body on since: a boat under it, and its knees and feet with it
+    // and when the page has moved the body on since: a boat under it, and its knees, feet and hands with it
     const back:(()=>void)[]=[],moved=k%3===0?[...inside(later).views.keys()].map(id=>{
       const h=later.bodyObject(id)!;
-      h.traverse(o=>{const p=o.position.clone(),q=o.quaternion.clone(),leg=/^(LowerLeg|Foot)[LR]$/.test(o.name);if(o!==h&&!leg)return;
-        back.push(()=>{o.position.copy(p);o.quaternion.copy(q);});o.position.y+=leg?.05:.25;o.rotation.x+=leg?.4:0;o.rotation.y+=leg?0:.3;});
+      h.traverse(o=>{const p=o.position.clone(),q=o.quaternion.clone(),limb=/^(LowerLeg|Foot|Wrist)[LR]$/.test(o.name);if(o!==h&&!limb)return;
+        back.push(()=>{o.position.copy(p);o.quaternion.copy(q);});o.position.y+=limb?.05:.25;o.rotation.x+=limb?.4:0;o.rotation.y+=limb?0:.3;});
       return [id,matrices(later,id)] as const;
     }):[];
     const all=later.bones();
