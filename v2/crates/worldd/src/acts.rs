@@ -10075,6 +10075,7 @@ impl Acts {
         let world = crate::reacts::Now {
             tree,
             bodies,
+            closed: &self.closed,
             entry: &entry,
             ready: &ready,
             at: now,

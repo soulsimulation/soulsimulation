@@ -1472,7 +1472,9 @@ of its own, and has the same needs and changes as a form:
   | `world` | the light or the weather changes, or an hour of the world's day begins | `field`: `light`, `weather` or `hour` |
 
   One that looks at a value may say which, with `is` or `not`: `{"on": "world", "field": "light", "is": "dusk"}`.
-  Somebody who rides in something is near where it stops, not as it goes by.
+  Somebody who rides in something is near where it stops, not as it goes by. Who sleeps there is there.
+- **What it doesn't see.** What not everybody may see begins nothing on another thing: a field whose `audience` is not
+  `everyone`, a thing in a closed container, somebody who hides in one. A thing's own fields it always sees.
 - **What it needs** (`needs`): `state`, `sum`, `any`, `slot_free`, `linked` and `unlinked`, as a form's, about the thing
   itself. Where one does not hold, nothing happens and nothing is said. There is no "otherwise": write a second one with
   the other need.
@@ -1485,7 +1487,8 @@ of its own, and has the same needs and changes as a form:
   naming them in their order. One that puts a timer of 50 ms or more between is a clock and may go round. In a world, at
   most eight begin one after the other; the next is not begun, and the thing's history says `too-many-steps`.
 - **It lasts.** A reaction is due on the thing as it begins, in the same tick's record, and is done in the next one. A
-  world started again goes on with what was due, and holds what was changed.
+  world started again goes on with what was due, and holds what was changed. `body_left` begins at a start only where
+  nobody is near and a plain `set` of it is not so yet: that field tells that somebody was there.
 - **Its limits.** 32 to a kind. At most 1000 things of a world look at what is near; one more is refused
   `kind.too-many`. At most 64 begin in one tick, the others in those after it. A thing nothing happens near costs nothing.
 

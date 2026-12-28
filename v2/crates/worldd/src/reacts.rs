@@ -33,6 +33,7 @@ use replica::world_model::plain;
 use sim::ground::scene::xform_to;
 
 use crate::bodies::Bodies;
+use crate::closed::{Closed, field_kept};
 use crate::roam::floor_of;
 
 /// How many begin in one tick, and how much later those past them do, µs.
@@ -112,23 +113,27 @@ impl Known {
         Some(reactions::held(n.fields().get(&number), def.get("default")))
     }
 
+    /// Whether effect `e` sets a field of `n` to a value that it does not hold yet; none for any other effect.
+    fn to_set(&self, n: &NodeRef<'_>, e: &Json) -> Option<bool> {
+        let plain = text(e, "change") == Some("set");
+        let plain = plain && e.get("by").is_none() && e.get("rate").is_none();
+        let field = text(e, "field").filter(|_| plain)?;
+        Some(self.value(n, field) != Some(reactions::held(None, e.get("to"))))
+    }
+
     /// Whether act `form` would leave `n` as it is.
     fn changes_nothing(&self, n: &NodeRef<'_>, form: &str) -> bool {
         effects(&self.entry, form).iter().all(|e| {
-            let Some(field) = text(e, "field") else {
+            if let Some(to_set) = self.to_set(n, e) {
+                return !to_set;
+            }
+            let Some(field) = text(e, "field").filter(|_| text(e, "change") == Some("add")) else {
                 return false;
             };
-            let now = self.value(n, field);
             let bound = |k: &str| whole(self.field(field).and_then(|d| d.get(k)));
-            match (text(e, "change"), whole(e.get("by"))) {
-                (Some("set"), None) if e.get("rate").is_none() => {
-                    now == Some(reactions::held(None, e.get("to")))
-                }
-                (Some("add"), Some(by)) => match whole(now.as_ref()) {
-                    Some(n) if by < 0 => n <= bound("min").unwrap_or(0),
-                    Some(n) => bound("max").is_some_and(|m| n >= m),
-                    None => false,
-                },
+            match (whole(self.value(n, field).as_ref()), whole(e.get("by"))) {
+                (Some(n), Some(by)) if by < 0 => n <= bound("min").unwrap_or(0),
+                (Some(n), Some(_)) => bound("max").is_some_and(|m| n >= m),
                 _ => false,
             }
         })
@@ -197,6 +202,8 @@ struct Stood {
     floor: Id,
     on: Vec3,
     at: Vec3,
+    /// Whether it is kept from anybody there.
+    hides: bool,
     /// The things it is near.
     near: BTreeSet<Id>,
     /// When it was last there; and whether what it stands on was moved since.
@@ -216,6 +223,8 @@ struct Begun {
 pub struct Now<'a> {
     pub tree: &'a Tree,
     pub bodies: Option<&'a Bodies>,
+    /// The kinds that are closed: what is in one of them is told to nobody outside.
+    pub closed: &'a Closed,
     /// A thing's entry.
     pub entry: &'a dyn Fn(&NodeRef<'_>) -> Option<Json>,
     /// Whether the needs of an act of a thing hold, done by the world: the thing, its entry, the act.
@@ -316,11 +325,13 @@ pub struct Reacts {
     /// Who looks at what is near, by the cells they look at; how many; and those that came to stand where they do.
     cells: BTreeMap<[i64; 2], BTreeSet<Id>>,
     watching: usize,
+    /// Whether it was said that more would.
+    too_many: bool,
     fresh: BTreeSet<Id>,
     bodies: BTreeMap<Id, Stood>,
     turn: u64,
-    /// The timers of reactions still to come, by how many came before each.
-    chains: BTreeMap<Id, u8>,
+    /// The timers of reactions still to come, by how many came before each, and when each is due.
+    chains: BTreeMap<Id, (u8, Micros)>,
 }
 
 impl Reacts {
@@ -332,15 +343,25 @@ impl Reacts {
         if first {
             self.start(w, effects, &mut hours);
         }
+        let gone = |c: &Change| matches!(c, Change::Remove { .. });
+        if !self.things.is_empty() && effects.iter().flat_map(changes).any(gone) {
+            self.clear(w);
+        }
         for e in effects {
             self.follow(w, e, &mut begun, &mut hours);
         }
         self.look(w, first, &mut begun);
         if first {
-            // Who was near when the world stopped may be gone.
+            // Who was near when the world stopped may be gone: a field that is still to be set as nobody is there says
+            // that somebody was. Without one nothing tells it, and nothing begins.
             for (id, t) in self.things.iter().filter(|(_, t)| t.spot.is_some()) {
+                let Some(n) = w.node(*id) else { continue };
+                let was = |b: &Begun| {
+                    let does = effects(&t.known.entry, &t.known.rules[b.rule].of.name);
+                    does.iter().any(|e| t.known.to_set(&n, e) == Some(true))
+                };
                 for (r, _) in t.here.iter().filter(|(_, here)| here.is_empty()) {
-                    begun.extend(leaves(*id, &t.known, *r));
+                    begun.extend(leaves(*id, &t.known, *r).filter(was));
                 }
             }
         }
@@ -422,7 +443,9 @@ impl Reacts {
         let mut here: BTreeMap<_, _> = known.rings().map(|r| (r, BTreeSet::new())).collect();
         let mut spot = known.reach().and_then(|r| w.spot(id, r));
         if spot.is_some() && self.watching >= NEAR_MOST {
-            eprintln!("worldd: over {NEAR_MOST} things look at what is near: one looks at nothing");
+            if !std::mem::replace(&mut self.too_many, true) {
+                eprintln!("worldd: over {NEAR_MOST} things look at what is near: the others see nothing");
+            }
             spot = None;
         }
         if let Some(s) = spot {
@@ -434,6 +457,16 @@ impl Reacts {
             here.extend(was.into_iter().flat_map(|t| t.here));
         }
         self.things.insert(id, Thing { known, spot, here });
+    }
+
+    /// Lets go of every thing that is gone from the world.
+    fn clear(&mut self, w: &Now<'_>) {
+        let gone = |id: &&Id| w.tree.handle(**id).is_none();
+        let gone: Vec<Id> = self.things.keys().filter(gone).copied().collect();
+        for id in gone {
+            self.let_go(id);
+        }
+        (self.seen).retain(|(id, _), _| w.tree.handle(*id).is_some());
     }
 
     fn let_go(&mut self, id: Id) -> Option<Thing> {
@@ -461,7 +494,7 @@ impl Reacts {
     }
 
     /// The fields of thing `id` that somebody looks at (`only` the one of this number), each with who does and by which
-    /// rule.
+    /// rule. What everybody may not see of it nothing else looks at: a reaction would tell it to all.
     fn looked_at(
         &mut self,
         w: &Now<'_>,
@@ -515,7 +548,13 @@ impl Reacts {
         if found.is_empty() {
             return out;
         }
+        if w.closed.hidden_from_all(w.tree, id) {
+            found.retain(|(_, by, _)| *by == id || !w.closed.hidden_beside(w.tree, id, *by));
+        }
         let known = self.known(w, &n);
+        let name = plain(import_eden::entry_name(n.kind().as_str(), n.fields()));
+        let kept = |field: &str| field_kept(w.tree, (name, &known.entry), field, id, None);
+        found.retain(|(field, by, _)| *by == id || !kept(field));
         for (field, who, rule) in found {
             let number = known.field(&field).and_then(|d| whole(d.get("n")));
             let number = number.and_then(|n| u64::try_from(n).ok());
@@ -549,16 +588,17 @@ impl Reacts {
         begun: &mut Vec<Begun>,
         hours: &mut BTreeSet<Id>,
     ) {
-        let chain = match e.envelope.cause {
-            Cause::Intent(id) => self.chains.get(&id).copied().unwrap_or(0),
-            _ => 0,
+        let (chain, since) = match e.envelope.cause {
+            Cause::Intent(id) => self.chains.get(&id).copied().unwrap_or_default(),
+            _ => (0, 0),
         };
         if let Rec::Timers(timers) = &e.body {
             for t in timers {
                 match t {
-                    // One an act of a chain sets for right after it goes on with it.
-                    TimerRec::Set { timer, due, .. } if chain > 0 && *due <= w.at + TICK => {
-                        self.chains.insert(*timer, chain);
+                    // One an act of a chain sets for right after it goes on with it. The act was done at the time its
+                    // own timer was due, a tick before this one.
+                    TimerRec::Set { timer, due, .. } if chain > 0 && due - since < TICK => {
+                        self.chains.insert(*timer, (chain, *due));
                     }
                     TimerRec::Clear { .. } if self.things.contains_key(&e.envelope.node) => {
                         hours.insert(e.envelope.node);
@@ -585,14 +625,6 @@ impl Reacts {
                 Change::Create { node, .. } => {
                     self.take_up(w, *node, hours);
                     self.remember(w, *node);
-                }
-                Change::Remove { .. } => {
-                    let gone = |id: &&Id| w.tree.handle(**id).is_none();
-                    let gone: Vec<Id> = self.things.keys().filter(gone).copied().collect();
-                    for id in gone {
-                        self.let_go(id);
-                    }
-                    (self.seen).retain(|(id, _), _| w.tree.handle(*id).is_some());
                 }
                 Change::Set { node, field, .. } if Some(*node) == root => {
                     self.sky(w, *field, (cause, chain), begun, hours);
@@ -627,7 +659,13 @@ impl Reacts {
                         }
                     }
                 }
-                Change::Reparent { node, .. } => self.moved(w, *node, hours),
+                Change::Reparent { node, .. } => {
+                    // (one that goes into a place or out of it may stand where it stood, and be hidden there or not)
+                    if let Some(s) = self.bodies.get_mut(node) {
+                        s.moved = true;
+                    }
+                    self.moved(w, *node, hours);
+                }
                 Change::Motion(m) => self.moved(w, m.node, hours),
                 _ => {}
             }
@@ -661,6 +699,7 @@ impl Reacts {
         let Some((floor, _, at)) = w.met(g.body) else {
             return;
         };
+        let hides = w.closed.hidden_from_all(w.tree, g.body);
         let round = self.cells.get(&[cell(at.x), cell(at.z)]).into_iter();
         for thing in round.flatten().filter(|id| self.gestures.contains(id)) {
             // One made at somebody or something else is not for this thing.
@@ -671,6 +710,9 @@ impl Reacts {
             else {
                 continue;
             };
+            if hides && w.closed.hidden_beside(w.tree, g.body, *thing) {
+                continue;
+            }
             let sees = |on: &On| match (on, t.spot) {
                 (On::Gesture(name, mm), Some(s)) => {
                     *name == g.name && s.near(Some(floor), at, mm * 1_000)
@@ -771,14 +813,20 @@ impl Reacts {
             let mut near = was.map_or_else(BTreeSet::new, |s| s.near);
             let round = self.cells.get(&[cell(at.x), cell(at.z)]);
             near.extend(round.into_iter().flatten());
+            let hides = w.closed.hidden_from_all(w.tree, id);
             near.retain(|thing| match self.things.get_mut(thing) {
-                Some(t) => t.passes(*thing, id, Some((floor, at)), first, begun),
+                Some(t) => {
+                    let seen = !(hides && w.closed.hidden_beside(w.tree, id, *thing));
+                    let body = seen.then_some((floor, at));
+                    t.passes(*thing, id, body, first, begun)
+                }
                 None => false,
             });
             let stood = Stood {
                 floor,
                 on,
                 at,
+                hides,
                 near,
                 turn,
                 moved: false,
@@ -791,7 +839,9 @@ impl Reacts {
                 continue;
             };
             for (id, s) in &mut self.bodies {
-                match t.passes(thing, *id, Some((s.floor, s.at)), first, begun) {
+                let seen = !(s.hides && w.closed.hidden_beside(w.tree, *id, thing));
+                let body = seen.then_some((s.floor, s.at));
+                match t.passes(thing, *id, body, first, begun) {
                     true => s.near.insert(thing),
                     false => s.near.remove(&thing),
                 };
@@ -849,11 +899,12 @@ impl Reacts {
                 out.push(entry(Rec::Changes(Vec::new()), Some(vec![said])));
                 continue;
             }
-            self.chains.insert(timer, b.chain + 1);
             let later = i64::try_from(out.len() / A_TICK).unwrap_or(0) * TICK;
+            let due = w.at + later;
+            self.chains.insert(timer, (b.chain + 1, due));
             let set = TimerRec::Set {
                 timer,
-                due: w.at + later,
+                due,
                 name: rule.timer.clone(),
             };
             out.push(entry(Rec::Timers(vec![set]), None));
