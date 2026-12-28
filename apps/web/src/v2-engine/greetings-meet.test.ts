@@ -11,6 +11,7 @@ import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
 import { HumanoidKit } from '../humanoid/compose.ts';
 import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
+import { BODIES } from '../humanoid/look.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 import { type HumanViews, hugReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
@@ -163,6 +164,13 @@ test('#11263: a greeting cut short, or gone over from at once, lets the hand go 
   }
 });
 
+test('#11382: so does one who sits, whichever side the other stands on: the arm goes back the way it came', async (t) => {
+  for (const move of Object.keys(MET)) for (const aside of [0, 90, -90]) for (const [what, next] of [['nothing', undefined], ['a nod', 'nod']] as const) await t.test(`${move}, ${aside}° to the left, cut as the hands are together, then ${what}`, async () => {
+    const ends = await phases(move), cut = ends[0] + 0.05, far = furthest(film({ move, ends, cut, next, seated: true, aside, gap: 0.69 }, cut - 0.2, cut + 0.8));
+    assert.ok(far.m < 0.15, `a hand goes ${far.m.toFixed(2)} m in one picture, ${(far.s - cut).toFixed(2)} s after the cut`);
+  });
+});
+
 test('#11263: one who stands and one who sits meet between the two, no higher than the one who sits reaches', async () => {
   for (const move of ['handshake', 'high_five']) {
     const ends = await phases(move), f = near(film({ move, ends, seated: true }, -0.5, ends[0] + 0.1), ends[0]);
@@ -192,7 +200,8 @@ test('#11263: only the hand that greets goes to the place: the other one is on i
 });
 
 /** The trunk of somebody as it is drawn, with what they wear on it: its faces, in the world. */
-function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
+const TRUNK = /hips|spine|abdomen|chest|torso|shoulder|pack/i;
+function trunkOf(humans: HumanViews, id: string, of = TRUNK): THREE.Triangle[] {
   const out: THREE.Triangle[] = [];
   const body = humans.bodyObject(id)!; body.updateMatrixWorld(true);
   body.traverse((o) => {
@@ -201,7 +210,7 @@ function trunkOf(humans: HumanViews, id: string): THREE.Triangle[] {
     m.skeleton.update();
     const at = Array.from({ length: p.count }, (_, i) => {
       let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j;
-      return /hips|spine|abdomen|chest|torso|shoulder|pack/i.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
+      return of.test(m.skeleton.bones[si.getComponent(i, k)].name) ? m.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld) : null;
     });
     for (let i = 0; i < (index?.count ?? p.count); i += 3) { const [a, b, c] = [0, 1, 2].map((k) => at[index ? index.getX(i + k) : i + k]); if (a && b && c) out.push(new THREE.Triangle(a, b, c)); }
   });
@@ -369,4 +378,22 @@ test('#11350: the hand that greets from a seat sets out from the lap and comes b
     const worst = low.reduce((a, b) => b.y < a.y ? b : a), under = low[0].y - worst.y;
     assert.ok(under < 0.03, `${worst.s.toFixed(2)} s in, the hand is ${(under * 100).toFixed(0)} cm lower than in the lap`);
   });
+});
+
+/** A slim small body, a heavy one and a tall one, dressed alike. */
+const SIZES = { small: { height: 1.5, ...BODIES.slim }, heavy: { height: 1.7, ...BODIES.heavy }, tall: { height: 2, ...BODIES.average } };
+test('#11395: a hand that rests in the lap lies on the thigh, whatever body it is, and none hangs in the hip of one who stands', async (t) => {
+  for (const [n, [size, shape]] of Object.entries(SIZES).entries()) for (const [f, frame] of (['masc', 'fem'] as const).entries()) {
+    const id = 100 + 2 * n + f, masc = frame === 'masc';
+    dressed.set(`dressed-${id}`, await kit.template({ ...appearanceFromSeed(5 * 7919 + 3), ...both, frame, face: masc ? 'open' : 'soft', hair: 'short', top: masc ? 'shirt' : 'tank', bottom: masc ? 'jeans' : 'slacks', bag: 'none', ...shape } as never));
+    for (const seated of [true, false]) await t.test(`${frame}, ${size}, ${seated ? 'seated' : 'standing'}`, () => {
+      let least = Infinity;
+      film({ move: 'handshake', ends: [1, 2], ...(seated ? { seated: true as const } : {}), gap: 0.9, dressed: [id, id] }, -2, -1.4, 5, (humans, who, s) => {
+        if (s < -1.7) return;
+        const legs = trunkOf(humans, who[1], /leg|hips/i), arms = (humans as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(who[1])!.arms;
+        for (const a of arms) for (const o of [a.hand, a.fingers[5], a.fingers[7]]) least = Math.min(least, off(o.getWorldPosition(new THREE.Vector3()), legs));
+      });
+      assert.ok(least > -0.005, `a hand is ${(-least * 100).toFixed(1)} cm inside the leg`);
+    });
+  }
 });
