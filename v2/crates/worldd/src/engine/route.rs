@@ -3,7 +3,8 @@
 //! A crew that stands with its part and is about to be sent on asks first whether its one walk there is clear, as each
 //! step of it will be judged ([`room::walk_clear`]). When it is not, or when its load would meet something with its back
 //! one a little behind, as it really goes ([`room::walk_clear_trailing`], #11678), the way thread searches one
-//! ([`CrewAsk`]), once, while the crew stands and waits; nothing is asked again while it does. Then:
+//! ([`CrewAsk`]), once, while the crew stands and waits; nothing is asked again while it does. One in its way who holds
+//! something and still moves their feet it waits for ([`Engine::shifts_in_the_way`]). Then:
 //!
 //! - **A way** is walked pose by pose, each pose one walk with its heading. Before each the walk is checked again as
 //!   things are then, so a post that has come since or a crew that stopped short has it searched afresh, at most
@@ -245,8 +246,20 @@ impl Engine {
         &self,
         tree: &Tree,
         c: &Controller,
+        who: (Id, Micros),
+        ground: Id,
+    ) -> Vec<(Id, Standing)> {
+        self.standing_or(tree, c, who, ground, false)
+    }
+
+    /// [`Engine::standing`], or, `shifting`, those who hold something so and still move their feet, where they are now.
+    fn standing_or(
+        &self,
+        tree: &Tree,
+        c: &Controller,
         (crew, now): (Id, Micros),
         ground: Id,
+        shifting: bool,
     ) -> Vec<(Id, Standing)> {
         let mine = self.activities.members(crew).unwrap_or(&[]);
         let build = super::steps::member_parent(tree, crew);
@@ -274,8 +287,11 @@ impl Engine {
         });
         let points = self.slot_points();
         let stands = |b: &sim::mover::Body| {
-            let still = b.linear == Vec3::ZERO && !mine.iter().any(|m| m.body == b.id);
-            if !still || !(keeps(b.id) || holds(b.id) || lies(b.id) || self.sleeps(b.id)) {
+            if (b.linear != Vec3::ZERO) != shifting || mine.iter().any(|m| m.body == b.id) {
+                return None;
+            }
+            let stays = || keeps(b.id) || lies(b.id) || self.sleeps(b.id);
+            if !(holds(b.id) || !shifting && stays()) {
                 return None;
             }
             let (on, mut met) = sim::host::met(c, b)?;
@@ -391,6 +407,31 @@ impl Engine {
         let (.., (_, kept)) = self.ways_judged.get_mut(&who.0)?;
         *kept = Some(clear);
         Some(clear)
+    }
+
+    /// Whether one who holds something and still moves their feet ([`Engine::standing_or`]) is in the way of the walk that
+    /// [`Engine::way_clear`] has just found clear. Where they will stand is not known yet: the crew waits until they do,
+    /// and its walk is judged with them there (#11678).
+    fn shifts_in_the_way(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        who: (Id, Micros),
+        at: (Vec3, Vec3),
+        to: Ends,
+    ) -> bool {
+        let Some(ground) = self.carries.get(&who.0).map(|carry| carry.ground) else {
+            return false;
+        };
+        let shifting = self.standing_or(tree, c, who, ground, true);
+        if shifting.is_empty() {
+            return false;
+        }
+        self.crew_ask(tree, c, who, at, to)
+            .is_some_and(|(mut ask, fixed, _)| {
+                ask.standing.extend(shifting.iter().map(|s| s.1));
+                !room::walk_clear(&ask, &fixed)
+            })
     }
 
     /// What a search for `crew` would read now.
@@ -520,6 +561,9 @@ impl Engine {
             self.held_again(crew, now);
             return Next::Wait;
         }
+        if clear && self.shifts_in_the_way(tree, c, (crew, now), at, to) {
+            return Next::Wait;
+        }
         let h = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
         let Ok(face) = sim::activity::carry::yaw_toward(h) else {
             self.route_over(crew);
@@ -609,7 +653,10 @@ impl Engine {
             Some(false) => false,
         };
         if goes {
-            return go;
+            return match self.shifts_in_the_way(tree, c, (crew, now), at, (front, back)) {
+                true => Next::Wait,
+                false => go,
+            };
         }
         let clear = clear == Some(true);
         if tries >= TRIES && !clear {
@@ -731,7 +778,7 @@ pub(super) type Routes = BTreeMap<Id, Route>;
 #[cfg(test)]
 mod tests {
     use super::super::Seated;
-    use super::super::turning::support_tests::fixture;
+    use super::super::turning::support_tests::{crews_fixture, fixture};
     use super::*;
 
     const M: i64 = 1_000_000;
@@ -752,6 +799,12 @@ mod tests {
     fn crew(posts: &[[i64; 2]]) -> (Engine, Tree, Controller, Id, Errand) {
         let (mut e, tree, c, act) = fixture(None, 400_000);
         let crew = act.target.expect("a crew");
+        let errand = on_ground(&mut e, crew, posts);
+        (e, tree, c, crew, errand)
+    }
+
+    /// The ground of `crew` read, with `posts` on it, and its errand there.
+    fn on_ground(e: &mut Engine, crew: Id, posts: &[[i64; 2]]) -> Errand {
         let carry = &e.carries[&crew];
         let (ground, part) = (carry.ground, carry.board);
         let fixed = Fixed::new(posts.iter().copied().map(square).collect());
@@ -761,12 +814,11 @@ mod tests {
         };
         let read = (Default::default(), vec![(crew, 0)], fixed, seated);
         e.fixed.insert(ground, read);
-        let errand = Errand {
+        Errand {
             part,
             goal: (ground, 1),
             lifted: 0,
-        };
-        (e, tree, c, crew, errand)
+        }
     }
 
     const AT: (Vec3, Vec3) = {
@@ -878,6 +930,73 @@ mod tests {
         e.route_over(id);
         assert!(matches!(sent(&mut e), Next::Go(p, _) if p == point));
         assert!(e.routes_asked().is_empty(), "asked once");
+    }
+
+    /// #11678: somebody in the crew's way holds something. While they still move their feet the crew waits and asks for no
+    /// way; once they stand, a way round them is searched. Before, its walk was clear until they stood, and it went into it.
+    #[test]
+    fn a_crew_waits_until_a_holder_in_its_way_stands() {
+        use sim::activity::carry::grips::{HELD, Hold, Holds};
+        let zs = [0, 3 * M];
+        let (mut e, mut tree, mut c, acts) =
+            crews_fixture(None, 400_000, 0, &zs, false, false, None, None);
+        let [crew, other] = [0, 1].map(|k| acts[k].target.unwrap());
+        let ask = sim::activity::Ask {
+            soul: acts[1].soul,
+            intent: acts[1].id,
+            at: 5_000_000,
+        };
+        e.activities.next = tree.next();
+        e.activities.start(&mut tree, &mut c, ask, other).unwrap();
+        let load = e.carries.remove(&other).unwrap().board;
+        let who = e.activities.members(other).unwrap()[0].body;
+        let hold = Hold {
+            body: who,
+            grip: String::new(),
+            at: Vec3::ZERO,
+            hands: [Vec3::ZERO; 2],
+        };
+        let holds = Holds {
+            load,
+            phase: HELD.to_owned(),
+            since: 5_000_000,
+            until: None,
+            holds: vec![hold],
+        };
+        let by = (
+            5_000_000,
+            replica::effects::Actor::World,
+            replica::effects::Cause::World,
+        );
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(&mut tree, other, &holds, by)
+            .unwrap();
+        let errand = on_ground(&mut e, crew, &[]);
+        let at_pace = |v: i64| {
+            let mut to = Controller::new();
+            for b in c.bodies() {
+                let mut b = *b;
+                if b.id == who {
+                    b.linear = Vec3::new(v, 0, 0);
+                }
+                let family = replica::bodies::Family {
+                    name: replica::encode::Name::new("souls:humanoid").unwrap(),
+                    resources: vec![],
+                };
+                to.add_built(family, b, replica::kinds::sizes::Build::STANDARD)
+                    .unwrap();
+            }
+            to
+        };
+        for _ in 0..3 {
+            let next = sent(&mut e, &tree, &at_pace(400_000), crew, errand);
+            assert!(matches!(next, Next::Wait), "they still move");
+            assert!(e.routes_asked().is_empty() && e.routes.is_empty());
+        }
+        let next = sent(&mut e, &tree, &at_pace(0), crew, errand);
+        assert!(matches!(next, Next::Wait), "they stand in the way");
+        assert_eq!(e.routes_asked().len(), 1, "a way round them");
     }
 
     /// Every thing at rest about the way of a crew that has none is watched, one that is no load as well: not a body, not
