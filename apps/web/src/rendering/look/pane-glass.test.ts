@@ -128,7 +128,7 @@ void test('the panes of a level that takes the place of another throw no shadow 
   object.add(joined); placeModel(placed(joined)); frame(); assert.deepEqual(casts(), [], 'a part that joins'); assert.equal(baked.userData.stillChanged, 3);
   frame(); assert.equal(baked.userData.stillChanged, 3);
   // between two frames: gone before the shadow of still things is planned (still-sun.ts, order -95)
-  const planned: string[][] = []; registerLookFrame({ id: 'as still-sun', order: -95, frame: () => { planned.push(casts()); } }); frame(); planned.length = 0;
+  const planned: string[][] = []; t.after(registerLookFrame({ id: 'as still-sun', order: -95, frame: () => { planned.push(casts()); } })); frame(); planned.length = 0;
   far.removeFromParent(); object.add(near); placedAnew(); frame(); assert.deepEqual(planned, [[]]); look.dispose();
 });
 

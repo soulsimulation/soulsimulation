@@ -63,7 +63,7 @@ void test('worn while somebody looks: the own models stay until every file is re
   let told = 0; v.drawn.length = 0; said.set('e_tower', { solids: NEW }); await v.frames(); v.come.get('a')!.yes(); await v.frames(); for (const o of v.things) o.holder.addEventListener('childadded', () => told++);
   v.come.get('b')!.yes(); await v.frames(); assert.deepEqual(both(...v.drawn), ['own tower + own tower-panes', 'files']); assert.equal(told, 2, 'both things are told, so the batches let them go');
   const changes = placedChanges(); v.drawn.length = 0; said.set('e_tower', { solids: OLD }); await v.frames(); assert.deepEqual(both(...v.drawn), ['files', 'own tower + own tower-panes']); assert.equal(placedChanges(), changes + 1, 'whoever looks through the models is told (pane-glass.ts)');
-  said.set('e_tower', { solids: NEW }); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.equal(v.asked.length, 2, 'nothing is loaded twice');
+  said.set('e_tower', { solids: NEW }); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.equal(v.asked.length, 2, 'nothing is loaded twice'); assert.equal(placedChanges(), changes + 2, 'and told again');
 });
 
 void test('the way back for one who never had the own models, and the look switched off: the files stay until those are there', async (t) => {
