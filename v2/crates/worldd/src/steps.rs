@@ -13466,6 +13466,28 @@ impl Engine {
                 return Err(r);
             };
             let (hint, mut across) = (hint.approach.clone(), false);
+            {
+                let k = &self.carries[&crew];
+                let yaw = |q: Quat| {
+                    q.rotate(Vec3::new(1_000_000, 0, 0))
+                        .map(|v| ((v.z as f64).atan2(v.x as f64).to_degrees() * 10.0).round() / 10.0)
+                        .unwrap_or(999.0)
+                };
+                let h = match &hint {
+                    crate::assembly::Approach::Straight(p) => format!("STRAIGHT {p:?}"),
+                    crate::assembly::Approach::Feed(p, q) => format!(
+                        "FEED {p:?} yaw {} guide {:?}",
+                        yaw(*q),
+                        guide(k, *p, *q).map(|(a, f)| (a, yaw(f)))
+                    ),
+                    crate::assembly::Approach::Passage(_) => "PASSAGE".to_owned(),
+                };
+                eprintln!(
+                    "DBG4 {} slot {slot} {} node {center:?} yaw {} load {} front {front:?} back {back:?} held {:?} middle {:?} span {} {h}",
+                    now / 1_000_000, show(crew), yaw(turn), yaw(orientation),
+                    k.held.map(|(d, t)| (d, yaw(t))), load.middle, k.span
+                );
+            }
             let (at, face) = match hint {
                 crate::assembly::Approach::Passage(w) => {
                     return Ok(Some(ApproachWalk::Passage(w, r)));
