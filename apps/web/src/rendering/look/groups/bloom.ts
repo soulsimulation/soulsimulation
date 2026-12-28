@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { isFilm } from '../glass-film.ts';
 import { insertShaderText } from '../material-hooks.ts';
+import { alphaFree, solid } from '../own-alpha.ts';
 import { registerLookFrame, registerLookPass, registerLookPatch, type LookPassContext } from '../registry.ts';
 import type { LookRecord } from '../record.ts';
 import { endWith, passMaterial } from '../scene-passes.ts';
@@ -42,9 +43,10 @@ const says = { value: new THREE.Vector2(1, 40) }, knee = { value: 1.2 };
 registerLookPatch({
   id: 'bloom-light', order: 995, uniforms: { uBloomSays: says },
   applies: (m, _object, record, tier) => on(record, tier) && (['isMeshStandardMaterial', 'isMeshLambertMaterial', 'isMeshPhongMaterial'] as const).some((k) => k in m)
-    && !m.transparent && !m.alphaToCoverage && m.blending === THREE.NormalBlending && !((m as THREE.MeshPhysicalMaterial).transmission > 0),
-  patch: (shader) => {
-    if (!insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec2 uBloomSays; float bloomLight = 0.0;')
+    && solid(m) && !((m as THREE.MeshPhysicalMaterial).transmission > 0),
+  patch: (shader, { material }) => {
+    shader.uniforms.uBloomFree = alphaFree(material);
+    if (!insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec2 uBloomSays; uniform float uBloomFree; float bloomLight = 0.0;')
       || !insertShaderText(shader, 'fragmentShader', '#include <dithering_fragment>', /* glsl */`{
 	vec3 given = reflectedLight.directSpecular + totalEmissiveRadiance;
 	#ifdef USE_CLEARCOAT
@@ -57,7 +59,7 @@ registerLookPatch({
 	#ifdef USE_FOG
 	bloomLight *= 1.0 - fogFactor;
 	#endif
-	bloomLight = clamp( bloomLight - uBloomSays.x, 0.0, uBloomSays.y );
+	bloomLight = uBloomFree * clamp( bloomLight - uBloomSays.x, 0.0, uBloomSays.y );
 }`)) return false;
     endWith(shader, 'bloomDrawn', 'gl_FragColor.a += bloomLight;');
   },

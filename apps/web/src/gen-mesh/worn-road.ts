@@ -5,7 +5,9 @@
 import * as THREE from 'three';
 import { readSamples, SOFT_CUT, SOFT_EDGE } from './soft-cut.ts';
 
+/** A road and a way have one text, so the driver makes one program of it; `uRut` says which it is. A road is solid, but by its alpha, not by its text. */
 const HEAD = /* glsl */`
+#undef OPAQUE
 uniform vec4 uOldRoad;   // its colour, how worn it is
 uniform float uSoftCut;  // soft-cut.ts
 uniform float uRut;      // a way: metres in from its edge at which wheels go
@@ -87,11 +89,11 @@ class WornRoadMaterial extends THREE.MeshStandardMaterial {
     const [r, g, b, wear, rut] = this.userData.oldRoad as number[]; shader.uniforms.uOldRoad = { value: new THREE.Vector4(r, g, b, wear) }; shader.uniforms.uRut = { value: rut }; shader.uniforms.uSoftCut = SOFT_CUT;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float roadIn; varying vec3 vRoadAt; varying float vRoadIn;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadAt = (modelMatrix * vec4(transformed, 1.0)).xyz; vRoadIn = roadIn;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', `#include <color_fragment>${rut ? WAY : COLOUR}`)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', `#include <color_fragment>\nif (uRut > 0.0) ${WAY} else ${COLOUR}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.9, 0.45, roadTar), 1.0, roadSand);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   }
   override onBeforeRender(renderer: THREE.WebGLRenderer) { if (this.userData.oldRoad[4]) readSamples(renderer); }
-  override customProgramCacheKey() { return this.userData.oldRoad[4] ? 'worn-way/2' : 'worn-road/3'; }
+  override customProgramCacheKey() { return 'worn-road/4'; }
 }
 const made = new Map<string, WornRoadMaterial>();
 /** `color`: the surface's own, as light (linear); `wear`: 0 to 1; `rut`: over 0 for a way over sand or earth, where its wheels go. */

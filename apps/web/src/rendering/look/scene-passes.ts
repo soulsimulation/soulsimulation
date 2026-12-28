@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import type { SceneDrawn, SceneFinish } from '../WorldLook.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import { insertShaderText, lookWarn } from './material-hooks.ts';
+import { alphaFree, solid } from './own-alpha.ts';
 import { lookPasses, registerLookPatch, type LookFrameContext, type LookPass, type LookPassContext, type LookShader } from './registry.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
@@ -123,17 +124,17 @@ const shadeWanted = (record: LookRecord, tier: LookTier) => anyWanted(record, ti
 registerLookPatch({
   id: 'sky-share', order: 950, uniforms: { uLookShare: share },
   applies: (m, _object, record, tier) => (['isMeshStandardMaterial', 'isMeshLambertMaterial', 'isMeshPhongMaterial', 'isMeshToonMaterial'] as const).some((k) => k in m)
-    && !m.transparent && !m.alphaToCoverage && m.blending === THREE.NormalBlending && !((m as THREE.MeshPhysicalMaterial).transmission > 0) && shadeWanted(record, tier),
-  patch: (shader) => insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform float uLookShare;')
+    && solid(m) && !((m as THREE.MeshPhysicalMaterial).transmission > 0) && shadeWanted(record, tier),
+  patch: (shader, { material }) => { shader.uniforms.uShareFree = alphaFree(material); return insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform float uLookShare, uShareFree;')
     && insertShaderText(shader, 'fragmentShader', '#include <fog_fragment>', 'vec3 lookBefore = gl_FragColor.rgb;', 'before')
-    && insertShaderText(shader, 'fragmentShader', '#include <dithering_fragment>', /* glsl */`if ( uLookShare > 0.0 ) {
+    && insertShaderText(shader, 'fragmentShader', '#include <dithering_fragment>', /* glsl */`if ( uLookShare * uShareFree > 0.0 ) {
 	const vec3 lookWeigh = vec3( 0.2126, 0.7152, 0.0722 );
 	float lookPart = clamp( dot( reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular, lookWeigh ) / max( dot( outgoingLight, lookWeigh ), 1e-5 ), 0.0, 1.0 );
 	#ifdef USE_FOG
 	float lookOwn = ( 1.0 - fogFactor ) * dot( lookBefore, lookWeigh ); lookPart *= lookOwn / max( lookOwn + fogFactor * dot( fogColor, lookWeigh ), 1e-4 );
 	#endif
 	gl_FragColor.a = 1.0 - lookPart;
-}`),
+}`); },
 });
 
 // A canvas takes no colour below 0 or above 1; a half-float target takes them all, and then blends with them. So every
