@@ -43,6 +43,9 @@ export type MeshBuilder = {
   /** #7047: the same picture in steps, for a builder whose one thing can be seconds of work (a wide draped area): each
    *  `yield` is a point where the page may hand the main thread back. `build` is these steps run to the end. */
   buildSteps?(ctx: MeshCtx): Generator<void, THREE.Object3D | null>;
+  /** #10723: at a world's first build, before anything is drawn: starts the heavy part in a worker, and settles when `build` can take it
+   *  or must do it itself. Null: nothing to wait for. The picture is the same either way. */
+  ahead?(ctx: MeshCtx): Promise<void> | null;
 };
 
 const builders = new Map<string, MeshBuilder>();

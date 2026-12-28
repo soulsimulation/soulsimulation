@@ -33,6 +33,7 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { clearSoftAhead } from './gen-mesh/soft-ahead.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -923,11 +924,13 @@ export class WorldEntityLayer {
       this.active = true;
       if (this.coarse.size && !this.filling && !this.ring) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
     }
-    } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
+    } finally { this.building = false; if (!this.filling) { clearBuildingPrefetch(); clearSoftAhead(); } }
   }
   private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
     for (const e of entities) {
-      const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
+      const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen') continue; const builder = meshFor(def);
+      if (builder?.ahead) { try { const p = builder.ahead(this.ctxFor(e, def)); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ } continue; }
+      if (builder?.gen !== 'building/1') continue;
       try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
   }
@@ -954,7 +957,7 @@ export class WorldEntityLayer {
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; clearBuildingPrefetch(); clearSoftAhead(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */

@@ -5,6 +5,7 @@
 import { areaFrame } from '@souls/generators';
 import * as THREE from 'three';
 import { smallThings } from './small-scatter.ts';
+import { drapeAreaSteps, Soup } from './soup.ts';
 
 /** The corners carry two distances in these units, since a colour is what they have: to the outline (red), and to the sides
  *  where the ground only runs out, without a streak (green). */
@@ -74,6 +75,23 @@ export function softAway(sides: [V2, V2][]): (x: number, z: number) => number {
     if (!list) { const d = sides.map((s) => Math.sqrt(reachOf((bx + 0.5) * BLOCK_M, (bz + 0.5) * BLOCK_M, s))), most = Math.min(EDGE_M + BLOCK_M, ...d) + BLOCK_M * 1.42; near.set(key, list = sides.filter((_, i) => d[i] <= most)); }
     let b = EDGE_M * EDGE_M; for (const s of list) b = Math.min(b, reachOf(x, z, s)); return Math.sqrt(b);
   };
+}
+/** All that the corners of such a ground hang on besides the land, as plain data: it crosses to soft-ground.worker.ts. */
+export type SoftLay = { poly: V2[]; fade: number; whole: string; out: string; end: [V2, V2][] | null };
+/** Its corners, a row of squares a step: the same ones here and in the worker. */
+export function* laySoft(lay: SoftLay, sample: (x: number, z: number) => number): Generator<void, Soup> {
+  const soup = new Soup();
+  for (const piece of softPieces(lay.poly)) {
+    const sides = lay.end ? { fade: lay.end, past: [] } : softSides(piece, lay.whole, lay.out), away = softAway(sides.fade), past = softAway(sides.past), { hl, hw } = areaFrame(piece);
+    yield* drapeAreaSteps(soup, piece, softCell(hl, hw), sample, SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 8, edge: 0, bend: Math.min(0.25, lay.fade / 40) / EDGE_M });
+  }
+  return soup;
+}
+/** The same as plain arrays, to cross from the worker. */
+export type SoftCorners = { position: Float32Array<ArrayBuffer>; normal: Float32Array<ArrayBuffer>; color: Float32Array<ArrayBuffer>; index: Uint32Array<ArrayBuffer> | null };
+export function cornersOf(g: THREE.BufferGeometry | null): SoftCorners | null {
+  if (!g) return null; const of = (k: string) => g.attributes[k].array as Float32Array<ArrayBuffer>;
+  return { position: of('position'), normal: of('normal'), color: of('color'), index: g.index ? g.index.array as Uint32Array<ArrayBuffer> : null };
 }
 /** The way its streaks run: along its longer side, to an eighth of a turn, so that two halves of one ground agree. */
 export const softAlong = (poly: V2[]): V2 => { const { u, v, hl, hw } = areaFrame(poly), w = hl >= hw ? u : v, a = (Math.round(Math.atan2(w[1], w[0]) / (Math.PI / 4) + 4) % 4) * (Math.PI / 4); return [Math.cos(a), Math.sin(a)]; };

@@ -8,12 +8,14 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { EDGE_M, SOFT_LIFT, softAlong, softAway, softCell, softEnd, softGround, softMore, softOrder, softPieces, softSides, softStrip } from './soft-ground.ts';
+import { laySoft, softAlong, softEnd, softGround, softMore, softOrder, softStrip, type SoftLay } from './soft-ground.ts';
+import { softAhead, takeSoft } from './soft-ahead.ts';
 import { smallThings } from './small-scatter.ts';
-import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, groundMesh, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
+const layOf = (ctx: Pick<MeshCtx, 'params'>, poly: [number, number][], fade: number): SoftLay => ({ poly, fade, whole: String(ctx.params.whole ?? ''), out: String(ctx.params.out ?? ''), end: softEnd(ctx.params.end) });
 const G = (ctx: MeshCtx) => (x: number, z: number) => ctx.model.terrain.sample(x, z);
 
 // ---------- plaza ----------
@@ -99,6 +101,10 @@ export function edgePaint(m: WorldModel): EdgePaint | null {
 }
 registerMesh({
   gen: 'lawn/1', world: true,
+  ahead(ctx) {
+    const poly = areaOf(ctx), fade = num(ctx.params.fade, 0);
+    return poly && fade > 0 && !(softMore(ctx.params).web > 0 && !smallThings()) && !(ctx.params.fine === true && !smallThings()) ? softAhead(layOf(ctx, poly, fade), ctx.model.terrain.ground) : null;
+  },
   *buildSteps(ctx) {
     let poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
@@ -106,13 +112,9 @@ registerMesh({
     if (fade > 0 && ctx.params.fine === true && !smallThings()) return null;   // only seen from near by: not on a phone
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
       const more = softMore(ctx.params); if (more.web > 0 && !smallThings()) { poly = softStrip(more.way); fade = 1.5; }
-      const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
-      const end = softEnd(ctx.params.end), whole = areaFrame(poly);
-      for (const piece of softPieces(poly)) {
-        const sides = end ? { fade: end, past: [] } : softSides(piece, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past), { hl, hw } = areaFrame(piece);
-        yield* drapeAreaSteps(soup, piece, softCell(hl, hw), G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 8, edge: 0, bend: Math.min(0.25, fade / 40) / EDGE_M });
-      }
-      const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
+      const color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass, whole = areaFrame(poly), lay = layOf(ctx, poly, fade);
+      const g = takeSoft(lay) ?? (yield* laySoft(lay, G(ctx))).made(); if (!g) return null;   // made beside the page already (soft-ahead.ts), or here
+      const mesh = groundMesh(g, false, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
       mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more });
       mesh.renderOrder = softOrder(fade, 4 * whole.hl * whole.hw);
       return mesh;
