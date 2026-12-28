@@ -108,6 +108,11 @@ impl DueList {
         self.due.is_empty()
     }
 
+    /// When the timer `id` is due, while it is pending.
+    pub fn of(&self, id: Id) -> Option<Micros> {
+        self.by_id.get(&id).copied()
+    }
+
     /// Sets a timer, or refuses an id already pending (`id-duplicate`, as the tree does).
     pub fn set(&mut self, t: Timer) -> Result<(), Refusal> {
         if self.by_id.contains_key(&t.id) {

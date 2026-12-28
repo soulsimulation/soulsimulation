@@ -955,10 +955,11 @@ pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
 const DAY_S: i128 = 24 * 60 * 60;
 
 /// The names of the lengths of a drawn shape (`looks.shape`, #10471), whole mm that don't say so: the page's own list
-/// (`creator-kinds.ts`, `SHAPE_LENGTH`), an outline's openings and top, and the cells of what is laid out.
-pub const DRAWN_LENGTHS: [&str; 19] = [
+/// (`creator-kinds.ts`, `SHAPE_LENGTH`: also an outline's openings and top, and the width `w` of a face), and the cells
+/// of what is laid out.
+pub const DRAWN_LENGTHS: [&str; 20] = [
     "at", "size", "r", "r2", "h", "round", "profile", "path", "polygon", "holes", "top", "p",
-    "pivot", "width", "height", "depth", "first", "column", "row",
+    "pivot", "width", "height", "depth", "first", "column", "row", "w",
 ];
 /// The most a drawn shape's stretch (`scale`) is, permille: ten times.
 pub const DRAWN_SCALE_MOST: i128 = 10_000;
@@ -2042,6 +2043,28 @@ fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
     })
 }
 
+/// The one box that a low thing of this record was given before a small high part stopped lifting all of it (#11397):
+/// over all of it, as high as the highest it draws. `None` for a thing that is not low, or gets no box as one
+/// ([`solids_of`]).
+pub fn low_box_at_its_highest(entry: &Json) -> Option<Value> {
+    let g = entry.get("geometry")?;
+    if g.get("solids_mm").is_some() || carried_kind(entry) {
+        return None;
+    }
+    let mut mm = g.get("bounds_mm")?.arr()?.iter().map(|v| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    });
+    let [w, h, d] = [mm.next()??, mm.next()??, mm.next()??];
+    if h >= super::place::FLAT {
+        return None;
+    }
+    let top = drawn_parts(entry)?.first()?.top.min(h);
+    let row = [0, 0, w / 2, d / 2, 0, 0, top].map(|n| u64::try_from(n).ok().map(Value::Uint));
+    let row: Option<Vec<Value>> = row.into_iter().collect();
+    (top > 0).then_some(Value::Array(vec![Value::Array(row?)]))
+}
+
 /// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
 /// hold it (`state.carry_crew`, `state.hold_crew`). Such a thing is walked round or over, never stood on. A `loose`
 /// section is not read so: it says how long a thing lies about, and rugs and stage floors have one.
@@ -3100,6 +3123,22 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #11397: the box a low thing had before: as high as its highest part. One as high as a block is none, and never had it.
+    #[test]
+    fn the_old_box_of_a_low_thing_is_as_high_as_its_highest_part() {
+        let of = |high: i64| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, {high}, 2000]}}, "looks": {{"shape": {{"shapes": [{{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}}, {{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}}]}}}}}}"#
+            );
+            low_box_at_its_highest(&json::parse(&text).unwrap())
+        };
+        let flat = crate::kinds::place::FLAT;
+        let old = solids("[[0, 0, 500, 1000, 0, 0, 100]]").ok();
+        assert!(old.is_some());
+        assert_eq!(of(flat - 1), old);
+        assert_eq!(of(flat), None);
     }
 
     /// #11395: a low thing is stood on where most of it is drawn, not at the top of a small high part: the shipped
