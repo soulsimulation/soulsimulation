@@ -10829,6 +10829,7 @@ impl Clock {
             let forms = &self.forms.forms;
             let tree = self.replica.tree();
             e.those_asked(|body| (forms.running(body), forms.is_down(tree, body)));
+            let pass_began = std::time::Instant::now();
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -10844,6 +10845,7 @@ impl Clock {
                 },
                 &place_walks,
             );
+            eprintln!("worldd: DBGM {} {}", pass_began.elapsed().as_micros(), place_walks.len());
             for body in e.acts_to_end() {
                 let tree = self.replica.tree();
                 self.forms.leave(tree, Some(&mut *b), body, None, now);

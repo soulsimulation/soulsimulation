@@ -55,7 +55,12 @@ impl Crew {
     /// As tall as said, from [`STARTS`], all at once.
     pub(super) fn of(tall: Vec<i64>) -> Self {
         Crew {
-            from: STARTS[..tall.len()].to_vec(),
+            from: (0..tall.len())
+                .map(|k| {
+                    let ((x, z), out) = (STARTS[k % 6], 2_700 * (k / 6) as i64);
+                    (x, z - out)
+                })
+                .collect(),
             after: vec![0; tall.len()],
             env: Vec::new(),
             tall,
