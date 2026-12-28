@@ -19,10 +19,7 @@
   {"rule":"in a path","thing":"campus-quad-fountain","by":"land-campus-south-gate","at":[-13,-95],"m":1.28,"why":"The fountain stands where the paths meet; they lead round it."},
   {"rule":"in a path","thing":"canal-east-home-2-roof-planter","by":"land-canal-east-quay","at":[146.7,-20.1],"m":1.38,"why":"Stands on the quay in line with its trees."},
   {"rule":"in a path","thing":"canal-east-home-6-roof-planter","by":"land-canal-east-quay","at":[146.7,4.2],"m":1.38,"why":"Stands on the quay in line with its trees."},
-  {"rule":"in a path","thing":"eden-house-3-roof-stairs","by":"land-commons-garden-gate","at":[25.4,31],"m":0.86,"why":"An outside stair that comes down onto the path it is reached from."},
   {"rule":"in a path","thing":"market-street-shop-6-roof-stairs","by":"land-old-town-south-walk","at":[143.5,93.7],"m":1.07,"why":"An outside stair that comes down onto the path it is reached from."},
-  {"rule":"in a path","thing":"seafront-hotel-1-roof-stairs","by":"land-resort-promenade","at":[116.8,132.5],"m":0.56,"why":"An outside stair that comes down onto the path it is reached from."},
-  {"rule":"in a path","thing":"seafront-hotel-2-roof-stairs","by":"land-resort-promenade","at":[131,132.5],"m":0.55,"why":"An outside stair that comes down onto the path it is reached from."},
   {"rule":"in a path","thing":"south-avenue-tree-1","by":"land-south-avenue","at":[-28.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
   {"rule":"in a path","thing":"south-avenue-tree-2","by":"land-south-avenue","at":[-20.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
   {"rule":"in a path","thing":"south-avenue-tree-3","by":"land-south-avenue","at":[-12.3,92.2],"m":0.82,"why":"The row stands along the inner edge of the paving, as street trees do; a body passes on both sides."},
@@ -60,6 +57,14 @@
   {"rule":"ends in open ground","thing":"kin-row","at":[16,21.5],"m":2.41}
  ],
  "littlemartians-two": [
+  {"rule":"across a path","thing":"exhibit-american-base-old","by":"scan-crosswalk-3","at":[-9,109.5],"m":7.25,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-asian-art-museum","by":"scan-crosswalk-3","at":[9.2,109.5],"m":11.5,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-chapel-composition","by":"scan-crosswalk-3","at":[-27,109.5],"m":5.5,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-fey-castle","by":"scan-crosswalk-3","at":[27,109.5],"m":12.75,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-graffiti-abandoned-room","by":"scan-crosswalk-3","at":[45.1,109.5],"m":12.75,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-minarete-portal","by":"scan-crosswalk-3","at":[-62.9,109.5],"m":5.75,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-pupila-corridor","by":"scan-crosswalk-3","at":[-45.1,109.5],"m":6.25,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
+  {"rule":"across a path","thing":"exhibit-randy2","by":"scan-crosswalk-3","at":[63.1,109.5],"m":12.75,"why":"The row of exhibits stands over this crosswalk; one walks round them on the open ground."},
   {"rule":"ends in open ground","thing":"scan-crosswalk-10","at":[72,229.5],"m":27.44},
   {"rule":"ends in open ground","thing":"scan-crosswalk-2","at":[72,101.5],"m":2.69},
   {"rule":"ends in open ground","thing":"scan-promenade","at":[0,235],"m":4.9},
@@ -74,6 +79,7 @@
   {"rule":"path in a building","thing":"promenade","by":"auxiliary-tower","at":[-50,18],"m":4}
  ],
  "mars-bombay-beach": [
+  {"rule":"across a path","thing":"the-bus","by":"bus-round","at":[-110,57.8],"m":10.25,"why":"the bus stands on the road it goes along, at its stop"},
   {"rule":"in a path","thing":"the-bus","by":"bus-round","at":[-114.7,59.4],"m":1.46,"why":"the bus stands on the road it goes along, at its stop"},
   {"rule":"in a path","thing":"the-bus","by":"camp-road","at":[-115,58.2],"m":1.31,"why":"the bus stands on the road it goes along, at its stop"},
   {"rule":"in a path","thing":"the-train","by":"railway-bed","at":[-1877.3,396.9],"m":2,"why":"the train stands on the rails it goes along"},
