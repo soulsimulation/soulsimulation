@@ -1,0 +1,25 @@
+# Trial, never merged.
+name: trial l22 side
+on: { push: { branches: [trial/l22-side-a] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-side-a, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c rustfmt --no-self-update
+      - run: |
+          cd v2; bad=0
+          cargo fmt --all -- --check > fmt.log 2>&1 || { bad=1; head -80 fmt.log; }
+          # Where everyone is, once a second, for the crowd's row (in this trial alone).
+          perl -0pi -e 's/(                let q = pose\.position;\n)/$1                if std::env::var("L22_TRACE").is_ok() { println!("TRACE {body:?} {} {}", (q.x - reel_at().x) \/ 1000, (q.z - reel_at().z) \/ 1000); }\n/' crates/worldd/tests/acts/way_to_ones_place.rs
+          grep -c L22_TRACE crates/worldd/tests/acts/way_to_ones_place.rs
+          L22_TRACE=1 cargo test --locked -p worldd --test acts --no-fail-fast -- --nocapture --test-threads=1 stand_covered a_free_place_is_come_to one_standing_point > rows.log 2>&1 || bad=1
+          grep -aE '^error|^warning: unused|^test |^test result|panicked|^from |^SEAT|must be|refused|assert' -A3 rows.log | cut -c1-900 | head -200 || true
+          echo "== trace"; grep -a TRACE rows.log | awk '!(($2" "$3" "$4)==last){n++; if (n%4==1) print; last=$2" "$3" "$4}' | head -900
+          exit $bad
