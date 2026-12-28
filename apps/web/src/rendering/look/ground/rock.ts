@@ -29,6 +29,16 @@ export const rockTriangles = (n: number) => 2 * n * n;
 /** Cells a side for so many triangles. */
 export const cellsFor = (triangles: number, least = 6) => Math.max(least, 2 * Math.floor(Math.sqrt(Math.max(0, triangles) / 2) / 2));
 
+/** The triangles of a sheet of `n` by `n` cells; its diagonals run away from its middle. */
+export function sheetIndex(n: number): number[] {
+  const m = n + 1, index: number[] = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * m + i, b = a + 1, c = a + m, d = c + 1; if ((i < n / 2) === (j < n / 2)) index.push(a, c, d, a, d, b); else index.push(a, c, b, b, c, d); } return index;
+}
+/** Gives such a sheet the attribute `hollow`. */
+export function hollowOf(g: THREE.BufferGeometry, n: number): void {
+  const m = n + 1, pos = g.attributes.position.array, normal = g.attributes.normal, hollow = new Float32Array(m * m);
+  for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { const o = j * m + i; let s = 0, l = 0; for (const e of [o - 2 * (i > 1 ? 1 : 0), o + 2 * (i < n - 1 ? 1 : 0), o - 2 * m * (j > 1 ? 1 : 0), o + 2 * m * (j < n - 1 ? 1 : 0)]) { const x = pos[e * 3] - pos[o * 3], y = pos[e * 3 + 1] - pos[o * 3 + 1], z = pos[e * 3 + 2] - pos[o * 3 + 2]; s += x * normal.getX(o) + y * normal.getY(o) + z * normal.getZ(o); l += Math.hypot(x, y, z); } hollow[o] = Math.max(-1, Math.min(1, 3 * s / (l || 1))); }
+  g.setAttribute('hollow', new THREE.BufferAttribute(hollow, 1));
+}
 /** `size`: its box in metres, the part in the ground too. `n`: one sheet of n by n cells is drawn over it, so it has no seam. `flat`:
  *  a slab, level on top, with broken sides. The attribute `hollow`: how far a point lies back from those around it, -1 to 1.
  *  A single one (neither flat nor hard, little `crisp`) lies as rock does that broke
@@ -80,13 +90,10 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
     let back = 0; for (const f of ledges) back = Math.max(back, f[4] * smooth(-0.8, 0.8, (gx * f[0] + gy * f[1] + gz * f[2] - f[3] + 0.5 * S * (noise3(gx / S * 1.1, gy / S * 1.1, gz / S * 1.1, seed + 71) - 0.5)) / step)); d = Math.max((d - back) * low, -0.12 * Math.hypot(q[0], q[1] - FOOT * hy, q[2])); // no hole through a narrow one
     pos[o] = q[0] + nx * d; pos[o + 1] = q[1] + ny * d - sunk; pos[o + 2] = q[2] + nz * d;
   }
-  const index: number[] = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * m + i, b = a + 1, c = a + m, d = c + 1; if ((i < n / 2) === (j < n / 2)) index.push(a, c, d, a, d, b); else index.push(a, c, b, b, c, d); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); yield;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(sheetIndex(n)); g.computeVertexNormals(); yield;
   // the faces that meet in an edge keep their own light up to it: averaged over a cell each way alone, a stone would be a potato
   const normal = g.attributes.normal; for (let i = 0; i < normal.count; i++) normal.setXYZ(i, normal.getX(i) + crisp * body[i * 3], normal.getY(i) + crisp * body[i * 3 + 1], normal.getZ(i) + crisp * body[i * 3 + 2]); g.normalizeNormals();
-  yield; const hollow = new Float32Array(m * m);
-  for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { const o = j * m + i; let s = 0, l = 0; for (const e of [o - 2 * (i > 1 ? 1 : 0), o + 2 * (i < n - 1 ? 1 : 0), o - 2 * m * (j > 1 ? 1 : 0), o + 2 * m * (j < n - 1 ? 1 : 0)]) { const x = pos[e * 3] - pos[o * 3], y = pos[e * 3 + 1] - pos[o * 3 + 1], z = pos[e * 3 + 2] - pos[o * 3 + 2]; s += x * normal.getX(o) + y * normal.getY(o) + z * normal.getZ(o); l += Math.hypot(x, y, z); } hollow[o] = Math.max(-1, Math.min(1, 3 * s / (l || 1))); }
-  g.setAttribute('hollow', new THREE.BufferAttribute(hollow, 1)); g.computeBoundingBox(); return g;
+  yield; hollowOf(g, n); g.computeBoundingBox(); return g;
 }
 /** Runs a piece of work to its end. */
 export function finish<T>(work: Generator<void, T>): T { for (;;) { const s = work.next(); if (s.done) return s.value; } }

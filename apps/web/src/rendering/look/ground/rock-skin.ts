@@ -43,9 +43,9 @@ vec4 stoneSkin( vec3 p, float px ) {
   // then grain and grit; each ends where the picture could no longer show it, the beds long before, or from far a stone is striped like wood
   vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
   float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.22 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
-  float fine = 0.15 + 0.85 * smoothstep( 0.38, 0.66, stoneNoise( STONE_TURN * p * 0.9 + 61.0 ).x ), dip = 6.283 * vStoneKind.y; vec2 tip = 0.45 * vec2( cos( dip ), sin( dip ) ); vec3 bed = vec3( p.x, p.y + dot( tip, p.xz ), p.z );
-  show = smoothstep( 0.16, 0.045, px * 4.2 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 0.8, 4.2, 0.8 ), 71.0 ); float t = clamp( ( n.x - 0.36 ) / 0.28, 0.0, 1.0 ); n.yw += n.z * tip; skin += 0.24 * show * torn * vec4( t * t * ( 3.0 - 2.0 * t ) - 0.5, 4.8 * t * ( 1.0 - t ) / 0.28 * n.yzw ); }
-  show = smoothstep( 0.22, 0.08, px * 12.0 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 2.0, 12.0, 2.0 ), 73.0 ); n.yw += n.z * tip; skin += 0.27 * show * fine * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  float fine = 0.15 + 0.85 * smoothstep( 0.38, 0.66, stoneNoise( STONE_TURN * p * 0.9 + 61.0 ).x ), dip = 6.283 * vStoneKind.y, clay = 1.0 - vStoneHigh.z; vec2 tip = 0.45 * vStoneHigh.z * vec2( cos( dip ), sin( dip ) ); // one that lies singly is worn clay: lumps and pits, no beds vec3 bed = vec3( p.x, p.y + dot( tip, p.xz ), p.z );
+  show = smoothstep( 0.16, 0.045, px * 4.2 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, mix( vec3( 0.8, 4.2, 0.8 ), vec3( 3.1 ), clay ), 71.0 ); float t = clamp( ( n.x - 0.36 ) / 0.28, 0.0, 1.0 ); n.yw += n.z * tip; skin += 0.24 * show * torn * vec4( t * t * ( 3.0 - 2.0 * t ) - 0.5, 4.8 * t * ( 1.0 - t ) / 0.28 * n.yzw ); }
+  show = smoothstep( 0.22, 0.08, px * 12.0 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, mix( vec3( 2.0, 12.0, 2.0 ), vec3( 7.0 ), clay ), 73.0 ); n.yw += n.z * tip; skin += 0.27 * show * fine * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
   show = smoothstep( 0.45, 0.20, px * 13.0 ); if ( show > 0.0 ) skin += ( 0.15 - 0.06 * fine ) * show * ( stoneAt( p, vec3( 13.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
   if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.55 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
   show = smoothstep( 0.45, 0.20, px * 29.0 ); if ( show > 0.0 ) skin += 0.12 * show * ( stoneAt( p, vec3( 29.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
@@ -70,8 +70,7 @@ vec3 stoneFromSand = vec3( 0.0 );
     dusty = 0.6 * smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y );
     dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
   } else {
-    dusty = smoothstep( 0.50, 0.98, up + 0.20 * less + 0.3 * low + 0.35 * torn ) * ( 0.55 + 0.45 * smoothstep( -0.20, 0.30, broad + less ) ); // a thin coat that lets the stone through, not a cap
-    dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
+    dusty = much * 0.75 * smoothstep( 0.10, 0.70, vStoneHigh.y + 0.6 * low + 0.6 * torn - 0.35 * up ); // the wind keeps its top bare; dust stays in its folds and under it
   }
   // sand blown against it, thinning upwards, in tongues; on one that lies singly only where the wind meets it
   float met = vStoneHigh.z > 0.5 ? 1.0 : smoothstep( -0.1, 0.8, - dot( inverseTransformDirection( normal, viewMatrix ).xz, uGroundMore.yz ) );
@@ -79,7 +78,8 @@ vec3 stoneFromSand = vec3( 0.0 );
   stoneFromSand = 0.8 * exp( - max( 0.0, high ) / 0.7 ) * mix( vec3( 0.75 ), dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) ), 0.55 );
   float field = vStoneHigh.z > 0.5 ? 1.0 : 0.4; // no stone has one colour; one seen from near is all but of one
   diffuseColor.rgb *= ( 1.0 + 0.45 * field * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), field * smoothstep( -0.1, 0.2, less + 0.6 * broad ) );
-  diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark
+  if ( vStoneHigh.z > 0.5 ) diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark
+  else diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.80, 0.56, 0.42 ), smoothstep( -0.15, 0.75, vStoneHigh.y - 0.45 * up + 0.5 * less ) ) * ( 1.0 + 0.10 * max( 0.0, - vStoneHigh.y ) ); // rust in its folds and below, its crests pale
   diffuseColor.rgb *= mix( 1.0, clamp( 0.92 + 1.25 * ( skin - 0.30 ), 0.35, 1.35 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );
   diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it
 }`);
