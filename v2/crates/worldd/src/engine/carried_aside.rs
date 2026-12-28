@@ -718,8 +718,8 @@ impl Engine {
         let read = || {
             let k = self.carries.get(&crew)?;
             let (plan, _) = goal_of(tree, crew)?;
-            let from = sim::activity::carry::origin(tree, k.board)
-                .filter(|o| o.frame.node == k.ground)?;
+            let from =
+                sim::activity::carry::origin(tree, k.board).filter(|o| o.frame.node == k.ground)?;
             let lay = k.load.lying((from.position, from.orientation)).ok()?;
             let lay = sim::activity::carry::resting_outline(&k.load, lay).ok()?;
             let mut goes = self.lays(tree, k.ground, (plan, None)).into_iter();

@@ -1232,6 +1232,9 @@ pub struct Engine {
     no_asides: bool,
     /// The same, `near` or `all` of it: it may still go back to where its part lay.
     test_no_ground: Option<String>,
+    /// Whether the first crew that looks for a place aside has its walk broken off, its carriers too far apart, once:
+    /// only in a test of a debug build.
+    test_apart: bool,
     #[cfg(debug_assertions)]
     stops: steps::Stops,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
@@ -4890,6 +4893,7 @@ impl Engine {
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             test_no_ground: (std::env::var("WORLDD_TEST_NO_GROUND").ok())
                 .filter(|_| cfg!(debug_assertions)),
+            test_apart: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_APART").is_some(),
             #[cfg(debug_assertions)]
             stops: steps::Stops::asked(),
             asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
@@ -8782,6 +8786,9 @@ impl Engine {
         by: (Micros, Actor, Cause),
         (fixed, straight): (Option<Fixed>, bool),
     ) -> Beside {
+        if self.test_no_ground.as_deref() == Some("all") {
+            return Beside::Nowhere(carry, Vec::new());
+        }
         let from = here.map(|h| h.0);
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
         let level = level_of(&carry, from);
@@ -10704,7 +10711,8 @@ impl Engine {
                 }
                 // 0.135 C3: one stopped (or its connection is gone) while the other walked on; C5, a side carrier
                 // drifted from its place.
-                if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() {
+                let forced = self.test_apart && self.asides.contains_key(activity);
+                if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() || forced {
                     apart.push(*activity);
                     // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
@@ -10718,6 +10726,7 @@ impl Engine {
                     step.push((*activity, [fb, kb], f, k));
                 }
             }
+            self.test_apart &= apart.is_empty();
             for (list, why, keep) in [
                 (gone, "souls:partner-left", false),
                 (apart, "souls:carriers-apart", true),

@@ -436,7 +436,9 @@ pub(super) fn goes_up_beside(
             lifted,
             released,
             by_time: (said.iter())
-                .filter(|(words, _)| words.contains(" has passed") || words.contains(" have passed"))
+                .filter(|(words, _)| {
+                    words.contains(" has passed") || words.contains(" have passed")
+                })
                 .map(|(_, n)| n)
                 .sum(),
         };

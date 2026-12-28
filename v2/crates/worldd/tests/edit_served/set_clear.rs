@@ -1,6 +1,8 @@
 //! #9242: a part that would tip where it is laid down to be raised is set down clear of that ground, and a build with
 //! nothing else to go on with tries its places again by itself.
-use super::parts_anywhere::{Beside, Came, Crew, Lies, PLANS, Plan, USUAL, goes_up, goes_up_beside};
+use super::parts_anywhere::{
+    Beside, Came, Crew, Lies, PLANS, Plan, USUAL, goes_up, goes_up_beside,
+};
 
 /// Two gates of 3 m that are stood up where they were laid down, and two lintels across them: not a rack.
 const GATEWAY: Plan = Plan {
@@ -8,10 +10,10 @@ const GATEWAY: Plan = Plan {
     hash: "5f4eac77b254c265e8dbf39d6696a2d6b8799dcf378198b48b506607bfa7b03f",
 };
 
-/// The same without the lintels, its two gates of two kinds.
+/// The same, its two gates of two kinds.
 const TWO_KINDS: Plan = Plan {
     file: "../../v2/crates/worldd/tests/edit_served/parts_turned/two_gates",
-    hash: "ac9f572322541e3c6fa047c1c4d9aeeb9d4b3ab26ab0a362ddd34129a7d084ab",
+    hash: "9eed7149d3b794415955b5234bc03d5f8623f6adc599b311366c5f577f702bd9",
 };
 
 /// The pile of a rack of two bays and two storeys, 43 parts, as six met it on 28 December 2026: the boards at the other end
@@ -117,7 +119,10 @@ fn i9242_a_gate_that_would_tip_is_set_down_clear_of_where_the_other_goes_up() {
         ("gate_2", (1_650, -4_000, 0)),
     ];
     let came = gates("clear-gates", GATEWAY, &parts, (&[3_000], &[]), 1);
-    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert!(
+        came.told.contains_key("carry.unbalanced"),
+        "SETUP: {came:?}"
+    );
     assert!(came.set >= 1, "{came:?}");
 }
 
@@ -130,7 +135,10 @@ fn i9242_two_gates_on_each_others_ground_do_not_go_to_and_fro() {
         ("gate_2", (1_500, -4_000, 0)),
     ];
     let came = gates("clear-two-kinds", TWO_KINDS, &parts, (&[], &[]), 2);
-    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert!(
+        came.told.contains_key("carry.unbalanced"),
+        "SETUP: {came:?}"
+    );
     assert_eq!(came.set, 2, "{came:?}");
 }
 
@@ -141,7 +149,10 @@ fn i9242_with_no_ground_near_a_gate_that_would_tip_goes_farther_off() {
     let parts = [("gate_1", (-1_500, -4_000, 0))];
     let env = [("WORLDD_TEST_NO_GROUND", "near")];
     let came = gates("clear-far", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
-    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert!(
+        came.told.contains_key("carry.unbalanced"),
+        "SETUP: {came:?}"
+    );
     assert!(came.lifted >= 2, "{came:?}");
     assert!(!came.told.contains_key("member.backs-out"), "{came:?}");
 }
@@ -153,12 +164,33 @@ fn i9242_with_no_ground_anywhere_a_gate_goes_back_to_its_places_own() {
     let parts = [("gate_1", (-1_500, -4_000, 0))];
     let env = [("WORLDD_TEST_NO_GROUND", "all")];
     let came = gates("clear-back", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
-    assert!(came.told.contains_key("carry.unbalanced"), "SETUP: {came:?}");
+    assert!(
+        came.told.contains_key("carry.unbalanced"),
+        "SETUP: {came:?}"
+    );
     // Which of the two it says goes by whether the build's own look or a refused set-down found the way.
     let stuck = ["member.backs-out", "member.nothing-done"];
     let stuck = stuck.iter().any(|n| came.told.contains_key(*n));
     assert!(stuck, "SETUP: {came:?}");
     // Let go of, or nobody could take it up again.
+    assert!(came.lifted >= 2, "{came:?}");
+}
+
+/// The same, and the crew's walk with it is broken off there: its carriers were too far apart (forced here, once, with
+/// `WORLDD_TEST_APART`). A crew kept so gets no step of any other kind any more, and there is no ground to let go on.
+/// After a minute and a half it walks on with its gate by itself.
+#[test]
+fn i11485_a_crew_whose_walk_broke_off_over_no_ground_goes_on_by_itself() {
+    let parts = [("gate_1", (-1_500, -4_000, 0))];
+    let env = [
+        ("WORLDD_TEST_NO_GROUND", "all"),
+        ("WORLDD_TEST_APART", "1"),
+    ];
+    let came = gates("clear-broken", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
+    assert!(
+        came.told.contains_key("carry.unbalanced"),
+        "SETUP: {came:?}"
+    );
     assert!(came.lifted >= 2, "{came:?}");
 }
 

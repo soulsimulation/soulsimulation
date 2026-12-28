@@ -27,6 +27,54 @@
     1500
    ],
    "turn_mdeg": 180000
+  },
+  "lintel_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:lintel"
+   ],
+   "most": 1,
+   "at_mm": [
+    -850,
+    1900,
+    0
+   ],
+   "joins": [
+    {
+     "to": "gate_1",
+     "own": "end_l",
+     "its": "seat_front_l"
+    },
+    {
+     "to": "gate_2",
+     "own": "end_r",
+     "its": "seat_front_r"
+    }
+   ]
+  },
+  "lintel_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:lintel"
+   ],
+   "most": 1,
+   "at_mm": [
+    850,
+    1900,
+    0
+   ],
+   "joins": [
+    {
+     "to": "gate_1",
+     "own": "end_l",
+     "its": "seat_front_r"
+    },
+    {
+     "to": "gate_2",
+     "own": "end_r",
+     "its": "seat_front_l"
+    }
+   ]
   }
  },
  "children": {
