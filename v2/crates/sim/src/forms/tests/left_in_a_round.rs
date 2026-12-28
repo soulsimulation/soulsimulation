@@ -8,10 +8,8 @@ use skills::form_runner::Step;
 /// Work at the thing's button for 28 s, in rounds of half a second to the contact, four on the point and half back, then
 /// a short wait, so that what the act does is done at the end of the work.
 fn at_work(legs: bool) -> (Bench, Id, Id) {
-    let entry = parse(include_str!(
-        "../../../../skills/src/form_runner/kinds/lamp.json"
-    ))
-    .expect("JSON");
+    let text = include_str!("../../../../skills/src/form_runner/kinds/lamp.json");
+    let entry = parse(text).expect("JSON");
     let mut b = Bench::new();
     let mut work = b
         .library
