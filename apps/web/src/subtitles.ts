@@ -49,7 +49,7 @@ export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall
   for(const i of [...some].sort((a,b)=>+(words[a]!.was===undefined)-+(words[b]!.was===undefined)||drawn(b)-drawn(a))){
    const w=words[i]!,was=w.was??0;let d=0,foot=0;
    for(let n=0;n<stood.length;n++){
-    const free=(o:Stood)=>o.bar?was&&!d?-hold:-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
+    const free=(o:Stood)=>o.bar?!d&&was&&w.bottom-was<=o.top?-hold:-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
     foot=Math.max(foot,o.foot);d=Math.ceil(w.bottom-o.top+gap);
    }
    foot||=w.bottom;
@@ -67,9 +67,9 @@ export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall
 }
 /** How far to the left, px, `button` has to go to stand beside the words it covers; 0 where there is no room for it. Calm as the words
  *  are: one that went aside last (`was`) stays there while it is clear of them and not far from where it would have to be. */
-export function besideWords(button:Box,words:readonly Box[],was=0,gap=3,stay=100):number{
- const wide=button.right-button.left,meets=(w:Box,left:number)=>w.top<button.bottom&&w.bottom>button.top&&w.left<left+wide&&w.right>left;let left=button.left;
- for(const w of [...words].sort((a,b)=>b.left-a.left))if(meets(w,left))left=w.left-gap-wide;
+export function besideWords(button:Box,words:readonly Box[],was=0,gap=3,hold=8,stay=100):number{
+ const wide=button.right-button.left,meets=(w:Box,left:number,more=0)=>w.top<button.bottom+more&&w.bottom>button.top-more&&w.left<left+wide+more&&w.right>left-more;let left=button.left;
+ for(const w of [...words].sort((a,b)=>b.left-a.left))if(meets(w,left,was?hold:0))left=w.left-gap-wide;
  const by=left<gap?0:button.left-left,at=button.left-was;
  return was&&at>=gap&&was<=by+stay&&!words.some(w=>meets(w,at))?was:by;
 }

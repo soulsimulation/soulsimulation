@@ -51,7 +51,7 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}])),free:{left:number;right:number;top:number;bottom:number}[]=[];
   if(lines.length>(bar||lines[0]?.was?0:1)){
    const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
-   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((up,i)=>{const w=words[i]!;now.get(w.el)!.up=up;if(!bar||w.bottom-up<=bar.top)free.push({left:w.left,right:w.right,top:w.top-up,bottom:w.bottom-up});});
+   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((up,i)=>{const w=words[i]!;now.get(w.el)!.up=up;if(!bar||w.bottom-up<=bar.top||w.right<=bar.left||w.left>=bar.right)free.push({left:w.left,right:w.right,top:w.top-up,bottom:w.bottom-up});});
   }
   for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up!==(was.get(el)?.up??0))el.style.marginTop=up?`${-up}px`:'';}
   stood.current=now;

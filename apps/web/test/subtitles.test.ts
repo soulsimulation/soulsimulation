@@ -325,6 +325,7 @@ test('words over the heads are calm: two heads that cross do not make their line
   const tall = (bottom: number, since: number, was: number) => ({ left: 300, right: 430, top: bottom - 47, bottom, since, was });
   assert.deepEqual(liftOver(tray, [tall(161, 2, 20), tall(157, 1, 66)], 56), [5, 51], 'the lower one kept high would leave no room for the other: both as low as they can');
   assert.deepEqual(liftOver(tray, [tall(161.4, 2, 0), tall(157.4, 1, 0)], 58.9), [6, 52], 'half a pixel lost by rounding costs nobody its place');
+  assert.deepEqual(liftOver(tray, [said(637, 370, 2, 40), said(637, 345, 1, 0)], 50, 130), [0, 0], 'who is up beside the tray does not leap over it');
   const four = (was: number[]) => liftOver(undefined, was.map((w, i) => said(100 + i * 10, 300 + i, i + 1, w)), 0, 80); assert.deepEqual(four([0, 0, 0, 0]), [0, 0, 31, 0]); assert.deepEqual(four(four([0, 0, 0, 0])), [0, 0, 31, 0], 'a pile told once stays told');
 });
 test('the button of a conversation stands beside the words that went up, not over them', () => {
@@ -334,6 +335,8 @@ test('the button of a conversation stands beside the words that went up, not ove
   assert.equal(besideWords(button, [line(20, 154), line(140, 154), line(270, 154), line(398, 154)]), 0, 'no room beside them: it stays');
   assert.equal(besideWords(button, [line(404, 154)], 41), 41, 'the words moved a little to the right: the button stays aside'); assert.equal(besideWords(button, [line(396, 154)], 41), 45, 'to the left: it goes with them');
   assert.equal(besideWords(button, [line(600, 154)], 41), 41, 'free again: it stays while words are raised'); assert.equal(besideWords(button, [line(600, 154)], 141), 0, 'but not far away');
+  const wide = (left: number) => ({ left, right: left + 240, top: 125, bottom: 154 }); assert.deepEqual([162, 160, 158, 150].map((left, i) => besideWords(button, [wide(left)], [0, 279, 279, 279][i])), [279, 279, 283, 0], 'a line that only just touches it does not make it hop');
+  assert.deepEqual([117, 118, 119, 109].map((bottom) => besideWords(button, [line(396, bottom)], 45)), [45, 45, 45, 45]); assert.deepEqual([117, 119].map((bottom) => besideWords(button, [{ ...wide(162), top: bottom - 29, bottom }], 279)), [279, 279], 'nor one that sways at its upper edge');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
