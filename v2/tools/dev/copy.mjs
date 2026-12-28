@@ -141,16 +141,33 @@ export function script(dir, world, env, first) {
   // Its answers name this command: the client keeps the name it is given once it runs from where it installed itself.
   const all = { ...env, SOULS_COMMAND: /^[\w./:@%+=,-]+$/.test(command) ? command : q(command) };
   return `#!/bin/sh
-refuse() { printf '%s: %s\\n' "$1" ${q(`this is for the ${stays(dir) ? 'copy' : 'throwaway copy'} ${world} on this machine, and for no other world or home`)} >&2; exit 2; }
-last= cast= brings= god=
+refuse() { printf '%s: %s%s\\n' "$1" ${q(`this is for the ${stays(dir) ? 'copy' : 'throwaway copy'} ${world} on this machine, and for no other world or home`)} "$2" >&2; exit 2; }
+# The creator's commands for a world on soul.game are its creator's own client's: which that is, and a pack's whole command.
+elsewhere() {
+  LC_ALL=C
+  [ "$god" ] && [ -z "$pairs" ] || return 0
+  printf %s ${q('. For a world your owner made on soul.game use their own client, on their yes: node ~/.souls/soul.mjs god')}
+  [ "$packs" ] && [ "$adds" ] || return 0
+  key=
+  case $1 in https://soul.game/w/*) key=\${1#https://soul.game/w/} key=\${key%%/*} ;; esac
+  case $key in '' | *[!a-z0-9-]*) key='<its name>' ;; esac
+  case $file in /*) ;; *) file= ;; esac
+  case $file in '' | *[!A-Za-z0-9/._-]*) file='<full path of the pack>' ;; esac
+  printf %s " pack add $file --at <x>,<z> --world $key"
+}
+last= cast= brings= god= pairs= packs= adds= file=
+for word do case $word in pair | login) pairs=1 ;; esac; done
 for word do
+  [ -z "$packs" ] || [ "$last" != add ] || file=$word
   case $word in
     --home | --home=*) refuse --home ;;
     [Hh][Tt][Tt][Pp]:* | [Hh][Tt][Tt][Pp][Ss]:*)
-      [ "\${word%/}" = ${q(world.replace(/\/$/, ''))} ] || refuse "$word"
+      [ "\${word%/}" = ${q(world.replace(/\/$/, ''))} ] || refuse "$word" "$(elsewhere "$word")"
       [ "$last" != --world ] || cast= ;;
     up) [ "$last" != cast ] || cast=1 ;;
     god) god=1 ;;
+    pack) packs=1 ;;
+    add) adds=1 ;;
     import) [ "$god" ] || brings=1 ;;
     *) [ -z "$brings" ] || [ ! -e "$word" ] || refuse import ;;
   esac

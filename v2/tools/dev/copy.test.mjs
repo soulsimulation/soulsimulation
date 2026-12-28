@@ -299,7 +299,7 @@ test('the copy\'s command opens no other home and asks no other world, and its a
   // stands in for what starts the Soul: says so, and that it is done
   const first = `{ echo started >> '${d}/first' && : > '${d}/soul.up'; }`, starts = () => (existsSync(join(d, 'first')) ? readFileSync(join(d, 'first'), 'utf8') : '');
   writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }, first), { mode: 0o700 });
-  const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x' } });
+  const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x', LC_ALL: 'en_US.UTF-8' } });
   assert.equal(run('pair', other).status, 2);
   assert.equal(starts(), '', 'nothing starts before a command is let through');
   assert.equal(JSON.parse(run('pair', copy).stdout).as, 'fetched', 'until the client has installed itself');
@@ -316,7 +316,18 @@ test('the copy\'s command opens no other home and asks no other world, and its a
     assert.deepEqual([r.status, r.stdout], [2, ''], words.join(' '));
     assert.ok(r.stderr.startsWith(`${named}`) && r.stderr.includes(`the throwaway copy ${copy} on this machine`) && /for no other world or home/.test(r.stderr), r.stderr);
   }
-  for (const words of [['look'], ['pair', copy], ['pair', copy.slice(0, -1)], ['login', copy], ['cast', 'up', 'picnic.json', '--world', copy], ['say', `it's at ${other}, "there"`], ['god', 'import', home], ['find', 'pair', ''], ['help', 'import'], []]) {
+  // the creator's commands for a world on soul.game: whose client, and for a pack the whole command; never for a pairing
+  const pond = 'https://soul.game/w/my-pond/', own = /use their own client, on their yes: node ~\/\.souls\/soul\.mjs god/;
+  const packed = run('god', 'pack', 'add', '/tmp/a/corner.pack.json', '--at', '4,4', '--world', pond);
+  assert.equal(packed.status, 2);
+  assert.ok(packed.stderr.endsWith('node ~/.souls/soul.mjs god pack add /tmp/a/corner.pack.json --at <x>,<z> --world my-pond\n'), packed.stderr);
+  for (const [file, world] of [['corner', 'https://soul.game/w/a b;c/'], ['/tmp/$(touch x)/corner.pack.json', other], ['/tmp/é.json', 'https://soul.game/w/étang/']]) {
+    const r = run('god', 'pack', 'add', file, '--world', world);
+    assert.ok(r.status === 2 && r.stderr.endsWith('god pack add <full path of the pack> --at <x>,<z> --world <its name>\n'), r.stderr);
+  }
+  assert.match(run('god', 'export', '/tmp/w.json', '--world', pond).stderr, own);
+  for (const words of [['god', 'pair', pond, '--creator', 'x'], ['god', '--world', pond, 'pair'], ['god', 'login', pond], ['pair', pond], ['login', pond]]) assert.doesNotMatch(run(...words).stderr, own, words.join(' '));
+  for (const words of [['look'], ['god', 'pack', 'add', 'corner', '--at', '4,4'], ['pair', copy], ['pair', copy.slice(0, -1)], ['login', copy], ['cast', 'up', 'picnic.json', '--world', copy], ['say', `it's at ${other}, "there"`], ['god', 'import', home], ['find', 'pair', ''], ['help', 'import'], []]) {
     const r = run(...words);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), { as: 'installed', words, command: join(d, 'soul'), home: join(d, 'home') });
