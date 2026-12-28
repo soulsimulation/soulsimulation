@@ -152,6 +152,13 @@ one that takes an assembly apart (#7793): it holds, and the activity names who s
 is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that was broken off; when
 an assembly is taken apart, not under one that was broken off.
 
+Before a crew sets its part down short of its place, the build asks whether it could go on with it there (#9242). It
+could not where the part would rest on others so high that nobody gets to its ends again, nor where another place of the
+plan is still to be filled from the ground. Then the crew keeps the part in hand and looks aside at once, near by first and
+then up to 10 m off on bare ground. While there is no such place the build says `member.part-not-left` and why, and looks
+again after a second, then after two, four, eight and sixteen. After four ways aside in one lift it no longer does; then the
+build's way out of any stop (#11485, above) goes on with it. Back where it was taken up a part may always lie.
+
 A part that would tip where it is laid down to be raised, because something lies there, is not held that long (#6503):
 half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot. The build names what
 lies there from the first, and who can carry it. The place is tried again once any of that is not where it was, also if
