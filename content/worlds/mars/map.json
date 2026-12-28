@@ -870,6 +870,13 @@
    "note": "placed as an area"
   },
   {
+   "def": "mars-spoon@2",
+   "placed": 5,
+   "template": "worlds/templates/mars-camp.json (its kitchen), not mars-two",
+   "entry": "eden:spoon",
+   "forms": "own"
+  },
+  {
    "def": "mars-frame-stand@1",
    "placed": 1,
    "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",

@@ -213,6 +213,27 @@ test('#6812: a rider in a seat carried round its ring sits over its cabin floor 
   assert.equal(b.seatTurn('no-such-thing', T0), null);
 });
 
+// #11183: the shipped big wheel stands half a step on, its lowest cars a quarter of a metre up: whoever sits in one has the feet on
+// the car's floor, where the entry says they rest, and the seat as high over them as in the car. (They hung out under it.)
+test('#11183: a rider on the big wheel has the feet on the floor of its car, in every car', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), kind = said('eden:big_wheel', 'rides/big_wheel.json');
+  const e = JSON.parse(new TextDecoder().decode(kind.entry)) as { slots: Record<string, { at_mm: [number, number, number] }>; points: Record<string, { at_mm: number[] }> };
+  const seats = Object.values(e.slots).map((x) => x.at_mm), hub = (seats[0][1] + seats[8][1]) / 2, half = Math.PI / 16;
+  const on = ([x, y]: readonly number[]): [number, number] => [x * Math.cos(half) - (y - hub) * Math.sin(half), x * Math.sin(half) + (y - hub) * Math.cos(half) + hub];
+  const run: CourseAt = (f) => { const [x, y] = on(seats[f[0]]); return [BigInt(Math.round(x * 1000)), BigInt(Math.round(y * 1000)), BigInt(seats[f[0]][2] * 1000), 0n, 0n, 1_000_000n]; };
+  const wheel = { id: 'w.11', kind: 'eden:big_wheel@1', parent: 'w.0', slot: null, pos: [40_000_000, 0, 0] as [number, number, number], rot, at: null, origin: 'e_wheel',
+    slots: seats.map((p, i) => [i + 1, ...p, 0, 2]), seats: Object.fromEntries(seats.map((_, i) => [i + 1, new Uint8Array([i])])) };
+  for (const slot of [1, 5, 9, 16]) {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [world, kind, wheel, { ...body, parent: 'w.11', slot }], removed: [] } } as never);
+    for (let n = 0; n < 4; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(run, [wheel], p.from, p.to) } }); }
+    const tick = T0 / TICK_US + Math.round(1 / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, who = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
+    const seat = seats[slot - 1], floor = seat[1] - e.points[`floor_${slot}`].at_mm[1];
+    assert.equal(+(who.state.seatHeight as number).toFixed(3), floor / 1000, `car ${slot}: the seat over the feet`);
+    assert.ok(Math.abs(who.p[1] - (on(seat)[1] - floor) / 1000) < 2e-3, `car ${slot}: the feet at ${who.p[1]} m, the car's floor at ${(on(seat)[1] - floor) / 1000}`);
+  }
+});
+
 // #11118: a level ring of six (a merry-go-round) turned a quarter as it is placed; each seat declared to face the way it goes
 // round, and its course says how far it has turned since. An upright ring's says nothing: a gondola faces as it did.
 test('#11118: whoever sits on a ring that says how it turns faces the way it carries them, all the way round', async () => {
