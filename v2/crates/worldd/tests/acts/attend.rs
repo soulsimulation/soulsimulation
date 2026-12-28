@@ -743,7 +743,7 @@ fn hall_bodies(
             turns: Vec::new(),
             yaw: 0,
         })?;
-        // The piano's `treble` (slot 2) and `bass` (slot 3), 190 mm along its bench either way, where the entry puts
+        // The piano's `treble` (slot 2) and `bass` (slot 3), 250 mm along its bench either way, where the entry puts
         // them (#8122, #9535).
         let at = piano_at();
         for (n, (part, stand)) in [(2, slot_of(PIANO, "treble")), (3, slot_of(PIANO, "bass"))] {
