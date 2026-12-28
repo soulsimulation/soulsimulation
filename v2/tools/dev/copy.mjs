@@ -22,7 +22,7 @@
 // `pond2` while `pond` ends. What is removed is a folder `mktemp` made (`souls-copy.XXXXXX`), marked by run.sh as a copy
 // (`copy`) and not as one that stays (`stays`); any other is refused.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -190,13 +190,14 @@ exec ${[process.execPath, join(import.meta.dirname, 'rule.mjs'), dir, String(pro
   console.log(`rule  ${join(dir, 'rule')} on evening-rain   (a rule of your own, or one from v2/addons: checked, switched on, and told when it is next seen; off ends it)`);
 }
 
-/** Runs `start` unless this run of the copy has done it (`up` is there); a second command given meanwhile waits for it. */
+/** Runs `start` unless this run of the copy has done it (`up` is there). One start at a time, the Soul's and the creator's
+ *  share a home: a command given meanwhile waits. */
 async function once(dir, up, start) {
-  const done = join(dir, up), mark = `${done}.new`;
+  const done = join(dir, up), mark = join(dir, 'up.new');
   for (const end = Date.now() + 120_000; ; await sleep(200)) {
     if (existsSync(done)) return;
     try { mkdirSync(mark); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    if (Date.now() > end) throw new Error(`another command has been starting it for two minutes; if none runs any more, delete the empty folder ${mark}`);
+    if (Date.now() > end) throw new Error(`another command has been starting a client for two minutes; if none runs any more, delete the empty folder ${mark}`);
   }
   try {
     if (!existsSync(done)) { await start(); writeFileSync(done, ''); }
@@ -209,7 +210,9 @@ async function client(dir, world) {
   mkdirSync(home, { recursive: true });
   const got = await fetch(new URL('soul.mjs', world));
   if (!got.ok) throw new Error(`the copy's client answered ${got.status}`);
-  writeFileSync(join(home, 'soul.mjs'), Buffer.from(await got.arrayBuffer()));
+  // whole or not at all: the other command may be running it
+  writeFileSync(join(home, 'soul.mjs.new'), Buffer.from(await got.arrayBuffer()));
+  renameSync(join(home, 'soul.mjs.new'), join(home, 'soul.mjs'));
 }
 
 /** One test Soul paired with the copy, its client started. */
