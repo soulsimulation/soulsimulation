@@ -18,6 +18,8 @@
 //!   [`BOUNDS_MOST_MM`];
 //! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
 //!   that reaches outside them (#6859);
+//! - `kind.building`: a `building` section that can't be built as it stands ([`super::building`], #11540), named by the
+//!   row; one with too many rows is `kind.too-many`, and one whose floors span too much `kind.too-large`;
 //! - `kind.place-outside`: a record with a slot that admits a body and no `geometry.bounds_mm`, or such a slot whose
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
@@ -33,7 +35,8 @@
 //!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
 //!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
 //! - `kind.too-many`: over [`SLOT_PLACES_MOST`] places in one slot for things, over [`PLACES_MOST`] in all such slots, or
-//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]);
+//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]); a building has at most
+//!   [`super::building::SOLIDS_MOST`];
 //! - `kind.invalid`, a new definition only ([`read_new`]): a number anywhere in it past [`NUMBER_MOST`], or a length,
 //!   a speed or a time past what a world can hold ([`most_of`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
@@ -84,7 +87,7 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 23] = [
+const SECTIONS: [&str; 24] = [
     "from",
     "format",
     "kind",
@@ -108,6 +111,7 @@ const SECTIONS: [&str; 23] = [
     "roams",
     "moves",
     "reactions",
+    "building",
 ];
 /// What is said of a `vehicle` section, also where a file brings the record along.
 const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
@@ -149,7 +153,7 @@ pub struct Defined {
     pub moves: Vec<crate::moves::Move>,
 }
 
-type Why = (&'static str, String);
+pub(super) type Why = (&'static str, String);
 
 fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
@@ -822,6 +826,17 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     let full = full_name(name, &bytes);
     let name = name.to_owned();
     let name = name.as_str();
+    // #11540: what a building of it holds. A record the world has from before that this version would refuse keeps its
+    // place, without its storeys, as one with a section nobody knows.
+    if let Err(why) = super::building::check(&entry, bounds_of(&entry)) {
+        if !held {
+            return Err(why);
+        }
+        if let Json::Obj(all) = &mut entry {
+            all.retain(|(k, _)| k != super::building::KEY);
+        }
+        newer.borrow_mut().push(super::building::KEY.to_owned());
+    }
     // From here on every amount is within its most, so the kind and the entry say the same.
     if new {
         numbers_within(&entry, "", TOP)?;
@@ -897,6 +912,11 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     if !ways.is_empty() {
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
+    }
+    // One that says what a building of it holds (#11540) admits its floors and its doors, as a house of the library.
+    if super::building::has(&entry) {
+        let holds = [super::ways::FLOOR, "thing"].map(str::to_owned);
+        kind.children.extend(holds);
     }
     // One walked along its line gets its floor from the world (#11070).
     if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
@@ -1217,7 +1237,8 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
     }
     let boxes = entry.get("geometry").and_then(|g| g.get("solids_mm"));
     let boxes = boxes.and_then(Json::arr).map_or(0, <[Json]>::len);
-    if boxes > SOLIDS_MOST {
+    // A building's walls have a limit of their own (#11540).
+    if boxes > SOLIDS_MOST && !super::building::has(entry) {
         return no(format!(
             "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
         ));
