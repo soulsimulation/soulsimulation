@@ -33,12 +33,13 @@ export function handUnder(under: Under, shoulder: THREE.Vector3, front: THREE.Ve
 }
 
 /** Lay the hand of `arm`, which is at `held`, under the thing as `u` says. `skin`: how far up along `N` the hand as drawn reaches (its dot
- *  product, world m). Returns how far it lies there: none for a hand without fingers of its own. */
-export function layUnder(arm: Arm, held: THREE.Vector3, u: NonNullable<ReturnType<typeof handUnder>>, maxExt: number, body: THREE.Object3D, skin: (N: THREE.Vector3) => number): number {
+ *  product, world m). `by`: how far the arm is held there at all; it goes for the fingers only, the caller blends the arm back itself.
+ *  Returns how far it lies there: none for a hand without fingers of its own. */
+export function layUnder(arm: Arm, held: THREE.Vector3, u: NonNullable<ReturnType<typeof handUnder>>, maxExt: number, body: THREE.Object3D, skin: (N: THREE.Vector3) => number, by = 1): number {
   const own = axesOf(arm); if (!own) return 0;
   const T = V().crossVectors(u.F, u.N).multiplyScalar(-arm.side), local = new THREE.Matrix4().makeBasis(own.ahead, own.out, own.thumb).transpose();
   const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(u.F, u.N, T).multiply(local)), u.w), goal = held.clone().lerp(u.at, u.w);
-  for (const { o, q: open } of arm.rest) if (o !== arm.hand) o.quaternion.slerp(open, u.w);
+  for (const { o, q: open } of arm.rest) if (o !== arm.hand) o.quaternion.slerp(open, u.w * by);
   // the hand keeps its turn, so the arm brings the wrist to where the palm is on its place
   const bring = () => { setWorldQuat(arm.hand, q); const wrist = arm.hand.getWorldPosition(V()); ik(arm.upper, arm.lower, wrist, goal.clone().sub(palm(arm, V())).add(wrist), elbowPole(arm, body, V()), 1, maxExt); setWorldQuat(arm.hand, q); };
   bring();

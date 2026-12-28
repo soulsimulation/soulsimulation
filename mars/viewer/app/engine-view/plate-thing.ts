@@ -30,7 +30,7 @@ function boxOf(s: Shape | null): { c: P3; half: P3; axes: [P3, P3, P3] } | null 
 const into = (b: NonNullable<ReturnType<typeof boxOf>>, p: readonly number[]) => b.axes.map((a) => a[0] * (p[0] - b.c[0]) + a[1] * (p[1] - b.c[1]) + a[2] * (p[2] - b.c[2])) as P3;
 
 /** The flat piece of an entry's shape that a hand at `at` (mm, the thing's frame) is on, at its place nearest to there with room for a palm;
- *  null where the hand is on anything else, or where something is in the way on both its faces. */
+ *  null where the hand is on anything else, or where something is in the way on either of its faces. */
 export function plateAt(shapes: unknown, at: readonly number[]): Plate | null {
   const boxes = (Array.isArray(shapes) ? shapes as (Shape | null)[] : []).flatMap((s) => boxOf(s) ?? []);
   let on: (typeof boxes)[number] | null = null, far = NEAR;

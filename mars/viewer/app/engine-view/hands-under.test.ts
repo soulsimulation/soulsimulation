@@ -71,3 +71,18 @@ test('drawn, no part of a hand comes through a sheet held up from below, and at 
     }
   } finally { v.clear(); setHumanGround(null); }
 });
+
+test('the fingers open and shut with the weight of the carry: nothing springs on its first or its last picture', async () => {
+  const u = (z: number): Under => ({ at: [.39, 1.94, z], down: [0, -1, 0], k: 1 }), hands = { left: [.3, 1.95, -.1], right: [.3, 1.95, .1] };
+  // each picture by views of their own, the same body at the same time, so that nothing but the carry differs
+  const draw = async (model: string, t: number, carry: object) => { const v = await figures(); try { v.setFrame([{ id: 'one', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', bodyModel: model, ...carry } as SampledHuman], t); v.render(1); return v.meshPoints('one', 1).filter((q) => /hand/i.test(q.part)).map((q) => q.p); } finally { v.clear(); } };
+  const apart = (a: number[][], b: number[][]) => Math.max(...a.map((p, i) => Math.hypot(...p.map((x, k) => x - b[i][k]))));
+  setHumanGround(() => 0);
+  try {
+    for (const model of ['woman', 'casual']) for (const t of [0, 4.6, 6.9, 9.2]) { // among them pictures with curled resting fingers
+      const rest = await draw(model, t, {}), first = await draw(model, t, { hands, carryWeight: .009, under: { left: u(-.1), right: u(.1) } });
+      const held = await draw(model, t, { hands, carryWeight: 1, under: { left: u(-.1), right: u(.1) } });
+      assert.ok(apart(rest, first) < .06, `${model} at ${t}: ${apart(rest, first)} m in the first picture`); assert.ok(apart(rest, held) > .3, 'the hands do go up there');
+    }
+  } finally { setHumanGround(null); }
+});
