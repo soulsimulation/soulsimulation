@@ -13053,7 +13053,7 @@ impl Clock {
                         replica::world_model::show(a),
                         replica::world_model::show(walker),
                         [here.x / 1000, here.z / 1000],
-                        [own.x / 1000, own.z / 1000]
+                        b.pose(walker).map(|p| [p.1.x / 1000, p.1.z / 1000])
                     );
                     self.carry_waits.remove(&(a, walker));
                     self.carry_follows.insert(
