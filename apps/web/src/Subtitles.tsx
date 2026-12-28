@@ -39,17 +39,18 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  return up;
 }
 /** Words over a head that would lie behind the Build bar or its tray stand above it, one over the other (#11039: a phone on its side, where the
- *  subtitles have no room and the tray covers half the picture). */
+ *  subtitles have no room and the tray covers half the picture). Raised by their margin: `translate` is LiveWorld's, in every picture. */
 export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:number){
  const lifted=useRef(new Set<HTMLElement>());
  useEffect(()=>{
   const frame=root.current,bar=build>0?frame?.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined;if(!frame||!bar&&!lifted.current.size)return;
-  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).translate.split(' ')[1]??'0')||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up}};}):[],by=liftOver(bar,words.map(w=>w.at));
-  const up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
-  words.forEach(({el},i)=>{if(by[i])el.style.translate=`0 ${-by[i]!}px`;});
-  for(const el of lifted.current)if(!up.has(el))el.style.translate='';
+  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).marginTop)||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up}};}):[];
+  const by=liftOver(bar,words.map(w=>w.at),frame.querySelector('.world-hud')?.getBoundingClientRect().bottom),up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
+  words.forEach(({el},i)=>{if(by[i])el.style.marginTop=`${-by[i]!}px`;});
+  for(const el of lifted.current)if(!up.has(el))el.style.marginTop='';
   lifted.current=up;
  });
+ useEffect(()=>()=>{for(const el of lifted.current)el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{

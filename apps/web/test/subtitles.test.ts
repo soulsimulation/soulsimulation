@@ -284,9 +284,12 @@ test('a private line that this screen has not shown yet is closed too when anoth
   assert.deepEqual(show(store(...old, ...next), places(CAR), 12.5, on)?.up.map((u) => u.whole), ['I will be there.']);
 });
 test('words over the heads stand above the Build tray: one over the other, and those beside or above it stay where they are', () => {
-  const bar = { left: 212, right: 632, top: 159, bottom: 382 }, box = (left: number, bottom: number) => ({ left, right: left + 240, top: bottom - 36, bottom }), words = [box(333, 169), box(263, 161), box(640, 200), box(300, 150)], by = liftOver(bar, words);
-  assert.deepEqual(by, [16, 50, 0, 0]); assert.deepEqual(liftOver(undefined, words), [0, 0, 0, 0]);
-  assert.deepEqual(liftOver(bar, [box(333, 300)]), [147], 'a head behind the tray: its words are read above it');
+  const bar = { left: 212, right: 632, top: 159, bottom: 382 }, box = (left: number, bottom: number) => ({ left, right: left + 240, top: bottom - 36, bottom });
+  const words = [box(333, 169), box(263, 161), box(640, 200)], by = liftOver(bar, words);
+  assert.deepEqual(by, [13, 44, 0]); assert.deepEqual(liftOver(undefined, words), [0, 0, 0]);
+  assert.deepEqual(liftOver(bar, [box(333, 300)]), [144], 'a head behind the tray: its words are read above it');
+  assert.deepEqual(liftOver(bar, [box(333, 169), box(300, 150)]), [58, 0], 'not over words that stand free above the tray');
+  assert.deepEqual(liftOver(bar, words, 90), [13, 0, 0], 'nor over the buttons at the top: without room they stay');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
