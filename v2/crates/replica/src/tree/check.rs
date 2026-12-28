@@ -39,6 +39,9 @@ pub struct Rules {
     pub sizes: BTreeMap<String, Sizes>,
 }
 
+/// The width from which a thing held off its middle is not turned by the wrist, mm.
+pub const TURNS_IN_HAND_MM: i64 = 300;
+
 /// An entry's sizes, mm: width, height and depth.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sizes {
@@ -55,6 +58,9 @@ pub struct Sizes {
     pub lain_on: bool,
     /// Whether a hand carries it, one or two (`motion`).
     pub carried: bool,
+    /// How far its hold lies off its middle along its own +x, mm: of one that a single hand carries by a single hold
+    /// (a point with the role `grip`). In the hand a thing has the body's turn, so its +x is ahead ([`Sizes::trails`]).
+    pub hold: Option<i64>,
     /// The tops things are set down on (`geometry.tops`, #10175): where its entry states them, they are its tops, and its
     /// boxes, which may leave a thin top out or reach over what stands on it, are not asked. They are its own kind's,
     /// never a borrowed entry's ([`Rules::sizes_of`]).
@@ -73,6 +79,10 @@ impl Sizes {
             let all: Vec<i64> = v?.arr()?.iter().filter_map(whole).collect();
             all.try_into().ok()
         };
+        let how = e
+            .get("motion")
+            .and_then(|m| m.get("how"))
+            .and_then(Json::str);
         let slots = e.get("slots").and_then(Json::obj).unwrap_or(&[]);
         let for_things = |s: &Json| s.get("admits").and_then(Json::str) == Some("thing");
         let pointed = (1u64..)
@@ -91,18 +101,22 @@ impl Sizes {
             s.get("admits").and_then(Json::str) == Some("body")
                 && s.get("posture").and_then(Json::str) == Some("lie")
         };
+        let points = e.get("points").and_then(Json::obj).unwrap_or(&[]);
+        let mut holds = (points.iter().map(|(_, p)| p))
+            .filter(|p| p.get("role").and_then(Json::str) == Some("grip"))
+            .map(|p| three(p.get("at_mm")));
+        let hold = match (how, holds.next(), holds.next()) {
+            (Some("one_hand"), Some(Some([x, _, _])), None) => Some(x),
+            _ => None,
+        };
         let areas = e.get("areas").and_then(Json::obj).unwrap_or(&[]);
         let on_area = |a: &Json| {
             let on = |p: &str| a.get("allows").and_then(|w| w.get(p)).is_some();
             on("sit") || on("lie")
         };
         Sizes {
-            carried: matches!(
-                e.get("motion")
-                    .and_then(|m| m.get("how"))
-                    .and_then(Json::str),
-                Some("one_hand" | "two_hands")
-            ),
+            carried: matches!(how, Some("one_hand" | "two_hands")),
+            hold,
             lain_on: slots.iter().any(|(_, s)| lying(s)) || areas.iter().any(|(_, a)| on_area(a)),
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
@@ -125,6 +139,7 @@ impl Sizes {
         let of =
             |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).unwrap_or(i64::MAX);
         self.thing = self.thing.map(|s| s.map(of));
+        self.hold = self.hold.map(of);
         for room in self.places.values_mut() {
             *room = room.map(of);
         }
@@ -132,6 +147,17 @@ impl Sizes {
             (t.top, t.size, t.at) = (of(t.top), t.size.map(of), t.at.map(of));
         }
         self
+    }
+
+    /// Whether it trails behind the hand that carries it: held by one hold that is ahead of its middle by about a third
+    /// of its width or more (the handle of a cup, the rim of a bowl), and narrow enough for a wrist to turn
+    /// ([`TURNS_IN_HAND_MM`]). A page draws such a thing turned a quarter, beside the hand and before the body
+    /// (`heldBeside` in the web app's `held-projection.ts`); `fixtures/held/trails.json` holds the two together.
+    pub fn trails(&self) -> bool {
+        let (Some(hold), Some([wide, _, _])) = (self.hold, self.thing) else {
+            return false;
+        };
+        (1..TURNS_IN_HAND_MM).contains(&wide) && i128::from(hold) * 200 > i128::from(wide) * 65
     }
 
     /// Whether a thing of `size` stands in `room` upright: no higher, and its floor within the room's as it is or turned
@@ -1441,6 +1467,66 @@ mod admission_tests {
         assert_eq!(two.shared(), vec!["t:tray"]);
         assert!(!two.plain.contains_key("t:tray"), "not indexed");
         assert!(two.plain.contains_key("t:tag"), "one kind's name is");
+    }
+
+    /// What trails behind its hand is the list a page's rule is held to (`apps/web/src/v2-engine/held-trails.test.ts`):
+    /// asked of every kind there is.
+    #[test]
+    fn what_trails_behind_its_hand_is_one_list() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let mut got = std::collections::BTreeSet::new();
+        for family in std::fs::read_dir(root).unwrap() {
+            let family = family.unwrap().path();
+            for f in family.is_dir().then(|| std::fs::read_dir(&family).unwrap()).into_iter().flatten() {
+                let f = f.unwrap().path();
+                if f.extension().is_none_or(|e| e != "json") {
+                    continue;
+                }
+                let entry = crate::rules::json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
+                if Sizes::of(&entry).trails() {
+                    let kind = entry.get("kind").and_then(|k| k.str()).unwrap();
+                    got.insert(kind.to_owned());
+                }
+            }
+        }
+        let list = include_str!("../../fixtures/held/trails.json");
+        let list = crate::rules::json::parse(list).unwrap();
+        let want: std::collections::BTreeSet<String> = (list.arr().unwrap().iter())
+            .map(|k| k.str().unwrap().to_owned())
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    /// One hold ahead of the middle, in one hand, on a thing under 0.3 m wide: at half its size it is still so, and a
+    /// wide one at half its size is one a wrist turns.
+    #[test]
+    fn a_thing_trails_by_its_hold_its_hand_and_its_width() {
+        let of = |how: &str, wide: i64, grips: &[i64]| {
+            let points: Vec<String> = (grips.iter().enumerate())
+                .map(|(n, x)| format!(r#""g{n}": {{"role": "grip", "at_mm": [{x}, 50, 0]}}"#))
+                .collect();
+            let text = format!(
+                r#"{{"motion": {{"how": "{how}"}}, "geometry": {{"bounds_mm": [{wide}, 90, 90]}}, "points": {{"rim": {{"role": "contact", "at_mm": [40, 90, 0]}}, {}}}}}"#,
+                points.join(", ")
+            );
+            Sizes::of(&crate::rules::json::parse(&text).unwrap())
+        };
+        for (how, wide, grips, want) in [
+            ("one_hand", 90, &[62][..], true),
+            ("one_hand", 90, &[30], true),
+            ("one_hand", 90, &[29], false),
+            ("one_hand", 90, &[-62], false),
+            ("one_hand", 90, &[0], false),
+            ("one_hand", 299, &[140], true),
+            ("one_hand", 300, &[140], false),
+            ("one_hand", 90, &[62, -62], false),
+            ("two_hands", 90, &[62], false),
+        ] {
+            assert_eq!(of(how, wide, grips).trails(), want, "{how} {wide} {grips:?}");
+        }
+        assert!(of("one_hand", 90, &[62]).scaled(500_000).trails());
+        assert!(of("one_hand", 400, &[180]).scaled(500_000).trails());
+        assert!(!of("one_hand", 200, &[90]).scaled(2_000_000).trails());
     }
 
     /// A place that states its room and names no kinds takes what stands in it upright, as it is or turned a quarter;
