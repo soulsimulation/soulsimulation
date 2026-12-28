@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { declaredState, type Value } from '../../../../packages/form-rules/src/looks.ts';
 import { givesOff, type GivenOff, type GivesOffRow, type Like } from '../../../../packages/form-rules/src/gives-off.ts';
 import { WIND } from '../atmosphere/wind.ts';
-import { BELOW, GivenOffBelow, TILES } from './given-off-below.ts';
+import { BELOW, FROM, GivenOffBelow, TILES } from './given-off-below.ts';
 
 /** Points in all, on a computer and on a phone (past that every row has fewer), a phone's share of a row's points, how large
  *  a puff may get on the screen, px (and never more than a third of its height: `CAP`), and how many screens full all of them
@@ -169,7 +169,7 @@ export class GivenOffLayer {
     due.at = this.steps; due.x = d[o]; due.y = d[o + 1]; due.z = d[o + 2];
     // as wide as it comes off, and what it is thrown and blown aside on its way down
     due.half = Math.min(40, Math.max(Math.abs(d[o + 4]) + Math.abs(d[o + 8]), Math.abs(d[o + 6]) + Math.abs(d[o + 10])) + Math.hypot(d[o + 12], d[o + 14]) * Math.min(2, d[o + 7]) * 1.35 + d[o + 20] + 0.3);
-    this.below.draw(renderer, things, due.tile, due.x, due.y - 0.02, due.z, due.half); for (const h of this.held.values()) if (h.under.includes(due)) h.last.fill(NaN);
+    this.below.draw(renderer, things, due.tile, due.x, due.y - FROM, due.z, due.half); for (const h of this.held.values()) if (h.under.includes(due)) h.last.fill(NaN);
   }
   private under(u: Under) { this.data.set(u.at < 0 ? [0, 0, 0, 0] : [u.tile + 1, u.half, u.x, u.z], u.row * TEXELS * 4 + 28); }
 

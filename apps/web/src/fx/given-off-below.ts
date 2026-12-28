@@ -26,13 +26,15 @@ void main(){
 }`,
   fragmentShader: `varying float vDown;
 void main(){ if (vDown < 0.) discard; float h = floor(clamp(vDown, 0., 1.) * 65535.); gl_FragColor = vec4(floor(h / 256.) / 255., mod(h, 256.) / 255., 0., 1.); }` });
+/** It is looked from this far under the spot, m, so the edge it drips from isn't in the way. */
+export const FROM = 0.02;
 /** The card's side: metres down from the spot to the first thing under (x, z), or -1. `t`: tile + 1, half its width, its middle. */
 export const BELOW = /* glsl */`
 uniform highp sampler2D uBelow;
 float below(vec4 t, vec2 xz){
   vec2 at = (xz - t.zw) / (2. * t.y) + .5; if (t.x < .5 || any(lessThan(at, vec2(0.))) || any(greaterThanEqual(at, vec2(1.)))) return -1.;
   float n = t.x - 1.; vec4 h = texture2D(uBelow, (vec2(mod(n, ${SIDE}.), floor(n / ${SIDE}.)) + at) / ${SIDE}.);
-  return h.a < .5 ? -1. : (h.r * 255. * 256. + h.g * 255.) / 65535. * ${DEEP.toFixed(1)};
+  return h.a < .5 ? -1. : (h.r * 255. * 256. + h.g * 255.) / 65535. * ${DEEP.toFixed(1)} + ${FROM};
 }`;
 /** What stops no rain: people and animals (they move on), particles, lines, see-through effects, and the open ground (the page knows it). */
 function passes(o: THREE.Object3D): boolean {
