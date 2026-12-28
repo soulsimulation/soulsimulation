@@ -1912,9 +1912,9 @@ fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
 
 /// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
 /// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
-/// crew shares is the least of its members', and a retired body's build is forgotten.
+/// crew shares is anybody's (#9242), and a retired body's build is forgotten.
 #[test]
-fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
+fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_anybodys() {
     let sit = mv("souls:sit");
     let short = replica::kinds::sizes::Build {
         size: replica::kinds::sizes::Size::Small,
@@ -1939,11 +1939,11 @@ fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
     let (a, b) = (w.bodies[0], w.bodies[1]);
     w.slots.admit(b, short);
     assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
-    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
-    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
+    assert_eq!(w.slots.own_reach(b), reach);
+    assert_eq!(w.slots.shared_reach(&[a, b]), STANDARD_REACH);
     assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
     w.slots.forget_build(b);
-    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
+    assert_eq!(w.slots.own_reach(b), STANDARD_REACH);
 }
 
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a

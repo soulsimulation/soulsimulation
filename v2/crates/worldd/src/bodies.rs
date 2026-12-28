@@ -6881,16 +6881,19 @@ mod taken_tests {
             .expect("added");
         b.add_body_built(humanoid(), b2, short).expect("added");
         let reach = sim::slots::standing_reach(short);
-        assert_eq!(b.slots.reach_of(one), sim::slots::STANDARD_REACH);
-        assert_eq!(b.slots.reach_of(two), reach);
-        assert_eq!(b.slots.shared_reach(&[one, two]), reach);
+        assert_eq!(b.slots.own_reach(one), sim::slots::STANDARD_REACH);
+        assert_eq!(b.slots.own_reach(two), reach);
+        assert_eq!(
+            b.slots.shared_reach(&[one, two]),
+            sim::slots::STANDARD_REACH
+        );
         let look = Build {
             height_mm: 1_500,
             ..Build::STANDARD
         };
         b.check_height(one, look).expect("a free body's height");
         b.admit_height(one, look).expect("admitted");
-        assert_eq!(b.slots.reach_of(one), sim::slots::standing_reach(look));
+        assert_eq!(b.slots.own_reach(one), sim::slots::standing_reach(look));
         assert_eq!(
             b.check_height(
                 two,
