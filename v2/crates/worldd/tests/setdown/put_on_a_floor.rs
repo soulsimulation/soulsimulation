@@ -1202,8 +1202,7 @@ fn walk_end(dir: &Path, body: Id) -> BTreeMap<u64, Value> {
     let ended = ended.filter_map(|e| e.events).flatten();
     ended
         .filter(|v| v.name.as_str() == answers::MOVE_ENDED)
-        .filter(|v| v.fields.get(&1) == Some(&body.to_value()))
-        .next_back()
+        .rfind(|v| v.fields.get(&1) == Some(&body.to_value()))
         .map(|v| v.fields)
         .expect("a walk of its ended")
 }
