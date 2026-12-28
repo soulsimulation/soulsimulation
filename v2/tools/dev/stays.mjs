@@ -26,7 +26,7 @@ import { began, canTell, endAll, holder, owner } from './copy.mjs';
 const LONGEST = 68;
 /** What the first start makes, by name: a start broken off before the world was whole begins anew without it. */
 const MADE = ['world', 'store', 'seed', 'facts.json', 'uploads', 'at', 'left', 'creator', 'creator-name', 'view.key', 'mailbox.key', 'home', 'logs', 'public', 'slugs', 'routes.json',
-  'Caddyfile', 'caddy', 'soul', 'god', 'soul.paired', 'god.paired', ...['accounts', 'pairing'].flatMap((n) => ['', '-wal', '-shm'].map((e) => `${n}.sqlite${e}`))];
+  'Caddyfile', 'caddy', 'soul', 'god', 'rule', 'soul.paired', 'god.paired', ...['accounts', 'pairing'].flatMap((n) => ['', '-wal', '-shm'].map((e) => `${n}.sqlite${e}`))];
 /** What is of one run only. */
 const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'w.views', 'soul.up', 'soul.up.new', 'god.up', 'god.up.new'];
 

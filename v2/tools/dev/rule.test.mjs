@@ -1,0 +1,127 @@
+// `<folder>/rule` (rule.mjs): one command that checks a rule, switches it on, waits for the world and says what comes. The
+// module is the one that ships, evening-rain; worldd and run.sh are stand-ins (the real worldd: its own tests). No socket.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { began } from './copy.mjs';
+import { ahead, local } from './rule.mjs';
+
+const RULE = join(import.meta.dirname, 'rule.mjs'), COPY = join(import.meta.dirname, 'copy.mjs'), RAIN = join(import.meta.dirname, '../../addons/evening-rain');
+const mine = [], folders = [];
+after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
+
+/** worldd's `addon` as far as the command reads it: usage, --check (`bad` in rule.rs fails), --weather, --clear, --state. */
+const WORLDD = `#!${process.execPath}
+const { createHash } = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
+const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = (e) => { console.error('worldd addon: ' + e); process.exit(1); };
+if (!a.length) fail('worldd addon --dir <world folder> --weather <file.wasm> | --clear | --state');
+if (a[0] === '--check') { if (fs.readFileSync(path.join(a[1], 'rule.rs'), 'utf8').includes('bad')) fail('days.json: 2027-01-01 is [2], and the rule answers [0]'); console.log('a world takes it'); process.exit(); }
+const dir = of('--dir'), meta = path.join(dir, 'world.json'), w = JSON.parse(fs.readFileSync(meta, 'utf8'));
+if (a.includes('--weather')) {
+  const bytes = fs.readFileSync(of('--weather')), module = '1220' + createHash('sha256').update(bytes).digest('hex');
+  if (bytes.length < 9) fail('it is no module');
+  fs.mkdirSync(path.join(dir, 'addons'), { recursive: true }); fs.writeFileSync(path.join(dir, 'addons', module + '.wasm'), bytes);
+  w.addons = { weather: { name: path.basename(of('--weather'), '.wasm'), module } };
+} else if (a.includes('--clear')) w.addons = { weather: 'none' };
+else { console.log('weather: how it stands'); process.exit(); }
+fs.writeFileSync(meta, JSON.stringify(w));
+`;
+/** run.sh as far as it is asked: at SIGUSR1 it starts the world again, which then says what it goes by. `skip`: it skips the rule. */
+const RUN = `const fs = require('node:fs'), [dir, how] = process.argv.slice(1), log = dir + '/logs/worldd.log';
+const health = () => { const it = JSON.parse(fs.readFileSync(dir + '/world/world.json', 'utf8')).addons?.weather, on = it?.name && { ...it, on_since: '2026-12-27', ...(how === 'skip' && { skipped_since: '2026-12-27', because: 'it took too long' }) };
+  fs.writeFileSync(dir + '/world/health.json', JSON.stringify({ at_unix_ms: Date.now(), ...(on && { addons: { weather: on } }) })); };
+process.on('SIGUSR1', () => { fs.appendFileSync(log, 'run.sh: worldd stopped for a restart at now\\n'); fs.appendFileSync(dir + '/signals', '1');
+  setTimeout(() => { fs.appendFileSync(log, 'listening ' + dir + '/w.sock\\n'); setInterval(health, 300); }, 100); });
+fs.writeFileSync(log, 'listening ' + dir + '/w.sock\\n'); health(); console.log('up'); setInterval(() => {}, 1000);`;
+
+/** The folder of a world that stays, run by a stand-in (`how`), or stopped (`how` null). */
+async function world(how = 'well') {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rule-'))), bin = join(dir, 'engine');
+  folders.push(dir);
+  for (const d of ['world', 'logs', 'engine']) mkdirSync(join(dir, d));
+  writeFileSync(join(bin, 'worldd'), WORLDD); chmodSync(join(bin, 'worldd'), 0o755);
+  writeFileSync(join(dir, 'world/world.json'), JSON.stringify({ time_zone: 'Europe/Lisbon' }));
+  writeFileSync(join(dir, 'stays'), JSON.stringify({ copy: 'pond-village', port: 7400, born: '2026-12-25T00:00:00.000Z', engine: { bin } }));
+  let pid = 0;
+  if (how) {
+    const p = spawn(process.execPath, ['-e', RUN, dir, how], { stdio: ['ignore', 'pipe', 'inherit'] });
+    mine.push(p); pid = p.pid;
+    await new Promise((ok) => p.stdout.once('data', ok));
+    writeFileSync(join(dir, 'run'), JSON.stringify({ pid, began: began(pid) }));
+  }
+  const say = (...words) => { const r = spawnSync(process.execPath, [RULE, dir, String(pid), ...words], { encoding: 'utf8' }); return { ok: r.status === 0, said: (r.stdout + r.stderr).trim() }; };
+  return { dir, pid, say, signals: () => (existsSync(join(dir, 'signals')) ? readFileSync(join(dir, 'signals'), 'utf8').length : 0), wish: () => JSON.parse(readFileSync(join(dir, 'world/world.json'), 'utf8')).addons };
+}
+/** A copy of evening-rain in a folder of its own, changed by `change`. */
+function own(change = () => {}) {
+  const at = join(realpathSync(mkdtempSync(join(tmpdir(), 'own-'))), 'evening-rain');
+  folders.push(join(at, '..'));
+  cpSync(RAIN, at, { recursive: true, preserveTimestamps: true });
+  change(at);
+  return at;
+}
+
+test('on by name: checked, set, the world started again once, and one line says what comes; again changes nothing; off is one word', async () => {
+  const w = await world(), on = w.say('on', 'evening-rain');
+  assert.ok(on.ok, on.said);
+  assert.match(on.said, /^on: evening_rain makes the weather: now (clear|rain); next (rain, (today|tomorrow) 18:00 to 20:00|clear, .*), by the world's clock \(Europe\/Lisbon\); .*\. Off: \S+\/rule off\.$/);
+  assert.equal(on.said.split('\n').length, 1);
+  assert.equal(w.signals(), 1);
+  assert.match(w.say('on', 'evening-rain').said, /^on already: evening_rain/);
+  assert.equal(w.signals(), 1, 'a rule that is on starts nothing again');
+  assert.match(w.say().said, /^weather: how it stands\nevening_rain: now /);
+  assert.equal(w.say('off').said, 'off: the world\'s own weather again');
+  assert.deepEqual([w.signals(), w.wish()], [2, { weather: 'none' }]);
+  assert.match(w.say('off').said, /^off already/);
+  assert.equal(w.signals(), 2);
+});
+
+test('a rule whose check does not hold is not switched on: which check, and what to do', async () => {
+  const w = await world(), bad = w.say('on', own((at) => writeFileSync(join(at, 'rule.rs'), 'bad')));
+  assert.ok(!bad.ok);
+  assert.match(bad.said, /^rule: not switched on, its own check does not hold: days\.json: 2027-01-01 is \[2\], and the rule answers \[0\]\. Mend rule\.rs or its days\.json, v2\/addons\/build\.sh evening-rain, then this again$/);
+  const file = join(own(), 'alone.wasm'); writeFileSync(file, 'no');
+  assert.match(w.say('on', file).said, /not switched on, the engine does not take it: it is no module\. Whoever made it can mend it/);
+  assert.match(w.say('on', own((at) => rmSync(join(at, 'evening_rain.wasm')))).said, /has no evening_rain\.wasm: build it first/);
+  assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /this rule is for what a Soul may do, and this world takes one for weather only/);
+  assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule/);
+  assert.match(w.say('up').said, /rule on <name/);
+  assert.deepEqual([w.signals(), w.wish()], [0, undefined], 'nothing is set and nothing started again');
+});
+
+test('a rule the world skips is told as such, by `on` and by `rule` alone', async () => {
+  const w = await world('skip'), on = w.say('on', 'evening-rain');
+  assert.ok(!on.ok);
+  assert.match(on.said, /the world does not go by evening_rain: skipped since 2026-12-27, because it took too long; the world's own weather instead\. Mend .*, or \S+\/rule off$/);
+  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off$/);
+});
+
+test('a stopped world takes it at its next start, one still starting is not signalled, and a module older than its source is said', async () => {
+  const w = await world(null), late = own((at) => writeFileSync(join(at, 'rule.rs'), 'newer'));
+  assert.match(w.say('on', late).said, /^set: evening_rain makes the weather from the world's next start \(v2\/tools\/dev\/run\.sh --dir \S+\): now .* rule\.rs is newer than its module, so this is the rule from before/);
+  assert.equal(w.say('off').said, 'set: the world\'s own weather from its next start');
+  const runs = await world(), r = spawnSync(process.execPath, [RULE, runs.dir, '1', 'on', 'evening-rain'], { encoding: 'utf8' });
+  assert.match(r.stderr, /still starting/);
+  assert.equal(runs.signals(), 0);
+});
+
+test('what comes next is read off the days: over midnight, days left to the world, nothing at all', () => {
+  const C = Array(12).fill(0), noon = { day: 20_814, minute: 12 * 60 }, storm = [...Array(11).fill(0), 5], on = [5, ...Array(11).fill(0)];   // 27 Dec 2026, a Sunday
+  assert.match(ahead([C, storm, on, C], noon, 'Etc/UTC'), /^now clear; next storm, tomorrow 22:00 to Tuesday 29 December 02:00, by the world's clock \(Etc\/UTC\)/);
+  assert.match(ahead([null, null, storm, null], noon, 'Etc/UTC'), /^now the world's own weather; next clear, Tuesday 29 December 00:00 to 22:00/);
+  assert.equal(ahead([null, null], noon, 'Etc/UTC'), 'it leaves each of the next 2 days to the world\'s own weather, so nothing of it will be seen');
+  assert.equal(ahead([C, C], noon, 'Etc/UTC'), 'clear now, and nothing else for the next 2 days');
+  assert.deepEqual(local(Date.UTC(2026, 11, 27, 2, 5), 'America/New_York'), { day: 20_813, minute: 21 * 60 + 5 });
+});
+
+test('only a world that stays gets the command, with the id of the run.sh that wrote it', async () => {
+  const w = await world(), once = realpathSync(mkdtempSync(join(tmpdir(), 'souls-copy.')));
+  folders.push(once);
+  writeFileSync(join(once, 'copy'), 'pond-village\n');
+  for (const d of [w.dir, once]) assert.equal(spawnSync(process.execPath, [COPY, 'commands', d, 'http://127.0.0.1:1', 'http://127.0.0.1:1/w/x/'], { env: { ...process.env, COPY_PKG: d } }).status, 0);
+  assert.deepEqual([w.dir, once].map((d) => existsSync(join(d, 'rule'))), [true, false]);
+  assert.match(spawnSync(join(w.dir, 'rule'), ['on', 'evening-rain'], { encoding: 'utf8' }).stderr, /still starting/, 'written by another than the run.sh that runs');
+});
