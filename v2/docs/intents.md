@@ -232,7 +232,8 @@ prove interrupted pending operations or crash replay.
    or beside 7 to 9, is the operation to name in the edit's parameter 12 for it (rule 15). Left out for a door, a window
    and a build's parts, and where that would not make it stand. And `10: [w, x, y, z]` beside 7 to 9 is how the thing is
    turned in `parent`, given where that is another node than the operation has: then 8 to 10 are where the thing would be
-   already, as a thing of the building on whose floor it would stand, and not a free spot.
+   already, as a thing of the building on whose floor it would stand or past whose outer wall it goes, and not a free
+   spot.
    A receipt's own field 10 has the same form, 7 to 9: where the one thing that the edit put would stand clear of a doorway
    or a stair that it shut off (`souls:shuts-off`), the nearest spot found. To take it, move the thing there.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:

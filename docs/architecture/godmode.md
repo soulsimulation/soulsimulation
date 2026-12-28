@@ -123,9 +123,12 @@ nowhere: moved into something else, the thing is asked about anew, and an undo p
 through a build or a part of one, and nothing else an edit is refused for changes: nobody is buried or shut in. A doorway
 or a stair that it shuts off is said and not refused, as for any edit, with the nearest spot that is clear of it.
 What stands on a floor of a building in a body's height has to be in that building, for its floors are cut by its own
-things alone: anything else there would be walked through, and would bury nobody. So such a thing put on the open ground is
-refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings at once it
-is refused. From a Soul, a helper or an operator the parameter is refused `edit.not-through`.
+things alone: anything else there would be walked through, and would bury nobody. What is in a room or on a floor of it and
+goes past its outer wall has to be in the building itself, for the open ground is cut by nothing that a floor holds. Such a
+thing is refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings
+at once it is refused, unless one is in the other, a stage in a house: then it is the inner one's. A floor that covers the
+ground (a terrace, a lawn) is no building's, and a part of something is never taken out of it for this. From a Soul, a
+helper or an operator the parameter is refused `edit.not-through`.
 
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so

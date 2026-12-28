@@ -437,3 +437,31 @@ fn i11342_a_creators_own_kind_says_what_is_shut() {
     let moved = vec![(node, Change::Reparent { node, from, pose })];
     says(&mut f, "a board moved among planks", moved, 12);
 }
+
+/// What stands in the middle of a flight of stairs stands in that way: the boxes at its two ends meet there (#11654).
+#[test]
+fn i11654_the_way_of_a_stair_is_its_whole_flight() {
+    use sim::links::Kind;
+    let f = test_world(vec![plank(400)]);
+    let links = f.w.town.buildings.iter().flat_map(|b| &b.links);
+    let mut flights = 0;
+    for l in links.filter(|l| l.kind == Kind::Stairs) {
+        let shuts = crate::shuts::Shuts {
+            links: BTreeSet::from([l.id]),
+            ..Default::default()
+        };
+        let ways = crate::shuts::ways(&shuts, &f.w.town);
+        let [up, down] = ways.as_slice() else {
+            panic!("one box at each end: {ways:?}")
+        };
+        // The edge of a box that is up the way, and the one beyond its end.
+        let middle = |[a, b]: [[i64; 2]; 2]| [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        let near = |s: &replica::kinds::solid::Solid| middle([s.ring[0], s.ring[3]]);
+        let far = |s: &replica::kinds::solid::Solid| middle([s.ring[1], s.ring[2]]);
+        let apart = |a: [i64; 2], b: [i64; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
+        assert!(apart(far(up), far(down)) > 3_000_000, "a flight: {ways:?}");
+        assert!(apart(near(up), near(down)) <= 10, "they meet: {ways:?}");
+        flights += 1;
+    }
+    assert!(flights > 0, "the building has stairs");
+}
