@@ -4,7 +4,9 @@
 // viewer paints the same ground. Owner: L3.
 import * as THREE from 'three';
 import { col, mottled, playaMottle } from './playa-mottle.ts';
-import { areaAt, areasOf, coloursOf, madeOf, openOf } from './own-ground.ts';
+import { areaAt, areasOf, coloursOf, madeOf, openOf, shareOf } from './own-ground.ts';
+import { edenNoise, realismMacro } from './ground-field.ts';
+import type { RGB } from './soup.ts';
 
 import { GROUND_PALETTES } from '@souls/ground';
 // #8148: the one list (content/ground/palettes.json), which the engine checks a creator's set by; each has a colour
@@ -28,9 +30,15 @@ const PAL: Record<GroundPalette, P> = {
   clay: { low: '#8d8479', base: '#aaa298', high: '#9c9185', rock: '#8a7764', rockFrom: 0.5, noise: 0, shore: '#a29a90' },
   playa: { low: '#aaa8a2', base: '#b2b2b3', high: '#aaa392', rock: '#978d78', rockFrom: 0.5, noise: 0, shore: '#b4b4b1' },
 };
+/** A colour as ground can have it: a very pale one lies a shade under white, or the sun burns every form out of it. */
+function underWhite(hex: string): string {
+  const c = new THREE.Color(hex), l = lum(c);
+  return l > 0.45 ? `#${c.multiplyScalar((0.45 + (l - 0.45) * 0.45) / l).getHexString()}` : hex;
+}
 /** A palette's colours, or a ground's own over them (#11569, own-ground.ts): plain, neither mottled nor with the turf's
  *  shader, which paint in colours of their own; and no snow on a ground that was all snow. */
-function ownOver(p: P, [low, base, high, rock]: (string | undefined)[]): P {
+function ownOver(p: P, given: (string | undefined)[]): P {
+  const [low, base, high, rock] = given.map((c) => c && underWhite(c));
   return { ...p, low: low ?? p.low, base: base ?? p.base, high: high ?? p.high, rock: rock ?? p.rock, shore: low ?? base ?? p.shore, noise: p.noise || 0.05, ...(p.snow === 0 ? { snow: undefined } : {}) };
 }
 const palOf = (palette: string | undefined): P => {
@@ -57,18 +65,50 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
   if (p.snow !== undefined && h > p.snow) c.lerp(col(p.snowC ?? '#f2f4f6'), Math.min(1, (h - p.snow) / 50));
   return h > -0.2;
 }
-/** What a sheet laid over the ground takes the colour of, at (x, z), in a place with colours of its own; null for none there. */
+const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+/** Own colours lie in the soft light and dark patches of the open land (ground-field.ts), so that one colour makes sand and
+ *  not a painted sheet; the dark ones of a very pale ground are cool, as snow is. `turf`: the land's own shader lays the
+ *  patches there, and its greens and straw tones are taken out beforehand. */
+function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
+  const macro = realismMacro(x, z), t = ss(0.28, 0.78, macro), cool = ss(0.4, 0.62, lum(c)) * (1 - t);
+  if (turf) {
+    const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), v = { r: (0.74 + 0.5 * t) * (0.94 + 0.12 * warm), g: 0.97 + 0.11 * t, b: (0.86 - 0.16 * t) * (1.06 - 0.16 * warm) }, l = lum(v) * 1.15;
+    c.r *= l / v.r; c.g *= l / v.g; c.b *= l / v.b;
+  } else c.multiplyScalar(0.89 + 0.2 * t);
+  c.r *= 1 - 0.12 * cool; c.g *= 1 - 0.05 * cool; c.b *= 1 + 0.02 * cool;
+}
+/** A colour given for level ground at (x, z) in a place with colours of its own; null where there is none. */
 export function areaColourFor(palette: string | undefined): ((x: number, z: number) => string | null) | null {
   const areas = areasOf(palette);
-  return areas.length ? (x, z) => areaAt(areas, x, z)?.colours[1] ?? null : null;
+  return areas.length ? (x, z) => { const c = areaAt(areas, x, z)?.colours[1]; return c ? underWhite(c) : null; } : null;
+}
+/** What lies on the ground, whatever it is, as the places with colours of their own paint it: `c` at (x, z) with theirs over
+ *  it; null where the ground has none. `turf`: it is drawn with the land's own shader. */
+export function areaPaintFor(palette: string | undefined, turf: boolean): ((c: RGB, x: number, z: number, grain: number) => RGB) | null {
+  const areas = areasOf(palette).filter((a) => a.colours[1]).reverse(), base = areas.map((a) => new THREE.Color(underWhite(a.colours[1]!))), own = new THREE.Color();
+  return areas.length ? (c, x, z, grain) => {
+    areas.forEach((a, i) => {
+      const k = shareOf(a, x, z); if (!k) return;
+      patched(own.copy(base[i]), x, z, turf); own.multiplyScalar(grain);
+      c = [c[0] + (own.r - c[0]) * k, c[1] + (own.g - c[1]) * k, c[2] + (own.b - c[2]) * k];
+    });
+    return c;
+  } : null;
 }
 /** Terrain vertex colour for a palette (the grass palette reproduces today's colouring plus a little noise). */
 export function terrainColorFor(palette: string | undefined): (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void {
-  const open = palOf(palette), made = openOf(palette), dapple = mottled(made), areas = areasOf(palette), own = new Map(areas.map((a) => [a, ownOver(open, a.colours)]));
+  const open = palOf(palette), made = openOf(palette), dapple = mottled(made), mine = !!coloursOf(palette), turf = groundRealismFor(palette), own = new THREE.Color();
+  const areas = areasOf(palette).map((a) => ({ a, p: ownOver(open, a.colours) })).reverse();   // the smallest last, over the others
+  const grain = (p: P, c: THREE.Color, x: number, z: number) => { if (p.noise > 0) { const k = 1 + (n2(Math.floor(x / 4), Math.floor(z / 4)) - 0.5) * 2 * p.noise; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k); } };
   return (c, y, slope, base, x = 0, z = 0) => {
-    const area = areas.length ? areaAt(areas, x, z) : null, p = area ? own.get(area)! : open;
-    if (paint(p, c, y, slope, base) && dapple && !area) playaMottle(c, x, z, made);
-    if (p.noise > 0) { const k = 1 + (n2(Math.floor(x / 4), Math.floor(z / 4)) - 0.5) * 2 * p.noise; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k); }
+    if (paint(open, c, y, slope, base) && dapple) playaMottle(c, x, z, made);
+    if (mine) patched(c, x, z, false);
+    grain(open, c, x, z);
+    for (const { a, p } of areas) {
+      const k = shareOf(a, x, z); if (!k) continue;
+      paint(p, own, y, slope, base); patched(own, x, z, turf); grain(p, own, x, z); c.lerp(own, k);
+    }
   };
 }
 /** Phone arrival (lane L3): for a mottled palette (no positional noise), the colour before the mottling and whether the

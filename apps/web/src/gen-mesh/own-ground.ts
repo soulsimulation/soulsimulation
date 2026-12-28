@@ -45,6 +45,8 @@ export function coloursOf(palette: string | undefined): Colours | null {
   const own = palette?.split('~').slice(1, 5) ?? [];
   return own.length === 4 && own.some(Boolean) ? read(own) : null;
 }
+/** So far a place's own colours run out into the ground around it, metres. */
+export const RUN_M = 2;
 const AREAS = new Map<string, OwnArea[]>();
 /** The places with colours of their own, the smallest first. */
 export function areasOf(palette: string | undefined): OwnArea[] {
@@ -60,16 +62,29 @@ export function areasOf(palette: string | undefined): OwnArea[] {
   }
   return areas;
 }
-/** The place with colours of its own that (x, z) lies in, or null. */
-export function areaAt(areas: readonly OwnArea[], x: number, z: number): OwnArea | null {
-  for (const a of areas) {
-    if (x < a.box[0] || z < a.box[1] || x > a.box[2] || z > a.box[3]) continue;
-    let within = false;
-    for (let i = 0, j = a.ring.length - 1; i < a.ring.length; j = i++) {
-      const [xi, zi] = a.ring[i], [xj, zj] = a.ring[j];
-      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) within = !within;
-    }
-    if (within) return a;
+/** How much of `a`'s colours (x, z) wears: all of them inside its outline and on it, then less and less for `RUN_M`. */
+export function shareOf(a: OwnArea, x: number, z: number): number {
+  if (x < a.box[0] - RUN_M || z < a.box[1] - RUN_M || x > a.box[2] + RUN_M || z > a.box[3] + RUN_M) return 0;
+  let within = false, away = Infinity;
+  for (let i = 0, j = a.ring.length - 1; i < a.ring.length; j = i++) {
+    const [xi, zi] = a.ring[i], [xj, zj] = a.ring[j], dx = xj - xi, dz = zj - zi;
+    if (zi > z !== zj > z && x < (dx * (z - zi)) / dz + xi) within = !within;
+    const t = Math.max(0, Math.min(1, ((x - xi) * dx + (z - zi) * dz) / (dx * dx + dz * dz || 1)));
+    away = Math.min(away, Math.hypot(x - xi - dx * t, z - zi - dz * t));
   }
-  return null;
+  if (within || away < 1e-3) return 1;
+  const t = Math.max(0, 1 - away / RUN_M);
+  return t * t * (3 - 2 * t);
+}
+/** The place with colours of its own that (x, z) lies in, or null. */
+export const areaAt = (areas: readonly OwnArea[], x: number, z: number): OwnArea | null => areas.find((a) => shareOf(a, x, z) === 1) ?? null;
+/** Does the better part of `poly` lie in places with colours of their own? */
+export function mostlyOwn(areas: readonly OwnArea[], poly: readonly [number, number][]): boolean {
+  const all = { colours: [], ring: poly as [number, number][], box: [Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])), Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1]))] } as OwnArea, [x0, z0, x1, z1] = all.box, N = 12;
+  let of = 0, own = 0;
+  for (let i = 0; i < N * N; i++) {
+    const x = x0 + ((x1 - x0) * ((i % N) + 0.5)) / N, z = z0 + ((z1 - z0) * (Math.floor(i / N) + 0.5)) / N;
+    if (shareOf(all, x, z) === 1) { of++; if (areaAt(areas, x, z)) own++; }
+  }
+  return own * 2 > of;
 }
