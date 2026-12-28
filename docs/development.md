@@ -147,7 +147,8 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
 when a check does not hold: it says which, and what to do. Then it starts the world again, waits until the world goes by the
 rule, and says in one line what the weather is now and when it is next another. The engine asks the rule for that, by the
-world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather goes before a rule while it lasts.
+world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather
+goes before a rule while it lasts.
 
 **To pass a rule on, send its `.wasm` file**: it is all another world needs. A pack never carries one, for a pack holds no
 code. The file does not say who made it, so the command says so before it switches one on, with all the rule may decide and
