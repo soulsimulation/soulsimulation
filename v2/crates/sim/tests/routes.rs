@@ -14,7 +14,8 @@ use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::world_model::show;
 use sim::links::{Building, Kind};
-use sim::routes::{ALL, CLIMB, HANDS, Hop, Map, Route, Spot};
+use sim::routes::reach::Reach;
+use sim::routes::{ALL, CLIMB, HANDS, Hop, Map, Route, Scratch, Spot};
 use std::collections::BTreeMap;
 
 /// Eden's walking body: every ability but wading and swimming (N11c, #3218: [`ALL`] now crosses water too).
@@ -1107,4 +1108,37 @@ fn the_start_and_goal_legs_go_round_what_stands_on_their_piece() {
             r.length
         );
     }
+}
+
+/// #11751: one search gone on with from goal to goal says of every goal what a route of its own says: whether there is a
+/// way, and how long it is as a body walks it. From places on floors and in the open, for a body that wades and swims and
+/// one that does not, over goals with and without a way.
+#[test]
+fn one_search_from_a_place_measures_every_goal_as_its_own_route_does() {
+    let im = testworld();
+    let mut map = Map::build(&im.tree, im.nodes["ground"], &version_of).expect("the map");
+    let all: Vec<u32> = (0..map.counts().0 as u32).collect();
+    let mut seed = Seed(11_751);
+    let (mut ways, mut none, mut unlike) = (0, 0, Vec::new());
+    for n in 0..60 {
+        let has = [DRY, ALL, 0][n % 3];
+        let from = place(&map, &all, &mut seed);
+        let mut reach = Reach::new(from, has);
+        let mut sc = Scratch::default();
+        for _ in 0..60 {
+            let to = place(&map, &all, &mut seed);
+            let own = map
+                .route(&im.tree, from, to, has)
+                .ok()
+                .map(|r| map.walked(&r, from, to));
+            let one = map.reached(&mut sc, &mut reach, &im.tree, to);
+            *if own.is_some() { &mut ways } else { &mut none } += 1;
+            if own != one {
+                unlike.push((has, from, to, own, one));
+            }
+        }
+    }
+    println!("{ways} goals with a way, {none} without");
+    assert!(ways > 500 && none > 500, "both kinds are met");
+    assert!(unlike.is_empty(), "{} unlike: {unlike:?}", unlike.len());
 }

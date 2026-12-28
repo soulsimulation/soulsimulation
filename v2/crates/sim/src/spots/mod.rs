@@ -105,6 +105,12 @@ pub const NEAR_EACH: i64 = 12;
 pub const CLOSE: i64 = 2 * PITCH;
 /// The asker's walk to each place measured so far, by its number in the table, µm; none where no way was found.
 type Walks = BTreeMap<usize, Option<i64>>;
+
+/// How many of `walks` found no way.
+fn no_ways(walks: &Walks) -> usize {
+    walks.values().filter(|w| w.is_none()).count()
+}
+
 /// How many places of the overflow, the cheapest first, are asked which side of a wall they are on.
 const SIDES_MOST: usize = 256;
 /// The fine rings around a target, in table order. Distances in µm.
@@ -1197,8 +1203,9 @@ impl Table {
     /// [`Table::nearest_by`] among the places on the target's own side of every wall. Where that gives none within
     /// [`CLOSE`] of it (a tight room, whose floor the rings a pitch apart miss, or one whose places there are taken),
     /// closer ones are looked for, once a table ([`Table::refine`]), and it is asked again with them. A walk may be a
-    /// search across the whole world, so none is measured twice: where no place within [`CLOSE`] is free they are looked
-    /// for before the first asking, else the second is given the walks of the first.
+    /// search across the whole world, so none is measured twice, and those that find no way are bounded over both
+    /// askings: where no place within [`CLOSE`] is free they are looked for before the first, else the second is given
+    /// the walks of the first.
     fn nearest_own(
         &mut self,
         g: &mut dyn Ground,
@@ -1220,6 +1227,7 @@ impl Table {
         let found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
         if self.refined.is_some()
             || found.is_ok_and(|(i, _)| close(&self.places[i]))
+            || no_ways(&walks) >= MISSES_MOST
             || !self.refine(&*g, t)
         {
             return found;
@@ -1343,7 +1351,8 @@ impl Table {
 
     /// [`Table::nearest`] from the asker's place in the ground's frame `a`: with no `side`, among the places joined on
     /// foot to the target; else among those behind a wall from it, or those that are not. `walks` are those measured for
-    /// this ask already; the others it measures are kept there.
+    /// this ask already; the others it measures are kept there. No more than
+    /// [`MISSES_MOST`] of them all find no way.
     fn nearest_by(
         &mut self,
         g: &mut dyn Ground,
@@ -1366,7 +1375,7 @@ impl Table {
             .collect();
         order.sort_unstable();
         let mut best: Option<(i64, u16, u16, usize)> = None;
-        let mut misses = 0;
+        let mut misses = no_ways(walks);
         for (bound, ring, k, i) in order {
             if best.is_some_and(|b| bound > b.0) {
                 break;
@@ -1380,10 +1389,11 @@ impl Table {
                 continue;
             }
             let at = self.places[i].at;
-            let measured = walks.entry(i);
-            let walk = *measured.or_insert_with(|| g.walk(ask.node, ask.from, t.node, at));
+            let known = walks.get(&i).copied();
+            let walk = known.unwrap_or_else(|| g.walk(ask.node, ask.from, t.node, at));
+            walks.insert(i, walk);
             let Some(walk) = walk else {
-                misses += 1;
+                misses += usize::from(known.is_none());
                 if misses >= MISSES_MOST {
                     break;
                 }
