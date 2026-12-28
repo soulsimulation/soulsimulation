@@ -80,17 +80,22 @@ diffuseColor.a = opacity;
 	plantThin = vLeaf.x;
 	if ( skin > 1.5 && skin < 2.5 ) {
 		// a leaf: a middle rib, side veins that leave it forward, a fine net and swollen cells between them
-		float side = abs( at.y ), lead = at.x - 0.85 * side - 0.35 * side * side + 0.03 * ( plantNoise( at * 5.0 ) - 0.5 ), gap = 0.115;
+		// nothing of it shows where a pixel is wider than 0.34 of the widest mark, so none of it is worked out there: a crown is mostly that
+		float side = abs( at.y ), swell = 0.0, show = 0.0;
+		if ( pixel < 0.34 * 0.08 ) {
+		float lead = at.x - 0.85 * side - 0.35 * side * side + 0.03 * ( plantNoise( at * 5.0 ) - 0.5 ), gap = 0.115;
 		float rib = smoothstep( 0.02, 0.006, side ), off = abs( fract( lead / gap + step( 0.0, at.y ) * 0.4 ) - 0.5 ) * gap * 0.76;
 		float veins = smoothstep( 0.011, 0.002, off ) * smoothstep( 0.0, 0.03, side ) * plantShow( 0.022, pixel );
 		plantVein = max( rib * plantShow( 0.04, pixel ), 0.8 * veins );
-		float show = plantShow( 0.034, pixel ), bump = plantShow( 0.016, pixel );
+		show = plantShow( 0.034, pixel ); float bump = plantShow( 0.016, pixel );
 		vec2 cell = show > 0.0 ? plantCells( at * 32.0 + 0.8 * plantNoise( at * 13.0 ) ) : vec2( 0.3, 0.6 );
-		float swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show, spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + own * 91.0 ) );
+		swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show;
 		plantHigh = 0.0007 * swell * bump * ( 1.0 - plantVein ) + plantVein * mix( 0.004, - 0.003, upper ) * plantShow( 0.018, pixel ) + 0.005 * cos( lead / gap * 6.2831853 ) * smoothstep( 0.0, 0.08, side ) * plantShow( 0.08, pixel ) * 0.4;
+		}
+		float spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + own * 91.0 ) );
 		diffuseColor.rgb *= mix( 1.0, 0.95 + 0.06 * swell, show ) * mix( 0.8, 1.14, blot );
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.1, 1.0, 0.8 ), 0.35 * spots );
-		float wax = uPlant.z * upper * smoothstep( 0.35, 0.8, plantNoise( at * 4.0 + 3.0 ) );
+		float wax = uPlant.z * upper > 0.0 ? uPlant.z * upper * smoothstep( 0.35, 0.8, plantNoise( at * 4.0 + 3.0 ) ) : 0.0;
 		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.6, 0.7, 0.7 ), 0.2 * wax );
 		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb * vec3( 0.7, 0.76, 0.6 ), diffuseColor.rgb * vec3( 1.45, 1.4, 1.05 ), upper ), 0.36 * plantVein );
 		plantRough = mix( 0.66, 0.34, upper ) + 0.16 * ( blot - 0.5 ) + 0.24 * wax;
@@ -108,13 +113,13 @@ diffuseColor.a = opacity;
 	} else {
 		// a stem: a matt, waxy skin, mottled in patches as wide as they are long; faint fibres; scars where leaves have
 		// been and corky pores, one here and one there; grey-green lichen and thin bark towards the ground
-		float show = plantShow( 0.05, pixel ), fine = plantShow( 0.014, pixel ), scar = 0.0, pore = 0.0, lichen = 0.0, fibre, mottle;
-		plantRound = cells * 2.0; fibre = plantNoise( vec2( at.x * 5.0 + own * 9.0, at.y * 32.0 ) );
+		float show = plantShow( 0.05, pixel ), fine = plantShow( 0.014, pixel ), scar = 0.0, pore = 0.0, lichen = 0.0, fibre = 0.5, mottle;
+		plantRound = cells * 2.0; if ( fine > 0.0 ) fibre = plantNoise( vec2( at.x * 5.0 + own * 9.0, at.y * 32.0 ) );
 		plantRound = cells * 0.75; mottle = plantNoise( vec2( at.x * 11.0 + own * 5.0, at.y * 12.0 ) );
 		plantRound = cells * 2.0; mottle = 0.62 * mottle + 0.38 * plantNoise( vec2( at.x * 30.0, at.y * 32.0 ) );
 		if ( cells > 0.0 ) {
-			plantRound = cells * 0.25; scar = plantMark( vec2( at.x * 2.3 + own * 31.0, at.y * 4.0 ), vec2( 0.022, 0.11 ), 0.4 ) * plantShow( 0.03, pixel );
-			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.05, 0.14 ), 0.16 ) ) * fine;
+			if ( pixel < 0.34 * 0.03 ) { plantRound = cells * 0.25; scar = plantMark( vec2( at.x * 2.3 + own * 31.0, at.y * 4.0 ), vec2( 0.022, 0.11 ), 0.4 ) * plantShow( 0.03, pixel ); }
+			if ( fine > 0.0 ) { plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.05, 0.14 ), 0.16 ) ) * fine; }
 			plantRound = cells * 0.5; float patchy = plantNoise( vec2( at.x * 6.0 + own * 53.0, at.y * 8.0 ) );
 			plantRound = cells * 2.0; patchy = 0.6 * patchy + 0.4 * plantNoise( vec2( at.x * 26.0, at.y * 32.0 ) );
 			lichen = uPlantLichen * smoothstep( 0.54, 0.84, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
@@ -131,7 +136,7 @@ diffuseColor.a = opacity;
 	// what light comes out as: the leaf's own colour, deeper, for it has gone all the way through
 	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.84, 0.95, 0.78 ) * ( 1.0 - 0.45 * plantVein );
 	float lying = smoothstep( 0.2, 0.9, dot( normalize( vNormal ), normalize( vPlantUp ) ) ) * ( gl_FrontFacing ? 1.0 : 0.0 );
-	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) );
+	float dust = uPlant.w > 0.0 && high < uPlantDustHigh ? uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) ) : 0.0;
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;
 }`;
 /* All that is asked of a plant so far away. */
