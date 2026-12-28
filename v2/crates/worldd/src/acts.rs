@@ -6509,7 +6509,10 @@ fn other_seat(
         Some(Ok(o)) if o.near => {
             let set = Pickable::of(tree, kinds, &[], select, node, body, now).ok();
             let n = tree.handle(o.on).and_then(|h| tree.node(h));
-            if set.zip(n).is_some_and(|(set, n)| set.takes(&n, None).is_ok()) {
+            if set
+                .zip(n)
+                .is_some_and(|(set, n)| set.takes(&n, None).is_ok())
+            {
                 return Some(Ok((o.on, o.slot, false)));
             }
         }

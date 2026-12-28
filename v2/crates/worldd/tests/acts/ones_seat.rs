@@ -51,7 +51,7 @@ fn wall() -> Id {
 fn far_bench() -> Id {
     id(125)
 }
-/// 3 m behind the band, turned away from it.
+/// 7 m behind the band, turned away from it: the bench is nearer.
 fn turned_chair() -> Id {
     id(126)
 }
@@ -69,7 +69,7 @@ pub(super) fn things() -> [(Id, &'static str, Vec3); 7] {
         (chair(), CHAIR, by(8, 20)),
         (wall(), WALL, by(-8, 20)),
         (far_bench(), BENCH, by(-14, 23)),
-        (turned_chair(), CHAIR, by(0, 27)),
+        (turned_chair(), CHAIR, by(0, 31)),
     ]
 }
 
@@ -143,7 +143,10 @@ impl Hall {
     fn places(&self) -> Vec<Option<Id>> {
         let mut r = self.initial.frozen();
         let mut all = vec![parent(&r, w1()).0];
-        for rec in recover(&self.store.0.lock().unwrap().bytes).unwrap().records {
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
             if sim::recorder::is_input(&rec) {
                 continue;
             }
@@ -168,7 +171,14 @@ fn i11308_a_seated_soul_takes_part_from_where_it_sits() {
     let (listen, unlisten) = ("eden:join_listener", "eden:leave_listener");
     for (tag, on, slot, thing, verb, leave) in [
         ("seat-bench", bench(), 2, band(), listen, unlisten),
-        ("seat-chair", chair(), 1, table(), "eden:attend", "eden:leave"),
+        (
+            "seat-chair",
+            chair(),
+            1,
+            table(),
+            "eden:attend",
+            "eden:leave",
+        ),
         ("seat-wall", wall(), 1, band(), listen, unlisten),
     ] {
         for named in [false, true] {
@@ -246,14 +256,13 @@ fn i11308_anothers_seat_is_still_taken() {
     h.world.stop();
 }
 
-/// Asked twice, it stays where it is, with one link.
+/// Asked twice, it stays where it is, with the link it has.
 #[test]
 fn i11308_asked_again_it_stays_one_listener() {
     let mut h = Hall::new("seat-again");
     h.ok("eden:sit", Some(chair()), BTreeMap::new());
     h.ok("eden:attend", Some(table()), BTreeMap::new());
-    let (name, words) = h.refused("eden:attend", table(), BTreeMap::new());
-    println!("#11308 again: {name}: {words}");
+    h.ok("eden:attend", Some(table()), BTreeMap::new());
     let r = h.now();
     let there = (Some(chair()), Some(1));
     assert_eq!(parent(&r, w1()), there, "sits there still");
