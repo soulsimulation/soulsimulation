@@ -251,6 +251,81 @@ fn records_rebuild_the_rule_after_a_restart() {
     assert_eq!(woke.next(), Some(66 * S + SHORT.wander));
 }
 
+/// Something done in what a body takes part in: it is silent from then, and stays where it is until its hour after that is
+/// over. Then it wanders before it lies down, like anybody.
+#[test]
+fn one_who_takes_part_is_silent_from_the_last_thing_done_in_it() {
+    let (b, t) = (soul(41), Town::default());
+    t.at.borrow_mut().insert(b, [0, 30 * M]);
+    let mut w = WindDown::new(SHORT);
+    w.add(b, 0);
+    for s in [8, 16, 24] {
+        let (words, records) = run(&mut w, &t, (s - 8) * S, s * S - 1);
+        assert_eq!((words, records.len()), (vec!["awake"], 0), "before {s} s");
+        assert!(!w.took_part(b, s * S), "it was awake");
+    }
+    assert_eq!(w.next(), Some(24 * S + SHORT.wander));
+    // An older moment, or the same again, changes nothing.
+    assert!(!w.took_part(b, 20 * S) && !w.took_part(b, 24 * S));
+    assert_eq!(w.next(), Some(24 * S + SHORT.wander));
+    let (words, _) = run(&mut w, &t, 24 * S, 90 * S);
+    assert_eq!(words[..2], ["awake", "idle"]);
+    assert_eq!(words.last(), Some(&"asleep"));
+}
+
+/// One who wanders by the rule is let go when something is done in what it takes part in; one asleep sleeps on.
+#[test]
+fn one_who_wanders_is_let_go_for_what_goes_on_and_a_sleeper_is_not() {
+    let (b, t) = (soul(42), Town::default());
+    t.at.borrow_mut().insert(b, [0, 30 * M]);
+    let mut w = WindDown::new(SHORT);
+    w.add(b, 0);
+    run(&mut w, &t, 0, SHORT.wander + S);
+    assert_eq!(w.word(b), Some(Word::Idle));
+    let at = SHORT.wander + 2 * S;
+    assert!(w.took_part(b, at), "it is let go");
+    assert_eq!(w.word(b), Some(Word::Awake));
+    assert_eq!(w.next(), Some(at + SHORT.wander));
+    run(&mut w, &t, at, at + 80 * S);
+    assert_eq!(w.word(b), Some(Word::Asleep));
+    assert!(!w.took_part(b, at + 81 * S), "it sleeps on");
+    assert_eq!((w.word(b), w.next()), (Some(Word::Asleep), None));
+}
+
+/// A restart, from the log or from a checkpoint, knows when something was last done in what a body takes part in: its hour
+/// runs from then, and no restart begins it again.
+#[test]
+fn a_restart_keeps_since_when_one_who_takes_part_is_silent() {
+    let (b, t) = (soul(43), Town::default());
+    t.at.borrow_mut().insert(b, [0, 30 * M]);
+    let mut w = WindDown::new(SHORT);
+    w.add(b, 0);
+    let done = 7 * S;
+    w.took_part(b, done);
+    let due = Some(done + SHORT.wander);
+    let mut carried = vec![WindDown::born(b, 0)];
+    carried.extend([3 * S, done].map(|at| part_taken(b, at)));
+    for now in [9 * S, 12 * S, 15 * S] {
+        let mut again = WindDown::new(SHORT);
+        again.resume(&carried, |_| None, [b], now);
+        assert_eq!((again.word(b), again.next()), (Some(Word::Awake), due));
+        carried = again.carried();
+    }
+    // Its hour ran out while the world was down: it wanders from that hour on.
+    let mut late = WindDown::new(SHORT);
+    late.resume(&carried, |_| None, [b], done + SHORT.wander + S);
+    let wander = late.state(b).and_then(|s| s.wander);
+    assert_eq!(wander, due);
+    // Done after it had begun to wander, and the world stopped before it wrote that it let go of it.
+    let (_, mut records) = run(&mut w, &t, done, done + SHORT.wander + S);
+    let after = done + SHORT.wander + 2 * S;
+    records.push(part_taken(b, after));
+    let mut let_go = WindDown::new(SHORT);
+    let_go.resume(&records, |_| None, [b], after + S);
+    assert_eq!(let_go.word(b), Some(Word::Awake));
+    assert_eq!(let_go.next(), Some(after + SHORT.wander));
+}
+
 /// S6 (0.133): a restart from a checkpoint mid-countdown, with no record of the rule since: the carried states rebuild
 /// it, and every body's due time is the one it had. Without them a body that never acted was taken as new at the
 /// restart and its countdown began again.

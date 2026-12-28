@@ -1156,13 +1156,16 @@ pub fn restore(dir: &std::path::Path) -> R<Option<checkpoint::Restored>> {
 }
 
 /// The wind-down's records and the Souls' acts reduced to what its resume reads (S6): each body's last record of the
-/// rule and each Soul's last act, in their order. [`skills::wind_down::WindDown::resume`] takes a body's state from its
-/// last record and lets a later act of its Soul own it, so a record or an act before those changes nothing.
+/// rule, each Soul's last act and the last thing done in what a body takes part in, in their order.
+/// [`skills::wind_down::WindDown::resume`] takes a body's state from its last record and lets a later act of its Soul own
+/// it, so a record or an act before those changes nothing.
 fn wind_carry(effects: &[Effect]) -> Vec<Effect> {
     let mut last: BTreeMap<(u8, Id), usize> = BTreeMap::new();
     for (i, e) in effects.iter().enumerate() {
         if let Some((body, _)) = skills::wind_down::read(e) {
             last.insert((0, body), i);
+        } else if let Some((body, _)) = skills::wind_down::read_part_taken(e) {
+            last.insert((2, body), i);
         } else if let Actor::Soul(soul) = e.envelope.actor {
             last.insert((1, soul), i);
         }
@@ -2372,6 +2375,10 @@ struct Clock {
     taken: BTreeMap<Id, (Id, i64)>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
+    /// What is done in the joint activities, for the wind-down: read from each part as it is applied.
+    taking_part: crate::taking_part::TakingPart,
+    /// Who is silent only from when, since the bodies' last step.
+    silent_from: Vec<(Id, Micros)>,
     engine_acts: Vec<engine::Act>,
     /// Engine acts written this tick, answered with a receipt once their entries are applied.
     engine_done: Vec<Id>,
@@ -9615,6 +9622,8 @@ impl Clock {
         self.containers
             .applied(&self.closed, self.replica.tree(), &part);
         self.history.saw(&part);
+        let silent_from = self.taking_part.reads(self.replica.tree(), &part);
+        self.silent_from.extend(silent_from);
         self.parts.push(part);
     }
 
@@ -10662,6 +10671,9 @@ impl Clock {
             (self.engine.as_mut()).and_then(|e| e.grounds_changed(self.replica.tree(), b, now))
         {
             b.work_on(grounds, now);
+        }
+        for (body, at) in self.silent_from.drain(..) {
+            b.took_part(body, at, now);
         }
         let engine = self.engine.as_ref().map(Engine::hand_rules);
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
@@ -15209,6 +15221,8 @@ pub fn start<S: Storage + 'static>(
     let mut order_records = Vec::new();
     // B16: the wind-down's records and the Souls' acts replayed, to rebuild it.
     let mut wind_records: Vec<Effect> = Vec::new();
+    // And what was done in the joint activities.
+    let mut taking_part = crate::taking_part::TakingPart::default();
     // S6: when the wind-down began counting the bodies no record names, if a checkpoint carries it, and when each body
     // born in the log after the checkpoint was born (counted from then, not from the first start).
     let mut carried_since: Option<i64> = None;
@@ -15322,6 +15336,8 @@ pub fn start<S: Storage + 'static>(
         if !part.effects.is_empty() {
             turns.replay(world.tree(), &part);
             world.apply(&part)?;
+            let silent_from = taking_part.reads(world.tree(), &part).into_iter();
+            wind_records.extend(silent_from.map(|(b, at)| skills::wind_down::part_taken(b, at)));
         }
         restart.applied += 1;
         if let Some(value) = part.rest.get(&PENDING_SETDOWNS) {
@@ -16125,6 +16141,8 @@ pub fn start<S: Storage + 'static>(
         chosen: BTreeMap::new(),
         listed: BTreeMap::new(),
         taken: BTreeMap::new(),
+        taking_part,
+        silent_from: Vec::new(),
         engine: engine_parts
             .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
@@ -23305,14 +23323,16 @@ mod standing_order_carry_tests {
 
     #[test]
     /// S6: the wind-down's state rides in the carry and reads back as the same records; reduced to each body's last
-    /// record and each Soul's last act, the log's records rebuild the same rule as all of them.
+    /// record, each Soul's last act and the last thing done in what a body takes part in, the log's
+    /// records rebuild the same rule as all of them.
     fn s6_the_carry_holds_the_wind_down_and_its_reduction_rebuilds_the_same_rule() {
-        use skills::wind_down::{KNOBS, Order, Phase, State, WindDown, record};
+        use skills::wind_down::{KNOBS, Order, Phase, State, WindDown, part_taken, record};
         let id = |n| Id::new(Scope([0x56; 16]), n).unwrap();
         let (a, b, soul_b) = (id(1), id(2), id(3));
         let rec = |body, phase, last: i64, wander: Option<i64>, at: i64| {
             let s = State {
                 last,
+                part: None,
                 wander,
                 zombie: None,
                 slept: false,
@@ -23341,7 +23361,9 @@ mod standing_order_carry_tests {
             rec(a, Phase::Wander, 5, Some(3_600_000_005), 3_600_000_005),
             act(soul_b, 9),
             rec(b, Phase::Woken, 7, None, 7),
+            part_taken(b, 8),
             act(soul_b, 12),
+            part_taken(b, 15),
         ];
         let body_of = |s: Id| (s == soul_b).then_some(b);
         let rebuilt = |effects: &[Effect]| {
@@ -23352,8 +23374,8 @@ mod standing_order_carry_tests {
         let reduced = wind_carry(&log);
         assert_eq!(
             reduced.len(),
-            3,
-            "a's last record, b's last record, b's Soul's last act"
+            4,
+            "a's and b's last records, b's Soul's last act, the last done in what b is in"
         );
         assert_eq!(rebuilt(&reduced), rebuilt(&log));
         let mut carry = Carry::of(&Sequences::default(), 1, Placed::new(), 0, &[], &reduced);

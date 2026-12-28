@@ -5300,6 +5300,19 @@ impl Bodies {
         if self.wind.acted(body, now).is_none() {
             return;
         }
+        self.let_go(body, now);
+    }
+
+    /// Something was done at `at` in a joint activity `body` takes part in ([`crate::taking_part`]): it counts as silent
+    /// from then at the earliest. One the rule had walking about is let go, and stays for what goes on.
+    pub fn took_part(&mut self, body: Id, at: Micros, now: Micros) {
+        if self.wind.took_part(body, at) {
+            self.let_go(body, now);
+        }
+    }
+
+    /// The rule lets go of `body`, and the world writes that it is awake.
+    fn let_go(&mut self, body: Id, now: Micros) {
         if let Some(id) = self.wind_moves.remove(&body) {
             self.cancel(id);
         }

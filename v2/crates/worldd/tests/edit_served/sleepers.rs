@@ -1,7 +1,7 @@
 //! #11441: nobody moves a sleeper, so a joined build gives way: none begins where somebody sleeps, and nobody falls
 //! asleep or lies down where one is open. On a timber shade, which is no rack. One sleeps by the world's own wind-down,
 //! its clocks shortened, or in a mat, by its own act.
-use super::member_bay::{pinned, place, slot_kind};
+use super::member_bay::{edit_from, pinned, place, slot_kind};
 use super::member_unloaded::flat;
 use super::member_wait::edit_more;
 use super::*;
@@ -75,6 +75,8 @@ fn yard(tag: &str, souls: u64, winds: &str, mat: Option<(i64, i64)>) -> Yard {
         ("body", "humanoid.json"),
         ("seating", "stool.json"),
         ("rest", "sleeping_mat.json"),
+        ("together", "hold_hands.json"),
+        ("together", "harvest_together.json"),
     ] {
         std::fs::copy(kinds.join(group).join(name), entries.join(name)).unwrap();
     }
@@ -135,14 +137,26 @@ impl Yard {
 
     /// The shade's five parts, loose at a plan at `mid` as the shade's own row lays them.
     fn parts_lie(&self, mid: Vec3) {
+        self.those_lie(mid, |_| true);
+    }
+
+    /// Those of them whose place is one of `these`.
+    fn those_lie(&self, mid: Vec3, these: impl Fn(&str) -> bool) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let rows = super::member_bay::staging(&self.slots, &root, false);
         let ops: Vec<Op> = (self.slots.iter().zip(rows).zip(1..))
+            .filter(|(((name, _), _), _)| these(name))
             .map(|(((_, slot), (_, dx, dz, yaw)), n)| {
                 put(&self.w, slot_kind(slot), by(mid, (dx, dz)), yaw, n)
             })
             .collect();
         edit_more(&self.w, &self.socket, self.author, &ops);
+    }
+
+    /// The creator puts the thing named 1 of `op` down, once a row: its id.
+    fn adds(&self, op: Op) -> Id {
+        // The numbers after the yard's own edit and before those of [`edit_more`].
+        edit_from(&self.w, &self.socket, self.author, 50, &[op], false)[&1]
     }
 
     /// The plan stands at `to`.
@@ -154,13 +168,29 @@ impl Yard {
         edit_more(&self.w, &self.socket, self.author, &[Op::Move { node, at }]);
     }
 
-    /// The word the world last wrote of each body's wind-down.
+    /// The word the world last wrote of `body`'s wind-down.
     fn word(&self, body: Id) -> Option<String> {
+        self.words(body).pop()
+    }
+
+    /// Every word it wrote of it, in order.
+    fn words(&self, body: Id) -> Vec<String> {
         let effects = logged(&self.w).into_iter().flat_map(|p| p.effects);
         let of = effects.filter(|e| e.envelope.node == body);
         let events = of.flat_map(|e| e.events.unwrap_or_default());
-        let mut words = events.map(|v| v.name.as_str().to_owned());
-        words.rfind(|n| skills::wind_down::EVENTS.contains(&n.as_str()))
+        let words = events.map(|v| v.name.as_str().to_owned());
+        words
+            .filter(|n| skills::wind_down::EVENTS.contains(&n.as_str()))
+            .collect()
+    }
+
+    /// The world is stopped, and started again at `tick` of its time, on the machine's clock from then on.
+    fn starts_again(&mut self, tick: i64, winds: &str) {
+        drop(self.server.take());
+        let env = [("WORLDD_WIND_DOWN", winds)];
+        let again = super::deck_kinds::member_part::restart_on_time_as(&self.w, tick, &env);
+        again.line("listening ", 120);
+        self.server = Some(again);
     }
 
     /// What the world said its builds wait for, each once.
@@ -218,27 +248,83 @@ impl Yard {
             assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
         }
         let from = world_tick(&self.w);
+        self.are_up(self.slots.len());
+        println!("ROW built in {:?}", world_since(&self.w, from));
+        assert_eq!(self.word(sleeper).as_deref(), Some("souls:asleep"));
+        assert_eq!(self.rows(sleeper).len(), lay, "nothing moved the sleeper");
+    }
+
+    /// `n` parts of the plan are up, soon enough.
+    fn are_up(&self, n: usize) {
+        let from = world_tick(&self.w);
         let up = || {
             let (copy, _) = served_copy(&self.w);
-            let n = self.slots.len() as u64;
-            (1..=n)
+            (1..=self.slots.len() as u64)
                 .filter(|k| in_slot(copy.tree(), self.site, *k).is_some())
                 .count()
         };
-        while up() < self.slots.len() {
+        while up() < n {
             let spent = world_since(&self.w, from);
             assert!(
                 spent < Duration::from_secs(1_500),
-                "{} of {} are up after {spent:?}: {:?}",
+                "{} of {n} are up after {spent:?}: {:?}",
                 up(),
-                self.slots.len(),
                 self.waits()
             );
             pass(&self.w, Duration::from_secs(5));
         }
-        println!("ROW built in {:?}", world_since(&self.w, from));
-        assert_eq!(self.word(sleeper).as_deref(), Some("souls:asleep"));
-        assert_eq!(self.rows(sleeper).len(), lay, "nothing moved the sleeper");
+    }
+
+    /// Whether the world has begun to wind `body` down.
+    fn wound_down(&self, body: Id) -> bool {
+        self.word(body).is_some_and(|w| w != "souls:awake")
+    }
+
+    /// `secs` of world time go by, and the world leaves each of `bodies` where they are.
+    fn all_stay(&self, bodies: &[Id], secs: u64) {
+        for _ in 0..secs.div_ceil(60) {
+            pass(&self.w, Duration::from_secs(secs.min(60)));
+            for b in bodies {
+                assert!(!self.wound_down(*b), "{}: {:?}", show(*b), self.word(*b));
+            }
+        }
+    }
+
+    /// The first `n` Souls come, side by side: their hands and bodies.
+    fn come(&self, n: usize) -> (Vec<Hand>, Vec<Id>) {
+        let mut hands: Vec<Hand> = (0..n).map(|k| self.hand(k)).collect();
+        for (h, k) in hands.iter_mut().zip(-2..) {
+            self.goes(h, at((-10_000, k * 1_000)));
+        }
+        let bodies = hands.iter().map(|h| body_of(&self.w, h.soul)).collect();
+        (hands, bodies)
+    }
+
+    /// Four come and join a build of the plan, and their agents say nothing more: their bodies.
+    fn four_build(&self) -> Vec<Id> {
+        let (mut hands, bodies) = self.come(4);
+        let got = self.proposes(&mut hands[0], BUILD);
+        assert_eq!(got.kind, 1, "{got:?}");
+        let build = created_by(&self.w, &got.entries, &format!("{BUILD}@"));
+        for h in &mut hands {
+            let got = h.act("activity:join", build, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        bodies
+    }
+
+    /// Two of its Souls, `one` and `other`, do `kind` together at `on`: the activity.
+    fn two_do(&self, kind: &str, on: Id, one: &mut Hand, other: &mut Hand) -> Id {
+        let role = Value::Text(Name::new("eden:one").unwrap());
+        let to = Value::Array(vec![body_of(&self.w, other.soul).to_value()]);
+        let pin = pinned_activity(&self.w, kind);
+        let offer = BTreeMap::from([(1, pin), (2, role), (3, to)]);
+        let got = one.act("activity:offer", on, offer);
+        assert_eq!(got.kind, 1, "{got:?}");
+        let both = created_by(&self.w, &got.entries, &format!("{kind}@"));
+        let got = other.act("activity:accept", both, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+        both
     }
 
     /// How far `p` is from the nearest place of the plan, on the ground, mm.
@@ -449,4 +535,178 @@ fn i11441_a_shade_is_not_taken_down_over_a_sleeper_and_its_creator_may_remove_it
     let (copy, _) = served_copy(&y.w);
     assert!(copy.tree().handle(y.site).is_none(), "it is gone");
     assert_eq!(y.rows(sleeper).len(), lay, "and nothing moved the sleeper");
+}
+
+/// Four join a build and decide nothing more. Its last part comes nearly two hours later, and they put that up too: the
+/// world winds nobody down whose build had a move within the hour. Once it is over they have an hour of their own.
+#[test]
+fn a_build_of_two_hours_keeps_its_silent_members_and_they_finish_it() {
+    let y = yard("part-long", 4, "3600,1800,120,240,3000", None);
+    let bodies = y.four_build();
+    let from = world_tick(&y.w);
+    let part = y.slots.len();
+    y.all_stay(&bodies, 3_000);
+    y.those_lie(at((0, 0)), |name| name != "cloth");
+    y.are_up(part - 1);
+    y.all_stay(&bodies, 3_000);
+    // Beside the site, for they stand about where the others lay.
+    y.those_lie(at((7_000, 0)), |name| name == "cloth");
+    y.are_up(part);
+    let took = world_since(&y.w, from);
+    println!("ROW built in {took:?}");
+    assert!(took > Duration::from_secs(6_000), "{took:?}");
+    y.all_stay(&bodies, 3_000);
+    for _ in 0..20 {
+        pass(&y.w, Duration::from_secs(60));
+    }
+    assert!(bodies.iter().all(|b| y.wound_down(*b)), "an hour after it");
+}
+
+/// A build that has had no move for as long as a silent Soul is left alone holds nobody: its parts never came.
+#[test]
+fn a_build_that_has_stopped_holds_nobody() {
+    let y = yard("part-stopped", 4, "300,60,4,8,120", None);
+    let bodies = y.four_build();
+    y.all_stay(&bodies, 240);
+    pass(&y.w, Duration::from_secs(120));
+    assert!(bodies.iter().all(|b| y.wound_down(*b)));
+}
+
+/// Four take part in a build that has stopped, and one of them says something every four minutes. That one is not silent;
+/// the others are wound down all the same, for nothing is done in the build.
+#[test]
+fn one_who_speaks_holds_nobody_else_in_a_build_that_has_stopped() {
+    let y = yard("part-speaks", 4, "300,60,4,8,120", None);
+    let bodies = y.four_build();
+    let mut one = y.hand(0);
+    // Its acts go on from those it has done.
+    one.sequence = 100;
+    for k in 0..4 {
+        pass(&y.w, Duration::from_secs(120));
+        let line = Value::Bytes(format!("minute {k}").into_bytes());
+        let words = Value::Map(BTreeMap::from([(worldd::words::WORDS, line)]));
+        one.send_to("eden:say", None, BTreeMap::from([(1, words)]));
+        pass(&y.w, Duration::from_secs(2));
+    }
+    assert!(!y.wound_down(bodies[0]), "{:?}", y.word(bodies[0]));
+    assert!(bodies[1..].iter().all(|b| y.wound_down(*b)));
+}
+
+/// A build is over before its members' hour is, and nobody else is due then: they have an hour from its last move.
+#[test]
+fn a_build_over_before_the_hour_leaves_its_members_an_hour() {
+    let y = yard("part-over", 4, "900,60,4,8,120", None);
+    let bodies = y.four_build();
+    let from = world_tick(&y.w);
+    y.all_stay(&bodies, 700);
+    y.parts_lie(at((0, 0)));
+    y.are_up(y.slots.len());
+    let over = world_since(&y.w, from);
+    println!("ROW over after {over:?}");
+    assert!((700..900).contains(&over.as_secs()), "{over:?}");
+    y.all_stay(&bodies, 840);
+    for _ in 0..4 {
+        pass(&y.w, Duration::from_secs(60));
+    }
+    assert!(bodies.iter().all(|b| y.wound_down(*b)));
+}
+
+/// A build that has stopped, and its world stopped and started three times, each time before the hour is up: no start
+/// begins the hour again. Somebody else walked about shortly before the first stop, so the world's log ends well after the
+/// build's last move.
+#[test]
+fn a_stopped_build_holds_nobody_over_restarts_either() {
+    let winds = "400,60,4,8,120";
+    let mut y = yard("part-restarts", 5, winds, None);
+    let bodies = y.four_build();
+    pass(&y.w, Duration::from_secs(200));
+    y.goes(&mut y.hand(4), at((-10_000, 4_000)));
+    let mut tick = world_tick(&y.w);
+    for k in 0..3 {
+        assert!(bodies.iter().all(|b| !y.wound_down(*b)), "start {k}");
+        // It is down for a minute of its own time, and then runs on the machine's clock. Nothing happens in it, so its
+        // log doesn't say how far it came.
+        tick += 60_000_000 / TICK_US;
+        let began = Instant::now();
+        y.starts_again(tick, winds);
+        std::thread::sleep(Duration::from_secs(5));
+        tick += began.elapsed().as_micros() as i64 / TICK_US;
+    }
+    let end = Instant::now() + Duration::from_secs(60);
+    while !bodies.iter().all(|b| y.wound_down(*b)) {
+        assert!(Instant::now() < end, "the hour began again");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The world is stopped and started in the middle of a build that has gone on for longer than its members were silent for:
+/// they are awake after it as before, and an hour after the build's last move they first walk about, and lie down later.
+#[test]
+fn a_restart_leaves_the_members_of_a_build_at_work_awake() {
+    let winds = "300,60,4,8,120";
+    let mut y = yard("part-again", 4, winds, None);
+    let bodies = y.four_build();
+    let from = world_tick(&y.w);
+    y.all_stay(&bodies, 240);
+    y.those_lie(at((0, 0)), |name| name != "cloth");
+    y.are_up(y.slots.len() - 1);
+    while world_since(&y.w, from) < Duration::from_secs(330) {
+        pass(&y.w, Duration::from_secs(5));
+    }
+    y.all_stay(&bodies, 1);
+    y.starts_again(world_tick(&y.w), winds);
+    std::thread::sleep(Duration::from_secs(5));
+    for b in &bodies {
+        assert!(!y.wound_down(*b), "{}: {:?}", show(*b), y.word(*b));
+    }
+    // Then nothing more is done in it.
+    let end = Instant::now() + Duration::from_secs(420);
+    while !bodies.iter().all(|b| y.wound_down(*b)) {
+        assert!(Instant::now() < end, "{:?}", y.words(bodies[0]));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    for b in &bodies {
+        let first = y.words(*b).into_iter().find(|w| w != "souls:awake");
+        assert_eq!(first.as_deref(), Some("souls:idle"), "{}", show(*b));
+    }
+}
+
+/// Two hold hands, and both their agents are silent: nothing is done, and the world winds them down like any two others.
+#[test]
+fn two_who_hold_hands_in_silence_are_wound_down_like_anybody() {
+    let y = yard("part-hands", 2, "300,60,4,8,120", None);
+    let (mut hands, bodies) = y.come(2);
+    let [one, other] = &mut hands[..] else {
+        unreachable!()
+    };
+    y.two_do("eden:hold_hands_activity", y.w.ground, one, other);
+    y.all_stay(&bodies, 240);
+    for _ in 0..4 {
+        pass(&y.w, Duration::from_secs(60));
+    }
+    assert!(bodies.iter().all(|b| y.wound_down(*b)));
+}
+
+/// Two harvest together, and only one of them has anything to say for it: the other is in it as long as that one goes on.
+/// Once both are silent, both are wound down.
+#[test]
+fn one_who_takes_part_in_silence_is_left_to_it_while_another_acts() {
+    let y = yard("part-harvest", 2, "300,60,4,8,120", None);
+    let (mut hands, bodies) = y.come(2);
+    let [one, other] = &mut hands[..] else {
+        unreachable!()
+    };
+    let basket = put(&y.w, "eden:harvest_together", at((-8_000, -1_500)), 0, 1);
+    let basket = y.adds(basket);
+    y.two_do("eden:harvest_together_activity", basket, one, other);
+    for k in 0..6 {
+        y.all_stay(&bodies, 240);
+        one.send("eden:pick", basket, BTreeMap::new());
+        println!("ROW pick {k}");
+    }
+    y.all_stay(&bodies, 240);
+    for _ in 0..4 {
+        pass(&y.w, Duration::from_secs(60));
+    }
+    assert!(bodies.iter().all(|b| y.wound_down(*b)));
 }
