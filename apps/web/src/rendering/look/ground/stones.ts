@@ -79,6 +79,14 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 /** From where a stone shrinks and where it is gone, metres: a value, so that all classes share one program. */
 const reachOf = (reach: number) => ({ value: new THREE.Vector2(+(reach * 0.72).toFixed(2), +reach.toFixed(2)) });
 
+/** Noise, and how it rises along x, y and z, for a skin. */
+export const STONE_NOISE = /* glsl */`float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
+/** Noise, and how it rises along x, y and z. Differences between neighbouring points of the screen come in blocks of 2 by 2, which show as squares. */
+vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
+  float a = stoneHash( i ), b = stoneHash( i + e.yxx ), c = stoneHash( i + e.xyx ), f = stoneHash( i + e.yyx ), g = stoneHash( i + e.xxy ), h = stoneHash( i + e.yxy ), k = stoneHash( i + e.xyy ), l = stoneHash( i + e.yyy );
+  float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
+  return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
+`;
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
  *  `near`: copies within `eye.w` metres of `eye` are drawn by the finer of two such materials, the others by the coarser. */
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
@@ -96,13 +104,7 @@ ${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( uStoneReach.x, uStoneReach.y, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec3 uStoneDust;
-float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
-/** Noise, and how it rises along x, y and z. Differences between neighbouring points of the screen come in blocks of 2 by 2, which show as squares. */
-vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
-  float a = stoneHash( i ), b = stoneHash( i + e.yxx ), c = stoneHash( i + e.xyx ), f = stoneHash( i + e.yyx ), g = stoneHash( i + e.xxy ), h = stoneHash( i + e.yxy ), k = stoneHash( i + e.xyy ), l = stoneHash( i + e.yyy );
-  float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
-  return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
-vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( p * by + off ); n.yzw *= by; return n; }
+${STONE_NOISE}vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( p * by + off ); n.yzw *= by; return n; }
 /** How deep the stone's skin lies here, and its slope: a grain, on a few stones the bubbles of lava, and on what lies as rock the
  *  hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
 vec4 stoneSkin( vec3 p, float px ) {
