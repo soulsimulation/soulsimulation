@@ -35,8 +35,8 @@
       "needs": [{ "need": "state", "field": "computer_on", "is": true, "says": "computer_off" }],
       "steps": [
         { "step": "walk_to", "point": "user" },
-        { "step": "move", "move": "press", "at": "keys" },
-        { "step": "wait", "us": 60000000 }
+        { "step": "move", "move": "craft", "at": "keys", "for_s": 57 },
+        { "step": "wait", "us": 2400000 }
       ],
       "effects": []
     }

@@ -86,12 +86,13 @@
         },
         {
           "step": "move",
-          "move": "press",
-          "at": "wheel"
+          "move": "craft",
+          "at": "wheel",
+          "for_s": 9
         },
         {
           "step": "wait",
-          "us": 10000000
+          "us": 400000
         }
       ],
       "effects": [

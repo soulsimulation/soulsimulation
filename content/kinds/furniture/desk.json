@@ -25,8 +25,8 @@
       "needs": [{ "need": "state", "field": "pages", "at_most": 49, "says": "pages_full" }],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "slide", "at": "top" },
-        { "step": "wait", "us": 60000000 }
+        { "step": "move", "move": "craft", "at": "top", "for_s": 57 },
+        { "step": "wait", "us": 2400000 }
       ],
       "effects": [{ "change": "set", "field": "pages", "by": 1, "event": "page_written" }]
     },
