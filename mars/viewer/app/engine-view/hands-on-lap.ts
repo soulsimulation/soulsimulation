@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { armTo, clamp01, setWorldQuat, smooth, type Arm, type Leg } from './rig.ts';
+import { UP, armLen, armTo, clamp01, setWorldQuat, smooth, type Arm, type Leg } from './rig.ts';
 
 /** Stations along a thigh, hip to knee, and directions round it. */
 const ALONG = 7, ROUND = 16;
@@ -182,12 +182,14 @@ function alone(upper: THREE.Object3D, move: () => void) {
   on.parent = null; on.matrixAutoUpdate = false; on.matrix.copy(on.matrixWorld);
   try { move(); } finally { on.parent = parent; on.matrixAutoUpdate = matrixAutoUpdate; on.matrix.copy(own); }
 }
+/** The thighs as they lie now. */
+const lapsOf = (legs: readonly Leg[], skin: ReadonlyMap<number, Refs>): Lap[] => legs.flatMap((leg) => { const refs = skin.get(leg.side); if (!refs) return []; const t = thighOf(leg, refs); leg.upper.updateWorldMatrix(true, false); return [{ t, from: leg.upper.matrixWorld, into: leg.upper.matrixWorld.clone().invert(), size: leg.upper.getWorldScale(new THREE.Vector3()).y || 1 }]; });
 /** #11395: a hand that rests on a lap lies on the thigh as this body has it, not in it: the seat's clip knows one thickness. Lifts each arm by what it
  *  is under the skin, by the share `w`, and keeps the way the hand and the elbow point. A hand that is clear already stays where it is. Every joint's
  *  place in the world is worked out already as this is called. */
 export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, w: number, body: THREE.Object3D, hand?: ReadonlyMap<number, Refs>, idle = (_: Arm) => 1) {
   if (!skin || w <= 0) return;
-  const on: Lap[] = legs.flatMap((leg) => { const refs = skin.get(leg.side); if (!refs) return []; const t = thighOf(leg, refs); leg.upper.updateWorldMatrix(true, false); return [{ t, from: leg.upper.matrixWorld, into: leg.upper.matrixWorld.clone().invert(), size: leg.upper.getWorldScale(new THREE.Vector3()).y || 1 }]; });
+  const on = lapsOf(legs, skin);
   for (const arm of arms) alone(arm.upper, () => {
     // (four joints a finger: the first, the middle and the last finger, where they leave the hand and at their ends)
     const points = ([[arm.hand, WRIST], ...[1, 5, 13].map((n) => [arm.fingers[n], KNUCKLE]), ...[3, 7, 15].map((n) => [arm.fingers[n], TIP])] as [THREE.Object3D | undefined, number][]).flatMap(([o, off]) => o ? [[world(o), off] as const] : []);
@@ -199,4 +201,24 @@ export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: Rea
     }
     layDown(arm, hand?.get(arm.side), on, w * idle(arm), body);
   });
+}
+
+/** How far along its thigh a hand lies at most, of the way to the knee: on the one that stands up before it, on the one it kneels on; how thick a thigh is there, about, m at 1.75 m; and how far round it a hand goes on its way, m. */
+const REST = { up: 0.8, down: 0.5 }, THICK = 0.085, ROUND_IT = 0.2;
+/** Brings each arm over its own thigh, by the share `w` of each; and lays the hand down on it; `ahead`: the way it faces. (Never lifted off it as in a lap: a thigh that stands has no way up out of it.) */
+export function kneelingHands(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, hand: ReadonlyMap<number, Refs> | undefined, ahead: THREE.Vector3, tall: number, body: THREE.Object3D, w: (arm: Arm) => number): void {
+  const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), on = skin ? lapsOf(legs, skin) : [];
+  for (const arm of arms) {
+    const k = w(arm), leg = legs.find((l) => l.side === arm.side); if (!(k > 1e-3) || !leg) continue;
+    const hip = at(leg.upper), knee = at(leg.lower), along = knee.clone().sub(hip).normalize(), shoulder = at(arm.upper), long = armLen(arm);
+    // off the thigh: up where it lies, ahead where it stands
+    const off = ahead.clone().addScaledVector(UP, 1.5).addScaledVector(along, -ahead.dot(along) - 1.5 * UP.dot(along)).normalize(), lies = 1 + Math.min(0, along.y), goal = new THREE.Vector3();
+    // as far along it as the arm reaches
+    const spot = (n: number) => goal.copy(hip).lerp(knee, n).addScaledVector(off, THICK * tall).distanceTo(shoulder) < 0.94 * long;
+    let near = 0.2, far = REST.down + (REST.up - REST.down) * lies; if (!spot(far)) { for (let n = 0; n < 8; n++) { const mid = (near + far) / 2; if (spot(mid)) near = mid; else far = mid; } spot(near); }
+    const out = new THREE.Vector3().crossVectors(UP, ahead).multiplyScalar(arm.side > 0 ? 1 : -1);
+    goal.addScaledVector(off, ROUND_IT * (1 - k)); // (over the thigh, not through it)
+    armTo(arm, goal, k, 0.97, body, out.multiplyScalar(0.7).addScaledVector(ahead, -1).addScaledVector(UP, -0.2));
+    arm.upper.updateMatrixWorld(true); layDown(arm, hand?.get(arm.side), on, k, body);
+  }
 }

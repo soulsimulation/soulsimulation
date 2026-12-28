@@ -583,7 +583,7 @@ export class V2Bridge {
       // (what a place held it in stays on its record until it has got up from there: on no ground meanwhile)
       const own = this.tracks.get(n.id), says = n.fields && (thingState(n)?.posture ?? n.fields[28]);
       if (own && (n.slot !== null || own.placed !== says)) own.placed = n.slot !== null ? says : undefined;
-      const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
+      const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined, n.kind);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
