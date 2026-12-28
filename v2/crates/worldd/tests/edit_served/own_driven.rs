@@ -338,7 +338,8 @@ fn a_boat_keeps_clear_with_its_whole_width_and_length() {
     assert_eq!(sails(small, past).expect("round the end of it"), OUT[0]);
 
     // What is kept from the rider is in the way all the same, and is not named.
-    let got = y.shut_by_kept(small, [x, z - 24_000], [x, z - 20_000]);
+    let kept = [x, z - 20_000];
+    let got = y.shut_by_kept(small, kept, kept);
     assert!(got.contains("something is in its way"), "{got}");
     told(&got);
 

@@ -32,6 +32,11 @@ struct Shore {
 
 /// The test world with the two waters, and one Soul between them.
 fn seeded(tag: &str) -> Shore {
+    seeded_with(tag, &[("pond", POND), ("other", OTHER)])
+}
+
+/// The test world with these waters, each by its name and edges ([`POND`]).
+fn seeded_with(tag: &str, waters: &[(&str, [i64; 4])]) -> Shore {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -49,7 +54,7 @@ fn seeded(tag: &str) -> Shore {
         panic!("facts")
     };
     let mut rows: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for (id, [a, b, c, d]) in [("pond", POND), ("other", OTHER)] {
+    for (id, [a, b, c, d]) in waters {
         rows.entry("places").or_default().push(format!(
             r#"{{"id":"{id}.water","of":"water","kind":"pond","name":"{id}","level":150,
                 "polygon":[[{a},{c}],[{b},{c}],[{b},{d}],[{a},{d}]]}}"#

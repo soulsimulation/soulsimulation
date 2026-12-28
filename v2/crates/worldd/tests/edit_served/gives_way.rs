@@ -3,8 +3,9 @@
 //! steered and home again; a boat on its round goes round a boat that lies in it, before its berth too, and takes its round
 //! up again. Where a boat has no room to go by, it stands before what lies there, through a restart too, as long as it would
 //! hold where it was steered to, and then goes home the way it came; one on its way home stands there, however often it is
-//! asked to land. Two that meet in a canal on their way home both come there. Five times a second nobody's hull is in
-//! another's.
+//! asked to land. Two that meet in a canal on their way home both come there, and two that set off in it, however long it is; where
+//! neither has a place to let the other by, both are told so. Five times a second
+//! nobody's hull is in another's.
 
 use super::*;
 use replica::kinds::defined;
@@ -99,7 +100,8 @@ impl Shore {
             assert!(waited < Duration::from_secs(300), "{what}: {all:?}");
             pass(&self.w, Duration::from_millis(200));
         }
-        println!("{what}: {least:.0} mm apart at least, their oars out");
+        let took = world_since(&self.w, from).as_secs();
+        println!("{what}: {least:.0} mm apart at least, their oars out, after {took} s");
         least
     }
 
@@ -143,6 +145,20 @@ impl Shore {
             .filter(|ev| ev.name.as_str() == worldd::hulls::gives_way::WAITING)
             .map(of)
             .collect()
+    }
+
+    /// Whether whoever sits in `boat` was told that neither it nor the one it waits for can let the other by.
+    fn neither(&self, boat: Id) -> bool {
+        let parts = logged(&self.w);
+        let mut effects = parts.iter().flat_map(|p| p.effects.iter());
+        effects.any(|e| {
+            let mut events = e.events.iter().flatten();
+            e.envelope.node == boat
+                && events.any(|ev| {
+                    ev.name.as_str() == worldd::hulls::gives_way::WAITING
+                        && ev.fields.contains_key(&7)
+                })
+        })
     }
 
     fn boards(&self, soul: &mut Hand, boat: Id) {
@@ -424,44 +440,132 @@ fn a_boat_whose_way_home_is_shut_waits_there_however_often_it_lands() {
     y.gets_off(&mut ada, boat);
 }
 
+/// A canal 16 m long in the first water.
+const SHORT: Canal = Canal {
+    water: POND,
+    homes: [[11_000, -102_500], [45_000, -102_500]],
+    middle: [28_000, -102_500],
+    raft: [8_000, 10_250],
+    boat: 1_700,
+};
+
+/// One 90 m long: from its middle more than 40 m to either end.
+const LONG: Canal = Canal {
+    water: [-66_000, 66_000, -125_000, -103_000],
+    homes: [[-63_000, -114_000], [63_000, -114_000]],
+    middle: [0, -114_000],
+    raft: [45_000, 4_500],
+    boat: 1_700,
+};
+
 #[test]
 fn two_that_meet_in_a_canal_on_their_way_home_both_come_there() {
-    let y = seeded("way-canal");
+    let west = [[40_000, -102_500], [40_000, -115_000]];
+    let east = [[16_000, -102_500], [16_000, -90_000]];
+    meet_in_a_canal("way-canal", &SHORT, [&west, &east], false);
+}
+
+/// Neither has anywhere to go back to: both set off for home in the canal itself, so one lets the other by beside its way.
+#[test]
+fn two_that_set_off_for_home_in_a_canal_both_come_there() {
+    let out: [&[[i64; 2]]; 2] = [&[[34_000, -102_500]], &[[22_000, -102_500]]];
+    meet_in_a_canal("way-canal-in", &SHORT, out, false);
+}
+
+/// However long it is: one goes back all the way along it.
+#[test]
+fn two_that_set_off_for_home_in_a_long_canal_both_come_there() {
+    let out: [&[[i64; 2]]; 2] = [&[[22_500, -114_000]], &[[-22_500, -114_000]]];
+    meet_in_a_canal("way-canal-long", &LONG, out, false);
+}
+
+/// Where it is as narrow at both homes, neither can: both are told so, and wait until there is room. The way home of the one
+/// that went out round the other leads into a raft, and the other lies nearer to it than that. They are short enough to lie
+/// across the canal, as a boat does at home, and to turn in it.
+#[test]
+fn two_that_can_not_let_each_other_by_are_both_told_so() {
+    let out: [&[[i64; 2]]; 2] = [&[[22_500, -114_000]], &[[-22_500, -114_000]]];
+    let shut = Canal {
+        raft: [65_000, 4_500],
+        boat: 1_100,
+        ..LONG
+    };
+    meet_in_a_canal("way-canal-shut", &shut, out, true);
+}
+
+/// Water between two boats' homes, and how it is made a canal 3 m wide: a raft on each side of its middle line, from there
+/// to the bank, half its length and width, mm. `boat` is half the length of either boat.
+struct Canal {
+    water: [i64; 4],
+    homes: [[i64; 2]; 2],
+    middle: [i64; 2],
+    raft: [i64; 2],
+    boat: i64,
+}
+
+/// Two boats go out by these points, a canal is laid about where each comes by the other's end, and both land. With `shut`,
+/// neither has a place to let the other by in it, and it is a canal no longer once both were told so.
+fn meet_in_a_canal(name: &str, canal: &Canal, out: [&[[i64; 2]]; 2], shut: bool) {
+    let y = seeded_with(name, &[("pond", canal.water)]);
     let _server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     let mut ben = Hand::new(&y.socket, &y.w, y.w.souls[1]);
-    let (west, east) = ([11_000, -102_500], [45_000, -102_500]);
-    let a = y.makes(1, &skiff("skiff", 1_700), west);
-    let b = y.makes(50, &skiff("dory", 1_700), east);
+    let [west, east] = canal.homes;
+    let a = y.makes(1, &skiff("skiff", canal.boat), west);
+    let b = y.makes(50, &skiff("dory", canal.boat), east);
     y.boards(&mut ada, a);
     y.boards(&mut ben, b);
     // Each at the other's end, one after the other.
-    for (soul, boat, ends) in [
-        (&mut ada, a, [[40_000, -102_500], [40_000, -115_000]]),
-        (&mut ben, b, [[16_000, -102_500], [16_000, -90_000]]),
-    ] {
-        for to in ends {
+    for (soul, boat, ends) in [(&mut ada, a, out[0]), (&mut ben, b, out[1])] {
+        for &to in ends {
             y.steers(soul, boat, to);
             y.apart_until(&[a, b], "out", || y.there(boat, to));
         }
     }
-    // A canal between them, 16 m long and 3 m wide: two rafts from its sides to the banks.
-    let raft = skiff("raft", 10_250)
-        .replace("[1500,", "[16000,")
-        .replace("[0,0,700,", "[0,0,8000,");
-    let one = y.makes(100, &raft, [28_000, -114_250]);
-    let two = y.makes(
-        150,
-        &raft.replace("yard:raft", "yard:float"),
-        [28_000, -90_750],
-    );
+    // The canal is theirs alone: a raft is laid on no punt, and none on its round is shut in with them.
+    let punts = y.on_rounds().into_iter().map(|id| Op::Remove {
+        node: Ref::Node(id),
+    });
+    let punts: Vec<Op> = punts.collect();
+    let got = member_bay::try_edit_from(&y.w, &y.socket, y.author, 90, &punts, true);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let [long, wide] = canal.raft;
+    let raft = skiff("raft", wide)
+        .replace("[1500,", &format!("[{},", 2 * long))
+        .replace("[0,0,700,", &format!("[0,0,{long},"));
+    let [x, z] = canal.middle;
+    let off = 1_500 + wide;
+    let one = y.makes(120, &raft, [x, z - off]);
+    let two = y.makes(170, &raft.replace("yard:raft", "yard:float"), [x, z + off]);
     let all = [a, b, one, two];
     y.lands(&mut ada, a);
     y.lands(&mut ben, b);
+    // Each goes home the way it came, round the other where it went round it.
+    for boat in [a, b].into_iter().filter(|_| shut) {
+        let way = y.course(boat).unwrap().stations;
+        let way = way.iter().map(|s| [s.at.x, s.at.z].map(|v| v / 1_000));
+        println!("home, mm: {:?}", way.collect::<Vec<_>>());
+    }
     let both = || y.waits(a) && y.waits(b);
     y.apart_until(&all, "in the canal", both);
+    let mut all = all.to_vec();
+    if shut {
+        let told = || y.neither(a) && y.neither(b);
+        y.apart_until(&all, "neither can", told);
+        assert!(both(), "both wait on");
+        y.edit(
+            230,
+            Op::Remove {
+                node: Ref::Node(two),
+            },
+        );
+        all.pop();
+    }
     let home = || y.there(a, west) && y.there(b, east);
     y.apart_until(&all, "home", home);
+    for boat in [a, b] {
+        assert_eq!(y.neither(boat), shut, "told that neither can");
+    }
     pass(&y.w, Duration::from_secs(3));
     y.gets_off(&mut ada, a);
     y.gets_off(&mut ben, b);

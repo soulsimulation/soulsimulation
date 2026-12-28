@@ -312,9 +312,10 @@ fn eden_rounds_and_what_a_look_takes() {
         "each round shut",
         "two home in the canal",
         "one home among several",
+        "two too wide to pass in the canal",
     ];
     for (n, what) in cases.into_iter().enumerate() {
-        let (shut, canal, among) = (n == 1, n >= 2, n == 3);
+        let (shut, canal, among, wide) = (n == 1, n >= 2, n == 3, n == 4);
         let im = import_eden::load(&facts).expect("Eden loads");
         let log = Header::read(&im.log.0).unwrap();
         let ground = im.nodes["ground"];
@@ -397,14 +398,27 @@ fn eden_rounds_and_what_a_look_takes() {
                 homeward.push((id, name, own.clone()));
             }
         }
+        let mut as_large = |name: &str, half: [i64; 2]| {
+            let kind = kinds.iter_mut().find(|(k, _)| k == name).unwrap();
+            let text = kind.1.to_json();
+            let hull = format!("\"solids_mm\":[[0,0,{},{},0,0,500]]", half[0], half[1]);
+            // One that says no hull of its own is given one.
+            let (from, to, hull) = match text.find("\"solids_mm\":") {
+                Some(from) => (from, from + text[from..].find("]]").unwrap() + 2, hull),
+                None => {
+                    let from = text.find("\"geometry\":{").expect("its size") + 12;
+                    (from, from, format!("{hull},"))
+                }
+            };
+            kind.1 = json::parse(&format!("{}{hull}{}", &text[..from], &text[to..])).unwrap();
+        };
+        if wide {
+            as_large("eden:rowing_boat", [1_300, 1_600]);
+            as_large("eden:canoe", [1_300, 2_000]);
+        }
         if shut {
             let long = "eden:rowing_boat";
-            let kind = kinds.iter_mut().find(|(k, _)| k == long).unwrap();
-            let text = kind.1.to_json();
-            let from = text.find("\"solids_mm\":").expect("its hull");
-            let to = from + text[from..].find("]]").expect("its end") + 2;
-            let hull = "\"solids_mm\":[[0,0,700,20000,0,0,500]]";
-            kind.1 = json::parse(&format!("{}{hull}{}", &text[..from], &text[to..])).unwrap();
+            as_large(long, [700, 20_000]);
             let boats = all.iter().filter(|(_, k, _)| k == long);
             for ((_, _, round), (boat, _, berth)) in rounds.iter().zip(boats) {
                 let (a, b) = (
@@ -432,6 +446,7 @@ fn eden_rounds_and_what_a_look_takes() {
             .max();
         let ends = lap.expect("a round") + 60_000_000;
         let (mut took, mut wrote) = (Vec::new(), std::collections::BTreeMap::new());
+        let mut stuck = std::collections::BTreeSet::new();
         for now in (0..ends).step_by(1_000_000) {
             let home = worldd::carrier::settle(&live, &mut slots, &mut steered, now);
             write(&mut live, home);
@@ -441,6 +456,12 @@ fn eden_rounds_and_what_a_look_takes() {
             took.push(clock.elapsed().as_micros());
             for e in &effects {
                 *wrote.entry(e.envelope.node).or_insert(0) += 1;
+                // Told that neither of two can let the other by.
+                let mut words = e.events.iter().flatten();
+                if words.any(|w| w.name.as_str() == gives_way::WAITING && w.fields.contains_key(&7))
+                {
+                    stuck.insert(e.envelope.node);
+                }
             }
             write(&mut live, effects);
         }
@@ -466,15 +487,15 @@ fn eden_rounds_and_what_a_look_takes() {
                 n * 3_600_000_000 / ends
             );
             // One comes to a boat that is moored in its round (the west lake's): it goes round it once a lap.
-            assert!(shut || (n <= 1 && as_it_was), "it keeps its round");
+            assert!(shut || wide || (n <= 1 && as_it_was), "it keeps its round");
         }
         for (id, name, own) in &homeward {
             let at = on(&live, *id).unwrap();
             let home = at.stations == own.stations;
-            println!("{name}: {:?} entries; home: {home}", wrote.get(id));
-            // 2.1 m wide, it has 2.05 m between the boat in the middle and the bank: it waits there.
-            let stays = among && *name == "canal-narrowboat-1";
-            assert!(home != stays, "{name} at its berth again: {home}, {at:?}");
+            let told = stuck.contains(id);
+            let n = wrote.get(id);
+            println!("{name}: {n:?} entries; home: {home}; told that neither can: {told}");
+            assert!(home || wide && told, "{name} at its berth again: {at:?}");
         }
     }
 }

@@ -16,7 +16,9 @@ use replica::schedule::course::{Course, place_at};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{ASIDE, Hull, Shut, first_box, reach, reach_whole, takes_up, through};
+use sim::courses::punts::{
+    ASIDE, Hull, Shut, There, first_box, reach, reach_whole, takes_up, through,
+};
 use sim::ground::Terrain;
 use sim::ground::scene::{F_SOLIDS, Solid, solids_there, solids_under};
 use sim::walk::town::Town;
@@ -79,6 +81,7 @@ pub fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
 /// A box on a way: whose it is, and the same with its oars out, as is all of a boat there.
 struct Lies {
     id: Id,
+    boat: bool,
     solid: Solid,
     out: Solid,
 }
@@ -98,6 +101,7 @@ fn boxes(
     };
     let one = |id: Id, solid: Solid| Lies {
         id,
+        boat: false,
         out: solid.clone(),
         solid,
     };
@@ -133,7 +137,12 @@ fn boxes(
         let boat = hull(live, about.entries, id).zip(ahead).and_then(|(h, d)| {
             let [solid, out] = [h, h.out()].map(|h| takes_up(at, [at.x + d.x, at.z + d.z], 0, h));
             let (solid, out) = (solid?, out?);
-            Some(Lies { id, solid, out })
+            Some(Lies {
+                id,
+                boat: true,
+                solid,
+                out,
+            })
         });
         // First, so that a box of its own as far out doesn't stand for it.
         all.extend(boat.filter(|b| meets(&b.out)));
@@ -240,10 +249,24 @@ pub fn way(
     );
     let solids: Vec<&Solid> = there.iter().map(|b| &b.solid).collect();
     let out: Vec<&Solid> = there.iter().map(|b| &b.out).collect();
-    let go_by = |hull, solids| through((waters, terrain, tops), here, to, hull, (solids, &out[..]));
+    let home = (live.handle(thing)).and_then(|h| crate::carrier::home_of(live.node(h)?.fields()));
+    let go_by = |hull, boxes: &[&Solid]| {
+        let boats = there.iter().zip(boxes).filter(|(l, _)| l.boat);
+        let boats: Vec<&Solid> = boats.map(|(_, b)| *b).collect();
+        let there = There {
+            boxes,
+            out: &out,
+            boats: &boats,
+            berth: home,
+        };
+        through((waters, terrain, tops), here, to, hull, &there)
+    };
     let shut = match go_by(hull, &solids[..]) {
         Ok((points, None)) => {
             // With its oars clear of all that lies there, where it comes as far so.
+            if hull.out() == hull {
+                return Ok(points);
+            }
             return match go_by(hull.out(), &out[..]) {
                 Ok((clear, None)) if clear.last() == points.last() => Ok(clear),
                 _ => Ok(points),

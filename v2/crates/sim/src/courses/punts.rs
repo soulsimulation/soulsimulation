@@ -511,6 +511,8 @@ pub enum Shut {
 /// How far a hull stays from what lies ahead of it, and beside a box it passes, µm.
 const CLEAR_AHEAD: i64 = 500_000;
 const CLEAR_BESIDE: i64 = 100_000;
+/// What one that lies beside the way of another leaves it to spare, µm: more than a hull keeps beside it.
+pub const SPARE: i64 = 3 * CLEAR_BESIDE;
 /// What begins this high over the water or higher (a bridge) shuts no way, µm: how much room those under it need is not
 /// looked at, as before.
 const OVERHEAD: i64 = 1_000_000;
@@ -583,9 +585,23 @@ pub fn clear_at(at: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> bool {
         return true;
     };
     let [half, front] = hull.half;
+    let more = half + front + LEAST;
+    let bb = [at.x - more, at.z - more, at.x + more, at.z + more];
+    let near = |b: &&&Solid| in_reach(b, at) && reaches(b, bb);
     let lies = |b: &&Solid| within(&b.ring.map(|p| way.lies(p)), half);
-    let mut all = boxes.iter().filter(|b| in_reach(b, at)).filter_map(lies);
+    let mut all = boxes.iter().filter(near).filter_map(lies);
     !all.any(|(a, b)| a < front && b > -front)
+}
+
+/// More than a point's place on a way is off by, some tens of metres from where that begins, µm.
+const LEAST: i64 = 1_000;
+
+/// Whether `b` may reach into `bb` (x and z, µm: least, then most), by its own least and most: asked first of a town's many
+/// boxes, for where one lies on a way takes ten times as long to say.
+fn reaches(b: &Solid, bb: [i64; 4]) -> bool {
+    let over =
+        |k: usize| b.ring.iter().any(|p| p[k] >= bb[k]) && b.ring.iter().any(|p| p[k] <= bb[k + 2]);
+    over(0) && over(1)
 }
 
 /// Whether a boat that lies at `at` would touch `b`, were it there: neither under the water nor over all of the boat.
@@ -600,11 +616,32 @@ const TOUCHES: i64 = 50_000;
 /// ahead of `from` it begins (#11552). What is beside it where it lies, its own bank and jetty, is met only where its way
 /// brings that nearer to its middle: it goes along it and away from it, never into it.
 pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(usize, i64)> {
+    first_before(from, to, hull, boxes, None)
+}
+
+/// [`first_box`]; with `room`, of those alone that begin nearer than that.
+fn first_before(
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    boxes: &[&Solid],
+    room: Option<i64>,
+) -> Option<(usize, i64)> {
     let way = Ahead::of(from, to)?;
     let [half, front] = hull.half;
+    let bb = room.map(|room| {
+        let [x, z] = way.point([room.max(0), 0]);
+        let more = half + CLEAR_BESIDE + LEAST;
+        [
+            from.x.min(x) - more,
+            from.z.min(z) - more,
+            from.x.max(x) + more,
+            from.z.max(z) + more,
+        ]
+    });
     let mut first: Option<(usize, i64)> = None;
     for (n, b) in boxes.iter().enumerate() {
-        if !in_reach(b, from) {
+        if !in_reach(b, from) || bb.is_some_and(|bb| !reaches(b, bb)) {
             continue;
         }
         let ring = b.ring.map(|p| way.lies(p));
@@ -645,23 +682,72 @@ pub const ASIDE: i64 = 20_000_000;
 /// How many things on one straight way it goes round.
 const ROUNDS: usize = 8;
 
+/// What lies about the way of a hull.
+#[derive(Clone, Copy)]
+pub struct There<'a> {
+    /// All of it, and the same with the oars of each out.
+    pub boxes: &'a [&'a Solid],
+    pub out: &'a [&'a Solid],
+    /// Those of `boxes` that are boats: somebody may sit in one.
+    pub boats: &'a [&'a Solid],
+    /// Where the hull has its own berth, against a jetty or a bank.
+    pub berth: Option<Vec3>,
+}
+
+impl There<'_> {
+    /// Whether the straight leg of `hull` from `here` to `p` is open to all of it ([`reach_whole`]), with the room to turn at
+    /// `here`; where it `lies` against something there, only clear of the boats, as it is pushed off a jetty. Into its berth
+    /// it comes as it goes out of it: along what it lies against there, a bank or a jetty, and through no boat.
+    pub fn open(
+        &self,
+        ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
+        (here, p): (Vec3, Vec3),
+        hull: Hull,
+        lies: bool,
+    ) -> bool {
+        let on = [p.x, p.z];
+        clear_at(here, on, hull, if lies { self.boats } else { self.boxes })
+            && (reach_whole(ground, here, on, hull, self.boxes) == Ok(p)
+                || self.berth == Some(p)
+                    && !meets(here, p, hull, (self.boats, 0))
+                    && reach_whole(ground, p, [here.x, here.z], hull, self.boxes) == Ok(here))
+    }
+}
+
+/// How far `b` is from `a`, µm.
+fn apart(a: Vec3, b: Vec3) -> i64 {
+    let d = [b.x - a.x, b.z - a.z].map(i128::from);
+    (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+}
+
+/// Whether `hull` comes to one of `boxes` before it stops at `p`, or nearer to it than `clear`.
+fn meets(here: Vec3, p: Vec3, hull: Hull, (boxes, clear): (&[&Solid], i64)) -> bool {
+    let room = apart(here, p) + hull.half[1] + clear;
+    first_before(here, [p.x, p.z], hull, boxes, Some(room)).is_some_and(|(_, near)| near < room)
+}
+
 /// The way of `hull` from `from` toward `to`, round what lies there (#11552): the points it goes through, the last as far as
 /// it would come with none of `boxes` there ([`reach_whole`]), each leg open to all of it. Where one of them leaves it no
 /// room to go by, the last is before that one, whose number comes with it; not where it was to come to that one itself, as
-/// one is that lies at the end of its way. `out` is `boxes` again, each with its oars out ([`round`]).
+/// one is that lies at the end of its way.
 pub fn through(
     ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
     from: Vec3,
     to: Xz,
     hull: Hull,
-    (boxes, out): (&[&Solid], &[&Solid]),
+    there: &There<'_>,
 ) -> Result<(Vec<Vec3>, Option<usize>), Shut> {
+    let boxes = there.boxes;
     let open = reach_whole(ground, from, to, hull, &[]).ok();
     let (mut points, mut here, end) = match (off_shore(ground, from, to, hull, boxes, open), open) {
         (Some((off, end)), _) => (vec![off], off, end),
         (None, Some(end)) => (Vec::new(), from, end),
         (None, None) => {
-            return reach_whole(ground, from, to, hull, boxes).map(|end| (vec![end], None));
+            let far = reach(ground.0, ground.1, from, to);
+            return match far.and_then(|p| among(ground, from, [p.x, p.z], hull, there)) {
+                Some(way) => Ok((way, None)),
+                None => reach_whole(ground, from, to, hull, boxes).map(|end| (vec![end], None)),
+            };
         }
     };
     if reach_whole(ground, here, to, hull, boxes) == Ok(end) {
@@ -671,7 +757,7 @@ pub fn through(
     let on = [end.x, end.z];
     let (off, begins) = (points.clone(), here);
     for _ in 0..ROUNDS {
-        let Some(turns) = by(ground, here, on, hull, (boxes, out), false) else {
+        let Some(turns) = by(ground, here, on, hull, there, false) else {
             break;
         };
         points.extend(turns);
@@ -688,8 +774,13 @@ pub fn through(
             past.is_some_and(|past| i128::from(past + hull.half[1] + CLEAR_AHEAD) < way.len)
         })
     });
-    // Not one after the other: among all that lie there, then.
-    if let Some(way) = shut.and_then(|_| among(ground, begins, on, hull, boxes)) {
+    // Not one after the other: among all that lie there, then; to where its middle would come straight ahead, where its side
+    // would not, as by the head of a jetty that lies across its bow.
+    let farther = || {
+        let far = reach(ground.0, ground.1, begins, to).filter(|p| *p != end)?;
+        among(ground, begins, [far.x, far.z], hull, there)
+    };
+    if let Some(way) = among(ground, begins, on, hull, there).or_else(farther) {
         return Ok((off.into_iter().chain(way).collect(), None));
     }
     match reach_whole(ground, here, on, hull, boxes) {
@@ -700,84 +791,129 @@ pub fn through(
     Ok((points, shut.map(|(n, _)| n)))
 }
 
-/// How many legs [`among`] tries at most, how far those go together, µm, and how many corners it goes by.
-const TRIES: usize = 400;
-const TRIED: i64 = 4_000_000_000;
+/// How many legs [`among`] tries at most, and how many corners it goes by.
+const TRIES: usize = 240;
 const CORNERS: usize = 240;
+/// How far the legs go that [`among`] looks along at most, all together, for a way of `len`, µm.
+fn most(len: i64) -> i64 {
+    (400_000_000 + 3 * len).min(2_000_000_000)
+}
+/// How much longer a way may be that comes out of its berth without turning over the jetty, µm.
+const SWING: i64 = ASIDE;
 
-/// The shortest way of `hull` from `from` to `to` among `boxes` that lie so close to each other that it can't go round them
-/// one after the other ([`through`]), as boats do in a harbour: from corner to corner of theirs, clear of each, and `to` the
-/// last point. Each leg is open to all of it ([`reach_whole`]), and where it turns it has the room to. `None` where there is
-/// no such way, or none that is found within [`TRIES`].
+/// The shortest way of `hull` from `from` to `to` among what lies `there` so close to each other that it can't go round them
+/// one after the other ([`through`]), as boats do in a harbour: from corner to corner of theirs, and `to` the last point.
+/// Each leg is open to all of it, with the room to turn ([`There::open`]). Out of its berth it swings over what is no boat
+/// where that spares it [`SWING`]. `None` where there is no such way, or none that is found within [`TRIES`].
 pub fn among(
     ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
     from: Vec3,
     to: Xz,
     hull: Hull,
-    boxes: &[&Solid],
+    there: &There<'_>,
+) -> Option<Vec<Vec3>> {
+    search(ground, from, to, hull, there, &mut (0, 0))
+}
+
+/// [`among`], with how many legs it has `spent` and how far those went that it looked along.
+fn search(
+    ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    there: &There<'_>,
+    spent: &mut (usize, i64),
 ) -> Option<Vec<Vec3>> {
     let way = Ahead::of(from, to)?;
     let len = i64::try_from(way.len).ok()?;
     let [half, front] = hull.half;
-    let mut corners = Vec::new();
-    for b in boxes.iter().filter(|b| in_reach(b, from)) {
+    let at = |ahead: i64, side: i64| {
+        let [x, z] = way.point([ahead, side]);
+        Vec3::new(x, from.y, z)
+    };
+    let wet = |p: Vec3| floating(ground.0, ground.1, p.x, p.z);
+    let (mut near_it, mut corners) = (Vec::new(), Vec::new());
+    for &b in there.boxes.iter().filter(|b| in_reach(b, from)) {
         let ring = b.ring.map(|p| way.lies(p));
+        if within(&ring, 0).is_some_and(|(near, far)| near < len && far > len) {
+            return None; // It lies at `to` itself.
+        }
         let least = |k: usize| ring.iter().map(|p| p[k]).min().unwrap_or(0);
         let most = |k: usize| ring.iter().map(|p| p[k]).max().unwrap_or(0);
-        let (near, far) = (least(0), most(0));
-        if far < -3 * front || near > len + 3 * front {
+        let (near, far, left, right) = (least(0), most(0), least(1), most(1));
+        let past = 8 * front;
+        let aside = ASIDE + 2 * front;
+        if far < -past || near > len + past || right < -aside || left > aside {
             continue;
         }
         let off = half + 2 * CLEAR_BESIDE;
-        for side in [least(1) - off, most(1) + off] {
-            let ends = [
-                near - front - CLEAR_AHEAD,
-                (near + far) / 2,
-                far + front + CLEAR_AHEAD,
-            ];
-            corners.extend(ends.map(|ahead| (side.abs(), ahead, side)));
+        let middle = (near + far) / 2;
+        let ends = [
+            near - front - CLEAR_AHEAD,
+            middle,
+            far + front + CLEAR_AHEAD,
+        ];
+        let by = [left - off, right + off].map(|side| ends.map(|ahead| (side.abs(), ahead, side)));
+        let by = by.concat();
+        // What stands on the land, with no water at it, no hull comes to.
+        let on_land = !wet(at(middle, (left + right) / 2))
+            && !b.ring.iter().any(|&[x, z]| wet(Vec3::new(x, from.y, z)))
+            && !by.iter().any(|&(_, ahead, side)| wet(at(ahead, side)));
+        if on_land {
+            continue;
+        }
+        near_it.push(b);
+        if far >= -3 * front && near <= len + 3 * front {
+            corners.extend(by);
         }
     }
     corners.retain(|(aside, ..)| *aside <= ASIDE);
     corners.sort_unstable();
     corners.dedup();
-    corners.truncate(CORNERS);
-    let mut points = vec![from, Vec3::new(to[0], from.y, to[1])];
-    points.extend((corners.into_iter()).filter_map(|(_, ahead, side)| {
-        let [x, z] = way.point([ahead, side]);
-        floating(ground.0, ground.1, x, z).then_some(Vec3::new(x, from.y, z))
-    }));
-    let apart = |a: Vec3, b: Vec3| {
-        let d = [b.x - a.x, b.z - a.z].map(i128::from);
-        (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+    let all = there;
+    let there = &There {
+        boxes: &near_it,
+        ..*all
     };
-    // By how far it is at least that way, then how far to there; a leg is tried when its turn comes, not before.
-    let mut next = BinaryHeap::from([Reverse((len, 0, 0, 0))]);
+    // Its middle never lies nearer to a box than its side: a corner that does is none.
+    let middle = Hull {
+        half: [half * 7 / 10; 2],
+        wide: half,
+    };
+    let corners = corners.into_iter().map(|(_, ahead, side)| at(ahead, side));
+    let corners = corners.filter(|p| wet(*p) && clear_at(*p, to, middle, there.boxes));
+    let mut points = vec![from, Vec3::new(to[0], from.y, to[1])];
+    points.extend(corners.take(CORNERS));
+    // By how far it is at least that way, then how far to there; a leg is tried when its turn comes, not before, and once
+    // more, that much later, where it would swing.
+    let mut next = BinaryHeap::from([Reverse((len, 0, 0, 0, false))]);
     let mut came: Vec<Option<usize>> = vec![None; points.len()];
-    let (mut tries, mut tried) = (0, 0);
-    while let Some(Reverse((_, gone, k, before))) = next.pop() {
+    while let Some(Reverse((least, gone, k, before, swings))) = next.pop() {
         if came[k].is_some() {
             continue;
         }
         let (here, p) = (points[before], points[k]);
         if k != 0 {
-            let far = apart(here, p);
-            let on = [p.x, p.z];
-            tries += 1;
-            let met = first_box(here, on, hull, boxes);
-            if !clear_at(here, on, hull, boxes)
-                || met.is_some_and(|(_, near)| near < far + front + CLEAR_AHEAD)
-            {
-                if tries >= TRIES {
-                    return None;
+            if spent.0 >= TRIES || spent.1 >= most(len) {
+                return None;
+            }
+            spent.0 += 1;
+            if !swings && !clear_at(here, [p.x, p.z], hull, there.boxes) {
+                if before == 0 && there.berth == Some(here) {
+                    next.push(Reverse((least + SWING, gone + SWING, k, before, true)));
                 }
                 continue;
             }
-            tried += far;
-            if reach_whole(ground, here, on, hull, boxes) != Ok(p) {
-                if tries >= TRIES || tried >= TRIED {
-                    return None;
-                }
+            // Before its berth another may lie nearer than it would stop before one elsewhere.
+            let boxes = match there.berth == Some(p) {
+                true => (there.boats, 0),
+                false => (there.boxes, CLEAR_AHEAD),
+            };
+            if meets(here, p, hull, boxes) {
+                continue;
+            }
+            spent.1 += apart(here, p);
+            if !there.open(ground, (here, p), hull, swings) {
                 continue;
             }
         }
@@ -790,14 +926,20 @@ pub fn among(
                 at = came[at]?;
             }
             legs.reverse();
-            return Some(legs);
+            // By all that lies there, what stands on the land too.
+            let mut here = from;
+            let whole = legs.iter().all(|&p| {
+                let lies = there.berth == Some(here);
+                all.open(ground, (std::mem::replace(&mut here, p), p), hull, lies)
+            });
+            return whole.then_some(legs);
         }
         for (n, &q) in points.iter().enumerate() {
             let far = apart(p, q);
             if came[n].is_none() && far >= SHORT {
                 // Of two as long the one with fewer turns.
                 let gone = gone + far + LANE;
-                next.push(Reverse((gone + apart(q, points[1]), gone, n, k)));
+                next.push(Reverse((gone + apart(q, points[1]), gone, n, k, false)));
             }
         }
     }
@@ -837,16 +979,16 @@ fn off_shore(
 /// How `hull` comes from `from` to `to` round the first of `boxes` it would come to on the straight way there (#11552): the
 /// points it goes through, `to` the last, each leg of it open to all of it ([`reach_whole`]). It turns out early and little
 /// where it has the room, sharply where it lies close before it, to the nearer side first, and farther out where something
-/// else lies there. Beside it are its own oars clear of the other's, by `out`, each of `boxes` with its oars out; where that
-/// is no room, one hull is clear of the other. `None` where nothing is in its way, and where it has no room to go round.
+/// else lies there. Beside it are its own oars clear of the other's; where that is no room, one hull is clear of the other.
+/// `None` where nothing is in its way, and where it has no room to go round.
 pub fn round(
     ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
     from: Vec3,
     to: Xz,
     hull: Hull,
-    boxes: (&[&Solid], &[&Solid]),
+    there: &There<'_>,
 ) -> Option<Vec<Vec3>> {
-    by(ground, from, to, hull, boxes, true)
+    by(ground, from, to, hull, there, true)
 }
 
 /// [`round`], or, not the `whole` way, only as far as past that box, where nothing keeps it from turning toward `to` again:
@@ -856,9 +998,10 @@ fn by(
     from: Vec3,
     to: Xz,
     hull: Hull,
-    (boxes, out): (&[&Solid], &[&Solid]),
+    there: &There<'_>,
     whole: bool,
 ) -> Option<Vec<Vec3>> {
+    let There { boxes, out, .. } = *there;
     let way = Ahead::of(from, to)?;
     let (n, _) = first_box(from, to, hull, boxes)?;
     let [half, front] = hull.half;
@@ -891,12 +1034,9 @@ fn by(
         let [x, z] = way.point(p);
         Vec3::new(x, from.y, z)
     };
-    // Where it turns, its ends swing: it has the room for that too, but for what it lies against already.
+    // Where it turns, its ends swing: it has the room for that too, but for the jetty or the bank it lies against already.
     let lies = !clear_at(from, to, hull, boxes);
-    let leg = |here: Vec3, p: Vec3| {
-        (lies && here == from || clear_at(here, [p.x, p.z], hull, boxes))
-            && reach_whole(ground, here, [p.x, p.z], hull, boxes) == Ok(p)
-    };
+    let leg = |here: Vec3, p: Vec3| there.open(ground, (here, p), hull, lies && here == from);
     let open = |legs: &[Vec3]| {
         let mut here = from;
         legs.iter()
@@ -988,7 +1128,8 @@ pub fn reach_whole(
             at = next;
         }
     }
-    if let Some((n, near)) = first_box(from, to, hull, boxes)
+    let room = far.0 + front + CLEAR_AHEAD;
+    if let Some((n, near)) = first_before(from, to, hull, boxes, Some(room))
         && near - front - CLEAR_AHEAD < far.0
     {
         far = (near - front - CLEAR_AHEAD, Shut::Box(n));
@@ -1445,7 +1586,7 @@ mod tests {
         let (lake, to) = (water(40 * m), [50 * m, 20 * m]);
         let goes = |w: &Water, from: Vec3, to: Xz, boxes: &[&Solid]| {
             let ground = (std::slice::from_ref(w), None, None);
-            let legs = round(ground, from, to, hull, (boxes, boxes))?;
+            let legs = round(ground, from, to, hull, &all_boats(boxes, boxes))?;
             let mut here = from;
             for &p in &legs {
                 assert_eq!(first_met(here, p, hull, boxes), None, "{here:?} {legs:?}");
@@ -1514,7 +1655,8 @@ mod tests {
             let w = water(wide);
             let ground = (std::slice::from_ref(&w), None, None);
             let (from, to) = (Vec3::new(5 * m, m, 1_500_000), [50 * m, 1_500_000]);
-            let legs = round(ground, from, to, oars, (&[&moored], &[&out])).expect("by it");
+            let legs =
+                round(ground, from, to, oars, &all_boats(&[&moored], &[&out])).expect("by it");
             let off = legs.iter().map(|p| p.z).max();
             assert_eq!(off, Some(middle + 200_000), "{wide}: {legs:?}");
         }
@@ -1522,7 +1664,7 @@ mod tests {
         // All of its way: round one after the other, those that lie close behind each other too.
         let go = |w: &Water, from: Vec3, to: Xz, boxes: &[&Solid]| {
             let ground = (std::slice::from_ref(w), None, None);
-            through(ground, from, to, hull, (boxes, boxes))
+            through(ground, from, to, hull, &all_boats(boxes, boxes))
         };
         let start = Vec3::new(5 * m, m, 20 * m);
         for apart in [m, 5 * m, 8 * m, 12 * m] {
@@ -1594,20 +1736,44 @@ mod tests {
             ring,
             line: Vec::new(),
             width: 0,
-            level: 0,
+            level: m,
         };
-        let lies = |[x, z]: Xz, hull| takes_up(Vec3::new(x, 0, z), [x, z + m], 0, hull).unwrap();
-        let come = |w: &Water, from: Xz, to: Xz, hull: Hull, boxes: &[&Solid]| {
-            let from = Vec3::new(from[0], 0, from[1]);
-            let ground = (std::slice::from_ref(w), None, None);
-            let (legs, shut) = through(ground, from, to, hull, (boxes, boxes)).ok()?;
+        let lies = |[x, z]: Xz, hull| takes_up(Vec3::new(x, m, z), [x, z + m], 0, hull).unwrap();
+        // Where it turns it is clear of every boat, and of the jetties too but for its own as it leaves its berth; and it goes
+        // through nothing.
+        let clear = |from: Vec3, legs: &[Vec3], hull: Hull, there: &There<'_>| {
             let mut here = from;
-            for &p in &legs {
-                assert_eq!(first_met(here, p, hull, boxes), None, "{here:?} {legs:?}");
-                assert!(clear_at(here, [p.x, p.z], hull, boxes), "{here:?} {legs:?}");
+            for &p in legs {
+                let of = |at: Vec3| match there.berth == Some(at) {
+                    true => there.boats,
+                    false => there.boxes,
+                };
+                assert_eq!(first_met(here, p, hull, of(p)), None, "{here:?} {legs:?}");
+                assert!(
+                    clear_at(here, [p.x, p.z], hull, of(here)),
+                    "{here:?} {legs:?}"
+                );
                 here = p;
             }
-            (shut.is_none() && [here.x, here.z] == to).then_some(legs)
+        };
+        let at = |[x, z]: Xz| Vec3::new(x, m, z);
+        let come = |w: &Water, from: Xz, to: Xz, hull: Hull, there: &There<'_>| {
+            let ground = (std::slice::from_ref(w), None, None);
+            let (legs, shut) = through(ground, at(from), to, hull, there).ok()?;
+            let legs = (shut.is_none() && legs.last() == Some(&at(to))).then_some(legs)?;
+            clear(at(from), &legs, hull, there);
+            Some(legs)
+        };
+        // Into its berth, which lies at `to`.
+        let home = |w: &Water, from: Xz, to: Xz, hull: Hull, there: &There<'_>| {
+            let ground = (std::slice::from_ref(w), None, None);
+            let there = There {
+                berth: Some(at(to)),
+                ..*there
+            };
+            let legs = among(ground, at(from), to, hull, &there)?;
+            clear(at(from), &legs, hull, &there);
+            Some(legs)
         };
         // Eden's marina: two pontoons 2 m wide that end at z 27 m, three boats behind each other at one side of the first.
         let k = 1_000;
@@ -1639,18 +1805,85 @@ mod tests {
             [9_600 * k, 29_500 * k],
             [18_400 * k, 29_500 * k],
         ];
+        let jetty = Hull {
+            half: [m, 13_500 * k],
+            wide: m,
+        };
+        let jetties = [14, 26].map(|x| lies([x * m, 13_500 * k], jetty));
+        let jetties: Vec<&Solid> = jetties.iter().collect();
         for (n, &from) in berths.iter().enumerate() {
             let others: Vec<Solid> = (berths.iter().enumerate())
                 .filter(|(o, _)| *o != n)
                 .map(|(_, at)| lies(*at, sail))
                 .collect();
             let boxes: Vec<&Solid> = others.iter().collect();
-            for far in [35 * m, 60 * m] {
-                let way = come(&marina, from, [from[0], far], sail, &boxes);
+            let with: Vec<&Solid> = boxes.iter().chain(&jetties).copied().collect();
+            for (far, all) in [(35, &with), (60, &with), (35, &boxes), (60, &boxes)] {
+                let there = There {
+                    berth: Some(at(from)),
+                    boats: &boxes,
+                    ..all_boats(all, all)
+                };
+                let off = [from[0], far * m];
+                let way = come(&marina, from, off, sail, &there);
                 println!("berth {n} to {far}: {way:?}");
                 assert!(way.is_some(), "berth {n} to {far}");
+                let way = home(&marina, off, from, sail, &there);
+                println!("berth {n} from {far}: {way:?}");
+                assert!(way.is_some(), "berth {n} from {far}");
+            }
+            // Out on the water it swings over nothing: the first there has no room between its jetty and the boat before it.
+            if n == 0 {
+                let there = all_boats(&with, &with);
+                let way = come(&marina, from, [from[0], 60 * m], sail, &there);
+                assert_eq!(way, None, "it is not at its berth");
             }
         }
+        // Side by side with another boat, one across before both: its stern never swings into the one beside it.
+        let lake = water(vec![[0, 0], [40 * m, 0], [40 * m, 90 * m], [0, 90 * m]]);
+        for (gap, some) in [(50, Some(false)), (300, None), (1_000, Some(true))] {
+            let from = [8_200 * k - gap * k, 20 * m];
+            let across = takes_up(at([10 * m, 28 * m]), [12 * m, 28 * m], 0, sail).unwrap();
+            let beside = lies([10 * m, 20 * m], sail);
+            let boats = [&beside, &across];
+            let there = There {
+                berth: Some(at(from)),
+                ..all_boats(&boats, &boats)
+            };
+            let way = come(&lake, from, [12 * m, 50 * m], sail, &there);
+            println!("{gap} mm beside another: {way:?}");
+            assert!(some.is_none_or(|some| some == way.is_some()), "{gap} mm");
+        }
+        // A long way with many boats about it, to a place that is shut in: it gives up when it has spent what it may.
+        let sea = water(vec![
+            [0, 0],
+            [80 * m, 0],
+            [80 * m, 1_300 * m],
+            [0, 1_300 * m],
+        ]);
+        let (from, to) = ([40 * m, 10 * m], [40 * m, 1_190 * m]);
+        let round_it = Hull {
+            half: [m, 7 * m],
+            wide: m,
+        };
+        let rows = (2..58).flat_map(|z| [28, 36, 44, 52].map(|x| [x * m, z * 20 * m]));
+        let mut all: Vec<Solid> = rows.map(|p| lies(p, sail)).collect();
+        for e in [-6 * m, 6 * m] {
+            all.push(lies([to[0] + e, to[1]], round_it));
+            let across = at([to[0], to[1] + e]);
+            all.push(takes_up(across, [to[0] + m, to[1] + e], 0, round_it).unwrap());
+        }
+        let all: Vec<&Solid> = all.iter().collect();
+        let (mut spent, len) = ((0, 0), to[1] - from[1]);
+        let ground = (std::slice::from_ref(&sea), None, None);
+        let there = all_boats(&all, &all);
+        assert_eq!(search(ground, at(from), to, sail, &there, &mut spent), None);
+        println!("shut in, {} boats: {spent:?} spent", all.len());
+        assert!(spent.0 == TRIES || spent.1 >= most(len), "{spent:?}");
+        assert!(
+            spent.0 <= TRIES && spent.1 < most(len) + 2 * len,
+            "{spent:?}"
+        );
         // Eden's canal, 4.78 m of it afloat.
         let canal = water(vec![
             [0, -40 * m],
@@ -1669,23 +1902,42 @@ mod tests {
             lies([3_690 * k, 42 * m], small),
         ];
         let boxes: Vec<&Solid> = there.iter().collect();
+        let there = all_boats(&boxes, &boxes);
         for z in [-7, 1, 4] {
             let way = come(
                 &canal,
                 [2_390 * k, z * m],
                 [2_390 * k, 42 * m],
                 canoe,
-                &boxes,
+                &there,
             );
             println!("the canoe from {z}: {way:?}");
             assert!(way.is_some(), "the canoe from {z}");
         }
         // The long one has no room by the one in the middle, on neither side.
-        let by = [&there[0]];
-        assert_eq!(
-            come(&canal, [1_090 * k, 32 * m], [1_090 * k, -16 * m], long, &by),
-            None
+        let by = [boxes[0]];
+        let there = all_boats(&by, &by);
+        let way = come(
+            &canal,
+            [1_090 * k, 32 * m],
+            [1_090 * k, -16 * m],
+            long,
+            &there,
         );
+        assert_eq!(way, None);
+        // Home to a berth along the bank, with less water beside it than any other leg needs: as it goes out of it.
+        let berths = [
+            lies([640 * k, 12 * m], small),
+            lies([1_090 * k, 23 * m], long),
+            lies([4_140 * k, 42 * m], small),
+        ];
+        let boxes: Vec<&Solid> = berths.iter().collect();
+        let there = all_boats(&boxes, &boxes);
+        for z in [-7, 4, 7] {
+            let way = home(&canal, [390 * k, z * m], [390 * k, 42 * m], canoe, &there);
+            println!("the canoe home from {z}: {way:?}");
+            assert!(way.is_some(), "the canoe home from {z}");
+        }
     }
 
     /// #11552: a steer's wake holds the points of its way round what lay there. What it has come through of them is what it goes
@@ -1770,11 +2022,63 @@ mod tests {
         assert_eq!(later, at(6, 0), "10 s after its stop's half minute");
     }
 
+    /// `boxes` are boats that lie about one that is not at its berth.
+    fn all_boats<'a>(boxes: &'a [&'a Solid], out: &'a [&'a Solid]) -> There<'a> {
+        There {
+            boxes,
+            out,
+            boats: boxes,
+            berth: None,
+        }
+    }
+
     /// Whether `hull` meets one of `boxes` before its front has come to `to`.
     fn first_met(from: Vec3, to: Vec3, hull: Hull, boxes: &[&Solid]) -> Option<usize> {
         let (n, near) = first_box(from, [to.x, to.z], hull, boxes)?;
         let d = [to.x - from.x, to.z - from.z].map(i128::from);
         let len = (d[0] * d[0] + d[1] * d[1]).isqrt() as i64;
         (near < len + hull.half[1]).then_some(n)
+    }
+
+    /// #11552: of a town's many boxes only those by the way are looked at, and what is said is what a look at all of them says.
+    #[test]
+    fn the_boxes_by_a_way_say_what_all_of_a_town_say() {
+        let m = 1_000_000;
+        let mut seed = 7_i64;
+        let mut any = |least: i64, most: i64| {
+            seed = (seed * 48_271) % 2_147_483_647;
+            least + seed % (most - least)
+        };
+        let boxes: Vec<Solid> = (0..250)
+            .map(|_| {
+                let at = Vec3::new(any(-60 * m, 60 * m), 0, any(-60 * m, 60 * m));
+                let to = [at.x + any(-m, m), at.z + any(1, m)];
+                let (wide, front) = (any(m / 5, 3 * m), any(m / 5, 8 * m));
+                let half = [wide, front];
+                takes_up(at, to, 0, Hull { half, wide }).unwrap()
+            })
+            .collect();
+        let boxes: Vec<&Solid> = boxes.iter().collect();
+        let hull = Hull {
+            half: [700_000, 2_100_000],
+            wide: 1_200_000,
+        };
+        let (mut met, mut clear) = (0, 0);
+        for _ in 0..2_000 {
+            let from = Vec3::new(any(-50 * m, 50 * m), 0, any(-50 * m, 50 * m));
+            let to = [any(-50 * m, 50 * m), any(-50 * m, 50 * m)];
+            let room = any(0, 80 * m);
+            let all = first_box(from, to, hull, &boxes).filter(|(_, near)| *near < room);
+            let near = first_before(from, to, hull, &boxes, Some(room));
+            assert_eq!(near.filter(|(_, near)| *near < room), all);
+            met += usize::from(all.is_some());
+            let way = Ahead::of(from, to).unwrap();
+            let lies = |b: &&Solid| within(&b.ring.map(|p| way.lies(p)), hull.half[0]);
+            let free = !(boxes.iter().filter_map(lies))
+                .any(|(a, b)| a < hull.half[1] && b > -hull.half[1]);
+            assert_eq!(clear_at(from, to, hull, &boxes), free);
+            clear += usize::from(free);
+        }
+        assert!(met > 200 && clear > 200, "both are met: {met} {clear}");
     }
 }

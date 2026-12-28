@@ -599,7 +599,9 @@ once (`carrier:land`), and returns to its mooring the way it came. A restart cha
 `v2/crates/worldd/src/hulls/gives_way.rs`), on its own round too: it goes round one that lies in its way, seen 12 s ahead, and
 stands and waits for one that comes across. The oars of both are clear of each other (`bounds_mm`) where they have the room, their
 hulls (`solids_mm`) always. Where two wait for each other with no room to pass, the one on its way out goes home as it came after
-20 s; before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
+20 s; where both are on their way home, the one with less far to go back does so after 40 s, however far it is to the first
+place where the other can come by, and goes on home from there. Where neither has such a place, whoever sits in them is told
+so. Before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
 Whoever sits in it is told what it waits for as it stands there, and what it does as it goes on (`souls:way-waiting`,
 [#11671](https://github.com/soulsimulation/soulsimulation/issues/11671)).
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),

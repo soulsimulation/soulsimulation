@@ -1064,3 +1064,40 @@ fn a_wader_has_a_place_past_a_taken_stand_point_on_the_shore() {
     let legs = view.plan(&b, ground, at).expect("a way there");
     assert!(legs.last().is_some_and(|l| l.to == at), "{legs:?}");
 }
+
+/// Whoever gets up is set down only on the surface asked here (`slots::Footing::stand`: a step off, a climb out, a place
+/// beside a taken one), and that is the dry ground: never water, and never the wading ground of a shallow shore.
+#[test]
+fn nobody_gets_up_into_shallow_water() {
+    use sim::mover::Floors;
+    let build = sim::slots::STANDARD_BUILD;
+    for pond in [Pond::Shallow, Pond::Bowl] {
+        let (mut t, _) = walkers(world(pond), TICK);
+        let ground = t.ground;
+        t.allow(common::id(6), ALL);
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let floor = &t.for_build(build).expect("a standard body's floors")[&ground];
+        let (mut dry, mut wet) = (0, 0);
+        for i in 0..160 {
+            for j in 0..160 {
+                let p = Vec3::new(i * 100_000 + 50_000, 0, j * 100_000 + 50_000);
+                let turn = replica::pose::Quat::IDENTITY;
+                // Where it is set down, not where it was asked: at the water's edge the two could differ.
+                if let Ok(b) = floor.place_built(common::id(6), frame, p, turn, build) {
+                    let at = b.pose.position;
+                    assert!(
+                        !t.wet(ground, at),
+                        "{pond:?}: set down in the water at {at:?}"
+                    );
+                    dry += 1;
+                }
+                wet += i32::from(t.wet(ground, p));
+            }
+        }
+        println!("{pond:?}: {dry} points to stand on, {wet} over water or wading ground");
+        assert!(dry > 1_000 && wet > 5_000, "{pond:?}: {dry} dry, {wet} wet");
+    }
+}
