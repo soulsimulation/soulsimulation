@@ -411,7 +411,8 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+on two legs of their own, `v2-worldd-nightly` and `v2-worldd-nightly-storeys`, which only those runs have and which
+share them, each test on one): on the first, among others, the joined build of a bay
 in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
 leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
