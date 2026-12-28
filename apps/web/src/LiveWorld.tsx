@@ -165,6 +165,7 @@ import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import { thingTarget } from './v2-engine/thing-facts.ts';
 import { WorldBroadcast, directed, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';import { staysOnArrival } from './camera/broadcast-opening.ts';
+import { largeFirst } from './large-first.ts';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
@@ -463,6 +464,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // Far plane covers the whole ±900 m terrain from anywhere in Eden: a nearer far plane slices the distant
     // ranges and the slice moves with the camera (ridges seemed to rise and recede). Depth precision is set by near.
     const camera = (adopted?.camera as THREE.PerspectiveCamera|undefined) ?? new THREE.PerspectiveCamera(45, 1, 0.1, 2400);
+    renderer.setOpaqueSort(largeFirst(renderer,scene,camera));
     const followView=new WorldFollow();
     // #1317: ?camtrace loads the camera trace (its own chunk); without it this is one null check a frame.
     let camTrace:import('./camera-trace.ts').CameraTrace|null=null;
