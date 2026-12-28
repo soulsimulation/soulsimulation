@@ -64,24 +64,24 @@
 .dialogue-popping-private::before{content:'';position:absolute;inset:0;border:1.5px dashed var(--thread);border-radius:9px;pointer-events:none}
 .dialogue-popping::after{content:'';position:absolute;left:50%;top:100%;margin-left:-5px;border:5px solid transparent;border-top-color:rgba(16,18,16,.8);border-bottom:0}
 .dialogue-popup{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;width:max-content;max-width:240px;margin-top:1px;
- white-space:normal;overflow-wrap:anywhere;font:13.5px/1.34 system-ui,sans-serif;font-weight:400;color:#f4f4ee;cursor:pointer;transition:opacity .5s ease}
+ white-space:normal;overflow-wrap:anywhere;font:13.5px/1.34 system-ui,sans-serif;font-weight:400;color:#f4f4ee;cursor:pointer}
 .dialogue-popup[hidden]{display:none}
 .dialogue-popup.in{animation:dlg-pop-in .22s ease-out}
-.dialogue-popup.fading{opacity:0}
+.world-speech-bubble:has(>.dialogue-popup.fading:not([hidden])){opacity:0;transition:margin .2s ease-out,opacity .5s ease}  /* the card with its words: no dark bar is left standing */
 .dialogue-popup:focus-visible{outline:2px solid var(--thread);outline-offset:2px;border-radius:3px}
 @keyframes dlg-pop-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.dialogue-popup.in{animation:none}.dialogue-popup{transition:none}}
+@media (prefers-reduced-motion:reduce){.dialogue-popup.in{animation:none}}
 /* Phones (lane phones, V4): read without zooming. Speech at 14px over three lines, name tags at 13px; both stay within
  * about two thirds of a 390px screen so the label packing can still keep them apart. */
 @media (max-width:700px){.dialogue-popping{max-width:min(262px,72vw)!important;padding:5px 10px 7px!important}.dialogue-popup{max-width:min(242px,66vw);font-size:14px;line-height:1.36;-webkit-line-clamp:3}
  .world-name-tag{font-size:13px!important;padding:3px 9px 4px!important;border-radius:7px!important}}
 
 /* Nearby group markers and Soul-scoped threads. */
-.conversation-marker{position:absolute;z-index:3;transform:translate(-50%,-100%);width:38px;height:38px;padding:6px;border-radius:50%;background:var(--panel,#fff);border:1px solid var(--thread);box-shadow:0 2px 8px #0003;color:var(--thread);cursor:pointer}
+.human-world .conversation-marker{position:absolute;z-index:3;transform:translate(-50%,-100%);width:38px;height:38px;min-height:0;padding:6px;border-radius:50%;background:var(--panel,#fff);border:1px solid var(--thread);box-shadow:0 2px 8px #0003;color:var(--thread);cursor:pointer}
 .conversation-marker svg{display:block;width:24px;height:24px}.conversation-marker circle{fill:var(--panel,#fff)}
 .conversation-marker:hover,.conversation-marker:focus-visible{outline:2px solid var(--thread);outline-offset:3px}
 .dialogue-dock.contextual{z-index:5;left:calc(12px + var(--sa-l));bottom:auto}.dlg-empty{padding:16px;color:var(--muted)}
-@media(max-width:700px){.dialogue-dock.contextual{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));width:auto;max-width:none}.conversation-marker{width:36px;height:36px;padding:5px}}
+@media(max-width:700px){.dialogue-dock.contextual{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));width:auto;max-width:none}.human-world .conversation-marker{width:36px;height:36px;padding:5px}}
 /* CONV-UI: the selected Soul's threads inside its card (a slot in SoulCard), not a floating panel */
 .soul-card-thread:empty{display:none}
 .soul-card-thread{margin:0 0 12px}
@@ -89,4 +89,4 @@
 .dialogue-dock.dlg-card .dlg-thread{padding:6px 8px 4px}
 /* words raised clear of others and of the Build bar, and a conversation's button aside of them: Subtitles.tsx, useWordsApart */
 .world-speech-bubble,.conversation-marker{transition:margin .2s ease-out}
-@media (prefers-reduced-motion:reduce){.world-speech-bubble,.conversation-marker{transition:none}}
+@media (prefers-reduced-motion:reduce){.world-speech-bubble,.world-speech-bubble:has(>.dialogue-popup.fading:not([hidden])),.conversation-marker{transition:none}}
