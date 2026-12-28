@@ -76,7 +76,7 @@ use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
-use crate::walk::town::{Found, Plans, Town, View};
+use crate::walk::town::{Bystander, Found, Plans, Town, View};
 use crate::walk::{Leg, Mark, World, node_of};
 
 /// The N lane's answers to T9's closed list of geometry questions, asked for `body`.
@@ -846,6 +846,13 @@ fn landing_free(
             .all(|&(o, n, p)| o == body || n != node || apart(p))
 }
 
+/// Whether `p` lies between the two corners of the end `a` to `b`, on the plan and along it.
+fn between((a, b): (Vec3, Vec3), p: Vec3) -> bool {
+    let (ex, ez) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let t = i128::from(p.x - a.x) * ex + i128::from(p.z - a.z) * ez;
+    (0..=ex * ex + ez * ez).contains(&t)
+}
+
 /// The other spots along `link`'s far end that `track` could land `body` on (#6263, and #7549 for any link), nearest the end's middle first,
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
@@ -870,12 +877,14 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
         return Vec::new();
     }
     let here = crate::walk::node_of(body);
+    // Beside one who stays the crossing lands off the middle already (#11082): never past a corner of the end.
+    let end = (links.end_on(link, track.to)).filter(|&end| between(end, last));
     (1..)
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
         .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
-        .filter(|&q| links.stands(body, track.to, q))
+        .filter(|&q| end.is_none_or(|end| between(end, q)) && links.stands(body, track.to, q))
         .filter_map(|q| match track.arrive {
             None => Some(EndSpot { stand: q, line: q }),
             Some(_) => links
@@ -917,6 +926,9 @@ pub struct Runner {
     /// The bodies held in a place (a seat, a bed) since their spot was granted (#7640): off that spot, never settled
     /// on it again until a new one is granted.
     left_spot: BTreeSet<Id>,
+    /// The bodies whose run ended while it waited for a link (#11357): its owner lets in none of them, and those at its
+    /// other end wait for none of them.
+    stopped: BTreeSet<Id>,
     /// The actual planner's route metrics, bound to the body and its current order (C29).
     route_metrics: BTreeMap<Id, (Id, crate::walk::town::RouteMetrics)>,
     /// The last tick's refusals, each of one body (the tick went on for the others), in the order they came; each
@@ -1688,6 +1700,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            stopped: BTreeSet::new(),
             in_place: BTreeSet::new(),
             tick,
             now: 0,
@@ -1730,6 +1743,7 @@ impl Runner {
     pub fn forget(&mut self, body: Id) {
         self.routes.remove(&body);
         self.route_metrics.remove(&body);
+        self.stopped.remove(&body);
     }
 
     /// Adds a body of `family`, standing as the mover placed it, and runs `skill` on it.
@@ -1875,6 +1889,7 @@ impl Runner {
         let partners = &self.place_partners;
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
+        let stopped = &self.stopped;
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| {
             // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
             // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
@@ -1901,7 +1916,7 @@ impl Runner {
                 who: b.id,
                 node: node_of(b),
                 at: b.pose.position,
-                waiting: waiting(fields.get(&b.id)),
+                waiting: waiting(fields.get(&b.id)).filter(|_| !stopped.contains(&b.id)),
                 crossing: controller.carrying(b.id),
                 carried: controller.carried(b.id),
                 staying: staying.contains(&b.id),
@@ -1921,6 +1936,25 @@ impl Runner {
                 place_partner: partners.get(&b.id).copied(),
             }
         })
+    }
+
+    /// #11082: who stands at rest on the floors of things, while one of them stays there by its own order: a step between
+    /// two such floors is crossed beside them ([`Town::stood`]). Nothing is read while nobody stays on one.
+    fn at_rest_on_floors(&self, ground: Id) -> Vec<Bystander> {
+        let on = |who: Id| {
+            let b = self.controller.body(who)?;
+            let rests = b.linear == Vec3::ZERO && !self.controller.carried(who);
+            (rests && b.pose.frame.slot.is_none() && node_of(b) != ground).then(|| Bystander {
+                who,
+                on: node_of(b),
+                at: b.pose.position,
+                stays: self.staying.contains(&who),
+            })
+        };
+        if !self.staying.iter().any(|who| on(*who).is_some()) {
+            return Vec::new();
+        }
+        self.controller.ids().filter_map(on).collect()
     }
 
     /// Whether a running walk on `who` still waits for its place: none granted, and not carried by the world's own rule
@@ -1992,6 +2026,7 @@ impl Runner {
         if let Some(k) = self.runs.iter().position(|r| r.body == body) {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
+            self.waits_no_more(body);
         }
         self.gives_way_no_more(body);
         self.asks.remove(&body);
@@ -2007,11 +2042,20 @@ impl Runner {
         }
     }
 
+    /// `body`'s run has ended: a link it waited for lets it in no more (#11357). The mark of that stays: others pass it as
+    /// before, closer than one at rest. With no run of its own the mark is a form's walk's, which still goes there.
+    fn waits_no_more(&mut self, body: Id) {
+        if waiting(self.fields.get(&body)).is_some() {
+            self.stopped.insert(body);
+        }
+    }
+
     /// `body` stays where it is by its own order: its run, if any, ends unrecorded.
     pub fn stay(&mut self, body: Id) {
         if let Some(k) = self.runs.iter().position(|r| r.body == body) {
             let r = self.runs.remove(k);
             let _ = self.controller.release(body, r.driver);
+            self.waits_no_more(body);
         }
         self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
@@ -2023,6 +2067,7 @@ impl Runner {
     /// waiting mark, the body it gave way to, the shoulder turn and a last walk's end short of its goal (`F_SHORT`,
     /// A2-4).
     fn clear_marks(&mut self, body: Id) {
+        self.stopped.remove(&body);
         if let Some(f) = self.fields.get_mut(&body) {
             f.remove(&F_ROUTE);
             f.remove(&F_WAITING);
@@ -2222,6 +2267,11 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` takes part in an activity now, as the world last said ([`Runner::activity_memberships`]).
+    pub fn with_others(&self, body: Id) -> bool {
+        self.activity_memberships.contains_key(&body)
+    }
+
     /// Whether `body` holds another body now, as the world last said ([`Runner::holding_each_other`]).
     pub fn holds_another(&self, body: Id) -> bool {
         self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
@@ -2373,6 +2423,7 @@ impl Runner {
         self.reground(town);
         self.leave_spots_for_places();
         let at = self.now + self.tick;
+        town.stood = self.at_rest_on_floors(town.ground);
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
         // tables are its own (K18b).
@@ -2543,6 +2594,7 @@ impl Runner {
             }
             self.route_metrics.remove(who);
             self.gives_way_no_more(*who);
+            self.waits_no_more(*who);
             // A walk that ended short of its granted spot, as near as the crowd allows, never stood on it: the spot is
             // released (its ask goes), and the body is not settled (A2-4). One that arrived on an overflow point round
             // a crowded target keeps it, and ends as near as the crowd allows too (A2-5).
@@ -2615,5 +2667,76 @@ impl Runner {
             Some(r) => Err(r),
             None => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::pose::{Frame, Pose, Support};
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    /// A step 1.3 m wide onto a floor that goes on past both its corners.
+    struct Wide;
+
+    impl Links for Wide {
+        fn track(&mut self, _: &Moved, _: Id, _: i64, _: Micros) -> Result<Option<Track>, Refusal> {
+            Ok(None)
+        }
+        fn end_room(&self, _: Id, _: Id) -> Option<i64> {
+            Some(650_000)
+        }
+        fn end_on(&self, _: Id, _: Id) -> Option<(Vec3, Vec3)> {
+            let at = |x| Vec3::new(x, 0, 300_000);
+            Some((at(650_000), at(-650_000)))
+        }
+        fn line_point(&self, _: Id, _: Id, at: Vec3) -> Option<Vec3> {
+            Some(at)
+        }
+        fn stands(&self, _: &Moved, _: Id, _: Vec3) -> bool {
+            true
+        }
+    }
+
+    /// #11082: a crossing beside one who stays lands off the middle already. The other spots it may land on are counted
+    /// from there, and none of them is past a corner of the end.
+    #[test]
+    fn i11082_no_other_spot_to_land_on_is_past_a_corner_of_the_end() {
+        let node = id(1);
+        let body = Moved {
+            height_mm: 1_700,
+            id: id(2),
+            pose: Pose {
+                frame: Frame { node, slot: None },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: node,
+                    height: 0,
+                },
+            },
+            linear: Vec3::ZERO,
+            piece: 0,
+            tri: 0,
+        };
+        let spots = |x: i64| -> Vec<i64> {
+            let at = Vec3::new(x, 0, 300_000);
+            let track = Track {
+                link: Some(id(3)),
+                line: vec![Vec3::new(x, 0, -300_000), at],
+                speed: 1_400_000,
+                to: id(4),
+                arrive: Some(at),
+                hold: true,
+            };
+            let along = along_end(&Wide, &body, id(3), &track);
+            along.iter().map(|s| s.stand.x).collect()
+        };
+        assert_eq!(spots(0), [-315_000, 315_000, -630_000, 630_000]);
+        assert_eq!(spots(325_000), [10_000, 640_000, -305_000]);
+        assert_eq!(spots(-325_000), [-640_000, -10_000, 305_000]);
     }
 }
