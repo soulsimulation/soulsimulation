@@ -77,6 +77,8 @@ struct Variant {
     /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
     /// to the second, into that crew's way, stays there for a minute and goes (#9242).
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
+    /// The part must not be left where the crew stands with it: they keep it in hand and the build says why (#9242).
+    kept_in_hand: bool,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
     /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes,
@@ -138,6 +140,7 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     walks_in: None,
+    kept_in_hand: false,
     onlookers: false,
     within: None,
     in_the_way: false,
@@ -443,12 +446,16 @@ fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_goin
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
 /// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
-/// 30 s.
+/// 30 s: not where the crew stands with it, on the build's own beams, for nobody would get to its ends again there.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
-    let v = Variant { walks_in, ..PLAIN };
+    let v = Variant {
+        walks_in,
+        kept_in_hand: true,
+        ..PLAIN
+    };
     run("somebody walks into the way", "v11", v);
 }
 
@@ -521,12 +528,10 @@ fn variant_12_two_stand_by_one_end_of_the_plan_for_two_minutes() {
     run("two at one end", "v12in1", Variant { within, ..PLAIN });
 }
 
-/// Two gaps: the first frame, set aside for them, lies where the second one's holder or its next carrier must stand. Once
-/// they have gone the second goes up, and with 1 of 13 parts in, the build stands still. It says so for good: here that
-/// a carrier can't reach its working place, and which one; at the side, that the holder stands where the frame would be
-/// lifted from.
+/// By the other end there is nothing but the build's own stock to lay the frame on, so high that nobody would get to its
+/// ends again: the crew keeps it in hand, says why, and lays it on bare ground farther off.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_stand_by_the_other_end_of_the_plan_for_two_minutes() {
     let within = Some([(-350, 2_000), (350, 2_000)]);
     run(
@@ -536,11 +541,36 @@ fn variant_12_two_stand_by_the_other_end_of_the_plan_for_two_minutes() {
     );
 }
 
+/// By the side the frame would lie over the place where the other is to stand: held there, that one's holder could not let
+/// go of it until it is braced, nor could this one be lifted from beneath them.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_stand_at_the_side_of_the_plan_for_two_minutes() {
     let within = Some([(-900, -700), (-900, 700)]);
     run("two at the side", "v12in3", Variant { within, ..PLAIN });
+}
+
+/// ... and with nobody there at all, the first frame lying from the start with one end where the second is to stand.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_one_frame_lies_where_the_other_is_to_stand() {
+    let stock = Stock::But("frame_1", 0, -3_240);
+    run(
+        "one frame on the other's place",
+        "v12on",
+        Variant { stock, ..PLAIN },
+    );
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_two_stand_at_its_side_for_two_minutes() {
+    let v = Variant {
+        plan: SHADE,
+        within: Some([(-900, -700), (-900, 700)]),
+        ..PLAIN
+    };
+    run("two at the shade's side", "vsh4", v);
 }
 
 #[test]
@@ -1208,6 +1238,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let (mut asked, mut stay): (Vec<usize>, Vec<usize>) = Default::default();
     // Whether the build has named one of them in what it waits for.
     let mut said_who = false;
+    // Whether the build has said why a part is kept in hand (#9242).
+    let mut kept = false;
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -1721,6 +1753,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             }
         }
         said_who |= [4, 5].iter().any(|&k| reason.contains(&show(bodies[k])));
+        kept |= reason.starts_with("member.part-not-left");
         if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
             stayers = None;
             for (at, k) in came.into_iter().flatten().zip([4, 5]) {
@@ -1935,6 +1968,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     if stayers.is_some_and(moved) {
         row.faults
             .push("one who said that it stays was moved".into());
+    }
+    if v.kept_in_hand && !kept {
+        row.faults
+            .push("nothing said why the part is kept in hand".into());
     }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
