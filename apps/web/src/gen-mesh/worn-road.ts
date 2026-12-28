@@ -24,7 +24,7 @@ float roadPlate(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0
 `;
 const COLOUR = /* glsl */`
 {
-  vec2 at = vRoadAt.xz; float m = length(fwidth(at)) * 0.7, wear = uOldRoad.w, near = 1.0 - smoothstep(0.03, 0.16, m), crumb = 1.0 - smoothstep(0.012, 0.04, m); // a crumb a point or two wide would be a speck, not a grain
+  vec2 at = vRoadAt.xz; float m = length(fwidth(at)) * 0.7, wear = uOldRoad.w, near = 1.0 - smoothstep(0.03, 0.16, m), crumb = 1.0 - smoothstep(0.02, 0.07, m); // a crumb a point or two wide would be a speck, not a grain
   float broad = roadNoise(at, 13.0, m), mid = roadNoise(at + 40.0, 2.9, m), small = roadNoise(at + 9.0, 0.62, m), grit = roadNoise(at, 0.05, m) * 0.5 + roadNoise(at + 3.0, 0.017, m) * 0.5;
   // its edge has broken off here and there
   float lost = wear * (0.9 * roadNoise(at + 70.0, 1.7, m) + 0.35 * small + 0.3 * crumb * (roadNoise(at + 44.0, 0.13, m) - 0.5) - 0.2); if (vRoadIn < lost) discard;
@@ -51,10 +51,10 @@ const COLOUR = /* glsl */`
   // and here and there a stretch nearly gone under it. It ends in crumbs, never in a haze: seen from above a little dust lies over all, and the streets stay darker than the land
   float under = smoothstep(0.5, 0.74, roadNoise(at + 120.0, 31.0, m) * 0.65 + broad * 0.35), tongue = roadNoise(at + 3.0, 5.3, m), drift = 1.0 - smoothstep(0.0, 0.3 + 2.0 * tongue * tongue + 0.5 * mid + 1.2 * under, rim + (small - 0.5) * 0.35), wheels = 1.0 - smoothstep(0.25, 0.7, abs(rim - 1.7));
   float film = smoothstep(0.42, 0.8, broad * 0.55 + mid * 0.3 + small * 0.15) * (0.75 - 0.4 * wheels) + under * (0.5 - 0.25 * wheels);
-  float crumbs = roadNoise(at + 52.0, 0.11, m) * 0.55 + roadNoise(at + 8.0, 0.045, m) * 0.45, soft = 0.07 + 0.4 * min(m, 0.4) + 0.12 * (1.0 - crumb), above = smoothstep(12.0, 120.0, cameraPosition.y - vRoadAt.y);
+  float crumbs = roadNoise(at + 52.0, 0.11, m) * 0.55 + roadNoise(at + 8.0, 0.045, m) * 0.45, soft = 0.07 + 0.4 * min(m, 0.4) + 0.06 * (1.0 - crumb), above = smoothstep(12.0, 120.0, cameraPosition.y - vRoadAt.y);
   float heap = smoothstep(0.5 - soft, 0.5 + soft, max(drift, film) + (crumbs - 0.5) * 0.9 * crumb);
   roadSand = clamp(max(heap, 0.12 + 0.2 * broad + 0.08 * above) * (0.55 + 1.1 * wear), 0.0, 1.0) * (0.82 + 0.36 * grit); roadSand = clamp(roadSand, 0.0, 1.0);
-  roadSand = max(roadSand, 1.0 - smoothstep(0.0, 0.001 + 5.0 * m, rim)); // far off it ends in the ground's colour over a few points of the picture, close by at a broken edge
+  roadSand = max(roadSand, 1.0 - smoothstep(0.0, 0.001 + 3.0 * fwidth(vRoadIn), rim)); // it ends in the ground's colour over three points of the picture, whichever way one looks at it
   c = mix(c, land * (0.88 + 0.16 * small + 0.12 * (grit - 0.5) * near), roadSand * 0.92); roadHigh = mix(roadHigh, (small - 0.5) * 0.02, roadSand * 0.7) * near;
   diffuseColor.rgb = c;
 }`;
