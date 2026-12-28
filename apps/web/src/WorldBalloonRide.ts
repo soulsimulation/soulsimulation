@@ -25,6 +25,9 @@ export const BALLOON_RIDE={
   points:[[0,-20,0,-9],[40,-28,25,-6],[120,-55,55,0],[240,-150,75,5],[360,-260,85,80],[480,-480,95,150],[600,-300,90,230],[720,60,80,215],[840,160,70,140],[960,70,50,40],[1060,0,25,-8],[1120,-20,0,-9]]}] as RideRoute[],
 } as const;
 export const BALLOON=BALLOON_RIDE.vehicles[0];
+/** The floor of a balloon in the world, m over its origin: how high its entry's places are, where the riders' feet stand
+ *  (content/kinds/rides/balloon.json; gen-mesh/kits/balloon.mesh.test.ts holds the two together). The world does not scale it with the thing. */
+export const WORLD_FLOOR_Y=.1;
 /** Core's native carrier entity for the balloon (CN6). */
 export const CARRIER='eden-balloon';
 export const ROUTE=BALLOON_RIDE.routes[0];

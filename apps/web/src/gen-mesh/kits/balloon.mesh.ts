@@ -2,17 +2,16 @@
 // installs a native Core carrier `hot-air-balloon` under the same name) keeps its own envelope, but its basket is Core's:
 // the hollow 1.5 x 1.2 m wicker cabin with the door gap in the back wall (Core local -x), corner posts, valance and burner
 // frame from WorldBalloonRide. The kit's solid basket block (and its ropes/burner, which would stand inside the cabin) is
-// dropped, so riders stand visibly on the floor and walk in through the door instead of through a solid crate. Its floor is where the
-// world has the riders' feet (`floorY`). The cabin is built at Core's size whatever the thing's scale, in Core's frame (+x forward; the entity layer turns the thing to Core's yaw
-// while the ride twin exists, WorldEntityLayer.poseOverride).
+// dropped, so riders stand visibly on the floor and walk in through the door instead of through a solid crate. Its floor is
+// where the world has the riders' feet (WORLD_FLOOR_Y). The cabin is built at Core's size whatever the thing's scale, in Core's
+// frame (+x forward; the entity layer turns the thing to Core's yaw while the ride twin exists, WorldEntityLayer.poseOverride).
 import { isRideBalloonDef } from './ride-balloon.ts';
 import * as THREE from 'three';
 import { kitArgs } from '@souls/generators';
 import { buildKit } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
-import { buildBalloon } from '../../WorldBalloonRide.ts';
-import { KIND_SLOTS } from '../../v2-engine/source/kind-bounds.ts';
+import { buildBalloon, WORLD_FLOOR_Y } from '../../WorldBalloonRide.ts';
 
 /** Kit shapes that belong to the basket: the solid block, its rim, the rim-to-mouth ropes and the burner. */
 const BASKET_TINTS = new Set(['basket', 'rim', 'rope', 'burner']);
@@ -22,12 +21,6 @@ export function envelopeShapes<T extends Shape>(shapes: readonly T[]): T[] { ret
 export function mouthOf(shapes: readonly Shape[]): number {
   const ys = shapes.filter((s) => s.kind === 'lathe' && Array.isArray(s.at)).map((s) => s.at![1]);
   return ys.length ? Math.min(...ys) : 3.2;
-}
-/** How high the riders' feet are over the balloon's origin, m: by the places of the entry that both defs drawn with this cabin have in the
- *  world (content/worlds/eden/map.json), which the world does not scale with the thing; 0 where the build has no entries. */
-export function floorY(): number {
-  const feet = (KIND_SLOTS['eden:balloon'] ?? []).map((p) => (p.row[2] - (p.feet ?? 0)) / 1000);
-  return feet.length ? Math.min(...feet) : 0;
 }
 let cabinMat: THREE.Material | null = null;
 
@@ -41,7 +34,7 @@ registerMesh({
     const root = buildKit({ ...parsed.data, shapes: envelopeShapes(shapes) as typeof parsed.data.shapes }, ctx);
     const s = ctx.entity.s ?? 1;
     cabinMat ??= new THREE.MeshStandardMaterial({ name: 'balloon cabin', vertexColors: true, roughness: .78, side: THREE.DoubleSide });
-    const cabin = new THREE.Mesh(buildBalloon({ basketOnly: true, mouthY: mouthOf(shapes) * s, floorY: floorY() }), cabinMat);
+    const cabin = new THREE.Mesh(buildBalloon({ basketOnly: true, mouthY: mouthOf(shapes) * s, floorY: WORLD_FLOOR_Y }), cabinMat);
     cabin.name = 'balloon cabin'; cabin.scale.setScalar(1 / s); cabin.castShadow = true;
     root.add(cabin);
     return root;
