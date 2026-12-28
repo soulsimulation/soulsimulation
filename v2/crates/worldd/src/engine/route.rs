@@ -952,7 +952,7 @@ mod tests {
         let who = e.activities.members(other).unwrap()[0].body;
         let hold = Hold {
             body: who,
-            grip: String::new(),
+            grip: "end".to_owned(),
             at: Vec3::ZERO,
             hands: [Vec3::ZERO; 2],
         };
