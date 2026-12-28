@@ -14903,6 +14903,29 @@ impl Engine {
         self.landings_unmapped.insert(activity);
     }
 
+    /// `e` as the world says it: where crew part `r` was refused at its commit for a body its seating would leave no way
+    /// out, that body and the part are named, and one of its own carriers is not put there again
+    /// ([`crate::assembly::Assembly::would_shut_in`], #11574).
+    pub(crate) fn shut_in_said(
+        &mut self,
+        tree: &Tree,
+        r: &crate::assembly::Ready,
+        mut e: crate::setdown::PartRefusal,
+        (c, now): (Option<&Controller>, Micros),
+    ) -> crate::setdown::PartRefusal {
+        if e.name == replica::edit::CUTS_OFF
+            && r.step.seating()
+            && let Some(u) = e.unsafe_bodies.first()
+            && let Some(asm) = self.asm.as_mut()
+        {
+            let at = c.and_then(|c| Some(c.body(u.soul)?.pose.position));
+            if let Some(said) = asm.would_shut_in(tree, r.activity, (u.soul, at), now) {
+                e.reason = said;
+            }
+        }
+        e
+    }
+
     /// Whether crew `activity`'s prepared landing is a load going back down to where it was lifted from, which is never
     /// set down on the clock.
     fn goes_back(&self, activity: Id) -> bool {
