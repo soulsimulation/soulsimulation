@@ -3676,8 +3676,9 @@ fn c25_a2_a3_a_slot_walked_to_rise_settle_and_use_held_on_eden() {
     assert_eq!(out[2], Err("not_held".to_owned()), "juggle: not held");
 }
 
-/// The movements the log of `dir` says were made, by name, in order.
-fn moves_made(dir: &Path) -> Vec<String> {
+/// The movements the log of `dir` says were made, in order: each one's name and its start, µs. One made over and over for
+/// a while is recorded at its first and then every 15 s.
+fn moves_made(dir: &Path) -> Vec<(String, u64)> {
     let bytes = std::fs::read(dir.join("log")).unwrap();
     let mut made = Vec::new();
     for r in sim::log::recover(&bytes).unwrap().records {
@@ -3693,11 +3694,15 @@ fn moves_made(dir: &Path) -> Vec<String> {
             if v.name.as_str() == "souls:form-move"
                 && let Some(Value::Map(m)) = v.fields.get(&3)
             {
-                made.push(match m.get(&2) {
+                let name = match m.get(&2) {
                     Some(Value::Text(t)) => t.as_str().to_owned(),
                     Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                     other => format!("{other:?}"),
-                });
+                };
+                let Some(Value::Uint(start)) = m.get(&7) else {
+                    panic!("{name}: no start, {:?}", m.get(&7));
+                };
+                made.push((name, *start));
             }
         }
     }
@@ -3726,7 +3731,7 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
             "e_c2500004",
             &["eden:sit_ups"][..],
             "sit_ups",
-            6,
+            30,
         ),
         (
             facts_path(),
@@ -3734,7 +3739,7 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
             "e_ed70c839",
             &["eden:lie", "eden:watch_sky", "eden:get_up"][..],
             "stargaze",
-            11,
+            60,
         ),
     ] {
         let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -3751,8 +3756,12 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
         println!("{verbs:?}: {done:?}, moves {made:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(done.iter().all(Result::is_ok), "{verbs:?}: {done:?}");
-        let times = made.iter().filter(|m| m.ends_with(name)).count();
-        assert!(times >= least, "{name}: made {times} times, {made:?}");
+        let first = made.iter().position(|(m, _)| m.ends_with(name));
+        let first = first.unwrap_or_else(|| panic!("{name}: never made, {made:?}"));
+        let up = made[first..].iter().find(|(m, _)| m.ends_with("rise"));
+        let up = up.unwrap_or_else(|| panic!("{name}: never up again, {made:?}"));
+        let took = up.1.saturating_sub(made[first].1) / 1_000_000;
+        assert!(took >= least, "{name}: made for {took} s, {made:?}");
     }
     let _ = std::fs::remove_file(&bench);
 }
