@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Who sits and is greeted from the side, or waves at somebody beside them, keeps the seat: the upper body and the head turn. Before, seat, legs and all jumped round to the other one.
+Whoever greets or waves from a seat keeps the seat: only the upper body and the head turn to somebody beside them, the arm goes round their own body and not through it, and they lean a little away from somebody very near. Before, seat, legs and all jumped round to the other one.
