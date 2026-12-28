@@ -516,7 +516,7 @@ impl Past {
 }
 
 /// What the ground needs who sits on it: the body's entry with a form of its own that settles it where it stands.
-const RESTS: (&str, &str) = (
+pub(super) const RESTS: (&str, &str) = (
     "\"forms\": {",
     r#""forms": {"rest_here":{"who":"anyone","starts":"act","needs":[],"steps":[{"step":"settle","posture":"sit"}],"effects":[]},"#,
 );

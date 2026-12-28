@@ -109,6 +109,8 @@ pub(super) struct Beside<'a> {
     pub(super) stands: Vec<&'a str>,
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
+    /// They lie there from before the build is proposed.
+    pub(super) lie: bool,
     pub(super) until: Option<i64>,
     /// The world's creator takes the things away then, too.
     pub(super) clears: bool,
@@ -171,8 +173,13 @@ pub(super) fn goes_up_beside(
             }
         }
     }
-    let body = kinds.join("body/humanoid.json");
-    std::fs::copy(body, entries.join("humanoid.json")).unwrap();
+    let mut body = std::fs::read_to_string(kinds.join("body/humanoid.json")).unwrap();
+    if beside.lie {
+        let (forms, rests) = super::storeys_down::RESTS;
+        assert!(body.contains(forms));
+        body = body.replacen(forms, &rests.replace("sit", "lie"), 1);
+    }
+    std::fs::write(entries.join("humanoid.json"), body).unwrap();
     std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -265,6 +272,12 @@ pub(super) fn goes_up_beside(
         }
     }
     let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    if beside.lie {
+        for (h, me) in hands.iter_mut().zip(&bodies).skip(tall.len()) {
+            let got = h.act("eden:rest_here", *me, BTreeMap::new());
+            assert_eq!(got.kind, 1, "it lies down: {got:?}");
+        }
+    }
     let who = |id: Id| bodies.iter().position(|b| *b == id);
     // The heights as the world has them, never as they were asked for.
     let (seen, _) = served_copy(&w);
