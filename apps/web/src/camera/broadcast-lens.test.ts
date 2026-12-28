@@ -588,20 +588,35 @@ test('a covered face is left within six seconds, also while they talk, and acros
 
 test('of three who stand together no picture begins with a back before a face, from whichever side the camera comes, nor does its slow move end so', async () => {
   const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = [];
-  const at = [90, 210, 330].map((d) => { const a = (d * Math.PI) / 180; return [Math.cos(a) * 0.9, Math.sin(a) * 0.9, a + Math.PI]; });
+  for (const [wide, rot] of [[0.9, 0], [0.7, 80], [1.2, 20]] as const) {
+  const at = [90, 210, 330].map((d) => { const a = ((d + rot) * Math.PI) / 180; return [Math.cos(a) * wide, Math.sin(a) * wide, a + Math.PI]; });
   const turned = (e: readonly number[], q: readonly number[]) => { const d = Math.atan2(e[2] - q[1], e[0] - q[0]) - q[2]; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; };
   const hides = (e: readonly number[]) => at.some((b) => turned(e, b) > 105 && at.some((f) => {
     if (f === b || turned(e, f) > 75) return false;
     const x = f[0] - e[0], z = f[1] - e[2], u = ((b[0] - e[0]) * x + (b[1] - e[2]) * z) / (x * x + z * z);
     return u > 0 && u < 0.97 && Math.hypot(e[0] + x * u - b[0], e[2] + z * u - b[1]) < 0.29;
   }));
-  for (const kind of ['group', 'soul'] as const) for (let k = 0; k < 24; k++) {
+  for (const kind of ['group', 'soul'] as const) for (let k = 0; k < 24; k += rot ? 3 : 1) {
     const a = (k * 15 * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), view = { eye: [Math.cos(a) * 30, 1.6, Math.sin(a) * 30] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, first: Vec3 = [at[0][0], 0, at[0][1]];
     const all = at.map(([x, z, f], i) => ({ id: `s${i}`, p: [x, 0, z] as Vec3, future: [], facing: f }));
     const ask = { kind: kind as 'group' | 'soul', members: kind === 'soul' ? [all[0]] : [{ id: 'group:1', p: [0, 0, 0] as Vec3, future: [], facing: 0 }, ...all], scene: { id: 's', line: null as number | null, at: [0, 0] as [number, number], faces: at.flatMap((q) => [...q, 1]) }, direct: true as const, lens: 45, ...(kind === 'soul' ? { close: true as const } : {}), first: { p: first, share: kind === 'soul' ? 0.8 : 0.42 } };
     let pose = planner.update(0, 1 / 30, ask, view); if (hides(pose.eye)) bad.push(`${kind} from ${k * 15}`);
     for (let i = 1; i < 14 * 30; i++) pose = planner.update(i / 30, 1 / 30, { ...ask, prefer: { move: 'arc' } }, { ...view, eye: [...pose.eye], look: [...pose.look] });
-    if (hides(pose.eye)) bad.push(`${kind} from ${k * 15}, after its move`);
+    if (hides(pose.eye)) bad.push(`${kind} from ${k * 15}, after its move, ${wide} m, ${rot}`);
+  }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('one who stands alone is not shown from behind as a picture begins, whichever way they stand and wherever the camera comes from', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = [];
+  for (let k = 0; k < 12; k++) for (let j = 0; j < 12; j++) {
+    const a = (k * 30 * Math.PI) / 180, facing = (j * 30 * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), view = { eye: [Math.cos(a) * 25, 1.6, Math.sin(a) * 25] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 };
+    const ask = { kind: 'soul' as const, members: [{ id: 'a', p: [0, 0, 0] as Vec3, future: [], facing }], direct: true as const, lens: 45, first: { p: [0, 0, 0] as Vec3, share: 0.42 } };
+    const turned = (e: readonly number[]) => { const d = Math.atan2(e[2], e[0]) - facing; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; };
+    let pose = planner.update(0, 1 / 30, ask, view); if (turned(pose.eye) > 106) bad.push(`from ${k * 30}, facing ${j * 30}: ${turned(pose.eye).toFixed(0)}`);
+    for (let i = 1; i < 14 * 30; i++) pose = planner.update(i / 30, 1 / 30, { ...ask, prefer: { move: 'arc' } }, { ...view, eye: [...pose.eye], look: [...pose.look] });
+    if (turned(pose.eye) > 106) bad.push(`from ${k * 30}, facing ${j * 30}, after its move: ${turned(pose.eye).toFixed(0)}`);
   }
   assert.deepEqual(bad, []);
 });

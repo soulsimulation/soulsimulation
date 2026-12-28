@@ -775,10 +775,14 @@ export class FollowPlanner {
     const v = this.veiled(s, eye), hides = v < 3 && this.blocked(s, eye);
     return v > 2 ? v + 3 : v === 2 ? (hides ? 5 : 4) : v + (hides ? 2 : 0);
   }
+  /** Whether `eye` is behind one who is alone and stands or sits. */
+  private behind(s: Subject, eye: readonly number[]): boolean { const f = this.facesOf(s); return this.direct && !s.moving && f.length === 4 && Math.abs(wrap(Math.atan2(eye[2] - f[1], eye[0] - f[0]) - f[2])) > FACES.back; }
   /** Of `list`, for a shot of one Soul of a scene: the closes that show its face with nobody in front, and of the others those
    *  that show it best. */
   private unveiled<C extends { shot: Shot }>(s: Subject, from: readonly number[], list: C[]): C[] {
-    const c = s.centre, f = this.facesOf(s), one = s.faces.length === 4; if (!this.direct || s.moving || f.length <= 4) return list;
+    const c = s.centre, f = this.facesOf(s), one = s.faces.length === 4; if (!this.direct || s.moving || f.length < 4) return list;
+    // (of one alone: none of its back, where there is another)
+    if (f.length === 4) { const l = list.filter((x) => !this.behind(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0]))); return l.length ? l : list; }
     // (of two: from the camera's side of the line between them, where a place is there, so that they don't change places in the picture)
     if (one && f.length === 8) {
       const side = (e: readonly number[]) => Math.sin(Math.atan2(e[2] - (f[1] + f[5]) / 2, e[0] - (f[0] + f[4]) / 2) - Math.atan2(f[5] - f[1], f[4] - f[0])), on = side(from);
@@ -1046,8 +1050,10 @@ export class FollowPlanner {
     const ctx = this.scene(t, s, view), b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.max(2.4, Math.hypot(from[0] - c[0], from[2] - c[2])), h0 = from[1] - c[1];
     const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: Math.max(move === 'arc' ? T.arc : T.push, (1.875 * Math.hypot(d - d0, d0 * wrap(b - b0))) / KEEP.pace), move });
     const fits = (to: Shot) => {
-      // (nor does it end where a back stands before a face, or the Soul's own is turned away, if it doesn't now)
-      if (this.crosses(s, to) || this.rank(s, to.anchor!) > this.rank(s, from)) return false;
+      if (this.crosses(s, to)) return false;
+      // (nor does it come to where a back stands before a face, or the Soul's own is turned away, if it doesn't now)
+      const by = wrap(Math.atan2(to.anchor![2] - c[2], to.anchor![0] - c[0]) - b0), bad = (e: readonly number[]) => (this.behind(s, e) ? 8 : this.rank(s, e)), now = bad(from);
+      for (let u = 0.25; u <= 1; u += 0.25) { const b = b0 + by * u, d = d0 + (to.dist - d0) * u; if (bad([c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d]) > now) return false; }
       const v = judge(this.space, s, to, from, t, this.distrusted, true, ctx);
       if (!v.ok || v.lasts < NEVER || !this.whole(s, to, from, to.over!)) return false;
       if (this.real(s, to.anchor!)) return true;
