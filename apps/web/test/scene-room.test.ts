@@ -281,6 +281,22 @@ test('automatic: a picture of the planner that shows them as well stays the plan
   (off.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; off.beat.wide = false; off.w.play(3); assert.deepEqual(off.w.at(), [30.8, 1.6, 33], 'no cut'); off.w.close();
   const go = await alone(LAWN, [30.8, 1.6, 33], false); for (const [id, x] of Object.entries(LAWN)) go.w.put(id, x.at, x.to, 'walk'); (go.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; go.beat.wide = false; go.beat.cut = true; go.w.play(3); assert.deepEqual(go.w.at(), [30.8, 1.6, 33], 'they walk'); go.w.close();
 });
+test('outdoors: a third is there but hidden, and the two who stand take a step at the same moment: the place is not given up for it', async () => {
+  const PAIR: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (let k = 0; k < 20; k++) { // (at every moment of the look once a second)
+    const w = await stay(PAIR, [30.7, 1.6, 40]); w.play(12 + k / 20); const p = w.at(), behind = (s: number): [number, number] => [30.7 + (30.7 - p[0]!) * s, 30 + (30 - p[2]!) * s], [x, z] = behind(.35);
+    w.put('dee', behind(.5), [30.7, 30], 'idle'); w.boxes.push([x - .3, 0, z - .3, x + .3, 2.2, z + .3]); assert.ok(!w.sees(p, 'dee')); w.play(4);
+    for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'walk'; const t = clock, rows = w.play(.8); for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'idle'; rows.push(...w.play(4)); const at = cuts(rows);
+    assert.ok(at.every((c, i) => !i || c - at[i - 1]! >= 3), `${k}: ${at.map((c) => (c - t).toFixed(2))}`); w.close(); }
+});
+test('outdoors: two who stand take steps again and again: the place is not given up for it; they go: it is, after 3 to 4 s', async () => {
+  const PAIR: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (let k = 0; k < 20; k++) for (const [step, stand] of [[.5, .5], [.8, 4.2]] as const) {
+    const w = await stay(PAIR, [30.7, 1.6, 40]); w.play(12 + k / 20); const rows: ReturnType<typeof w.play> = [], set = (a: string) => { for (const id of ['ada', 'bo']) w.frame[id]!.activity = a; };
+    for (let s = 0; s < 15; s += step + stand) { set('walk'); rows.push(...w.play(step)); set('idle'); rows.push(...w.play(stand)); }
+    assert.deepEqual(cuts(rows), [], `${k}: ${step} s of walking, ${stand} s of standing`);
+    set('walk'); const t = clock, gone = cuts(w.play(6))[0]! - t; assert.ok(gone >= 3 && gone <= 4.2, `${k}: left after ${gone}`); w.close(); }
+});
 test('automatic: somebody steps before them and stays: after 3 to 4 s the planner\'s picture, with a cut; another kind of shot between ends the place', async () => {
   const { w, beat } = await alone(LAWN, [30.8, 1.6, 33]), p = w.at(), t = clock; for (const [i, id] of Object.keys(LAWN).entries()) { const h = w.frame[id]!.p; w.put('z' + i, [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); }
   const at = cuts(w.play(6)); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at.map((x) => x - t)}`); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();
@@ -440,6 +456,11 @@ test('who tells is shown from the front where the others are seen as well; not w
     const who: Who = { ada: at(30, 30, 30), bo: at(bo, 31, 31.2), cy: at(cy, 29, 31.2) }, w = await stay(who, [30, 1.6, 40], true, 16 / 9, true); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, id === 'ada' ? 'tell-story' : 'listen');
     assert.ok(into(w, 'ada', front) > .8 && into(w, 'ada', half) > .2 && into(w, 'ada', half) < .8); for (const id of ['bo', 'cy']) assert.ok(into(w, id, front) < -.35 && into(w, id, half) > from && into(w, id, half) < to, `${id} ${into(w, id, front).toFixed(2)} ${into(w, id, half).toFixed(2)}`);
     places(w, order, look); w.again(); assert.deepEqual(w.at(), half, name); w.close(); }
+});
+test('three in a small room on a phone: who tells is in the first picture, also where not all fit into it', async () => {
+  for (const k of [25, 35, 65, 115]) { const c: [number, number] = [3, 2.5], r = 1.18 + .15 * (k % 3), who: Who = Object.fromEntries(['ada', 'bo', 'cy'].map((id, i) => { const a = (k * 9 + i * 120) * Math.PI / 180; return [id, { at: [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)] as [number, number], to: c }]; }));
+    const w = await stay(who, [-3, 1.6, 1.2], true, .4615, true), s = w.inner.stay as unknown as { judge(v: unknown, ids: string[], a: number): { seen: number } }; for (const id of Object.keys(who)) w.frame[id]!.activity = id === 'ada' ? 'tell-story' : 'listen';
+    w.again(); const v = w.play(.2).at(-1)!.pose; assert.equal(w.inner.rendered.drawn(() => s.judge(v, ['ada'], .4615).seen), 1, `ring ${k}`); w.close(); }
 });
 test('who tells and a listener who answers keep their sides of the picture: the front of who tells counts for the first one only', async () => {
   let all = 0, changed = 0;
