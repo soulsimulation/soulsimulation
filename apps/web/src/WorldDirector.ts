@@ -95,8 +95,8 @@ export const LANDMARK_SCORE = 2.5;
 /** C21 (`cast` option): a walking Soul's turn between town views lasts at most CAST_HOLD seconds; a walker moves at
  *  least CAST_SPEED m/s. */
 export const CAST_HOLD = 18, CAST_SPEED = .6;
-/** One Soul who only stands (or sits) there, while nothing else is worth the camera, is shown this long at a time (s): then somebody
- *  else, else a view, else the same Soul from another side. What goes on is shown for longer (MAX_HOLD, CONVERSATION_MAX_HOLD). */
+/** One Soul who only stands (or sits) there is shown this long from one side (s); while the choice stays with them, the shot then
+ *  begins again from another. Whom the camera shows, and for how long in all, doesn't change by it. */
 export const STILL_HOLD = 12;
 /** #5708 (`cast` option; the owner): nothing is on screen longer than 30 s without a cut: a choice still on its first
  *  framing HOLD_LIMIT seconds after the last cut gives way to something else (the planner's own 25 s fresh angle comes
@@ -932,7 +932,7 @@ export class WorldDirector {
   }
   /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
-    return this.stories && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
+    return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
   }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
@@ -948,10 +948,10 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, effective = (c: SubjectChoice) => this.effective(c, now);
+    const held = now - this.since, longest = this.turn === 'idle' ? LANDMARK_HOLD : MAX_HOLD;
+    const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
-    const longest = this.turn === 'idle' ? LANDMARK_HOLD : curNow && this.stands(input, curNow) ? STILL_HOLD : MAX_HOLD;
     if (cur?.kind === 'subjects' && curNow && held >= (cur.phase === 'conversing' ? CONVERSATION_MAX_HOLD : longest)) {
       // Variety: a long-held subject gives way to something else that is happening, else to a wide view of the town; while
       // nothing else happens the camera stays with it (never an empty landmark while something happens).
@@ -1048,7 +1048,7 @@ export class WorldDirector {
         // (and with no walker, the shot on screen stays up to MAX_HOLD, then the best other there is, else it stays: views
         // keep VIEW_SHARE of that time. #7069: when the floor turns away from Souls together, the other Soul it leaves to)
         const stays = cur?.kind === 'subjects' && input.bodies.some(b => b.id === cur.focus);
-        if (stays && held < longest && !(floor === 'away' && best)) return cur;
+        if (stays && held < MAX_HOLD && !(floor === 'away' && best)) return cur;
         if (best && best.key !== cur?.key) return best;
         if (stays) return cur; }
       // #10939, #11185: after a view's hold, a Soul standing idle has a turn: by night, when the views drawn are few, and by

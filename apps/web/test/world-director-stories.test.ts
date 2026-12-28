@@ -139,24 +139,18 @@ test('#7069: with nobody else worth a shot, no walker and views waiting their tu
   }
 });
 
-test('one who only stands, all there is while a ride has had its share, is shown twelve seconds at a time, then from another side; one who dances is not', () => {
-  const longest=(activity:string)=>{
-    const d=new WorldDirector(3,{cast:true,stories:true});let begun=0,most=0,key='',turns=0;
-    for(let t=0;t<240;t+=.25){
-      const c=d.choose({bodies:[body('a',0,0,activity),{...body('r',60+4*(t%20),40,'sit',.6),riding:true}],speaking:new Map(),now:t,landmarks:L,stories:[]} as DirectorInput),k=c?.key??'';
-      if(k!==key||d.turns!==turns){key=k;turns=d.turns;begun=t;}
-      if(k.endsWith(':a'))most=Math.max(most,t-begun);
-    }
-    return most;
-  };
-  assert.ok(longest('idle')<=STILL_HOLD+1&&longest('idle')>=MIN_CUT,`${longest('idle')} s`);
-  assert.ok(longest('dance')>STILL_HOLD+1,`${longest('dance')} s`);
-});
-test('three who only stand: nobody is on screen for longer than the still hold, and a new side of one is no shorter than any shot', () => {
-  const d=new WorldDirector(3,{cast:true,stories:true}),shots:number[]=[];let begun=0,key='',turns=0;
-  for(let t=0;t<240;t+=.25){
-    const c=d.choose({bodies:[body('a',0,0,'idle'),body('b',30,5,'idle'),body('c',-20,9,'idle')],speaking:new Map(),now:t,landmarks:[],stories:[]} as DirectorInput),k=c?.key??'';
-    if(k!==key||d.turns!==turns){if(key)shots.push(t-begun);key=k;turns=d.turns;begun=t;}
+test('one who only stands is shown twelve seconds from one side, then from another; whom the camera shows doesn\'t change by it, and one who dances keeps their side', () => {
+  for(const stories of [false,true])for(const n of [1,3]){
+    const longest=(activity:string)=>{
+      const d=new WorldDirector(3,{cast:true,stories}),shots:number[]=[];let begun=0,key='',turns=0;
+      for(let t=0;t<240;t+=.25){
+        const c=d.choose({bodies:[body('a',0,0,activity),body('b',30,5,activity),body('c',-20,9,activity)].slice(0,n),speaking:new Map(),now:t,landmarks:[],...(stories?{stories:[]}:{})} as DirectorInput),k=c?.key??'';
+        if(k!==key||d.turns!==turns){if(key)shots.push(t-begun);key=k;turns=d.turns;begun=t;}
+      }
+      return {shots,turns};
+    };
+    const still=longest('idle').shots,say=`${stories?'stories, ':''}${n}: ${still.join()}`;
+    assert.ok(still.length>15&&Math.max(...still)<=STILL_HOLD+1&&Math.min(...still)>=MIN_CUT,say);
+    assert.equal(longest('dance').turns,0,say);
   }
-  assert.ok(shots.length>15&&Math.min(...shots)>=8&&Math.max(...shots)<=STILL_HOLD+1,shots.join());
 });
