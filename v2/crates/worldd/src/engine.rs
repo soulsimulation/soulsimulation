@@ -1249,6 +1249,8 @@ pub struct Engine {
     unfinished: BTreeSet<Id>,
     /// #11082: when each joined build last got something done, and what it says once that is long ago.
     quiets: BTreeMap<Id, steps::Quiet>,
+    /// #9242: by crew, the body its part's last put was refused for, and the ways that put needs clear.
+    put_needs: BTreeMap<Id, (Id, Vec<steps::Way>)>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -4898,6 +4900,7 @@ impl Engine {
             step_clears: BTreeMap::new(),
             unfinished: BTreeSet::new(),
             quiets: BTreeMap::new(),
+            put_needs: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
@@ -6946,10 +6949,21 @@ impl Engine {
                         }),
                         now,
                     );
-                    asm.check_fit(activity, |s, closed| {
+                    // #9242: what a body it is refused for has to stand clear of.
+                    let mut needs = None;
+                    let fits = asm.check_fit(activity, |s, closed| {
                         fit_room::Fit::new(&tree, bodies, activity, &load, &places_at, closed)
                             .preview(s)
-                    })?;
+                            .inspect_err(|why| {
+                                if let Some(sim::activity::Tested::Body(id)) = &why.tested {
+                                    let ways = steps::put_ways(&tree, bodies, (activity, s), &load);
+                                    needs = ways.map(|ways| (*id, ways));
+                                }
+                            })
+                    });
+                    self.put_needs.remove(&activity);
+                    self.put_needs.extend(needs.map(|n| (activity, n)));
+                    fits?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
                     {

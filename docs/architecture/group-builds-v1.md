@@ -118,7 +118,10 @@ A member of the build with nothing to do who stands where its crew has to go wit
 way to its place, by an ordinary walk. The one the build names goes first, else the one nearest to the part's way to
 its place, one at a time and each once in a lift, and the crew stands until it has gone, 20 s at most. Nobody who holds
 something, sits or may not know of the part is sent, and nobody while the build waits for somebody who isn't in it or
-for more to join.
+for more to join. One named because the part can't be put in for them stands clear of all that the put needs: of the
+part on each stretch of its track, however it turns there, and of those who walk beside it (#9242). In the same way one who
+has held up a lift for 5 s steps clear of the part where it lies and of those who lift it. With no such point, the first
+stands off the part's straight way at least and the second stays; the put or the lift then ends after its own minute.
 
 A build whose crew holds a part and gets nothing done with it finds its own way out, whatever stopped it and whatever
 it says of it (#11485). After 90 s of world time, so that a step's own way on, after a minute at most, goes first, the

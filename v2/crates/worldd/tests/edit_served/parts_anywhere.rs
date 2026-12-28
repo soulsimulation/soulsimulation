@@ -555,6 +555,27 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     }
 }
 
+/// #9242: a builder with free hands stands in its own build's way for good, a little off the way itself: beside one who
+/// lifts, or where a part would turn. It steps clear, and the place goes in. `row` lays the parts so, `before` places
+/// are in when it happens, and `says` is what the build then says of it.
+fn a_builder_steps_clear(tag: &str, row: u64, before: usize, says: &str) {
+    let deck = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 6]);
+    let came = goes_up(tag, deck, &somewhere(deck, row), &crew, before + 1);
+    assert!(came.told.contains_key(says), "SETUP: {came:?}");
+    assert!(came.set > before, "{came:?}");
+}
+
+#[test]
+fn i9242_a_builder_beside_one_who_lifts_steps_clear() {
+    a_builder_steps_clear("clear-lift", 15, 2, "member.lift-held");
+}
+
+#[test]
+fn i9242_a_builder_where_a_part_would_turn_steps_clear() {
+    a_builder_steps_clear("clear-turn", 1, 4, "site.occupied");
+}
+
 /// A table of builds, by hand. Each line of the file `PARTS_ANYWHERE`: a plan, the number of builders (or how tall each
 /// is, `1700,1800`), and either a row's number or the parts' places (`<label>:<x>,<z>,<yaw>`, spaces between; a part
 /// left out isn't there; they are placed in the row's order). `from=<x>,<z>;...` says where the builders stand when they
