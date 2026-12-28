@@ -8170,7 +8170,8 @@ impl Assembly {
     ) {
         let held = filled(tree, plan);
         // What no longer counts anywhere goes, so that nothing is kept of a plan that is done.
-        self.shut_in.retain(|_, k| !shut_since(&k.1, now).is_empty());
+        self.shut_in
+            .retain(|_, k| !shut_since(&k.1, now).is_empty());
         let known = self.shut_in.entry((plan, slot)).or_default();
         if known.0 != held {
             *known = (held, Vec::new());
