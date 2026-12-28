@@ -14,15 +14,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 1 }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
-      - name: format
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: the kit's library
         run: |
-          cargo fmt --all; echo PATCH-BEGIN; git diff; echo PATCH-END
-      - run: cargo test --locked -p skills --lib wear
-      - run: cargo test --locked -p worldd --test wear
-        if: always()
-      - run: cargo test --locked -p worldd --lib worn
-        if: always()
-      - run: cargo clippy --locked -p skills -p worldd -p replica --all-targets -- -D warnings
-        if: always()
-      - run: rustup target add wasm32-unknown-unknown && cargo clippy --locked -p replica --lib --target wasm32-unknown-unknown -- -D warnings
+          rustup target add wasm32-unknown-unknown
+          v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$v" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+      - run: cargo build -p worldd --locked --quiet
+      - run: npm ci --prefix web --no-audit --no-fund
+      - run: node --test --test-concurrency=1 web/src/source/words.test.ts
+      - run: node --test $(find web/src/source web/src/history -name '*.test.ts' | xargs grep -L target/debug/worldd | sort)
         if: always()
