@@ -32,6 +32,7 @@ import { kindState, listOf, type Fields, type StateDef } from './source/kinds-st
 import { isBox, setHeldKindResolver, type HeldKind } from './held-kind.ts';
 import { kindEntry } from './kind-entries.ts';
 import type { HeldEntry } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { lentGrips } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
@@ -489,17 +490,22 @@ export class CreatorKinds {
     const d = self ?? (def ? null : this.shapes.get(entry.kind) ?? (node ? this.solidsBox(node) : null));
     if (d) return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
     if (!def) return null;
-    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...heldPaint(entry) } };
+    return { def, points: this.pointsOf(entry.kind, entry.fields?.[27] ?? node?.fields?.[27]), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...heldPaint(entry) } };
   }
-  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). */
-  private pointsOf(kind: string): NonNullable<Drawn['points']> {
-    const bytes = kindEntry(plain(kind));
+  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). A kind
+   *  with no entry has those of the one it borrows (field 27, world-state.ts `F_ENTRY`: a Mars cup's `eden:cup`). */
+  private pointsOf(kind: string, borrows?: unknown): NonNullable<Drawn['points']> {
+    const from = kindEntry(plain(kind)) || typeof borrows !== 'string' ? plain(kind) : plain(borrows), bytes = kindEntry(from);
     if (!bytes) return {}; // the build's looks file is not here yet
-    let points = this.entryPoints.get(bytes);
-    if (!points) this.entryPoints.set(bytes, points = kindDef(kind, bytes)?.points ?? {});
-    return points;
+    let known = this.entryPoints.get(bytes);
+    if (!known) {
+      const own = kindDef(from + kind.slice(plain(kind).length), bytes), points = own?.points ?? {}, [w, h, d] = own?.def.size.box ?? [0, 0, 0];
+      const grips = Object.values(points).filter((p) => p.role === 'grip').map((p) => p.at), kept = lentGrips(grips, { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] });
+      this.entryPoints.set(bytes, known = { points, lent: kept.length === grips.length ? points : {} });
+    }
+    return from === plain(kind) ? known.points : known.lent;
   }
-  private readonly entryPoints = new WeakMap<Uint8Array, NonNullable<Drawn['points']>>();
+  private readonly entryPoints = new WeakMap<Uint8Array, { points: NonNullable<Drawn['points']>; lent: NonNullable<Drawn['points']> }>();
 
   /** #7242: a thing of a kind the page holds no entry for (a content kind newer than the page's build): the box the world
    *  gives it to walk round (its solids, from its entry's `bounds_mm`), as its bounds box, so it is never invisible. Its

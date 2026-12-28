@@ -24,6 +24,8 @@ export type NodeRec = {
   pos: [number, number, number];
   /** Orientation `[w, x, y, z]`, each scaled by 2^30. */
   rot: [number, number, number, number];
+  /** #11471: what it stands on (1) or floats in (3), its id, and how high over it, µm. */
+  support?: [number, string, number | null];
   /** The world time of its newest motion sample, when it has moved (a body). */
   at: number | null;
   /** Today's id of an imported thing (import-eden's field 1), the key of V17's model table (V8). */
