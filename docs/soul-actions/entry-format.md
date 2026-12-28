@@ -2065,7 +2065,39 @@ sets the field that opens it so early that the leaf is drawn open before the bod
 open. One that a form or an edit opened stays open. An act on one that stands open in passing is answered as on a shut one when it
 needs it shut (told to open it, a Soul may walk through it on the way): opened so, it stays open. One that needs it open
 finds it open until that act is done. The entry has the last word: where the forms that set the field are
-not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (`locked` on a door, a `holder`
-as it would shut), the world leaves it as it is, and the walk goes through all the same. It opens through no other body
+not for `anyone`, or one of their `needs` but the actor's reach does not hold just then (a `holder` as it would shut),
+the world leaves it as it is, and the walk goes through all the same, but for a lock (next). It opens through no other body
 that stands or sits in its
 swing: after a second whoever walks goes through it shut, and so does everybody behind, until that one has gone.
+
+**A lock, and a shut gate that not everybody opens**
+([#11442](https://github.com/soulsimulation/soulsimulation/issues/11442),
+[#11541](https://github.com/soulsimulation/soulsimulation/issues/11541), `v2/crates/worldd/src/locks.rs`). The forms
+that open such a door or gate say who walks through it while it is shut, in the library's records and a creator's own:
+whoever could do one of them now. For those it opens and shuts in passing; it stops everybody else. No kind and no
+field is named:
+
+| The forms that open it | Who walks through it shut |
+|---|---|
+| `"who": "anyone"`, and their needs hold | everybody |
+| none | everybody: its record says nothing of it. One that another thing opens (a lever) says so with a form of the `world` that opens it |
+| `"who": {"link": "owner"}` | its owner |
+| `"who": "world"` (a timer, something that happens) | nobody |
+| wait for a `state` that does not hold, a yes or no or a name (`"locked", "is": false`) | whoever may set that field so: the `who` of the forms that do, and a need `{"need": "linked", "link": "keeper", "end": "actor"}` |
+| wait for a number (`"rung", "at_least": 3`), a key in the hand, a thing at the other end of a link | nobody, until the act is done |
+| change another field of it too (the last of three bells), or open it in one of their `stages` (a portcullis wound up) | nobody, until the act is done |
+
+The `owner` is whoever god mode's `own` gave the thing to, or the nearest thing round it that is given to somebody
+([#11537](https://github.com/soulsimulation/soulsimulation/issues/11537), `who_may::owner_by_mark`): whoever has the
+house has the doors that stand in it (one on the ground outside is given by itself), and given to another they are that
+one's at once. That holds wherever an entry's `who`, or a need of its links, names the `owner`; where nothing is given
+to anybody its links count. A thing with a form that makes its `owner` link (a locker that is claimed) is theirs who did
+it, in anybody's house.
+
+A lock stays locked behind whoever it lets through, and one that `anyone` may undo stops nobody. On the way out it
+stops nobody: with every locked door shut, outside is the part of the map that reaches the rim of the ground on the
+most sides, and among equals the one with the most open ground. Everybody may go through a lock toward it, so nobody is
+shut in, behind two locks or in a yard with a locked gate either. Whoever it stops goes round by another way, or their
+walk is refused `walk.door-locked`, which names the door and says the words the need `says`: write there what to do. A
+door locked while somebody is on the way to it is met there: they are planned again from it at once, round by another
+door, or told. One who is in the doorway goes on. An open door stops nobody.
