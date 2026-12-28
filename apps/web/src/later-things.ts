@@ -2,7 +2,6 @@
 // tint from far away costs tenths of a second to build, and a visitor who arrives a kilometre from it sees none of its detail.
 // Here: which of them wait, and how what waited comes into the picture without anybody seeing it come.
 import type * as THREE from 'three';
-import { linkPlace } from './place-link.ts';
 
 /** `look`: things of one look are one to the eye (two halves of a field) and come together; `program`: what they are drawn with. */
 export type Later = { look: string; program: string };
@@ -22,13 +21,6 @@ export function waits<T>(list: readonly { of: T; later: Later; away: number }[])
   const stay = new Set(nearest.values()), wait = new Map<T, string>(), first: T[] = [];
   for (const { of, later: { look, program } } of list) if (stay.has(look)) { if (nearest.get(program) === look) first.push(of); } else if (near.get(look)!.away > LATER_BEYOND_M) wait.set(of, look);
   return { wait, first };
-}
-
-/** Whether a page's address says where its camera opens, or says nothing of it. A named place, or somebody to follow, is found only once
- *  the world and its Souls are known, maybe after the cover is gone: then nothing may wait. `moment`: the hash names a time, not a place. */
-export function viewKnown(search: string, hash: string, moment: boolean): boolean {
-  const q = new URLSearchParams(search), place = linkPlace(search);
-  return !(place && 'place' in place) && !q.has('follow') && (moment || ['', '#', '#watch'].includes(hash));
 }
 
 /** What comes in: held at nothing until all of its look stand, then all of them at once from nothing to what they are. */
