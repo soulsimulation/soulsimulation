@@ -846,6 +846,13 @@ fn landing_free(
             .all(|&(o, n, p)| o == body || n != node || apart(p))
 }
 
+/// Whether `p` lies between the two corners of the end `a` to `b`, on the plan and along it.
+fn between((a, b): (Vec3, Vec3), p: Vec3) -> bool {
+    let (ex, ez) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let t = i128::from(p.x - a.x) * ex + i128::from(p.z - a.z) * ez;
+    (0..=ex * ex + ez * ez).contains(&t)
+}
+
 /// The other spots along `link`'s far end that `track` could land `body` on (#6263, and #7549 for any link), nearest the end's middle first,
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
@@ -870,12 +877,14 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
         return Vec::new();
     }
     let here = crate::walk::node_of(body);
+    // Beside one who stays the crossing lands off the middle already (#11082): never past a corner of the end.
+    let end = (links.end_on(link, track.to)).filter(|&end| between(end, last));
     (1..)
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
         .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
-        .filter(|&q| links.stands(body, track.to, q))
+        .filter(|&q| end.is_none_or(|end| between(end, q)) && links.stands(body, track.to, q))
         .filter_map(|q| match track.arrive {
             None => Some(EndSpot { stand: q, line: q }),
             Some(_) => links
@@ -2652,5 +2661,76 @@ impl Runner {
             Some(r) => Err(r),
             None => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::pose::{Frame, Pose, Support};
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    /// A step 1.3 m wide onto a floor that goes on past both its corners.
+    struct Wide;
+
+    impl Links for Wide {
+        fn track(&mut self, _: &Moved, _: Id, _: i64, _: Micros) -> Result<Option<Track>, Refusal> {
+            Ok(None)
+        }
+        fn end_room(&self, _: Id, _: Id) -> Option<i64> {
+            Some(650_000)
+        }
+        fn end_on(&self, _: Id, _: Id) -> Option<(Vec3, Vec3)> {
+            let at = |x| Vec3::new(x, 0, 300_000);
+            Some((at(650_000), at(-650_000)))
+        }
+        fn line_point(&self, _: Id, _: Id, at: Vec3) -> Option<Vec3> {
+            Some(at)
+        }
+        fn stands(&self, _: &Moved, _: Id, _: Vec3) -> bool {
+            true
+        }
+    }
+
+    /// #11082: a crossing beside one who stays lands off the middle already. The other spots it may land on are counted
+    /// from there, and none of them is past a corner of the end.
+    #[test]
+    fn i11082_no_other_spot_to_land_on_is_past_a_corner_of_the_end() {
+        let node = id(1);
+        let body = Moved {
+            height_mm: 1_700,
+            id: id(2),
+            pose: Pose {
+                frame: Frame { node, slot: None },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: node,
+                    height: 0,
+                },
+            },
+            linear: Vec3::ZERO,
+            piece: 0,
+            tri: 0,
+        };
+        let spots = |x: i64| -> Vec<i64> {
+            let at = Vec3::new(x, 0, 300_000);
+            let track = Track {
+                link: Some(id(3)),
+                line: vec![Vec3::new(x, 0, -300_000), at],
+                speed: 1_400_000,
+                to: id(4),
+                arrive: Some(at),
+                hold: true,
+            };
+            let along = along_end(&Wide, &body, id(3), &track);
+            along.iter().map(|s| s.stand.x).collect()
+        };
+        assert_eq!(spots(0), [-315_000, 315_000, -630_000, 630_000]);
+        assert_eq!(spots(325_000), [10_000, 640_000, -305_000]);
+        assert_eq!(spots(-325_000), [-640_000, -10_000, 305_000]);
     }
 }
