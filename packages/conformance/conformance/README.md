@@ -74,6 +74,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `library-ten-20261226.json` | mended library drawings (#11269): 6 revisions with new hashes, their known overruns named again |
 | `library-six-20261226.json` | mended library drawings (#11281): 5 revisions with new hashes, their known overruns named again |
 | `library-hammock-20261227.json` | the hammock's cloth is hollow and at the height one lies at (#11264): one new hash, the same 12 draws under construction and in one random sample |
+| `library-parts-20261226.json` | 33 library drawings with the parts their entries move or show (#11005): known overruns named again, one draw more in five construction views, the drinking fountain's water over the triangle budget in two samples, and the shop counter's 6 draws |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.

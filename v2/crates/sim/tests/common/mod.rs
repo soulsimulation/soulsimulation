@@ -11,6 +11,7 @@ use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::time::Micros;
 use sim::host::Runner;
@@ -160,6 +161,28 @@ pub fn stand(t: &Town, who: Id, node: Id, at: Vec3) -> Body {
     t.surfaces[&node]
         .place(who, Frame { node, slot: None }, at, Quat::IDENTITY)
         .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail))
+}
+
+/// A Little Martian that floats: its walk class, its height and how high it hovers.
+pub fn floater() -> Build {
+    Build {
+        size: Size::Medium,
+        height_mm: 559,
+        hover_mm: 1_191,
+        ..Build::STANDARD
+    }
+}
+
+/// A body of `build`, id 1, on `node`'s surface at `at`, in the town's classes and in the runner `r`.
+pub fn placed(r: &mut Runner, t: &mut Town, node: Id, at: Vec3, build: Build) -> Body {
+    let (who, frame) = (id(1), Frame { node, slot: None });
+    t.prepare_classes([build.size]).unwrap();
+    t.set_class(who, build.size);
+    let body = t.surfaces_for(build.size).unwrap()[&node]
+        .place_built(who, frame, at, Quat::IDENTITY, build)
+        .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+    r.controller.add_built(humanoid(), body, build).unwrap();
+    body
 }
 
 pub fn humanoid() -> Family {

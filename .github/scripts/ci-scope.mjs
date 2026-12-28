@@ -194,6 +194,9 @@ export const JOBS = [
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // Whether the live release's engine starts on what this build writes (#11651: `ci.sh goes-back-<k>`), full runs only: a
+  // release stands on the last of them. In four parts: in three, one of them took its 45 minutes.
+  ...[0, 1, 2, 3].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
   // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
   // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
