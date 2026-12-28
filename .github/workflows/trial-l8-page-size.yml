@@ -1,0 +1,57 @@
+# Trial, never merged: the page's size before and after, its types and tests, and what a visitor sees of both.
+name: trial l8 page size
+on: { push: { branches: ['trial/l8-page-size-*'] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, BEFORE: c67003a76092c28554fb1761fb1d21fda4904143 }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps: &build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet; mkdir -p out; cp -r .github/trial/l8 out/trial
+      - name: both pages
+        run: |
+          export PHASE_ONE_TABLE=1
+          pnpm --filter @souls/web build > out/after.build.log 2>&1 || { tail -30 out/after.build.log; exit 1; }
+          node tools/test-harness/bundle-budget/budget.mjs --json > out/after.json; cp -r apps/web/dist out/page-after
+          git diff --binary "$BEFORE" HEAD -- apps/web > out/apps.patch; git apply -R out/apps.patch
+          pnpm --filter @souls/web build > out/before.build.log 2>&1 || { tail -30 out/before.build.log; exit 1; }
+          node tools/test-harness/bundle-budget/budget.mjs --json > out/before.json; cp -r apps/web/dist out/page-before
+          git apply out/apps.patch; test -z "$(git status --porcelain -- apps/web/src apps/web/test)"
+          grep -h 'first phase' out/before.build.log out/after.build.log; node -e 'for (const n of ["before","after"]) console.log(n, JSON.stringify(require("./out/"+n+".json").total))'
+      - if: runner.os == 'Linux'
+        run: pnpm --filter @souls/web exec tsc --noEmit -p .
+      - if: runner.os == 'Linux' && !cancelled()
+        run: |
+          node --test apps/web/vite.test.ts tools/test-harness/bundle-budget/*.test.mjs | tail -9
+          mapfile -t files < <(git ls-files 'apps/web/src/*.test.ts' 'apps/web/src/*.test.tsx' 'apps/web/test/*.test.ts' 'apps/web/test/*.test.tsx')
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}" > out/tests.log 2>&1 || { grep -E '^ℹ (tests|pass|fail)|^✖' out/tests.log | head -60; exit 1; }
+          grep -E '^ℹ (tests|pass|fail)' out/tests.log
+      - if: runner.os == 'macOS'
+        run: cd apps/web && pnpm exec playwright install chromium > /dev/null
+      - if: runner.os == 'macOS'
+        run: node out/trial/visit.mjs out/page-before out/page-after out/visits
+      - if: runner.os == 'macOS' && !cancelled()
+        run: |
+          for w in eden dome; do s=$([ $w = eden ] && echo guard || echo dome)
+            node tools/look-proof/look-proof.mjs --before-only --dist-before out/page-before --set $s --keep out/kept-$w --time none --out out/look-$w-keep
+            for n in 1 2; do node tools/look-proof/look-proof.mjs --reload --dist-before out/page-before --dist out/page-after --set $s --kept out/kept-$w --time none --out out/look-$w-$n; done
+          done
+      - if: runner.os == 'macOS' && !cancelled()
+        run: node out/trial/links.mjs out/links
+      - if: always()
+        run: rm -rf out/kept-* out/page-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'out-${{ runner.os }}', path: out, retention-days: 7 }
+  look:
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps: *build
