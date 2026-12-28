@@ -13,40 +13,24 @@ body+='''    town.set_entry(Vec3::ZERO);
     let t = Instant::now();
     let on: Vec<(Id, Id)> = kids.iter().filter_map(|k| Some((*k, sim::ground::stands::deck_under(&town.tree, town.ground, *k)?.floor))).collect();
     println!("EDEN {} things of the ground, {} on a deck, asked in {:?}", kids.len(), on.len(), t.elapsed());
+    let sat: Vec<Id> = kids.iter().copied().filter(|k| { let n = town.tree.node(town.tree.handle(*k).unwrap()).unwrap(); n.fields().contains_key(&sim::ground::scene::F_SOLIDS) }).take(20).collect();
+    let g = Some(town.ground);
     let t = Instant::now();
-    let asked = { let view = town.view(); kids.iter().filter(|k| view.deck_under(view.tree, **k).is_some()).count() };
-    println!("EDEN as a town asks: {asked} on a deck, in {:?}", t.elapsed());
-    let mut by: BTreeMap<(String, String, bool), usize> = BTreeMap::new();
-    for (k, f) in &on {
-        let of = town.tree.node(town.tree.handle(*f).unwrap()).unwrap().parent().unwrap();
-        let solid = town.tree.node(town.tree.handle(*k).unwrap()).unwrap().fields().contains_key(&sim::ground::scene::F_SOLIDS);
-        *by.entry((name(&town, *k), name(&town, of), solid)).or_default() += 1;
-    }
-    for ((k, of, solid), n) in by { println!("EDEN on: {n} {k} on {of}{}", if solid { ", solid" } else { "" }); }
-    let mut told = Vec::new();
-    for off in [true, false] {
-        sim::ground::stands::OFF.store(off, std::sync::atomic::Ordering::Relaxed);
-        let t = Instant::now();
-        let r = crate::no_reach::NoReach::of(&mut town, &kinds);
-        let took = t.elapsed();
-        let t = Instant::now();
-        let places: BTreeMap<(Id, u64), (Id, i64, i64)> = crate::places::register(&mut town, &kinds).0.into_iter().map(|p| ((p.thing, p.place.slot), (p.floor, p.place.stand[0], p.place.stand[1]))).collect();
-        println!("EDEN {}: unreachable {:?} in {took:?}, {} places read in {:?}", if off { "before" } else { "after" }, r.counts(), places.len(), t.elapsed());
-        told.push((r, places));
-    }
-    let floors: Vec<Id> = town.buildings.iter().flat_map(|b| b.floors.keys().copied()).collect();
-    for off in [true, false, true, false] {
-        sim::ground::stands::OFF.store(off, std::sync::atomic::Ordering::Relaxed);
-        let t = Instant::now();
-        let solids: usize = floors.iter().filter_map(|f| sim::ground::scene::Scene::of(&town.tree, *f).ok()).map(|s| s.solids.len()).sum();
-        println!("EDEN {}: {} floors read in {:?}, {solids} boxes", if off { "before" } else { "after" }, floors.len(), t.elapsed());
-    }
-    let (b, a) = (&told[0], &told[1]);
-    for (k, v) in &a.1 { if b.1.get(k) != Some(v) { println!("EDEN place of {} {k:?}: {:?} -> {v:?}", name(&town, k.0), b.1.get(k)); } }
-    let lines = |r: &crate::no_reach::NoReach| -> BTreeSet<String> { format!("{r:?}").split("}, (").map(str::to_owned).collect() };
-    let (x, y) = (lines(&b.0), lines(&a.0));
-    for l in x.difference(&y) { println!("EDEN now reached: {}", &l[..l.len().min(160)]); }
-    for l in y.difference(&x) { println!("EDEN now NOT: {}", &l[..l.len().min(160)]); }
+    let a: Vec<_> = sat.iter().map(|s| super::on_floor(&town.tree, g, *s, Vec3::ZERO)).collect();
+    println!("EDEN doors before the mend: {} asked for one door in {:?}", sat.len(), t.elapsed());
+    let t = Instant::now();
+    let b: Vec<_> = { let view = town.view(); sat.iter().map(|s| super::on_floor_with(view.tree, g, (*s, Vec3::ZERO), |k| view.deck_under(view.tree, k))).collect() };
+    println!("EDEN doors after it: {} asked for a tick in {:?}, the same answers: {}", sat.len(), t.elapsed(), a == b);
+    let t = Instant::now();
+    let n = { let view = town.view(); kids.iter().filter(|s| super::on_floor_with(view.tree, g, (**s, Vec3::ZERO), |k| view.deck_under(view.tree, k)).is_some()).count() };
+    println!("EDEN doors after it, {n} things at once in {:?}", t.elapsed());
+    let t = Instant::now();
+    let many = super::Decks::of(&town.tree, g);
+    let c: Vec<_> = sat.iter().map(|s| many.on_floor(*s, Vec3::ZERO)).collect();
+    println!("EDEN edit, floors read once: {} things in {:?}, the same answers: {}", sat.len(), t.elapsed(), a == c);
+    let t = Instant::now();
+    let m = kids.iter().filter(|s| many.on_floor(**s, Vec3::ZERO).is_some()).count();
+    println!("EDEN edit, {m} more in {:?}", t.elapsed());
 }
 
 '''

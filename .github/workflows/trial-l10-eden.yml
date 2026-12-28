@@ -1,4 +1,4 @@
-# Trial, never merged: what stands on a deck in the public map, and what changes for it.
+# Trial, never merged: what the doors and an edit ask of the decks, on the clock, in the public map.
 name: trial-l10-eden
 on: { push: { branches: [trial/l10-all] } }
 permissions: { contents: read }
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
-      - run: cp v2/tools/dev/l10-eden-count.py "$RUNNER_TEMP/"; git checkout -q origin/agent/11503-solid-on-a-deck; git log -1 --oneline
+      - run: cp v2/tools/dev/l10-eden-count.py "$RUNNER_TEMP/"; git checkout -q origin/agent/11484-on-a-deck; git log -1 --oneline
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
