@@ -148,7 +148,7 @@ type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE
  *  roof, where somebody asks (`roofs`), that roof's height over the grid's foot, less than 0; else 0. Its
  *  last layer is no place: its first pixel is what the sky's map alone takes for granted from below, for materials without
  *  that map; its second, in a hall, what the walls send down less what the open sky does; its third the same for an upright side of
- *  those walls (`SHELL_READ`); its fourth what is added to the second at the floor, less than 0 where the floor has less of it. */
+ *  those walls (`SHELL_READ`); over the second and the third stand the same two as they are down at the floor, which may have less or more of it. */
 export const groundLight = {
   uGroundLight: { value: null as THREE.Data3DTexture | null },
   uGroundLightMin: { value: new THREE.Vector3() }, uGroundLightSize: { value: new THREE.Vector3(1, 1, 1) },
@@ -224,9 +224,11 @@ float roofOver( vec3 world, vec3 n ) {
   return ${UNDER_GLSL} * near * uGroundLightOn * uGroundLightRoofs;
 }`;
 /** What a side in a hall gets from its walls; and what a side of those walls gets, in the same one read: facing up as all others, upright the
- *  light of a wall (`WALL_GLSL`), between them some of both. */
-export const WALLS_READ = `texelFetch( uGroundLight, ivec3( 1, 0, ${LAYERS} ), 0 )`;
-export const SHELL_READ = `textureLod( uGroundLight, vec3( ( 2.5 - max( n.y, 0.0 ) ) / ${CELLS.toFixed(1)}, ${(0.5 / CELLS).toFixed(8)}, ${((LAYERS + 0.5) / (LAYERS + 1)).toFixed(8)} ), 0.0 )`;
+ *  light of a wall (`WALL_GLSL`), between them some of both. `foot` of either as it is down at a floor that has its own measure of that
+ *  light: or a stone shines on the sand it lies in. */
+const wallsRead = (x: string) => `textureLod( uGroundLight, vec3( ${x} / ${CELLS.toFixed(1)}, ( 0.5 + foot ) / ${CELLS.toFixed(1)}, ${((LAYERS + 0.5) / (LAYERS + 1)).toFixed(8)} ), 0.0 )`;
+export const WALLS_READ = wallsRead('1.5');
+export const SHELL_READ = wallsRead('( 2.5 - max( n.y, 0.0 ) )');
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
 uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
@@ -240,9 +242,8 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   vec4 c = textureLod( uGroundLight, at, 0.0 );
   // far out in the open or deep in the hall that one lookup says it all: the other place is less than ${(2 * HALL_DEEP).toFixed(0)} m from it
   float hall = inTheHall( c.a > 0.0 && c.a < ${(2 * HALL_DEEP - 0.01).toFixed(2)} ? textureLod( uGroundLight, inGroundLight( world + n * ${AHEAD.toFixed(1)}, uGroundLightMin, uGroundLightSize ), 0.0 ).a : c.a );
+  float foot = 1.0 - smoothstep( 0.0, ${LOW.toFixed(1)}, high );
   vec3 granted = hasSkyMap ? vec3( 0.0 ) : texelFetch( uGroundLight, ivec3( 0, 0, ${LAYERS} ), 0 ).rgb, walls = hall > 0.0 ? ${WALLS_READ}.rgb : vec3( 0.0 );
-  // what stands on a floor that has its own measure of that light has it, too, down there: or a stone shines on the sand it lies in
-  if ( hall > 0.0 && high < ${LOW.toFixed(1)} ) walls += texelFetch( uGroundLight, ivec3( 3, 0, ${LAYERS} ), 0 ).rgb * ( 1.0 - smoothstep( 0.0, ${LOW.toFixed(1)}, high ) );
   return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
 
@@ -723,8 +724,8 @@ export class GroundLight {
     void main() {
       ivec2 at = ivec2( gl_FragCoord.xy ); vec3 c = vec3( 0.0 );
       if ( at.y == 0 && at.x == 0 ) c = texelFetch( uFacts, ivec2( 2, 0 ), 0 ).rgb;
-      if ( at.y == 0 && ( at.x == 1 || at.x == 2 ) && uWalls > 0.0 ) c = ( texelFetch( uSent, ivec2( at.x - 1, 0 ), 0 ).rgb - texelFetch( uFacts, ivec2( 1, 0 ), 0 ).rgb - uPlainSky ) * uWalls;
-      if ( at.y == 0 && at.x == 3 ) c = ( texelFetch( uSent, ivec2( 2, 0 ), 0 ).rgb - texelFetch( uSent, ivec2( 0 ), 0 ).rgb ) * uWalls * uLow;
+      if ( at.y < 2 && ( at.x == 1 || at.x == 2 ) && uWalls > 0.0 ) c = ( texelFetch( uSent, ivec2( at.x - 1, 0 ), 0 ).rgb - texelFetch( uFacts, ivec2( 1, 0 ), 0 ).rgb - uPlainSky ) * uWalls;
+      if ( at.y == 1 && ( at.x == 1 || at.x == 2 ) ) c += ( texelFetch( uSent, ivec2( 2, 0 ), 0 ).rgb - texelFetch( uSent, ivec2( 0 ), 0 ).rgb ) * uWalls * uLow;
       gl_FragColor = vec4( c, 0.0 );
     }`);
   private readonly asks = screen({

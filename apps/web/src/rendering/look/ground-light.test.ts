@@ -82,7 +82,7 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
-    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && c\.a < 11\.99 \? textureLod/, 'the second only near a hall\'s walls');
+    assert.equal(shader.fragmentShader.match(/(textureLod|texelFetch)\( uGroundLight/g)!.length, 4, 'the place, the hall\'s edge, what is granted, the walls'); assert.match(shader.fragmentShader, /c\.a > 0\.0 && c\.a < 11\.99 \? textureLod/, 'the second only near a hall\'s walls');
   }
   assert.equal(groundLight.uGroundLightOn.value, 0);
 });
@@ -97,8 +97,8 @@ void test('a wall of the hall reads the light of a wall, everything else the hal
   const plain = text([bounce]), side = text([bounce, wall]), reads = (s: string) => s.match(/(textureLod|texelFetch)\( uGroundLight/g)!.length;
   assert.equal(side.replace(SHELL_READ, WALLS_READ), plain); assert.notEqual(side, plain); assert.equal(reads(side), reads(plain));
   // the place it reads, in texels: upright the third, facing up the second, always in the middle of the layer that is no place
-  const at = (y: number) => (new Function('max', 'n', `return ${SHELL_READ.match(/vec3\((.*)\), 0\.0/)![1].replace(/^/, '[').replace(/$/, ']')}`) as (...a: unknown[]) => number[])(Math.max, { y });
-  for (const [y, x] of [[0, 2.5], [-0.6, 2.5], [1, 1.5]]) { const [u, v, w] = at(y); assert.ok(Math.abs(u * 96 - x) < 1e-4 && Math.abs(v * 96 - 0.5) < 1e-4 && Math.abs(w * (LAYERS + 1) - LAYERS - 0.5) < 1e-4, `${y}: ${u * 96}`); }
+  const at = (y: number, foot = 0) => (new Function('max', 'n', 'foot', `return ${SHELL_READ.match(/vec3\((.*)\), 0\.0/)![1].replace(/^/, '[').replace(/$/, ']')}`) as (...a: unknown[]) => number[])(Math.max, { y }, foot);
+  for (const [y, x] of [[0, 2.5], [-0.6, 2.5], [1, 1.5]]) { const [u, v, w] = at(y); assert.ok(Math.abs(u * 96 - x) < 1e-4 && Math.abs(v * 96 - 0.5) < 1e-4 && Math.abs(w * (LAYERS + 1) - LAYERS - 0.5) < 1e-4, `${y}: ${u * 96}`); assert.ok(Math.abs(at(y, 1)[1] * 96 - 1.5) < 1e-4 && at(y, 1)[0] === u, 'down at the floor the row over it, in the same one read'); }
 });
 
 void test('a new map is drawn over a dozen frames, in one even light, and the page finds everything as it left it', async () => {
