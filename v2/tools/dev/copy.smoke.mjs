@@ -369,6 +369,11 @@ c = await begin(['--dir', dir]);
 assert.deepEqual([soul(c, 'status').soul, god(c, 'describe').nodes.find((n) => n.id === bench).at], [its, [-12, 0, -4]]);
 const stream = new URL(Object.values(JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8')).worlds)[0].stream, c.world).href;
 assert.match((await fetch(`${stream}pointer`)).headers.get('cache-control'), /no-cache/, 'a browser asks again: the same address has other bytes now');
+// A rule of its own, by the command that start wrote (#11578): the world starts again with it, and again without.
+for (const [words, says] of [[['on', 'evening-rain'], /^on: evening_rain makes the weather: now (clear|rain); next /], [[], /^weather: evening_rain, used since /], [['off'], /^off: the world's own weather again$/m]]) {
+  const r = spawnSync(join(dir, 'rule'), words, { encoding: 'utf8', timeout: 240_000 });
+  assert.match(r.stdout, says, `rule ${words.join(' ')}: ${r.stderr}\n${c.out.slice(-2000)}`);
+}
 c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
 await over(c, 'the world from before');
