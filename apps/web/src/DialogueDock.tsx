@@ -5,7 +5,7 @@ import type {WorldViewerHandle,WorldViewerState} from './WorldViewer.ts';
 import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogue,joinNames,participants,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
 import {dialogueRequests,speakingNow,speakNow,wantAnchors} from './dialogue-speaking.ts';
 import {soulColours} from './soul-colours.ts';
-import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook,useWordsAboveBar} from './Subtitles.tsx';
+import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook,useWordsApart} from './Subtitles.tsx';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -72,7 +72,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  const frameGroup=(s:Shown)=>{const ids=participants(s.t);handle?.frameSouls?.(ids);setSoulContext(null);setFocus(s.t.id);};
  const anchors=new Map((held?state?.speechAnchors??[]:[]).filter(a=>a.visible&&(a.distance??Infinity)<=48).map(a=>[a.soulId,a]));
  const build=useBuildBar(root),threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held,noRoomIn(root.current,build,state));
- useWordsAboveBar(root,build);
+ useWordsApart(root,build,speech.look);
  const viewport=root.current?.querySelector('.world-viewport');const frame=root.current;
  const offset=viewport&&frame?{x:viewport.getBoundingClientRect().left-frame.getBoundingClientRect().left,y:viewport.getBoundingClientRect().top-frame.getBoundingClientRect().top}:{x:0,y:0};
  const talks=held&&speech.look!=='off'&&state?.presentation==='live'?shown.filter(s=>!s.t.closed&&now-s.lastAt<60_000).map(s=>({s,ids:participants(s.t)})):[];
