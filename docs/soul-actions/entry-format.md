@@ -484,9 +484,9 @@ Cases are data: `tools/entry/cases/motion.json` and `packages/form-rules/cases/b
 A `put` step may carry `place` instead of a `slot`: `{"at": word, "anchor": {"arg": ...}, "facing": ...}`. The words are one closed
 list in `packages/form-rules/placements.json`, which the format reads and nothing else repeats: `on`, `in`, `here`, `next_to`,
 `in_front_of`, `behind`, `against`, `facing`, `middle` (of this room). The anchor is an argument of type thing, named or described
-by a selector (a `takes` entry with `select`). `facing` is `{"toward": argument}`, `as_it_was` (also where none is given: as it is held, a cup or a pan with its hold to the side
-of the hand that had it) or `to_wall`; the word `facing`
-turns a thing where it stands, so the position is not touched and no `facing` field is written beside it. A kind with no front
+by a selector (a `takes` entry with `select`). `facing` is `{"toward": argument}`, `as_it_was` (also where none is given: as it is
+held, and a cup or a bowl with its hold to the side of the hand that had it) or `to_wall`; the word `facing` turns a thing where it
+stands, so the position is not touched and no `facing` field is written beside it. A kind with no front
 (a round table) says `geometry.front: "none"`; the default is `"z"`, the front the frame names. `place(thing, placement,
 {anchor, facingAnchor, node, anchorNode})` decides only what plain data can: the thing may be moved (`fixed` is refused), the
 anchor is named and is another node (`self` is decided by node id, so two chairs of one kind may stand next to each other), a

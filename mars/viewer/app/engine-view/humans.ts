@@ -406,7 +406,7 @@ type View = {
   lows?: SampledHuman['lows'];
   lowDepths?: Map<string, number>;
   /** #11415: by hand, in the frame that is drawn: where the grip of what it holds is from its palm, in the body's axes, m, by how much, and by which lean of the arm it is turned. */
-  grips?: { [hand in 'left' | 'right']?: { w: number; lean: number; rest: number; at: THREE.Vector3 } };
+  grips?: { [hand in 'left' | 'right']?: { w: number; rest: number; /** of one with no handle only the way it points there (`rest`) */ lean?: number; at?: THREE.Vector3 } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -752,7 +752,8 @@ const REACH_LEAN = 0.12, REACH_LEAN_MAX = 50 * Math.PI / 180;
 export const REACH_LEAN_OUT = 0.5;
 /** #8856: a reach a standing body has left: where to, with which hand, where (x, z) and which way the body stood then, how long
  *  ago, and how long it had run (s; absent: not known). `moved`: that hand's reach goes on, to another place. */
-/** #11415: a place in the world, m, and of a thing taken by its handle its shape too: its middle x and z, how far its side is from that, its top. */
+/** #11415: a place in the world, m, and of a thing taken by its handle its shape too: its middle x and z, how far its side is from that, its top.
+ *  With 0 for its side it has no handle there: then its middle says only which way it stands. */
 export type Place = [x: number, y: number, z: number, midX?: number, midZ?: number, side?: number, top?: number];
 export type ReachLeft = { at: Readonly<Place>; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true; sits?: true };
 /** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
@@ -2563,14 +2564,14 @@ export class HumanViews {
     if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand'||ONCE_DOWN.has(v.activity)||v.groundSeat)&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){const come=this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);beside.forEach((k,i)=>beside[i]=k*(come[armSide(v,i)]??1));faces();}
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
-    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at&&r.at.length===7&&arm.curlAxis&&v.dims)reachHandle(v,arm,r.at,r.k*gone(side),r.age,canonicalHeld?heldIn(side):undefined);else if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);});
+    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at&&handled(r.at)&&arm.curlAxis&&v.dims)reachHandle(v,arm,r.at,r.k*gone(side),r.age,canonicalHeld?heldIn(side):undefined);else if(r?.k&&r.at){turnsTo(v,side,r.at,r.k*gone(side));reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);}});
     // #11345: the palm to the thing that stands beside it, also while the hand reaches; from hand to hand both so, whatever the thing is.
     // Round a handle the fingers are closed, from the moment it is in the hand until it leaves it
     if(!act?.lying)v.arms.forEach((arm,i)=>{
       const side=armSide(v,i),r=reaching[side],given=r&&v.given?.[side]!==undefined,has=r&&canonicalHeld?heldIn(side):undefined,by=has?besideAs(v,has.entry.id,has.current):0;
-      const near=v.grips?.[side]?.w??0; // (#11415: at the place itself the hand is as the handle asks)
-      rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by)*(1-(v.grips?.[side]?.w??0)));
-      gripHandle(arm,(round[i]??(has?Math.max(by,near)*heldHandle(has.current.picture):r?.at?.length===7?1-smooth(Math.abs(r.age-REACH_AT)/GRASP):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
+      const near=v.grips?.[side]?.at?v.grips[side]!.w:0; // (#11415: at the place itself the hand is as the handle asks)
+      rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by)*(1-near));
+      gripHandle(arm,(round[i]??(has?Math.max(by,near)*heldHandle(has.current.picture):handled(r?.at)?1-smooth(Math.abs(r.age-REACH_AT)/GRASP):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
     });
     // #11275: the arm that holds a thing is bent at the side: on the ground its elbow went into it, and the other hand on their way over from the pose before
     // #11415: a hand that reaches, empty or not, keeps to that however its body is: it came off a cup at their feet through the ground
@@ -4053,7 +4054,7 @@ function reachLean(v: View, { at: place, hand, from, yaw }: Pick<ReachLeft, 'at'
   const off = (l: { f: number; lat: number }) => Math.hypot(l.f - own.f, l.lat - own.lat), low = v.lows?.filter((l) => l.hand === hand && Math.abs(l.up - own.up) < 0.02).sort((a, b) => off(a) - off(b))[0], drop = low ? depthFor(v, low) * stands : 0;
   const t: Target = by ? { f, lat, up, side: hand === 'left' ? -1 : 1 } : lowTarget({ hand, f, lat, up }); // (to a handle a hand goes across the body, too)
   // #11415: beyond that it goes farther in, as much as it stands
-  const bend = reachBend(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop), farther = stands <= 0 || place.length < 7 ? null : reachFar(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop);
+  const bend = reachBend(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop), farther = stands <= 0 || !handled(place) ? null : reachFar(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop);
   return { bend: bend + ((farther?.bend ?? bend) - bend) * stands - REACH_LEAN, far: (farther?.far ?? 0) * stands };
 }
 
@@ -4199,12 +4200,12 @@ const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand
 function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }, lean = 0) {
   const entry = v.heldEntries?.entries.find((e) => e.id === id);
   if (!entry) return entry;
-  const by = v.grips?.[hand], share = heldShare(v, hand), as = asHeld(picture, entry, hand, share, (by ? lean + (by.lean - lean) * by.w : lean) * (1 - sipped(v, hand)));
-  if (!by) return as;
+  const by = v.grips?.[hand], share = heldShare(v, hand), as = asHeld(picture, entry, hand, share, (lean + ((by?.lean ?? lean) - lean) * (by?.w ?? 0)) * (1 - sipped(v, hand)));
+  if (!by || !by.at && !heldBeside(picture, entry)) return as;
   // #11415: at the place it is taken from or goes to, its handle is in the fingers of the hand as that is there, and points as it does
   // there: from that way to the one it is held by it turns by the same share
   const turn = turnOf(as.rot).premultiply(new THREE.Quaternion().setFromAxisAngle(UP, roundTo(by.rest - headingOf(V().set(1, 0, 0).applyQuaternion(turnOf(entry.rot))), hand) * (1 - share) * by.w));
-  return { ...as, rot: [turn.w, turn.x, turn.y, turn.z] as typeof as.rot, pos: as.pos.map((um, i) => um + (by.at.getComponent(i) * 1e6 - um) * by.w) as unknown as typeof as.pos };
+  return { ...as, rot: [turn.w, turn.x, turn.y, turn.z] as typeof as.rot, pos: as.pos.map((um, i) => um + ((by.at?.getComponent(i) ?? um / 1e6) * 1e6 - um) * by.w) as unknown as typeof as.pos };
 }
 /** A world turn (w first, whole numbers of any length) as one that turns, and which way about the vertical a direction points. */
 const turnOf = ([w, x, y, z]: readonly [number, number, number, number]) => new THREE.Quaternion(x, y, z, w).normalize();
@@ -4252,6 +4253,15 @@ function gripHandle(arm: Arm, w: number) {
   own.forEach(({ o }, k) => o.quaternion.copy(was[k].slerp(o.quaternion, w)));
   arm.hand.updateMatrixWorld(true);
 }
+/** #11415: whether a hand goes to this place by a handle. */
+const handled = (place?: Readonly<Place>) => !!place && place[5]! > 0;
+/** #11415: a thing with no handle, held off its middle (a bowl by its rim), points at its place (`rest`) as the world has it there, taken
+ *  or put down, by the reach's share `k`: `heldAs` turns it from that way to the one it is held, or back. */
+function turnsTo(v: View, hand: 'left' | 'right', place: Readonly<Place>, k: number) {
+  if (place.length < 7) return;
+  const to = V().set(place[0] - place[3]!, 0, place[2] - place[4]!).applyQuaternion(v.rig.holder.getWorldQuaternion(new THREE.Quaternion()).invert());
+  (v.grips ??= {})[hand] = { w: smooth(k / 0.12), rest: headingOf(to) };
+}
 /** #11415: how far a foot goes for a reach a body steps in for, at most, and how high on its way, m (listed stand-ins). */
 const REACH_STEP = 0.5, REACH_STEP_LIFT = 0.07;
 /** #11415: how a hand is at a thing with a handle (`place` with its shape), for a body at `from` turned `yaw`: beside it on the handle's
@@ -4259,7 +4269,7 @@ const REACH_STEP = 0.5, REACH_STEP_LIFT = 0.07;
  *  or as the arm comes. With the handle in the open palm the wrist was over the thing or in it. `handle`: which way the handle points,
  *  if the thing is turned. World axes: `palm` where it is, `wrist` where that is, as the fingers open if that is farther off; `hand`: how much of the arm that takes, m. */
 function atHandle(v: View, hand: 'left' | 'right', place: Readonly<Place>, from: readonly [number, number], yaw: number, handle?: THREE.Vector3) {
-  if (place.length < 7) return null;
+  if (!handled(place)) return null;
   const arm = v.arms.find((a) => (a.side > 0 ? 'left' : 'right') === hand); if (!arm?.curlAxis) return null;
   const at = V().set(place[0], place[1], place[2]), u = handle ?? V().set(at.x - place[3]!, 0, at.z - place[4]!).normalize(), half = v.dims!.shHalf * arm.side;
   const way = V().set(at.x - from[0] - Math.sin(yaw) * half, 0, at.z - from[1] + Math.cos(yaw) * half).normalize(); // (its shoulder is `half` to the left)

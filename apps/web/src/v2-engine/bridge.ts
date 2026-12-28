@@ -782,15 +782,17 @@ export class V2Bridge {
   }
 
   /** #11415: of a thing whose one grip stands out at its side as it rests upright at `t` (a cup by its handle), its shape for the hand
-   *  that goes there (take-gestures.ts `Shape`); null for any other. A flat or a long thing is taken from above, as it was. */
+   *  that goes there (take-gestures.ts `Shape`). A flat or a long thing is taken from above, as it was: of a narrow one held off its
+   *  middle (a bowl by its rim) only the middle, its side 0, which says the way it stands; null for any other. */
   private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
     const n = this.nodes.get(id), size = n && (this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
     if (!size || !at || !top) return null;
     const [w, h, d] = size, half = Math.min(w, d) / 2, up = top[2] - at[2], out = Math.hypot(touch[0] - at[0], touch[1] - at[1]);
-    if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return null;
+    const stands: Shape | null = w < 300 && out >= 10 && up > 0.98 * h ? [at[0], at[1], 0, top[2]] : null;
+    if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return stands;
     // a size that has the handle in it (Eden's cup of coffee) does not say where the side is: a point its kind names on the rim does
     const side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2])).filter((r) => r > 20));
-    return out >= side + 10 ? [at[0], at[1], side, top[2]] : null;
+    return out >= side + 10 ? [at[0], at[1], side, top[2]] : stands;
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when

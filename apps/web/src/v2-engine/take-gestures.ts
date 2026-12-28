@@ -40,7 +40,7 @@ export const LOOP_HOLD = 700_000;
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean };
-/** #11415: the middle (world mm), how far the side is from it, and the top of a thing whose handle a hand goes to. */
+/** #11415: the middle (world mm), how far the side is from it, and the top of a thing whose handle a hand goes to; side 0: it has none there, and its middle says only which way it stands. */
 export type Shape = readonly [x: number, z: number, side: number, top: number];
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
@@ -50,7 +50,7 @@ export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; end
   meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
   slot?: number;
-  /** #11415: of a thing with a handle at its side, with `touch`: its middle, world mm `[x, z]`, how far its side is from that, and its top, world mm. */
+  /** #11415: with `touch`, of a thing held off its middle (`Shape`). */
   shape?: Shape;
   /** #11242: the reach is one of a give, from hand to hand: the thing comes from no surface and goes onto none. */
   given?: true };

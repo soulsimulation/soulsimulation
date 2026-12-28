@@ -3018,6 +3018,9 @@ pub fn plan_from(
     clock: Micros,
     from: usize,
 ) -> Result<(SetDown, Option<usize>), NoPlan> {
+    // The order of the places tried does not depend on the turn, so `from` is good for both plans. What the first plan
+    // has passed is not tried again unturned, and what is asked of a finished plan (does it cut a body off, does it
+    // overlap) is asked of the turned one alone: with a thing this narrow that is a hand's width at most.
     if let Some(turn) = beside_its_hand(w, a)
         && let Ok(planned) = plan_turned(w, a, at, clock, from, Some(turn))
     {

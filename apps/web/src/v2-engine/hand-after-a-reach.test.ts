@@ -4,6 +4,7 @@
 // No kind is named in the code under test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { globSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
@@ -945,6 +946,32 @@ test('#11415: a cup put down goes with the hand to its place, a hand that takes 
       assert.ok(hands <= ONE_FRAME, `the hand goes ${hands.toFixed(2)} m in one frame`);
       assert.ok(turns < TURNS_FRAME, `the hand turns ${turns.toFixed(0)} degrees in one frame`);
     }); }
+  } finally { setHumanGround(null); }
+});
+
+test('#11415: a thing held by its rim turns in the hand from the way it stands to the way it is held, and back, whatever way that is, and neither leaps as the hand takes it or lets it go', async (t) => {
+  setHumanGround(() => 0);
+  type Mm = [number, number, number];
+  const entry = async (file: string) => JSON.parse(await readFile(new URL(`../../../../content/kinds/${file}.json`, import.meta.url), 'utf8')) as { geometry: { bounds_mm: Mm }; points: Record<string, { role: string; at_mm: Mm }> };
+  const files = globSync('*/{mess_kit,ration_tin}.json', { cwd: new URL('../../../../content/kinds/', import.meta.url) }).map((f) => f.slice(0, -5)); assert.equal(files.length, 2);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const file of files) { const { geometry: { bounds_mm: size }, points } = await entry(file), grip = Object.values(points).find((p) => p.role === 'grip')!.at_mm;
+      // 0: as an older world left it, its hold away from the body; 90 and 270: to the one side and the other, as it is put down now; 45: as near to that as a table's quarter turns let it
+      for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const turned of [0, 45, 90, 180, 270]) await t.test(`${name}: ${file}, ${mode}, ${hand === 1 ? 'left' : 'right'} hand, turned ${turned}`, () => {
+        const [w, h, d] = size.map((mm) => mm / 1000), box = { min: [-w / 2, 0, -d / 2] as Mm, max: [w / 2, h, d / 2] as Mm }, side = hand === 1 ? 'left' : 'right';
+        const place = new THREE.Vector3(.5, .76, 0), way = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turned * DEG), seen: { ms: number; at: THREE.Vector3; q: THREE.Quaternion }[] = [];
+        const f = play(tpl, { mode, hand, ahead: 500, aside: 0, thing: { kind: 'fixture:held@1', grip, box, size, turned } }, 5, (x) => {
+          const held = x.holds && [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
+          if (held && x.ms > -520 && x.ms < 1000) seen.push({ ms: x.ms, at: held.getWorldPosition(new THREE.Vector3()).sub(x.root.position), q: held.getWorldQuaternion(new THREE.Quaternion()) });
+        });
+        const own = seen.filter((x) => mode === 'put' || x.ms > 5), end = mode === 'put' ? own.at(-1)! : own[0], off = end.at.distanceTo(place), turnedOff = end.q.angleTo(way) / DEG;
+        const steps = own.slice(1).map((x, k) => x.q.angleTo(own[k].q) / DEG), spins = Math.max(...steps), when = own[steps.indexOf(spins) + 1].ms, palms = f.map((x) => x.palm[side]), hands = Math.max(...palms.slice(1).map((x, k) => x.distanceTo(palms[k])));
+        t.diagnostic(`${name}, ${file}, ${mode}, ${side}, turned ${turned}: ${turnedOff.toFixed(1)} degrees and ${(off * 1000).toFixed(0)} mm off its place at ${end.ms.toFixed(0)} ms, turns ${steps.reduce((a, b) => a + b, 0).toFixed(0)} degrees in all, ${spins.toFixed(0)} in a frame at most, at ${when.toFixed(0)} ms; the hand goes ${(hands * 1000).toFixed(0)} mm`);
+        assert.ok(turnedOff < 3, `${turnedOff.toFixed(0)} degrees from the way it stands`);
+        assert.ok(off < .04, `${(off * 1000).toFixed(0)} mm from its place`); // (with its hold on the other hand's side the arm falls that short of it)
+        assert.ok(spins < 15, `it turns ${spins.toFixed(0)} degrees in one frame`);
+        assert.ok(hands <= ONE_FRAME, `the hand goes ${hands.toFixed(2)} m in one frame`);
+      }); } }
   } finally { setHumanGround(null); }
 });
 
