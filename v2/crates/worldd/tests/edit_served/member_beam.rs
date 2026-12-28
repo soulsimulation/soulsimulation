@@ -1930,6 +1930,19 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     }
     assert_eq!(reason(w, "member.crew-held-up").unwrap().0, parent);
     pass(w, Duration::from_secs(19));
+    // The rail would rest beside the helper. A stand under one end of it, and crates where it lay, keep it in the
+    // crew's hands while the helper walks.
+    let mut under = BTreeMap::new();
+    for (n, kind, at) in [
+        (300, "mars:frame_stand", (x - 4000, z + 1500)),
+        (400, "mars:pallet_crates", (x - 4000, z)),
+    ] {
+        let op = on_ground(w, &rules, kind, (at.0 * 1000, at.1 * 1000));
+        under.insert(
+            n,
+            super::member_bay::edit_from(w, &socket, author, n, &[op], true)[&1],
+        );
+    }
     let child = where_is(w, stock).0.unwrap();
     assert_ne!(child, w.ground);
     assert_ne!(child, site);
@@ -1961,6 +1974,18 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
         (now.x - goal.x).pow(2) + (now.z - goal.z).pow(2) < 80_000_i64.pow(2),
         "{before:?} {now:?}"
     );
+    assert_eq!(where_is(w, stock).0, Some(child), "walked past a held rail");
+    super::member_bay::edit_from(
+        w,
+        &socket,
+        author,
+        500,
+        &[Op::Remove {
+            node: Ref::Node(under[&300]),
+        }],
+        false,
+    );
+    pass(w, Duration::from_secs(6));
     assert_eq!(where_is(w, stock).0, Some(w.ground));
     assert_eq!(tree_members(w, parent), Some(2));
     assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);

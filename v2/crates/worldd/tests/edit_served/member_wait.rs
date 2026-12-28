@@ -4039,6 +4039,11 @@ const STONE: &str = r#"{"format": "souls-entry/1", "kind": "yard:stone", "owner"
   "geometry": {"bounds_mm": [300, 240, 300]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
+/// A fence across the way of a crew, longer than it is led round.
+const FENCE: &str = r#"{"format": "souls-entry/1", "kind": "yard:fence", "owner": "thing",
+  "geometry": {"bounds_mm": [200, 2400, 14000]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
 /// A low wall, as long as the places beside a body are searched along one line.
 const WALL: &str = r#"{"format": "souls-entry/1", "kind": "yard:wall", "owner": "thing",
   "geometry": {"bounds_mm": [6600, 1100, 200]},
@@ -4499,7 +4504,12 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             assert_eq!(got.kind, 1, "{got:?}");
             let replacement = worker_join();
             assert_ne!(replacement, join);
-            pass(&w, Duration::from_secs(65));
+            // Carried over 33 m and seated: 65 or 68 s, by the way that is found for it.
+            let joined = world_tick(&w);
+            while in_slot(served_copy(&w).0.tree(), ids[&2], 13).is_none() {
+                assert!(world_tick(&w) - joined < 72 * 20, "the sheet is not seated");
+                pass(&w, Duration::from_secs(1));
+            }
             assert!(!steps_for(since, replacement).is_empty());
             assert_eq!(
                 in_slot(served_copy(&w).0.tree(), ids[&2], 13),
@@ -4772,7 +4782,10 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
     let b = building(
         tag,
         (file, slots),
-        |entries| std::fs::write(entries.join("yard_post.json"), POST).unwrap(),
+        |entries| {
+            std::fs::write(entries.join("yard_post.json"), POST).unwrap();
+            std::fs::write(entries.join("yard_fence.json"), FENCE).unwrap();
+        },
         None,
         |w, stock, _, edit| {
             let part = stock[goal];
@@ -4905,6 +4918,12 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                             if slot == target && failures.len() == 2 {
                                 assert_ne!(failures[0].0, failures[1].0);
                                 at_second = Some(e.envelope.at);
+                                if !shade {
+                                    // The beam is short enough to be led round the post to another place. The fence
+                                    // leaves it no way to any, as many as are tried.
+                                    let fence = ground("yard:fence", -3150);
+                                    edit_from(w, socket, author, 20_205, &[fence], true);
+                                }
                             }
                             if slot == target && failures.len() == 1 {
                                 edit_from(
