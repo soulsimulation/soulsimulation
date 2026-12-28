@@ -15,10 +15,11 @@
 // write true or false, and compares them as 1 and 0), and an event's name is the rule's kind's namespace before it.
 // No float decides anything; nothing here imports more than the rules and the lists.
 
-import LISTS from '../../../content/reactions.json' with { type: 'json' };
 import { apply, parentOf, type Change, type Done, type Event, type State } from './effects.ts';
+import { loadReactionLists } from './load.ts';
 import { decide, valueAt, type Entry, type Need, type Node } from './rules.ts';
 
+const LISTS = loadReactionLists();
 export const TRIGGERS = Object.freeze(Object.keys(LISTS.triggers));
 export const REACTION_EFFECTS = Object.freeze(Object.keys(LISTS.effects));
 
@@ -37,7 +38,7 @@ const has = (o: unknown, k: string): boolean => o !== null && typeof o === 'obje
 const sorted = (o: object | undefined): string[] => (o ? Object.keys(o).sort() : []);
 const whole = (v: unknown): v is number => Number.isSafeInteger(v);
 const scalar = (v: unknown) => v === null || typeof v === 'boolean' || typeof v === 'string' || whole(v);
-const triggerDef = (on: string) => (LISTS.triggers as Record<string, { takes: string[]; may?: string[]; carries_value: boolean; fields?: string[] }>)[on];
+const triggerDef = (on: string) => LISTS.triggers[on];
 /** The words of a trigger that are whole numbers, and their ranges. Every other one is a name. */
 const RANGES: Record<string, number[]> = { within_mm: LISTS.within_mm, at_least: LISTS.at_least };
 /** A timer that comes back sooner than this is no clock but a ring (TIMER_LEAST_US in kinds/defined.rs). */
@@ -216,7 +217,7 @@ export function checkReactions(kinds: Kinds): CheckError[] {
   /** One write of one rule: from the field it watches to the one it writes, `value` when that is always the same. */
   type Edge = { from: string; to: string; rule: string; kind: string; when: Trigger; value?: { is: unknown } };
   const edges: Edge[] = [];
-  const refused = LISTS.refused as Record<string, string[]>;
+  const { refused } = LISTS;
   const named = (word: unknown) => (typeof word === 'string' ? Object.keys(refused).find((reason) => refused[reason].includes(word)) : undefined);
 
   for (const kind of order) {
@@ -292,7 +293,7 @@ export function checkReactions(kinds: Kinds): CheckError[] {
       }
       effects.forEach((e: ReactionEffect, i: number) => {
         const p = `.do[${i}]`;
-        const eff = e && typeof e === 'object' ? (LISTS.effects as Record<string, { takes: string[]; may?: string[]; types: string[] }>)[e.change] : undefined;
+        const eff = e && typeof e === 'object' ? LISTS.effects[e.change] : undefined;
         if (!eff) return err(`${p}.change`, 'unknown_effect', { change: e?.change ?? null });
         for (const k of Object.keys(e)) if (!['change', 'target', 'event', ...eff.takes, ...(eff.may ?? [])].includes(k)) err(`${p}.${k}`, 'unknown_key');
         if (e.change === 'timer') {
