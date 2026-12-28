@@ -1858,39 +1858,92 @@ pub(super) fn words_known(
 /// The most full names said for a kind that a `create` names without its hash, or with another's.
 const FITS_SAID: usize = 3;
 
-/// The forms of `entry` that change what stands of it by one of the states `followed` names: those that write one, and
-/// those that write a field at whose change a reaction of the thing's own does.
-fn lays<'a>(entry: &'a Json, followed: &[super::follows::While]) -> Vec<&'a str> {
-    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
-    let list = |v: &'a Json, key| v.get(key).and_then(Json::arr).unwrap_or(&[]);
-    let field = |v: &'a Json| v.get("field").and_then(Json::str);
-    let writes = |f: &'a Json, any: &[String]| {
-        list(f, "effects").iter().any(|e| {
-            let drawn = || list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
-            let fields: Vec<&str> = match e.get("change").and_then(Json::str) {
-                Some("set" | "add") => field(e).into_iter().collect(),
-                Some("draw") => drawn().filter_map(field).collect(),
-                _ => Vec::new(),
-            };
-            fields.iter().any(|w| any.iter().any(|a| a == w))
-        })
-    };
-    let mut any: Vec<String> = followed.iter().map(|w| w.field.clone()).collect();
-    let mut left = match any.is_empty() {
-        true => Vec::new(),
-        false => super::reactions::of(entry),
-    };
-    left.retain(|r| r.on == super::reactions::On::Changed && r.field.is_some());
-    while let Some(k) = left.iter().position(|r| {
-        let act = forms.iter().find(|(name, _)| *name == r.name);
-        act.is_some_and(|(_, f)| writes(f, &any))
-    }) {
-        any.extend(left.swap_remove(k).field);
+/// Which forms start which sooner than the least, and how soon, µs.
+type Quick<'a> = BTreeMap<&'a str, BTreeMap<&'a str, i128>>;
+
+/// What form `f` writes on its thing: each field, and the value where it is always the same one.
+fn written(f: &Json) -> Vec<(&str, Option<Json>)> {
+    fn list<'a>(v: &'a Json, key: &str) -> &'a [Json] {
+        v.get(key).and_then(Json::arr).unwrap_or(&[])
     }
-    (forms.iter())
-        .filter(|(_, f)| writes(f, &any))
+    fn field(v: &Json) -> Option<&str> {
+        v.get("field").and_then(Json::str)
+    }
+    let mut out = Vec::new();
+    for e in list(f, "effects") {
+        match e.get("change").and_then(Json::str) {
+            Some("set" | "add") => {
+                let to = e.get("to").filter(|v| v.obj().is_none());
+                let to = to.map(|v| super::reactions::held(None, Some(v)));
+                out.extend(field(e).map(|n| (n, to)));
+            }
+            // Any of its outcomes may be the one.
+            Some("draw") => {
+                let sets = list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
+                out.extend(sets.filter_map(|s| Some((field(s)?, None))));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The reactions of `entry` to a change of its own that its forms begin, each at once: `(form, reaction)`. A form that
+/// writes one same value begins one only where the world by itself (a reaction, a timer of `quick`) writes another too:
+/// a gate that only shuts itself again comes to rest.
+fn begun<'a>(entry: &'a Json, quick: &Quick<'a>) -> Vec<(&'a str, &'a str)> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut reacts = super::reactions::of(entry);
+    reacts.retain(|r| r.on == super::reactions::On::Changed);
+    let forms: Vec<_> = (forms.iter())
+        .map(|(name, f)| (name.as_str(), written(f)))
+        .collect();
+    let by_itself = |name: &str| {
+        reacts.iter().any(|r| r.name == name) || quick.values().any(|to| to.contains_key(name))
+    };
+    let own: Vec<_> = (forms.iter())
+        .filter(|(name, _)| by_itself(name))
+        .flat_map(|(_, writes)| writes)
+        .collect();
+    let mut out = Vec::new();
+    for (form, writes) in &forms {
+        for r in &reacts {
+            let begins = writes.iter().any(|(field, to)| {
+                let other = || own.iter().any(|(f, v)| f == field && v != to);
+                let taken = to.as_ref().is_none_or(|v| r.takes(v) && other());
+                r.field.as_deref() == Some(*field) && taken
+            });
+            if begins {
+                let act = forms.iter().find(|(name, _)| *name == r.name);
+                out.extend(act.map(|(name, _)| (*form, *name)));
+            }
+        }
+    }
+    out
+}
+
+/// The forms of `entry` that change what stands of it, by a state `followed` names, or start one that does by `quick`.
+fn lays<'a>(
+    entry: &'a Json,
+    followed: &[super::follows::While],
+    quick: &Quick<'a>,
+) -> Vec<&'a str> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let stands = |field: &str| followed.iter().any(|w| w.field == field);
+    let mut lays: Vec<&str> = (forms.iter())
+        .filter(|(_, f)| written(f).iter().any(|(field, _)| stands(field)))
         .map(|(name, _)| name.as_str())
-        .collect()
+        .collect();
+    loop {
+        let more: Vec<&str> = (quick.iter())
+            .filter(|(form, to)| !lays.contains(form) && to.keys().any(|t| lays.contains(t)))
+            .map(|(form, _)| *form)
+            .collect();
+        if more.is_empty() {
+            return lays;
+        }
+        lays.extend(more);
+    }
 }
 
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
@@ -1912,12 +1965,11 @@ pub fn effects_checked(
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
     // The quick timers: form to the forms it starts sooner than the least, and how soon.
     // Parallel timers between two forms count once, at the soonest (a negative one, refused when it runs, as 0).
-    let mut quick: BTreeMap<&str, BTreeMap<&str, i128>> = BTreeMap::new();
+    let mut quick = Quick::new();
     let offers = |e: &Json| e.get("change").and_then(Json::str) == Some("offer");
-    // A state that boxes follow (#11564) makes the walkers a new map each time: a form that sets one starts itself again
-    // no sooner than [`super::follows::LEAST_US`].
+    // A state that boxes follow (#11564) makes the walkers a new map each time: what changes one comes round again no
+    // sooner than [`super::follows::LEAST_US`].
     let followed = super::follows::read(entry).unwrap_or_default();
-    let lays = lays(entry, &followed);
     let most = match followed.is_empty() {
         true => TIMER_LEAST_US,
         false => super::follows::LEAST_US,
@@ -2004,10 +2056,17 @@ pub fn effects_checked(
             }
         }
     }
+    let mut laying = Vec::new();
+    if !followed.is_empty() {
+        for (form, reaction) in begun(entry, &quick) {
+            quick.entry(form).or_default().insert(reaction, 0);
+        }
+        laying = lays(entry, &followed, &quick);
+    }
     // A ring of quick timers: the shortest way back to each form (Dijkstra over the forms), so the search is
     // polynomial in the record however many timers it has.
     for start in quick.keys() {
-        let least = match lays.contains(start) {
+        let least = match laying.contains(start) {
             true => super::follows::LEAST_US,
             false => TIMER_LEAST_US,
         };
@@ -2927,36 +2986,78 @@ mod tests {
         assert!(why.contains("starts itself again by timer"), "{why}");
     }
 
-    /// #11564: a clock that changes what stands of its thing goes round no sooner than every 2 s, whatever writes the
-    /// state: a set, a draw, or a reaction to what the clock counts.
+    /// #11564: what the world by itself changes of what stands comes round no sooner than every 2 s, whatever writes the
+    /// state: a set, a draw, a reaction to what a clock counts, or two reactions that answer each other.
     #[test]
-    fn i11564_what_stands_changes_by_a_clock_no_sooner_than_every_two_seconds() {
-        let asked = |does: &str, after: i64, reactions: &str| {
+    fn i11564_what_stands_changes_by_itself_no_sooner_than_every_two_seconds() {
+        let judged = |forms: &str, reactions: &str| {
             let sent = format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:gate", "owner": "thing",
                 "geometry": {{"bounds_mm": [3000, 3000, 3000], "solids_mm": [], "while": [
                   {{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1000, 60, 0, 0, 3000]]}}]}},
                 "state": {{"shut": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}},
                   "beats": {{"n": 29, "type": "int", "min": 0, "max": 9, "default": 0, "audience": {{"rule": "everyone"}}}}}},
-                "forms": {{"tick": {{"who": "world", "starts": "timer", "steps": [], "effects": [{does},
-                  {{"change": "timer", "form": "tick", "after_us": {after}, "event": "ticks"}}]}}}},
-                "reactions": {{{reactions}}}}}"#
+                "forms": {{{forms}}}, "reactions": {{{reactions}}}}}"#
             );
             let d = read_new(sent.as_bytes(), &|_| false)?;
             effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
         };
+        let refused = |forms: &str, reactions: &str| {
+            let (name, why) = judged(forms, reactions).unwrap_err();
+            assert_eq!(name, "kind.effects", "{why}");
+            assert!(why.contains("under 2000000, the least for one"), "{why}");
+        };
+        let form = |name: &str, who: &str, does: &str| {
+            format!(r#""{name}": {{{who}, "steps": [], "effects": [{does}]}}"#)
+        };
+        let timer = |form: &str, after: i64| {
+            format!(
+                r#"{{"change": "timer", "form": "{form}", "after_us": {after}, "event": "due"}}"#
+            )
+        };
+        let world = r#""who": "world", "starts": "timer""#;
+        // A clock and what it does at each round.
+        let clock = |does: &str, after: i64| {
+            form("tick", world, &format!("{does}, {}", timer("tick", after)))
+        };
         let count = r#"{"change": "add", "field": "beats", "by": 1, "event": "beat"}"#;
         let shut = r#"{"change": "set", "field": "shut", "to": true, "event": "shuts"}"#;
+        let open = r#"{"change": "set", "field": "shut", "to": false, "event": "opens"}"#;
         let draw = r#"{"change": "draw", "outcomes": [{"name": "a", "weight": 1, "event": "shuts",
             "set": [{"field": "shut", "to": true}]}], "event": "drawn"}"#;
         let at_five = r#""shuts": {"when": {"on": "changed", "field": "beats", "is": 5},
             "do": [{"change": "set", "field": "shut", "to": true}]}"#;
-        assert_eq!(asked(count, 100_000, ""), Ok(()), "it only counts");
+        assert_eq!(judged(&clock(count, 100_000), ""), Ok(()), "it only counts");
         for (does, reactions) in [(shut, ""), (draw, ""), (count, at_five)] {
-            assert_eq!(asked(does, 2_000_000, reactions), Ok(()), "{does}");
-            let (name, why) = asked(does, 1_999_999, reactions).unwrap_err();
-            assert_eq!(name, "kind.effects");
-            assert!(why.contains("under 2000000, the least for one"), "{why}");
+            assert_eq!(judged(&clock(does, 2_000_000), reactions), Ok(()), "{does}");
+            refused(&clock(does, 1_999_999), reactions);
+        }
+        // The clock starts another that shuts it.
+        let begins = format!("{count}, {}", timer("close", 60_000));
+        let close = form("close", world, shut);
+        refused(&format!("{}, {close}", clock(&begins, 100_000)), "");
+        // Shut, it opens again; open, it shuts again.
+        let both = format!("{close}, {}", form("open", world, open));
+        let when = |name: &str, begins: &str, does: &str| {
+            format!(
+                r#""{name}": {{"when": {{"on": "changed", "field": "shut"{begins}}}, "do": [{does}]}}"#
+            )
+        };
+        let (is, not) = (r#", "is": true"#, r#", "is": false"#);
+        let pair = |after: i64| {
+            let shuts = when("shuts_again", not, &timer("close", after));
+            let opens = when("opens_again", is, &timer("open", after));
+            format!("{shuts}, {opens}")
+        };
+        refused(&both, &pair(50_000));
+        refused(&both, &pair(999_999));
+        assert_eq!(judged(&both, &pair(1_000_000)), Ok(()), "2 s round");
+        // One that somebody opens and that only shuts itself again comes to rest.
+        let by_hand = form("unbolt", r#""who": "anyone", "starts": "act""#, open);
+        for begins in [not, ""] {
+            let shuts = when("shuts_again", begins, &timer("close", 500_000));
+            let forms = format!("{close}, {by_hand}");
+            assert_eq!(judged(&forms, &shuts), Ok(()), "{begins}");
         }
     }
 
