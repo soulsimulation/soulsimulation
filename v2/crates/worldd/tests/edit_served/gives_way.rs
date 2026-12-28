@@ -121,6 +121,27 @@ impl Shore {
         clock.is_some_and(|c| c.to == 0)
     }
 
+    /// What whoever sits in `boat` was told of its waits (#11671): for each what it waits for, whether it says when it goes
+    /// home, and what it does as it waits no more.
+    fn told(&self, boat: Id) -> Vec<(Option<Id>, bool, Option<u64>)> {
+        let of = |ev: &replica::effects::Event| {
+            let does = ev.fields.get(&6).map(|v| match v {
+                Value::Uint(n) => *n,
+                _ => panic!("a number: {ev:?}"),
+            });
+            let on = ev.fields.get(&2).map(|v| replica::effects::read_id(v).unwrap());
+            (on, ev.fields.contains_key(&5), does)
+        };
+        let parts = logged(&self.w);
+        let effects = parts.iter().flat_map(|p| p.effects.iter());
+        effects
+            .filter(|e| e.envelope.node == boat)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == worldd::hulls::gives_way::WAITING)
+            .map(of)
+            .collect()
+    }
+
     fn boards(&self, soul: &mut Hand, boat: Id) {
         let got = soul.act("eden:ride", boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "into it: {got:?}");
@@ -346,6 +367,9 @@ fn a_boat_with_no_room_to_go_by_waits_and_goes_home() {
     pass(&y.w, Duration::from_secs(3));
     assert_eq!(y.at(boat), stands, "it stands there after the restart");
     y.apart_until(&all, "home", || y.there(boat, MOORED));
+    // She was told what it waited for and when it goes home, once and once more after the restart; then that it does.
+    let waits = (Some(boom), true, None);
+    assert_eq!(y.told(boat), [waits, waits, (None, false, Some(3))]);
     pass(&y.w, Duration::from_secs(3));
     y.gets_off(&mut ada, boat);
 }
@@ -389,6 +413,10 @@ fn a_boat_whose_way_home_is_shut_waits_there_however_often_it_lands() {
     let node = Ref::Node(boom);
     y.edit(90, Op::Remove { node });
     y.apart_until(&[boat], "home", || y.there(boat, MOORED));
+    // On its way home it does not say when: it waits until its way is free, and then that it goes on.
+    let told = y.told(boat);
+    let last = [(Some(boom), false, None), (None, false, Some(1))];
+    assert!(told.ends_with(&last), "{told:?}");
     pass(&y.w, Duration::from_secs(3));
     y.gets_off(&mut ada, boat);
 }

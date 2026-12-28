@@ -599,6 +599,8 @@ once (`carrier:land`), and returns to its mooring the way it came. A restart cha
 stands and waits for one that comes across. The oars of both are clear of each other (`bounds_mm`) where they have the room, their
 hulls (`solids_mm`) always. Where two wait for each other with no room to pass, the one on its way out goes home as it came after
 20 s; before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
+Whoever sits in it is told what it waits for as it stands there, and what it does as it goes on (`souls:way-waiting`,
+[#11671](https://github.com/soulsimulation/soulsimulation/issues/11671)).
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there

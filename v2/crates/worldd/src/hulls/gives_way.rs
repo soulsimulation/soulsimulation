@@ -17,13 +17,16 @@
 //!   on home. Where something lies there for good, one that somebody steered waits as long as it would hold where its steer
 //!   ends ([`HOLD`]), and goes home then. One whose way home itself is shut waits there, looking again: it never goes
 //!   through what is in its way.
+//! - **Whoever sits in it is told** (#11671), once each: what it waits for as it stands there, and what it does as it goes
+//!   on ([`WAITING`]).
 //! - **On a round** it is brought back to its lane, and home, by a course run once, as a steered one is
 //!   ([`replica::schedule::F_STEER`], steered by itself), and takes up its round again there
 //!   ([`crate::carrier::settle`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use replica::effects::{Actor, Cause, Effect};
+use replica::effects::{Actor, Cause, Effect, Event, Rest};
+use replica::encode::{Name, Value};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::schedule::course::{Course, FULL_RATE, Table, place_at};
@@ -37,6 +40,7 @@ use sim::slots::Slots;
 
 use super::About;
 use crate::carrier::{HOLD, entry, set};
+use crate::closed::Closed;
 use crate::courses::Waters;
 
 /// How often everything afloat is looked at, µs.
@@ -54,6 +58,13 @@ const AGAIN: Micros = 5_000_000;
 /// To how many of the points it still comes through it looks for a way: a round turns every few metres.
 const POINTS: usize = 8;
 
+/// The world's word on a boat that waits on its way, for whoever sits in it (#11671), on the boat: `{1: the boat}`, and as
+/// it stands there 2 what it waits for, none where not everybody may be told of it; 3 how far ahead that is, mm, where it
+/// is straight ahead; 4: 1 when that is under way itself, and passes; 5 when it goes home at the latest, world µs, where
+/// it does. As it waits no more, 6: 1 it goes on, 2 it goes round what lies there, 3 it goes home, 4 it goes back to let
+/// the other by.
+pub const WAITING: &str = "souls:way-waiting";
+
 /// What is known of the things on a course from one look to the next. All of it is read again after a start.
 #[derive(Default)]
 pub struct Afloat {
@@ -64,6 +75,8 @@ pub struct Afloat {
     floats: (u64, BTreeMap<Id, (Vec3, bool)>),
     /// When each last found no way round.
     none: BTreeMap<Id, Micros>,
+    /// Those that wait, and whose riders were told.
+    told: BTreeSet<Id>,
 }
 
 impl Afloat {
@@ -346,10 +359,20 @@ fn afloat(
 enum Does {
     /// It goes on as it is, or stands as it stands.
     On,
+    /// It stands and waits for that one of what is taken up.
+    Waits(usize),
     Brakes,
     Goes,
     /// Another way from where it is.
-    Way(Vec<(Vec3, Micros)>),
+    Way(Turns, Vec<(Vec3, Micros)>),
+}
+
+/// Why it goes another way, by its number in [`WAITING`].
+#[derive(Clone, Copy)]
+enum Turns {
+    Round = 2,
+    Home = 3,
+    MakesWay = 4,
 }
 
 /// One look at everything afloat, at `now`.
@@ -394,10 +417,13 @@ pub fn look(
     let mut boats = afloat(live, about, slots, &mut known.floats.1, now);
     if !boats.iter().any(|b| b.goes() || b.waits().is_some()) {
         known.none.clear();
+        known.told.clear();
         return Vec::new();
     }
     boats.sort_by_key(|b| (b.waits(), b.id));
     known.none.retain(|id, _| boats.iter().any(|b| b.id == *id));
+    let waits = |id: &Id| boats.iter().any(|b| b.id == *id && b.waits().is_some());
+    known.told.retain(waits);
     // Where each of them is, whatever it does.
     let is = |b: &Boat| {
         let [solid, out] = b.lies.clone()?;
@@ -427,7 +453,13 @@ pub fn look(
             Some(_) if b.stands(now) => look.waiting(b),
             _ => continue,
         };
-        let off = matches!(does, Does::Way(_));
+        let off = matches!(does, Does::Way(..));
+        let word = match &does {
+            Does::Waits(n) if known.told.insert(b.id) => look.waits_word(b, *n),
+            Does::Goes if known.told.remove(&b.id) => Some(over(b.id, 1)),
+            Does::Way(why, _) if known.told.remove(&b.id) => Some(over(b.id, *why as u64)),
+            _ => None,
+        };
         // One that sets off lies there no longer, for those that look after it.
         if off || matches!(does, Does::Goes) {
             let own = look.taken.iter_mut().filter(|t| t.id == b.id);
@@ -435,17 +467,24 @@ pub fn look(
         }
         let (takes, course) = match does {
             Does::On if b.waits().is_some() => (0, None),
+            Does::Waits(_) => (0, None),
             Does::On => (NEEDS, None),
             // One that has just been sent off has hardly any way on yet.
             Does::Brakes => (BRAKES, b.course.clocked(now, 0, BRAKES.min(b.phase)).ok()),
             Does::Goes => (NEEDS, b.course.clocked(now, FULL_RATE, BRAKES).ok()),
-            Does::Way(way) => {
+            Does::Way(_, way) => {
                 let course = punts::once_through(b.at, &way, now, b.course.speed);
                 (0, course.ok())
             }
         };
         look.taken.extend(b.takes(takes));
-        let Some(course) = course else { continue };
+        let Some(course) = course else {
+            if let Some(word) = word {
+                let e = entry(live, b.id, Vec::new(), now, Cause::World, Actor::World);
+                out.extend(e.map(|e| said(e, word)).ok());
+            }
+            continue;
+        };
         let mut changes = vec![set(b.id, F_COURSE, course.to_value())];
         if off && b.steer.is_none() {
             let itself = Steer {
@@ -460,7 +499,10 @@ pub fn look(
             .and_then(|e| slots.moving(b.id, &course, b.home).map(|()| e));
         match (written, course.load()) {
             (Ok(e), Ok(table)) => {
-                out.push(e);
+                out.push(match word {
+                    Some(word) => said(e, word),
+                    None => e,
+                });
                 if off {
                     steered.insert(b.id);
                     // What it takes up of its new way, for those that look after it.
@@ -483,7 +525,61 @@ pub fn look(
     out
 }
 
+/// `e` with `word` for whoever sits in the boat.
+fn said(e: Effect, word: Event) -> Effect {
+    Effect {
+        events: Some(vec![word]),
+        ..e
+    }
+}
+
+/// The word that `boat` waits no more, and does `what`.
+fn over(boat: Id, what: u64) -> Event {
+    word(BTreeMap::from([
+        (1, boat.to_value()),
+        (6, Value::Uint(what)),
+    ]))
+}
+
+fn word(fields: BTreeMap<u64, Value>) -> Event {
+    Event {
+        name: Name::new(WAITING).unwrap_or_else(|| unreachable!("a name")),
+        fields,
+        changes: Vec::new(),
+        rest: Rest::new(),
+    }
+}
+
 impl Look<'_> {
+    /// The word that `b` stands and waits for what took up `n`.
+    fn waits_word(&self, b: &Boat, n: usize) -> Option<Event> {
+        let taken = &self.taken[n];
+        let mut fields = BTreeMap::from([(1, b.id.to_value())]);
+        let closed = Closed::of(self.about.entries.obj().unwrap_or(&[]));
+        if closed.tells_of(self.live, taken.id, None) {
+            fields.insert(2, taken.id.to_value());
+        }
+        let ahead = b.legs(2 * NEEDS).into_iter().next().and_then(|(from, to)| {
+            let (_, near) = first_box(from, [to.x, to.z], b.hull.out(), &[&taken.out])?;
+            u64::try_from((near - b.hull.half[1]) / 1_000).ok()
+        });
+        fields.extend(ahead.map(|mm| (3, Value::Uint(mm))));
+        fields.extend((!taken.lies).then_some((4, Value::Uint(1))));
+        if taken.lies && b.back(self.now).is_some() {
+            let home = b.waits()? + self.most(b, n);
+            fields.insert(5, Value::Uint(u64::try_from(home).ok()?));
+        }
+        Some(word(fields))
+    }
+
+    /// How long `b` waits at most on its way out for what took up `n` and lies there, before it goes home.
+    fn most(&self, b: &Boat, n: usize) -> Micros {
+        match self.taken[n].waits || b.steer.is_none() {
+            true => WAITS,
+            false => HOLD,
+        }
+    }
+
     /// What one under way does: goes on, round what lies there, or brakes. By what lies there it goes on as it goes, its
     /// hull clear, where there is no room for the oars of both.
     fn under_way(&mut self, b: &Boat) -> Does {
@@ -496,7 +592,7 @@ impl Look<'_> {
         };
         if self.taken[n].lies {
             if let Some(way) = self.round(b) {
-                return Does::Way(way);
+                return Does::Way(Turns::Round, way);
             }
             if b.meets(NEEDS, &self.taken, false).is_none() {
                 return Does::On;
@@ -517,28 +613,26 @@ impl Look<'_> {
             return Does::Goes;
         };
         if !self.taken[n].lies {
-            return Does::On;
+            return Does::Waits(n);
         }
         if let Some(way) = self.round(b) {
-            return Does::Way(way);
+            return Does::Way(Turns::Round, way);
         }
         let Some(n) = b.meets(2 * NEEDS, &self.taken, false) else {
             return Does::Goes;
         };
         if !self.taken[n].lies {
-            return Does::On;
+            return Does::Waits(n);
         }
-        let most = match self.taken[n].waits || b.steer.is_none() {
-            true => WAITS,
-            false => HOLD,
-        };
         let waited = b.waits().map_or(0, |since| self.now - since);
-        let way = match b.back(self.now) {
-            Some(back) => (waited >= most).then_some(back),
-            None if waited >= 2 * WAITS && self.waits_for(n, b) => b.makes_way(),
-            None => None,
+        let (why, way) = match b.back(self.now) {
+            Some(back) => (Turns::Home, (waited >= self.most(b, n)).then_some(back)),
+            None if waited >= 2 * WAITS && self.waits_for(n, b) => {
+                (Turns::MakesWay, b.makes_way())
+            }
+            None => (Turns::Home, None),
         };
-        way.map_or(Does::On, Does::Way)
+        way.map_or(Does::Waits(n), |way| Does::Way(why, way))
     }
 
     /// Whether whoever took up `n` waits for `b` itself.
