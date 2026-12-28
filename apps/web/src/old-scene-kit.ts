@@ -1,6 +1,6 @@
 // P1 phones: the old worlds' captured-scene content (planting, social dressing and paths, rest and newcomer markers, the
 // native social fixture draw) as one lazy chunk. Only a recording bound to a verified scene capture (old worlds) uses it;
-// LiveWorld loads it before installing such a scene, and at once on an old world's page. New worlds never fetch it.
+// LiveWorld loads it before installing such a scene, and not ahead: the home page, which has no world, fetched it for nothing.
 export {createPublishedRestMarkers} from './WorldPublishedRestMarkers.mjs';
 export {publishedRestSelection} from './WorldRestSourceSelection.ts';
 export {createPublishedNewcomerMarkers} from './WorldPublishedNewcomerMarkers.ts';

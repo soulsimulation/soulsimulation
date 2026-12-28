@@ -1021,6 +1021,7 @@ export class WorldEntityLayer {
       const planning = !this.elsewhere && !!(this.opening ?? this.opensOn) && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
       if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
+      const met = this.shapesThatChange(d.diff);   // before the model forgets what was there
       for (const id of d.diff.removes) { this.touched.add(id); if (this.filling) this.wentInFill.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const alone = covered() || this.lookedBack ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
@@ -1048,11 +1049,27 @@ export class WorldEntityLayer {
         // children ride with a moved parent: refresh their targets without easing
         for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
+      for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!things.some((t) => t.id === e.id)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
       if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && drawNow(e) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
     }
   }
+  /** What a diff changes of the things whose pictures show where they meet others (MeshBuilder `joined`), as they were and as
+   *  they will be, by who can say what meets them. */
+  private shapesThatChange(diff: DiffMsg['diff']) {
+    const out = new Map<NonNullable<MeshBuilder['joined']>, Entity[]>(), m = this.model!;
+    const add = (e: Entity | undefined) => { const def = e && m.resolvedDef(e.def), joined = def && meshFor(def)?.joined; if (joined) { const l = out.get(joined); if (l) l.push(e); else out.set(joined, [e]); } };
+    for (const id of diff.removes) add(m.entities.get(id));
+    for (const e of diff.upserts) { const was = m.entities.get(e.id); if (was && was.def === e.def && JSON.stringify([was.params, was.shape]) === JSON.stringify([e.params, e.shape])) continue; add(was); add(e); }
+    return out;
+  }
+  /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. One without a
+   *  picture is among them: it may have lain wholly under the one that moved. */
+  private readonly joins = new Set<string>();
+  private drawJoin() { for (const id of this.joins) { this.joins.delete(id); const e = this.model?.entities.get(id); if (e) { this.tryDraw(e, false, true); return; } } }
+  /** A picture made ahead of its turn is out of date: another thing changed what it shows. */
+  private dropLaidAhead(id: string) { const p = this.ahead.get(id); if (p) { dropPart(p); this.ahead.delete(id); } }
   /** #11023: the things of a diff whose drawing failed, by how often, and when each is tried again. */
   private readonly undrawn = new Map<string, { n: number; at: number }>();
   /** One thing of a diff: if it cannot be drawn the others still are, and it is tried again a few times. */
@@ -1333,6 +1350,7 @@ export class WorldEntityLayer {
     if (!this.active) return;
     this.sites.update(nowMs);
     if (this.undrawn.size) this.drawAgain();
+    if (this.joins.size) this.drawJoin();
     if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
