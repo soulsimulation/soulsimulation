@@ -74,7 +74,7 @@ enum BeforeJoining {
     WholeAsLeft,
     /// #7794, an assembly that is no rack: a timber shade's two bents, which nothing turns, and its two rails.
     Shade,
-    /// #11474: the same, and a beam lies across the pile of each rail.
+    /// #11474: the same, each rail lay a little askew, and a beam lies across its pile.
     CoveredShade,
     CoveredPile,
     PrivateFrames,
@@ -140,6 +140,11 @@ impl Yard {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
                 (r.1, r.2) = (-2_500, 5_500);
+            }
+        }
+        for r in rows.iter_mut().filter(|r| r.0.starts_with("rail")) {
+            if matches!(before, BeforeJoining::CoveredShade) {
+                r.3 += ASKEW;
             }
         }
         for (label, dx, dz, yaw) in &rows {
@@ -946,24 +951,45 @@ fn i7794_four_joins_take_a_shades_timbers_down() {
     all_down(&y);
 }
 
-/// #11474, on what is no rack: a beam lies across the pile of each of a shade's rails. It doesn't move by itself, so the
-/// crew that brings a rail tries one place beside the next at once, and says that it can't lay it there. Before, it stood
-/// ten seconds at each.
+/// How far a rail of [`BeforeJoining::CoveredShade`] lay turned, mdeg: what lay turned from its ground's own line is laid
+/// as its crew holds it, and refused where it would tip.
+const ASKEW: i64 = 3_000;
+
+/// Four take a shade down. A beam lies across the pile of its first rail, and the rail would tip on it there and at each
+/// place beside. What lies there doesn't move by itself, so its crew goes on from place to place, and the build soon says that
+/// none is free. Before, they stood ten seconds at each.
 #[test]
-fn i11474_a_rail_that_would_lie_on_something_is_tried_beside_it_at_once() {
+fn i11474_a_rail_that_would_tip_where_it_lay_is_tried_beside_it_at_once() {
     let y = Yard::prepare("take-down-over", BeforeJoining::CoveredShade);
-    let (rail, _, _) = y.in_hands(0);
+    let (rail, crew, _) = y.in_hands(0);
     let from = world_tick(&y.w);
+    let leader = who(&y.w, crew)[0];
     let blocked = format!("member.lay-blocked: {} ", show(rail));
-    while !super::teardown::build_says(&y.w, y.apart).is_some_and(|s| s.starts_with(&blocked)) {
+    let (mut stood, mut longest) = ((body_at(&y.w, leader), from), Duration::ZERO);
+    let says = loop {
+        let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+        if says.starts_with(&blocked) {
+            break says;
+        }
+        let feet = body_at(&y.w, leader);
+        if (feet.x - stood.0.x).abs() + (feet.z - stood.0.z).abs() >= 100_000 {
+            stood = (feet, world_tick(&y.w));
+        }
+        longest = longest.max(world_since(&y.w, stood.1));
         assert!(
-            world_since(&y.w, from) < Duration::from_secs(45),
-            "every place beside its pile is tried:{}",
+            longest < Duration::from_secs(8),
+            "they stand at one place for {longest:?}: {says}{}",
             y.seen()
         );
-        pass(&y.w, Duration::from_secs(1));
-    }
-    println!("all tried after {:?}", world_since(&y.w, from));
+        let since = world_since(&y.w, from);
+        assert!(since < Duration::from_secs(150), "after {since:?}: {says}");
+        pass(&y.w, Duration::from_millis(500));
+    };
+    println!(
+        "all tried after {:?}, at one place for {longest:?} at most: {says}",
+        world_since(&y.w, from)
+    );
+    assert!(says.contains(sim::activity::carry::UNBALANCED), "{says}");
 }
 
 /// How many of the parts lay inside the bay's own outline before it was built: while its frames stand no crew gets

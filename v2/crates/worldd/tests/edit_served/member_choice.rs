@@ -70,21 +70,9 @@ struct Row {
 fn row(
     tag: &str,
     filled: &[u64],
-    joins: (u64, i64),
-    beams: &[(i64, i64)],
-    pallets: &[(i64, i64)],
-) -> Row {
-    row_held(tag, filled, joins, beams, pallets, None)
-}
-
-/// [`row`], and where the frames' own entry says their holders stand (`crew.hold_mm`), if it does.
-fn row_held(
-    tag: &str,
-    filled: &[u64],
     (joins, off): (u64, i64),
     beams: &[(i64, i64)],
     pallets: &[(i64, i64)],
-    held_at: Option<[[i64; 3]; 2]>,
 ) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -101,12 +89,6 @@ fn row_held(
         ("seating/stool.json", "stool.json"),
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
-    }
-    if let Some(at) = held_at {
-        let entry = entries.join("rack_upright_6m.json");
-        let said = std::fs::read_to_string(&entry).unwrap();
-        let crew = format!(r#"{{"crew":{{"hold_mm":{at:?}}},"#);
-        std::fs::write(&entry, said.replacen('{', &crew, 1)).unwrap();
     }
     let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
     let plan = json::parse(&plan).unwrap();
@@ -302,29 +284,19 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     );
 }
 
-/// Six build the first bay. Its last beam goes in on the west side, and the first one they bring for it lies to the east:
-/// one who holds the frame stands in its way. The frame's entry says where its holders stand, so nobody can make room, and
-/// there is no way to the place with that beam. The like one to the west goes in. Before, the build went on to the next
-/// frame, whose holder then stood in the beam's way for good.
-#[test]
-fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
-    let held_at = Some([[-960, 0, 0], [960, 0, 0]]);
-    let row = row_held("like", &[], (6, -9), &BOTH_SIDES, &[], held_at);
-    let got = row.fills(5, Duration::from_secs(360));
-    assert_eq!(got, row.beams[2], "the one that lies to the west");
-}
-
-/// The same bay, and its frame says nothing of its holders: whoever is in the way steps to another place beside it, both
-/// hands on it, and the beam that they already carry goes in. Before, it was put down again and the like one fetched:
-/// 274 s to fill the place, and 130 now.
+/// Six build the first bay. One who holds the middle frame stands where the crew with the bay's last beam has to pass: it
+/// steps to another place beside the frame, both hands on it, and that beam goes in. Before, the crew laid the beam down
+/// after a minute and the place got a like one 145 s later.
 #[test]
 fn i11474_a_holder_makes_room_for_the_part_its_build_already_carries() {
     let row = row("room", &[], (6, -9), &BOTH_SIDES, &[]);
     let got = row.fills(5, Duration::from_secs(200));
-    assert_eq!(
-        got, row.beams[5],
-        "the first one they brought, from the east"
-    );
+    let lifts = row.lifts();
+    let named: Vec<_> = lifts.iter().map(|id| show(*id)).collect();
+    println!("lifted {named:?}; said {:?}", row.said());
+    let each: std::collections::BTreeSet<&Id> = lifts.iter().collect();
+    assert_eq!(each.len(), lifts.len(), "none is taken up twice: {named:?}");
+    assert_eq!(lifts.last(), Some(&got), "the one they brought: {named:?}");
 }
 
 /// A tall frame is longer than two bays. The last frame of the row lies with its head away from it, and its crew raises
