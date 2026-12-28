@@ -518,12 +518,19 @@ fn there_and_back(live: &Path, tag: &str, stay: bool) {
     let mut told = 0;
     let mut puts = |socket: &Path, things: &[(&str, i64, i64)]| -> Vec<Id> {
         let (_, rules) = served_copy(&w);
+        let header = std::fs::read(w.dir.join("header")).unwrap();
+        let header = replica::effects::Header::read(&header).unwrap();
         let ops = (1..).zip(things).map(|(n, (kind, x, z))| {
             let mut op = on_ground(&w, &rules, kind, (x * M, z * M));
-            let Op::Place { name, .. } = &mut op else {
+            let Op::Place { name, kind: k, .. } = &mut op else {
                 unreachable!()
             };
             *name = n;
+            // By the pin the world holds, as a creator's page names it.
+            let of = |p: &&Name| replica::world_model::plain(p.as_str()) == *kind;
+            if let Some(own) = header.kinds.iter().find(of) {
+                *k = own.clone();
+            }
             op
         });
         let ops: Vec<Op> = ops.collect();
@@ -703,5 +710,99 @@ fn there_and_back(live: &Path, tag: &str, stay: bool) {
     pass(&w, Duration::from_secs(1));
     shows("the release again", &into);
     drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Trial, never merged (#11651, for #11599): a kind of a creator's own whose looks name the world's hour in place of a
+/// field, and three things of it, on the live release's engine, which starts, takes an edit and lets a Soul walk.
+#[test]
+#[ignore = "trial"]
+fn new_a_clock_by_the_worlds_hour_and_the_way_back() {
+    use replica::kinds::defined;
+    const CLOCK: &str = r##"{"format":"souls-entry/1","kind":"walls:day_clock","owner":"thing","geometry":{"bounds_mm":[1800,3000,400]},"text":{"card":"a clock that shows the world's time of day"},"card":{"text":"card"},"looks":{"shape":{"shapes":[{"kind":"cyl","at":[0,2000,0],"r":900,"h":100,"pitch":90000,"color":"#f4efe0","segments":48},{"kind":"box","at":[0,550,0],"size":[200,1100,200],"material":"wood"},{"kind":"box","at":[0,2780,64],"size":[90,180,16],"color":"#b02020"},{"kind":"box","at":[390,2675,64],"size":[30,100,16],"color":"#222222","roll":-30000},{"kind":"box","at":[675,2390,64],"size":[30,100,16],"color":"#222222","roll":-60000},{"kind":"box","at":[780,2000,64],"size":[60,180,16],"color":"#222222","roll":-90000},{"kind":"box","at":[675,1610,64],"size":[30,100,16],"color":"#222222","roll":-120000},{"kind":"box","at":[390,1325,64],"size":[30,100,16],"color":"#222222","roll":-150000},{"kind":"box","at":[0,1220,64],"size":[60,180,16],"color":"#222222","roll":-180000},{"kind":"box","at":[-390,1325,64],"size":[30,100,16],"color":"#222222","roll":-210000},{"kind":"box","at":[-675,1610,64],"size":[30,100,16],"color":"#222222","roll":-240000},{"kind":"box","at":[-780,2000,64],"size":[60,180,16],"color":"#222222","roll":-270000},{"kind":"box","at":[-675,2390,64],"size":[30,100,16],"color":"#222222","roll":-300000},{"kind":"box","at":[-390,2675,64],"size":[30,100,16],"color":"#222222","roll":-330000},{"kind":"box","at":[0,2230,84],"size":[80,460,20],"color":"#222222","role":"needle","pivot":[0,2000,84]},{"kind":"box","at":[0,2350,108],"size":[45,700,20],"color":"#1a3a8a","role":"knob","pivot":[0,2000,108]}]},"table":[{"part":"needle","field":"@time_of_day","do":"rotate","axis":"z","range":[0,43200],"to":[0,-360000]},{"part":"knob","field":"@time_of_day","do":"rotate","axis":"z","range":[0,3600],"to":[0,-360000]}]}}"##;
+    let live = PathBuf::from(std::env::var_os("LIVE_WORLDD").expect("LIVE_WORLDD"));
+    let d = scratch("clk");
+    let shipped = closed_public::entries(&d);
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&shipped));
+    let author = creator(0xe7);
+    static_creator(&w, author.0);
+    let full = defined::read(CLOCK.as_bytes(), &|_| false).unwrap().full;
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.zone),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(CLOCK.as_bytes().to_vec()))]),
+    };
+    let put = |x: i64| Op::Place {
+        name: 1,
+        kind: Name::new(&full).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: v3(x * M, 0, 24 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let mut first = 1;
+    let mut edit = |socket: &Path, op: Op| {
+        let ids = super::member_bay::edit_from(&w, socket, author, first, &[op], false);
+        first += 30;
+        ids[&1]
+    };
+    let mut clocks = Vec::new();
+    for (by, name) in [
+        (this_build(), "a"),
+        (live.as_path(), "b"),
+        (live.as_path(), "c"),
+    ] {
+        let socket = d.join(name);
+        let s = serve_by(by, &w, &socket, None, &[], &[("WORLDD_TEST_CLOCK", "1")]);
+        on_test_clock(&w, &socket);
+        println!("NEW clock {name}: starts: {}", s.line("listening ", 120));
+        if name == "a" {
+            edit(&socket, define.clone());
+            for x in [-42, -39, -36] {
+                clocks.push(edit(&socket, put(x)));
+            }
+        } else {
+            clocks.push(edit(
+                &socket,
+                put(-33 + 3 * i64::try_from(clocks.len()).unwrap() - 9),
+            ));
+        }
+        let mut h = Hand::new(&socket, &w, w.souls[0]);
+        h.sequence = 1000 * clocks.len() as u64;
+        h.walk_to(
+            w.ground,
+            v3(-40 * M + clocks.len() as i64 * 100_000, 0, 31 * M),
+        );
+        let got = socket_end(&mut h.s);
+        let copy = served_copy(&w).0;
+        let there = clocks.iter().filter(|c| copy.tree().handle(**c).is_some());
+        println!(
+            "NEW clock {name}: {} clocks of {} stand, a Soul walks: {} {}",
+            there.count(),
+            clocks.len(),
+            got.kind,
+            got.reason
+        );
+        assert_eq!(got.kind, 1, "{got:?}");
+        pass(&w, Duration::from_secs(2));
+        drop((h, s));
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
