@@ -69,7 +69,7 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `dry_run` | true | Build, stage and check against the live build; nothing moves or goes live, nothing is published |
 | `date` | today (UTC) | The changelog date; give a real ship the date of its dry run of the same head, or stage refuses |
 | `v2` | true | Also release the engine (the jobs `v2` and `v2-move`); `false` releases the page alone |
-| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label>` undoes it) |
+| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it) |
 | `eyes` | `gpu-runner` | Where the browser checks run: the `eyes` job on a `souls-timed` GPU runner, a GPU workstation (`laptop`), or the hosted runner (`runner`, no GPU) |
 | `gate` | `report` | `required` makes a real ship need the receipts release (the old path) |
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
@@ -177,6 +177,10 @@ and the look run again on the live build. Once all are green, publish and feed f
 after the look, as in a real ship. When a check is red again, nothing is published: give the same command with the
 same run id, or roll back. Right before the tag, publish reads once more that the site still serves this build. The
 changelog gets that run's day (UTC); `-f date=` changes it.
+
+One file is main's in such a run, the look's own script (`tools/release/look.mjs`), so that a look that was red by its own
+fault can be mended first. What it looks at, and what is tagged and published, stays the release's commit; the job prints
+both. Main is read when the command is given: after a mend give it anew, a re-run of the older run keeps the older script.
 
 preflight refuses, with the reason, whatever these checks can't make up for (`ship/go-on.mjs`): the site serves another
 build, the engine's move or a step of ship.sh did not pass, the probe failed (it watches edits while the page switches,
@@ -375,13 +379,16 @@ seven days at the directory; the client gives it up after ten minutes.
 
 ## Rollback
 
-Code rolls back; data never does.
+Code rolls back; data never does. So a release writes nothing the engine before it refuses to start on: what is new is
+read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
+[testing.md](testing.md#going-back-to-the-live-release)), and a release stands on that run.
 
 - **The page and launcher:** `gh workflow run rollback.yml --ref main -f build=<we-previous> -f from=<we-live>
   [-f dry_run=true]`, the command a failed ship's summary prints. It refuses, changing nothing, unless the live build
   is `from` and `build` is the previous one ([history](history/release-until-0.157.md#rollback-without-ssh)).
 - **The engine:** `gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f
-  worlds="<world> ..." -f target=production`; a reseed's undo is `-f reseed=<label>`
+  worlds="<world> ..." -f dry_run=false`; a reseed's undo is `-f reseed=<label> -f dry_run=false`. Without
+  `dry_run=false` either only looks
   ([a rollback](../v2/docs/release.md#a-rollback)).
 
 ## Accepted exceptions

@@ -349,6 +349,38 @@ test('a picture from above that lacked a program is drawn again before the next 
   const once = await run(0), again = await run(2); assert.ok(once.length > 8); assert.deepEqual(again, once.flatMap((t) => [t, t, t]), 'each three times, in the same order');
 });
 
+/** A renderer that only counts what is drawn into a target. */
+const counting = () => {
+  const seen = { drawn: 0 }; let to: unknown = null;
+  const renderer = { capabilities: { getMaxAnisotropy: () => 1 }, extensions: { has: () => true }, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget(t: unknown) { to = t; }, render() { if (to) seen.drawn++; } } as unknown as THREE.WebGLRenderer;
+  return { seen, renderer };
+};
+void test('after a cut the pictures from above are made in one step, up to one that lacks a program; what was being made is given up, the wide one with it', () => {
+  const { seen, renderer } = counting(), map = new GroundMap(), scales = { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, begin = (x: number, atOnce: boolean) => map.start(renderer, { x, z: 0, size: 256, base: 0 }, [], [], scales, new THREE.Texture(), undefined, undefined, atOnce);
+  begin(0, false); let steps = 0; for (; steps < 99 && map.drawing; steps++) map.step(); assert.ok(steps > 8, `${steps}`); assert.equal(map.version, 1); const all = seen.drawn;
+  begin(2000, true); map.step(); assert.deepEqual([map.drawing, map.version, map.region?.x, map.farAt.x, seen.drawn], [false, 2, 2000, 2000, all * 2], 'all of them, once each');
+  begin(2064, false); map.step(); assert.deepEqual([map.version, map.drawing], [2, true], 'one who walks on gets them a piece a frame'); const before = seen.drawn;
+  begin(2300, true); map.step(); assert.deepEqual([map.version, map.region?.x, map.farAt.x, seen.drawn], [3, 2300, 2300, before + all]);
+  begin(5000, true); let turn = 0; map.step(Infinity, (draw) => { draw(); return ++turn !== 3; }); assert.deepEqual([turn, map.drawing, map.version], [3, true, 3], 'the driver has not got a program: not asked again in the same frame');
+  map.step(); assert.deepEqual([map.version, map.region?.x], [4, 5000]); map.dispose();
+});
+void test('the ground is there in the first picture after a cut from far away, and where a fast flight ends; one who walks gets the next square a piece a frame', () => {
+  const frame = lookFrames().find((f) => f.id === 'ground')!, { seen, renderer } = counting(), scene = new THREE.Scene(), land = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ name: 'land' })); land.name = 'land'; scene.add(land); scene.updateMatrixWorld(true);
+  const record = resolveLook('full', { ground: { of: ['land'], own: 1 } }), camera = new THREE.PerspectiveCamera(), sun = new THREE.DirectionalLight(); sun.position.set(0, 10, 0); let changed = true;
+  const draw = () => { camera.updateMatrixWorld(true); frame.frame!({ renderer, scene, camera, record, tier: 'full', changed, light: { sun, hemi: new THREE.HemisphereLight() }, target: new THREE.Vector3(), shot: false, whole: (work: () => void) => { work(); return true; } } as unknown as LookFrameContext); changed = false; };
+  const shown = () => groundUniforms.uGroundRegion.value.x, over = () => Math.abs(shown() - camera.position.x) <= 72; camera.position.set(0, 1.7, 0); let n = 0; for (; n < 60 && !groundUniforms.uGroundColour.value; n++) draw(); assert.ok(n > 8 && n < 60, `${n}`); assert.ok(over());
+  camera.position.x = 1500; draw(); assert.ok(over(), `the first picture after it: ${shown()}`);
+  camera.position.x = 0; draw(); assert.ok(over(), 'and back at once, while the page is still at its notes');
+  // a flight so fast that each frame comes far: all at once in its first two frames and where it ends
+  for (let i = 0; i < 60; i++) draw(); let whole = 0; for (let i = 0; i < 12; i++) { camera.position.x += 100; const n = seen.drawn; draw(); if (seen.drawn - n > 8) whole++; } assert.equal(whole, 2); draw(); assert.ok(over(), `where it ended: ${shown()}`);
+  camera.position.x = 0; draw(); assert.ok(over());
+  // a cut to where they are shown leaves nothing behind for the walk after it
+  for (let i = 0; i < 400; i++) { draw(); } camera.position.x = -40; draw(); camera.position.x = 30; draw(); const was = shown();
+  let late = 0; for (; camera.position.x < 90; camera.position.x += 0.5) { const at = shown(); draw(); if (shown() !== at) late = camera.position.x; }
+  assert.ok(late > 60 && shown() !== was, `on foot some frames after the 56 m: ${late}`);
+  const undo = frame.start!({ scene } as unknown as LookFrameContext); if (undo) undo(); assert.equal(groundUniforms.uGroundColour.value, null);
+});
+
 void test('the land far off comes in over the picture of it: first unseen and with the usual blending, then by shares, then alone', () => {
   const land = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()], picture = new THREE.Object3D(), was = land.map((m) => m.version); picture.renderOrder = 1e6 - 1;
   overPicture(land, picture, 0); assert.ok(picture.visible && land.every((m) => !m.colorWrite && !m.depthWrite && m.blending === THREE.NormalBlending), 'the look chooses its shader by the blending');
