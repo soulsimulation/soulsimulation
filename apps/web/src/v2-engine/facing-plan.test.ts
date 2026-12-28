@@ -52,6 +52,25 @@ test('a plan made from the last settled walk says at every tick what a plan of t
   assert.ok(asked > 200_000 && short > 5_000, `${asked} facings compared, ${short} plans read less than the past`);
 });
 
+test('who walks back nearly the way it came goes round, and is on its way in 0.3 s, also where the way bends on', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+  for (const corner of [Math.PI, 2.8]) for (const bend of [0, 1.5, -1.5, 2.5]) for (let first = 0; first < 6; first += .25) {
+    // as the world writes a walk: a place every 0.2 s, and one where the way has turned by more than 7 degrees since the last
+    const samples: WorldSample[] = [], ways: { at: number; way: number }[] = [], CORNER = 60; let x = 0, z = 0, way = first, said = first, last = -Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const at = 1e9 + i * TICK_US;
+      if (i === CORNER) way += corner; else if (i > CORNER) way += bend * TICK_US / 1e6;
+      if (apart(way, said) > 7 || at - last >= 200_000 || i === 100) { samples.push({ at, p: [Math.round(x * 1000) / 1000, 0, Math.round(z * 1000) / 1000] }); said = way; last = at; }
+      ways.push({ at, way }); x += Math.cos(way) * 70; z += Math.sin(way) * 70;
+    }
+    const plan = facingHandoffs(samples, first), faces = ways.map((w) => plan(w.at) ?? w.way);
+    for (let i = CORNER - 5; i < 100; i++) {
+      assert.ok(apart(faces[i], faces[i - 1]) < 50, `bending ${bend} rad/s, ${(i - CORNER) * .05} s from the corner: ${apart(faces[i], faces[i - 1]).toFixed(0)} degrees in one tick`);
+      if (i - CORNER >= 6) assert.ok(apart(faces[i], ways[i].way) < 35, `bending ${bend} rad/s, ${((i - CORNER) * .05).toFixed(2)} s after the corner: ${apart(faces[i], ways[i].way).toFixed(0)} degrees off its way`);
+    }
+  }
+});
+
 test('the work for one chunk does not grow with the length of the past kept', () => {
   const reads = [20, 60, 240].map((seconds) => {
     const samples: WorldSample[] = [], n = seconds * 10; let read = 0;
