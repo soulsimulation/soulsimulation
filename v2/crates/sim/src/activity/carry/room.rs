@@ -9,6 +9,8 @@
 //!   there no way leads there, and that is proven.
 //! - **One walk** straight there is tried first ([`led`]: the front goes straight, the heading turns with it). Else the
 //!   search of [`super::turn`] over the same lattice, its way then shortened to the fewest such walks found clear.
+//! - **As the crew really goes.** Its back trails its place on every walk ([`trailing`]), and the load is turned with it:
+//!   each walk, a step of the lattice too, is asked for that way as well as by its carriers' places.
 //! - **Its estimate knows the way round.** How far the middle has yet to go past the boxes the load meets, by a flood from
 //!   the end ([`Room::left`]), and how far the crew has yet to turn, whichever is more. The front's distance alone, which
 //!   a turn through a door asks for, fills the whole pocket before a post that stands between the carriers first.
@@ -225,8 +227,10 @@ pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
         let poses = led(ask.from, ask.to, 100)?;
         let on = poses.windows(2).find_map(|w| room.stop(w[0], w[0], w[1]));
         let swung = || room.swings_into(ask.from, ask.to).ok()?;
+        let real = || room.trail(ask.from, ask.to);
         on.or_else(|| room.ahead(&poses).map(|(k, f)| Stop::Carrier(k, f)))
             .or_else(|| swung().map(Stop::Standing))
+            .or_else(|| real().windows(2).find_map(|w| room.load_stop(w[0], w[1])))
     })
 }
 
@@ -503,6 +507,11 @@ impl<'a> Room<'a> {
         if let Some(stop) = self.kept(a, b).ok()? {
             return Some(stop);
         }
+        self.load_stop(held, b)
+    }
+
+    /// The box that keeps the load from going from `held` to `b`: one it is in there.
+    fn load_stop(&self, held: Ends, b: Ends) -> Option<Stop> {
         self.load_goes(held, b).err()?;
         let but: Vec<Quad> = self.still_in(held).ok()?.iter().map(|b| b.0).collect();
         let (own, (front, back)) = (Meets::of(&self.ask.load).ok()?, self.node(b));
@@ -584,7 +593,8 @@ impl<'a> Room<'a> {
         None
     }
 
-    /// Whether one walk takes the crew from `a` to `b`.
+    /// Whether one walk takes the crew from `a` to `b`: by its carriers' places, and its load as they really go too. With
+    /// no room to spare a load turned a little otherwise is stopped at a post that it clears by those places.
     fn walks(&self, a: Ends, b: Ends) -> bool {
         let turned = [
             (b.0[0] - b.1[0]) - (a.0[0] - a.1[0]),
@@ -594,8 +604,19 @@ impl<'a> Room<'a> {
         led(a, b, far / PIECE + 1).is_some_and(|poses| {
             self.ahead(&poses).is_none()
                 && poses.windows(2).all(|w| self.goes(w[0], w[1]))
+                && (self.trail(a, b).windows(2)).all(|w| self.load_goes(w[0], w[1]).is_ok())
                 && matches!(self.swings_into(a, b), Ok(None))
         })
+    }
+
+    /// Where the crew really is on one walk from `a` to `b`, its back a little off its place all the way ([`trailing`]).
+    /// Nothing where its front only turns.
+    fn trail(&self, a: Ends, b: Ends) -> Vec<Ends> {
+        let real = trailing(a, b, self.ask.pace);
+        match real.is_empty() {
+            true => real,
+            false => [vec![a], real, vec![b]].concat(),
+        }
     }
 
     /// What the load meets where it is sent, or on its one walk there.

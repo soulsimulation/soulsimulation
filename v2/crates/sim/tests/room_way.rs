@@ -427,6 +427,7 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
     for (name, ask, fixed) in cases {
         let mut search = Search::new(BUDGET);
         let mut slices = 1;
+        let began = std::time::Instant::now();
         let way = loop {
             match search.go(&ask, &fixed, 100) {
                 Some(said) => break said.unwrap_or_else(|r| panic!("{name}: {}", r.detail)),
@@ -434,9 +435,10 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
             }
         };
         println!(
-            "{name}: {} poses tried, {} walks",
+            "{name}: {} poses tried, {} walks, {} ms",
             search.tried(),
-            way.len() - 1
+            way.len() - 1,
+            began.elapsed().as_millis()
         );
         assert_eq!((way[0], way[way.len() - 1]), (ask.from, ask.to), "{name}");
         assert!(
@@ -508,6 +510,47 @@ fn a_load_that_swings_into_a_holder_is_led_round_it() {
     // As if every carrier stood at its place at once, the same walk was clear.
     ask.pace = 0;
     assert!(walk_clear(&ask, &fixed));
+}
+
+/// The same crew past a post its frame clears only while every carrier is at its place. With its back trailing, the frame
+/// swings into the post: that walk is not clear, and each walk of the way round is clear as the crew really goes.
+#[test]
+fn a_load_that_swings_into_a_post_is_led_round_it() {
+    let load = load("rack_upright_12ft.json");
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let ask = ask(load, (from, ends([62_043, -23_241], [64_673, -20_610])));
+    let clear = |fixed: &Fixed, poses: &[Ends]| {
+        let goes = |p: &[Ends]| way(fixed, &load, p[0], p[1], &[]).is_ok();
+        poses.windows(2).all(goes)
+    };
+    let really = |a: Ends, b: Ends| [vec![a], trailing(a, b, ask.pace)].concat();
+    let (by_place, real) = (led(from, ask.to, 100).unwrap(), really(from, ask.to));
+    let posts = (0..60).flat_map(|x| (0..50).map(move |z| (61_000 + x * 100, -25_000 + z * 100)));
+    let swung: Vec<Fixed> = posts
+        .map(|(x, z)| Fixed::new(vec![rect(x, z, x + 76, z + 76)]))
+        .filter(|post| clear(post, &by_place) && !clear(post, &real))
+        .collect();
+    assert!(
+        !swung.is_empty(),
+        "no post is met only as the crew really goes"
+    );
+    println!("{} posts are met only as the crew really goes", swung.len());
+    for post in &swung {
+        assert!(!walk_clear(&ask, post));
+        assert!(matches!(stopped_by(&ask, post), Some(Stop::Load(_))));
+        let at_once = Ask {
+            pace: 0,
+            ..ask.clone()
+        };
+        assert!(walk_clear(&at_once, post), "by its carriers' places");
+    }
+    for post in swung.iter().step_by(swung.len().div_ceil(6)) {
+        let way = room_way(&ask, post, BUDGET).unwrap();
+        assert!(way.len() > 2, "{way:?}");
+        for w in way.windows(2) {
+            assert!(clear(post, &really(w[0], w[1])), "{post:?}: {w:?}");
+        }
+    }
 }
 
 #[test]
