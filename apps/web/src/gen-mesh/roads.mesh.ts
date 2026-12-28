@@ -8,7 +8,8 @@
 import { centreLine, deckAt, fbm, gradeOf, railLine, type Span } from '@souls/generators';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
-import { terrainColorFor } from './ground-palette.ts';
+import { groundBaseFor, terrainColorFor } from './ground-palette.ts';
+import { coloursOf, openOf } from './own-ground.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, dirAt, line, type Line } from './l3-path.ts';
 import { Soup, h01, mix, overLand, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -328,8 +329,8 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   }
   // 6) verges (shoulders): a band of rough grass / gravel each side
   if (sh > 0) {
-    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass', dry = pal === 'desert' || pal === 'dust' || pal === 'sand';
-    const verge = dry ? rgb('#c9a46c') : pal === 'snow' ? rgb('#dfe4e8') : mat === 'asphalt' ? rgb('#7d8a5c') : rgb('#b2a98f'), outer = dry ? rgb('#d1ad74') : pal === 'snow' ? rgb('#eef2f5') : rgb('#6f8f4f');
+    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass', made = openOf(pal), dry = made === 'desert' || made === 'dust' || made === 'sand';
+    const verge = dry ? rgb('#c9a46c') : made === 'snow' ? rgb('#dfe4e8') : mat === 'asphalt' ? rgb('#7d8a5c') : rgb('#b2a98f'), outer = coloursOf(pal) ? rgb(groundBaseFor(pal)) : dry ? rgb('#d1ad74') : made === 'snow' ? rgb('#eef2f5') : rgb('#6f8f4f');
     for (const side of [1, -1]) for (let k = 0; k < qs.length - 1; k++) {
       const q0 = qs[k], q1 = qs[k + 1]; if (inSpan((q0 + q1) / 2)) continue;
       const t0 = side * (w / 2 + (kerb ? 0.16 : 0)), t1 = side * (w / 2 + sh), m = at(L, (q0 + q1) / 2, (t0 + t1) / 2);
