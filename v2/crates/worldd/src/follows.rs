@@ -183,7 +183,9 @@ impl Moves {
                     moves.left.insert(*id);
                     moves.comes.retain(|(k, ..)| *k != Some(*id));
                     let n = tree.handle(*id).and_then(|h| tree.node(h));
-                    if let Some((n, p)) = n.and_then(|n| Some((n, n.parent()?))) {
+                    if let Some(n) = n
+                        && let Some(p) = n.parent()
+                    {
                         let at = (p, at.slot, at.position);
                         moves.comes(Some(*id), n.kind().as_str(), at);
                     }
@@ -277,7 +279,7 @@ fn lying<'a>(
     moves: &'a Moves,
 ) -> impl Iterator<Item = Vec3> + 'a {
     let kids = tree.handle(on).and_then(|h| tree.children(h)).unwrap_or(&[]);
-    let there = kids.iter().filter_map(|c| {
+    let there = kids.iter().filter_map(move |c| {
         let n = tree.node(*c)?;
         let stays = n.id() != but && !moves.left.contains(&n.id()) && lies(n.kind().as_str());
         let still = stays && n.slot().is_none() && n.moved().is_none();
