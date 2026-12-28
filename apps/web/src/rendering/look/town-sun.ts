@@ -19,8 +19,8 @@ import { StillSides, type Box } from './still-sides.ts';
 import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still-sun.ts';
 import { SUN_FOUR } from './sun-shade.ts';
 
-/** The map's size in texels. */
-export const TOWN_MAP = [4096, 3072] as const;
+/** The map's height, of its width. */
+const HIGH = 3 / 4;
 /** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun is further ahead than JUMP, radians. */
 const PORTION = 60_000, MESHES = 30, HURRY = 12, JUMP = 0.02;
 /** What reaches less far from its middle than this, metres, is lost between the map's texels and is not drawn. */
@@ -89,6 +89,8 @@ export class TownSun implements TownShadow {
   readonly stats = { rounds: 0, frames: 0, meshes: 0, triangles: 0, texel: 0, box: null as Box | null, gathers: 0, first: 0, gather: 0, survey: 0, draw: 0, megabytes: 0 };
   readonly nearMost = NEAR_MOST;
   readonly dir = new THREE.Vector3();
+  /** The map's width in texels. */
+  readonly wide: number;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly baked: THREE.DirectionalLight;
   private shown: THREE.DirectionalLight | null = null;
@@ -119,7 +121,7 @@ export class TownSun implements TownShadow {
   private readonly root = new THREE.Object3D();
   private view: THREE.Camera | undefined;
 
-  constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight) { this.renderer = renderer; this.baked = baked; baked.userData.townShadow = this satisfies TownShadow; }
+  constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight, wide = 2880) { this.wide = wide; this.renderer = renderer; this.baked = baked; baked.userData.townShadow = this satisfies TownShadow; }
   get ready() { return !!this.shown; }
   get shadow() { return this.shown?.shadow; }
   holds(root: THREE.Object3D) { return this.held.has(root); }
@@ -141,7 +143,7 @@ export class TownSun implements TownShadow {
     const behind = this.shown ? this.now.angleTo(this.dir) : Infinity, turn = turnFor(this.now.y);
     if (this.at < 0 && (this.search || (!this.stale && behind < turn))) return;
     if (this.at < 0) {
-      const l = this.spare ??= mapLight(...TOWN_MAP, 'sun (the town)'); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(TOWN_MAP[0] * TOWN_MAP[1] * 3 * (this.shown ? 2 : 1) / 1e6);
+      const { wide } = this, high = wide * HIGH, l = this.spare ??= mapLight(wide, high, 'sun (the town)', this.shown); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(wide * high * (this.shown ? 5 : 3) / 1e6);   // two of 16 bits, and one byte of colour for both
       this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.at = 0; this.stale = false;
     }
     this.hurry = atOnce ? Infinity : behind > JUMP ? HURRY : 1;
@@ -234,7 +236,7 @@ float townSunShade() {
 const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial', 'MeshToonMaterial']);
 export const townShadePatch: LookPatch = {
   id: 'town-shade', order: 5, uniforms: townUniforms,
-  applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.townShadows && !(light.wholeShadows && subjects.box) && LIT.has(material.type),
+  applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.townShadows > 0 && !(light.wholeShadows && subjects.box) && LIT.has(material.type),
   patch: (shader) => insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL),
 };
 
@@ -246,10 +248,10 @@ export function townSun(): LookFrame {
     start() { const unask = lookProbe('__townSun', () => town && { ...town.stats, shares: uTown.value.toArray() }); return () => { unask(); stop(); }; },
     frame({ renderer, camera, target, light, daylight, tier, shot, dt, record: { light: k, subjects: { box } } }: LookFrameContext) {
       const { sun, baked } = light;
-      if (!k.townShadows || (k.wholeShadows && box) || tier !== 'full' || !baked || renderer.capabilities.maxTextureSize < TOWN_MAP[0]) { if (town) stop(); return; }
+      if (!k.townShadows || (k.wholeShadows && box) || tier !== 'full' || !baked || renderer.capabilities.maxTextureSize < k.townShadows || (town && town.wide !== k.townShadows)) { if (town) stop(); return; }
       // until the world has a clock the page puts up a sun of its own; and the first picture comes first
       if (!town && (daylight === null || arrivalGate.pending())) return;
-      (town ??= new TownSun(renderer, baked)).aim(sun, performance.now(), shot, camera);
+      (town ??= new TownSun(renderer, baked, k.townShadows)).aim(sun, performance.now(), shot, camera);
       const { value } = uTown, step = shot ? 1 : dt / FADE, half = sun.shadow.camera.right, wants = half <= NEAR_MOST ? 1 : 0, go = (v: number, to: number) => v + Math.min(step, Math.max(-step, to - v));
       value.x = go(value.x, town.ready ? 1 : 0); value.y = go(value.y, wants);
       const radius = Math.min(half, Math.max(24, camera.position.distanceTo(target) * 0.9 + 12)); value.z = radius / half; value.w = 0.3 * value.z;

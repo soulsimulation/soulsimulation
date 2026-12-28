@@ -20,8 +20,9 @@ export const light = {
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
   /** Every still thing where the world is built throws its shadow, however far from the camera: from a coarse map of them all
-   *  (../town-sun.ts), into which the page's own fine square near by fades. For a town, wider than `wholeShadows` can show. Computers only. */
-  townShadows: false,
+   *  (../town-sun.ts), into which the page's own fine square near by fades. For a town, wider than `wholeShadows` can show. Computers only.
+   *  The number is that map's width in texels, 0: no such map. */
+  townShadows: 0,
   /** With `wholeShadows`: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
   placedReads: true,
   /** The sun's share of the light on open flat ground on a clear day with the sun overhead, 0 to 1; 0: as the page divides it.

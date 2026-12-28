@@ -80,11 +80,12 @@ export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): 
 
 
 /** A light that shines on nothing, for its shadow map. */
-export function mapLight(wide: number, high: number, name = 'sun (still things)'): THREE.DirectionalLight {
+/** `like`: a map of the same size, whose colour it shares. */
+export function mapLight(wide: number, high: number, name = 'sun (still things)', like?: THREE.DirectionalLight | null): THREE.DirectionalLight {
   const l = new THREE.DirectionalLight(0x000000, 0), { shadow } = l; l.castShadow = true; shadow.mapSize.set(wide, high);
   // one byte of colour nobody reads instead of three's four, and 16 bits of depth: a centimetre over the whole depth
   const map = shadow.map = new THREE.WebGLRenderTarget(wide, high, { format: THREE.RedFormat, generateMipmaps: false }), depth = map.depthTexture = new THREE.DepthTexture(wide, high, THREE.UnsignedShortType);
-  depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.name = map.texture.name = name;
+  depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.name = map.texture.name = name; if (like?.shadow.map) map.texture = like.shadow.map.texture;
   return l;
 }
 /** Aims it at the box along the light, which comes from `dir`. */
