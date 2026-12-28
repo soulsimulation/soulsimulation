@@ -548,6 +548,7 @@ const LOADS: &[&str] = &[
     "eden:bookcase",
     "eden:bookshelf",
     "eden:bunk",
+    "eden:camp_lectern",
     "eden:canoe",
     "eden:conference_question",
     "eden:fridge",

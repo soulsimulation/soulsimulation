@@ -192,6 +192,11 @@ impl Deadlines {
         let _ = self.due.clear(body, intent);
     }
 
+    /// When the deadline of `intent` is, while it is open.
+    pub fn of(&self, intent: Id) -> Option<Micros> {
+        self.due.of(intent)
+    }
+
     /// The next intent whose deadline is at or before `now`, taken off the list.
     pub fn due(&mut self, now: Micros) -> Option<Id> {
         self.due.fire(now.saturating_add(1)).map(|t| t.id)

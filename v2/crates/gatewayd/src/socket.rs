@@ -1048,6 +1048,7 @@ fn take_intent(
     }
     let left = intent.expiry.saturating_sub(unix_us());
     let (sequence, told) = (intent.sequence, mailbox::told_as(&intent));
+    let (digest, asks) = (crate::digest(&bytes), crate::asks_own(&intent));
     // #5006: on a creator's grant, which several sockets hold, this intent's answers go to this socket; a sequence
     // another of them sent, out or lately answered, is refused here, on this socket, and never sent. #4978: on a
     // Soul's, one sent after another socket took the grant, or under a sequence another intent went under.
@@ -1057,8 +1058,10 @@ fn take_intent(
         } else {
             Err(crate::SEQUENCE_IN_USE)
         }
+    } else if asks {
+        gw.asking(grant, sequence, session, digest)
     } else {
-        gw.holding(grant, sequence, session, crate::digest(&bytes))
+        gw.holding(grant, sequence, session, digest)
     };
     if let Err(reason) = turn {
         return Some((refused(actor, sequence, reason, gw.link.now()), true));
@@ -1069,7 +1072,9 @@ fn take_intent(
     {
         Sent::Sent => {
             // W10: told to the owner while a message given to this agent is open.
-            gw.sent_intent(&grant.key(), session, sequence, told);
+            if !asks {
+                gw.sent_intent(&grant.key(), session, sequence, told);
+            }
             None
         }
         Sent::Restarting => {
