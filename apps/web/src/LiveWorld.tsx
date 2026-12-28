@@ -11,7 +11,7 @@ import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
 import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
 import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/carried-body.ts';
 import { TICK_US } from './v2-engine/takes.ts';
-import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
+import { aimAt, installCapture, wideOf, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
@@ -655,7 +655,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       follow:body=>{const soul=shotBody(body),c=context.current;if(!soul||!shown.current.entities[soul.entityId])return false;c.selected=soul.id;c.onSelect(soul.id);c.setThing(null);c.cameraMode='follow';c.follow=true;c.setCameraMode('follow');return true;},
       broadcast:seed=>{const hints=broadcast.hints;broadcast=new WorldBroadcast({},seed);broadcast.hints=hints;const c=context.current;c.cameraMode='broadcast';c.follow=false;c.setCameraMode('broadcast');},
       wide:of=>{let a:ReturnType<typeof aimAt>=null;
-        if('thing' in of){const nodes=buildNodes(),hit=nodes?resolveSpot(spots(nodes,captureBody),of.thing):null;a=nodes&&hit?aimAt(nodes,captureBody,hit,false,undefined,captureGround):null;}
+        if('thing' in of)a=wideOf(buildNodes(),captureBody,of.thing,captureGround);
         else{const [x,z]=of.at,y=entityLayer.active?entityLayer.groundAt(x,z)??0:0;a=aimAt(new Map([['wide',{id:'wide',kind:'point:body',parent:null}]]),()=>({name:null,p:[x,y,z],yaw:0}),{id:'wide',name:'',role:'place'});}  // a point: framed as a place of one point
         return a?{position:a.eye,target:a.target,fov:45}:null;},
       known:body=>{const e=shotBody(body)?.entityId??entityOf(body.replace(/-(\d+)$/,'.$1')),es=shown.current.entities,e0=shown.current.take?.entities0,k=[e,e+'_a',e+'_b',e+'_c'].find(x=>es[x]||e0?.[x]),p=k?es[k]?.p??e0?.[k]?.pose.p:null;return p?[p[0],p[2]]:null;},  // a body drawn in its look (bridge.ts bodies): its look's entity
@@ -1438,7 +1438,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           if('planned' in shot&&shot.planned)cameraLog?.mark({...shot.planned,past:!!past.current});  // C21: the planner's shot, reason and cut
         }
       }
-      if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}}  // #6515: a camera the shot names
+      if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}else if(shotNamed.said?.startsWith('none:'))renderer.domElement.dataset.cameraShot=shotNamed.said;}  // #6515: a camera the shot names
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();
       const raised=newFollowed?0:cameraGround.apply(camera,scene);  // never underground (Gene)

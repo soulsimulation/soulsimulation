@@ -1,7 +1,7 @@
 // #5022's finding: `shoot` and a creator's `look` aim the old page's camera through `v2.capture` (capture.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aimAt, installCapture, resolveSpot, spots, type CaptureNode, type CapturePage, type Drawn } from './capture.ts';
+import { aimAt, installCapture, resolveSpot, spots, wideOf, type CaptureNode, type CapturePage, type Drawn } from './capture.ts';
 
 const Q = 2 ** 30, still: [number, number, number, number] = [Q, 0, 0, 0];
 /** A quarter turn about +y, as the stream writes a turn (unit quaternion × 2^30). */
@@ -119,6 +119,9 @@ test('what is laid along a line or covers ground is aimed at where it lies, what
   assert.deepEqual(flat(aim('bunting')), [70, 3.8, 75], 'what hangs is looked at where it hangs');
   assert.deepEqual(flat(aim('kitchen')), [50, 2.1, -25], 'a room through its house, turned as the house is, at its own floor');
   assert.equal(aim('lost-lamp'), null); assert.equal(aim('lost-path'), null);
+  // a clip's named camera, `wide:<thing>`
+  assert.deepEqual([flat(wideOf(nodes, body, 'walk-old-town', hill)), flat(wideOf(nodes, body, 'river', hill))], [[130, 13, 40], [-200, -0.55, 0]]);
+  assert.deepEqual([wideOf(nodes, body, 'lost-path', hill), wideOf(nodes, body, 'no such thing', hill), wideOf(null, body, 'river', hill)], [null, null, null]);
   const pinned: boolean[] = [], host: { v2?: { capture: { aim(n: string): { spot: { name: string } } | null; why(n: string): string | null } } } = {};
   installCapture(host, { ready: () => true, t: () => 1, nodes: () => nodes, body: () => null, ground: hill, pin: (eye, target, clear) => (pinned.push(clear), { eye, target }) });
   const cap = host.v2!.capture;

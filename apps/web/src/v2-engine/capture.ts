@@ -176,6 +176,12 @@ export function aimAt(nodes: Nodes, body: (n: CaptureNode) => Drawn | null, spot
   }
   return aimOnThing(centre, spot.role === 'soul' ? 1.3 : 0.8);
 }
+/** The wide view of what `name` finds, as a clip's named camera asks (WorldShotTrack.ts `wide`); null when nothing has that
+ *  name or the page cannot tell where it is. */
+export function wideOf(nodes: Nodes | null, body: (n: CaptureNode) => Drawn | null, name: string, ground?: Ground): Aim | null {
+  const hit = nodes && resolveSpot(spots(nodes, body), name);
+  return hit ? aimAt(nodes, body, hit, false, undefined, ground) : null;
+}
 /** The camera for a thing (or a Soul, `up` 1.3) standing at `centre`: about 5 m back and 2.5 m up, looking at it. */
 export function aimOnThing(centre: readonly number[], up = 0.8): Aim {
   const target: V3 = [centre[0], centre[1] + up, centre[2]];
