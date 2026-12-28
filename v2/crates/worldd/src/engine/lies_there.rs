@@ -83,15 +83,17 @@ impl Lies {
         &self.said
     }
 
-    /// Why the place is passed over.
+    /// Why the place is passed over. With one thing among those named that can be carried off, that one is what is waited
+    /// for (#9242): nobody can say then that all of it stands there for good.
     fn reason(&self) -> Stated {
         let detail = format!(
             "its part would tip where it is laid down to be raised{}",
             self.said
         );
+        let waits_for = self.named.iter().find(|t| t.1).or(self.named.first());
         Stated {
             refusal: refusal(UNBALANCED, detail),
-            tested: (self.named.first()).map(|&(thing, loose)| Tested::AtRest {
+            tested: waits_for.map(|&(thing, loose)| Tested::AtRest {
                 thing: Some(thing),
                 loose,
             }),
@@ -195,15 +197,21 @@ impl Engine {
             .member_raise_lay(tree, ground, place, kind, spec, load)
             .ok()?;
         let outline = sim::activity::carry::resting_outline(load, load.lying(lay).ok()?).ok()?;
+        // Nobody carries off an assembly that stands (#9242).
+        let met = |meets: &dyn Fn(&sim::activity::carry::Fixed) -> bool| {
+            let mut met = all_met_at_rest(tree, ground, meets);
+            (met.iter_mut()).for_each(|t| t.1 &= crate::assembly::filled(tree, t.0) == 0);
+            met
+        };
         let beneath = |q: &sim::activity::carry::Quad| {
-            all_met_at_rest(tree, ground, &|f| {
+            met(&|f| {
                 let f = f.seen_from(lay.0.y - load.rest);
                 f.hit_but(q, [0, 2 * load.rest], &[]).is_some()
             })
         };
         let under = beneath(&outline);
         let shuts = shut.map_or_else(Vec::new, |(geo, slot)| {
-            all_met_at_rest(tree, ground, &|f| !geo.clear_to(&f.seen_from(slot.y), slot))
+            met(&|f| !geo.clear_to(&f.seen_from(slot.y), slot))
         });
         // Led to the other side already, it had no rest on the first either: the same outline, half round the place.
         let first = from.map_or_else(Vec::new, |at| {
@@ -358,6 +366,30 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #9242: a stool that nobody can carry and a crate that somebody can lie in the way. The one that can be moved is what
+    /// is waited for, whichever has the lower id. With only what nobody can carry, that is.
+    #[test]
+    fn i9242_what_can_be_carried_off_counts_whichever_is_named_first() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        for (named, waits_for) in [
+            ([(id(1), false), (id(2), true)], (id(2), true)),
+            ([(id(1), true), (id(2), false)], (id(1), true)),
+            ([(id(1), false), (id(2), false)], (id(1), false)),
+        ] {
+            let lies = Lies {
+                part: id(9),
+                read: 0,
+                watch: Vec::new(),
+                named: named.to_vec(),
+                said: String::new(),
+            };
+            let (thing, loose) = waits_for;
+            let thing = Some(thing);
+            let tested = Some(Tested::AtRest { thing, loose });
+            assert_eq!(lies.reason().tested, tested, "{named:?}");
+        }
+    }
 
     /// A part of the build's own is taken aside three times at the most, each time after a longer wait, and from the
     /// start again once it was in a place.
