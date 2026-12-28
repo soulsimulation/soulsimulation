@@ -2651,7 +2651,22 @@ fn boards_from_the_bank_and_rises_onto_it(
     let today = facts_id_or(&facts, today);
     let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
-    let seated = track(&dir).last().map(|b| (b.2, b.3));
+    let way = track(&dir);
+    let seated = way.last().map(|b| (b.2, b.3));
+    let (_, places, _) = registered();
+    let boat = im.nodes[today.as_str()];
+    let last = |p: &sim::slots::PlaceAt| way.iter().rfind(|b| b.1 == p.floor).copied();
+    let left = (places.iter().filter(|p| p.thing == boat))
+        .filter_map(|p| {
+            let (_, _, x, z) = last(p)?;
+            let (px, pz) = (p.point.x as f64 / 1e6, p.point.z as f64 / 1e6);
+            Some(((x - px).hypot(z - pz), (x, z)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    for b in way.iter().rev().take(16).rev() {
+        println!("L14 at tick {}: {:.2} {:.2} m, frame {:?}", b.0, b.2, b.3, b.1);
+    }
+    println!("from its seat, and where it was last seen on the floor, m: {left:?}");
     let rose = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise: {rose:?}");
     let answered = track(&dir).last().map(|b| (b.2, b.3));
@@ -2670,11 +2685,42 @@ fn boards_from_the_bank_and_rises_onto_it(
     let _ = std::fs::remove_dir_all(&dir);
     rode.expect("boarded from the bank, done");
     rose.expect("rose");
+    let (far, at) = left.expect("the boat has a place on the floor it was boarded from");
+    assert!(
+        far < 0.3,
+        "handed into the boat from {at:?} m, {far:.2} m from its seat"
+    );
     let (x, _) = off.expect("the body's track");
     assert!(
         bank.contains(&x),
         "set down on the bank (x in {bank:?} m), at {off:?}"
     );
+}
+
+/// Eden's town, its places as a start files them ([`worldd::places::register`]), and its things' names by their ids.
+fn registered() -> (
+    sim::walk::town::Town,
+    Vec<sim::slots::PlaceAt>,
+    BTreeMap<Id, String>,
+) {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let names: BTreeMap<Id, String> = im.nodes.iter().map(|(n, i)| (*i, n.clone())).collect();
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        im.nodes["ground"],
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(replica::pose::Vec3::ZERO);
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    (town, places, names)
 }
 
 /// `today` as it is when it is today's id (`e_…`), else the facts' id of the thing so named.
