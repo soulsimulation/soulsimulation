@@ -94,3 +94,37 @@ test('`v2.capture` waits for the page, aims through its pin and says what it sho
   retire();
   assert.equal(host.v2, undefined);
 });
+
+test('what is laid along a line or covers ground is aimed at where it lies, whatever its own spot says; what has no known place is refused', () => {
+  const m = (rows: number[][]) => rows.map((p) => p.map((v) => v * 1000)), flat = (a: { target: number[] } | null) => a?.target.map((v) => +v.toFixed(2)), half = Math.round(Q * Math.SQRT1_2);
+  const nodes = new Map<string, CaptureNode>([...NODES,
+    ['w.20', n('w.20', 'eden:footpath', 'w.2', [0, 0, 0], { name: 'walk-old-town', line: m([[100, 40], [140, 40], [140, 60]]) })],
+    ['w.21', n('w.21', 'eden:floor', 'w.20', [0, 0, 0])], // the path's own surface: its spot is the world's middle too
+    ['w.22', n('w.22', 'eden:river', 'w.2', [0, 0, 0], { name: 'river', line: m([[-200, -200], [-200, 200]]), waterLevel: -550 })],
+    ['w.23', n('w.23', 'eden:fence', 'w.2', [0, 0, 0], { name: 'fence', line: m([[9, 95], [27, 95], [27, 110], [9, 110], [9, 95]]) })],
+    ['w.24', n('w.24', 'eden:shore', 'w.2', [0, 0, 0], { name: 'shore', outline: m([[60, 0], [100, 0], [100, 40], [90, 40], [90, 15], [70, 15], [70, 40], [60, 40]]) })],
+    ['w.25', n('w.25', 'eden:bunting', 'w.2', [70, 3, 75], { name: 'bunting' })],
+    ['w.26', n('w.26', 'eden:house', 'w.2', [50, 2, -20], { name: 'house', rot: [half, 0, half, 0] })],
+    ['w.27', n('w.27', 'eden:room', 'w.26', [3, 0.1, 0], { name: 'kitchen', outline: m([[-1, -2], [5, -2], [5, 2], [-1, 2]]) })],
+    ['w.28', n('w.28', 'eden:table', 'w.27', [0, 0, 0])],
+    ['w.29', { id: 'w.29', kind: 'eden:lamp', parent: 'w.2', name: 'lost-lamp' }], // no pose came with it
+    ['w.30', { id: 'w.30', kind: 'eden:footpath', parent: 'w.2', name: 'lost-path', line: m([[1, 1], [2, 2]]) }],
+  ]);
+  const hill = (x: number, _z: number) => (x > 50 ? 13 : 0), all = spots(nodes, body), aim = (name: string) => aimAt(nodes, body, resolveSpot(all, name)!, false, undefined, hill);
+  assert.deepEqual(flat(aim('old-town')), [130, 13, 40], 'halfway along the path, on the ground there');
+  assert.deepEqual(flat(aim('river')), [-200, -0.55, 0], 'at its water');
+  assert.ok(Math.hypot(...aim('river')!.eye.map((v, i) => v - aim('river')!.target[i]!)) < 61, 'a stretch of a long river, not all of it from half a kilometre away');
+  assert.deepEqual(flat(aim('fence')), [27, 0, 110], 'halfway round it');
+  assert.deepEqual(flat(aim('shore')), [80, 13, 15], 'on the shore, not in the gap it goes round');
+  assert.deepEqual(flat(aim('bunting')), [70, 3.8, 75], 'what hangs is looked at where it hangs');
+  assert.deepEqual(flat(aim('kitchen')), [50, 2.1, -25], 'a room through its house, turned as the house is, at its own floor');
+  assert.equal(aim('lost-lamp'), null); assert.equal(aim('lost-path'), null);
+  const pinned: boolean[] = [], host: { v2?: { capture: { aim(n: string): { spot: { name: string } } | null; why(n: string): string | null } } } = {};
+  installCapture(host, { ready: () => true, t: () => 1, nodes: () => nodes, body: () => null, ground: hill, pin: (eye, target, clear) => (pinned.push(clear), { eye, target }) });
+  const cap = host.v2!.capture;
+  assert.deepEqual([cap.aim('river')!.spot.name, cap.aim('bunting')!.spot.name, pinned], ['river', 'bunting', [false, true]]);
+  assert.equal(cap.aim('lost-lamp'), null);
+  assert.equal(cap.why('lost-lamp'), 'lost-lamp is in the world, and the page cannot tell where');
+  assert.match(cap.why('body 7')!, /is in the world, and is not drawn now$/);
+  assert.deepEqual([cap.why('river'), cap.why('no such thing')], [null, null]);
+});
