@@ -58,6 +58,15 @@ test('a post that passes before the rider ends no shot, a wall does', () => {
   assert.equal(see(box(3.2, 3, .2, .2)), null); assert.equal(see(box(8, 3, 6, 1))?.wall, false);
   const at = see(box(8, 6, 6, 1)); assert.ok(at?.wall && at.at > 100.5, 'its own way meets the house');
 });
+test('no shot begins where a thin post is about to pass before the rider, though no look ahead falls on it; without another place it does', () => {
+  const p = [0, 0, 0], way = wayOf(p, p, Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, (i + 1) * .4, 0, 0]).flat());
+  const first = (...of: THREE.Object3D[]) => { const v = new WorldRenderedVisibility(); v.prepare([scene(...of)]); return rideNear(null, BIKE, way, 0, 0, 0, false, 0, checks(v), true).place!.azimuth; };
+  const free = first(box(0, 40, 1, 1)), eye = nearPose(p, BIKE, { azimuth: free, far: 6 }).position;
+  // (half way between the camera and the rider, where they are after a second)
+  const post = box(eye[0] / 2 + 4.2, eye[2] / 2, .12, .12), v = new WorldRenderedVisibility(); v.prepare([scene(post)]);
+  assert.equal(tryPlace(way, BIKE, { azimuth: free, far: 6 }, checks(v), 0, NEAR.ahead).posts.length, 0, 'the look ahead misses it');
+  assert.ok(Math.abs(first(post) - free) > .2, `${first(post)}, ${free}`);
+});
 test('its first place is looked for one direction a picture, for a third of a second at most, and what is on screen stands meanwhile', () => {
   const v = new WorldRenderedVisibility(), root = scene(...Array.from({ length: 12 }, (_, i) => box(i * 3 - 6, i % 2 ? 3.2 : -3.4, 1.2, .4)), thing('ride', [0, 0, 0], [.5, 1.1, 1.75]));
   const at = (t: number) => [t * 4, 0, 0], ahead = (t: number) => Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...at(t + (i + 1) / 10)]).flat();

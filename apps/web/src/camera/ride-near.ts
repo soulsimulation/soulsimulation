@@ -32,6 +32,8 @@ export const NEAR = {
   lens: .3,
   /** Things that pass before the rider so many times in `ahead` s hide them as a wall does (a row of trees). */
   row: 3,
+  /** No shot begins where something thin passes before the rider in its first seconds, if there is another place: looked for at every so many metres of the way. */
+  thin: 1.5, thinStep: .15,
   /** The way ahead is tried so often (s, m); a new place so far (s). */
   each: .4, step: .5, ahead: 4,
   /** A shot is looked at so often (s); the next is looked for once it ends within `soon` (s), and after a search in vain so much later. */
@@ -95,6 +97,16 @@ export function tryPlace({ at }: Way, size: Size, place: Place, see: Checks, clo
   }
   return t;
 }
+/** Whether something passes before the rider in the first `NEAR.thin` s of a place, however thin it is (`tryPlace` looks at moments, and a post stands between two of them). */
+function crossed({ at }: Way, size: Size, place: Place, see: Checks): boolean {
+  let last = at.slice(1, 4), gone = 0;
+  for (let i = 4; i < at.length && at[i] <= NEAR.thin + 1e-6; i += 4) {
+    const p = at.slice(i + 1, i + 4), by = Math.hypot(p[0] - last[0], p[2] - last[2]);
+    for (; gone <= by && by > 0; gone += NEAR.thinStep) { const q = last.map((x, k) => x + (p[k] - x) * gone / by), eye = nearPose(q, size, place).position; if (!see.sees(eye, riderAt(q, eye, size))) return true; }
+    gone -= by; last = p;
+  }
+  return false;
+}
 /** What a place is worth: first that it lasts, then that it isn't much nearer than it should be and little passes before the rider, then how
  *  much of the face it shows. Without the last, FREE: nothing after it in the order is looked for. */
 const FREE = 2.5, worth = (p: Found, full: number) => 1.5 * Math.min(1, p.lasts / NEAR.ahead) + Math.min(1, p.far / full / NEAR.room) - .2 * p.posts + p.shows;
@@ -106,6 +118,7 @@ function placeAt(way: Way, size: Size, azimuth: number, travel: number, see: Che
   for (const far of room > full * NEAR.room ? [room, full * .6] : [room]) {
     if (far < NEAR.tight) continue;
     const t = tryPlace(way, size, { azimuth, far }, see, clock, NEAR.ahead), lasts = (t.ends?.at ?? t.hid ?? Infinity) - clock, p = { azimuth, far, lasts, posts: t.posts.length, shows };
+    if (!p.posts && worth(p, full) - shows >= FREE && crossed(way, size, p, see)) p.posts = NEAR.row;
     if (lasts > 0 && (!best || worth(p, full) > worth(best, full))) best = p;
     if (worth(p, full) - shows >= FREE) break;
   }
