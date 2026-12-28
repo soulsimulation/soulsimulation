@@ -956,10 +956,11 @@ pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
 const DAY_S: i128 = 24 * 60 * 60;
 
 /// The names of the lengths of a drawn shape (`looks.shape`, #10471), whole mm that don't say so: the page's own list
-/// (`creator-kinds.ts`, `SHAPE_LENGTH`), an outline's openings and top, and the cells of what is laid out.
-pub const DRAWN_LENGTHS: [&str; 19] = [
+/// (`creator-kinds.ts`, `SHAPE_LENGTH`: also an outline's openings and top, and the width `w` of a face), and the cells
+/// of what is laid out.
+pub const DRAWN_LENGTHS: [&str; 20] = [
     "at", "size", "r", "r2", "h", "round", "profile", "path", "polygon", "holes", "top", "p",
-    "pivot", "width", "height", "depth", "first", "column", "row",
+    "pivot", "width", "height", "depth", "first", "column", "row", "w",
 ];
 /// The most a drawn shape's stretch (`scale`) is, permille: ten times.
 pub const DRAWN_SCALE_MOST: i128 = 10_000;
