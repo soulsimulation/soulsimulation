@@ -342,15 +342,17 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
         field: F_SCALE,
         to: Value::Uint(to),
     };
-    let (half, whole) = (size(500_000), size(1_000_000));
-    let got = y.edit(vec![half]).await;
-    assert_eq!(got.kind, 1, "{got:?}");
+    let (half, less, whole) = (size(500_000), size(800_000), size(1_000_000));
+    for to in [less, half] {
+        let got = y.edit(vec![to]).await;
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
     assert_eq!(y.acts(1, "turn_on", 2).kind, 1);
     y.until(2, there(1_000));
     let got = y.ask(Asked::Undo).await;
     println!("ROW undone: {} {} {:?}", got.kind, got.reason, got.left);
     assert_eq!(got.kind, 1, "{got:?}");
-    y.until(2, there(2_000));
+    y.until(2, there(1_600));
     let got = y.edit(vec![whole]).await;
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(2, there(2_000));

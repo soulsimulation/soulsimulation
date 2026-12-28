@@ -271,7 +271,7 @@ pub fn missing(
     Ok(found)
 }
 
-/// `sets` of the thing `id` as an entry of its own, written with `like`, the last entry before it.
+/// `sets` of the node `id` as an entry of its own, written with `like`, the last entry before it.
 fn entry(like: &Effect, tree: &Tree, id: Id, sets: Vec<Set>) -> Effect {
     let mut envelope = like.envelope.clone();
     envelope.node = id;
@@ -301,8 +301,13 @@ pub fn entries_with(entries: &Json, tree: &Tree, out: &[Effect], from: usize) ->
         return Ok(Vec::new());
     };
     let found = missing(entries, tree, out, from)?;
+    // A node's own entry writes it: the thing's its boxes, each floor's its surface.
+    let mut by_node: BTreeMap<Id, Vec<Set>> = BTreeMap::new();
+    for set in found.into_values().flatten() {
+        by_node.entry(set.node).or_default().push(set);
+    }
     let of = |(id, sets)| entry(last, tree, id, sets);
-    Ok(found.into_iter().map(of).collect())
+    Ok(by_node.into_iter().map(of).collect())
 }
 
 /// Whether `e`, one of an act's, only says what stands ([`entry`]).
