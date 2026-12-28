@@ -46,6 +46,7 @@ impl Counted {
         let counts = matches!(
             effect,
             Bound::Add { .. }
+                | Bound::AddWithin { .. }
                 | Bound::Transfer { .. }
                 | Bound::TransferHeld { .. }
                 | Bound::Timed { .. }

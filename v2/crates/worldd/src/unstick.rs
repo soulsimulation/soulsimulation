@@ -267,6 +267,11 @@ pub(crate) fn place_shown(
 /// rule, as the wait's own words say it ([`way_waits`]). Only the whole id is replaced: `2b:12` in `2b:123`, or in a
 /// longer word, is another id, and stays.
 pub fn unnamed(words: &str, by: Id) -> String {
+    said_as(words, by, "somebody")
+}
+
+/// `words` with `called` wherever they name `by`, by its short id or as `Soul` and that.
+pub fn said_as(words: &str, by: Id, called: &str) -> String {
     let name = replica::world_model::show(by);
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     let mut out = String::with_capacity(words.len());
@@ -276,8 +281,9 @@ pub fn unnamed(words: &str, by: Id) -> String {
         if word(words[..k].chars().next_back()) || word(words[end..].chars().next()) {
             continue;
         }
-        out.push_str(&words[from..k]);
-        out.push_str("somebody");
+        let before = &words[from..k];
+        out.push_str(before.strip_suffix("Soul ").unwrap_or(before));
+        out.push_str(called);
         from = end;
     }
     out.push_str(&words[from..]);

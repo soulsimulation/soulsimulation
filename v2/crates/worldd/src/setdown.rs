@@ -775,7 +775,7 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
 }
 
 /// The way a body in `frame` faces, in its own pose's axes ([`e4::Ask::ahead`]): in a slot of a thing, that slot's front.
-fn ahead_in(tree: &Tree, entries: &Json, frame: Frame) -> Vec3 {
+pub(crate) fn ahead_in(tree: &Tree, entries: &Json, frame: Frame) -> Vec3 {
     let slot_facing = || {
         let n = tree.node(tree.handle(frame.node)?)?;
         let entry = crate::acts::entry_in(entries, tree, &n)?;
