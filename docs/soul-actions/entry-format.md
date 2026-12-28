@@ -1163,6 +1163,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
+  So is a seat it has on another thing, when the form seats it in a place of other things (`in: parent` or `here`) and
+  it can take part from there: no farther than the `within_mm` of the role the form links it to, and not facing away
+  (#11308). With a role that says no distance, it is given its own seat when that is the one the select would choose. Else it
+  gets up for a free one; with none free, or its own seat asked for by name, it is refused `place.not-from-here`.
   A `thing` argument the act leaves out is bound by its selector when the act commits (#3914): `in: this` the
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, `held` what
   the actor holds (#7638: a guitar put back on its stand, a thing put in a bin), never the thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is

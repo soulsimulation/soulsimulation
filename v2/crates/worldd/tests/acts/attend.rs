@@ -33,7 +33,7 @@ const CHEST: &str = "eden:chest";
 const LOCKERS: &str = "eden:lockers";
 const VIOLIN: &str = "eden:music_stand_violin";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 18] = [
+const KINDS: [&str; 22] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -52,6 +52,10 @@ const KINDS: [&str; 18] = [
     CHEST,
     LOCKERS,
     VIOLIN,
+    ones_seat::BAND,
+    ones_seat::TABLE,
+    ones_seat::CHAIR,
+    ones_seat::WALL,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -247,6 +251,10 @@ fn pinned(kind: &str) -> String {
         CHEST => 0x50,
         LOCKERS => 0x51,
         VIOLIN => 0x52,
+        ones_seat::BAND => 0x53,
+        ones_seat::TABLE => 0x54,
+        ones_seat::CHAIR => 0x55,
+        ones_seat::WALL => 0x56,
         _ => 0x42,
     };
     full(kind, n)
@@ -275,6 +283,10 @@ fn entry(kind: &str) -> Json {
         QUEUE => QUEUE_ENTRY,
         NOTICE => entry_end::NOTICE_ENTRY,
         HELD_POST => entry_end::HELD_POST_ENTRY,
+        ones_seat::BAND => include_str!("../../../../../content/kinds/music/band.json"),
+        ones_seat::TABLE => include_str!("../../../../../content/kinds/hall/panel_table.json"),
+        ones_seat::CHAIR => include_str!("../../../../../content/kinds/seating/chair.json"),
+        ones_seat::WALL => ones_seat::WALL_ENTRY,
         QUESTION => {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
@@ -363,7 +375,7 @@ fn furniture_with(notice: Option<bool>) -> Vec<(Id, &'static str, Vec3, BTreeMap
 
 /// The furniture: (node, kind, where, fields).
 fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
-    vec![
+    let mut all = vec![
         (hall_lecture(), HALL_LECTURE, lectures_at(), BTreeMap::new()),
         (
             lecture(),
@@ -474,7 +486,9 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             player_gone::far_at(),
             BTreeMap::new(),
         ),
-    ]
+    ];
+    all.extend(ones_seat::things().map(|(n, kind, at)| (n, kind, at, BTreeMap::new())));
+    all
 }
 
 /// The header with the furniture's kinds pinned too.
@@ -663,6 +677,22 @@ fn hall_bodies(
                 yaw: 0,
             })?;
         }
+    }
+    for (thing, slot, point) in ones_seat::seats() {
+        b.add_place(sim::slots::PlaceAt {
+            thing,
+            place: replica::moves::Place {
+                slot,
+                height: point.y,
+                stand: [0, 554_000],
+            },
+            point,
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        })?;
     }
     // The tent's `sleep` slot (slot 1), a place as a bench seat's.
     let place = replica::moves::Place::from_value(
@@ -3347,3 +3377,5 @@ mod chest_keeper;
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]
 mod near_member;
+#[path = "ones_seat.rs"]
+mod ones_seat;

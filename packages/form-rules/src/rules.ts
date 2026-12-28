@@ -726,9 +726,10 @@ export function decide(input: Input): Verdict {
       if (taken < def.most) return { ok: true };
       // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
       // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
-      // #7272): it is where it is.
+      // #7272): it is where it is. So is its place on another thing, when that is the slot the form seats it in (#11308:
+      // a member who takes part from the seat it has); whether it is near enough there is the world's to say.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if ((at.node === act.this || seatsIn(form, n.slot)) && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -1293,6 +1294,13 @@ export function crossing(def: Bounds, stored: unknown, level: { at_least?: Int; 
 function seatsOnce(form: Form | undefined): string | null {
   const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
   return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether the step by which `form` takes one posture and keeps it (`seatsOnce`) takes it in `slot`, as the entry writes
+ *  it (`{"arg": "seat"}`): a need of that slot is then a need of the place it seats the actor in (#11308). */
+export function seatsIn(form: Form | undefined, slot: unknown): boolean {
+  const step = seatsOnce(form);
+  return step !== null && (form!.steps ?? []).some((s) => s?.step === step && sameRef(s.slot, slot));
 }
 
 /** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,

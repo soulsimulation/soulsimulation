@@ -100,6 +100,32 @@
           }
         }
       ]
+    },
+    {
+      "name": "hall_lecture_attend_from_the_seat_it_has",
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "room": { "loose": ["h1", "k1"] },
+          "h1": { "kind": "eden:hall_lecture" },
+          "k1": { "kind": "eden:bench", "slots": { "left": ["b2"] } },
+          "b2": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        {
+          "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
+          "receipt": "hs1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{ "change": "link", "node": "h1", "link": "listener", "n": 2, "end": "b2" }],
+            "events": [
+              { "event": "eden:joined_the_audience", "node": "h1", "changes": [0] },
+              { "event": "eden:sat_down", "node": "h1", "changes": [] }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

@@ -2722,9 +2722,32 @@ impl Forms {
                     && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
             )
         });
+        // #11308: so is one that seats the actor in the very place it holds on another thing, in the posture it holds
+        // there (a Soul on a bench joins what its form would seat it on that bench for): it stays seated, its sit and
+        // the walk to that place dropped, so nothing rises. Only when that walk is all the walking the form does. A
+        // link it already holds is refused as ever.
+        let at_other = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.seated_in(body))
+            .filter(|(thing, _)| *thing != node)
+            .filter(|(thing, held)| {
+                let mut posture = steps
+                    .iter()
+                    .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
+                matches!(
+                    (posture.next(), posture.next()),
+                    (Some(Step::Sit { slot, on: Some(on), stand: false, lie }), None)
+                        if (on, slot) == (thing, held)
+                            && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
+                ) && steps.iter().all(|s| match s {
+                    Step::WalkTo { on, .. } => *on == Some(*thing),
+                    _ => true,
+                })
+            });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
         let touch = noted.touch.as_ref();
-        let seat_only = at_own.is_some()
+        let seat_only = (at_own.is_some() || at_other.is_some())
             && !slots_taken(node, &steps, &effects, long.is_some(), touch).is_empty();
         let mut effects = effects;
         if let Some(held) = at_own {
@@ -2750,6 +2773,9 @@ impl Forms {
                 }
                 _ => true,
             });
+        }
+        if at_other.is_some() {
+            steps.retain(|s| !matches!(s, Step::WalkTo { .. } | Step::Sit { .. }));
         }
         // #8530: a form that walks to a point of its own thing and makes a move there (a campfire's `light`: to its
         // `stand`, then a press at its logs), asked by a body seated in one of that thing's places that does not reach
@@ -3070,7 +3096,11 @@ impl Forms {
             false if moves_only(&steps, &effects, long.is_some()) && held_slot.is_some() => {
                 Some(None)
             }
-            false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
+            false => at_own
+                .map(|held| (node, held))
+                .or(at_other)
+                .filter(|_| seat_only)
+                .map(Some),
         };
         // (a rise put before them above is out of the place the body is in: the act itself does nothing with it)
         let there = &steps[usize::from(gets_up)..];
