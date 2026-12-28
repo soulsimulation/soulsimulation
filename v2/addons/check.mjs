@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// What GitHub's first step asks of an add-on handed in (#10896, .github/workflows/addon.yml), asked at home: by the same
-// guard and the same build.sh, and by the worldd you name. GitHub builds its own from the official main, so with an older
-// one the last answer can differ. Before a pull request is sent, for there every push of a fork waits until a maintainer
-// starts the checks.
+// What GitHub's first step asks of an add-on handed in (#10896, .github/workflows/addon.yml), and the two guards every pull
+// request must pass (security.yml: paths, scrub), asked at home: by the same guards and the same build.sh, and by the
+// worldd you name. GitHub builds its own from the official main, so with an older one the last answer can differ. Before a
+// pull request is sent, for there every push of a fork waits until a maintainer starts the checks.
 //
 //   node v2/addons/check.mjs <name> --worldd <path to worldd> [--base <ref>]
 //
@@ -48,6 +48,13 @@ export function check({ root = ROOT, name, worldd, base }) {
     else say(true, `it changes ${folder} and nothing else since ${from}: ${found.isNew ? 'a new one' : 'a change to one that is there already'}`);
     // -f: a folder kept out of sight (.git/info/exclude) is seen too.
     const loose = git('status', '--porcelain', '--ignored', '--untracked-files=all', '--', folder).trim();
+    // The two guards every pull request must pass, which read more than the change: a name the engine's own files use is one.
+    for (const args of [['paths'], ['scrub', '--base', from]]) {
+      const r = spawnSync(process.execPath, [join(root, '.github/scripts/guards.mjs'), ...args], { cwd: root, encoding: 'utf8' });
+      if (r.status === 0) continue;
+      const taken = /names: it is part of the engine/.test(r.stdout + r.stderr) ? '\nThe engine\'s own files use this name, so give the add-on another one' : '';
+      say(false, lastOf(r.stdout + r.stderr, 12) + taken);
+    }
     if (found.name === name && loose) say(false, `${folder} isn't as it is committed:\n${loose}`);
   }
 
