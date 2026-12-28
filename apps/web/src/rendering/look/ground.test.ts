@@ -467,6 +467,13 @@ test('the classes of stones share one program, and their shades one: how far the
   const eye = { value: new THREE.Vector4() }, keys = [stoneMaterial(CLASSES[0].reach), rockMaterial({ eye, fine: true }), rockMaterial({ eye, fine: false })].map((m) => m.customProgramCacheKey()); assert.equal(new Set(keys).size, 3);
 });
 
+test('no comment in the shaders of stones hides what stands behind it on its line', () => {
+  for (const m of [stoneMaterial(CLASSES[0].reach), rockMaterial({ eye: { value: new THREE.Vector4() }, fine: true })]) {
+    const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; m.onBeforeCompile(shader as never, null as never);
+    for (const line of (shader.vertexShader + shader.fragmentShader).split('\n')) { const at = line.indexOf('//'); if (at >= 0) assert.doesNotMatch(line.slice(at), /;\s*$|\b(float|int|vec[234]|mat3) \w+ =/, line); }
+  }
+});
+
 /** What GroundDetail draws, one after another, on a card that can draw to 32-bit numbers or not. */
 function tilesDrawn(exact: boolean) {
   const seen: { text: string; layer: number; to: THREE.RenderTarget; into: number; once: boolean }[] = []; let to: THREE.RenderTarget | null = null, into = 0;
