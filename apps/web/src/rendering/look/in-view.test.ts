@@ -7,6 +7,7 @@ import { ScatterPools } from '../../ScatterPools.ts';
 import { InView, inView } from './in-view.ts';
 import { undrawn } from './grown-plants.ts';
 import { sortScene } from './ground-light.ts';
+import { WindPatches } from '../../atmosphere/wind.ts';
 import { standsIn } from '../newly-come.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -24,7 +25,7 @@ const placesOf = (m: THREE.InstancedMesh) => Array.from({ length: m.count }, (_,
 function draw(scene: THREE.Scene, camera: THREE.Camera, leftOut = false) {
   const info = { render: { calls: 0 } }, renderer = { info } as unknown as THREE.WebGLRenderer;
   scene.updateMatrixWorld(true); const all: THREE.InstancedMesh[] = [], shadow: THREE.Matrix4[] = [], picture: THREE.Matrix4[] = []; let draws = 0;
-  scene.traverseVisible((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) all.push(o as THREE.InstancedMesh); });
+  const walk = (o: THREE.Object3D) => { if (!o.visible) return; if ((o as THREE.InstancedMesh).isInstancedMesh) all.push(o as THREE.InstancedMesh); o.children.forEach(walk); }; walk(scene);   // three goes by `children`
   const seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), listed = all.filter((o) => !o.frustumCulled || seen.intersectsObject(o));
   for (const o of all) if (o.castShadow) { o.onBeforeShadow(null!, o as unknown as THREE.Scene, camera, camera, o.geometry, o.material as THREE.Material, null!); shadow.push(...placesOf(o)); }
   for (const o of listed) { o.onBeforeRender(renderer, scene, camera, o.geometry, o.material as THREE.Material, null!); picture.push(...placesOf(o)); draws += o.count ? 1 : 0; if (!leftOut) info.render.calls += o.count ? 1 : 0; o.onAfterRender(renderer, scene, camera, o.geometry, o.material as THREE.Material, null!); }
@@ -132,5 +133,10 @@ test('very wide views, turned and rolled as far as a choice holds: nothing is mi
 test('it is no thing of the world: whoever asks what stands in the scene, or whether that has changed, passes it by', () => {
   const t = going(), key = () => sortScene(t.scene).key, was = key(); assert.equal(sortScene(t.scene).left.includes(second(t)), true);
   for (let i = 0; i < 12; i++) { t.camera.rotation.y += 0.4; t.frame(); draw(t.scene, t.camera); assert.equal(key(), was); }
-  let freed = 0; second(t).addEventListener('dispose' as never, () => { freed++; }); t.view.dispose(); assert.equal(freed, 1);
+  t.scene.traverse((o) => assert.notEqual(o, second(t))); let freed = 0; second(t).addEventListener('dispose' as never, () => { freed++; }); t.view.dispose(); assert.equal(freed, 1);
+});
+test('plants of a kind that comes late sway: the wind asks everything that wears a surface how it moves', () => {
+  const t = town(), wind = new WindPatches(); wind.scan(t.scene, 0); const late = bush(); (late.children[0] as THREE.Mesh).userData.edenWindMode = 'crown'; t.inst.ensure('late', late); for (let i = 0; i < RING; i++) t.inst.set('late', `l${i}`, spot(i), 0, 1);
+  t.inst.group.traverse((o) => { if (o.name.includes('late')) o.userData.edenWindMode = 'crown'; }); for (let i = 0; i < 3; i++) { t.frame(); draw(t.scene, t.camera); } let sways = 0; for (let i = 1; i < 5; i++) sways += wind.scan(t.scene, i, 1);
+  assert.equal(t.view.group.children.length, 2); assert.equal(sways, 1);
 });
