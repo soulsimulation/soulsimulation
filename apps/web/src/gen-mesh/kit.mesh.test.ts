@@ -91,6 +91,22 @@ test('slit dome, one-shape rose and upright curved roof are admitted on their fi
   assert.equal(r.result.accepted, false); if (!r.result.accepted) { assert.equal(r.result.failures[0].field, 'make.args.shapes.0.h'); assert.match(r.result.failures[0].fix!, /remove h/); }
 });
 
+// What a closed drawing encloses: right only when every wall faces out of the material, also inside a hole.
+const volume = (o: THREE.Object3D) => { o.updateMatrixWorld(true); let sum = 0; const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (const m of meshes(o)) { const p = m.geometry.attributes.position, at = m.geometry.index, n = at?.count ?? p.count, k = (i: number) => at?.getX(i) ?? i;
+    for (let i = 0; i < n; i += 3) { a.fromBufferAttribute(p, k(i)).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(p, k(i + 1)).applyMatrix4(m.matrixWorld); c.fromBufferAttribute(p, k(i + 2)).applyMatrix4(m.matrixWorld); sum += a.dot(b.cross(c)) / 6; } }
+  return sum; };
+test('outlines and holes may run either way round: every wall faces out of the material', () => {
+  const turned = (p: number[][], way: boolean) => way ? [...p].reverse() : p, near = (o: THREE.Object3D, want: number, what: string) => { const got = volume(o); assert.ok(Math.abs(got - want) < want * 1e-4, `${what}: ${got}, not ${want}`); };
+  for (const a of [false, true]) {
+    near(draw(shapes([{ kind: 'extrude', polygon: turned(square, a), h: 1 }])), 16, `extrude ${a}`);
+    near(draw(shapes([{ kind: 'loft', polygon: turned(square, a), top: turned(square, a), h: 1 }])), 16, `loft ${a}`);
+    near(draw(shapes([{ kind: 'sweep', profile: turned(hole, a), path: [[0, 0, 0], [0, 0, 2], [0, 0, 4]] }])), 16, `sweep ${a}`);
+    for (const b of [false, true]) near(draw(shapes([{ kind: 'extrude', polygon: turned(square, a), holes: [turned(hole, b)], h: 1 }])), 12, `extrude ${a}, hole ${b}`);
+  }
+  const two = [[[-1.5, -1.5], [-0.5, -1.5], [-0.5, -0.5], [-1.5, -0.5]], [[0.5, 0.5], [0.5, 1.5], [1.5, 1.5], [1.5, 0.5]]];
+  for (const a of [false, true]) near(draw(shapes([{ kind: 'extrude', polygon: turned(square, a), holes: two, h: 1 }])), 14, `two holes, one each way ${a}`);
+});
 test('one holed extrude has open ray paths, both windings, and conservative solid box physics', () => {
   for (const reverse of [false, true]) {
     const a = shapes([{ kind: 'extrude', polygon: reverse ? [...square].reverse() : square, holes: [reverse ? [...hole].reverse() : hole], h: 0.4 }]);

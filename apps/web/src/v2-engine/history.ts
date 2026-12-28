@@ -20,7 +20,7 @@ import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
-import { pinnedHourAt } from './pinned-hour.ts';
+import { pinnedHourAt, skyPaletteAt } from './pinned-hour.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
 import { loadAlone } from '../quietly.ts';
@@ -56,6 +56,8 @@ export class V2History {
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
   /** #11306: the hour its creator had pinned the sky at at world µs `at` (minutes after midnight); null: none, or not held. */
   pinnedHour(at: number) { return this.hour ? null : pinnedHourAt(this.carry(at)?.parts.recorded, at); }
+  /** #11482: the palette its sky had then; null: not held. */
+  skyPalette(at: number) { return skyPaletteAt(this.carry(at)?.parts.recorded, at); }
   /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does.
    *  #11231: and in those before it, up to five seconds earlier: what was struck there still swings in this one. */
   struck(at: number): readonly Struck[] | null {

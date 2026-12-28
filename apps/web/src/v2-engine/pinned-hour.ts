@@ -13,12 +13,19 @@ export function pinnedHour(n: WorldNode | null | undefined): number | null {
   return Number.isInteger(us) && us >= 0 && us < 86_400_000_000 ? Math.floor(us / 60_000_000) : null;
 }
 
+/** The palette a creator chose for the sky (`god sky --palette`, field 89: `souls:<name>`), as the layer's `state.sky.palette`
+ *  names it; `clear-day` for a world that names none, null when its node is not known. */
+export const skyPalette = (n: WorldNode | null | undefined): string | null => (n?.sky ? String(n.sky[89] ?? '').split(':').pop() || 'clear-day' : null);
+
 type Recorded = Pick<RecordedCarry, 'nodes' | 'nodeAt'>;
 const world = new WeakMap<Recorded, string>();
-/** The hour pinned at world µs `at` in a past window's records. */
-export function pinnedHourAt(recorded: Recorded | null | undefined, at: number): number | null {
+/** The world's own node at world µs `at` in a past window's records. */
+function worldAt(recorded: Recorded | null | undefined, at: number): WorldNode | null {
   if (!recorded) return null;
   let id = world.get(recorded);
   if (id === undefined) { for (const [k, n] of recorded.nodes) if (isWorldNode(n)) { world.set(recorded, id = k); break; } }
-  return id === undefined ? null : pinnedHour(recorded.nodeAt(id, at));
+  return id === undefined ? null : recorded.nodeAt(id, at) ?? null;
 }
+/** The hour pinned then, and the palette the sky had. */
+export const pinnedHourAt = (recorded: Recorded | null | undefined, at: number): number | null => pinnedHour(worldAt(recorded, at));
+export const skyPaletteAt = (recorded: Recorded | null | undefined, at: number): string | null => skyPalette(worldAt(recorded, at));
