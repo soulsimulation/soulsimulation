@@ -246,13 +246,13 @@ test('two ride off and get out elsewhere: their old place is not shown again, on
 });
 /** Two on the lawn beside a ride that stands there. From `walks` s on Ada gets in, in 3 s; Bo goes a way of their own (seconds, x, z), and the
  *  ride moves by `drives` (m, by seconds). The page knows a second ahead. When the ride's shot begins; the cuts; and whom the camera is on. */
-async function gettingIn(bo: (s: number) => [number, number], seconds: number, drives: (s: number) => number = () => 0, knows = true) {
-  const w = await stay({ ada: { at: [30, 34], to: [31, 34] }, bo: { at: [31, 34], to: [30, 34] } }, [30, 1.6, 44]), hints = w.b.hints!, seat = 30; let from = Infinity;
-  const at = (id: string, t: number): V => { const s = t - from; if (id === 'ride') return [seat + drives(Math.max(0, s)), seat]; if (s < 0) return id === 'ada' ? [30, 34] : [31, 34]; const [x, z] = bo(s); return id === 'ada' ? [seat + drives(s), Math.max(seat, 34 - 1.34 * s)] : [z === seat ? x + drives(s) : x, z]; };
-  const ids = ['ada', 'bo', 'ride'], tracks = () => Object.fromEntries(ids.map((id) => [id, Array.from({ length: 24 }, (_, i) => { const t = clock + (i - 2) / 20, p = at(id, t); return [100 + t * 20, p[0]! * 1000, 0, p[1]! * 1000]; })]));
+async function gettingIn(bo: (s: number) => [number, number], seconds: number, drives: (s: number) => number = () => 0, knows = true, cy: ((s: number) => [number, number]) | null = null) {
+  const w = await stay({ ada: { at: [30, 34], to: [31, 34] }, bo: { at: [31, 34], to: [30, 34] }, ...(cy ? { cy: { at: [30.5, 35] as [number, number], to: [30.5, 34] as [number, number] } } : {}) }, [30, 1.6, 44]), hints = w.b.hints!, seat = 30; let from = Infinity;
+  const at = (id: string, t: number): V => { const s = t - from; if (id === 'ride') return [seat + drives(Math.max(0, s)), seat]; if (s < 0) return id === 'ada' ? [30, 34] : id === 'bo' ? [31, 34] : [30.5, 35]; const [x, z] = (id === 'cy' ? cy! : bo)(s); return id === 'ada' ? [seat + drives(s), Math.max(seat, 34 - 1.34 * s)] : [z === seat ? x + drives(s) : x, z]; };
+  const who = cy ? ['ada', 'bo', 'cy'] : ['ada', 'bo'], ids = [...who, 'ride'], tracks = () => Object.fromEntries(ids.map((id) => [id, Array.from({ length: 24 }, (_, i) => { const t = clock + (i - 2) / 20, p = at(id, t); return [100 + t * 20, p[0]! * 1000, 0, p[1]! * 1000]; })]));
   w.b.hints = () => ({ ...hints(), carriers: [{ id: 'ride', p: [at('ride', clock)[0], 0, seat], yaw: 0 }], chunks: knows ? [{ fromTick: 0, toTick: 100 + (clock + 1) * 20, take: { startTick: 0, tracks: tracks() } }] : [] }) as never;
   w.play(20); from = clock; let rides: number | null = null; const focus: string[] = [];
-  const rows = w.play(seconds, () => { for (const id of ['ada', 'bo']) { const p = at(id, clock); w.put(id, p, [p[0]! + 1, p[1]!], 'walk'); } if (w.inner.framing?.path === 'ride') rides ??= clock - .05 - from; focus.push(w.inner.stay.staying?.focus ?? ''); });
+  const rows = w.play(seconds, () => { for (const id of who) { const p = at(id, clock); w.put(id, p, [p[0]! + 1, p[1]!], 'walk'); } if (w.inner.framing?.path === 'ride') rides ??= clock - .05 - from; focus.push(w.inner.stay.staying?.focus ?? ''); });
   const last = w.inner.framing?.path; w.close(); return { rides, last, cuts: cuts(rows).map((t) => t - from), focus };
 }
 /** The last of them is in after so many seconds. */
@@ -268,6 +268,11 @@ test('it sets off before both are in, or as soon as they are: the ride is shown 
 test('the other stops at its very door and does not get in: when it leaves, the picture goes with who sits in it', async () => {
   for (const off of [.7, .9, 1.1]) for (const fast of [1, 3]) { const r = await gettingIn((s) => [30, Math.max(30 + off, 36 - 1.2 * s)], 24, (s) => Math.max(0, s - 10) * fast);
     assert.equal(r.focus.at(-1), 'ada', `${off} m off`); assert.ok(r.rides !== null && r.rides < 12.1, `${off} m off: the ride's shot after ${r.rides} s`); assert.equal(r.last, 'ride', `${off} m off`); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
+});
+test('a second one stops at its door while a third still comes, and gets in or not: when it leaves, the picture goes with who sits in it', async () => {
+  for (const off of [.7, 1]) for (const [x, end] of [[29.6, 30], [29.2, 30.9], [27, 24]] as const) for (const slow of [.7, 1]) {
+    const r = await gettingIn((s) => [30, Math.max(30 + off, 36 - 1.2 * s)], 26, (s) => Math.max(0, s - 13) * 2, true, (s) => [x, Math.max(end, 37 - slow * s)]), what = `${off} m off, the third to ${x}, ${end} at ${slow} m/s`;
+    assert.equal(r.last, 'ride', what); assert.notEqual(r.focus.at(-1), 'bo', what); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `${what}: cuts at ${r.cuts}`); }
 });
 test('the other stops on the way, turns away or never came, or the page knows nothing ahead: the ride is shown all the same', async () => {
   const cases: [string, (s: number) => [number, number], boolean][] = [['stops', (s) => [30.4, Math.max(33, 36 - 1.2 * s)], true], ['goes away', (s) => [30.4, 34 + s], true], ['stands there', () => [31, 34], true], ['not known', late, false]];

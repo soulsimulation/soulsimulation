@@ -575,7 +575,11 @@ export class SceneStay {
    *  nobody comes any more; only what was cut to a moment ago stands `least` s all the same. */
   boarding(ride: CarrierPose, focus: string, frame: Record<string, SampledEntity>, tick: number, dt: number, now: number): boolean {
     const on = this.staying!;
-    if (this.waits && (this.waits.of === focus || this.waits.who === focus)) { if (this.stillWaits(frame, tick, dt, now)) return true; this.overWaiting(frame, now); }
+    if (this.waits && (this.waits.of === focus || this.waits.who === focus)) {
+      if (this.stillWaits(frame, tick, dt, now)) return true;
+      // (the camera was on the second: it is chosen anew at the next picture, for the first; what follows is asked of that one)
+      const second = this.waits.who === focus; this.overWaiting(frame, now); if (second) { this.b.lastPick = -Infinity; return true; }
+    }
     const gone = this.setsOff(focus, ride, tick, dt, now), age = this.stood(now);
     if (age < BOARDING.least) return true;
     if (gone) return false;
