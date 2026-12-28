@@ -1,4 +1,4 @@
-import { parseSceneInfo, type SceneInfo, type Chunk, chunkAt, recordingTick } from './WorldGeometry.ts';
+import { oldLandFor, parseSceneInfo, type SceneInfo, type Chunk, chunkAt, recordingTick } from './WorldGeometry.ts';
 /** Consumer projection of Core render-scene-ref/1, not a new producer schema. */
 export type RecordedSceneRef = { contract:'render-scene-ref/1'; hash:string; rulesVersion:string };
 export type VerifiedSceneCapture = { worldId:string; ref:RecordedSceneRef; body:unknown };
@@ -51,6 +51,7 @@ export class WorldSceneHistory {
         this.cache.set(key,structuredClone(capture));
         while(this.cache.size>MAX_SCENE_HISTORY)this.cache.delete(this.cache.keys().next().value!);
       }
+      await oldLandFor(capture.body);if(!current())return {status:'stale',reason:'A newer scenery request replaced this one.',info:null};
       return {status:'bound',ref,info:parseSceneInfo(structuredClone(capture.body)),
         publication:{worldId:capture.worldId,contract:'render-scene-capture/1',ref:structuredClone(capture.ref),body:structuredClone(capture.body)}};
     }catch{
