@@ -1,0 +1,25 @@
+# Trial, never merged: why a set-in is held up by a standing holder, and the one layout that stopped.
+name: trial l21 dbg
+on: { push: { branches: [trial/l21-dbg] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-dbg, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1', TRACE: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  dbg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '3bdd86c0a5c121b6c8338ab5a473f0aabb8c57d7' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked --no-run
+          cargo test -p worldd --test edit_served --locked -- --include-ignored --nocapture --test-threads=1 storeys_down::i11082_a_row_goes_up_where_one_who_says_nothing_stands > row.log 2>&1 || red=1
+          echo "== STANDS red=$red"; grep -avE '^start-up|^walk points|^places' row.log | cut -c1-1400 | awk '!s[$0]++' | tail -900
+          echo 'deck_single 6 37' > /tmp/rows
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=1 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > one.log 2>&1 || true
+          echo "== LAYOUT 37"; grep -avE '^start-up|^walk points|^places' one.log | cut -c1-1400 | awk '!s[$0]++' | tail -900
+          grep -aq '^ROW' one.log; exit $red

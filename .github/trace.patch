@@ -1,0 +1,90 @@
+diff --git a/v2/crates/worldd/tests/edit_served.rs b/v2/crates/worldd/tests/edit_served.rs
+index 703100e2de..8771e1a067 100644
+--- a/v2/crates/worldd/tests/edit_served.rs
++++ b/v2/crates/worldd/tests/edit_served.rs
+@@ -258,6 +258,52 @@ fn pass(w: &Seeded, d: Duration) {
+             .run((d.as_micros() as i64 / TICK_US).max(1)),
+         None => std::thread::sleep(d),
+     }
++    trace(w);
++}
++
++/// TRIAL ONLY: what the crews do, from the log, as each test lets time pass.
++fn trace(w: &Seeded) {
++    static SEEN: std::sync::Mutex<BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(BTreeMap::new());
++    fn words(v: &Value) -> String {
++        match v {
++            Value::Text(t) => t.as_str().to_owned(),
++            Value::Map(m) => m.iter().map(|(k, v)| format!("{k}={} ", words(v))).collect(),
++            Value::Array(a) => match replica::effects::read_id(v) {
++                Ok(id) => replica::world_model::show(id),
++                Err(_) => a.iter().map(|v| words(v) + ",").collect(),
++            },
++            Value::Bytes(b) if b.len() > 8 && b.is_ascii() => String::from_utf8_lossy(b).into_owned(),
++            v => format!("{v:?}"),
++        }
++    }
++    if std::env::var_os("TRACE").is_none() || !w.dir.join("log").exists() {
++        return;
++    }
++    let all = logged_all(w);
++    let from = SEEN.lock().unwrap().insert(w.dir.clone(), all.len()).unwrap_or(0);
++    let mut any = false;
++    for e in all[from.min(all.len())..].iter().flat_map(|p| p.effects.iter()) {
++        for ev in e.events.iter().flatten() {
++            let n = ev.name.as_str();
++            if n.contains("carry") || n.contains("set-down") || n.contains("member") || n.contains("activity") {
++                any = true;
++                let f: String = ev.fields.iter().map(|(k, v)| format!("{k}={} ", words(v))).collect();
++                eprintln!("TR {} {} {n} {}", e.envelope.at / 1_000_000, replica::world_model::show(e.envelope.node), f.chars().take(700).collect::<String>());
++            }
++        }
++    }
++    if any {
++        let copy = served_copy(w).0;
++        let at: String = (w.souls.iter())
++            .map(|s| body_of(w, *s))
++            .filter_map(|b| {
++                let (p, _) = last_row_in(&all, b)?;
++                let on = sim::slots::hands::on_load(copy.tree(), b).map(|l| replica::world_model::show(l.load));
++                Some(format!("{} ({}, {}) {} | ", replica::world_model::show(b), p.x / 1000, p.z / 1000, on.unwrap_or_default()))
++            })
++            .collect();
++        eprintln!("TR   at {at}");
++    }
+ }
+ 
+ /// The world's own time since tick `from` ([`world_tick`]) on the test clock: what a wait on a world served on it is
+diff --git a/v2/crates/worldd/src/engine/fit_room.rs b/v2/crates/worldd/src/engine/fit_room.rs
+index 6d8d3f4df3..0e7d60fc18 100644
+--- a/v2/crates/worldd/src/engine/fit_room.rs
++++ b/v2/crates/worldd/src/engine/fit_room.rs
+@@ -223,7 +223,13 @@ impl<'a> Fit<'a> {
+         };
+         let mut from = s.start;
+         for to in s.legs() {
+-            self.room(&path, s, [from, to], false)?;
++            if let Err(why) = self.room(&path, s, [from, to], false) {
++                let p = |v: Vec3| (v.x / 1000, v.y / 1000, v.z / 1000);
++                let at: Vec<_> = (c.ids()).filter_map(|id| Some((show(id), p(c.body(id)?.pose.position)))).filter(|b| (b.1.0 - to.0.x / 1000).abs() < 4000 && (b.1.2 - to.0.z / 1000).abs() < 4000).collect();
++                let legs: Vec<_> = s.legs().map(|l| (p(l.0), l.1.parts())).collect();
++                eprintln!("DBG fit {} key {} start {:?} {:?} legs {legs:?} at leg {:?} why {} bodies {at:?} walks {:?}", show(s.part), show(self.key), p(s.start.0), s.start.1.parts(), p(to.0), why.refusal.detail, s.paths().map(|w| (show(w.body), p(w.to))).collect::<Vec<_>>());
++                return Err(why);
++            }
+             from = to;
+         }
+         Ok(())
+diff --git a/v2/crates/worldd/src/engine/holder_stands.rs b/v2/crates/worldd/src/engine/holder_stands.rs
+index a379e31a15..4087f23ab6 100644
+--- a/v2/crates/worldd/src/engine/holder_stands.rs
++++ b/v2/crates/worldd/src/engine/holder_stands.rs
+@@ -360,6 +360,9 @@ impl Engine {
+                     Some(Ok(way)) => Some((k, way.long, t.cost(k, place))),
+                     _ => None,
+                 });
++            let q = |v: Vec3| (v.x / 1000, v.z / 1000);
++            let shown: Vec<_> = list.iter().enumerate().map(|(k, (at, way))| (k, q(*at), match way { None => "HERE".to_string(), Some(Ok(w)) => format!("way {} mm cost {:?}", w.long / 1000, t.cost(k, place)), Some(Err(e)) => format!("kept {e:?}") })).collect();
++            eprintln!("DBG stands of {} holding {} for place {} : {shown:?}", replica::world_model::show(body), replica::world_model::show(hold.1), place.1);
+             let Some(k) = best(free) else {
+                 t.spent.insert(place);
+                 continue;
