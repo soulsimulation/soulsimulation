@@ -121,14 +121,14 @@ fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
     assert_eq!(got.kind, 1, "the whole moved: {got:?}");
     stand_in(&live, site, parts);
 
-    // A part of it alone, out onto the ground: refused for what would fall, not for how it is joined.
+    // A part of it alone, out of its place: refused for what is so, the frame it stays in takes no loose part.
     let at = to(&live, 0, 8000);
     let got = live.edit(vec![Op::Move {
         node: Ref::Node(parts[2]),
         at,
     }]);
     println!("#11642: a rail alone: {got:?}");
-    assert_eq!(got.reason, "support.none", "{got:?}");
+    assert_eq!(got.reason, "edit.child-not-admitted", "{got:?}");
     stand_in(&live, site, parts);
 
     // The joints excuse nothing else: a loose leg through a rail of it.
