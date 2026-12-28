@@ -558,15 +558,34 @@ pub fn takes_up(at: Vec3, to: Xz, far: i64, hull: Hull) -> Option<Solid> {
     })
 }
 
+/// Whether nothing of `boxes` is in the water `hull` takes up at `at` with its front toward `to`: whether it can turn there.
+pub fn clear_at(at: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> bool {
+    let Some(way) = Ahead::of(at, to) else {
+        return true;
+    };
+    let [half, front] = hull.half;
+    let lies = |b: &&Solid| within(&b.ring.map(|p| way.lies(p)), half);
+    let mut all = boxes.iter().filter(|b| in_reach(b, at)).filter_map(lies);
+    !all.any(|(a, b)| a < front && b > -front)
+}
+
+/// Whether a boat that lies at `at` would touch `b`, were it there: neither under the water nor over all of the boat.
+fn in_reach(b: &Solid, at: Vec3) -> bool {
+    b.y1 > at.y - FLOAT_DEPTH && b.y0 < at.y + OVERHEAD
+}
+
+/// How far beside its middle it already has what it lies against, µm: that much nearer is no nearer.
+const TOUCHES: i64 = 50_000;
+
 /// The first of `boxes` that `hull` comes to on the straight way from `from` toward `to`, however far that is, with how far
-/// ahead of `from` it begins (#11552). What begins beside or behind its front where it lies is met only when its middle
-/// would go through it.
+/// ahead of `from` it begins (#11552). What is beside it where it lies, its own bank and jetty, is met only where its way
+/// brings that nearer to its middle: it goes along it and away from it, never into it.
 pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(usize, i64)> {
     let way = Ahead::of(from, to)?;
     let [half, front] = hull.half;
     let mut first: Option<(usize, i64)> = None;
     for (n, b) in boxes.iter().enumerate() {
-        if b.y1 <= from.y - FLOAT_DEPTH || b.y0 >= from.y + OVERHEAD {
+        if !in_reach(b, from) {
             continue;
         }
         let ring = b.ring.map(|p| way.lies(p));
@@ -576,10 +595,21 @@ pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(us
         };
         let near = match near > front {
             true => near,
-            false => match over(0) {
-                Some((a, b)) if a > 0 && b > 0 => a,
-                _ => continue,
-            },
+            false => {
+                let Some((l, r)) = within(&ring.map(|[ahead, side]| [side, ahead]), front) else {
+                    continue;
+                };
+                // How far beside its middle that is now, from its bow to its stern.
+                let beside = l.max(-r).max(0);
+                let nearer = match beside >= half {
+                    true => half,
+                    false => (beside - TOUCHES).max(0),
+                };
+                match over(nearer) {
+                    Some((a, _)) if a > 0 => a,
+                    _ => continue,
+                }
+            }
         };
         if first.is_none_or(|(_, least)| near < least) {
             first = Some((n, near));
@@ -587,6 +617,9 @@ pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(us
     }
     first
 }
+
+/// No leg of its own is shorter ([`reach`] goes no shorter one), µm.
+const SHORT: i64 = 500_000;
 
 /// How `hull` comes from `from` to `to` round the first of `boxes` it would come to on the straight way there (#11552): the
 /// points it goes through, `to` the last, each leg of it open to all of it ([`reach_whole`]). It turns out early and little
@@ -614,7 +647,7 @@ pub fn round(
     let before = (near - front - CLEAR_AHEAD).max(0);
     let past = far + front + CLEAR_AHEAD;
     let len = i64::try_from(way.len).ok()?;
-    if past > len {
+    if past + SHORT > len {
         return None;
     }
     let beside = half + 2 * CLEAR_BESIDE;
@@ -624,13 +657,14 @@ pub fn round(
         let [x, z] = way.point(p);
         Vec3::new(x, from.y, z)
     };
+    // Where it turns, its ends swing: it has the room for that too, but for what it lies against already.
+    let lies = !clear_at(from, to, hull, boxes);
     let open = |legs: &[Vec3]| {
         let mut here = from;
         legs.iter().all(|&p| {
             let leg = std::mem::replace(&mut here, p);
-            // Half a metre is no leg of its own ([`reach`]).
-            let short = (p.x - leg.x).abs().max((p.z - leg.z).abs()) < 300_000;
-            short || reach_whole(ground, leg, [p.x, p.z], hull, boxes) == Ok(p)
+            (lies && leg == from || clear_at(leg, [p.x, p.z], hull, boxes))
+                && reach_whole(ground, leg, [p.x, p.z], hull, boxes) == Ok(p)
         })
     };
     for out in 0..6 {
@@ -645,14 +679,13 @@ pub fn round(
                     at([past, side]),
                     at([past + run, 0]),
                 ];
-                if past + run >= len {
+                if past + run >= len - SHORT {
                     legs.pop();
                 }
-                legs.push(Vec3::new(to[0], from.y, to[1]));
-                legs.dedup();
-                if legs[0] == from {
+                if turns < SHORT {
                     legs.remove(0);
                 }
+                legs.push(Vec3::new(to[0], from.y, to[1]));
                 if open(&legs) {
                     return Some(legs);
                 }
@@ -1068,6 +1101,20 @@ mod tests {
             go(&pond, from, [8 * m, 11 * m], small, &[&berth]),
             Err(Shut::Box(0))
         );
+        // One beside its bow with a side that slants into its way is met where it does, before the boat's side is in it;
+        // one that comes no nearer than it lies is not. Where it lies beside that one it has no room to turn across.
+        let beside = |z: i64| Solid {
+            ring: [[9 * m, 6_720_000], [20 * m, z], [20 * m, 8 * m], [9 * m, 8 * m]],
+            ..berth.clone()
+        };
+        let (slants, along) = (beside(5_900_000), beside(6_720_000));
+        let met = first_box(from, over, small, &[&slants]).expect("in its way");
+        assert!((1_900_000..2_000_000).contains(&met.1), "{met:?}");
+        let r = go(&pond, from, over, small, &[&slants]);
+        assert_eq!(r, Err(Shut::Box(0)));
+        assert_eq!(first_box(from, over, small, &[&along]), None);
+        assert!(clear_at(from, over, small, &[&along]));
+        assert!(!clear_at(from, [12 * m, 12 * m], small, &[&along]));
         // Running water, drawn as a line and a width: along it, and not out over its bank.
         let river = water(Vec::new(), vec![[0, 6 * m], [40 * m, 6 * m]], 6 * m);
         assert_eq!(go(&river, from, over, small, &[]).map(|p| p.x), Ok(35 * m));
@@ -1102,6 +1149,12 @@ mod tests {
             let mut here = from;
             for &p in &legs {
                 assert_eq!(first_met(here, p, hull, boxes), None, "{here:?} {legs:?}");
+                // Wherever on that leg it is, from where it turned into it on.
+                for k in 0..100 {
+                    let part = |a: i64, b: i64| a + (b - a) * k / 100;
+                    let at = Vec3::new(part(here.x, p.x), here.y, part(here.z, p.z));
+                    assert!(clear_at(at, [p.x, p.z], hull, boxes), "{at:?} {legs:?}");
+                }
                 here = p;
             }
             assert_eq!([here.x, here.z], to, "{legs:?}");
@@ -1116,6 +1169,14 @@ mod tests {
                 "from {x}: to the side it lies less: {legs:?}"
             );
             assert!(legs.iter().all(|p| p.z <= 20 * m), "{legs:?}");
+        }
+        // One that lies aslant, its corner nearest.
+        for turn in [[m, m], [3 * m, -m], [m, -4 * m]] {
+            let at = Vec3::new(25 * m, m, 21 * m);
+            let one = takes_up(at, [at.x + turn[0], at.z + turn[1]], 0, hull).unwrap();
+            for x in [5 * m, 12 * m, 18 * m, 20 * m, 21 * m] {
+                goes(&lake, Vec3::new(x, m, 20 * m), to, &[&one]).expect("round it too");
+            }
         }
         let more = [
             lies(25 * m, 20 * m),
