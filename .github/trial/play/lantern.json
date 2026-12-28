@@ -1,0 +1,120 @@
+{
+ "format": "souls-entry/1",
+ "kind": "wish:answering_lantern",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   400,
+   900,
+   400
+  ]
+ },
+ "state": {
+  "lit": {
+   "n": 28,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "links": {
+  "hears": {
+   "n": 1,
+   "from": "thing",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "forms": {
+  "goes_out": {
+   "who": "world",
+   "starts": "timer",
+   "steps": [],
+   "needs": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "lit",
+     "to": false,
+     "event": "went_out"
+    }
+   ]
+  }
+ },
+ "reactions": {
+  "answers": {
+   "when": {
+    "on": "linked_changed",
+    "link": "hears",
+    "field": "rings"
+   },
+   "do": [
+    {
+     "change": "set",
+     "field": "lit",
+     "to": true
+    },
+    {
+     "change": "timer",
+     "form": "goes_out",
+     "after_us": 5000000
+    }
+   ]
+  }
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "iron": "#3c4148",
+    "lamp": "#ffd98a"
+   },
+   "shapes": [
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      300,
+      0
+     ],
+     "r": 60,
+     "h": 600,
+     "tint": "iron"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      0,
+      720,
+      0
+     ],
+     "r": 170,
+     "tint": "lamp",
+     "role": "light"
+    }
+   ]
+  },
+  "table": [
+   {
+    "part": "light",
+    "field": "lit",
+    "do": "glow",
+    "at": {
+     "true": 1000,
+     "false": 0
+    }
+   }
+  ]
+ },
+ "text": {
+  "card": "A lantern that lights as the bell it is tied to rings.",
+  "sound": "sound"
+ },
+ "card": {
+  "text": "card",
+  "category": "sound"
+ }
+}
