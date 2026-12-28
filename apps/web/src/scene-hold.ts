@@ -29,7 +29,7 @@ export type HoldFrame = {
   /** What Broadcast shows now; `change`: it cut, or began another framing without a cut. */
   view: HeldView; change: 'cut' | 'framing' | null;
   /** Where the first of the shot's people is (chest height), whether they walk, and whether little happens. */
-  at: readonly [number, number, number]; walks: boolean; quiet: boolean;
+  at: readonly [number, number, number]; walks: boolean; quiet: boolean; /** The shot has at least so long, whatever `quiet` says (s). */ least?: number;
   /** They go faster than anybody walks (in a car): no camera that stands keeps them, so Broadcast's own shot goes on. */
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
@@ -76,7 +76,7 @@ export class SceneHold {
   /** The view for the screen. `own`: not Broadcast's (it stands, or moves over to it); `cut`: the picture jumps on this frame. */
   step(f: HoldFrame): { view: HeldView; own: boolean; cut: boolean } {
     if (this.since === null || !this.view) return this.take(f, f.change === 'cut');
-    const least = f.quiet ? HOLD.quiet : HOLD.least, dark = f.blind !== undefined && f.blind !== false;
+    const least = f.least ?? (f.quiet ? HOLD.quiet : HOLD.least), dark = f.blind !== undefined && f.blind !== false;
     if (this.mode === 'with') {
       const a = polar(this.first!.position, f.at), b = polar(f.view.position, f.at), goes = Math.abs(turn(b.a - a.a)) > HOLD.drift;
       const passes = f.fast || f.change !== 'cut' && (f.walks || !goes && f.change === null);

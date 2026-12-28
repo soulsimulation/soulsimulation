@@ -14,6 +14,7 @@ import { speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { besides, HOLD, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
+import { PAUSE, STANDS } from './camera/directors/lively.ts';
 import { sequencesOn, staysDirector, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage, StageRound, StageShot } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
@@ -54,8 +55,10 @@ const FACES = { seen: Math.cos(75 * Math.PI / 180), back: Math.cos(105 * Math.PI
 const ALONG = { eases: .5, ahead: .7, look: .2 };
 /** What hides a head from a place is looked up again after this long (s), or once the place is so far from the last (m). */
 const LOOKS = .25, MOVED = .7;
+/** #10948: the same side of them, by the cosine of the angle between two pictures (35 degrees). */
+const SIDE = .82;
 /** What the calm hold keeps of the choice of a director that stays. */
-type Steady = { id: string; choice: SubjectChoice; begun?: number; /** It began with a cut. */ cutIn?: boolean; eye?: [number, number, number]; /** The planner's move on screen, slowed: where the camera is, and where the move has got to. */ run?: { id: string; eye: number[]; goal: CameraPose; live: boolean }; /** It goes along with a Soul who walks: from where, how fast, and when the way was looked at. */ along?: { id: string; eye: [number, number, number]; target: [number, number, number]; v: [number, number, number]; p: number[]; fov: number; looked: number }; /** Where the hold goes by itself. */ to?: CameraPose; /** Since when the planner has a picture with more faces. */ faces?: number; went?: { id: string; p: number[]; v: number; fast: boolean } };
+type Steady = { id: string; choice: SubjectChoice; begun?: number; /** It began with a cut. */ cutIn?: boolean; eye?: [number, number, number]; /** The planner's move on screen, slowed: where the camera is, and where the move has got to. */ run?: { id: string; eye: number[]; goal: CameraPose; live: boolean }; /** It goes along with a Soul who walks: from where, how fast, and when the way was looked at. */ along?: { id: string; eye: [number, number, number]; target: [number, number, number]; v: [number, number, number]; p: number[]; fov: number; looked: number }; /** Where the hold goes by itself. */ to?: CameraPose; /** #10948: from which side they are filmed (radians; null: not several of them), and were before. */ side?: number | null; sides?: number[]; /** Since when the planner has a picture with more faces. */ faces?: number; went?: { id: string; p: number[]; v: number; fast: boolean } };
 /** #10665: how long a frame may look for places worth showing. */
 const LOOK_MS = 3;
 
@@ -1021,11 +1024,15 @@ export class WorldBroadcast {
     const lens = fresh ? null : this.lens, size = (v: HeldView, fov = v.fov) => stature(e).size / (2 * Math.max(.3, Math.hypot(v.position[0] - e.p[0], v.position[1] - e.p[1] - tall / 2, v.position[2] - e.p[2])) * Math.tan(fov * Math.PI / 360));
     const fits = () => !lens || (() => { const by = lens.fov / view.fov; return by > .8 && by < 1.35 && asked.souls.every(x => !frame[x] || inFrame({ ...view, fov: lens.fov } as CameraPose, aspect, [frame[x].p[0], frame[x].p[1] + stature(frame[x]).head, frame[x].p[2]])); })();
     const blind = !sees(view as unknown as HeldView, 1), age = this.hold.age(now), quiet = choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20);
+    // (#10948: while something goes on a picture of several of them stands its time (the widest, which shows the place, half of it), and a line is not cut into. A side they were filmed from
+    // already is not gone to: the picture on screen stands on, `HOLD.long` at most; and there is no going to where the camera is)
+    const nearly = (a: number, b: number) => Math.cos(a - b) > SIDE, several = !quiet && !fresh && there.length > 1 && was?.ask !== 'W', round = (v: CameraPose, of: readonly string[]) => { const c = [0, 2].map(k => of.reduce((n, x) => n + frame[x].p[k], 0) / of.length); return Math.atan2(v.position[2] - c[1], v.position[0] - c[0]); };
+    const back = several && asked.souls.length > 1 && (on.sides ?? []).some(a => nearly(a, round(view, there))), least = !several ? undefined : this.lensView && away(view.position, this.lensView.position) < .5 ? Infinity : back ? HOLD.long : STANDS + (there.some(x => now - (this.speaking.get(x) ?? -Infinity) < .5) ? PAUSE : 0);
     if (lens && this.lensView && !blind) {
       const now_ = size(this.lensView, lens.fov), next = size(view as unknown as HeldView), poor = (x: number) => x > BAD.large || x < Math.min(BAD.small, .6 * lens.fills);
       lens.badAt = poor(now_) ? lens.badAt ?? now : null;
       // (a picture far too large or small is left for a good one; and one that has had its time for one of clearly another size: both by a cut)
-      if (lens.badAt !== null && now - lens.badAt >= BAD.lasts && age >= MIN_CUT && !poor(next) || age >= (quiet ? HOLD.quiet : HOLD.least) && Math.max(now_ / next, next / now_) >= BAD.other) this.hold.lose();
+      if (lens.badAt !== null && now - lens.badAt >= BAD.lasts && age >= MIN_CUT && !poor(next) || age >= (least ?? (quiet ? HOLD.quiet : HOLD.least)) && Math.max(now_ / next, next / now_) >= BAD.other) this.hold.lose();
     }
     if (this.spaced && now - this.cutClock >= MIN_CUT && !blind) this.hold.lose();
     // (#11346: the picture held shows no face, or a back in front, and the planner has one of the same Souls with more faces: it gives way)
@@ -1035,7 +1042,7 @@ export class WorldBroadcast {
     on.faces = next && !next.back && next.seen > held!.seen ? on.faces ?? now : undefined;
     if (on.faces !== undefined && now - on.faces >= FACES.lasts && now - this.cutClock >= MIN_CUT) this.hold.lose();
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + stature(frame[x]).head * .92, frame[x].p[2]]] : []);
-    const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : on.run || along ? null : over || asked.id !== this.holdOn[1] || stay && !arrives && glide && !on.to ? 'framing' : null,
+    const out = this.hold.step({ now, dt, ...(least ? { least } : {}), view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : on.run || along ? null : over || asked.id !== this.holdOn[1] || stay && !arrives && glide && !on.to ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: WALKS.test(e.activity ?? ''), fast, quiet, fits,
       sees: v => sees(lens ? { ...v, fov: lens.fov } : v, 0), blind,
       covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
@@ -1065,6 +1072,9 @@ export class WorldBroadcast {
     this.lensView = { ...out.view, fov: this.lens!.fov };
     // (the shot on screen goes on in the rundown while it is held; what is moved to is the planner's)
     this.framing = (out.own && this.hold.still || along) && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
+    const film = this.framing.souls.filter(x => frame[x]), at = film.length > 1 ? round(out.view as unknown as CameraPose, film) : null;
+    if (on.side !== undefined && on.side !== null && (at === null || !nearly(at, on.side))) (on.sides ??= []).push(on.side);
+    if (at === null || on.side === undefined || on.side === null || !nearly(at, on.side)) on.side = at;
     return this.lensView as unknown as CameraPose;
   }
   /** #10945: a walker's picture that the planner leaves, or that stands, within MIN_CUT of a cut: the camera goes along with them until then. Null: nothing

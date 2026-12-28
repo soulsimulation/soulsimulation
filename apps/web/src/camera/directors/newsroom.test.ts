@@ -27,13 +27,13 @@ const list = (shown: Shown[]) => shown.map((s) => `${s.at.toFixed(1)} ${s.who}`)
 const at = (shown: Shown[], t: number) => shown.filter((s) => s.at <= t).at(-1)!;
 const every = (n: number, from: number, to: number) => Array.from({ length: Math.ceil((to - from) / n) }, (_, i) => from + i * n);
 
-test('two people fall silent: they are left within 14 s of their last word for whoever goes on elsewhere, and where nobody does only 30 s after it; whoever answers by then is still on screen', () => {
+test('two people fall silent: they are left 20 s after their last word for whoever goes on elsewhere, and where nobody does only 30 s after it; whoever answers by then is still on screen', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [40, 0], dee: [80, 0], eve: [120, 0] }, sits: Fact = { ...activity(['ann', 'bob'], -100, 400), still: true }, last = 10;
   for (let seed = 1; seed <= 20; seed++) for (const with_ of [[], [sits]]) {
     const said = [...with_, ...talk(['ann', 'bob'], [0, 4, 8])], left = (facts: Fact[]) => { const on = watch({ souls, facts: [...said, ...facts], views: 3 }, seed, 60), i = on.findIndex((s) => s.who === 'ann+bob'); assert.ok(on[i].at < 1, list(on)); return { next: on[i + 1], on }; };
     const alone = left([]); assert.ok(alone.next.at >= last + RULES.answer && alone.next.at <= last + RULES.answer + 2, `${seed}: ${list(alone.on)}`);
     // (somebody may answer: who works elsewhere waits as long; but is gone to at once from one who has stopped to work)
-    const other = left([works('eve', 5, 90, 'drum')]); assert.ok(other.next.who === 'eve' && other.next.at > last + RULES.still[1] - 1 && other.next.at <= last + RULES.still[1] + .5, `seed ${seed}: ${list(other.on)}`);
+    const other = left([works('eve', 5, 90, 'drum')]); assert.ok(other.next.who === 'eve' && other.next.at >= last + RULES.pause && other.next.at <= last + RULES.pause + 1, `seed ${seed}: ${list(other.on)}`);
     const answer = watch({ souls, facts: [...with_, ...talk(['ann', 'bob'], [0, 4, 8, 22, 26]), works('eve', 5, 90, 'drum')], views: 3 }, seed, 28), from = answer.find((s) => s.who === 'ann+bob')!; assert.equal(at(answer, 24).at, from.at, `seed ${seed}: ${list(answer)}`);
     const goes = watch({ souls, facts: [...with_, ...talk(['ann', 'bob'], every(8, 0, 44))], views: 3 }, seed, 44); assert.equal(goes.length, 1, `seed ${seed}: ${list(goes)}`);
   }
@@ -156,11 +156,18 @@ test('something is on screen at every moment, also when a scene cannot be filmed
   }
 });
 
+test('nobody is cut off in the middle of a line, also when the time of the scene is up, but for something worth twice as much', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0] }, words = every(5, 0, 170);
+  for (let seed = 1; seed <= 20; seed++) {
+    const on = watch({ souls, facts: [...talk(['ann', 'bob'], words), works('cid', 20, 170, 'drum'), works('dee', 40, 170, 'easel')], views: 3 }, seed, 170), left = on.flatMap((s, i) => i && on[i - 1].who === 'ann+bob' && s.who !== 'ann+bob' ? [s.at] : []);
+    assert.ok(left.length >= 1, `seed ${seed}: ${list(on)}`); for (const at of left) assert.ok(!words.some((x) => at > x + .5 && at < x + 1.9), `seed ${seed}: ${at} ${list(on)}`);
+  }
+});
 test('silent after a talk: waited with, until somebody elsewhere begins something', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0] }, said = talk(['ann', 'bob'], [0, 4, 8, 12]);
   for (let seed = 1; seed <= 10; seed++) {
     const on = watch({ souls, facts: [...said, works('cid', 25, 90, 'drum')] }, seed, 40);
-    assert.ok(on[0].who === 'ann+bob' && on[1].who === 'cid' && on[1].at <= 30, `seed ${seed}: ${list(on)}`);
+    assert.ok(on[0].who === 'ann+bob' && on[1].who === 'cid' && on[1].at <= 35, `seed ${seed}: ${list(on)}`);
   }
 });
 
@@ -175,8 +182,8 @@ test('silent after a talk while several others go on elsewhere: they are waited 
 test('people who talk again are gone back to rather than idle ones, and no new act at the same easel within two minutes', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0], eve: [240, 0] };
   for (let seed = 1; seed <= 10; seed++) {
-    const said = talk(['ann', 'bob'], [0, 4, 8, ...every(4, 60, 92)]), on = watch({ souls, facts: [...said, works('cid', 14, 30, 'easel'), works('cid', 60, 90, 'easel')] }, seed, 90);
-    assert.ok(on[1].who === 'cid' && on[1].at <= 26, `seed ${seed}: ${list(on)}`); assert.equal(on.at(-1)!.who, 'ann+bob'); assert.ok(on.at(-1)!.at <= 74.5, `seed ${seed}: ${list(on)}`);
+    const said = talk(['ann', 'bob'], [0, 4, 8, ...every(4, 60, 92)]), on = watch({ souls, facts: [...said, works('cid', 14, 45, 'easel'), works('cid', 60, 90, 'easel')] }, seed, 90);
+    assert.ok(on[1].who === 'cid' && on[1].at <= 31, `seed ${seed}: ${list(on)}`); assert.equal(on.at(-1)!.who, 'ann+bob'); assert.ok(on.at(-1)!.at <= 74.5, `seed ${seed}: ${list(on)}`);
   }
 });
 
@@ -436,13 +443,13 @@ function pictures(o: { stays: boolean; keeps?: number; acts?: (t: number) => str
   for (let t = 0; t < to; t += .1) {
     const choice = { key: 'k', focus: 'ann', members: people, tier: 1, ...(o.stays ? { stays: true as const, held: t - since, acts: [...o.speaks?.(t) ?? [], ...o.acts?.(t) ?? []] } : {}) };
     const next = () => s.next(t, choice, { ...group, age: t }, cut, 0, () => true, [], { speaking: new Map(people.map((id) => [id, t])) }); let b = next(); if ('kind' in b && b.kind === 'member' && o.blank) { s.faceless(); b = next(); } if (!('kind' in b)) continue;
-    if (on === null || t - since >= (o.keeps ?? 15)) { if (b !== on) cut = t; const x = `${b.kind} ${b.scale}${b.kind === 'member' ? ' ' + b.lead : ''}`; if (b !== on) { out.push(x); o.shows?.(x); } on = b; since = t; }
+    if (on === null || t - since >= (o.keeps ?? 15) + (out.at(-1)?.startsWith('scene') ? 15 : 0)) { if (b !== on) cut = t; const x = `${b.kind} ${b.scale}${b.kind === 'member' ? ' ' + b.lead : ''}`; if (b !== on) { out.push(x); o.shows?.(x); } on = b; since = t; }
   }
   return out;
 }
 test('a scene its director stays with: all of them, near on who speaks or acts, all of them again; every picture made is seen', () => {
   for (const keeps of [14.1, 15]) {
-    const on = pictures({ stays: true, keeps, people: ['ann', 'bob', 'cid'], speaks: (t) => [['ann', 'bob', 'cid'][Math.floor(t / 20) % 3]] });
+    const on = pictures({ stays: true, keeps, people: ['ann', 'bob', 'cid'], speaks: (t) => [['ann', 'bob', 'cid'][Math.floor(t / 25) % 3]] });
     assert.ok(on.length >= 5, on.join()); assert.equal(on[0], 'scene W'); assert.ok(on.some((x) => x.startsWith('member C')), on.join());
     on.forEach((x, i) => { if (i) assert.ok(x.startsWith('scene') || on[i - 1].startsWith('scene'), `all of them every second time at least: ${on.join()}`); });
     const near = on.filter((x) => x.startsWith('member')); assert.equal(new Set(near.slice(0, 2)).size, Math.min(2, near.length), near.join());
@@ -451,7 +458,7 @@ test('a scene its director stays with: all of them, near on who speaks or acts, 
   let said = ''; const turns = (t: number) => said = ['ann', 'bob', 'cid'][Math.floor(t / 20) % 3], late: string[] = [];
   pictures({ stays: true, keeps: 30, people: ['ann', 'bob', 'cid'], speaks: (t) => [turns(t)], shows: (x) => late.push(`${x}|${said}`) });
   assert.ok(late.length >= 5 && late.every((x) => { const [shown, says] = x.split('|'); return !shown.startsWith('member') || shown.endsWith(says); }), late.join());
-  assert.ok(pictures({ stays: true, speaks: (t) => t > 13 && t < 15 ? ['ann'] : [], keeps: 17 }).every((x) => x.startsWith('scene')), 'her last word is over before the picture comes');
+  assert.ok(pictures({ stays: true, speaks: (t) => t > 28 && t < 30 ? ['ann'] : [], keeps: 17 }).every((x) => x.startsWith('scene')), 'her last word is over before the picture comes');
   assert.ok(pictures({ stays: true, speaks: () => ['ann'], blank: true }).every((x) => x.startsWith('scene')), 'no face, no picture from near');
   assert.ok(pictures({ stays: true, acts: (t) => t > 10 ? ['bob'] : undefined }).includes('member C bob'), 'who moved just now');
   assert.ok(pictures({ stays: true }).every((x) => x.startsWith('scene')), 'nobody speaks or acts: nobody is gone near to');
@@ -522,7 +529,7 @@ test('half an hour among many groups: one who works alone, a pair and every grou
     for (let seed = 1; seed <= 3; seed++) {
       const last = new Map(Object.keys(souls).map((id) => [id, 0])), most = new Map<string, number>();
       watch({ souls, facts }, seed, 1800, { fps: 4, each: (t, c) => { for (const [id, at] of last) { if (c?.kind === 'subjects' && c.members.includes(id)) last.set(id, t); most.set(id, Math.max(most.get(id) ?? 0, t - at)); } } });
-      const round = (n + 2) * 65 + (pauses ? 190 : 60), said = `${n} groups of ${size}${pauses ? ' with pauses' : ''}, seed ${seed}: `;
+      const round = (n + 2) * 68 + (pauses ? 190 : 60), said = `${n} groups of ${size}${pauses ? ' with pauses' : ''}, seed ${seed}: `;
       assert.ok(most.get('pat')! < round, `${said}the one alone waits ${most.get('pat')} s`); assert.ok(most.get('uma')! < round, `${said}the pair waits ${most.get('uma')} s`);
       for (const g of groups) assert.ok(most.get(g[0])! < round, `${said}${g} wait ${most.get(g[0])} s`);
     }

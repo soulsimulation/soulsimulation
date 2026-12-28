@@ -712,7 +712,8 @@ export class FollowPlanner {
     // (#11216: a shot of the same wish whose way keeps to the rule comes before one that has to be cut to)
     // (and where nothing was cut to for a minute, a beat that asks a fresh shot gets one, clearly unlike what is on screen)
     // (#11346: whether this is cut to is decided in `update`, which then takes, of these, the one with the most faces)
-    this.offers = best && this.direct && !near && !establish ? rest : null;
+    const other = this.sceneIn?.turns ? rest.filter(anew) : [];
+    this.offers = best && this.direct && !near && !establish ? (other.length ? other : rest) : null;
     const stale = !!best && glide && !!this.whom && this.fresh && this.spare(t, KEEP.stale) && this.clearly(s, best.shot, view.eye);
     if (best && glide && this.whom && !this.recut && !stale) { const calm = (c: { shot: Shot }) => !this.strays(input, s, c.shot, view); if (!calm(best)) best = pick((near ? closes : this.fresh && fresh.length ? fresh : rest).filter(calm)) ?? best; }
     // (#11298: a beat that goes on to a Soul right at the camera has no picture of it from there)
