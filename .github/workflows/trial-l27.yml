@@ -1,0 +1,43 @@
+# Trial, never merged: twenty repeats of one served test, before and after.
+name: trial l27 same look
+on: { push: { branches: [trial/l27-same-look] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-same-look, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  twenty:
+    name: ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [
+      { n: before, r: c67003a76092c28554fb1761fb1d21fda4904143 },
+      { n: after, r: 4184f7d4d12951037460b05f360b84238dbd590f } ] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd tree; if [ -n "${{ matrix.w.probe }}" ]; then git apply ../trial/.github/trial/probe.patch; fi; cd v2
+          cargo test -p worldd --test landing_stranger --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          T=i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_would
+          one() { c=0; cargo test -p worldd --test landing_stranger --locked -- --exact "$1" --nocapture > /tmp/r.$2 2>&1 || c=$?; grep -aqx 'running 1 test' /tmp/r.$2 || c=99; echo "RUN $2 of $3 at once rc=$c"; grep -aoE 'L27 (late: copy [0-9]+ edited [0-9]+|map looked over in [0-9a-zµ.]+)|test-own-town: at [0-9]+ pieces=[0-9]+ classes that differ=[0-9]+' /tmp/r.$2 | sort | uniq -c | sed 's/^/   /'; grep -a 'panicked at' -A2 /tmp/r.$2 | cut -c1-400; }
+          export -f one
+          seq 1 20 | xargs -P 8 -I{} bash -c 'one "$1" "$2" 8 > /tmp/o.$2 2>&1' _ $T {} || true
+          for k in $(seq 1 20); do cat /tmp/o.$k; done | tee /tmp/all
+          bad=$(grep -c '^RUN .* rc=[1-9]' /tmp/all || true); n=$(grep -c '^RUN' /tmp/all); echo "== TWENTY: $bad red of $n"
+          [ "$n" = 20 ] && if [ -n "${{ matrix.w.red }}" ]; then [ "$bad" -gt 0 ]; else [ "$bad" = 0 ] || [ "${{ matrix.w.n }}" = before ]; fi
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '4184f7d4d12951037460b05f360b84238dbd590f', path: tree }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd tree/v2; red=0; cargo fmt --all --check || red=1; echo "== FMT $red"
+          cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -60; [ "${PIPESTATUS[0]}" = 0 ] || red=1; echo "== CLIPPY red=$red"
+          cargo test -p worldd --test landing_stranger --locked > rows.log 2>&1 || red=1; cargo test -p worldd --test edit_served --locked -- busy_edits:: >> rows.log 2>&1 || red=1
+          grep -aE '^test |^test result|panicked at|^error' -A1 rows.log | cut -c1-400 | head -120; echo "== ROWS red=$red"; exit $red
