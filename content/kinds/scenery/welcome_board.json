@@ -2,8 +2,24 @@
   "format": "souls-entry/1",
   "kind": "eden:welcome_board",
   "owner": "thing",
+  "geometry": {"bounds_mm": [4300, 2550, 1400], "solids_mm": [[-1700, 0, 160, 160, 0, 0, 2400], [1700, 0, 160, 160, 0, 0, 2400], [0, 0, 1550, 60, 0, 700, 2000]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:welcome_board",
+    "shape": {
+      "round": 0,
+      "palette": {"post":"#6b4f3a","board":"#ead9b0","roof":"#8a6a4c"},
+      "tags": ["signage","sign"],
+      "shapes": [
+        {"kind":"box","at":[-1700,1200,0],"size":[320,2400,320],"tint":"post"},
+        {"kind":"box","at":[1700,1200,0],"size":[320,2400,320],"tint":"post"},
+        {"kind":"box","at":[0,1350,0],"size":[3100,1300,120],"tint":"board"},
+        {"kind":"box","at":[0,2440,284],"size":[4300,100,800],"tint":"roof","pitch":18335},
+        {"kind":"box","at":[0,2440,-316],"size":[4300,100,800],"tint":"roof","pitch":-18335}
+      ]
+    }
+  },
   "text": {
     "card": "A wide painted board under a little roof that welcomes people to the town.",
     "sign": "sign",

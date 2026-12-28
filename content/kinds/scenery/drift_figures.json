@@ -2,8 +2,39 @@
   "format": "souls-entry/1",
   "kind": "eden:drift_figures",
   "owner": "thing",
+  "geometry": {"bounds_mm": [5180, 2475, 1260], "solids_mm": [[-2100, 300, 232, 169, 0, 0, 1444], [-1000, -500, 210, 130, 0, 0, 1748], [100, 200, 232, 169, 0, 0, 1558], [1200, -300, 232, 169, 0, 0, 1900], [2200, 400, 210, 130, 0, 0, 1292]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:drift_figures",
+    "shape": {
+      "round": 0,
+      "palette": {"wood":"#8f7c63","cloth1":"#b9ab94","cloth2":"#7d8f94","head":"#5a4a3c"},
+      "tags": ["landmark","art"],
+      "shapes": [
+        {"kind":"box","at":[-2100,722,300],"size":[420,1444,260],"tint":"cloth1","yaw":-11459},
+        {"kind":"box","at":[-2100,1368,300],"size":[780,120,160],"tint":"wood","yaw":-14324,"collide":false},
+        {"kind":"cyl","at":[-2100,1729,300],"r":130,"h":304,"segments":7,"tint":"head","collide":false},
+        {"kind":"box","at":[-1000,874,-500],"size":[420,1748,260],"tint":"wood","yaw":0},
+        {"kind":"box","at":[-1000,1656,-500],"size":[780,120,160],"tint":"wood","yaw":14324,"collide":false},
+        {"kind":"cyl","at":[-1000,2093,-500],"r":130,"h":368,"segments":7,"tint":"head","collide":false},
+        {"kind":"box","at":[100,779,200],"size":[420,1558,260],"tint":"cloth2","yaw":11459},
+        {"kind":"box","at":[100,1476,200],"size":[780,120,160],"tint":"wood","yaw":-14324,"collide":false},
+        {"kind":"cyl","at":[100,1866,200],"r":130,"h":328,"segments":7,"tint":"head","collide":false},
+        {"kind":"box","at":[1200,950,-300],"size":[420,1900,260],"tint":"wood","yaw":-11459},
+        {"kind":"box","at":[1200,1800,-300],"size":[780,120,160],"tint":"wood","yaw":14324,"collide":false},
+        {"kind":"cyl","at":[1200,2275,-300],"r":130,"h":400,"segments":7,"tint":"head","collide":false},
+        {"kind":"box","at":[2200,646,400],"size":[420,1292,260],"tint":"cloth1","yaw":0},
+        {"kind":"box","at":[2200,1224,400],"size":[780,120,160],"tint":"wood","yaw":-14324,"collide":false},
+        {"kind":"cyl","at":[2200,1547,400],"r":130,"h":272,"segments":7,"tint":"head","collide":false},
+        {"kind":"cyl","at":[-2100,1511,300],"r":55,"h":193,"segments":6,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[-1000,1829,-500],"r":55,"h":221,"segments":6,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[100,1630,200],"r":55,"h":204,"segments":6,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[1200,1987,-300],"r":55,"h":235,"segments":6,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[2200,1352,400],"r":55,"h":179,"segments":6,"tint":"wood","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Five tall figures of driftwood and old cloth that look out over the water.",
     "art": "art",
