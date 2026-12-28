@@ -9,6 +9,14 @@ const ROOF_FROM=2,ROOF_FULL=2.5;
 export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
  return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
 }`;
+/** #11630: a lamp upstairs lights what faces it, not the outside of its house. How much of an upper storey's light a surface
+ *  keeps, by that light half a metre before it (`before`) and half a metre behind it (`behind`): a room's own walls look into
+ *  their light and a floor looks along it, they keep all; the outer side of a wall, a post, a shutter and a roof look away
+ *  from it. In a round pool the comparison depends only on how far behind the surface its lamp stands: none is left at 35 cm. */
+const FACE_REACH=0.5,FACE_DARK=-0.06;
+export const FACES_LIGHT_GLSL=`float edenFacesLight(float before,float behind){
+ return smoothstep(${FACE_DARK.toFixed(3)},0.0,(before-behind)/max(before+behind,0.0001));
+}`;
 /** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
  *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */
 const CLIMB=1.75,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
@@ -253,7 +261,11 @@ vec4 edenNightLayer(vec2 uv,float layer){
  l.a=${f(BASE_MIN)}+l.a*${f(BASE_RANGE)};
  return l;
 }
+float edenNightEnergy(vec2 uv,float layer){
+ return dot(texture2D(uEdenLightMap.map,vec2(uv.x,(layer+clamp(uv.y,0.001,0.999))/max(uEdenLightMap.layers,1.0))).rgb,vec3(1.0));
+}
 ${UNDER_ROOF_GLSL}
+${FACES_LIGHT_GLSL}
 `;
  THREE.ShaderChunk.lights_fragment_end+=`
 if(uEdenNight.x>0.0){
@@ -267,7 +279,11 @@ if(uEdenNight.x>0.0){
    if(float(edenI)>=uEdenLightMap.layers)break;
    vec4 edenUpper=edenNightLayer(edenUv,float(edenI));
    float edenRise=vEdenNightWorld.y-edenUpper.a;
-   edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
+   edenUpper.rgb*=clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
+   if(edenUpper.r+edenUpper.g+edenUpper.b>0.004){
+    vec2 edenAhead=${f(FACE_REACH)}*vec2(dot(nonPerturbedNormal,viewMatrix[0].xyz),dot(nonPerturbedNormal,viewMatrix[2].xyz))/uEdenLightMap.bounds.zw;
+    edenSum+=edenUpper.rgb*edenFacesLight(edenNightEnergy(edenUv+edenAhead,float(edenI)),edenNightEnergy(edenUv-edenAhead,float(edenI)));
+   }
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
  }
