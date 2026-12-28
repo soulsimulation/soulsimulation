@@ -14,8 +14,8 @@ use replica::time::{MICROS_PER_SECOND, Micros};
 use sim::edit::Room;
 use sim::edit::safety::{SEARCH_TESTS, SPOT_REACH};
 
-/// How long spots are tried for one refusal, at most: whoever sent it waits for the answer.
-const TRIED_FOR: Micros = 3 * MICROS_PER_SECOND;
+/// For how long after the refusal another spot is still tried: whoever sent the edit waits for the answer.
+const TRIED_FOR: Micros = MICROS_PER_SECOND / 2;
 
 /// An edit of more operations than this is refused with no spot: each try is as much work as the whole of it.
 const OPS_MOST: usize = 64;
@@ -56,7 +56,7 @@ impl Tries {
             return None;
         }
         if now >= self.until {
-            self.ended = Some("in the time there was");
+            self.ended = Some("in the half second there was for it");
             return None;
         }
         let ops = self.room.put(ops, *at)?;

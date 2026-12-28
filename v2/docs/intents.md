@@ -221,15 +221,16 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
-   An edit refused `edit.overlaps-thing` gives the free spot its words name as a fact too (#11587), `10: {7: operation, 8:
-   parent, 9: [x, y, z]}`: the operation of the edit, from 0, that places or moves what would stand through another
-   thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. The world has
-   checked the same edit with the thing there, as if it were sent, and would take it at that moment (#11668): seats keep
-   their stand points, nobody stands there, and nothing is shut off by it. It is the first of the nearest spots that
-   passed, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent
-   with it. Left out when no spot was found or none of the 8 tried passed, which the words then say with why, when the thing is in a slot or was put there by no operation of its own
-   (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door or a window in a
-   wall of its building: it belongs in an opening, and the spot is in front of the wall.
+   An edit refused `edit.overlaps-thing` gives the free spot its words name as a fact too (#11587), `10: {7: operation,
+   8: parent, 9: [x, y, z]}`: the operation of the edit, from 0, that places or moves what would stand through another
+   thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. The world
+   has checked the same edit with the thing there, as if it were sent, and would take it at that moment (#11668): seats
+   keep their stand points, nobody stands there, and nothing is shut off by it. It is the first of the nearest spots
+   that passed, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent with
+   it. Left out when no spot was found or none of the 8 tried passed, which the words then say with why, when the thing
+   is in a slot or was put there by no operation of its own (what holds it moved, or the other thing did), when the edit
+   makes its parent itself, and for a door or a window in a wall of its building: it belongs in an opening, and the spot
+   is in front of the wall.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
    do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
