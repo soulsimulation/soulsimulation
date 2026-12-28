@@ -2562,7 +2562,7 @@ function skirt(mesh: THREE.Mesh, miss: number, nx: number, nz: number) {
     g.setAttribute(name, new THREE.BufferAttribute(to, s));
   }
   for (let i = 0; i < n; i++) { const b = (i + 1) % n; idx.push(i, b, n + i, b, n + b, n + i); }
-  g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; mesh.add(wall);
+  g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; wall.renderOrder = mesh.renderOrder; mesh.add(wall);
 }
 /** #10191: the ground's own colours at places (x, height, z, slope of each): at once, and again when a worker has mottled them. */
 function groundColours(palette: string | undefined, base: number, at: Float64Array, done: (rgb: Float32Array) => void) {
