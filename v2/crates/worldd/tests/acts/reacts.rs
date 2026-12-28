@@ -1,7 +1,7 @@
 //! Things that begin something by themselves (`worldd::reacts`, #11548), on a served world (lockstep, 50 ms a tick): a
 //! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
 //! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is
-//! there, one that draws, and a chain that ends. And 770 lamps at dusk, looked at alone.
+//! there, one that draws, a clock, and a chain that ends. And 770 lamps at dusk, looked at alone.
 //! `cargo test -p worldd --test acts reacts -- --nocapture`.
 use replica::kinds::reactions;
 use worldd::reacts::{Now, Reacts};
@@ -347,6 +347,67 @@ fn i11548_a_thing_draws_what_comes_of_somebody_near() {
     assert_eq!(drawn, run(), "the same world draws the same");
 }
 
+/// `fields` of the world's own node written, and what wrote them.
+fn world_sets(r: &mut Replica, fields: Vec<(u64, Value)>) -> Vec<Effect> {
+    let node = r.tree().node(r.tree().root()).expect("the world").id();
+    let sets = fields.into_iter().map(|(field, to)| ChangeRec {
+        change: Change::Set {
+            node,
+            field,
+            to,
+            by: None,
+        },
+        rest: Rest::new(),
+    });
+    let set = vec![Effect {
+        envelope: Envelope {
+            sequence: r.version(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(sets.collect()),
+        events: None,
+        rest: Rest::new(),
+    }];
+    sim::commit::write(r, &set).expect("written");
+    set
+}
+
+/// A clock strikes each hour of a day of 48 s, one that waits for the third hour only then, and a world started again
+/// goes on with the hours.
+#[test]
+fn i11548_a_clock_strikes_each_hour_of_the_worlds_day() {
+    let more = r#""reactions": {
+        "strikes": { "when": { "on": "world", "field": "hour" }, "do": [{ "change": "add", "field": "struck", "by": 1 }] },
+        "opens": { "when": { "on": "world", "field": "hour", "is": 3 }, "do": [{ "change": "set", "field": "open", "to": true }] } }"#;
+    let state = [count("struck", N), flag("open", N + 1)].join(", ");
+    let kinds = kinds_with(vec![entry(PEGS, &state, more)]);
+    let mut made = laid_out(false, &[], Vec::new());
+    let day = replica::sky::Calendar {
+        day_s: 48,
+        origin: 0,
+        offsets: vec![(0, 0)],
+    };
+    world_sets(&mut made, day.fields());
+    let store = Mem::with(Vec::new());
+    let w = served(&made, &store, &kinds);
+    let has = |w: &Laid, tick: i64| {
+        ran_to(w, tick);
+        (value(w, pegs(), N), value(w, pegs(), N + 1))
+    };
+    assert_eq!(has(&w, 30), (0, 0), "before one");
+    assert_eq!(has(&w, 50), (1, 0), "one o'clock");
+    assert_eq!(has(&w, 90), (2, 0));
+    w.run.stop();
+    let w = served(&made, &store, &kinds);
+    assert_eq!(has(&w, 130), (3, 1), "three, after a restart");
+    assert_eq!(has(&w, 170), (4, 1));
+    w.run.stop();
+}
+
 /// A reaction that begins itself again (no creator can define one) ends after eight, and says so; the world goes on.
 #[test]
 fn i11548_a_chain_of_reactions_ends() {
@@ -388,30 +449,7 @@ fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
     });
     let mut made = laid_out(false, &[], lamps.collect());
     let light = |r: &mut Replica, to: &str| {
-        let node = r.tree().node(r.tree().root()).expect("the world").id();
-        let set = Effect {
-            envelope: Envelope {
-                sequence: r.version(),
-                at: 0,
-                cause: Cause::World,
-                actor: Actor::World,
-                audience: Audience::Everyone,
-                node,
-            },
-            body: Body::Changes(vec![ChangeRec {
-                change: Change::Set {
-                    node,
-                    field: replica::sky::F_LIGHT,
-                    to: Value::Text(name(to)),
-                    by: None,
-                },
-                rest: Rest::new(),
-            }]),
-            events: None,
-            rest: Rest::new(),
-        };
-        sim::commit::write(r, std::slice::from_ref(&set)).expect("written");
-        vec![set]
+        world_sets(r, vec![(replica::sky::F_LIGHT, Value::Text(name(to)))])
     };
     let mut mint = replica::ids::Minter::new(Scope([7; 16]));
     let mut reacts = Reacts::default();
