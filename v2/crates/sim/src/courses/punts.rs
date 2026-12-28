@@ -122,17 +122,19 @@ pub fn waters_of(
     tree: &replica::tree::Tree,
     ground: Id,
 ) -> Result<(Vec<Water>, Option<Terrain>), String> {
-    let terrain = Terrain::of(tree, ground)?;
+    Ok((waters_alone(tree, ground)?, Terrain::of(tree, ground)?))
+}
+
+/// [`waters_of`] without the terrain, which none of them needs and which is the most to read of a large ground.
+pub fn waters_alone(tree: &replica::tree::Tree, ground: Id) -> Result<Vec<Water>, String> {
     let gh = tree.handle(ground).ok_or("no ground")?;
     let mut waters = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
-        if !tree.node(c).is_some_and(|n| is_water(n.fields())) {
-            continue;
+        if tree.node(c).is_some_and(|n| is_water(n.fields())) {
+            waters.extend(crate::ground::Scene::of_child(tree, gh, c, None)?.waters);
         }
-        let s = crate::ground::Scene::of_child(tree, gh, c, terrain.as_ref())?;
-        waters.extend(s.waters);
     }
-    Ok((waters, terrain))
+    Ok(waters)
 }
 
 /// cos and sin of k/32 of a turn, parts per million (today's 32 plank directions).

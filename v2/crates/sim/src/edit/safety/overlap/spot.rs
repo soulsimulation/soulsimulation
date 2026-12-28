@@ -9,7 +9,7 @@
 //! - **Bounded.** The tests of boxes, footings and ways of all the searches of one change come out of one count.
 
 use super::*;
-use crate::courses::punts::waters_of;
+use crate::courses::punts::waters_alone;
 use crate::ground::scene::{F_OUTLINE, Terrain, Water, floors_held, ring_mm, wet, within};
 use crate::ground::{BODY_HIGH, STEP};
 
@@ -224,7 +224,7 @@ pub(super) fn spots_near(
     }
     let side = Side::of(tree, [ga, up], (id, &whole, foot), wide, by)?;
     let on_land = up == ga && held.is_some_and(|(_, land)| land);
-    let waters: Vec<Water> = waters_of(tree, ground).ok()?.0;
+    let waters: Vec<Water> = waters_alone(tree, ground).ok()?;
     // One that was in a water may be in it again.
     let dry = !feet.iter().any(|p| wet(&waters, *p));
     let same = |p: [i64; 2], up: i64| match (under.at(p, foot + up), held) {
