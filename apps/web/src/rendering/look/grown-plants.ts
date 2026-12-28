@@ -383,7 +383,8 @@ export function grownPlants(): LookFrame {
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       sight.aim(camera);
-      for (const k of kinds.values()) { k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); if (moved || fresh) k.place(instancer, shot); k.levels(camera.position, ppu, plants.strayPx); k.look(); }
+      // placed first: that may begin a wait for a program, and the published ones go only when there is none
+      for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); k.levels(camera.position, ppu, plants.strayPx); k.look(); }
       if (fresh) instancer.revision++;
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;
