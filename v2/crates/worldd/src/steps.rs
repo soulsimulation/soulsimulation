@@ -12552,7 +12552,8 @@ impl Engine {
         let (_, behind) = ends_at(carry, center, turn)?;
         let here = self.lays_it_here(tree, &b.runner.controller, (parent, crew), now);
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
-        // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
+        // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn; one
+        // where it would come to lie on something is given up at once.
         // All given up, the first is tried again once something that was there has moved or gone. A minute on the crew
         // sets the part down where it stands, and where it cannot, farther off (#7794): nobody is left holding it.
         let tries = self.lay_tries.entry(crew).or_default();
@@ -12636,7 +12637,9 @@ impl Engine {
             };
             let c = &mut b.runner.controller;
             if let Err(r) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
-                if self.takes_held_up(crew, at, front, now) {
+                // #11474: what lies under the part there is at rest, so waiting opens nothing: the next place at once.
+                let tips = r.name == sim::activity::carry::UNBALANCED;
+                if tips || self.takes_held_up(crew, at, front, now) {
                     self.next_lay_place(crew, tried, Some(r.clone()));
                 }
                 return Err(r);
