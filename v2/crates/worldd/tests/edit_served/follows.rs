@@ -7,6 +7,9 @@ use replica::kinds::solid::F_SOLIDS;
 use replica::tree::F_SCALE;
 use replica::world_model::show;
 
+/// A cage of 4 m a side, open to +z until it is on; its bounds hold what is up to 2 m before it.
+const CAGE: &str = r#"{"bounds_mm":[4000,2400,8000],"solids_mm":[[-1950,0,50,2000,0,0,2400],[1950,0,50,2000,0,0,2400],[0,-1950,2000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,1950,2000,50,0,0,2400]]}]}"#;
+
 /// The state every one of them has.
 const STATE: u64 = 28;
 
@@ -43,40 +46,52 @@ fn ditched() -> String {
     )
 }
 
-/// A thing whose state `on` its forms `turn_on` and `turn_off` set, and `visit` for 3 s.
-fn record(kind: &str, geometry: &str) -> String {
+/// A thing whose state `on` its forms `turn_on` and `turn_off` set, and `visit` for 3 s, from anywhere; or at its `lever`, a
+/// point of it, all of them (`true`) or `turn_off` alone. `turn_off` needs what `needs` says.
+fn record(kind: &str, geometry: &str, lever: Option<([i64; 3], bool)>, needs: &str) -> String {
+    let all = lever.is_some_and(|(_, all)| all);
+    let (points, steps) = match lever {
+        Some(([x, y, z], _)) => (
+            format!(r#""lever":{{"role":"contact","at_mm":[{x},{y},{z}]}}"#),
+            r#"{"step":"move","move":"press","at":"lever"}"#,
+        ),
+        None => (String::new(), ""),
+    };
     let set = |to: bool, who: &str, starts: &str, more: &str| {
+        let there = starts == "act" && (all || !to);
+        let steps = if there { steps } else { "" };
+        let needs = if more.is_empty() && !to { needs } else { "" };
         format!(
-            r#"{{"who":"{who}","starts":"{starts}","needs":[],"steps":[],"effects":[{{"change":"set","field":"on","to":{to},"event":"turned"}}{more}]}}"#
+            r#"{{"who":"{who}","starts":"{starts}","needs":[{needs}],"steps":[{steps}],"effects":[{{"change":"set","field":"on","to":{to},"event":"turned"}}{more}]}}"#
         )
     };
     let timer = r#",{"change":"timer","form":"by_itself","after_us":3000000}"#;
     format!(
-        r#"{{"format":"souls-entry/1","kind":"mine:{kind}","owner":"thing","state":{{"on":{{"n":{STATE},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}}},"geometry":{geometry},"forms":{{"turn_on":{},"turn_off":{},"visit":{},"by_itself":{}}}}}"#,
+        r#"{{"format":"souls-entry/1","kind":"mine:{kind}","owner":"thing","state":{{"on":{{"n":{STATE},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}}},"points":{{{points}}},"geometry":{geometry},"forms":{{"turn_on":{},"turn_off":{},"visit":{},"by_itself":{}}}}}"#,
         set(true, "anyone", "act", ""),
         set(false, "anyone", "act", ""),
         set(true, "anyone", "act", timer),
-        set(false, "world", "timer", "")
+        set(false, "world", "timer", " ")
     )
 }
 
 const POSTS: &str = "[-1400,3000,100,100,0,0,3000],[1400,3000,100,100,0,0,3000]";
 const UP: &str = "[0,3000,1300,60,0,0,3000]";
 
-/// A drawbridge: down while it is on, else its deck stands up across the way. A cage, open to +z until it is on. A wall
+/// A drawbridge: down while it is on, else its deck stands up across the way, its lever on the near bank. A [`CAGE`] with
+/// its lever outside. A wall
 /// as big as the whole thing, there while it is on. A flat cover over the place it is put at, there until it is on.
 fn records() -> [String; 4] {
     let bridge = format!(
         r#"{{"bounds_mm":[3000,3000,18000],"solids_mm":[{POSTS}],"while":[{{"field":"on","is":["false"],"solids_mm":[{UP}]}},{{"field":"on","is":["true"],"floors":[{{"top_mm":100,"size_mm":[2400,6000],"at_mm":[0,6000]}}]}}]}}"#
     );
-    let cage = r#"{"bounds_mm":[4000,2400,4000],"solids_mm":[[-1950,0,50,2000,0,0,2400],[1950,0,50,2000,0,0,2400],[0,-1950,2000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,1950,2000,50,0,0,2400]]}]}"#;
     let wall = r#"{"bounds_mm":[2000,2000,400],"solids_mm":[],"while":[{"field":"on","is":["true"],"solids_mm":[[0,0,1000,200,0,0,2000]]}]}"#;
     let cover = r#"{"bounds_mm":[2000,20,2000],"solids_mm":[],"while":[{"field":"on","is":["false"],"solids_mm":[[0,0,1000,1000,0,0,20]]}]}"#;
     [
-        record("bridge", &bridge),
-        record("cage", cage),
-        record("wall", wall),
-        record("cover", cover),
+        record("bridge", &bridge, Some(([-1_400, 1_000, -1_500], true)), ""),
+        record("cage", CAGE, Some(([1_500, 1_000, 3_500], true)), ""),
+        record("wall", wall, None, ""),
+        record("cover", cover, None, ""),
     ]
 }
 
@@ -189,24 +204,36 @@ impl Yard {
             asked: [0; 2],
         };
         y.serves().await;
-        let root = y.w.root;
         for text in records() {
-            let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
-            let fields = BTreeMap::from([(defined::ENTRY, Value::Bytes(read.bytes))]);
-            let kind = place(&defined::kind().0, (root, false), [0; 3], fields);
-            let got = y.edit(vec![kind]).await;
-            assert_eq!(got.kind, 1, "a kind is defined: {got:?}");
-            y.kinds.push(read.full);
+            y.defines(&text).await;
         }
-        for (k, [x, z]) in [[0, 0], [-20, -20], [20, -20], [0, -20]].into_iter().enumerate() {
+        for (k, [x, z]) in [[0, 0], [-20, -20], [20, -20], [0, -20]]
+            .into_iter()
+            .enumerate()
+        {
             y.puts(k, [x, z], BTreeMap::new()).await;
         }
         y
     }
 
+    /// Defines one more kind of the creator's own.
+    async fn defines(&mut self, text: &str) {
+        let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
+        let fields = BTreeMap::from([(defined::ENTRY, Value::Bytes(read.bytes))]);
+        let kind = place(&defined::kind().0, (self.w.root, false), [0; 3], fields);
+        let got = self.edit(vec![kind]).await;
+        assert_eq!(got.kind, 1, "a kind is defined: {got:?}");
+        self.kinds.push(read.full);
+    }
+
     /// Puts one more thing of the `k`th kind on the ground.
     async fn puts(&mut self, k: usize, [x, z]: [i64; 2], fields: BTreeMap<u64, Value>) {
-        let op = place(&self.kinds[k], (self.w.ground, true), [x * 1_000, 0, z * 1_000], fields);
+        let op = place(
+            &self.kinds[k],
+            (self.w.ground, true),
+            [x * 1_000, 0, z * 1_000],
+            fields,
+        );
         let got = self.edit(vec![op]).await;
         assert_eq!(got.kind, 1, "{} stands: {got:?}", self.kinds[k]);
         self.things.push(got.names[&1]);
@@ -364,7 +391,10 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_DOWN);
     let got = y.ask(Asked::Undo).await;
-    println!("ROW both undone: {} {} {:?}", got.kind, got.reason, got.left);
+    println!(
+        "ROW both undone: {} {} {:?}",
+        got.kind, got.reason, got.left
+    );
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_UP);
 
@@ -400,7 +430,12 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
 
     // What lies on a wall that always stands is in the way of no other size.
     let ground = (y.w.ground, true);
-    let on = place(&y.chair(), ground, [-21_950, 2_400, -20_000], BTreeMap::new());
+    let on = place(
+        &y.chair(),
+        ground,
+        [-21_950, 2_400, -20_000],
+        BTreeMap::new(),
+    );
     let got = y.edit(vec![on]).await;
     assert_eq!(got.kind, 1, "a chair stands on the wall: {got:?}");
     let cage = y.things[1];
@@ -453,9 +488,93 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     y.puts(2, [40, -20], BTreeMap::from([(STATE, Value::Uint(1))]))
         .await;
     y.until(4, there(2_000));
-    y.asks(0, "turn_off", 1);
+    y.asks(0, "turn_off", 4);
     y.asks(1, "turn_off", 2);
     assert_eq!([y.hears(0).kind, y.hears(1).kind], [1, 1]);
-    y.until(1, (false, 3, Some(2_400), false));
+    y.until(4, (false, 0, None, false));
     y.until(2, (false, 0, None, false));
+    assert_eq!(y.acts(1, "turn_off", 1).kind, 1);
+    y.until(1, (false, 3, Some(2_400), false));
+}
+
+/// A gate shuts on who can open it again from inside, as a castle's does at night, and on nobody who stands under it. Who
+/// is inside and has no key to what opens it is named, with that.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
+    let mut y = Yard::new("i11564-gate").await;
+    let (open, shut) = (
+        (false, 3, Some(2_400), false),
+        (true, 4, Some(2_400), false),
+    );
+    let winch = Some(([1_000, 1_000, -1_000], false));
+    let key = r#"{"need":"hand","holds":"eden:chair"}"#;
+    y.defines(&record("keep", CAGE, winch, "")).await;
+    y.defines(&record("vault", CAGE, winch, key)).await;
+    y.puts(4, [-20, -40], BTreeMap::new()).await;
+    y.puts(5, [20, -40], BTreeMap::new()).await;
+    let named = show(body_of(&y.w, y.w.souls[0]));
+
+    // Not while it stands under it; once it is inside, where the winch is.
+    assert_eq!(y.walks(0, -20, -38).kind, 1, "it stands in the gate");
+    let got = y.acts(1, "turn_on", 4);
+    println!("ROW under it: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    y.until(4, open);
+    assert_eq!(y.walks(0, -20, -40).kind, 1, "it goes in");
+    let got = y.acts(1, "turn_on", 4);
+    println!("ROW inside: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!(got.kind, 1, "it shuts on who can open it: {got:?}");
+    y.until(4, shut);
+    let got = y.walks(0, -20, -34);
+    assert_eq!(got.kind, 2, "it is shut: {got:?}");
+    let got = y.acts(0, "turn_off", 4);
+    assert_eq!(got.kind, 1, "it opens it again: {got:?}");
+    y.until(4, open);
+    assert_eq!(y.walks(0, -20, -34).kind, 1, "it comes out");
+
+    // The same gate where the winch takes a key.
+    assert_eq!(y.walks(0, 20, -40).kind, 1, "it goes in");
+    let got = y.acts(1, "turn_on", 5);
+    println!("ROW no key: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
+    for says in [named.as_str(), "turn_off", "it holds no"] {
+        assert!(got.detail.contains(says), "{} says {says}", got.detail);
+    }
+    y.until(5, open);
+
+    // In a castle whose gate is shut, a cell whose winch is outside it shuts on nobody either, though who is in it had no
+    // way out before; one with its winch inside does.
+    let castle = r#"{"bounds_mm":[16000,2400,16000],"solids_mm":[[-7950,0,50,8000,0,0,2400],[7950,0,50,8000,0,0,2400],[0,-7950,8000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,7950,8000,50,0,0,2400]]}]}"#;
+    let (yard, outside) = ([6_000, 1_000, 6_000], [1_500, 1_000, 3_500]);
+    y.defines(&record("castle", castle, Some((yard, false)), ""))
+        .await;
+    y.defines(&record("cell", CAGE, Some((outside, false)), ""))
+        .await;
+    y.puts(6, [-44, -12], BTreeMap::new()).await;
+    y.puts(7, [-47, -15], BTreeMap::new()).await;
+    y.puts(4, [-41, -15], BTreeMap::new()).await;
+    assert_eq!(y.walks(0, -47, -15).kind, 1, "it goes into the cell");
+    let got = y.acts(1, "turn_on", 6);
+    assert_eq!(
+        got.kind, 1,
+        "the castle shuts, its winch is in the yard: {got:?}"
+    );
+    let got = y.acts(1, "turn_on", 7);
+    println!(
+        "ROW in the cell: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
+    assert!(got.detail.contains(&named), "{} names {named}", got.detail);
+    y.until(7, open);
+    assert_eq!(y.walks(0, -41, -15).kind, 1, "it goes into the other");
+    let got = y.acts(1, "turn_on", 8);
+    assert_eq!(got.kind, 1, "its winch is inside: {got:?}");
+    y.until(8, shut);
+    // It comes all the way out again by itself.
+    for (thing, z) in [(8, -8), (6, -1)] {
+        let got = y.acts(0, "turn_off", thing);
+        assert_eq!(got.kind, 1, "it opens {thing}: {got:?}");
+        assert_eq!(y.walks(0, -41, z).kind, 1, "it comes out to {z}");
+    }
 }

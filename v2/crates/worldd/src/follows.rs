@@ -9,6 +9,10 @@
 //!   else changed in between. Its entries are held until the walkers have their map (`Clock::hold_solids`), and the guard
 //!   that judges every edit judges them ([`Judged`]): what would bury somebody, shut them in or take the ground from under
 //!   them is refused, naming who, and nothing changes. A timer refused so asks again ([`asks_again`]).
+//! - **Who can open it again** may be shut in ([`Opener`]): a castle's gate shuts at night with its people inside. Whoever is
+//!   in there is asked the same at each further shutting that takes ground from it. Each is judged alone, by an act of the same thing that brings back what stood before: whether it gets on foot to where that is
+//!   done with the way shut ([`Judged::of`], off the clock, and again as it lands), and may do it and has what it needs
+//!   ([`Judged::still`], as it lands).
 //! - **An edit** ([`with_follows`]): in the same edit, so it is judged as one, and an undo takes both back.
 //! - **What lies on it**: a thing left on a part that goes is not let fall. It is in the way ([`IN_THE_WAY`]).
 //!
@@ -17,7 +21,7 @@
 use crate::answers::several::numbered;
 use crate::buildsafe;
 use replica::apply::Replica;
-use replica::edit::{Edit, Op, Ref, Refused};
+use replica::edit::{CUTS_OFF, Edit, Op, Ref, Refused, Unsafe};
 use replica::effects::{Body, Change, ChangeRec, Effect, Refusal, Rest, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -33,6 +37,7 @@ use replica::world_model::{Kind, plain, show};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::forms::amounts::field_now;
 use sim::ground::scene::{F_LINE, F_OPEN_DOOR_LINK, F_OUTLINE, FLOOR, within};
+use skills::form_runner::{self, Step};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -278,7 +283,10 @@ fn lying<'a>(
     (on, but): (Id, Id),
     moves: &'a Moves,
 ) -> impl Iterator<Item = Vec3> + 'a {
-    let kids = tree.handle(on).and_then(|h| tree.children(h)).unwrap_or(&[]);
+    let kids = tree
+        .handle(on)
+        .and_then(|h| tree.children(h))
+        .unwrap_or(&[]);
     let there = kids.iter().filter_map(move |c| {
         let n = tree.node(*c)?;
         let stays = n.id() != but && !moves.left.contains(&n.id()) && lies(n.kind().as_str());
@@ -461,11 +469,225 @@ pub fn with(entries: &Json, tree: &Tree, effects: &[Effect]) -> R<(Vec<Effect>, 
     Ok((out, same))
 }
 
-/// The guard on what an act changes of what stands, and whom it judges.
+/// An act of the thing `node` that brings back what stands of it now, and the points that it is done at (µm, the open
+/// ground's frame); none where it is done from anywhere.
+pub struct Opener {
+    pub node: Id,
+    pub form: String,
+    at: Vec<Vec3>,
+}
+
+/// The acts that bring back what stands on `copy` of the things that `effects` change it of.
+pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Opener>> {
+    let (mut written, mut after) = (effects.to_vec(), copy.frozen());
+    after.apply(&numbered(copy.header(), copy.version(), &mut written)?)?;
+    let (was, tree) = (copy.tree(), after.tree());
+    let Some(ground) = buildsafe::ground_in(tree).and_then(|g| tree.handle(g)) else {
+        return Ok(Vec::new());
+    };
+    let mut things = BTreeSet::new();
+    for e in effects.iter().filter(|e| says_what_stands(e)) {
+        let n = was.handle(e.envelope.node).and_then(|h| was.node(h));
+        things.extend(n.and_then(|n| {
+            if is_floor(&n) {
+                n.parent()
+            } else {
+                Some(n.id())
+            }
+        }));
+    }
+    let mut found = Vec::new();
+    for id in things {
+        let (Some(h), Some(before)) = (tree.handle(id), was.handle(id)) else {
+            continue;
+        };
+        let (Some(n), Some(then)) = (tree.node(h), was.node(before)) else {
+            continue;
+        };
+        let Some(entry) = crate::acts::entry_in(entries, tree, &n) else {
+            continue;
+        };
+        let stood = |now: &Now| {
+            let none = Value::Array(Vec::new());
+            then.fields().get(&F_SOLIDS).unwrap_or(&none) == &now.solids
+                && floors(was, before).all(|f| {
+                    let to = level(&f).and_then(|l| now.floors.get(&l));
+                    to.is_none_or(|to| f.fields().get(&F_SURFACES).unwrap_or(&none) == to)
+                })
+        };
+        for (form, _) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+            let Some(sets) = gives(&entry, form) else {
+                continue;
+            };
+            let field = |f: u64| sets.get(&f).or_else(|| n.fields().get(&f)).cloned();
+            if !stands(&entry, &field).is_some_and(|s| stood(&s)) {
+                continue;
+            }
+            let Some(at) = done_at(&entry, form) else {
+                continue;
+            };
+            let to = sim::ground::scene::xform_to(tree, h, ground);
+            let at = to.and_then(|to| at.into_iter().map(|p| to.point(p)).collect());
+            if let Ok(at) = at {
+                let form = form.clone();
+                found.push(Opener { node: id, form, at });
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The fields that act `form` of `entry` gives its thing; none for one that no Soul does by itself.
+fn gives(entry: &Json, form: &str) -> Option<BTreeMap<u64, Value>> {
+    let f = entry.get("forms")?.get(form)?;
+    let says = |k: &str| f.get(k).and_then(Json::str);
+    if says("starts") != Some("act") || says("who") == Some("world") {
+        return None;
+    }
+    let effects = form_runner::bind_effects_args(entry, form, &form_runner::Args::new()).ok()?;
+    let set = |e| match e {
+        form_runner::Effect::Set { field, to } => Some((field, to)),
+        _ => None,
+    };
+    Some(effects.into_iter().filter_map(set).collect())
+}
+
+/// The points of the thing that act `form` of `entry` is done at; none where it takes more than walks and moves there.
+fn done_at(entry: &Json, form: &str) -> Option<Vec<Vec3>> {
+    let args = form_runner::Args::new();
+    let needs = entry.get("forms")?.get(form)?.get("needs");
+    let near = |n: &&Json| n.get("need").and_then(Json::str) == Some("within_reach");
+    if !matches!(sim::forms::bind_stages_with(entry, form, &args), Ok(None)) {
+        return None;
+    }
+    let mut at = Vec::new();
+    for step in form_runner::bind_with(entry, form, &args).ok()? {
+        match step {
+            // The walk to a move's point says it without its height: the move does.
+            Step::WalkTo { approach: true, .. } | Step::Wait(_) => {}
+            Step::WalkTo {
+                at: p, on: None, ..
+            } => at.push(p),
+            Step::Move {
+                at: None, on: None, ..
+            } => {}
+            Step::Move {
+                at: Some(p),
+                on: None,
+                ..
+            } => {
+                at.push(form_runner::point(entry, p.as_str()).ok()?);
+            }
+            _ => return None,
+        }
+    }
+    for need in needs.and_then(Json::arr).unwrap_or(&[]).iter().filter(near) {
+        let p = need.get("point").and_then(Json::str)?;
+        at.push(form_runner::point(entry, p).ok()?);
+    }
+    Some(at)
+}
+
+/// Those of `bodies` that `of`'s guards leave with less ground than they had and that had no way out before
+/// ([`Guard::parts_off`]): for a change of what stands, each shutting is to be undone from inside, one after the other.
+fn parted<'a>(bodies: &[Who], of: &dyn Fn(Id) -> Option<&'a Guard>) -> Vec<Unsafe> {
+    let one = |w: &Who| of(w.body)?.parts_off(w);
+    bodies.iter().filter_map(one).collect()
+}
+
+/// Refused when `guards` part one of `bodies` so: several acts together are not asked what opens them again.
+pub fn parts_nobody(
+    bodies: &[Who],
+    (guard, by_class): (&Guard, &BTreeMap<Size, Guard>),
+    classes: &BTreeMap<Id, Size>,
+) -> R<()> {
+    let of = |body| of_class(guard, by_class, classes, body);
+    let parted = parted(bodies, &of).into_iter().map(|u| (u, None));
+    verdict(&parted.collect::<Vec<_>>())
+}
+
+/// Those of `found`, and of who is [`parted`], that may not stay, each with why none of `openers` lets it: one that would be shut in may, when it
+/// walks to where such an act is done with the way shut and `opens` lets it do it.
+fn stuck<'a>(
+    mut found: Vec<Unsafe>,
+    bodies: &[Who],
+    guard: &dyn Fn(Id) -> Option<&'a Guard>,
+    openers: &[Opener],
+    opens: &dyn Fn(Id, &Opener) -> Result<(), String>,
+) -> Vec<(Unsafe, Option<String>)> {
+    found.extend(parted(bodies, guard));
+    let mut stuck = Vec::new();
+    for u in found {
+        let who = bodies.iter().find(|w| w.soul == u.soul);
+        let (Some(w), true) = (who, u.name == CUTS_OFF && !openers.is_empty()) else {
+            stuck.push((u, None));
+            continue;
+        };
+        let walks = |o: &&Opener| {
+            let near = form_runner::APPROACH_REACH / 1000;
+            guard(w.body).is_some_and(|g| o.at.iter().all(|p| g.walks_to(w, *p, near)))
+        };
+        let mut why = Some(format!(
+            "it couldn't get to where `{}` is done",
+            openers[0].form
+        ));
+        for o in openers.iter().filter(walks) {
+            match opens(w.body, o) {
+                Ok(()) => why = None,
+                Err(no) => {
+                    let no = no.split("; next:").next().unwrap_or_default();
+                    let no = match no.strip_prefix("you hold ") {
+                        Some(what) => format!("it holds {what}"),
+                        None => no.to_owned(),
+                    };
+                    why = Some(match no.is_empty() {
+                        true => "it couldn't open it again from there".to_owned(),
+                        false => format!("it couldn't do `{}` ({no})", o.form),
+                    });
+                }
+            }
+            if why.is_none() {
+                break;
+            }
+        }
+        if why.is_some() {
+            stuck.push((u, why));
+        }
+    }
+    stuck
+}
+
+/// The guard on what an act changes of what stands, whom it judges, and what opens it again.
 pub struct Judged {
     pub guard: Guard,
     pub by_class: BTreeMap<Size, Guard>,
     pub souls: Vec<Who>,
+    pub openers: Vec<Opener>,
+}
+
+/// Off the clock: refused for the first of `found` that is stuck however the acts that open it again stand to it.
+pub fn stays(
+    found: Vec<Unsafe>,
+    bodies: &[Who],
+    (guard, by_class): (&Guard, &BTreeMap<Size, Guard>),
+    classes: &BTreeMap<Id, Size>,
+    openers: &[Opener],
+) -> R<()> {
+    let of = |body| of_class(guard, by_class, classes, body);
+    verdict(&stuck(found, bodies, &of, openers, &|_, _| Ok(())))
+}
+
+/// The guard that judges `body`.
+fn of_class<'a>(
+    guard: &'a Guard,
+    by_class: &'a BTreeMap<Size, Guard>,
+    classes: &BTreeMap<Id, Size>,
+    body: Id,
+) -> Option<&'a Guard> {
+    match classes.get(&body) {
+        None | Some(Size::Standard) => Some(guard),
+        Some(size) => by_class.get(size),
+    }
 }
 
 impl Judged {
@@ -474,7 +696,7 @@ impl Judged {
     pub fn of(
         copy: &Replica,
         town: &mut buildsafe::TownCopy,
-        kinds: &BTreeMap<String, Kind>,
+        (kinds, entries): (&BTreeMap<String, Kind>, &Json),
         (moving, classes): (&[Who], &BTreeMap<Id, Size>),
         effects: &[Effect],
     ) -> R<Option<Judged>> {
@@ -499,31 +721,49 @@ impl Judged {
                 name: "edit.unsafe-check",
                 detail,
             })?;
-        verdict(&found)?;
+        let openers = openers(copy, entries, effects)?;
+        stays(found, &bodies, (&guard, &by_class), classes, &openers)?;
         Ok(Some(Judged {
             guard,
             by_class,
             souls,
+            openers,
         }))
     }
 
-    /// The same for the bodies as they stand now.
-    pub fn still(&self, b: &crate::bodies::Bodies) -> R<()> {
+    /// The same for the bodies as they stand now, and whether those it would shut in may open it (`opens`).
+    pub fn still(
+        &self,
+        b: &crate::bodies::Bodies,
+        opens: &dyn Fn(Id, &Opener) -> Result<(), String>,
+    ) -> R<()> {
         let bodies = buildsafe::judged(self.souls.clone(), &buildsafe::moving(b));
-        let found = safety::judge_by_class(&self.guard, &self.by_class, &b.classes(), &bodies);
-        verdict(&found.map_err(|u| Refusal {
+        let classes = b.classes();
+        let found = safety::judge_by_class(&self.guard, &self.by_class, &classes, &bodies);
+        let found = found.map_err(|u| Refusal {
             name: safety::CLASS_UNCHECKED,
             detail: u.to_string(),
-        })?)
+        })?;
+        let of = |body| of_class(&self.guard, &self.by_class, &classes, body);
+        verdict(&stuck(found, &bodies, &of, &self.openers, opens))
     }
 }
 
-/// The refusal for the first of `found`, by the name an edit's has: who is in the way, and what to do.
-pub fn verdict(found: &[replica::edit::Unsafe]) -> R<()> {
-    let Some(first) = found.first() else {
+/// The refusal for the first of `found`, by the name an edit's has: who is in the way, why it couldn't open it again, and
+/// what to do.
+fn verdict(found: &[(Unsafe, Option<String>)]) -> R<()> {
+    let Some((first, stuck)) = found.first() else {
         return Ok(());
     };
     let soul = show(first.soul);
+    if let Some(why) = stuck {
+        return Err(Refusal {
+            name: first.name,
+            detail: format!(
+                "it would shut Soul {soul} in: {why}; nothing changed; next: ask again once {soul} is out"
+            ),
+        });
+    }
     let why = match first.name {
         "edit.would-bury" => {
             format!("Soul {soul} stands where it would close, or on what would go")

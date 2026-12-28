@@ -103,6 +103,12 @@ pub const REACH: i64 = 1_200;
 /// How high above its slot's point a seated or lying body reaches, mm: a new box that meets this span over the slot
 /// fills what it sits or lies in.
 pub const SEATED: i64 = 1_000;
+/// How high over the ground, and how far under it on a slope, a hand gets to a thing's point, mm ([`Guard::walks_to`]).
+const HAND_HIGH: i64 = 2_000;
+const HAND_LOW: i64 = 500;
+/// Twice the ground, mm², that a piece has at least for its loss to count ([`Guard::parts_off`]): a quarter of a metre
+/// square, so not a sliver behind a new box.
+const ROOM: i128 = 500_000;
 /// How far from a box the change newly stands a thing's origin may lie and still have its free places' stand points
 /// judged, mm (#8544): a stand point lies within about a metre of its thing, and a box covers or closes off ground
 /// within a body's width of it. Bounds the work: only the things near the change are read.
@@ -234,6 +240,30 @@ impl Footing for OnSide<'_> {
 }
 
 impl Side {
+    /// The parts of this side's ground that `w` is on, or would rise onto; those at the ends of the link it is on. `places`
+    /// is where things stand, `rises` this side's.
+    fn parts_of(&self, places: &BTreeMap<Id, (Id, Vec3)>, rises: &Rises, w: &Who) -> Vec<u32> {
+        let (map, frame) = (&self.map, w.pose.frame);
+        let parts = &self.parts[usize::from(w.has & ALL)];
+        let part = |q: &u32| parts[*q as usize];
+        if let Some(link) = w.crossing {
+            let ends = self.links.get(&link);
+            return ends.map_or(Vec::new(), |(_, ends)| ends.iter().map(part).collect());
+        }
+        let spot = match (frame.slot, &w.rise) {
+            (Some(_), Some(r)) => {
+                let end = rises.end(r, w.has, || self.rise_end(r, w.has));
+                end.and_then(|e| map.spot_near(r.here.floor, e.to, AT_EDGE))
+            }
+            (Some(_), None) => {
+                let on = places.get(&frame.node);
+                on.and_then(|&(patch, p)| map.spot_near(patch, p, REACH))
+            }
+            (None, _) => map.spot_near(frame.node, w.pose.position, AT_EDGE),
+        };
+        spot.iter().map(|s| part(&s.piece)).collect()
+    }
+
     /// Where the rise `r` of a body with abilities `has` ends on this side, by the world's own rule ([`find_rise`]) with no
     /// other body in its way: bodies move on, the ground does not. None: it has no way out of its place.
     fn rise_end(&self, r: &Rise, has: Mask) -> Option<End> {
@@ -968,6 +998,76 @@ impl Guard {
         let s = self.sides.as_ref()?;
         let spot = s.after.map.spot_near(floor, at, AT_EDGE)?;
         Some(s.after.out(spot, has))
+    }
+
+    /// Whether body `w`, from where it is or rises to, may walk to within `near` mm (across the ground) of `at` (µm, the
+    /// open ground's frame) once the change is made, where a hand gets to it from the ground. Lookups only.
+    pub fn walks_to(&self, w: &Who, at: Vec3, near: i64) -> bool {
+        let Some(s) = self.sides.as_ref() else {
+            return false;
+        };
+        let (map, parts) = (&s.after.map, &s.after.parts[usize::from(w.has & ALL)]);
+        let from = s.after.parts_of(&s.places, &s.rises, w);
+        // A body that would be shut in has few pieces left to it.
+        (0..parts.len() as u32)
+            .filter(|&q| from.contains(&parts[q as usize]))
+            .any(|q| {
+                let node = map.patch_of(q).node;
+                let floor = map.is_floor(node);
+                let Some(p) = (if floor { map.local(node, at) } else { Some(at) }) else {
+                    return false;
+                };
+                let low = map
+                    .piece(q)
+                    .vertices
+                    .first()
+                    .map_or(0, |v| i64::from(v[1]) * 1000);
+                let land = s.after.tops.as_ref().filter(|_| !floor);
+                let foot = land.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(low);
+                (-HAND_LOW * 1000..=HAND_HIGH * 1000).contains(&(p.y - foot))
+                    && map.off_piece(q, [p.x / 1000, p.z / 1000]) <= near
+            })
+    }
+
+    /// The refusal of body `w`, that had no way out before the change, when the change takes ground from it that it could
+    /// walk to and that still is ground: [`Guard::judge`] passes it. Lookups only.
+    pub fn parts_off(&self, w: &Who) -> Option<Unsafe> {
+        let s = self.sides.as_ref()?;
+        let m = usize::from(w.has & ALL);
+        let was = s.before.parts_of(&s.places, &s.before.map.rises, w);
+        if was.is_empty() || s.before.main[m].is_some_and(|main| was.contains(&main)) {
+            return None;
+        }
+        let now = s.after.parts_of(&s.places, &s.rises, w);
+        // Only pieces where it could walk are looked at: a body with no way out had few.
+        let before = &s.before.parts[m];
+        let there = |q: &u32| was.contains(&before[*q as usize]);
+        let patch = |map: &Map, q: u32| (map.patch_of(q).node, map.patch_of(q).square);
+        let patches: BTreeSet<_> = (0..before.len() as u32)
+            .filter(there)
+            .map(|q| patch(&s.before.map, q))
+            .collect();
+        let map = &s.after.map;
+        let lost = (0..map.counts().0 as u32).any(|q| {
+            let at = patch(map, q);
+            !now.contains(&s.after.parts[m][q as usize])
+                && patches.contains(&at)
+                && area2(map, q) >= ROOM
+                && map.standing(q).into_iter().any(|p| {
+                    let p = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                    let spot = s.before.map.spot_near(at.0, p, AT_EDGE);
+                    spot.is_some_and(|b| there(&b.piece))
+                })
+        });
+        lost.then(|| Unsafe {
+            name: CUTS_OFF,
+            soul: w.soul,
+            node: w.pose.frame.node,
+            at: w.pose.position,
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        })
     }
 
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see

@@ -33,6 +33,9 @@ enum One {
 struct Shared {
     maps: Option<buildsafe::PreparedMaps>,
     guard: Option<(Guard, BTreeMap<Size, Guard>)>,
+    /// What opens again what one alone shuts (#11564), and whether one of them changes what stands.
+    openers: Vec<crate::follows::Opener>,
+    shapes: bool,
 }
 
 /// Several that were not written in this tick.
@@ -221,6 +224,7 @@ pub(super) fn check(
         let said = ("several", check_jobs::HELD);
         let shared: R<Shared> = on.jobs.on_town(town, said, |town| {
             let p = Arc::new(numbered(header, copy.version(), &mut effects)?);
+            let (mut openers, one_shapes) = (Vec::new(), stand.iter().any(shapes));
             let guard = match town.on(copy, ground, false) {
                 Some(t) if judged => {
                     let (tree, known) = (copy.tree(), Known::of(t));
@@ -248,8 +252,18 @@ pub(super) fn check(
                         detail,
                     })?;
                     match stand.len() {
-                        1 => crate::follows::verdict(&found)?,
-                        _ => crate::setdown::part_verdict(&found).map_err(|r| r.reason)?,
+                        1 => {
+                            openers = crate::follows::openers(copy, on.entries, &stand[0].3)?;
+                            let guards = (&guard, &by_class);
+                            crate::follows::stays(found, &bodies, guards, classes, &openers)?;
+                        }
+                        _ => {
+                            crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+                            if one_shapes {
+                                let guards = (&guard, &by_class);
+                                crate::follows::parts_nobody(&bodies, guards, classes)?;
+                            }
+                        }
                     }
                     Some((guard, by_class))
                 }
@@ -258,7 +272,12 @@ pub(super) fn check(
             let movers = &on.snapshot.movers;
             let made = || buildsafe::PreparedMaps::prepare_part(copy, p, source, movers);
             let maps = new_map.then(made).transpose().map_err(plain)?;
-            Ok(Shared { maps, guard })
+            Ok(Shared {
+                maps,
+                guard,
+                openers,
+                shapes: one_shapes,
+            })
         });
         match shared {
             Ok(shared) => {
@@ -331,12 +350,18 @@ impl Clock {
                 self.set_down.push((id, Ok((*c, shared.maps))));
             }
             Some(One::Held(id)) => {
-                let Shared { mut maps, guard } = shared;
+                let Shared {
+                    mut maps,
+                    guard,
+                    openers,
+                    ..
+                } = shared;
                 if let (Some(maps), Some((guard, by_class))) = (&mut maps, guard) {
                     let judged = crate::follows::Judged {
                         guard,
                         by_class,
                         souls,
+                        openers,
                     };
                     maps.standing = Some(Box::new(judged));
                 }
@@ -570,6 +595,9 @@ impl Clock {
                 detail: u.to_string(),
             })?;
             crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+            if shared.shapes {
+                crate::follows::parts_nobody(&bodies, (guard, by_class), &classes)?;
+            }
         }
         let (replica, structure) = (&mut self.replica, &self.structure);
         for (e, n) in effects.iter_mut().zip(replica.version()..) {

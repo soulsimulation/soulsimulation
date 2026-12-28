@@ -175,9 +175,18 @@ floors that are there only while a state of the thing has a value.
 - **Nobody is caught.** An act that would bury a Soul, take the floor from under one or leave one no way out is refused
   (`edit.would-bury`, `edit.would-cut-off`, `edit.in-use`, with the Soul's name) and nothing changes; so is one that would
   take the floor or the box from under a thing that lies on it (`something-on-it`). A Soul has a way out while it
-  can walk to the largest open ground: a drawbridge stays down while somebody is on an island or in a castle that has no
-  other way off. An edit is refused in the same way. A
-  timer refused so asks again by itself, after 2 s at first and a minute at most.
+  can walk to the largest open ground: a drawbridge stays down while somebody is on an island that has no other way off.
+  An edit is refused in the same way. A timer refused so asks again by itself, after 2 s at first and a minute at most.
+- **Who can open it again may be shut in**, by an act or a timer: a castle's gate shuts at night with its people inside.
+  Each Soul inside, asleep or awake, is judged alone. It may stay when the thing has a form with `"starts": "act"` that
+  brings back what stands now with plain `set`s, when it can walk, with the way shut, to every point where that form's walks
+  and moves are done (0.6 m at most), and when `who` and `needs` let it (what it holds as a key, too; that it holds
+  something it could put down doesn't count). Else the refusal says what it lacks: that it couldn't do `unbolt`, as it
+  holds no `mine:key`. So give a gate its winch on the inside. A form with no walk, no move and no `within_reach` is done from
+  anywhere. A Soul in there is asked the same at every further shutting that takes ground from it, so a cell's door doesn't
+  shut on it when only the castle's gate opens from inside. Nor does a cell shut from inside while somebody else is
+  shut in the yard who couldn't open it: the castle's winch may be in there. The world asks as it shuts, and not again when the key is given
+  away, a crate is put before the winch or an edit walls it off.
 - What a form of the thing can't do: start itself again by timer sooner than every 2 s when it sets such a state.
 - Not with a `building`, `roams`, `vehicle` or `ride` section, with `deck`, `border` or `doorway`, for a thing that can be
   carried, or where a stair or a ladder ends on such a floor. What should open for whoever walks through it, or for some

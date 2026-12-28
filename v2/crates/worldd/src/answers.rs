@@ -11865,7 +11865,10 @@ impl Clock {
             let mut effects = Vec::new();
             if checked.is_ok() {
                 let still = |maps: &buildsafe::PreparedMaps| match (&maps.standing, &self.bodies) {
-                    (Some(j), Some(b)) => j.still(b),
+                    (Some(j), Some(b)) => j.still(b, &|body, by| {
+                        let world = (self.replica.tree(), Some(b), &h.first[..]);
+                        self.forms.opens(world, id, body, by, now)
+                    }),
                     _ => Ok(()),
                 };
                 let standing = checked.iter().flatten().try_for_each(still);
@@ -17312,7 +17315,11 @@ fn edit_checker(
                                     // What it changes of what stands is judged first (#11564): who is in the way is
                                     // named, and no map is cut for it.
                                     crate::follows::Judged::of(
-                                        &copy, &mut town, &kinds, of, &effects,
+                                        &copy,
+                                        &mut town,
+                                        (&kinds, &entries),
+                                        of,
+                                        &effects,
                                     )
                                     .and_then(|standing| {
                                         let p = part_of(copy.header(), &effects)?;

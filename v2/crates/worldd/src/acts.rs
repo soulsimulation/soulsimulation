@@ -10073,6 +10073,44 @@ impl Acts {
         r
     }
 
+    /// Whether `body` may do the act that opens again what `out`, act `intent`'s, shuts (#11564), once `out` is written; else
+    /// why not, in no words where whoever is told may not be told of `body`.
+    pub fn opens(
+        &self,
+        world: (&Tree, Option<&Bodies>, &[Effect]),
+        intent: Id,
+        body: Id,
+        by: &crate::follows::Opener,
+        now: Micros,
+    ) -> Result<(), String> {
+        let told = (self.closed).tells_of(world.0, body, self.forms.asker(intent));
+        self.may_open(world, body, by, now)
+            .map_err(|why| if told { why } else { String::new() })
+    }
+
+    fn may_open(
+        &self,
+        (tree, bodies, out): (&Tree, Option<&Bodies>, &[Effect]),
+        body: Id,
+        by: &crate::follows::Opener,
+        now: Micros,
+    ) -> Result<(), String> {
+        let node = by.node;
+        if !self.tells_of(tree, node, body) {
+            return Err("it is kept from it".into());
+        }
+        let entry = (tree.handle(node).and_then(|h| tree.node(h)))
+            .and_then(|n| entry_in(&self.kinds, tree, &n))
+            .ok_or("it is gone")?;
+        let nobody = BTreeMap::<Id, BTreeSet<Id>>::new();
+        self.forms
+            .may_or_linking(tree, &nobody, &|_| None, body, node, &entry, &by.form)
+            .map_err(|r| r.detail)?;
+        let world = (tree, bodies, Entries::of(&self.kinds, &self.closed), out);
+        crate::needs::once_written(world, body, node, (&entry, &by.form), now)
+            .map_err(|t| t.refusal.detail)
+    }
+
     /// Timer `t`'s run ended as `how`: refused for who or what stands or lies where its thing would, it is set again a
     /// while later (#11564), as nobody else asks for it.
     fn timer_over(&mut self, tree: &Tree, t: Timer, how: &str, now: Micros) {
