@@ -424,7 +424,7 @@ pub(super) fn goes_up_beside(
                 .filter(|k| in_slot(t, site, *k).is_some())
                 .count();
             if now != set {
-                eprintln!("{tag}: {s} s {now} of {of} set");
+                let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");
                 longest = longest.max((tick - last) * TICK_US / 1_000_000);
                 (set, last) = (now, tick);
             }
