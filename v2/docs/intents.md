@@ -233,7 +233,7 @@ prove interrupted pending operations or crash replay.
     posture in progress ends (never half seated). A walk replaces it at any point: in the run's walk the walk's
     claim on the legs ends the run (`claim-taken`); in a hand move the run is left (`left`) at that move's next phase
     end, its contact or its end, never mid-contact, and the walk goes on (an effect landed at the contact stays; 0.134
-    I4). Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
+    I4); work of the hands a form repeats for a while (`for_s`) is left at once, in any phase. Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
     as the walk goes on, and both end by their own receipts (#4171). A walk whose legs a newer claim takes ends `claim-taken`:
     a newer move of its Soul's (a jump, a bow), or any other driver the controller lets cancel it. `form-running` is left only for a run of another actor (#4187).
     An answer's frame `{1: version, 2: answer}` may carry one optional field, 3: where the act's time went, in µs
