@@ -1920,6 +1920,15 @@ fn stopped_on_the_way(at: Vec3, goal: [i64; 2]) -> bool {
     sim::reach::flat(goal, [at.x, at.z]) > near
 }
 
+/// Where a carrier that waited for its place (#8776) takes it, from the front, which stands at `here`: where it was to be,
+/// `kept`; with a front stopped on the way of its turn to `goal`, as the load is headed now, `headed` (#11678).
+fn waited_place(here: Vec3, goal: Option<[i64; 2]>, kept: [i64; 2], headed: [i64; 2]) -> [i64; 2] {
+    match goal {
+        Some(goal) if stopped_on_the_way(here, goal) => headed,
+        _ => kept,
+    }
+}
+
 /// One join can lead several walks. Reuse its Follow only on the same leg.
 /// A turn finishes where the leader actually stopped, even short of the goal.
 fn keep_leg(prior: engine::Led, next: engine::Led, turned: bool, going: bool) -> bool {
@@ -12940,13 +12949,8 @@ impl Clock {
                         let Some((_, here)) = b.pose(k.front) else {
                             continue;
                         };
-                        // Of a front that stopped on the way of its turn: its place as the load is headed now.
-                        let place = match k.led.turn {
-                            Some((goal, _)) if stopped_on_the_way(here, goal) => {
-                                engine::on_plan(k.place, k.heading)
-                            }
-                            _ => w.place,
-                        };
+                        let headed = engine::on_plan(k.place, k.heading);
+                        let place = waited_place(here, k.led.turn.map(|t| t.0), w.place, headed);
                         let to = here.plus(Vec3::new(place[0], 0, place[1]));
                         // Where a body is could not be read: it waits, and is asked again next tick.
                         // A body in the way of the load stops it as well as one in its own way.
@@ -18230,6 +18234,19 @@ mod read_back_tests {
 
     /// FOR-FABLE 8: a restart reads no body row on a link. A body's row on the ground, then its rows up a stair (one
     /// well formed, one not), stand it where the ground row has it.
+    /// #11678: a carrier that waited goes to where it was to be, also at the end of a turn whose front stands as near its
+    /// goal as a walk is done from. With the front stopped farther off it takes its place as the load is headed then.
+    #[test]
+    fn i11678_a_carrier_that_waited_goes_round_no_front_that_stopped_on_its_way() {
+        let (kept, headed) = ([-3_000_000, 0], [0, -3_000_000]);
+        let goal = Some([4_000_000, 0]);
+        let place = |x, goal| super::waited_place(Vec3::new(x, 0, 0), goal, kept, headed);
+        assert_eq!(place(4_000_000, goal), kept, "at its goal");
+        assert_eq!(place(3_600_000, goal), kept, "a walk done short of it");
+        assert_eq!(place(3_599_000, goal), headed, "stopped on the way");
+        assert_eq!(place(0, None), kept, "no turn");
+    }
+
     #[test]
     fn a_restart_stands_a_body_where_its_last_row_off_a_link_has_it() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();

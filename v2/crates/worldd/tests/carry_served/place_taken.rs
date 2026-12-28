@@ -300,124 +300,49 @@ async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
     assert_eq!(open_follows(&dir), 0, "no follow left open");
 }
 
-/// Two who hold the beam on open ground, and whoever else is there.
-struct Open {
-    dir: PathBuf,
-    served: Served,
-    souls: Vec<Soul>,
-    ground: Id,
-    carry: Id,
-    /// The bodies of its front and its back.
-    bodies: [Id; 2],
-}
-
-/// `n` Souls, the first two with the beam lifted and carried clear of the others lying there.
-async fn on_open_ground(tag: &str, n: u64) -> Open {
-    let d = scratch(tag);
-    let facts = world(&d);
-    let socket = d.join("s");
-    let (dir, ids, served) = seed_and_serve(&d, &facts, (44, -18), &socket, n);
-    served.line("listening ", 180);
-    let im = import_eden::load(&facts).unwrap();
-    let (ground, beam) = (im.nodes["ground"], im.nodes["yard-beam-4"]);
-    let lineage = im.nodes["world"].scope();
-    let (url, tokens) = gateway(&socket, &ids).await;
-    let mut souls = Vec::new();
-    for (id, token) in ids.iter().zip(&tokens) {
-        souls.push(Soul::connect(&url, *id, lineage, token).await);
-    }
-    let entry = construction("rack_beam.json");
-    let [a, b, ..] = souls.as_mut_slice() else {
-        unreachable!("two carry")
-    };
-    let carry = gather(a, b, &dir, ground, beam, &entry, beam_at(), true).await;
-    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
-        .await
-        .expect("lifted");
-    let bodies = [body_of(&dir, ids[0]), body_of(&dir, ids[1])];
-    let [_, front] = Load::of(&entry).unwrap().places();
-    let away = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
-    a.act("eden:walk", ground, point(spot(away, front, true)))
-        .await
-        .expect("the front walks to the open ground");
-    still(&dir, &bodies).await;
-    Open {
-        dir,
-        served,
-        souls,
-        ground,
-        carry,
-        bodies,
-    }
-}
-
-impl Open {
-    /// Where the front and the back stand.
-    fn ends(&self) -> [Vec3; 2] {
-        let at = stood(&self.dir);
-        [at[&self.bodies[0]], at[&self.bodies[1]]]
-    }
-
-    /// Its front sets out `far` µm along x, to be headed along x there.
-    async fn sets_out(&mut self, far: i64) {
-        let [front, _] = self.ends();
-        let mut turned = point(Vec3::new(front.x + far, 0, front.z));
-        turned.insert(3, Value::Array(vec![int(M), int(0)]));
-        self.souls[0].send("eden:walk", self.ground, turned).await;
-    }
-
-    /// Both stand. The load has turned from `first` about as far as the front has gone of its `far` µm, and no further.
-    async fn turned_as_far_as_it_went(&self, first: [Vec3; 2], far: i64) {
-        still(&self.dir, &self.bodies).await;
-        let last = self.ends();
-        let headed =
-            |[f, b]: [Vec3; 2]| ((f.z - b.z) as f64).atan2((f.x - b.x) as f64).to_degrees();
-        let by = |to: f64| ((to - headed(first) + 540.0).rem_euclid(360.0) - 180.0).abs();
-        let share = gap(last[0], first[0]) as f64 / far as f64;
-        let (whole, did) = (by(0.0), by(headed(last)));
-        println!(
-            "#11678: stopped after {share:.2} of its way, turned {did:.0} of {whole:.0} degrees"
-        );
-        assert!(
-            whole > 60.0 && share < 0.8,
-            "SETUP: a turn, and a stop on the way"
-        );
-        assert!(
-            did < whole * share + 12.0,
-            "turned {did} of {whole} degrees"
-        );
-    }
-
-    /// The crew sets its load down and leaves; its carry never broke off.
-    async fn sets_down(mut self) {
-        self.souls[0]
-            .act("carry:set-down", self.carry, BTreeMap::new())
-            .await
-            .expect("the carry still held: set down");
-        for s in &mut self.souls[..2] {
-            s.act("activity:leave", self.carry, BTreeMap::new())
-                .await
-                .expect("each carrier leaves");
-        }
-        drop(self.served);
-        assert!(broke(&self.dir).is_empty(), "{:?}", broke(&self.dir));
-    }
-}
-
 /// #11678: the front of a crew that turns as it walks is stopped by its own Soul part of the way there. The load stays headed
 /// as it is then. Before, the back carrier went on round the front where that one stood, through the whole turn of the walk,
 /// a way that nobody had looked at.
 #[tokio::test(flavor = "multi_thread")]
 async fn i11678_a_walk_stopped_on_its_way_turns_the_load_no_further() {
-    let mut o = on_open_ground("c11678", 2).await;
-    let (first, far) = (o.ends(), 4 * M);
-    o.sets_out(far).await;
+    let d = scratch("c11678");
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (44, -18), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, beam) = (im.nodes["ground"], im.nodes["yard-beam-4"]);
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let entry = construction("rack_beam.json");
+    let carry = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
+    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("lifted");
+    let (fb, bb) = (body_of(&dir, souls[0]), body_of(&dir, souls[1]));
+    let [_, front] = Load::of(&entry).unwrap().places();
+    let away = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
+    a.act("eden:walk", ground, point(spot(away, front, true)))
+        .await
+        .expect("the front walks to the open ground");
+    still(&dir, &[fb, bb]).await;
+    let headed = |at: &BTreeMap<Id, Vec3>| {
+        let (f, b) = (at[&fb], at[&bb]);
+        ((f.z - b.z) as f64).atan2((f.x - b.x) as f64).to_degrees()
+    };
+    let first = stood(&dir);
+    let far = 4 * M;
+    // A quarter turn on the way: headed along x where it is sent.
+    let mut turned = point(Vec3::new(first[&fb].x + far, 0, first[&fb].z));
+    turned.insert(3, Value::Array(vec![int(M), int(0)]));
+    a.send("eden:walk", ground, turned).await;
     let t0 = Instant::now();
-    while gap(o.ends()[0], first[0]) < M / 2 {
+    while gap(stood(&dir)[&fb], first[&fb]) < M / 2 {
         assert!(t0.elapsed() < Duration::from_secs(20), "the front walks");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let a = &mut o.souls[0];
     let walk = a.sequence;
     a.sequence += 1;
     let stop = Intent {
@@ -427,8 +352,8 @@ async fn i11678_a_walk_stopped_on_its_way_turns_the_load_no_further() {
         parameters: BTreeMap::new(),
         sequence: a.sequence,
         basis: Version {
-            lineage: a.lineage,
-            zone: Id::new(a.lineage, 0).unwrap(),
+            lineage,
+            zone: Id::new(lineage, 0).unwrap(),
             epoch: 1,
             sequence: 0,
         }
@@ -442,53 +367,28 @@ async fn i11678_a_walk_stopped_on_its_way_turns_the_load_no_further() {
     };
     put(&mut a.ws, encode(&stop.to_value()).unwrap()).await;
     a.answer().await.expect("its walk is stopped");
-    o.turned_as_far_as_it_went(first, far).await;
-    o.sets_down().await;
-}
-
-/// #11678: a third Soul stands where the back carrier comes by on such a walk. It stops there, and so the front does, part of
-/// the way. When that Soul has gone, the back carrier takes its place as the load is headed then. Before, it was given the
-/// place it would have had at the end of the walk, and went round the standing front to it.
-#[tokio::test(flavor = "multi_thread")]
-async fn i11678_a_back_held_up_on_the_way_takes_its_place_as_the_load_is_headed() {
-    let mut o = on_open_ground("c11678b", 3).await;
-    let (first, far) = (o.ends(), 4 * M);
-    // Six tenths of the way on: the front so far along x, the load so far turned.
-    let [front, back] = first;
-    let span = gap(front, back);
-    let h = [
-        ((front.x - back.x) as f64) * 0.4 + span as f64 * 0.6,
-        ((front.z - back.z) as f64) * 0.4,
-    ];
-    let long = h[0].hypot(h[1]);
-    let on = |v: f64| (v * span as f64 / long) as i64;
-    let taken = Vec3::new(front.x + far * 6 / 10 - on(h[0]), 0, front.z - on(h[1]));
-    o.souls[2]
-        .act("eden:walk", o.ground, point(taken))
+    still(&dir, &[fb, bb]).await;
+    let last = stood(&dir);
+    let share = gap(last[&fb], first[&fb]) as f64 / far as f64;
+    let by = |to: f64| (to - headed(&first) + 540.0).rem_euclid(360.0) - 180.0;
+    let (whole, did) = (by(0.0).abs(), by(headed(&last)).abs());
+    println!("#11678: stopped after {share:.2} of its way, turned {did:.0} of {whole:.0} degrees");
+    assert!(
+        whole > 60.0 && share < 0.7,
+        "SETUP: a turn, and a stop on the way"
+    );
+    assert!(
+        did < whole * share + 12.0,
+        "turned {did} of {whole} degrees"
+    );
+    a.act("carry:set-down", carry, BTreeMap::new())
         .await
-        .expect("the third Soul stands where the back comes by");
-    o.sets_out(far).await;
-    let t0 = Instant::now();
-    let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
-    let ended = |ends: &[(i64, String)]| ends.iter().any(|e| unreached.contains(&e.1.as_str()));
-    while !ended(&follow_ends(&o.dir, o.bodies[1])) {
-        assert!(
-            t0.elapsed() < Duration::from_secs(30),
-            "the back carrier's follow has not ended by name: {:?}",
-            follow_ends(&o.dir, o.bodies[1])
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        .expect("the carry still held: set down");
+    for s in [&mut a, &mut b] {
+        s.act("activity:leave", carry, BTreeMap::new())
+            .await
+            .expect("each carrier leaves");
     }
-    println!("#11678: {:?}", follow_ends(&o.dir, o.bodies[1]));
-    still(&o.dir, &o.bodies).await;
-    let away = point(Vec3::new(taken.x - 4 * M, 0, taken.z - 4 * M));
-    o.souls[2]
-        .act("eden:walk", o.ground, away)
-        .await
-        .expect("the third Soul walks away");
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    o.turned_as_far_as_it_went(first, far).await;
-    let at = o.ends();
-    assert!(gap(at[0], at[1]) > span - 150_000, "it took its place");
-    o.sets_down().await;
+    drop(served);
+    assert!(broke(&dir).is_empty(), "{:?}", broke(&dir));
 }
