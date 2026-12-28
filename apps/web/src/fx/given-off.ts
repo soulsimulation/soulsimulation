@@ -131,7 +131,7 @@ export class GivenOffLayer {
   data = new Float32Array(TEXELS * 4 * COLUMNS);
   private texture = new THREE.DataTexture(this.data, TEXELS * COLUMNS, 1, THREE.RGBAFormat, THREE.FloatType);
   private rows = 0; private steps = 0; private nextLook = 0;
-  private below = new GivenOffBelow();
+  private below = new GivenOffBelow(); private renderer: THREE.WebGLRenderer | null = null;
   private laid = false;
   private things: () => THREE.Object3D | null; private floor: (x: number, z: number) => number | null;
   private phone: () => boolean; private still: () => boolean; private clock: () => number | bigint | null; private day: () => number;
@@ -149,22 +149,22 @@ export class GivenOffLayer {
     p.castShadow = p.receiveShadow = false; p.raycast = () => {}; p.userData.cameraTransparent = true; p.userData.noRainCover = true;
     p.onBeforeRender = (renderer, _scene, camera) => {
       const to = renderer.getRenderTarget(); if (to) size.set(to.width, to.height); else renderer.getDrawingBufferSize(size);
-      this.fit(camera, size.x, size.y); this.look(renderer);
+      this.fit(camera, size.x, size.y); this.renderer = renderer;
     };
   }
   /** How much is drawn: things, rows and points. */
   get counts() { let rows = 0; for (const h of this.held.values()) rows += h.rows.length; return { things: this.held.size, rows, points: this.points.geometry.getAttribute('aSource')?.count ?? 0 }; }
 
-  /** One spot that drips and has not been looked under yet, or has moved, or was long ago: seldom, for each costs a small drawing. */
-  private look(renderer: THREE.WebGLRenderer) {
-    if (this.steps < this.nextLook) return;
-    const things = this.things(); if (!things) return;
+  /** One spot that drips and has not been looked under yet, or has moved, or was long ago: seldom, for each costs a small drawing;
+   *  the new ones sooner, since their drops wait for it. Between two pictures, by the renderer the last one was made with. */
+  private look() {
+    const things = this.things(), { renderer } = this; if (!things || !renderer) return;
     let due: Under | null = null, late = 0;
-    for (const h of this.held.values()) if (h.shown) for (const u of h.under) if (u) {
+    for (const h of this.held.values()) if (h.shown) for (const [i, u] of h.under.entries()) if (u) {
       const d = this.data, o = u.row * TEXELS * 4, by = u.at < 0 ? 1e9 : Math.hypot(d[o] - u.x, d[o + 1] - u.y, d[o + 2] - u.z) > 0.1 ? 1e6 + this.steps - u.at : this.steps - u.at;
-      if (d[o + 3] > 0 && by > 900 && by > late) { late = by; due = u; }
+      if (h.given[i].amount > 0 && by > 900 && by > late) { late = by; due = u; }
     }
-    if (!due) return;
+    if (!due || (due.at >= 0 && this.steps < this.nextLook)) return;
     this.nextLook = this.steps + (this.phone() ? 30 : 8); const d = this.data, o = due.row * TEXELS * 4;
     due.at = this.steps; due.x = d[o]; due.y = d[o + 1]; due.z = d[o + 2];
     // as wide as it comes off, and what it is thrown and blown aside on its way down
@@ -195,8 +195,8 @@ export class GivenOffLayer {
     if (!rows.length) { this.drop(id); return; }
     const begun = Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
     const now = declaredState({ ...begun, ...state }, def.gives_off!.units);
-    if (JSON.stringify(was?.rows) !== JSON.stringify(rows)) this.laid = false;
-    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built, under: this.laid && was ? was.under : [] });
+    const same = JSON.stringify(was?.rows) === JSON.stringify(rows); if (!same) this.laid = false;
+    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built, under: same && was ? was.under : [] });
   }
   drop(id: string) { if (this.held.delete(id)) this.laid = false; }
   clear() { this.held.clear(); this.laid = false; this.points.visible = false; }
@@ -205,7 +205,7 @@ export class GivenOffLayer {
   step() {
     const us = this.held.size ? this.clock() : null;
     if (us === null) { this.points.visible = false; return; }
-    if (!this.laid) this.lay();
+    if (!this.laid) this.lay(); else if (this.steps % 2 === 0) this.look();
     const u = this.points.material.uniforms;
     u.uSecs.value = this.still() ? 0 : secondsOf(us); u.uDay.value = this.day();
     let wrote = false, any = false; const look = this.steps++ % 32 === 0;
@@ -227,9 +227,9 @@ export class GivenOffLayer {
   /** Which row of the texture is whose, and the points of each; the same whatever order the things came in. */
   private lay() {
     this.laid = true; let row = 0, tile = 0;
-    const kept: GivenOff[] = [];
+    const kept: GivenOff[] = [], taken = new Set<number>(); for (const h of this.held.values()) for (const u of h.under) if (u) taken.add(u.tile);   // what was looked under stays so when another comes
     for (const [, h] of [...this.held.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      h.last.fill(NaN); h.first = row; h.under = h.rows.map((r, i) => { if (r.like !== 'drops' || tile >= TILES) return null; const was = h.under[i], n = tile++; return was?.tile === n ? { ...was, row: row + i } : { x: 0, y: 0, z: 0, half: 1, at: -1, row: row + i, tile: n }; }); row += h.rows.length; kept.push(...h.given);
+      h.last.fill(NaN); h.first = row; h.under = h.rows.map((r, i) => { if (r.like !== 'drops') return null; const was = h.under[i]; if (was) return { ...was, row: row + i }; while (taken.has(tile)) tile++; if (tile >= TILES) return null; taken.add(tile); return { x: 0, y: 0, z: 0, half: 1, at: -1, row: row + i, tile }; }); row += h.rows.length; kept.push(...h.given);
     }
     if (row * TEXELS * 4 > this.data.length) {
       const high = 2 ** Math.ceil(Math.log2(row / COLUMNS)); this.data = new Float32Array(high * COLUMNS * TEXELS * 4); this.texture.dispose();
@@ -250,7 +250,8 @@ export class GivenOffLayer {
       const p = h.part[i], own = p ? p.role.matrixWorld : at, o = (h.first + i) * TEXELS * 4;
       const put = (k: number, x: number, y: number, z: number, w: number) => { d[o + k * 4] = x; d[o + k * 4 + 1] = y; d[o + k * 4 + 2] = z; d[o + k * 4 + 3] = w; };
       (p ? v.copy(p.at) : v.set(...g.from).multiplyScalar(0.001)).applyMatrix4(own);
-      const u = h.under[i], ground = u && u.at >= 0 ? low : foot, life = lifeOf(g, v.y - low); put(0, v.x, v.y, v.z, shown ? g.amount / 1000 : 0); m3.setFromMatrix4(own);
+      const u = h.under[i], ground = u && u.at >= 0 ? low : foot, life = lifeOf(g, v.y - low), waits = !!u && u.at < 0 && !!this.things(); // no drop is seen before it is known what stops it
+      put(0, v.x, v.y, v.z, shown && !waits ? g.amount / 1000 : 0); m3.setFromMatrix4(own);
       v.set(g.over[0] / 2000, 0, 0).applyMatrix3(m3); put(1, v.x, v.y, v.z, life);
       v.set(0, 0, g.over[1] / 2000).applyMatrix3(m3); put(2, v.x, v.y, v.z, g.size_mm / 1000 * scale);
       v.set(...g.out_mm_s).multiplyScalar(0.001).applyMatrix3(m3); put(3, v.x, v.y, v.z, g.rise_mm_s / 1000 * scale);

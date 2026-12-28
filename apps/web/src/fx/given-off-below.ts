@@ -44,21 +44,24 @@ function passes(o: THREE.Object3D): boolean {
 }
 export class GivenOffBelow {
   readonly target = new THREE.WebGLRenderTarget(SIDE * PX, SIDE * PX, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
-  private scene = new THREE.Scene(); private camera = new THREE.OrthographicCamera(); private hidden: THREE.Object3D[] = []; private colour = new THREE.Color();
+  private scene = new THREE.Scene(); private camera = new THREE.OrthographicCamera(); private hidden: THREE.Object3D[] = []; private hooked: [THREE.Object3D, THREE.Object3D['onBeforeRender']][] = []; private colour = new THREE.Color();
   constructor() { this.scene.matrixWorldAutoUpdate = false; this.scene.overrideMaterial = material; this.camera.rotation.x = -Math.PI / 2; this.camera.matrixWorldAutoUpdate = false; }
-  /** Draws tile `n`: what stands in `things` below (x, y, z), `half` m to each side. Their places are taken as they were last worked out. */
+  /** Draws tile `n`: what stands in `things` below (x, y, z), `half` m to each side. Their places are taken as they were last
+   *  worked out. Between two pictures, never inside one: what follows the camera of a picture (a hook on a mesh, a level of
+   *  detail, the counters) is then set by that picture's own camera again. The hooks themselves are not run for this one. */
   draw(renderer: THREE.WebGLRenderer, things: THREE.Object3D, n: number, x: number, y: number, z: number, half: number) {
     const c = this.camera, t = this.target, px = (n % SIDE) * PX, py = Math.floor(n / SIDE) * PX;
     c.left = c.bottom = -half; c.right = c.top = half; c.near = 0; c.far = DEEP; c.updateProjectionMatrix(); c.position.set(x, y, z); c.updateMatrixWorld(true);
     material.uniforms.uBox.value.set(x, z, half, y); t.viewport.set(px, py, PX, PX); t.scissor.set(px, py, PX, PX); t.scissorTest = true;
-    things.traverseVisible((o) => { if (passes(o)) this.hidden.push(o); }); for (const o of this.hidden) o.visible = false;
-    const was = renderer.getRenderTarget(), clears = renderer.autoClear, alpha = renderer.getClearAlpha(), shadows = renderer.shadowMap.autoUpdate; renderer.getClearColor(this.colour);
+    things.traverseVisible((o) => { if (passes(o)) this.hidden.push(o); else if (Object.hasOwn(o, 'onBeforeRender')) this.hooked.push([o, o.onBeforeRender]); });
+    for (const o of this.hidden) o.visible = false; for (const [o] of this.hooked) o.onBeforeRender = () => {};
+    const was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel(), alpha = renderer.getClearAlpha(), { autoClear } = renderer, { autoUpdate, needsUpdate } = renderer.shadowMap, xr = renderer.xr.enabled; renderer.getClearColor(this.colour);
     this.scene.children = [things];   // looked at, not moved: it stays where it is in the page's own scene
     try {
-      renderer.shadowMap.autoUpdate = false; renderer.autoClear = false; renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, true, false); renderer.render(this.scene, c);
+      renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false; renderer.autoClear = false; renderer.setRenderTarget(t); renderer.setClearColor(0, 0); renderer.clear(true, true, false); renderer.render(this.scene, c);
     } finally {
-      this.scene.children = []; renderer.setRenderTarget(was); renderer.setClearColor(this.colour, alpha); renderer.autoClear = clears; renderer.shadowMap.autoUpdate = shadows;
-      for (const o of this.hidden) o.visible = true; this.hidden.length = 0;
+      this.scene.children = []; renderer.setRenderTarget(was, face, level); renderer.setClearColor(this.colour, alpha); renderer.autoClear = autoClear; renderer.shadowMap.autoUpdate = autoUpdate; renderer.shadowMap.needsUpdate = needsUpdate; renderer.xr.enabled = xr;
+      for (const o of this.hidden) o.visible = true; for (const [o, hook] of this.hooked) o.onBeforeRender = hook; this.hidden.length = this.hooked.length = 0;
     }
   }
   dispose() { this.target.dispose(); }
