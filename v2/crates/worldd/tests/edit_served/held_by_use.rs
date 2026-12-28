@@ -43,26 +43,28 @@ impl Yard {
                 std::fs::copy(content.join(from), f.join(to)).unwrap();
             }
         }
-        let change = |file: PathBuf, section: &str, by: &dyn Fn(&mut Vec<(String, json::Value)>)| {
-            let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
-            let json::Value::Obj(o) = &mut e else {
-                panic!("an entry")
+        let change =
+            |file: PathBuf, section: &str, by: &dyn Fn(&mut Vec<(String, json::Value)>)| {
+                let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+                let json::Value::Obj(o) = &mut e else {
+                    panic!("an entry")
+                };
+                if !o.iter().any(|(k, _)| k == section) {
+                    o.push((section.into(), json::Value::Obj(Vec::new())));
+                }
+                let of = o.iter_mut().find(|(k, _)| k == section).unwrap();
+                let json::Value::Obj(of) = &mut of.1 else {
+                    panic!("a section")
+                };
+                by(of);
+                std::fs::write(&file, e.to_json()).unwrap();
             };
-            if !o.iter().any(|(k, _)| k == section) {
-                o.push((section.into(), json::Value::Obj(Vec::new())));
-            }
-            let of = o.iter_mut().find(|(k, _)| k == section).unwrap();
-            let json::Value::Obj(of) = &mut of.1 else {
-                panic!("a section")
-            };
-            by(of);
-            std::fs::write(&file, e.to_json()).unwrap();
-        };
         change(release.join("bench.json"), "slots", &|s| {
             s.retain(|(k, _)| k != "right");
         });
         change(old.join("chest.json"), "state", &|s| {
-            let field = r#"{"n": 62, "type": "int", "default": 1, "audience": {"rule": "everyone"}}"#;
+            let field =
+                r#"{"n": 62, "type": "int", "default": 1, "audience": {"rule": "everyone"}}"#;
             s.push(("gone_mm".into(), json::parse(field).unwrap()));
         });
         let facts = testworld::generate(1, 0).unwrap().text;
@@ -85,7 +87,11 @@ impl Yard {
         let mut maker = connect_socket(&socket);
         let mut placed = Vec::new();
         let mut planned = 0;
-        for (kind, x) in [("eden:bench", -36), ("eden:bench", -31), ("eden:chest", -26)] {
+        for (kind, x) in [
+            ("eden:bench", -36),
+            ("eden:bench", -31),
+            ("eden:chest", -26),
+        ] {
             let op = on_ground(&yard.w, &rules, kind, (x * M, 30 * M));
             // Planned at the version the world has by then, which is asked for by the first try.
             for sequence in 2 * placed.len() as u64 + 1.. {
@@ -221,7 +227,10 @@ fn a_seat_that_goes_waits_for_who_sits_in_it_and_comes_when_they_are_up() {
     let line = served.line("worldd: entries.slot-removed: ", 120);
     assert!(line.contains(&yard.why()), "{line}");
     let line = served.line("worldd: looked again at who uses what goes, in ", 120);
-    assert!(line.contains(": 1 kinds keep the world's own entry"), "{line}");
+    assert!(
+        line.contains(": 1 kinds keep the world's own entry"),
+        "{line}"
+    );
     served.line("listening ", 120);
     assert_eq!(yard.old_ones("entries"), [true, false]);
     assert_eq!(yard.old_ones("entries.before"), [true, true], "a way back");
@@ -263,7 +272,10 @@ fn a_release_after_one_the_world_never_started_on_asks_first() {
 
     let said = yard.entries("stage");
     assert!(said.contains(&yard.why()), "{said}");
-    assert!(said.contains("1 kinds keep the world's own entry"), "{said}");
+    assert!(
+        said.contains("1 kinds keep the world's own entry"),
+        "{said}"
+    );
     assert!(said.contains("nothing to stage"), "{said}");
     assert_eq!(yard.old_ones("entries"), [true, false]);
     assert_eq!(yard.old_ones("entries.before"), [true, true]);

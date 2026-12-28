@@ -743,7 +743,12 @@ fn repinned(
     let why = "its kind would get another hash, and the world's history names the one it has";
     let kinds = goes.keys().copied().filter(|k| of(k));
     Ok(kinds
-        .map(|k| (k.to_owned(), vec![format!("entries.pin-changed: {k}: {why}")]))
+        .map(|k| {
+            (
+                k.to_owned(),
+                vec![format!("entries.pin-changed: {k}: {why}")],
+            )
+        })
         .collect())
 }
 
@@ -1532,7 +1537,9 @@ fn foreseen(dir: &Path, p: &Plan) -> Vec<String> {
     for (kind, why) in why {
         let ends = match why.iter().all(|w| passes(w)) {
             true => "waits until who is named above is gone; the next release after that brings it",
-            false => "stays as it is with every release, until somebody changes what is named above",
+            false => {
+                "stays as it is with every release, until somebody changes what is named above"
+            }
         };
         let of = things.of(kind);
         let of = match of.len() {
@@ -1546,7 +1553,10 @@ fn foreseen(dir: &Path, p: &Plan) -> Vec<String> {
     }
     for (kind, slots) in moved {
         let old = obj(
-            p.changes.iter().find(|c| c.kind == kind).map_or(&Json::Null, |c| &c.old),
+            p.changes
+                .iter()
+                .find(|c| c.kind == kind)
+                .map_or(&Json::Null, |c| &c.old),
             "slots",
         );
         let mut of = BTreeSet::new();
@@ -1783,7 +1793,7 @@ mod tests {
             kind: Name::new(&format!("{kind}@00")).unwrap(),
             parent: None,
             slot: None,
-            audience: replica::effects::Audience::Everyone,
+            audience: replica::world_model::Audience::Everyone,
             fields: fields.iter().cloned().collect(),
             place: None,
             motion: None,
@@ -1831,7 +1841,9 @@ mod tests {
     #[test]
     fn a_slot_that_goes_is_held_by_whoever_uses_it() {
         let slots = |admits: &str| {
-            format!(r#""slots": {{"one": {{"admits": "{admits}"}}, "two": {{"admits": "{admits}"}}}}"#)
+            format!(
+                r#""slots": {{"one": {{"admits": "{admits}"}}, "two": {{"admits": "{admits}"}}}}"#
+            )
         };
         let less = |admits: &str| format!(r#""slots": {{"one": {{"admits": "{admits}"}}}}"#);
         let why = |nodes: Vec<_>, admits: &str| {
@@ -1844,7 +1856,11 @@ mod tests {
             ..node("a:small", &[])
         };
         assert_eq!(why(vec![stand()], "things"), "");
-        assert_eq!(why(vec![stand(), into(1)], "things"), "", "in the one that stays");
+        assert_eq!(
+            why(vec![stand(), into(1)], "things"),
+            "",
+            "in the one that stays"
+        );
         let said = why(vec![stand(), into(2)], "things");
         assert!(said.starts_with("entries.slot-removed: a:b: slot two is gone, and "));
         assert!(said.contains("(a:small) is in it at "), "{said}");
@@ -1857,13 +1873,19 @@ mod tests {
         let list = Cbor::Array(vec![Cbor::Array(vec![Cbor::Uint(2)])]);
         let listed = || node("a:b", &[(sim::ground::scene::F_SLOTS, list.clone())]);
         let said = why(vec![listed()], "things");
-        assert!(said.contains("stands with a list of its own places"), "{said}");
+        assert!(
+            said.contains("stands with a list of its own places"),
+            "{said}"
+        );
         assert!(!passes(&said), "no waiting ends that");
         assert_eq!(why(vec![listed()], "body"), "");
         // Who cannot be asked is taken to use it.
         let unread = Err("no log".to_owned());
         let said = keeps(&unread, &slots("body"), &less("body")).concat();
-        assert!(said.contains("not read: no log") && !passes(&said), "{said}");
+        assert!(
+            said.contains("not read: no log") && !passes(&said),
+            "{said}"
+        );
         // Nor is it asked for a rollback, whose start does not ask again.
         let (old, new) = [slots("body"), less("body")].map(of_thing).into();
         let world = World {
@@ -1872,7 +1894,10 @@ mod tests {
             again: false,
         };
         let said = unfit("a:b", &old, &new, &world, &mut Vec::new()).concat();
-        assert!(said.ends_with("somebody may use it until the restart"), "{said}");
+        assert!(
+            said.ends_with("somebody may use it until the restart"),
+            "{said}"
+        );
     }
 
     /// A slot that takes less is held by what is over or of another kind, not by what still fits.
@@ -1888,7 +1913,9 @@ mod tests {
         let why = |old: &str, new: &str| keeps(&two, &slot(old), &slot(new)).concat();
         assert_eq!(why(r#""most": 4"#, r#""most": 2"#), "");
         let said = why(r#""most": 4"#, r#""most": 1"#);
-        assert!(said.starts_with("entries.slot-narrowed: a:b: slot one holds at most 1, was 4, and "));
+        assert!(
+            said.starts_with("entries.slot-narrowed: a:b: slot one holds at most 1, was 4, and ")
+        );
         let kinds = r#""kinds": ["a:small", "a:large"]"#;
         assert_eq!(why(kinds, r#""kinds": ["a:small"]"#), "");
         assert!(why(kinds, r#""kinds": ["a:large"]"#).contains("admits fewer kinds, and "));
@@ -1899,11 +1926,21 @@ mod tests {
     #[test]
     fn a_role_and_a_value_that_go_are_held_by_who_has_them() {
         let roles = r#""roles": {"cook": {"most": 1}, "diner": {"most": 4}}"#;
-        let (cook, diner) = (r#""roles": {"cook": {"most": 1}}"#, r#""roles": {"diner": {"most": 4}}"#);
+        let (cook, diner) = (
+            r#""roles": {"cook": {"most": 1}}"#,
+            r#""roles": {"diner": {"most": 4}}"#,
+        );
         assert_eq!(keeps(&Ok(Things::default()), roles, cook).concat(), "");
-        assert_eq!(keeps(&Ok(dining()), roles, diner).concat(), "", "nobody cooks");
+        assert_eq!(
+            keeps(&Ok(dining()), roles, diner).concat(),
+            "",
+            "nobody cooks"
+        );
         let said = keeps(&Ok(dining()), roles, cook).concat();
-        assert!(said.starts_with("entries.role-removed: a:b: role diner is gone, and "), "{said}");
+        assert!(
+            said.starts_with("entries.role-removed: a:b: role diner is gone, and "),
+            "{said}"
+        );
 
         let state = |of: &str| format!(r#""state": {{"level": {{"n": 62, {of}}}}}"#);
         let has = |v: Cbor| world_of(vec![node("a:b", &[(62, v)])]);
@@ -1914,7 +1951,10 @@ mod tests {
         );
         assert_eq!(keeps(&has(word("low")), &more, &less).concat(), "");
         let said = keeps(&has(word("high")), &more, &less).concat();
-        assert!(said.starts_with("entries.state-value-removed: a:b: "), "{said}");
+        assert!(
+            said.starts_with("entries.state-value-removed: a:b: "),
+            "{said}"
+        );
         let (wide, narrow) = (
             state(r#""type": "int", "min": 0, "max": 9"#),
             state(r#""type": "int", "min": 0, "max": 5"#),

@@ -53,17 +53,29 @@ fn look(dir: &Path) -> R<Vec<String>> {
     let (mut was, mut now) = (BTreeMap::new(), BTreeMap::new());
     world_entries(&before, &mut was)?;
     world_entries(&live, &mut now)?;
-    let came: BTreeMap<_, _> = now.iter().map(|(k, (_, e))| (k.clone(), e.clone())).collect();
+    let came: BTreeMap<_, _> = now
+        .iter()
+        .map(|(k, (_, e))| (k.clone(), e.clone()))
+        .collect();
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
     let mut held = BTreeMap::new();
-    judge(&was, &came, &things, &BTreeMap::new(), &mut held, &mut Vec::new(), &|_| Ok(Vec::new()))?;
+    judge(
+        &was,
+        &came,
+        &things,
+        &BTreeMap::new(),
+        &mut held,
+        &mut Vec::new(),
+        &|_| Ok(Vec::new()),
+    )?;
     if read.get().is_none() {
         return Ok(Vec::new());
     }
     let changed = |kind: &str| {
         let (old, new) = (was.get(kind), came.get(kind));
-        old.zip(new).is_some_and(|((_, old), new)| old.to_json() != new.to_json())
+        old.zip(new)
+            .is_some_and(|((_, old), new)| old.to_json() != new.to_json())
     };
     held.retain(|kind, _| changed(kind));
     let looked = |n: usize| {
@@ -111,9 +123,16 @@ fn look(dir: &Path) -> R<Vec<String>> {
     if let Err(e) = serve::build_with(None, &facts, &entries) {
         anew(&before)?;
         offered = was.keys().filter(|k| changed(k)).cloned().collect();
-        lines.extend(offered.iter().filter(|k| !held.contains_key(k.as_str())).map(|k| {
-            format!("entries.build-refused: {k}: it does not build beside the entries kept: {e}")
-        }));
+        lines.extend(
+            offered
+                .iter()
+                .filter(|k| !held.contains_key(k.as_str()))
+                .map(|k| {
+                    format!(
+                        "entries.build-refused: {k}: it does not build beside the entries kept: {e}"
+                    )
+                }),
+        );
     }
     sync_all(&mix)?;
     Kept::read(dir).with(Kept::of(&lines), &offered).write(dir);
