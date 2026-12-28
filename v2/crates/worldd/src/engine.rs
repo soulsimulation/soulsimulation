@@ -16008,7 +16008,7 @@ impl Engine {
     /// Before every walk a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no
     /// difference.
     pub(crate) fn tell_laden(&self, b: &mut crate::bodies::Bodies) {
-        if *b.paces() == sim::gaits::Paces::default() {
+        if !b.own_paces() {
             return;
         }
         let members = (self.activities.memberships()).flat_map(|(.., m)| m.iter().map(|m| m.body));

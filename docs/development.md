@@ -140,7 +140,7 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 ```sh
 worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
 worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own weather again
+worldd addon --dir <run>/world --clear                         # the engine's own again: weather and pace
 ```
 
 It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
@@ -167,6 +167,32 @@ its folder and nothing else. It then has a `days.json` as well, some days and th
 (`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
 weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
 `worldd addon --check v2/addons/<folder>` says what the first check there will say, and what the rule costs a world.
+
+### A pace rule of its own
+
+Such a program may also say how fast a Soul goes on a walk. `v2/addons/rain-hurry` is one: 1.3 times as fast in the rain
+and 1.6 times in a storm, unless the Soul carries something.
+
+```sh
+worldd addon --dir <run>/world --pace v2/addons/rain-hurry/rain_hurry.wasm
+worldd addon --dir <run>/world --clear pace                    # the world's own pace again; the weather's rule stays
+```
+
+All that is said of a weather rule above holds for it, and a world may have one of each. What differs:
+
+- It is asked each time an act of a Soul's starts with a walk: a walk, or going to the thing it uses. It gets the gait,
+  the local date and time, the weather, where the body stands, how many things its hands hold, the body's number and the
+  world's seed. The head of its `rule.rs` has them in order.
+- It answers 0, the world's own pace, or 50 to 200 per cent of it. No walk goes below 0.7 or above 4 metres a second,
+  whatever it answers. The answer holds until that act ends, also when the rain stops on the way.
+- Who follows somebody keeps up with them, whatever pace that is. Only through a door does the world walk them after their
+  leader, at its own jog; and it walks whoever gives way at its own pace. Two or more who carry a load together go at the
+  engine's. A walk under way when the world stops goes on at the world's own pace.
+- A walk it fails for goes at the world's own pace. `--state` keeps saying since when and why until the next start.
+- Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
+  A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a
+  walk at noon on 1 January 2027 in clear weather, from the middle of the world, with free hands.
+- The page and the client do not tell a visitor yet that a world has such a rule.
 
 ## Try an engine change
 

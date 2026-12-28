@@ -111,6 +111,7 @@
 
 pub mod ahead;
 pub mod amounts;
+mod chance;
 mod links;
 mod posture;
 mod recount;
@@ -231,6 +232,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
 
     fn tip(&self, body: Id, limb: &Name) -> Option<Name> {
         self.inner.tip(body, limb)
+    }
+
+    fn cut_off(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+        self.inner.cut_off(body, target, point)
     }
 
     fn seen(&self, body: Id, thing: Id) -> bool {
@@ -2736,9 +2741,33 @@ impl Forms {
                     && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
             )
         });
+        // #11308: so is one that seats the actor in the very place it holds on another thing, in the posture it holds
+        // there (a Soul on a bench joins what its form would seat it on that bench for): it stays seated, its sit and
+        // the walk to that place dropped, so nothing rises. Only when that walk is all the walking the form does. A
+        // link of its own it already holds is kept ([`links::link`]): asked again, it is one member still. Never for a
+        // rider ([`rides`]): its seat would carry the member off.
+        let at_other = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.seated_in(body))
+            .filter(|(thing, _)| *thing != node && !rides(w, body))
+            .filter(|(thing, held)| {
+                let mut posture = steps
+                    .iter()
+                    .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
+                matches!(
+                    (posture.next(), posture.next()),
+                    (Some(Step::Sit { slot, on: Some(on), stand: false, lie }), None)
+                        if (on, slot) == (thing, held)
+                            && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
+                ) && steps.iter().all(|s| match s {
+                    Step::WalkTo { on, .. } => *on == Some(*thing),
+                    _ => true,
+                })
+            });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
         let touch = noted.touch.as_ref();
-        let seat_only = at_own.is_some()
+        let seat_only = (at_own.is_some() || at_other.is_some())
             && !slots_taken(node, &steps, &effects, long.is_some(), touch).is_empty();
         let mut effects = effects;
         if let Some(held) = at_own {
@@ -2764,6 +2793,9 @@ impl Forms {
                 }
                 _ => true,
             });
+        }
+        if at_other.is_some() {
+            steps.retain(|s| !matches!(s, Step::WalkTo { .. } | Step::Sit { .. }));
         }
         // #8530: a form that walks to a point of its own thing and makes a move there (a campfire's `light`: to its
         // `stand`, then a press at its logs), asked by a body seated in one of that thing's places that does not reach
@@ -3084,7 +3116,11 @@ impl Forms {
             false if moves_only(&steps, &effects, long.is_some()) && held_slot.is_some() => {
                 Some(None)
             }
-            false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
+            false => at_own
+                .map(|held| (node, held))
+                .or(at_other)
+                .filter(|_| seat_only)
+                .map(Some),
         };
         // (a rise put before them above is out of the place the body is in: the act itself does nothing with it)
         let there = &steps[usize::from(gets_up)..];
@@ -4222,6 +4258,12 @@ impl Forms {
             .then(|| last && begun.last().is_some_and(sat))
     }
 
+    /// The body whose act `intent` is, while it goes on: for a timer's, its thing.
+    pub fn asker(&self, intent: Id) -> Option<Id> {
+        let run = self.by_intent.get(&intent)?;
+        self.runs.get(run).map(|fr| fr.body)
+    }
+
     /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
     pub fn committing(&self, intent: Id) -> bool {
         self.by_intent
@@ -4337,6 +4379,17 @@ impl Forms {
             },
             false => Ok(()),
         };
+        // What stands of the things it changed, in the same part (#11564).
+        let effect = effect.and_then(|()| match w.reach.follows(&self.out, emitted) {
+            Ok(stands) => {
+                self.out.extend(stands);
+                Ok(())
+            }
+            Err(r) => {
+                self.out.truncate(emitted);
+                Err(r.into())
+            }
+        });
         for t in &staged.timers {
             self.by_timer.insert(t.id, run);
         }
@@ -4921,6 +4974,7 @@ impl Forms {
                     match self.blocked.get(&run).map(|(end, ..)| *end) {
                         None => {
                             let early = !hand_held(w.controller, body);
+                            let thing = fr.node;
                             // its act is due a tick after its wait ends, so the wait's end ends it, not the deadline
                             let end = now.saturating_add(WAY_OUT_WAIT);
                             fr.due = fr
@@ -4959,8 +5013,15 @@ impl Forms {
                             let used = move |c: &Controller| {
                                 slots.map(|s| s.in_use(c)).unwrap_or_default()
                             };
-                            let not_here =
-                                |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
+                            // What sets a state that its thing's boxes follow waits for the end (#11564): only there
+                            // the walkers' map is made with it.
+                            let not_here = |e: &form_runner::Effect| match e {
+                                form_runner::Effect::Here => false,
+                                form_runner::Effect::Set { field, .. } => {
+                                    !w.reach.followed(thing, *field)
+                                }
+                                _ => true,
+                            };
                             if early
                                 && let Err(r) = self.emit(
                                     w.tree,
@@ -5091,7 +5152,11 @@ impl Forms {
                     };
                     return self.refused(w, run, r, now);
                 }
-                if standing || (found.seated && held.is_some()) {
+                // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
+                // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
+                // there gets nothing by it.
+                let lies = in_slot && held == Some(Some(crate::controller::Stance::Lie));
+                if standing || (found.seated && held.is_some()) || (found.lying && lies) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(
@@ -6156,8 +6221,8 @@ pub fn may(
     }
 }
 
-/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them), and whether
-/// `asker` may be told so: a member of every one's audience.
+/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them; its `owner`,
+/// whoever its marks name, [`who_may::owner_by_mark`]), and whether `asker` may be told so: a member of every one's audience.
 pub fn part_of(
     tree: &Tree,
     audiences: &BTreeMap<Id, BTreeSet<Id>>,
@@ -6176,6 +6241,10 @@ pub fn part_of(
         .and_then(replica::rules::json::Value::str)
         .unwrap_or(n.kind().as_str());
     let ty = audience::link_type(kind, link);
+    // #11537: whoever god mode's `own` gave it to. A mark is told to everyone, as a private thing's refusal tells it.
+    if let Some(owner) = who_may::owner_by_mark(tree, node, entry, &ty) {
+        return (owner, true);
+    }
     let links: Vec<_> = tree
         .links_at(node)
         .iter()

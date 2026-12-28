@@ -57,14 +57,15 @@ pub const F_STRIKE: u64 = 69;
 /// The value a creator's sky field on the world node reads as unset, so an undo can take back the batch that added it
 /// (T6 has no unset; `sim::edit::undo`): a creator's weather that ended at world time 0, which `sim::daylight` reads
 /// as none, and no strike, as both page readers read a list that is not three numbers; likewise no date, palette or mist
-/// of the sky's own, which [`Presentation::read`] and both page readers take as absent when malformed; and the staged
-/// hour's own word for the world's time (#9804). Only on the world's root node: a content kind may number a thing's own
-/// state field 65 or 69 (`crate::fields`). The other settings and what the timers write have none: a world with a sky
+/// of the sky's own, which [`Presentation::read`] and both page readers take as absent when malformed; no mood and no fog
+/// of its own; and the staged hour's own word for the world's time (#9804). Only on the world's root node: a content
+/// kind may number a thing's own state field 65 or 69 (`crate::fields`). The other settings and what the timers write have none: a world with a sky
 /// holds them from its start, so no edit is ever the first to set them there.
 pub fn unset_on_world(field: u64) -> Option<Value> {
     match field {
         F_WEATHER_UNTIL => Some(Value::Uint(0)),
         F_STRIKE | F_SKY_DATE | F_PALETTE | F_MIST => Some(Value::Array(Vec::new())),
+        crate::mood::F_MOOD | crate::mood::F_FOG => Some(Value::Array(Vec::new())),
         F_SKY_HOUR => Name::new(LIVE_HOUR).map(Value::Text),
         _ => None,
     }

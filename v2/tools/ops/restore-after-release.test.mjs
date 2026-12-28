@@ -341,19 +341,19 @@ test('a world made from pond-village before a release comes back from its backup
 test('an imported world that kept an entry of its own comes back with it, and the bucket keeps the right support', async () => {
   const d = mkdtempSync(join(tmpdir(), 'rai-'));
   try {
-    // The world: the repository's facts seeded, as an imported world is. The next release's library then has a bench with
-    // one place where the world's has two, a change the world does not take.
+    // The world: the repository's facts seeded, as an imported world is. The next release's library then has a bench whose
+    // field has another number, a change the world does not take.
     const src = join(ROOT, 'worlds/templates', NAME), kinds = join(ROOT, 'content/kinds'), next = join(d, 'kinds-next');
     cpSync(kinds, next, { recursive: true });
     const bench = JSON.parse(readFileSync(join(next, 'seating/bench.json'), 'utf8'));
-    delete bench.slots.right;
+    bench.state.carry_crew.n = 129;
     writeFileSync(join(next, 'seating/bench.json'), JSON.stringify(bench));
     const world = seeded(BIN, src, join(src, 'facts.json'), join(d, 'w'), kinds);
     const plan = sh(join(BIN, 'worldd'), ['entries', 'plan', '--dir', world, '--kinds', next]);
     console.log(`the next release, offered to the world: exit ${plan.status}\n${plan.stdout}${plan.stderr}`);
-    assert.match(plan.stdout, /^kept: entries\.slot-removed: .*eden:bench: slot right is gone/m, 'the world keeps its own bench');
+    assert.match(plan.stdout, /^kept: entries\.state-retyped: .*eden:bench: state field carry_crew was n 29 /m, 'the world keeps its own bench');
     // What a release's stage then leaves in its folder: which kinds it holds, and why.
-    writeFileSync(join(world, 'entries.held'), '{"held":[{"kind":"eden:bench","why":"entries.slot-removed: slot right is gone"}],"pinned":0}\n');
+    writeFileSync(join(world, 'entries.held'), '{"held":[{"kind":"eden:bench","why":"entries.state-retyped: state field carry_crew was n 29 int, now n 129 int"}],"pinned":0}\n');
 
     const instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
     const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');

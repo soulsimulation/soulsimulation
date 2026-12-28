@@ -14,6 +14,8 @@
 //!   (-z) face, `at_mm` along x (0 when left out), from `run_mm` (600 when left out) out from that face to the face;
 //!   `width_mm` 600 when left out.
 //!
+//! Floors that stand only while a state of the thing says so ([`super::follows`]) are read with them, last.
+//!
 //! In the kind's hash they are section 7's keys 4, 5 and 6, each a list of rows of whole mm ([`Ways::diag`]).
 
 use crate::rules::json::Value;
@@ -25,6 +27,26 @@ pub struct Floor {
     pub size: [i64; 2],
     pub at: [i64; 2],
     pub while_joined: bool,
+}
+
+impl Floor {
+    /// The floor `f` states, or why it can't be read; `row` names it.
+    pub(super) fn read(f: &Value, row: &str) -> Result<Floor, String> {
+        let what = |p: &str| format!("{row}: {p}");
+        let size = pair(f.get("size_mm"), &what("size_mm"))?;
+        if size[0] <= 0 || size[1] <= 0 {
+            return Err(what("size_mm is above 0 each way"));
+        }
+        Ok(Floor {
+            top: whole(f.get("top_mm"), &what("top_mm"))?,
+            size,
+            at: match f.get("at_mm") {
+                None => [0, 0],
+                v => pair(v, &what("at_mm"))?,
+            },
+            while_joined: f.get("while_joined").is_some_and(Value::truthy),
+        })
+    }
 }
 
 /// A stair a thing holds: its line from foot to top, its bottom and top heights and its width.
@@ -327,20 +349,7 @@ impl Ways {
         };
         let mut w = Ways::default();
         for (k, f) in rows(g, "floors").iter().enumerate() {
-            let what = |p: &str| format!("geometry.floors row {k}: {p}");
-            let size = pair(f.get("size_mm"), &what("size_mm"))?;
-            if size[0] <= 0 || size[1] <= 0 {
-                return Err(what("size_mm is above 0 each way"));
-            }
-            w.floors.push(Floor {
-                top: whole(f.get("top_mm"), &what("top_mm"))?,
-                size,
-                at: match f.get("at_mm") {
-                    None => [0, 0],
-                    v => pair(v, &what("at_mm"))?,
-                },
-                while_joined: f.get("while_joined").is_some_and(Value::truthy),
-            });
+            (w.floors).push(Floor::read(f, &format!("geometry.floors row {k}"))?);
         }
         // A standing place only where a body fits under it: its top this far above the ground (the thing's origin)
         // or above the highest of the thing's floors under it.
@@ -441,7 +450,22 @@ impl Ways {
             }
             w.ladders.push(ld);
         }
+        // Those that stand only while its state says so come last (#11564): a floor each, whether it stands or not.
+        for of in super::follows::read(entry)? {
+            w.floors.extend(of.floors);
+        }
         Ok(w)
+    }
+
+    /// Which floor a stair or ladder that ends at `at`, `y` mm up, ends on: of those at its height the nearest.
+    pub fn floor_at(&self, y: i64, at: [i64; 2]) -> Option<usize> {
+        let far = |f: &Floor| {
+            let d = |a: i64, c: i64, h: i64| a.saturating_sub(c).saturating_abs().saturating_sub(h);
+            d(at[0], f.at[0], f.size[0] / 2).max(d(at[1], f.at[1], f.size[1] / 2))
+        };
+        (0..self.floors.len())
+            .filter(|k| self.floors[*k].top == y)
+            .min_by_key(|k| far(&self.floors[*k]))
     }
 
     pub fn is_empty(&self) -> bool {

@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -286,13 +286,58 @@ test('a private line that this screen has not shown yet is closed too when anoth
 test('words over the heads stand above the Build tray: one over the other, and those beside or above it stay where they are', () => {
   const bar = { left: 212, right: 632, top: 159, bottom: 382 }, box = (left: number, bottom: number) => ({ left, right: left + 240, top: bottom - 36, bottom });
   const words = [box(333, 169), box(263, 161), box(640, 200)], by = liftOver(bar, words);
-  assert.deepEqual(by, [13, 44, 0]); assert.deepEqual(liftOver(undefined, words), [0, 0, 0]);
+  assert.deepEqual(by, [13, 44, 0]); assert.deepEqual(liftOver(undefined, words), [0, 31, 0], 'no bar: only clear of each other');
   assert.deepEqual(liftOver(bar, [box(333, 300)]), [144], 'a head behind the tray: its words are read above it');
-  assert.deepEqual(liftOver(bar, [box(333, 169), box(300, 150)]), [58, 0], 'not over words that stand free above the tray');
+  assert.deepEqual(liftOver(bar, [box(333, 169), box(300, 150)]), [13, 33], 'words that stood free above the tray make room: the lowest stays lowest');
   assert.deepEqual(liftOver(bar, words, 90), [13, 0, 0], 'nor over the buttons at the top: without room they stay');
   const said = (...since: number[]) => words.map((w, i) => ({ ...w, since: since[i] }));
   assert.deepEqual(liftOver(bar, said(1, 2, 3), 90), [0, 5, 0], 'room for one: the newest goes up');
   assert.deepEqual(liftOver(bar, said(2, 1, 3), 90), [13, 0, 0]); assert.deepEqual(liftOver(bar, said(1, 2, 3)), [13, 44, 0], 'room for both: as they stood');
+});
+const said = (left: number, bottom: number, since = 0, was = 0) => ({ left, right: left + 130, top: bottom - 29, bottom, since, was });
+const tray = { left: 212, right: 632, top: 159, bottom: 382 };
+test('words of Souls who stand close together: the lowest stays on its head, the others go up until they are free', () => {
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(160, 290)]), [0, 22]);
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(160, 290), said(120, 310), said(190, 305)]), [54, 76, 0, 27]);
+  assert.deepEqual(liftOver(undefined, [said(100, 300)]), [0]); assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290)]), [0, 0], 'beside each other');
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(225, 290)]), [0, 0], 'a few pixels are no overlap');
+  assert.deepEqual(liftOver(undefined, [said(100, 300, 1), said(110, 301, 2), said(120, 302, 3), said(130, 303, 4)], 0, 66), [0, 0, 31, 0], 'a pile no higher than told: the older stay where they are');
+  assert.deepEqual(liftOver(Object.create(tray), [said(300, 370)]), [214], 'a box as the browser gives it: its sides are not its own properties');
+  assert.deepEqual([634, 636, 636, 641].map((left, i) => liftOver(tray, [said(left, 370, 0, [214, 214, 0, 214][i])])[0]), [214, 214, 0, 0], 'at the side of the tray who is over it stays over it for a few pixels more');
+  assert.deepEqual(liftOver(tray, [said(300, 370)], 0, 130), [214], 'the height of the pile counts from the tray, however far behind it the head is');
+  assert.deepEqual(liftOver(undefined, [said(100, 60), said(110, 59)], 50), [0, 0], 'not over the buttons at the top');
+});
+test('words over the heads are calm: two heads that cross do not make their lines change places back and forth', () => {
+  let was = [0, 0]; const up: string[] = [];
+  // side by side one passes the other, in height as well, and every picture both bob by 3 px
+  for (let k = 0; k <= 80; k++) { const bob = k % 2 * 3; was = liftOver(undefined, [said(100 + k * 4, 300 + (k % 7 - 3) * 2 + bob, 0, was[0]), said(420 - k * 4, 300 - (k % 5 - 2) * 2 - bob, 0, was[1])]);
+    const now = was.map((d) => d > 0 ? 'up' : 'on').join(' '); if (up.at(-1) !== now) up.push(now); assert.ok(was.some((d) => !d), 'one is on its head'); }
+  assert.equal(up.length, 2, up.join(', ')); assert.equal(up[0], 'on on');
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(160, 293, 0, 22)]), [0, 22], 'its head moved a little: the line keeps its height');
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22)]), [0, 22], 'its head is free again: the line stays where it is until it ends');
+  assert.deepEqual([140, 160].map((was) => liftOver(undefined, [said(100, 300), said(300, 290, 0, was)])[1]), [140, 0], 'unless it would hang far above its head');
+  assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22), said(310, 266)]), [0, 22, 30], 'and a new one goes over it');
+  assert.deepEqual(liftOver(undefined, [said(300, 390, 0, 214)]), [0], 'but none hangs far above a free head');
+  const over = { left: 300, right: 430, top: 296, bottom: 325, since: 2 };
+  assert.deepEqual([130, 110].map((tall) => liftOver(undefined, [said(300, 390, 1, 60), over], 0, tall)), [[60, 27], [0, 0]], 'a pile over a line that hangs counts from its head');
+  assert.deepEqual(liftOver(undefined, [said(100, 300), { left: 120, right: 250, top: 281, bottom: 310 }]), [0, 42], 'a new line leaves those that stand where they are, though its head is lower');
+  const full = { left: 300, right: 430, top: 128, bottom: 164 };
+  assert.deepEqual([13, 8, 0].map((was, i) => liftOver(tray, [{ ...full, was }], [118, 124, 124][i])[0]), [13, 8, 0], 'nearly no room over the tray: who is up does not blink, a new line does not go up');
+  const tall = (bottom: number, since: number, was: number) => ({ left: 300, right: 430, top: bottom - 47, bottom, since, was });
+  assert.deepEqual(liftOver(tray, [tall(161, 2, 20), tall(157, 1, 66)], 56), [5, 51], 'the lower one kept high would leave no room for the other: both as low as they can');
+  assert.deepEqual(liftOver(tray, [tall(161.4, 2, 0), tall(157.4, 1, 0)], 58.9), [6, 52], 'half a pixel lost by rounding costs nobody its place');
+  assert.deepEqual(liftOver(tray, [said(637, 370, 2, 40), said(637, 345, 1, 0)], 50, 130), [0, 0], 'who is up beside the tray does not leap over it');
+  const four = (was: number[]) => liftOver(undefined, was.map((w, i) => said(100 + i * 10, 300 + i, i + 1, w)), 0, 80); assert.deepEqual(four([0, 0, 0, 0]), [0, 0, 31, 0]); assert.deepEqual(four(four([0, 0, 0, 0])), [0, 0, 31, 0], 'a pile told once stays told');
+});
+test('the button of a conversation stands beside the words that went up, not over them', () => {
+  const button = { left: 400, right: 438, top: 118, bottom: 156 }, line = (left: number, bottom: number) => ({ left, right: left + 130, top: bottom - 29, bottom });
+  assert.equal(besideWords(button, [line(420, 154), line(350, 122), line(300, 90)]), 100, 'left of both lines at its height; the one above does not count');
+  assert.equal(besideWords(button, [line(300, 90), line(460, 154)]), 0, 'it covers none: it stays'); assert.equal(besideWords(button, []), 0);
+  assert.equal(besideWords(button, [line(20, 154), line(140, 154), line(270, 154), line(398, 154)]), 0, 'no room beside them: it stays');
+  assert.equal(besideWords(button, [line(404, 154)], 41), 41, 'the words moved a little to the right: the button stays aside'); assert.equal(besideWords(button, [line(396, 154)], 41), 54, 'to the left: it goes with them');
+  assert.equal(besideWords(button, [line(600, 154)], 41), 41, 'free again: it stays while words are raised'); assert.equal(besideWords(button, [line(600, 154)], 160), 0, 'but not far away');
+  const wide = (left: number) => ({ left, right: left + 240, top: 125, bottom: 154 }); assert.deepEqual([162, 160, 158, 145].map((left, i) => besideWords(button, [wide(left)], [0, 288, 288, 288][i])), [288, 288, 288, 0], 'a line that only just touches it does not make it hop');
+  assert.deepEqual([117, 118, 119, 109].map((bottom) => besideWords(button, [line(396, bottom)], 54)), [54, 54, 54, 54]); assert.deepEqual([117, 119].map((bottom) => besideWords(button, [{ ...wide(162), top: bottom - 29, bottom }], 288)), [288, 288], 'nor one that sways at its upper edge');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
