@@ -119,6 +119,12 @@ and the box round it along that line, more than a metre wide, would be stopped a
 no corner goes further than the load is wide, 10 to 50 mm. What a carry began in is still told by that box: carriers who
 stand right beside a post may drift.
 
+**A crew comes round whoever holds beside its place (#11617).** A joined build's crew whose straight set-in is refused for
+somebody who holds another part of the same build looks once for a start from as far off, further round the place on the
+side away from them (up to 12 steps of 50 mm). It walks there with its part, turned as it is, and puts it from there; the
+holder stays meanwhile. With no such start the holder is moved as before (#11474). To take a part up, a crew stands on
+the side that is open at the part's place, but to either side of the part where a holder stands in one of those spots.
+
 
 **Bound while loaded (#5373).** From the lift (or take) until the load rests or is seated, a carrier walks only with
 its crew: a walk that names the crew (walk parameter 4, the crew's id: the client's `carry to`) leads it, whoever of
