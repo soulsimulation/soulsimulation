@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { drawnInstead, placeModel } from '../../gen-mesh/placed-models.ts';
 import { CORNER, paneBodies, paneUniforms, SHARED } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
@@ -113,6 +115,18 @@ void test('panes throw no shadow while the look is on, also those nobody has loo
     look.set(false); assert.deepEqual(casts(), [true, true, true, true, true]); assert.equal(baked.userData.stillChanged, 5);
     look.dispose();
   }
+});
+
+void test('the panes of a level that takes the place of another throw no shadow in its first picture either, however short ago the scene was looked through', (t) => {
+  t.mock.method(performance, 'now', () => 1e6);
+  const object = new THREE.Group(), far = new THREE.Group(), near = new THREE.Group(), joined = new THREE.Group(), glass = pane('pane-1', true), placed = (model: THREE.Object3D) => ({ gltf: { scene: model } as unknown as GLTF, object, model });
+  for (const g of [far, near, joined]) { const m = new THREE.Mesh(glass.geometry, glass.material); m.castShadow = true; g.add(m); } object.add(far);
+  const { look, scene } = view('full', object), baked = { userData: {} as { stillChanged?: number } }, casts = () => { const names: string[] = []; scene.traverse((o) => { if (o.castShadow) names.push(o.parent!.uuid); }); return names; };
+  const frame = () => look.frame({ night: 0, light: { setLookScale() {}, baked } } as unknown as LookFrameContext); look.values({ glass: { thickness: 0.1 } }); frame(); assert.deepEqual(casts(), []); baked.userData = {};
+  far.removeFromParent(); object.add(near); drawnInstead(placed(far), () => {}); frame(); assert.deepEqual(casts(), [], 'another level'); assert.equal(baked.userData.stillChanged, 1, 'and the shadow of still things is drawn anew');
+  near.removeFromParent(); object.add(far); drawnInstead(placed(far), null); frame(); assert.deepEqual(casts(), [], 'the first one again, whose shadow was given back while it was out');
+  object.add(joined); placeModel(placed(joined)); frame(); assert.deepEqual(casts(), [], 'a part that joins'); assert.equal(baked.userData.stillChanged, 3);
+  frame(); assert.equal(baked.userData.stillChanged, 3); look.dispose();
 });
 
 /** What the shader does for one corner: above 0, its face is turned outwards. */
