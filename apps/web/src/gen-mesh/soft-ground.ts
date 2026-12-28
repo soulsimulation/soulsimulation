@@ -279,7 +279,7 @@ export function softGround(of: SoftGround, rich = softRich(of)): THREE.MeshStand
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector4(more.wet, more.tracks, more.web, more.gravel) }, uWay: { value: new Float32Array(Array.from({ length: WAY }, (_, i) => more.way[i] ?? [0, 0, 1]).flat()) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, rich ? of.streaks : Math.max(of.streaks, 0.8 * more.lines), ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${text.head}`).replace('#include <color_fragment>', text.colour);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${text.head}`).replace('#include <color_fragment>', `${text.colour}\ndiffuseColor.a *= opacity;`);   // 1 but while it comes in (later-things.ts)
     if (rich) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.82, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${text.light}`);
   };
   m.customProgramCacheKey = () => (rich ? 'soft-ground/near' : 'soft-ground');

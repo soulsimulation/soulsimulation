@@ -8,7 +8,7 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { EDGE_M, SOFT_LIFT, softAlong, softAway, softCell, softEnd, softGround, softMore, softOrder, softPieces, softSides, softStrip } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softCell, softEnd, softGround, softMore, softOrder, softPieces, softRich, softSides, softStrip } from './soft-ground.ts';
 import { smallThings } from './small-scatter.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
@@ -97,23 +97,32 @@ export function edgePaint(m: WorldModel): EdgePaint | null {
   const paint: EdgePaint | null = laid.length ? (x, z) => { const px = Math.max(x0 + 0.5, Math.min(x1 - 0.5, x)), pz = Math.max(z0 + 0.5, Math.min(z1 - 0.5, z)); return laid.find((l) => inPoly(px, pz, l.poly))?.c ?? null; } : null;
   edgePaints.set(m, { of: m.entities.size, paint }); return paint;
 }
+/** What a soft ground is drawn as: its outline, over how many metres it fades out, and its material's look. */
+const softLook = (ctx: MeshCtx, area: [number, number][]) => {
+  let poly = area, fade = num(ctx.params.fade, 0); const more = softMore(ctx.params), mat = String(ctx.params.material ?? 'grass');
+  if (more.web > 0 && !smallThings()) { poly = softStrip(more.way); fade = 1.5; }
+  return { poly, fade, of: { color: typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more } };
+};
 registerMesh({
   gen: 'lawn/1', world: true,
+  later(ctx) {
+    const area = num(ctx.params.fade, 0) > 0 ? areaOf(ctx) : null; if (!area) return null;
+    const { of } = softLook(ctx, area); return { look: JSON.stringify(of), program: softRich(of) ? 'soft ground, close' : 'soft ground' };
+  },
   *buildSteps(ctx) {
     let poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
     let fade = num(ctx.params.fade, 0);
     if (fade > 0 && ctx.params.fine === true && !smallThings()) return null;   // only seen from near by: not on a phone
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
-      const more = softMore(ctx.params); if (more.web > 0 && !smallThings()) { poly = softStrip(more.way); fade = 1.5; }
-      const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
+      const { of, ...drawn } = softLook(ctx, poly); ({ poly, fade } = drawn); const soup = new Soup();
       const end = softEnd(ctx.params.end), whole = areaFrame(poly);
       for (const piece of softPieces(poly)) {
         const sides = end ? { fade: end, past: [] } : softSides(piece, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past), { hl, hw } = areaFrame(piece);
         yield* drapeAreaSteps(soup, piece, softCell(hl, hw), G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 8, edge: 0, bend: Math.min(0.25, fade / 40) / EDGE_M });
       }
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
-      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more });
+      mesh.material = softGround(of);
       mesh.renderOrder = softOrder(fade, 4 * whole.hl * whole.hw);
       return mesh;
     }
