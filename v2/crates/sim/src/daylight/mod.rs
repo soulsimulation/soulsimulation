@@ -480,11 +480,7 @@ impl Daylight {
 
     /// The weather from `t` on, written where its kind or its levels are not `now`'s: a creator's weather of the kind
     /// that comes after it has levels of its own, and they end with it.
-    fn weather(
-        &mut self,
-        t: Micros,
-        now: Option<(&Name, [i64; 3])>,
-    ) -> Result<Write, TimeRefusal> {
+    fn weather(&mut self, t: Micros, now: Option<(&Name, [i64; 3])>) -> Result<Write, TimeRefusal> {
         let local = self.cfg.cal.local(t)?;
         let day = local.div_euclid(DAY_US);
         let ruled = match &mut self.rule {
