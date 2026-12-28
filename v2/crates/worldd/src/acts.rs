@@ -2022,8 +2022,7 @@ impl Sight<'_> {
         // A thing argument names no point of the thing (#4072): the walk goes to the nearest place on its own shape,
         // from where the body stands, carried into the thing's parent's frame.
         let me = self.bodies.get(&body)?;
-        let p =
-            crate::swing::into_frame(self.tree, me.pose.frame.node, me.pose.position, node)?;
+        let p = crate::swing::into_frame(self.tree, me.pose.frame.node, me.pose.position, node)?;
         nearest_on_drawn_shape(&n, [p.x, p.z])
     }
 

@@ -6393,7 +6393,12 @@ fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
     let (ground, boat) = (nodes["ground"], nodes["ring"]);
     let header = import_eden::header(nodes["world"], &imported.rules).unwrap();
     let mut tree = imported.tree;
-    let placed = |tree: &Tree, id: Id| tree.node(tree.handle(id).unwrap()).unwrap().place().unwrap();
+    let placed = |tree: &Tree, id: Id| {
+        tree.node(tree.handle(id).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
     // The boat goes 20 m south at 5 m/s from world time 0, and stays there.
     let home = placed(&tree, boat).position;
     let there = Vec3::new(home.x, home.y, home.z - 20_000_000);
@@ -6452,11 +6457,7 @@ fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
     let hall_room = nodes["hall/hall"];
     let room = |id: Id| placed(&tree, id).position;
     let beside = |id: Id| room(id).plus(Vec3::new(0, 0, 3_000_000)).unwrap();
-    let out = Vec3::new(
-        (testworld::BUILDING_LENGTH / 2 + 1_500) * 1000,
-        0,
-        0,
-    );
+    let out = Vec3::new((testworld::BUILDING_LENGTH / 2 + 1_500) * 1000, 0, 0);
     // Each one's place in the world, worked out here.
     let (in_r0, in_r1) = (from(building, beside(r0)), from(building, beside(r1)));
     let outside = from(building, out);
@@ -6536,11 +6537,35 @@ fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
         ("inside to a Soul outside", 1, id(3), in_r0, outside),
         ("a Soul outside to one inside", 3, id(1), outside, in_r0),
         ("outside to a room inside", 3, r0, outside, the_r0),
-        ("a floor to another building's", 1, hall_room, in_r0, the_hall),
+        (
+            "a floor to another building's",
+            1,
+            hall_room,
+            in_r0,
+            the_hall,
+        ),
         ("upstairs to a thing outside", 2, beam, in_r1, the_beam),
-        ("a rider under way to a thing ashore", 4, beam, rider, the_beam),
-        ("a rider under way to a Soul ashore", 4, id(3), rider, outside),
-        ("a Soul ashore to a rider under way", 3, id(4), outside, rider),
+        (
+            "a rider under way to a thing ashore",
+            4,
+            beam,
+            rider,
+            the_beam,
+        ),
+        (
+            "a rider under way to a Soul ashore",
+            4,
+            id(3),
+            rider,
+            outside,
+        ),
+        (
+            "a Soul ashore to a rider under way",
+            3,
+            id(4),
+            outside,
+            rider,
+        ),
         ("the open ground alone", 3, beam, outside, the_beam),
     ] {
         let reach = sim::slots::standing_reach(Build::STANDARD);
