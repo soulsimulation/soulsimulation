@@ -246,6 +246,29 @@ impl Footing for OnFloor<'_> {
     }
 }
 
+/// [`Footing`] on the walk map of a town's view, floor `node`, whose ground is asked for about height `y`: for a place that
+/// nobody is at yet ([`apart`]).
+struct OnMap<'a, 'v> {
+    view: &'a crate::walk::town::View<'v>,
+    node: Id,
+    y: i64,
+}
+
+impl Footing for OnMap<'_, '_> {
+    fn stand(&self, p: Vec3) -> Option<Vec3> {
+        self.view
+            .stand_near(self.node, Vec3::new(p.x, self.y, p.z), 1, None)
+    }
+
+    fn wet(&self, _: Vec3) -> bool {
+        false
+    }
+
+    fn sealed(&self, p: Vec3) -> bool {
+        self.view.sealed(self.node, p)
+    }
+}
+
 /// What a thing gives the rises of the bodies held in it: its own boxes ([`Slots::footprint`]) and its seats.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Around {
@@ -345,6 +368,8 @@ pub(crate) fn find_rise(
         // below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to it: it is
         // never set down beside its seat past a cut; it climbs out below instead.
         if way || (!r.stood && on_exit) {
+            // Over a steep bank it walks out as it walked in ([`Climb::way_in`], #11181), never set on the bank at once.
+            let way = way || clear.way_in(to);
             return Ok(Some(Risen::Steps { to, way }));
         }
     }
@@ -639,6 +664,10 @@ impl<G: Reach> Reach for Over<'_, G> {
         self.geo.aimed(body, point)
     }
 
+    fn cut_off(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+        self.geo.cut_off(body, target, point)
+    }
+
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.geo.seen(body, thing)
     }
@@ -816,12 +845,26 @@ impl<'a> Climb<'a> {
     /// floor lies over water or wading ground, or on the boxes of the thing climbed out of (grown by the body's
     /// clearance), never on another cut (a wall, a fence, a box, another hull); and once on the floor it stays on it.
     fn way_out(&self, to: Vec3) -> bool {
+        self.way(to, 0)
+    }
+
+    /// [`Climb::way_out`] for a sit, whose body stands at `to` already, and for a rise to the seat's own exit: between
+    /// the water and the floor there may lie a strip that is neither, narrower than the body's clearance: a bank too
+    /// steep to stand on, which it steps over (#11181). A cut is never that narrow, since each takes the clearance from
+    /// floor and water on both its sides.
+    fn way_in(&self, to: Vec3) -> bool {
+        let clearance = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
+        self.way(to, clearance / CLIMB_SAMPLE)
+    }
+
+    /// [`Climb::way_out`], with at most `steep` samples between the water and the floor that are neither.
+    fn way(&self, to: Vec3, steep: i64) -> bool {
         let from = self.from;
         let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let len = (dx * dx + dz * dz).isqrt() as i64;
         let n = len / CLIMB_SAMPLE + 1;
-        let mut on = false;
+        let (mut on, mut over, mut bank) = (false, false, 0);
         for k in 0..=n {
             let p = Vec3::new(
                 from.x + (dx * i128::from(k) / i128::from(n)) as i64,
@@ -832,15 +875,29 @@ impl<'a> Climb<'a> {
             if on && !here {
                 return false;
             }
-            if !here
-                && !self.ground.wet(p)
-                && !self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
-            {
+            if !here && !self.passes(p, grow) {
+                bank += 1;
+                if !over || bank > steep {
+                    return false;
+                }
+            } else if bank > 0 && self.ground.wet(p) {
                 return false;
             }
+            over |= !here && self.ground.wet(p);
             on |= here;
         }
         on
+    }
+
+    /// Whether a way may lead over `p`, a point off the floor: over water or wading ground, or on the boxes of the thing
+    /// climbed out of, grown by `grow`; or on the line where the floor begins. The water is asked by the whole
+    /// millimetre and the floor by the micrometre, so up to half a millimetre before a quay's edge a point is neither:
+    /// there the floor is asked by the same whole millimetre (#11181: a sample there left no way into a boat).
+    fn passes(&self, p: Vec3, grow: i64) -> bool {
+        let whole = |um: i64| (um + 500 * um.signum()) / 1000 * 1000;
+        self.ground.wet(p)
+            || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
+            || self.ground.holds(Vec3::new(whole(p.x), p.y, whole(p.z)))
     }
 
     /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, is a step that passes
@@ -894,9 +951,7 @@ impl<'a> Climb<'a> {
                 0,
                 from.z + (dz * i128::from(k) / i128::from(n)) as i64,
             );
-            self.ground.holds(p)
-                || self.ground.wet(p)
-                || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
+            self.ground.holds(p) || self.passes(p, grow)
         })
     }
 
@@ -917,6 +972,39 @@ impl<'a> Climb<'a> {
             })
             .find(|&p| self.ground.holds(p))
             .unwrap_or(to)
+    }
+
+    /// How far a floor or a box reaches past the last point the body stands at, µm.
+    fn clearance(&self) -> i64 {
+        (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000
+    }
+
+    /// How far from `from` toward `to` the thing's own boxes reach, µm (x and z, sampled as [`Climb::way_out`] samples
+    /// it); None when they are nowhere on that line.
+    fn own_to(&self, to: Vec3) -> Option<i64> {
+        let from = self.from;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let len = (dx * dx + dz * dz).isqrt() as i64;
+        let n = len / CLIMB_SAMPLE + 1;
+        (0..=n)
+            .rev()
+            .find(|k| {
+                let p = [
+                    from.x + (dx * i128::from(*k) / i128::from(n)) as i64,
+                    from.z + (dz * i128::from(*k) / i128::from(n)) as i64,
+                ];
+                self.own.iter().any(|r| near_ring(r, p, 0))
+            })
+            .map(|k| len * k / n)
+    }
+
+    /// The open gap between the floor's edge and the thing's own boxes on the line from `from` to `to`, µm (#11181):
+    /// nothing there holds a body. None when the line starts on the floor or the thing has no boxes on it.
+    fn gap(&self, to: Vec3) -> Option<i64> {
+        let on = self.first_on(to);
+        let far = plan_between(self.from, on);
+        let own = self.own_to(on)?;
+        (far > 0).then(|| (far - self.clearance() - own).max(0))
     }
 
     /// Whether `p` is within [`CLIMB_BOUND`] of `from`.
@@ -1310,20 +1398,84 @@ fn line_glide(from: Vec3, line: &[Vec3]) -> Micros {
 /// Where the way between a seat more than a step below its floor (`foot`, at the feet's height) and the place `stands`
 /// on that floor bends (#11089): level over the floor to its rim, then down, so nobody sinks into a deck on the way to
 /// a boat. The rim is a body's clearance beyond the last point a body stands at ([`Climb::first_on`], as `clear` has
-/// it from the seat). None for a seat less far down, or one with the floor under it.
-fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Option<Vec3> {
+/// it from the seat). Where the thing's own boxes reach farther than a body's clearance from the seat toward the floor,
+/// the way comes down just inside their side, and goes level from there to the seat (#11181); not where the gap before
+/// that side is wider than [`STEP_ACROSS`], which no step crosses: there it stays one line down, as it was. From the
+/// floor to the seat; empty for a seat less far down, or one with the floor under it.
+fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Vec<Vec3> {
     if stands.y - foot.y <= crate::ground::STEP * 1000 {
-        return None;
+        return Vec::new();
     }
     let on = clear.first_on(stands);
     let far = plan_between(foot, on);
     if far == 0 {
-        return None;
+        return Vec::new();
     }
-    let out = (clear.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
-    let left = i128::from((far - out).max(0));
-    let f = |a: i64, b: i64| a + (i128::from(b - a) * left / i128::from(far)) as i64;
-    Some(Vec3::new(f(foot.x, on.x), stands.y, f(foot.z, on.z)))
+    let out = clear.clearance();
+    let along = |left: i64, y: i64| {
+        let f =
+            |a: i64, b: i64| a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64;
+        Vec3::new(f(foot.x, on.x), y, f(foot.z, on.z))
+    };
+    let edge = (far - out).max(0);
+    let mut line = vec![along(edge, stands.y)];
+    let inside = clear.own_to(on).map_or(0, |own| own - out).min(edge);
+    if inside >= CLIMB_SAMPLE && clear.gap(on).is_some_and(|g| g <= STEP_ACROSS) {
+        line.push(along(inside, foot.y));
+    }
+    line
+}
+
+/// The widest open gap a body steps over between its floor's edge and the side of what it gets into, µm (#11181).
+pub const STEP_ACROSS: i64 = 1_000_000;
+/// How far from the floor's edge the side of a thing moored right beside it is told to lie, µm ([`Apart`]).
+const MOORED: i64 = 200_000;
+
+/// How far a thing that is boarded lies from the floor it is boarded from, where that is farther than a body steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// The open gap between the floor's edge and the thing's side, µm.
+    pub gap: i64,
+    /// What moves it to right beside that edge, µm on its floor (x and z).
+    pub by: [i64; 2],
+}
+
+/// #11181: whether place `at`, boarded from its stand point, lies farther from its floor's edge than a body steps
+/// ([`STEP_ACROSS`]), its thing's own boxes `own`, on the walk map of `view` for a standard body. None where a step
+/// reaches it, and where that can't be told: a place with the floor under it, or a thing with no boxes toward it.
+pub fn apart(
+    view: &crate::walk::town::View<'_>,
+    at: &PlaceAt,
+    own: &[[[i64; 2]; 4]],
+) -> Option<Apart> {
+    let ground = OnMap {
+        view,
+        node: at.floor,
+        y: at.point.y - at.place.height,
+    };
+    let clear = Climb::of(&ground, at, own, &|_| false, STANDARD_BUILD);
+    let stand = at.stand().ok()?;
+    let gap = clear.gap(stand).filter(|g| *g > STEP_ACROSS)?;
+    let on = clear.first_on(stand);
+    let far = i128::from(plan_between(clear.from, on).max(1));
+    let by = |a: i64, b: i64| (i128::from(b - a) * i128::from(gap - MOORED) / far) as i64;
+    Some(Apart {
+        gap,
+        by: [by(clear.from.x, on.x), by(clear.from.z, on.z)],
+    })
+}
+
+/// #11181: how far below the ground at its stand point the floor of `at`'s own thing lies (a boat's bottom under the deck
+/// one boards it from), µm, as a standard body stands there on the ground of `view`: how far down it steps to take the
+/// place. Below zero for one it steps up to; None where nobody stands at that point.
+pub fn down(view: &crate::walk::town::View<'_>, at: &PlaceAt) -> Option<i64> {
+    let ground = view.surfaces().get(&at.floor)?;
+    let frame = Frame {
+        node: at.floor,
+        slot: None,
+    };
+    let on = ground.place(at.thing, frame, at.stand().ok()?, Quat::IDENTITY);
+    Some(on.ok()?.pose.position.y - (at.point.y - at.place.height))
 }
 
 /// Today's standing reach of the standard 1.75 m body (`BODY_MODEL.overheadMax`, 2.06 m), µm: the highest seat top it
@@ -3642,7 +3794,7 @@ impl Slots {
             .or_else(|| {
                 rise.map(|(top, y)| climb_glide((top - y).abs()))
                     .max(across())
-                    .max(bend.map(|(from, line)| line_glide(from, &line)))
+                    .max(bend.as_ref().map(|(from, line)| line_glide(*from, line)))
             })
             .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
             .map(|least| {
@@ -3681,7 +3833,10 @@ impl Slots {
         let from = match &climb {
             Some((pts, to)) => self.climb_on(c, moves, at, r, pts, *to, instance, now),
             None => {
-                let via = bend.map_or_else(Vec::new, |(_, line)| vec![line[0]]);
+                let via = bend.map_or_else(Vec::new, |(_, mut line)| {
+                    line.pop();
+                    line
+                });
                 self.glide_on(c, moves, floors, at, spot, r.body, rise, via, instance, now)
             }
         };
@@ -4576,7 +4731,7 @@ impl Slots {
     /// A sit's glide onto its seat over its start-up (P4d D2): from where `body` stands to its place `spot` in seat
     /// `at` on the floor's frame (its own height kept where the place is level with it), arriving at the move's contact.
     /// None, and no glide (it is handed over at contact as before), when it does not stand on the seat's floor, the way from the seat to it is
-    /// no way out ([`Climb::way_out`], as a step off's), or it is nearer than [`STEP_OFF_MIN`]. Where it began.
+    /// no way in ([`Climb::way_in`]), or it is nearer than [`STEP_OFF_MIN`]. Where it began.
     /// A place above or below ([`Slots::raised`], `rise` its height) is glided up or down to as well, the start-up
     /// lasting at least [`climb_glide`] (#5695, #11089); where it would be no glide, it glides in height only, and the
     /// hand-in at contact moves it the rest of the way as before. Never down where it stands with its place somewhere
@@ -4646,7 +4801,7 @@ impl Slots {
             base: at.point.y + d.y - at.place.height,
             build,
         };
-        if !clear.way_out(p.position) {
+        if !clear.way_in(p.position) {
             return up(c, false);
         }
         let g = crate::controller::Glide {
@@ -4659,8 +4814,8 @@ impl Slots {
         Some(p.position)
     }
 
-    /// Where `body` stands, and its way from there into place `spot` of seat `at`, its feet at `top` there: over the
-    /// rim of its floor ([`rim`]), then down (#11089). None for a way that is straight.
+    /// Where `body` stands, and its way from there into place `spot` of seat `at`, its feet at `top` there (over the rim of
+    /// its floor, down and to the seat, [`rim`], #11089). None for a way that is straight.
     fn bend(
         &self,
         c: &Controller,
@@ -4669,7 +4824,7 @@ impl Slots {
         spot: u32,
         body: Id,
         top: i64,
-    ) -> Option<(Vec3, [Vec3; 2])> {
+    ) -> Option<(Vec3, Vec<Vec3>)> {
         let (p, build) = (c.body(body)?.pose, c.build(body)?);
         let floor = floors.for_build(build)?.get(&at.floor)?;
         let d = at.facing.rotate(at.spot(spot)).ok()?;
@@ -4684,13 +4839,21 @@ impl Slots {
         };
         let clear = Climb {
             ground: &ground,
-            own: &[],
+            own: self
+                .footprints
+                .get(&at.thing)
+                .map_or(&[][..], Vec::as_slice),
             taken: &|_| false,
             from: Vec3::new(foot.x, 0, foot.z),
             base: at.point.y + d.y - at.place.height,
             build,
         };
-        Some((p.position, [rim(&clear, foot, p.position)?, foot]))
+        let mut line = rim(&clear, foot, p.position);
+        if line.is_empty() {
+            return None;
+        }
+        line.push(foot);
+        Some((p.position, line))
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
@@ -4718,7 +4881,8 @@ impl Slots {
             [] => c
                 .glide_via(body)
                 .iter()
-                .filter(|h| h.y > q.y)
+                .filter(|h| h.y > q.y || (h.y == q.y && h.y < p.y))
+                .rev()
                 .copied()
                 .collect(),
             _ => line.iter().rev().filter(|h| h.y < q.y).copied().collect(),
@@ -4735,7 +4899,8 @@ impl Slots {
             && line.is_empty()
             && !via.is_empty()
         {
-            least = least.max(line_glide(q, &[via[0], p]));
+            let line: Vec<Vec3> = via.iter().copied().chain([p]).collect();
+            least = least.max(line_glide(q, &line));
         } else if let Some(q) = here
             && !via.is_empty()
         {
@@ -5814,7 +5979,9 @@ impl Slots {
         };
         let bend = |from: Vec3| {
             let clear = Climb::of(&ground, here, &rise.around.own, &|_| false, build);
-            rim(&clear, from, placed.pose.position)
+            let mut line = rim(&clear, from, placed.pose.position);
+            line.reverse();
+            line
         };
         match risen {
             // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
@@ -5852,10 +6019,13 @@ impl Slots {
                 from.pose.position.z = here.point.z;
                 from.pose.position.y = own.unwrap_or(from.pose.position.y);
                 let (start, to) = (from.pose.position, placed.pose.position);
-                let via: Vec<Vec3> = own.and_then(|_| bend(start)).into_iter().collect();
+                let via: Vec<Vec3> = own.map_or_else(Vec::new, |_| bend(start));
                 let up = match via[..] {
-                    [b] => line_glide(start, &[b, to]),
-                    _ => climb_glide((start.y - to.y).abs()),
+                    [] => climb_glide((start.y - to.y).abs()),
+                    _ => {
+                        let line: Vec<Vec3> = via.iter().copied().chain([to]).collect();
+                        line_glide(start, &line)
+                    }
                 };
                 let takes = step_off_time(i64::try_from(len).unwrap_or(i64::MAX));
                 let h = stand(c, from)?;
@@ -5891,8 +6061,9 @@ impl Slots {
                     step_down_track(at.floor, from, edge(), to)
                 } else if own.is_some() {
                     let mut track = step_down_track(at.floor, from, from, to);
-                    if let Some(b) = bend(from) {
-                        track.line.insert(0, b);
+                    let over = bend(from);
+                    if !over.is_empty() {
+                        track.line.splice(0..0, over);
                         track.speed = line_speed(from, &track.line);
                     }
                     track
