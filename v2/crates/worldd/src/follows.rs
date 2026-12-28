@@ -296,12 +296,7 @@ fn entry(like: &Effect, tree: &Tree, id: Id, sets: Vec<Set>) -> Effect {
 }
 
 /// The entries that go with `out` from the `from`th on: what then stands of the things they change.
-pub fn entries_with(
-    entries: &Json,
-    tree: &Tree,
-    out: &[Effect],
-    from: usize,
-) -> R<Vec<Effect>> {
+pub fn entries_with(entries: &Json, tree: &Tree, out: &[Effect], from: usize) -> R<Vec<Effect>> {
     let Some(last) = out.get(from..).and_then(<[Effect]>::last) else {
         return Ok(Vec::new());
     };
@@ -409,7 +404,9 @@ pub fn verdict(found: &[replica::edit::Unsafe]) -> R<()> {
     };
     let soul = show(first.soul);
     let why = match first.name {
-        "edit.would-bury" => format!("Soul {soul} stands where it would close, or on what would go"),
+        "edit.would-bury" => {
+            format!("Soul {soul} stands where it would close, or on what would go")
+        }
         "edit.would-cut-off" => format!("it would leave Soul {soul} no way out"),
         _ => format!("Soul {soul} is where it would close"),
     };
@@ -424,6 +421,7 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
     // What it places, by its name there: the entry, and its fields as the whole edit leaves them.
     type Placed = (Json, BTreeMap<u64, Value>);
     let mut placed: BTreeMap<u64, Placed> = BTreeMap::new();
+    let batch = buildsafe::defined_in(edit);
     let mut leaves: BTreeSet<Ref> = BTreeSet::new();
     let mut sets_now: BTreeMap<(Id, u64), Value> = BTreeMap::new();
     let mut things: BTreeMap<Id, usize> = BTreeMap::new();
@@ -432,9 +430,15 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
             Op::Place {
                 name, kind, fields, ..
             } if !defined::is_definition(kind.as_str()) => {
-                let named = import_eden::entry_name(kind.as_str(), fields);
-                if let Some(e) = entries.get(named).filter(|e| follows::any(e)) {
-                    placed.insert(*name, (e.clone(), fields.clone()));
+                let full = kind.as_str();
+                let boot = entries.get(import_eden::entry_name(full, fields)).cloned();
+                let own = || {
+                    let d = batch.get(full).cloned();
+                    let d = d.or_else(|| defined::defined_named(tree, full))?;
+                    Some(d.entry.clone())
+                };
+                if let Some(e) = boot.or_else(own).filter(follows::any) {
+                    placed.insert(*name, (e, fields.clone()));
                 }
             }
             Op::Doorway { door, .. } => {

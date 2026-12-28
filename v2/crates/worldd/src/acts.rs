@@ -10083,7 +10083,9 @@ impl Acts {
             self.again.remove(&key);
             return;
         };
-        let pending = tree.timers_on(t.node).any(|(id, p)| id != t.id && p.name == t.name);
+        let pending = tree
+            .timers_on(t.node)
+            .any(|(id, p)| id != t.id && p.name == t.name);
         let Ok(timer) = self.mint.mint() else { return };
         if pending {
             return;

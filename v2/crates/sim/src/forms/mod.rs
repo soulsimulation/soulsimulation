@@ -4924,6 +4924,7 @@ impl Forms {
                     match self.blocked.get(&run).map(|(end, ..)| *end) {
                         None => {
                             let early = !hand_held(w.controller, body);
+                            let thing = fr.node;
                             // its act is due a tick after its wait ends, so the wait's end ends it, not the deadline
                             let end = now.saturating_add(WAY_OUT_WAIT);
                             fr.due = fr
@@ -4967,7 +4968,7 @@ impl Forms {
                             let not_here = |e: &form_runner::Effect| match e {
                                 form_runner::Effect::Here => false,
                                 form_runner::Effect::Set { field, .. } => {
-                                    !w.reach.followed(node, *field)
+                                    !w.reach.followed(thing, *field)
                                 }
                                 _ => true,
                             };

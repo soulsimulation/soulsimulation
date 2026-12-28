@@ -514,6 +514,28 @@ pub fn float_as_kinds(
     }
 }
 
+/// The creators' kinds that `edit` defines, by full name.
+pub(crate) fn defined_in(
+    edit: &replica::edit::Edit,
+) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
+    use replica::kinds::defined;
+    edit.ops
+        .iter()
+        .filter_map(|op| match op {
+            replica::edit::Op::Place { kind, fields, .. }
+                if defined::is_definition(kind.as_str()) =>
+            {
+                let full = defined::named(fields)?;
+                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+                    return None;
+                };
+                Some((full.to_owned(), defined::stored(full, b)?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
@@ -550,21 +572,8 @@ pub fn with_buildings(
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    // The creator's kinds this batch defines, by full name, before any of its places is read.
-    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
-                let full = defined::named(fields)?;
-                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
-                    return None;
-                };
-                Some((full.to_owned(), defined::stored(full, b)?))
-            }
-            _ => None,
-        })
-        .collect();
+    // The creator's kinds this batch defines, before any of its places is read.
+    let batch = defined_in(edit);
     let creators = |k: &str| {
         batch
             .get(k)

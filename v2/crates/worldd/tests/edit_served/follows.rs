@@ -17,7 +17,11 @@ fn ditched() -> String {
         let mut heights = Vec::new();
         for j in 0..=16 {
             for _ in 0..=16 {
-                let deep: i32 = if (4..=8).contains(&(tz * 16 + j)) { -3_000 } else { 0 };
+                let deep: i32 = if (4..=8).contains(&(tz * 16 + j)) {
+                    -3_000
+                } else {
+                    0
+                };
                 heights.extend_from_slice(&deep.to_le_bytes());
             }
         }
@@ -184,12 +188,16 @@ impl Yard {
         for text in records() {
             let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
             let fields = BTreeMap::from([(defined::ENTRY, Value::Bytes(read.bytes))]);
-            let got = y.edit(vec![place(1, &defined::kind().0, root, 0, 0, fields)]).await;
+            let got = y
+                .edit(vec![place(1, &defined::kind().0, root, 0, 0, fields)])
+                .await;
             assert_eq!(got.kind, 1, "a kind is defined: {got:?}");
             kinds.push(read.full);
         }
         for (kind, [x, z]) in kinds.iter().zip([[0, 0], [-20, -20], [20, -20]]) {
-            let got = y.edit(vec![place(1, kind, ground, x, z, BTreeMap::new())]).await;
+            let got = y
+                .edit(vec![place(1, kind, ground, x, z, BTreeMap::new())])
+                .await;
             assert_eq!(got.kind, 1, "{kind} stands: {got:?}");
             y.things.push(got.names[&1]);
         }
@@ -234,7 +242,14 @@ impl Yard {
         self.asked[who] += 1;
         let (body, n) = (self.w.souls[who], self.asked[who]);
         let verb = format!("mine:{verb}");
-        does(&mut self.souls[who], &self.w, body, n, &verb, self.things[thing])
+        does(
+            &mut self.souls[who],
+            &self.w,
+            body,
+            n,
+            &verb,
+            self.things[thing],
+        )
     }
 
     /// Waits until thing `thing` stands as `want`, half a minute at most.
@@ -272,7 +287,7 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     let got = y.acts(1, "turn_off", 0);
     println!("ROW on it: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
-    let named = show(y.w.souls[0]);
+    let named = show(body_of(&y.w, y.w.souls[0]));
     assert!(got.detail.contains(&named), "{} names {named}", got.detail);
     y.until(0, IS_DOWN);
 
@@ -311,7 +326,8 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     let got = y.acts(1, "turn_on", 1);
     println!("ROW in it: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
-    assert!(got.detail.contains(&show(y.w.souls[0])), "{}", got.detail);
+    let named = show(body_of(&y.w, y.w.souls[0]));
+    assert!(got.detail.contains(&named), "{} names {named}", got.detail);
     assert_eq!(y.walks(0, -20, -14).kind, 1, "it comes out");
     assert_eq!(y.acts(1, "turn_on", 1).kind, 1);
     y.until(1, shut);

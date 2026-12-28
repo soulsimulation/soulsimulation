@@ -1324,13 +1324,11 @@ pub fn way_rows(
     // A row's top level: the floor at its height nearest its top (a ladder's own face's), else one of its own past
     // the floors.
     let mut next = w.floors.len() as i64 + 1;
-    let mut level_at = |y: i64, p: [i64; 2]| {
-        match w.floor_at(y, p) {
-            Some(k) => k as i64 + 1,
-            None => {
-                next += 1;
-                next - 1
-            }
+    let mut level_at = |y: i64, p: [i64; 2]| match w.floor_at(y, p) {
+        Some(k) => k as i64 + 1,
+        None => {
+            next += 1;
+            next - 1
         }
     };
     let mut stairs = Vec::new();

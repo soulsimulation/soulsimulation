@@ -140,13 +140,13 @@ pub fn fits(entry: &Json) -> Result<(), String> {
     if g.and_then(|g| g.get("solids_mm"))
         .is_none_or(|v| v.arr().is_none())
     {
-        return no(
-            "geometry.solids_mm says what always stands beside it, [] when nothing does",
-        );
+        return no("geometry.solids_mm says what always stands beside it, [] when nothing does");
     }
     for word in ["deck", "border"] {
         if g.is_some_and(|g| g.get(word).is_some()) {
-            return no(&format!("not together with geometry.{word}, whose boxes and floors the world lays"));
+            return no(&format!(
+                "not together with geometry.{word}, whose boxes and floors the world lays"
+            ));
         }
     }
     for word in ["building", "roams", "vehicle", "ride"] {
@@ -169,7 +169,9 @@ pub fn fits(entry: &Json) -> Result<(), String> {
     let stairs = ways.stairs.iter().map(|s| (s.top, s.to));
     let ladders = ways.ladders.iter().map(|l| (l.top, l.path(half)[1]));
     if (stairs.chain(ladders)).any(|(top, at)| ways.floor_at(top, at).is_some_and(|k| k >= plain)) {
-        return no("a stair or a ladder ends on a floor of a state; next: give it a landing in geometry.floors");
+        return no(
+            "a stair or a ladder ends on a floor of a state; next: give it a landing in geometry.floors",
+        );
     }
     if defined::carried_kind(entry) {
         return no(
@@ -188,7 +190,9 @@ pub fn fits(entry: &Json) -> Result<(), String> {
 
 /// Whether `entry` has anything that follows a state of the thing: the quick question.
 pub fn any(entry: &Json) -> bool {
-    entry.get("geometry").is_some_and(|g| g.get("while").is_some())
+    entry
+        .get("geometry")
+        .is_some_and(|g| g.get("while").is_some())
 }
 
 /// The numbers of the state fields of `entry` that something follows.
@@ -361,11 +365,19 @@ mod tests {
         let deck = Value::Array(vec![int(100), Value::Array(ring)]);
         assert_eq!(down.floors, BTreeMap::from([(2, Value::Array(vec![deck]))]));
         let half = now(None, Some("half"), FULL / 2);
-        let Value::Array(rows) = &half.solids else { panic!() };
-        let want = [[0, -1450, 650, 30, 0, 0, 2000], [0, 1450, 650, 30, 90000, 0, 1000]];
+        let Value::Array(rows) = &half.solids else {
+            panic!()
+        };
+        let want = [
+            [0, -1450, 650, 30, 0, 0, 2000],
+            [0, 1450, 650, 30, 90000, 0, 1000],
+        ];
         let want = want.map(|r| Value::Array(r.map(int).to_vec()));
         assert_eq!(rows[1..], want, "3999 is halved to the nearest mm");
-        assert_eq!(Now::of(&parse(r#"{"geometry": {}}"#).unwrap(), &|_| None, FULL), None);
+        assert_eq!(
+            Now::of(&parse(r#"{"geometry": {}}"#).unwrap(), &|_| None, FULL),
+            None
+        );
     }
 
     /// What can't be read, and what can't be together, is refused by its row and with what to write.
@@ -373,13 +385,31 @@ mod tests {
     fn i11564_a_record_that_makes_no_sense_is_refused_by_its_row() {
         let row = |r: &str| fits(&bridge(POST, &format!("[{r}]"))).unwrap_err();
         for (bad, why) in [
-            (r#"{"field": "open", "is": ["true"]}"#, "row 0: field names a state"),
-            (r#"{"field": "words", "is": ["true"]}"#, "is a bool, an enum or an int"),
+            (
+                r#"{"field": "open", "is": ["true"]}"#,
+                "row 0: field names a state",
+            ),
+            (
+                r#"{"field": "words", "is": ["true"]}"#,
+                "is a bool, an enum or an int",
+            ),
             (r#"{"field": "down", "is": [true]}"#, "each in quotes"),
-            (r#"{"field": "down", "is": ["yes"]}"#, "yes is no value of down"),
-            (r#"{"field": "bars", "is": ["open"]}"#, "open is no value of bars"),
-            (r#"{"field": "down", "is": ["true"]}"#, "states solids_mm or floors"),
-            (r#"{"field": "down", "is": ["true"], "solids": []}"#, "solids is none of"),
+            (
+                r#"{"field": "down", "is": ["yes"]}"#,
+                "yes is no value of down",
+            ),
+            (
+                r#"{"field": "bars", "is": ["open"]}"#,
+                "open is no value of bars",
+            ),
+            (
+                r#"{"field": "down", "is": ["true"]}"#,
+                "states solids_mm or floors",
+            ),
+            (
+                r#"{"field": "down", "is": ["true"], "solids": []}"#,
+                "solids is none of",
+            ),
             (
                 r#"{"field": "down", "is": ["true"], "solids_mm": [[1, 2]]}"#,
                 "row 0: solids_mm row 0 is seven values",
@@ -392,11 +422,23 @@ mod tests {
             let said = row(bad);
             assert!(said.contains(why), "{bad}: {said}");
         }
-        assert!(fits(&bridge("", ROWS)).unwrap_err().contains("[] when nothing does"));
+        assert!(
+            fits(&bridge("", ROWS))
+                .unwrap_err()
+                .contains("[] when nothing does")
+        );
         assert_eq!(fits(&bridge(r#", "solids_mm": []"#, ROWS)), Ok(()));
         let both = format!(r#"{POST}, "doorway": "down""#);
-        assert!(fits(&bridge(&both, ROWS)).unwrap_err().contains("leave one of the two out"));
+        assert!(
+            fits(&bridge(&both, ROWS))
+                .unwrap_err()
+                .contains("leave one of the two out")
+        );
         let deck = format!(r#"{POST}, "deck": {{"width_mm": 900}}"#);
-        assert!(fits(&bridge(&deck, ROWS)).unwrap_err().contains("geometry.deck"));
+        assert!(
+            fits(&bridge(&deck, ROWS))
+                .unwrap_err()
+                .contains("geometry.deck")
+        );
     }
 }

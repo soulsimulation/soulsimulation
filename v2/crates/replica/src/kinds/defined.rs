@@ -2212,10 +2212,10 @@ pub(super) fn solid_rows(v: &Json, named: &str) -> Result<Value, Why> {
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
     };
     const ROW: &str = "[cx, cz, hx, hz, yaw_mdeg, y0, y1]";
-    let rows = v.arr().filter(|a| !a.is_empty()).ok_or((
-        "kind.invalid",
-        format!("{named} is a list of rows {ROW}"),
-    ))?;
+    let rows = v
+        .arr()
+        .filter(|a| !a.is_empty())
+        .ok_or(("kind.invalid", format!("{named} is a list of rows {ROW}")))?;
     let mut out = Vec::with_capacity(rows.len());
     for (k, r) in rows.iter().enumerate() {
         let n: Vec<i128> = r
@@ -2228,10 +2228,7 @@ pub(super) fn solid_rows(v: &Json, named: &str) -> Result<Value, Why> {
                     })
                     .collect()
             })
-            .ok_or((
-                "kind.invalid",
-                format!("{named} row {k} is whole mm {ROW}"),
-            ))?;
+            .ok_or(("kind.invalid", format!("{named} row {k} is whole mm {ROW}")))?;
         if n.len() == 9 {
             return invalid(format!(
                 "{named} row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
