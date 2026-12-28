@@ -283,6 +283,14 @@ test('nor where slow talks take turns, or groups that begin and end: who works a
   }
 });
 
+test('who only stands at their work and has waited too long comes next, but takes no still picture its time', () => {
+  const souls: Town['souls'] = {}, facts = [0, 1, 2].map((k): Fact => { souls['w' + k] = [k * 50, 300]; return { ...works('w' + k, -200 + k * 7, 500, 'bench' + k), still: true }; }); for (let k = 0; k < 30; k++) souls['i' + k] = [k * 40, 0];
+  for (let seed = 1; seed <= 4; seed++) {
+    const on = watch({ souls, facts }, seed, 400, { fps: 4 }); assert.ok(on.some((s, i) => i && s.who[0] === 'w' && on[i - 1].who[0] === 'i'), list(on));
+    on.forEach((s, i) => { if (on[i + 1]?.who[0] === 'w') assert.ok(on[i + 1].at - s.at >= RULES.still[0], `seed ${seed}: ${list(on)}`); });
+  }
+});
+
 test('several who have joined for something are on screen when it begins; an invitation nobody comes to moves no camera', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0], eve: [240, 0] }, walks = (who: string, from: number, end: number): Fact => ({ what: 'walk', who: [who], from, end });
   for (let seed = 1; seed <= 20; seed++) for (const begins of [33, 36.5, 41]) {
@@ -317,6 +325,9 @@ test('of an act its beginning, its end and every movement of the body count as s
   for (const [t, last] of [[15, 10], [29, 10], [49, 10], [50.5, 50], [60, 50]]) assert.equal(at([act], t), last, `${t} s`);
   for (const [t, last] of [[29, 10], [30.5, 30.5], [40, 31], [55, 50]]) assert.equal(at([act, touch('souls:hand-left')], t), last, `${t} s, with a touch`);
   assert.equal(at([act, touch('souls:eyes')], 40), 10, 'a look is no movement');
+  // (in company one short touch is not enough: only what fills enough of the time)
+  const two = [{ ...activity(['ann', 'bob'], 0, 100), still: true }, act, touch('souls:hand-left')], beside = new Scenes().at(world({ souls: { ann: [0, 0], bob: [1, 0] }, facts: two }).facts.happenings, 40, ['ann', 'bob'].map((id, i) => ({ id, node: id, p: [i, 0, 0] as const, ride: null, asleep: false })));
+  assert.deepEqual(beside.map((s) => [s.core.length, s.stirred]), [[2, 10]], 'in company');
 });
 
 test('lively is what moves or is said, whatever it is called: a circle that only looks on, sits together or shifts in its seats is still; dancers, a teller, and who works are not', () => {
