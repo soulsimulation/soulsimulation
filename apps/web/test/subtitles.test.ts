@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -303,6 +303,7 @@ test('words of Souls who stand close together: the lowest stays on its head, the
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(225, 290)]), [0, 0], 'a few pixels are no overlap');
   assert.deepEqual(liftOver(undefined, [said(100, 300, 1), said(110, 301, 2), said(120, 302, 3), said(130, 303, 4)], 0, 66), [0, 0, 31, 0], 'a pile no higher than told: the older stay where they are');
   assert.deepEqual(liftOver(Object.create(tray), [said(300, 370)]), [214], 'a box as the browser gives it: its sides are not its own properties');
+  assert.deepEqual([634, 636, 636, 641].map((left, i) => liftOver(tray, [said(left, 370, 0, [214, 214, 0, 214][i])])[0]), [214, 214, 0, 0], 'at the side of the tray who is over it stays over it for a few pixels more');
   assert.deepEqual(liftOver(tray, [said(300, 370)], 0, 130), [214], 'the height of the pile counts from the tray, however far behind it the head is');
   assert.deepEqual(liftOver(undefined, [said(100, 60), said(110, 59)], 50), [0, 0], 'not over the buttons at the top');
 });
@@ -325,6 +326,14 @@ test('words over the heads are calm: two heads that cross do not make their line
   assert.deepEqual(liftOver(tray, [tall(161, 2, 20), tall(157, 1, 66)], 56), [5, 51], 'the lower one kept high would leave no room for the other: both as low as they can');
   assert.deepEqual(liftOver(tray, [tall(161.4, 2, 0), tall(157.4, 1, 0)], 58.9), [6, 52], 'half a pixel lost by rounding costs nobody its place');
   const four = (was: number[]) => liftOver(undefined, was.map((w, i) => said(100 + i * 10, 300 + i, i + 1, w)), 0, 80); assert.deepEqual(four([0, 0, 0, 0]), [0, 0, 31, 0]); assert.deepEqual(four(four([0, 0, 0, 0])), [0, 0, 31, 0], 'a pile told once stays told');
+});
+test('the button of a conversation stands beside the words that went up, not over them', () => {
+  const button = { left: 400, right: 438, top: 118, bottom: 156 }, line = (left: number, bottom: number) => ({ left, right: left + 130, top: bottom - 29, bottom });
+  assert.equal(besideWords(button, [line(420, 154), line(350, 122), line(300, 90)]), 91, 'left of both lines at its height; the one above does not count');
+  assert.equal(besideWords(button, [line(300, 90), line(460, 154)]), 0, 'it covers none: it stays'); assert.equal(besideWords(button, []), 0);
+  assert.equal(besideWords(button, [line(20, 154), line(140, 154), line(270, 154), line(398, 154)]), 0, 'no room beside them: it stays');
+  assert.equal(besideWords(button, [line(404, 154)], 41), 41, 'the words moved a little to the right: the button stays aside'); assert.equal(besideWords(button, [line(396, 154)], 41), 45, 'to the left: it goes with them');
+  assert.equal(besideWords(button, [line(600, 154)], 41), 41, 'free again: it stays while words are raised'); assert.equal(besideWords(button, [line(600, 154)], 141), 0, 'but not far away');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');

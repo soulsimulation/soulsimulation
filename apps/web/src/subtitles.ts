@@ -38,7 +38,7 @@ export type Words=Box&{since?:number;was?:number};
  *  its head, the others go over it. Where not all have room below `ceiling` (the page's own buttons), or they would stand more than `tall`
  *  high, the newest go up and the older stay where they are.
  *  Calm: a line that stands keeps its place until it ends, unless it would cover another or hang more than `stay` px too high; a new one goes over those that stand, `slack` px
- *  of overlap move nobody, and for want of `hold` px nobody is sent down. */
+ *  of overlap move nobody, and for want of `hold` px nobody is sent down, nor for `hold` px beside the bar. */
 export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall=Infinity,gap=3,slack=6,hold=8,stay=100):number[]{
  type Stood=Box&{/** where the pile it stands in begins */foot:number;bar?:true};
  const by=words.map(()=>0),at=(w:Box,d:number):Box=>({left:w.left,right:w.right,top:w.top-d,bottom:w.bottom-d});
@@ -49,7 +49,7 @@ export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall
   for(const i of [...some].sort((a,b)=>+(words[a]!.was===undefined)-+(words[b]!.was===undefined)||drawn(b)-drawn(a))){
    const w=words[i]!,was=w.was??0;let d=0,foot=0;
    for(let n=0;n<stood.length;n++){
-    const free=(o:Stood)=>o.bar?-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
+    const free=(o:Stood)=>o.bar?was&&!d?-hold:-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
     foot=Math.max(foot,o.foot);d=Math.ceil(w.bottom-o.top+gap);
    }
    foot||=w.bottom;
@@ -64,6 +64,14 @@ export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall
  let all:number[]=[];
  for(const i of words.map((_,i)=>i).sort((a,b)=>(words[b]!.since??0)-(words[a]!.since??0))){const some=[...all,i],up=raise(some,true)??raise(some,false);/* without room to keep their heights: as low as they can */if(up){all=some;for(const [i,d] of up)by[i]=d;}}
  return by;
+}
+/** How far to the left, px, `button` has to go to stand beside the words it covers; 0 where there is no room for it. Calm as the words
+ *  are: one that went aside last (`was`) stays there while it is clear of them and not far from where it would have to be. */
+export function besideWords(button:Box,words:readonly Box[],was=0,gap=3,stay=100):number{
+ const wide=button.right-button.left,meets=(w:Box,left:number)=>w.top<button.bottom&&w.bottom>button.top&&w.left<left+wide&&w.right>left;let left=button.left;
+ for(const w of [...words].sort((a,b)=>b.left-a.left))if(meets(w,left))left=w.left-gap-wide;
+ const by=left<gap?0:button.left-left,at=button.left-was;
+ return was&&at>=gap&&was<=by+stay&&!words.some(w=>meets(w,at))?was:by;
 }
 
 /* ---- one line ---- */

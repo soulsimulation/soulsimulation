@@ -6,7 +6,7 @@ import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {arrowOf,besideWords,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -40,21 +40,25 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
 }
 /** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
  *  times a second, when the dock is told of the world; in between each line rides on its head. Raised by their margin, which glides
- *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. Nothing is read with subtitles, or with one line on its head and no bar. */
+ *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. A conversation's button stands beside raised words. Nothing is read with subtitles, or with one line on its head and no bar. */
 export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
- const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false);
+ const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false),aside=useRef(false);
  useEffect(()=>{const place=()=>{
   const frame=root.current,was=stood.current;if(!frame||look!=='bubbles'&&!was.size)return;
   const bar=build>0?frame.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined,same=open.current===!!bar;open.current=!!bar;
   // the lines that stand, and how far up each was put; all are new when the bar comes or goes
   const lines=look==='bubbles'?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble>.dialogue-popup:not([hidden])')].map(p=>{const el=p.parentElement!,line=p.dataset.key,w=was.get(el);return {el,line,was:same&&w?.line===line?w?.up:undefined};}):[];
-  const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}]));
+  const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}])),free:{left:number;right:number;top:number;bottom:number}[]=[];
   if(lines.length>(bar||lines[0]?.was?0:1)){
    const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
-   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((d,i)=>{now.get(words[i]!.el)!.up=d;});
+   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((up,i)=>{const w=words[i]!;now.get(w.el)!.up=up;if(!bar||w.bottom-up<=bar.top)free.push({left:w.left,right:w.right,top:w.top-up,bottom:w.bottom-up});});
   }
   for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up!==(was.get(el)?.up??0))el.style.marginTop=up?`${-up}px`:'';}
   stood.current=now;
+  // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when none is raised
+  const raised=[...now.values()].some(l=>l.up);if(!raised&&!aside.current)return;aside.current=false;
+  const buttons=[...frame.querySelectorAll<HTMLElement>('.conversation-marker')].map(el=>{const r=el.getBoundingClientRect(),was=-Number.parseFloat(el.style.marginLeft)||0;return {el,was,left:r.left+was,right:r.right+was,top:r.top,bottom:r.bottom};}).sort((a,b)=>b.left-a.left);
+  for(const {el,was,...at} of buttons){const by=raised?besideWords(at,free,was):0;if(by!==was)el.style.marginLeft=by?`${-by}px`:'';if(by)aside.current=true;free.push({...at,left:at.left-by,right:at.right-by});}
  };
   // once more when the world stands still: a line is painted a moment after the dock is told of it
   place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);

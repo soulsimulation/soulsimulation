@@ -121,18 +121,33 @@ const apart=async([name,size])=>{
  await say('oona','Wait for me.');ok((await clear('two',2)).filter(l=>!l.up).length===1,'two: the lowest stays on its head');
  await page.evaluate(()=>{window.__still=true;window.__build('place');});await clear('two-tray',2);await page.click('[data-build-close]');await clear('two-again',2);
  await say('bram','I am in, Kit.');await say('ada','Fresh bread!');ok((await clear('four',4)).filter(l=>!l.up).length===1,'four: the lowest stays on its head');
- if(name==='desktop'){await page.evaluate(()=>window.__build('place'));await clear('four-tray',4);await page.click('[data-build-close]');}
+ await page.evaluate(()=>window.__build('place'));if(name==='desktop')await clear('four-tray',4);
+ else{// room for some only: those over the tray lie clear of each other, the newest among them, the older stay on their heads behind it
+  await page.waitForTimeout(700);await page.screenshot({path:`${run}/apart-${name}-four-tray.png`});const at=await lines(),bar=await page.evaluate(()=>document.querySelector('[data-build-bar]').getBoundingClientRect().top),up=at.filter(l=>l.bottom<=bar);seen['four-tray']=at.map(l=>[l.text,Math.round(l.y),l.up]);
+  ok(up.length>=2&&up.some(l=>l.text==='Fresh bread!'),`${name}, four-tray: ${up.length} lines stand over the tray, the newest among them`);for(const [i,a] of up.entries())for(const b of up.slice(0,i))ok(!over(a,b),`${name}, four-tray: "${a.text}" and "${b.text}" lie over each other`);for(const l of at)ok(l.bottom<=bar||!l.up,`${name}, four-tray: "${l.text}" is half way up`);}
+ await page.click('[data-build-close]');
  summary.bad=[...summary.bad??[],...bad];if(process.env.SUBTITLES_PART!=='apart')assert.deepEqual(bad,[]);
  const before=(await lines()).map(l=>l.up);await page.evaluate(()=>{window.__still=false;window.__heads({kit:[640,400],oona:[900,392],bram:[380,397],ada:[200,386]});});await page.waitForTimeout(600);{const now=await lines();assert.ok(now.length>=2);assert.deepEqual(now.map(l=>l.up),before.slice(-now.length),'the heads go apart: no line moves on its head');}
  await page.waitForFunction(()=>!document.querySelector('.world-speech-bubble>.dialogue-popup:not([hidden])'),null,{timeout:20000});for(const [w,t] of [['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']])await say(w,t);await page.waitForTimeout(700);assert.deepEqual((await lines()).map(l=>l.up),[0,0,0],'new lines: each on its head');
  await page.evaluate(()=>window.__heads({kit:[640,400],oona:[668,392]}));await page.evaluate(()=>window.__state({cameraMode:'broadcast'}));await page.waitForTimeout(700);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).length),0,'nothing with subtitles');
  (summary.apart??={})[name]=seen;await context.close();
 };
+// the same with four short lines and the buttons of two conversations: they stand beside the words that went up, with the tray and without, and go back when the words have ended
+const button=async()=>{
+ const {page,context}=await open({width:844,height:390}),button=()=>page.evaluate(()=>[...document.querySelectorAll('.conversation-marker')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom};}));
+ for(const [who,text] of [['basil','Any bread?'],['ada','Fresh bread!'],['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']]){await page.evaluate(([w,t])=>window.__say(w,t),[who,text]);await page.waitForTimeout(400);}
+ await page.evaluate(()=>{window.__still=true;window.__state({cameraMode:'manual',speechAnchors:['kit','oona','bram','ada','basil'].map((soulId,i)=>({soulId,x:390+i%3*30,y:165,visible:true,distance:9}))});});
+ const beside=async what=>{await page.waitForTimeout(700);await page.screenshot({path:`${run}/sideways-button-${what}.png`});
+  const bar=await page.evaluate(()=>document.querySelector('[data-build-bar]')?.getBoundingClientRect().top??innerHeight),up=(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent};}))),both=await button();
+  (summary.button??={})[what]={both,bar,up};assert.equal(both.length,2);assert.ok(up.length>=2,`${what}: ${up.length} lines went up`);for(const b of both){for(const w of up)assert.ok(w.bottom<=bar&&!over(w,b),`${what}: "${w.text}" is behind the button`);assert.ok(b.x>=0&&b.bottom<=bar,what+': the button is seen');}assert.ok(!over(...both),what+': nor one button behind the other');};
+ await beside('closed');await page.evaluate(()=>window.__build('place'));await beside('tray');await page.click('[data-build-close]');await beside('closed-again');
+ await page.evaluate(()=>{window.__still=false;});await page.waitForFunction(()=>!document.querySelector('.world-speech-bubble>.dialogue-popup:not([hidden])'),null,{timeout:20000});await page.waitForTimeout(600);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.conversation-marker')].filter(e=>e.style.marginLeft).length),0,'the words have ended: the buttons are back');await context.close();
+};
 const WIDE=[['desktop',{width:1280,height:720}],['sideways',{width:844,height:390}]];
-if(process.env.SUBTITLES_PART==='sideways')await sideways();
+if(process.env.SUBTITLES_PART==='sideways'){await sideways();await button();}
 else if(process.env.SUBTITLES_PART==='apart'){for(const s of WIDE)await apart(s);assert.deepEqual(summary.bad,[]);}
 else if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
-else await Promise.all([sideways(),...WIDE.map(apart),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
+else await Promise.all([sideways(),button(),...WIDE.map(apart),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});
