@@ -76,26 +76,37 @@ pub fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
     })
 }
 
-/// The boxes within `bb` (x and z on `ground`, µm: least, then most) that `thing` may meet, each with the thing whose it
-/// is. What is on a course of its own is where it stands now, and one under way at its home, where it comes to stand; a
-/// boat there with all of its hull.
+/// A box on a way: whose it is, and the same with its oars out, as is all of a boat there.
+struct Lies {
+    id: Id,
+    solid: Solid,
+    out: Solid,
+}
+
+/// The boxes within `bb` (x and z on `ground`, µm: least, then most) that `thing` may meet. What is on a course of its own
+/// is where it stands now, and one under way at its home, where it comes to stand; a boat there with all of its hull.
 fn boxes(
     live: &Tree,
     about: About<'_>,
     (thing, ground): (Id, Id),
     bb: [i64; 4],
     now: Micros,
-) -> Vec<(Id, Solid)> {
+) -> Vec<Lies> {
     let goes = |id: Id| {
         let n = live.handle(id).and_then(|h| live.node(h));
         n.is_some_and(|n| n.fields().get(&F_COURSE).and_then(Course::read).is_some())
     };
-    let mut out: Vec<_> = (about.town.boxes_near(bb, thing))
+    let one = |id: Id, solid: Solid| Lies {
+        id,
+        out: solid.clone(),
+        solid,
+    };
+    let mut all: Vec<_> = (about.town.boxes_near(bb, thing))
         .filter(|(id, _)| !goes(*id))
-        .map(|(id, b)| (id, b.clone()))
+        .map(|(id, b)| one(id, b.clone()))
         .collect();
     let Some(gh) = live.handle(ground) else {
-        return out;
+        return all;
     };
     // By the box itself, never by its thing's middle: a long hull reaches into a way its middle is far from.
     let meets = |b: &Solid| {
@@ -119,12 +130,16 @@ fn boxes(
         let at = if speed == Vec3::ZERO { at } else { home };
         let there = solids_there(live, c, (gh, at, placed.orientation), gh).unwrap_or_default();
         let ahead = placed.orientation.rotate(Vec3::new(0, 0, 1_000_000)).ok();
-        let whole = hull(live, about.entries, id).zip(ahead);
-        let whole = whole.and_then(|(hull, d)| takes_up(at, [at.x + d.x, at.z + d.z], 0, hull));
-        let all = there.into_iter().chain(whole);
-        out.extend(all.filter(|b| meets(b)).map(|b| (id, b)));
+        let boat = hull(live, about.entries, id).zip(ahead).and_then(|(h, d)| {
+            let [solid, out] = [h, h.out()].map(|h| takes_up(at, [at.x + d.x, at.z + d.z], 0, h));
+            let (solid, out) = (solid?, out?);
+            Some(Lies { id, solid, out })
+        });
+        // First, so that a box of its own as far out doesn't stand for it.
+        all.extend(boat.filter(|b| meets(&b.out)));
+        all.extend(there.into_iter().filter(|b| meets(b)).map(|b| one(id, b)));
     }
-    out
+    all
 }
 
 /// The first thing `thing` meets on the straight leg of its way over the water from `from` to `to` on `ground`, with all of its
@@ -149,11 +164,11 @@ pub fn across(
         from.z.max(to[1]) + more,
     ];
     let there = boxes(live, about, (thing, ground), bb, now);
-    let solids: Vec<&Solid> = there.iter().map(|(_, b)| b).collect();
+    let solids: Vec<&Solid> = there.iter().map(|b| &b.solid).collect();
     let (n, near) = first_box(from, to, hull, &solids)?;
     let (dx, dz) = (i128::from(to[0] - from.x), i128::from(to[1] - from.z));
     let reached = (dx * dx + dz * dz).isqrt() + i128::from(hull.half[1]);
-    (i128::from(near) < reached).then(|| there[n].0)
+    (i128::from(near) < reached).then(|| there[n].id)
 }
 
 /// A point the hull that `goes` all the way there can set off to, in the direction nearest to the one asked for (`to`), by
@@ -197,8 +212,8 @@ pub fn way(
     let tops: Option<&Terrain> = tops.as_deref().or(terrain);
     let more = 2 * (hull.half[0] + hull.half[1]);
     let near = |bb| boxes(live, about, (thing, ground), bb, now);
-    let go = |to, near: &[(Id, Solid)]| {
-        let solids: Vec<&Solid> = near.iter().map(|(_, b)| b).collect();
+    let go = |to, near: &[Lies]| {
+        let solids: Vec<&Solid> = near.iter().map(|b| &b.solid).collect();
         reach_whole((waters, terrain, tops), here, to, hull, &solids)
     };
     let aside = ASIDE + more;
@@ -210,7 +225,7 @@ pub fn way(
     ]);
     let named = |n: usize| {
         let closed = crate::closed::Closed::of(about.entries.obj().unwrap_or(&[]));
-        let id = there[n].0;
+        let id = there[n].id;
         match closed.tells_of(live, id, Some(rider)) {
             true => show(id),
             false => "something".to_owned(),
@@ -223,9 +238,17 @@ pub fn way(
         m(2 * hull.half[0]),
         m(2 * hull.half[1])
     );
-    let solids: Vec<&Solid> = there.iter().map(|(_, b)| b).collect();
-    let shut = match through((waters, terrain, tops), here, to, hull, &solids) {
-        Ok((points, None)) => return Ok(points),
+    let solids: Vec<&Solid> = there.iter().map(|b| &b.solid).collect();
+    let out: Vec<&Solid> = there.iter().map(|b| &b.out).collect();
+    let go_by = |hull, solids| through((waters, terrain, tops), here, to, hull, (solids, &out[..]));
+    let shut = match go_by(hull, &solids[..]) {
+        Ok((points, None)) => {
+            // With its oars clear of all that lies there, where it comes as far so.
+            return match go_by(hull.out(), &out[..]) {
+                Ok((clear, None)) if clear.last() == points.last() => Ok(clear),
+                _ => Ok(points),
+            };
+        }
         Ok((points, Some(n))) => {
             let end = points.last().unwrap_or(&here);
             return Err(Some(Refusal {

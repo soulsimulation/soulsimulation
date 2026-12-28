@@ -34,25 +34,26 @@ fn skiff(name: &str, half: i64) -> String {
 /// What a boat takes up of the water, its corners in mm.
 type Corners = [[f64; 2]; 4];
 
-/// Whether two of them overlap by more than a centimetre: no line lies between them, along a side of either.
-fn overlap(a: &Corners, b: &Corners) -> bool {
+/// How far a line along a side of either keeps two of them apart at least, mm: less than nothing where they overlap.
+fn between(a: &Corners, b: &Corners) -> f64 {
     let sides = |c: &Corners| [0, 1].map(|k| [c[k + 1][0] - c[k][0], c[k + 1][1] - c[k][1]]);
     let axes = sides(a).into_iter().chain(sides(b));
     axes.map(|[x, z]| [x, z].map(|v| v / x.hypot(z)))
-        .all(|[x, z]| {
+        .map(|[x, z]| {
             let span = |c: &Corners| {
                 let on = c.map(|p| p[0] * x + p[1] * z);
                 on.into_iter()
                     .fold((f64::MAX, f64::MIN), |(l, m), v| (l.min(v), m.max(v)))
             };
             let ((l0, m0), (l1, m1)) = (span(a), span(b));
-            m0.min(m1) - l0.max(l1) > 10.0
+            l0.max(l1) - m0.min(m1)
         })
+        .fold(f64::MIN, f64::max)
 }
 
 impl Shore {
-    /// The water each of `boats` takes up now, turned the way it came.
-    fn hulls(&self, boats: &[Id]) -> Vec<(Id, Corners)> {
+    /// The water each of `boats` takes up now, turned the way it came: its hull, and all of it, its oars out.
+    fn hulls(&self, boats: &[Id]) -> Vec<(Id, [Corners; 2])> {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let now = world_tick(&self.w) * TICK_US;
@@ -71,26 +72,35 @@ impl Shore {
             let entry = defined::entry_named(t, n.kind().as_str());
             let hull = worldd::hulls::size(t, entry.as_ref(), id);
             let hull = hull.unwrap_or(Hull::ROUND);
-            let took = takes_up(at, [at.x + x, at.z + z], 0, hull).unwrap();
-            (id, took.ring.map(|p| p.map(|v| v as f64 / 1_000.0)))
+            let took = [hull, hull.out()].map(|hull| {
+                let took = takes_up(at, [at.x + x, at.z + z], 0, hull).unwrap();
+                took.ring.map(|p| p.map(|v| v as f64 / 1_000.0))
+            });
+            (id, took)
         };
         boats.iter().map(one).collect()
     }
 
-    /// Runs the world until `done`, 5 min at most; none of `boats` is in another's water at any fifth of a second of it.
-    fn apart_until(&self, boats: &[Id], what: &str, done: impl Fn() -> bool) {
+    /// Runs the world until `done`, 5 min at most; no hull of `boats` is in another's by a centimetre at any fifth of a
+    /// second of it. How far apart they were at least with their oars out, mm.
+    fn apart_until(&self, boats: &[Id], what: &str, done: impl Fn() -> bool) -> f64 {
         let from = world_tick(&self.w);
+        let mut least = f64::MAX;
         while !done() {
             let all = self.hulls(boats);
             for (n, (a, x)) in all.iter().enumerate() {
                 for (b, y) in &all[n + 1..] {
-                    assert!(!overlap(x, y), "{what}: {a:?} in {b:?}: {x:?} {y:?}");
+                    let apart = between(&x[0], &y[0]);
+                    assert!(apart > -10.0, "{what}: {a:?} in {b:?}: {x:?} {y:?}");
+                    least = least.min(between(&x[1], &y[1]));
                 }
             }
             let waited = world_since(&self.w, from);
             assert!(waited < Duration::from_secs(300), "{what}: {all:?}");
             pass(&self.w, Duration::from_millis(200));
         }
+        println!("{what}: {least:.0} mm apart at least, their oars out");
+        least
     }
 
     fn near(&self, boat: Id, to: [i64; 2]) -> bool {
@@ -224,22 +234,28 @@ fn boats_that_meet_under_way_both_come_there() {
     let _server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     let mut ben = Hand::new(&y.socket, &y.w, y.w.souls[1]);
-    let a = y.makes(1, &skiff("skiff", 1_700), MOORED);
-    let b = y.makes(50, &skiff("dory", 1_700), BESIDE);
+    // With oars that reach half a metre out to either side.
+    let rowed = |name: &str| skiff(name, 1_700).replace("[1500,", "[2400,");
+    let a = y.makes(1, &rowed("skiff"), MOORED);
+    let b = y.makes(50, &rowed("dory"), BESIDE);
     let mut all = y.punts();
     all.extend([a, b]);
     y.boards(&mut ada, a);
     y.boards(&mut ben, b);
-    // On one line toward each other; then their ways cross halfway of both; then each goes home the way it came.
+    // On one line toward each other; then their ways cross halfway of both; then they go by each other 1.8 m apart, so that
+    // their hulls would be clear, but not their oars; then each goes home the way it came.
     y.steers(&mut ada, a, [42_000, -112_000]);
     y.apart_until(&all, "out", || y.there(a, [42_000, -112_000]));
     for (what, to_a, to_b) in [
         ("head on", [20_000, -112_000], [36_000, -112_000]),
         ("across", [42_000, -92_000], [14_000, -92_000]),
+        ("side by side", [14_000, -95_600], [42_000, -92_000]),
     ] {
         y.steers(&mut ada, a, to_a);
         y.steers(&mut ben, b, to_b);
-        y.apart_until(&all, what, || y.there(a, to_a) && y.there(b, to_b));
+        let there = || y.there(a, to_a) && y.there(b, to_b);
+        let least = y.apart_until(&[a, b], what, there);
+        assert!(least > 0.0, "{what}, their oars out: {least} mm");
     }
     y.lands(&mut ada, a);
     y.lands(&mut ben, b);
