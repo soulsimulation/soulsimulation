@@ -56,6 +56,8 @@ export class Builder {
   optional(enabled: boolean, draw: () => void) { const was = this.enabled; this.enabled = was && enabled; try { draw(); } finally { this.enabled = was; } }
   /** W2: effect anchors (chimney smoke) in the builder's current frame; enabled ornaments only. */
   readonly anchors: [number, number, number][] = [];
+  /** Triangles of `wallEnd`, which the choice of a building's detail leaves out. */
+  cornerTris = 0;
   /** W2b: the building's finish (null = plain kit materials), and whether the parts drawn now are its outer face. */
   finish: Finish | null = null;
   facade = false;
@@ -143,6 +145,14 @@ export class Builder {
     if (opts.bottom) this.face([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], opts.bottom, layer);
     if (opts.endL && opts.ends) this.face([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], opts.ends, layer);
     if (opts.endR && opts.ends) this.face([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], opts.ends, layer);
+    this.facade = was;
+    return this;
+  }
+  /** The upright end of an outside wall at `x`, between z0 and z1, seen from the `side` (1 or -1) it ends towards: part of its outer face. */
+  wallEnd(x: number, y0: number, y1: number, z0: number, z1: number, side: 1 | -1, col: Col, layer: Layer = 'wall') {
+    const was = this.facade; this.facade = true; this.cornerTris += 2;
+    if (side < 0) this.face([x, y0, z0], [x, y0, z1], [x, y1, z1], [x, y1, z0], col, layer);
+    else this.face([x, y0, z1], [x, y0, z0], [x, y1, z0], [x, y1, z1], col, layer);
     this.facade = was;
     return this;
   }
