@@ -130,7 +130,7 @@ class Kind {
   /** The kind's shapes, in the colours these were given. */
   private readonly args: unknown;
   private stands = new Map<string, Stand>();
-  private over: readonly THREE.InstancedMesh[] = [];
+  private over: readonly THREE.InstancedMesh[] = []; private overAt: THREE.Matrix4[] = [];
   constructor(pool: Pool, rule: GrownKind, material: THREE.Material, plain: THREE.Material, afar: GrowAway | null, private readonly sight: Sight) {
     this.pool = pool; this.rule = rule; this.plain = rule.farShade ? plain : null; const def = pool.def as Def, args = this.args = painted(def.make?.args, coloursOf(def, pool.key));
     if (!afar || !shapesOf(args)) { this.steps = this.growAll(material); return; }
@@ -249,13 +249,14 @@ class Kind {
   }
   get growing() { return this.away || this.steps !== null; }
 
-  /** The scattered things it stands in for now. True: others than before. */
+  /** The scattered things it stands in for now. True: others than before, or one of them has moved (a new wood drops in). */
   standIn(meshes: readonly THREE.InstancedMesh[]): boolean {
     const mine = (this.rule.also ?? []).map(({ of, size }) => ({ size, meshes: meshes.filter((m) => lookMatches([of], null, m)) })), all = mine.flatMap((x) => x.meshes);
-    if (all.length === this.over.length && all.every((m, i) => m === this.over[i])) return false;
-    this.over = all; this.stands = new Map(); const own = new THREE.Matrix4();
+    for (const m of all) m.updateWorldMatrix(true, false);
+    if (all.length === this.over.length && all.every((m, i) => m === this.over[i] && m.matrixWorld.equals(this.overAt[i]))) return false;
+    this.over = all; this.overAt = all.map((m) => m.matrixWorld.clone()); this.stands = new Map(); const own = new THREE.Matrix4();
     for (const { size, meshes: list } of mine) for (const m of list) {
-      m.updateWorldMatrix(true, false); let thing = ''; for (let o: THREE.Object3D | null = m.parent; o && !thing; o = o.parent) thing = o.name;
+      let thing = ''; for (let o: THREE.Object3D | null = m.parent; o && !thing; o = o.parent) thing = o.name;
       for (let i = 0; i < m.count; i++) { const at = new THREE.Matrix4(), tint = m.instanceColor ? new THREE.Color() : null; m.getMatrixAt(i, at); if (tint) m.getColorAt(i, tint); let id = `${thing}/${m.name}/${i}`; while (this.stands.has(id)) id += '+';   // a thing may scatter one drawing in several meshes
         this.stands.set(id, { at: at.premultiply(m.matrixWorld).multiply(own.makeScale(size, size, size)), tint }); }
     }
@@ -384,7 +385,7 @@ export function grownPlants(): LookFrame {
       if (--due < 0 || fresh || seen !== instancer.revision) {
         due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
         shared = world?.children.find((o) => o.name === 'scatter pools');
-        if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) instancer.revision++; }
+        if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) { instancer.revision++; due = 0; } }   // it may be moving still: looked at again in the next picture
       }
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
