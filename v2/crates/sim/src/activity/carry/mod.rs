@@ -1637,6 +1637,78 @@ pub fn outline(front: Xz, back: Xz, load: &Load) -> Quad {
     ]
 }
 
+/// What a load meets things with on the plan while it is carried. Held level, it is its own rectangle, turned as it is
+/// held, as a set-in and a set-down read it ([`level_outline`]). Its bounds along its carriers' line ([`Load::as_held`])
+/// are much larger where it lies across that line: a beam 2.7 m long and 51 mm wide, its carriers to either side of it,
+/// is 2.4 by 1.4 m by its bounds, and is stopped by posts it would pass. What a carry began in is still read by the
+/// bounds ([`step_way`]): a box right beside the load is on that list, and its carriers may drift there.
+pub struct Meets {
+    bounds: Load,
+    /// The heights it spans, µm above its carriers' feet ([`Load::as_held`]).
+    pub band: [i64; 2],
+    /// Its corners off its middle, `[along, across]` its node. None where its bounds serve: held off level, or to a
+    /// millimetre along its node or square to it.
+    own: Option<[Xz; 4]>,
+    /// How far any point of it may go from one look to the next, µm.
+    step: i64,
+}
+
+impl Meets {
+    pub fn of(load: &Load) -> R<Meets> {
+        let (bounds, band) = load.as_held()?;
+        let ([_, x, _, z], h) = (load.turn.parts(), load.half);
+        let turned = |x: i64, z: i64| {
+            let v = load.turn.rotate(Vec3::new(x, 0, z));
+            v.map(|v| [v.x, v.z]).map_err(pose_refusal)
+        };
+        let level = x == 0 && z == 0;
+        let own = if level && turned(h.x.max(h.z), 0)?.iter().all(|v| v.abs() >= 1_000) {
+            Some([
+                turned(h.x, h.z)?,
+                turned(h.x, -h.z)?,
+                turned(-h.x, -h.z)?,
+                turned(-h.x, h.z)?,
+            ])
+        } else {
+            None
+        };
+        // No further than it is wide: where it goes sideways, what one look leaves out the next has.
+        let wide = 2 * h.x.min(h.z);
+        let step = own.map_or(SWEEP_STEP, |_| wide.clamp(SWEEP_STEP / 5, SWEEP_STEP));
+        Ok(Meets {
+            bounds,
+            band,
+            own,
+            step,
+        })
+    }
+
+    /// Its outline with the ends of its node at `front` and `back`.
+    pub fn at(&self, front: Xz, back: Xz) -> Quad {
+        let Some(own) = self.own else {
+            return outline(front, back, &self.bounds);
+        };
+        let middle = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
+        let line = [front[0] - back[0], front[1] - back[1]];
+        own.map(|p| Load::stand_at(middle, line, p))
+    }
+
+    /// In how many looks its way from `from` to `to` (each the ends of its node) is covered: at every [`SWEEP_STEP`] of
+    /// either end, and for its own rectangle, whose corners reach beyond those ends, of any corner too.
+    pub fn looks(&self, from: (Xz, Xz), to: (Xz, Xz)) -> i64 {
+        let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
+        let ends = moved(from.0, to.0).max(moved(from.1, to.1));
+        let far = match self.own {
+            Some(_) => {
+                let corners = self.at(from.0, from.1).into_iter().zip(self.at(to.0, to.1));
+                corners.map(|(a, b)| moved(a, b)).fold(ends, i64::max)
+            }
+            None => ends,
+        };
+        far.div_euclid(self.step) + 1
+    }
+}
+
 /// How far inside its four hand points a load's middle must lie on the plan for two opposed side holds to bear it
 /// level ([`Load::side_holds`], #8446), µm.
 pub const SIDE_SUPPORT: i64 = 50_000;
@@ -2379,18 +2451,17 @@ fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64
 /// Whether `load` may be carried from carriers at `from` to carriers at `to` (each `(front, back)` on the open ground's
 /// plan, µm) without meeting fixed geometry (0.135 C7): its outline between them at every [`SWEEP_STEP`] of either
 /// end on the way, both ends moving together, clear of `fixed` but the outlines in `but` and those wholly above or
-/// below it, as it is held ([`Load::as_held`]); else `carry-load-blocked`, naming where.
+/// below it, as it is held ([`Meets`], [`Load::as_held`]); else `carry-load-blocked`, naming where.
 pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad]) -> R<()> {
-    let (load, band) = load.as_held()?;
-    let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
-    let far = moved(from.0, to.0).max(moved(from.1, to.1));
-    let n = far.div_euclid(SWEEP_STEP) + 1;
+    let own = Meets::of(load)?;
+    let band = own.band;
+    let n = own.looks(from, to);
     let between = |a: Xz, b: Xz, k: i64| {
         let d = scale([b[0] - a[0], b[1] - a[1]], k, n);
         [a[0] + d[0], a[1] + d[1]]
     };
     for k in 1..=n {
-        let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
+        let q = own.at(between(from.0, to.0, k), between(from.1, to.1, k));
         if let Some((f, span)) = fixed.hit_span(&q, band, but) {
             return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
         }
