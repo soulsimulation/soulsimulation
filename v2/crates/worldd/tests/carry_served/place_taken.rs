@@ -299,3 +299,90 @@ async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
     );
     assert_eq!(open_follows(&dir), 0, "no follow left open");
 }
+
+/// #11678: the front of a crew that turns as it walks is stopped by its own Soul part of the way there. The load stays headed
+/// as it is then. Before, the back carrier went on round the front where that one stood, through the whole turn of the walk,
+/// a way that nobody had looked at.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11678_a_walk_stopped_on_its_way_turns_the_load_no_further() {
+    let d = scratch("c11678");
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (44, -18), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, beam) = (im.nodes["ground"], im.nodes["yard-beam-4"]);
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let entry = construction("rack_beam.json");
+    let carry = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
+    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("lifted");
+    let (fb, bb) = (body_of(&dir, souls[0]), body_of(&dir, souls[1]));
+    let [_, front] = Load::of(&entry).unwrap().places();
+    let away = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
+    a.act("eden:walk", ground, point(spot(away, front, true)))
+        .await
+        .expect("the front walks to the open ground");
+    still(&dir, &[fb, bb]).await;
+    let headed = |at: &BTreeMap<Id, Vec3>| {
+        let (f, b) = (at[&fb], at[&bb]);
+        ((f.z - b.z) as f64).atan2((f.x - b.x) as f64).to_degrees()
+    };
+    let first = stood(&dir);
+    let far = 4 * M;
+    // A quarter turn on the way: headed along x where it is sent.
+    let mut turned = point(Vec3::new(first[&fb].x + far, 0, first[&fb].z));
+    turned.insert(3, Value::Array(vec![int(M), int(0)]));
+    a.send("eden:walk", ground, turned).await;
+    let t0 = Instant::now();
+    while gap(stood(&dir)[&fb], first[&fb]) < M / 2 {
+        assert!(t0.elapsed() < Duration::from_secs(20), "the front walks");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let walk = a.sequence;
+    a.sequence += 1;
+    let stop = Intent {
+        actor: Actor::Soul(a.id),
+        verb: Name::new("souls:cancel").unwrap(),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence: a.sequence,
+        basis: Version {
+            lineage,
+            zone: Id::new(lineage, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: Some(walk),
+        body: None,
+        reflex: false,
+    };
+    put(&mut a.ws, encode(&stop.to_value()).unwrap()).await;
+    a.answer().await.expect("its walk is stopped");
+    still(&dir, &[fb, bb]).await;
+    let last = stood(&dir);
+    let share = gap(last[&fb], first[&fb]) as f64 / far as f64;
+    let by = |to: f64| (to - headed(&first) + 540.0).rem_euclid(360.0) - 180.0;
+    let (whole, did) = (by(0.0).abs(), by(headed(&last)).abs());
+    println!("#11678: stopped after {share:.2} of its way, turned {did:.0} of {whole:.0} degrees");
+    assert!(whole > 60.0 && share < 0.7, "SETUP: a turn, and a stop on the way");
+    assert!(did < whole * share + 12.0, "turned {did} of {whole} degrees");
+    a.act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("the carry still held: set down");
+    for s in [&mut a, &mut b] {
+        s.act("activity:leave", carry, BTreeMap::new())
+            .await
+            .expect("each carrier leaves");
+    }
+    drop(served);
+    assert!(broke(&dir).is_empty(), "{:?}", broke(&dir));
+}

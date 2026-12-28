@@ -12770,9 +12770,9 @@ impl Clock {
     /// where it stood at the lift) as an offset from the front on the plan (parameter 4, `[x, z]` µm). When the front's
     /// walk turns the crew (its heading at the goal named, or a pose of the carry's way, [`engine::Led`]) the order
     /// names the goal and the offset there too (parameter 5): the place swings with the front, so one walk turns the
-    /// load square. When that walk ends, wherever the front stood (a spot short of its goal), the order is replaced by
-    /// one that turns from the load's heading then to the turned one, its goal where the front stands, so the turn is
-    /// finished there (as a pivot, at the skill's swing pace). A loaded carrier never walks its own way (#5373: another
+    /// load square. When that walk ends at its goal or a spot short of it, the order is replaced by one that turns from
+    /// the load's heading then to the turned one, its goal where the front stands, so the turn is finished there (as a
+    /// pivot, at the skill's swing pace); one stopped on the way there leaves the load headed as it is. A loaded carrier never walks its own way (#5373: another
     /// walk is refused `in-a-crew`, or answered already done while the crew walks, `Engine::bound`). A new walk
     /// of the front replaces the orders when it or the walk before turns the crew. An order is cancelled when its
     /// carrier is no longer in the carry, or the carry is over. A carry that broke off (`souls:partner-left`,
@@ -12968,9 +12968,14 @@ impl Clock {
                 continue;
             };
             self.next_intent += 1;
-            // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
+            // Finished where the front stands: from the load's heading now to the turned one, the front at its goal. One
+            // whose front stopped on the way there turns no further (#11678): the walk was looked at with the front
+            // going, never the load swinging round it where it stands.
+            let on_the_way =
+                |goal| sim::reach::flat(goal, [here.x, here.z]) > crate::bodies::ON_PLACE;
             let turn = match (finish, k.led.turn) {
                 _ if exact => None,
+                (true, Some((goal, _))) if on_the_way(goal) => None,
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
