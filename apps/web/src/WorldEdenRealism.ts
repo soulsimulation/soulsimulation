@@ -355,7 +355,8 @@ ${GOD_PATTERNS}
        else if(pat<3.5)c=paint*(.66+.42*texture2D(edenPatA,q/tile).a)*(.98+.04*edenOwn(floor(q.y*5.),3.)); // boards: each a touch its own
        else{ // plaster: drawn on by hand, the trowel's strokes along the wall and a soft unevenness
         float e=max(.007,px);vec2 p=q.yx/2.8;vec4 C=texture2D(edenPatC,p,1.);
-        c=paint*(.97+.14*(texture2D(edenPatB,q/tile).b-.525)+.62*(C.r-.49)+.22*(C.a-.52));lean=edenLean(p,vec2(1./2.8),e,.5,0.,edenRelief(C,.3,0.)).yx*.009;}
+        c=paint*(.97+.14*(texture2D(edenPatB,q/tile).b-.525)+.62*(C.r-.49)+.22*(C.a-.52));
+        lean=edenLean(p,vec2(1./2.8),e,.5,0.,edenRelief(C,.3,0.)+.098).yx*.009;} // a pale stroke also leans by its own tone; .098 is .2 of the strokes' mean, so the wall as a whole stands upright
       }
       if(soil>0.){vec3 old;vec4 A=texture2D(edenPatA,q/tile); // with years on it: tone only, no relief
        if(pat<1.5){float v=pat<.5?A.r:A.g,m=smoothstep(.18,.28,v);old=mix(mortar,paint*(.8+.3*v),m);}
