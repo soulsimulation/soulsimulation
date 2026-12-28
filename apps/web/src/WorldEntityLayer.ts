@@ -817,7 +817,7 @@ export class WorldEntityLayer {
     this.clearSupplementalStairs();
     this.signal = signal;
     // #11376: asked for beside the world's records, so that it is here when they are; the page's first part does not carry it (#10759)
-    const framing = !opensOnHeart() ? null : this.opensOn ?? import('./arrival-shot.ts').then((m) => m.worldArrivalPose, () => null);
+    const framing = !opensOnHeart() ? null : this.opensOn ?? loadAlone(() => import('./arrival-shot.ts')).then((m) => m.worldArrivalPose, () => null);
     let snap: EntitySnapshot;
     // lane L3h: the first start takes the snapshot GET index.html sent at page entry (snapshot-prefetch.ts), one request
     // lane W1/O2: the page's edge-cacheable snapshot URL when the server named one (its `now` is then as old as the copy)
