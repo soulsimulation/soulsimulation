@@ -2059,3 +2059,74 @@ fn the_search_for_a_free_place_on_a_full_lawn_is_measured() {
         );
     }
 }
+
+/// Trial only: every place on the ground of the facts `L22_FACTS`, and where a walk to it from one free start goes.
+#[test]
+fn l22_every_place_on_the_ground() {
+    let Ok(paths) = std::env::var("L22_FACTS") else {
+        return;
+    };
+    for path in paths.split(',') {
+        let text = std::fs::read_to_string(path).unwrap();
+        let facts = json::parse(&text).unwrap();
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        for list in ["things", "places"] {
+            for t in facts.get(list).and_then(|v| v.arr()).unwrap_or(&[]) {
+                let s = |k: &str| t.get(k).and_then(|v| v.str()).unwrap_or("").to_owned();
+                names.insert(s("id"), s("name"));
+            }
+        }
+        let im = import_eden::load(&text).expect("the facts load");
+        let ground = im.nodes["ground"];
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let nodes = im.nodes;
+        let mut town =
+            Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).unwrap();
+        let walker = Id::new(Scope([0x99; 16]), 1).unwrap();
+        let grid: Vec<Vec3> = (-8..=8)
+            .flat_map(|x| (-8..=8).map(move |z| Vec3::new(x * 10 * M + 500_000, 0, z * 10 * M + 500_000)))
+            .collect();
+        let start = {
+            let view = town.view_for(walker).unwrap();
+            let reached = |a: &Vec3| {
+                grid.iter().filter(|b| view.stand_reached(ground, **b, (ground, *a)).is_some()).count()
+            };
+            *grid.iter().filter(|a| view.on_map(ground, **a)).max_by_key(|a| (reached(a), a.x, a.z)).unwrap()
+        };
+        let m = town.surfaces[&ground]
+            .place(walker, Frame { node: ground, slot: None }, start, Quat::IDENTITY)
+            .expect("placed");
+        println!("START {path} {start:?}");
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body(humanoid(), m).expect("added");
+        let mut most = (0, String::new());
+        for (key, node) in &nodes {
+            if place_half_width(&b.town.tree, *node).is_none() {
+                continue;
+            }
+            let from = std::time::Instant::now();
+            let to = b.goal(None, walker, *node, None);
+            let took = from.elapsed().as_micros();
+            let name = names.get(key).cloned().unwrap_or_default();
+            if took > most.0 {
+                most = (took, name.clone());
+            }
+            let said = match to {
+                Err(e) => format!("REFUSED {}", e.name),
+                Ok(t) => {
+                    let p = t.point();
+                    let gap = select::gap(&b.town.tree, *node, t.node, p).unwrap();
+                    let at = format!("{:.1} {:.1}", p.x as f64 / 1e6, p.z as f64 / 1e6);
+                    match (t.node == ground, gap) {
+                        (true, 0) => format!("ON {at}"),
+                        (false, _) => format!("FLOOR gap {:.1} at {at}", gap as f64 / 1e6),
+                        _ => format!("OUTSIDE by {:.1} at {at}", gap as f64 / 1e6),
+                    }
+                }
+            };
+            println!("PLACE {key} {name}: {said}");
+        }
+        println!("SLOWEST {path}: {} us, {}", most.0, most.1);
+    }
+}
