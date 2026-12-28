@@ -121,7 +121,7 @@ test('work at a bench is posed on the recorded hand while the other lies by; on 
   for (const base of ['idle', 'sit', 'sit-ground']) for (const at of [0.2, 1.2, 1.7]) {
     const f = activityFrame('handwork', base, at, 'v2_a', { since: at })!, moved = onRecordedHand(f, 'left')!;
     assert.deepEqual([moved.hands, moved.rest], [[f.hands![1], f.hands![0]], [false, true]], `${base} at ${at}`);
-    assert.equal(moved.work, f.work); assert.equal(onRecordedHand(f, 'right'), f); assert.equal(onRecordedHand(f, undefined), f);
+    assert.deepEqual(moved.work, { ...f.work!, off: [f.work!.off[1], f.work!.off[0]] }); assert.equal(onRecordedHand(f, 'right'), f); assert.equal(onRecordedHand(f, undefined), f);
   }
 });
 

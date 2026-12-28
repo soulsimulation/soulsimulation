@@ -48,7 +48,6 @@ function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,
   } finally {people.dispose();}
   return out;
 }
-const flat=(p:THREE.Vector3,at:readonly number[])=>Math.hypot(p.x-at[0],p.z-at[2]);
 const EASEL=[.55,1.25,0] as const, BENCH=[.75,.92,0] as const;
 setHumanGround(()=>0);
 
@@ -56,7 +55,9 @@ for(const name of Object.keys(CHARACTER_WIRE))test(`the working hand of ${name} 
   const source=await template(name);
   for(const hand of ['right','left'] as const){
     const other=hand==='right'?'left':'right',easel=film(source,name,'a',[{start:0,end:9,hand,at:EASEL}],[2,8]),ups=easel.map(f=>f[hand].y);
-    for(const f of easel){assert(flat(f[hand],EASEL)<.08,`${hand}: ${flat(f[hand],EASEL).toFixed(3)} m beside the picture`);assert(f[hand].y>EASEL[1]&&f[hand].y<EASEL[1]+.16,`${hand}: ${f[hand].y.toFixed(3)} m high`);}
+    // (its fingers are at the picture: the palm is a hand's breadth before it, and no hand is in it; the other arm hangs)
+    for(const f of easel){assert(Math.abs(f[hand].z)<.09&&f[hand].x>EASEL[0]-.14&&f[hand].x<EASEL[0]-.07,`${hand}: ${f[hand].x.toFixed(3)} m ahead, ${f[hand].z.toFixed(3)} m aside`);
+      assert(f[other].y<.95&&f[other].x<.25,`${other}: ${f[other].y.toFixed(3)} m high, ${f[other].x.toFixed(3)} m ahead`);assert(f[hand].y>EASEL[1]&&f[hand].y<EASEL[1]+.16,`${hand}: ${f[hand].y.toFixed(3)} m high`);}
     assert(Math.max(...ups)-Math.min(...ups)>.05,'and makes strokes there');
     // out of an arm's reach: over the near part of the bench at its height, no further out than the arm goes
     for(const f of film(source,name,'a',[{start:0,end:9,hand,at:BENCH}],[2,8])){
@@ -100,9 +101,11 @@ test('one function places one hand or two about a point, says how far a hand sta
   const bar:Work={off:[[0,.2,0],[0,.2,0]],k:1,reach:.98};
   for(const side of [0,1] as const){const {t,short}=place(bar,side,[0,1.95,0]);assert(t.distanceTo(v(0,1.95,side?.2:-.2))<1e-9);assert.equal(short,0);}
   const high=place(bar,1,[0,2.4,0]);assert(Math.abs(high.t.distanceTo(v(0,1.35,.19))-.98*arm)<1e-9);assert(Math.abs(high.short-high.t.distanceTo(v(0,2.4,.2)))<1e-9&&high.short>.4);
-  // a hand that lies by the work comes down to it and is not lifted; half the way there at half
+  // a hand that lies by the work is on it, a little higher or lower than its pose; at work much higher it hangs; half the way at half
   const one:Work={off:[null,[0,0,.05]],k:1};
-  assert.equal(place(one,0,[.4,.7,0]).t.y,.75);assert.equal(place(one,0,[.4,1.2,0]).t.y,.9);assert(place({...one,k:.5},1,[.4,1.25,.19]).t.distanceTo(v(.4,1.1,.095))<1e-9);
+  for(const y of [.7,1])assert(Math.abs(place(one,0,[.4,y,0]).t.y-y-.05)<1e-9);assert(place(one,0,[.4,1.3,0]).t.distanceTo(v(.06,1.35-.96*arm,-.27))<1e-9);
+  assert(place({...one,k:.5},1,[.4,1.25,.19]).t.distanceTo(v(.4,1.1,.095))<1e-9);
+  for(let y=.6,last:number|undefined;y<1.5;y+=.001){const now=place(one,0,[.4,y,0]).t.y;if(last!==undefined)assert(Math.abs(now-last)<.02,`${y.toFixed(3)}: ${last} to ${now}`);last=now;}
   // the point goes away from the body in millimetres, ahead, up and down: the hand never goes further than it does by more than an arm would show
   for(const way of [v(1,0,0),v(.3,1,0),v(.05,1,0),v(.5,-1,.2)]){let last:THREE.Vector3|undefined;way.normalize();
     for(let d=.2;d<1.2;d+=.001){const {t}=place(one,1,v(0,1.3,.19).addScaledVector(way,d).toArray());if(last)assert(t.distanceTo(last)<.012,`${way.toArray()} at ${d.toFixed(3)}: ${t.distanceTo(last).toFixed(4)}`);last=t;}}

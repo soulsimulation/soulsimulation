@@ -436,9 +436,10 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       f.hands = [[0.3, -0.1, down + 0.02], [0.3 + 0.12 * k, -0.08, down + 0.02 - 0.06 * k]]; f.look = 0.35; return f; }
     case 'craft': { const s = Math.abs(Math.sin(t * 3)) * 0.08;
       f.hands = [[0.44, -0.08, -0.44], [0.46, 0.02, -0.36 + s]]; f.lean = 0.18; f.look = 0.45; return f; }
-    // work that goes on for a while: one hand makes small strokes where the world has the work, the other lies by it
-    case 'handwork': { const s = 0.5 - 0.5 * Math.cos(t * 5), far = Math.sin(t * 0.7) * 0.03;
-      f.hands = [[0.42, -0.08, -0.42], [0.44, 0.02 + far, -0.38 + 0.07 * s]]; f.work = { off: [null, [0, far, 0.05 + 0.07 * s]], k: 1 }; f.rest = [true, false]; f.lean = 0.16; f.look = 0.4; return f; }
+    // work that goes on for a while: one hand makes small strokes where the world has the work, its palm a hand's breadth short of it,
+    // so that the fingers are there and not in it; the other lies by the work
+    case 'handwork': { const s = 0.5 - 0.5 * Math.cos(t * 5), far = Math.sin(t * 0.7) * 0.05;
+      f.hands = [[0.42, -0.08, -0.42], [0.44, 0.02 + far, -0.38 + 0.07 * s]]; f.work = { off: [null, [-0.1, far, 0.05 + 0.07 * s]], k: 1 }; f.rest = [true, false]; f.lean = 0.16; f.look = 0.4; return f; }
     case 'post-letter': { const k = S(tri(t * 0.5));
       f.hands = [null, [0.32 + 0.2 * k, 0.02, -0.25 + 0.05 * k]]; f.look = 0.1; return f; }
     case 'use-computer': { const ty = Math.sin(t * 11) * 0.012, mouse = S(Math.max(0, Math.sin(t * 0.37) - 0.55) * 2.2);
