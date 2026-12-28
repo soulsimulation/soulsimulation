@@ -1,6 +1,7 @@
 // #2197 eat pose on the three visitors, standing, on a seat and on the grass, over a whole eating cycle: no leg vertex
 // comes within a forearm's thickness of a forearm or hand axis (the arms stay clear of the legs), and the food is drawn
 // in the hand that goes to the mouth (it rises to the face, not left on the lap).
+// #11314: and whatever else the hands do before a body that sits on the ground, the arm that does it stays clear of its legs.
 // node apps/web/test/eat-pose.cpu.mjs   (GLB_DIR=… to check another export)
 // BODY_GLBS=a.glb,… also checks those humanoid-rig bodies: the monster preset is the other body that can eat (a local
 // world serves it at /v1/edge/body/assets/<asset>.glb); the centaur and Pip are refused eat by their action profiles,
@@ -28,14 +29,15 @@ const V=()=>new THREE.Vector3();
 const toSeg=(q,a,c)=>{const u=V().subVectors(c,a),k=Math.max(0,Math.min(1,V().subVectors(q,a).dot(u)/u.dot(u)));return V().copy(a).addScaledVector(u,k).distanceTo(q);};
 /** A leg vertex this close to a forearm / hand bone axis is inside the arm (the rigs' forearms are about 3.5 cm thick). */
 const CLEAR=0.04;
-const CASES={standing:{baseActivity:'idle'},seat:{baseActivity:'sit',seatHeight:.45},grass:{baseActivity:'sit-ground'}};
+const GROUND={write:'LR','play-game':'LR',craft:'LR',cook:'LR',listen:'LR',clap:'LR',drink:'R',paint:'LR',fish:'LR',garden:'LR',picnic:'LR'};
+const CASES={standing:{baseActivity:'idle'},seat:{baseActivity:'sit',seatHeight:.45},grass:{baseActivity:'sit-ground'},...Object.fromEntries(Object.keys(GROUND).map(activity=>[activity,{activity,prop:undefined,baseActivity:'sit-ground'}]))};
 const out={},fails=[];
 for(const t of [...ts,...[...bodies.values()].map(b=>({...b,body:true}))])for(const [k,c] of Object.entries(CASES)){
  const id=t.body?`${t.name}-eat-${k}`:idFor(t.name,`${t.name}-eat-${k}`);let clear=Infinity,shown=0,n=0,nearest=Infinity;
- for(let s=0;s<12;s+=0.25,n++){
+ const act=GROUND[c.activity];for(let s=0;s<(act?8:12);s+=act?.7:.25,n++){
   views.setFrame([{id,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'eat',prop:'food',activityAge:5+s,...c,...(t.body?{bodyModel:t.name}:{})}],100+s);views.render(1);
   views.group.updateMatrixWorld(true);const h=views.group.getObjectByName(id),b=n=>h.getObjectByName(n).getWorldPosition(V());
-  const axes=['L','R'].flatMap(sd=>[[b('LowerArm'+sd),b('Wrist'+sd)],[b('Wrist'+sd),b('Middle1'+sd)]]),p=V();
+  const axes=[...(act??'LR')].flatMap(sd=>[[b('LowerArm'+sd),b('Wrist'+sd)],[b('Wrist'+sd),b('Middle1'+sd)]]),p=V();
   h.traverse(o=>{if(!o.isSkinnedMesh)return;const si=o.geometry.attributes.skinIndex,sw=o.geometry.attributes.skinWeight,bones=o.skeleton.bones;
    for(let i=0;i<si.count;i+=2){let best=0,bw=-1;for(let j=0;j<4;j++){const w=sw.getComponent(i,j);if(w>bw){bw=w;best=si.getComponent(i,j);}}
     if(!/^(UpperLeg|LowerLeg)/.test(bones[best]?.name??''))continue;o.getVertexPosition(i,p);o.localToWorld(p);
@@ -45,6 +47,7 @@ for(const t of [...ts,...[...bodies.values()].map(b=>({...b,body:true}))])for(co
  }
  out[`${t.name}/${k}`]={clear:+clear.toFixed(3),shown:`${shown}/${n}`,foodToHead:+nearest.toFixed(2)};
  if(!(clear>=CLEAR))fails.push(`${t.name} ${k}: a leg vertex ${clear.toFixed(3)} m from a forearm axis (arm through the leg)`);
+ if(act)continue;
  if(shown!==n)fails.push(`${t.name} ${k}: food drawn in ${shown}/${n} frames`);
  if(!(nearest<0.25))fails.push(`${t.name} ${k}: the food never comes up to the face (${nearest.toFixed(2)} m from the head)`);
 }

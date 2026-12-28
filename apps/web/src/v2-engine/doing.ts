@@ -14,7 +14,7 @@ const WALKING_US = 1_000_000;
 /** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
  *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
 export const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
+  sit: 'sitting', 'sit-ground': 'sitting', 'get-down': 'sitting', lie: 'lying down', 'lie-ground': 'lying down', 'lay-down': 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
   pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
 } as const;
 
