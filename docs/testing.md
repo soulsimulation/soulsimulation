@@ -156,6 +156,15 @@ node tools/test-harness/bundle-budget/budget.mjs --build --write     # accept a 
 
 The gate never writes the baseline; only a reviewed commit does.
 
+When the baseline follows a change:
+
+- A pull request that changes the size of a file noticeably updates that file's line itself, and says why in one line.
+- The total moves together with the lines. A total left behind says nothing about the page.
+- A saving lowers the baseline at once, so that nobody uses up the room unseen.
+- A line or the total goes up only to what the joined page measures, with a maintainer's yes. It is never raised as room
+  to fill.
+- When two branches clash in the baseline, build the joined page and measure again. Adding up the two is wrong.
+
 The comparison runs in two places: the CI job `types-web`, on the build it already makes, so growth fails `ci-ok` on the
 PR that causes it; and V3-bundle in the release gate. A PR that changes only the baseline or the budget tool also selects
 `types-web`.
