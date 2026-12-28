@@ -5,20 +5,24 @@
 //   <folder>/rule on <name>             the add-on `v2/addons/<name>` of the checkout the world was started from
 //   <folder>/rule on <folder>           one that lies elsewhere: rule.rs, its module and its own test
 //   <folder>/rule on <file.wasm>        a module alone, as a friend passes it on
+//   <folder>/rule look <any of these>   what it is, what it may do and what it will do; nothing is switched on
 //   <folder>/rule off [weather]         the world's own again: every rule, or the one for that question
 //   <folder>/rule                       how it stands: used since when, or skipped since when and why
 //
 // `on` runs the engine's own checks first (`worldd addon --check`) and changes nothing when one does not hold. Then it
 // sets the rule, has run.sh start the world again (SIGUSR1), waits until the world itself says that it goes by the rule,
-// and says in one line what the rule does now and when it next does something else. That comes from the module, asked for
-// the days ahead by the world's clock; an answer that hangs on the world's own chance is not guessed at.
+// and says in one line what the rule does now and when it next does something else: the engine asks the rule for the days
+// ahead (`worldd addon --ahead`), by the world's clock. An answer that hangs on the world's own chance is not guessed at.
 //
-// Only a world on this computer has the command: it reads and writes the world's folder and signals its run.sh. The rule
-// runs in the world's interpreter, as before; here it is asked in a process of its own, without imports, for 5 s at most.
+// One from elsewhere is somebody's program. It is checked in an empty folder first, and before it is set a line says that the
+// file names nobody who made it, what it may decide, and its mark, to compare with whoever sent it.
+//
+// Only a world on this computer has the command: it reads and writes the world's folder and signals its run.sh. Nothing here
+// runs a rule: only the engine does, by its limits of steps and memory, and gives it no file, network or clock.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { canTell, holder } from './copy.mjs';
 import { asWord, noted } from './stays.mjs';
@@ -26,7 +30,7 @@ import { asWord, noted } from './stays.mjs';
 /** What a rule may be asked, by the word `worldd addon` and `health.json` have for it: the file that is its own test, what
  *  it does, what the world has without one, and what is said of the days ahead. */
 const QUESTIONS = {
-  weather: { test: 'days.json', does: 'makes the weather', own: 'the world\'s own weather', next: ahead },
+  weather: { test: 'days.json', does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather', next: ahead },
 };
 /** The other questions an add-on can answer, by the file that is its own test: for an engine that takes them. */
 const LATER = { 'paces.json': ['pace', 'how fast a Soul goes'], 'acts.json': ['act', 'what a Soul may do'] };
@@ -39,23 +43,6 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const refuse = (why) => { throw new Error(why); };
 
 // ---- what the rule will do, asked of its module
-
-/** Asks the weather rule in `file` for `days` days from day number `from`, in worlds of three seeds: a list of days for
- *  each, a day twelve kinds, or null for one it leaves to the world. Runs in a process of its own (below). */
-function askDays(file, from, days) {
-  const module = new WebAssembly.Module(readFileSync(file));
-  return [1n, 2n, 987_654_321n].map((seed) => {
-    const { exports: x } = new WebAssembly.Instance(module, {}), at = (e) => Number(x[e].value);
-    return Array.from({ length: days }, (_, i) => {
-      const n = from + i, d = new Date(n * DAY), words = [6, n, d.getUTCDay() || 7, d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()].map(BigInt);
-      const put = new DataView(x.memory.buffer);
-      [...words, seed].forEach((w, k) => put.setBigInt64(at('input') + 8 * k, w, true));
-      if (x.run(8 * 7) === 0n) return null;
-      const got = new DataView(x.memory.buffer);
-      return Array.from({ length: SLOTS }, (_, k) => Number(got.getBigInt64(at('output') + 8 + 8 * k, true)));
-    });
-  });
-}
 
 /** The local day number and the minutes since midnight of `ms` in the time zone `zone`. */
 export function local(ms, zone) {
@@ -81,15 +68,16 @@ export function ahead(rows, { day, minute }, zone) {
   const until = next.to === slots.length ? '' : ` to ${to.day === from.day ? to.hour : to.said}`;
   return `now ${word(first.kind)}; next ${word(next.kind)}, ${from.said}${until}, by the world's clock (${zone}); a creator's weather goes before it while it lasts`;
 }
-/** What the module in `file` will do in the world in `dir`, in words; what cannot be known is said so. */
-function foretell(dir, question, file) {
-  const zone = json(join(dir, 'world/world.json'))?.time_zone ?? 'America/New_York', here = local(Date.now(), zone);
-  const r = spawnSync(process.execPath, ['--max-old-space-size=256', fileURLToPath(import.meta.url), '--ask', file, String(here.day), String(DAYS)], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1 << 24, env: {} });
-  let seeds = null;
-  try { seeds = JSON.parse(r.stdout); } catch { /* it ended without an answer */ }
-  if (!seeds) return 'when it next does something cannot be said: asked for the days ahead, it gave no answer';
-  if (seeds.some((s) => JSON.stringify(s) !== JSON.stringify(seeds[0]))) return 'when it next does something cannot be said: its answers hang on the world\'s own chance';
-  return QUESTIONS[question].next(seeds[0], here, zone);
+/** What the module in `file` will do in the world `w`, in words. The engine alone runs it, by its own limits (`--ahead`), a
+ *  stranger's or not; what it cannot tell is said so. */
+function foretell(w, question, file) {
+  const zone = json(join(w.dir, 'world/world.json'))?.time_zone ?? 'America/New_York', here = local(Date.now(), zone), unsaid = 'when it next does something cannot be said';
+  if (!addon(w).said.includes('--ahead')) return `${unsaid} yet: this world's engine does not tell the days ahead, a newer one does`;
+  const r = addon(w, '--ahead', file, '--from', new Date(here.day * DAY).toISOString().slice(0, 10), '--days', String(DAYS));
+  if (!r.ok) return `${unsaid}: ${r.said}`;
+  const { by_chance: chance, days } = JSON.parse(r.said), failed = Object.entries(days).find(([, said]) => typeof said === 'string');
+  if (chance) return `${unsaid}: its answers hang on the world's own chance`;
+  return QUESTIONS[question].next(Object.values(days).map((said) => (Array.isArray(said) ? said : null)), here, zone) + (failed ? `; from ${failed[0]} on it fails on some days, which have ${QUESTIONS[question].own}: ${failed[1]}` : '');
 }
 
 // ---- the world and its engine
@@ -102,13 +90,13 @@ function world(dir) {
   if (!bin || !existsSync(join(bin, 'worldd'))) refuse(`the programs this world ran with are gone${bin ? ` from ${bin}` : ''}: start it again (v2/tools/dev/run.sh --dir ${asWord(dir)}), then this`);
   return { dir, worldd: join(bin, 'worldd') };
 }
-/** And who runs it, for what changes it: `run` is null while it is stopped. */
+/** And who runs it, for what changes it: `run` is its run.sh, by id and start time, null while it is stopped. */
 function change(dir, startedBy) {
   const w = world(dir);
   canTell();
-  const by = holder(w.dir), run = by?.alive ? by.pid : null;
+  const by = holder(w.dir), run = by?.alive ? { pid: by.pid, began: by.began } : null;
   // The signal ends a run.sh that is still starting. One that is through has written this command, with its own id in it.
-  if (run && run !== Number(startedBy)) refuse('this world is still starting: wait for its line `end`, then again');
+  if (run && run.pid !== Number(startedBy)) refuse('this world is still starting: wait for its line `end`, then again');
   return { ...w, run };
 }
 function addon(w, ...words) {
@@ -125,9 +113,12 @@ const command = (w) => asWord(join(w.dir, 'rule')), start = (w) => `v2/tools/dev
 async function again(w, there) {
   const log = join(w.dir, 'logs/worldd.log'), lines = (text) => { try { return readFileSync(log, 'utf8').split('\n').filter((l) => l.includes(text)).length; } catch { return 0; } };
   const STOPPED = 'run.sh: worldd stopped for a restart at ', UP = `listening ${join(w.dir, 'w.sock')}`, stopped = lines(STOPPED), up = lines(UP);
-  try { process.kill(w.run, 'SIGUSR1'); } catch (e) { refuse(`it is set, and counts from the world's next start; run.sh could not be asked for one (${e.code}): an agent's sandbox may forbid it`); }
+  // Checking took a while, and an id whose program has ended may be another program's by now: the signal would end that one.
+  const now = holder(w.dir);
+  if (!now?.alive || now.pid !== w.run.pid || now.began !== w.run.began) refuse(`it is set, and counts from the world's next start: the world was stopped meanwhile (${start(w)})`);
+  try { process.kill(w.run.pid, 'SIGUSR1'); } catch (e) { refuse(`it is set, and counts from the world's next start; run.sh could not be asked for one (${e.code}): an agent's sandbox may forbid it`); }
   const until = async (ms, ok) => { for (const end = Date.now() + ms; !ok();) { if (Date.now() > end) return false; await sleep(200); } return true; };
-  if (!await until(60_000, () => lines(STOPPED) > stopped)) refuse(`it is set, but run.sh did not start the world again; the line it printed says why (\`restart-refused\`: other programs lie where it was started from). Stop the world and start it (${start(w)}): from then on it counts`);
+  if (!await until(60_000, () => lines(STOPPED) > stopped)) refuse(`it is set, but run.sh has not started the world again within a minute. It may still be busy starting a Soul; or it refused, and the line it printed says so (\`restart-refused\`: other programs lie where it was started from). Then stop the world and start it (${start(w)}): from then on it counts`);
   if (!await until(120_000, () => lines(UP) > up)) refuse(`it is set, but the world is not up again after 2 minutes: ${log} says why`);
   const since = Date.now();
   return until(60_000, () => (json(join(w.dir, 'world/health.json'))?.at_unix_ms ?? 0) > since && there());
@@ -135,10 +126,11 @@ async function again(w, there) {
 
 // ---- the three things it does
 
-/** The add-on `given` names: {file, folder, question, build, stale}. A module alone has no folder to check. */
+/** The add-on `given` names: {file, folder, question, build, stale, theirs}. A module alone has no folder to check; `theirs`: it
+ *  does not lie among this checkout's. */
 function find(given, w) {
-  const named = /^[a-z][a-z0-9_-]*$/.test(given) && !existsSync(given), at = resolve(named ? join(ADDONS, given) : given);
-  if (!existsSync(at)) refuse(named ? `no add-on is called ${given} in ${ADDONS}: give a name from there, a folder or a .wasm file` : `${at}: no such file or folder`);
+  const named = /^[\w-]+$/.test(given), at = resolve(named ? join(ADDONS, given) : given);
+  if (!existsSync(at)) refuse(named ? `no add-on is called ${given} in ${ADDONS}: give a name from there, or the path of a folder or a .wasm file (./${given} for one that lies here)` : `${at}: no such file or folder`);
   const alone = statSync(at).isFile(), folder = alone ? dirname(at) : at, name = basename(folder), build = `v2/addons/build.sh ${name}`;
   const file = alone ? at : join(at, `${name.replaceAll('-', '_')}.wasm`);
   if (!existsSync(file)) refuse(`${folder} has no ${basename(file)}: build it first, with its folder in v2/addons: ${build} (it needs rustup)`);
@@ -146,23 +138,51 @@ function find(given, w) {
   const other = Object.keys(LATER).find((test) => existsSync(join(folder, test))), [question, of] = other ? LATER[other] : ['weather', 'the weather'];
   if (!knows.includes(question) || !QUESTIONS[question]) refuse(`this rule is for ${of}, and this world takes one for ${knows.filter((q) => QUESTIONS[q]).join(', ') || 'nothing'} only: a newer release may`);
   const source = join(folder, 'rule.rs'), stale = !alone && existsSync(source) && statSync(source).mtimeMs > statSync(file).mtimeMs + 1000;
-  return { file, folder: alone ? null : folder, question, build, stale };
+  return { file, folder: alone ? null : folder, question, build, stale, theirs: dirname(realpathSync(folder)) !== realpathSync(ADDONS) };
 }
+/** A rule's name from its file's, as a download or a mail names one ("Storm (1).wasm"): what the engine takes for a name. */
+const called = (file) => basename(file).replace(/\.wasm$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 40) || 'rule';
+
+/** Holds the engine's checks of `rule` in a folder of their own, the world untouched, and gives `then` the module that passed, a
+ *  copy nobody changes meanwhile: {file, name, module, mend}. Refused, with which check and what to do, when one does not hold. */
+async function passed(w, rule, then) {
+  const at = mkdtempSync(join(tmpdir(), 'rule-')), file = join(at, `${called(rule.file)}.wasm`), { question } = rule;
+  const mend = rule.folder ? `Mend rule.rs or its ${QUESTIONS[question].test}, ${rule.build}, then this again` : 'Whoever made it can mend it';
+  try {
+    copyFileSync(rule.file, file);
+    writeFileSync(join(at, 'world.json'), '{"format":"souls/world/1"}');
+    const own = rule.folder ? addon(w, '--check', rule.folder) : { ok: true };
+    if (!own.ok) refuse(`not switched on, its own check does not hold: ${own.said}. ${mend}`);
+    const taken = addon(w, '--dir', at, `--${question}`, file);
+    if (!taken.ok) refuse(`not switched on, the engine does not take it: ${taken.said}. ${mend}`);
+    return await then({ file, mend, ...json(join(at, 'world.json')).addons[question] });
+  } finally { rmSync(at, { recursive: true, force: true }); }
+}
+/** What somebody else's rule is and may do, before it is switched on. */
+const stranger = (w, { question }, { name, module }) => `${name} is somebody's program, from outside this checkout's v2/addons: its file does not say who made it, and nobody has read it for you. `
+  + `All it may decide is ${QUESTIONS[question].may}; it is told ${QUESTIONS[question].told}. Its mark is ${module.slice(4, 36).match(/.{4}/g).join(' ')}: whoever sent it sees the same with \`rule look\``;
+
+/** What it is and will do; nothing is set. */
+const look = (w, given) => {
+  const rule = find(given, w);
+  return passed(w, rule, (ok) => `${rule.theirs ? stranger(w, rule, ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[rule.question].may}`}.\nNothing is switched on. With it: ${foretell(w, rule.question, ok.file)}. On: ${command(w)} on ${asWord(given)}`);
+};
 
 async function on(w, given) {
   const rule = find(given, w), { question } = rule, does = QUESTIONS[question];
-  const mend = rule.folder ? `Mend rule.rs or its ${does.test}, ${rule.build}, then this again` : 'Whoever made it can mend it';
-  if (rule.folder) { const check = addon(w, '--check', rule.folder); if (!check.ok) refuse(`not switched on, its own check does not hold: ${check.said}. ${mend}`); }
-  const set = inWorld(w, `--${question}`, rule.file);
-  if (!set.ok) refuse(`not switched on, the engine does not take it: ${set.said}. ${mend}`);
-  const { name, module } = wished(w, question), kept = join(w.dir, 'world/addons', `${module}.wasm`), ours = () => told(w, question)?.module === module;
-  const old = rule.stale ? ` rule.rs is newer than its module, so this is the rule from before: ${rule.build}, then this again.` : '';
-  if (!w.run) return `set: ${name} ${does.does} from the world's next start (${start(w)}): ${foretell(w.dir, question, kept)}.${old}`;
-  const already = ours() && !told(w, question).skipped_since;
-  if (!already && !await again(w, ours)) refuse(`it is set and the world runs again, but does not say yet that it goes by the rule: ask ${command(w)} in a minute`);
-  const now = told(w, question);
-  if (now.skipped_since) refuse(`the world does not go by ${name}: skipped since ${now.skipped_since}, because ${now.because}; ${does.own} instead. ${mend}, or ${command(w)} off`);
-  return `on${already ? ' already' : ''}: ${name} ${does.does}: ${foretell(w.dir, question, kept)}. Off: ${command(w)} off.${old}`;
+  return passed(w, rule, async (ok) => {
+    const { name, module, mend } = ok, ours = () => told(w, question)?.module === module, will = foretell(w, question, ok.file);
+    const already = ours() && wished(w, question)?.module === module && !told(w, question).skipped_since;
+    if (rule.theirs && !already) console.log(`${stranger(w, rule, ok)}.`);
+    const set = already ? { ok } : inWorld(w, `--${question}`, ok.file);
+    if (!set.ok) refuse(`not switched on, the engine does not take it: ${set.said}. ${mend}`);
+    const old = rule.stale ? ` rule.rs is newer than its module, so this is the rule from before: ${rule.build}, then this again.` : '';
+    if (!w.run) return `set: ${name} ${does.does} from the world's next start (${start(w)}): ${will}.${old}`;
+    if (!already && !await again(w, ours)) refuse(`it is set and the world runs again, but does not say yet that it goes by the rule: ask ${command(w)} in a minute`);
+    const now = told(w, question);
+    if (now.skipped_since) refuse(`the world does not go by ${name}: skipped since ${now.skipped_since}, because ${now.because}; ${does.own} instead. ${mend}, or ${command(w)} off`);
+    return `on${already ? ' already' : ''}: ${name} ${does.does}: ${will}. Off: ${command(w)} off.${old}`;
+  });
 }
 
 async function off(w, question) {
@@ -183,20 +203,20 @@ function state(w) {
   const more = Object.keys(QUESTIONS).flatMap((q) => {
     const now = told(w, q), file = now?.module && join(w.dir, 'world/addons', `${now.module}.wasm`);
     if (!file || !existsSync(file)) return [];
-    return now.skipped_since ? [`Mend it and switch it on again, or ${command(w)} off`] : [`${now.name}: ${foretell(w.dir, q, file)}`];
+    return now.skipped_since ? [`Mend it and switch it on again, or ${command(w)} off`] : [`${now.name}: ${foretell(w, q, file)}`];
   });
   return [said, ...more].join('\n');
 }
 
 export async function rule(dir, startedBy, [what, ...rest]) {
   if (what === 'on' && rest.length === 1) return on(change(dir, startedBy), rest[0]);
+  if (what === 'look' && rest.length === 1) return look(world(dir), rest[0]);
   if (what === 'off' && rest.length < 2) return off(change(dir, startedBy), rest[0]);
   if (what === undefined) return state(world(dir));
-  return refuse('rule on <name of an add-on in v2/addons | its folder | a .wasm file>, rule off, or rule alone for how it stands');
+  return refuse('rule on <name of an add-on in v2/addons | its folder | a .wasm file>, rule look <the same>, rule off, or rule alone for how it stands');
 }
 
 if (isMain(import.meta.url)) {
   const [dir, startedBy, ...words] = process.argv.slice(2);
-  if (dir === '--ask') process.stdout.write(JSON.stringify(askDays(startedBy, Number(words[0]), Number(words[1]))));
-  else try { console.log(await rule(dir, startedBy, words)); } catch (e) { console.error(`rule: ${e.message}`); process.exitCode = 1; }
+  try { console.log(await rule(dir, startedBy, words)); } catch (e) { console.error(`rule: ${e.message}`); process.exitCode = 1; }
 }

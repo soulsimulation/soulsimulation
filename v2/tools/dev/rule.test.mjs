@@ -1,5 +1,6 @@
 // `<folder>/rule` (rule.mjs): one command that checks a rule, switches it on, waits for the world and says what comes. The
-// module is the one that ships, evening-rain; worldd and run.sh are stand-ins (the real worldd: its own tests). No socket.
+// module is the one that ships, evening-rain; worldd and run.sh are stand-ins. How the real worldd asks a rule for the days
+// ahead, and behind which walls, is its own test (worldd's edit_served, `addon`). No socket.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,14 +14,23 @@ const RULE = join(import.meta.dirname, 'rule.mjs'), COPY = join(import.meta.dirn
 const mine = [], folders = [];
 after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
 
-/** worldd's `addon` as far as the command reads it: usage, --check (`bad` in rule.rs fails), --weather, --clear, --state. */
+/** worldd's `addon` as far as the command reads it: usage, --check (`bad` in rule.rs fails), --ahead (rain at six each day, or
+ *  what the file `ahead` beside it says), --weather, --clear, --state. `old`: one that tells no days ahead. */
 const WORLDD = `#!${process.execPath}
 const { createHash } = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
 const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = (e) => { console.error('worldd addon: ' + e); process.exit(1); };
-if (!a.length) fail('worldd addon --dir <world folder> --weather <file.wasm> | --clear | --state');
+const here = (name) => { try { return fs.readFileSync(path.join(__dirname, name), 'utf8'); } catch { return null; } };
+if (!a.length) fail('worldd addon --dir <world folder> --weather <file.wasm> | --clear | --state' + (here('old') === null ? ', or --ahead <file> --from <day> --days <n>' : ''));
+if (a[0] === '--ahead') {
+  const days = Object.fromEntries(Array.from({ length: Number(of('--days')) }, (_, i) => [new Date(Date.parse(of('--from')) + i * 864e5).toISOString().slice(0, 10), Array(12).fill(0).with(9, 2)]));
+  console.log(here('ahead') ?? JSON.stringify({ by_chance: false, days })); process.exit();
+}
 if (a[0] === '--check') { if (fs.readFileSync(path.join(a[1], 'rule.rs'), 'utf8').includes('bad')) fail('days.json: 2027-01-01 is [2], and the rule answers [0]'); console.log('a world takes it'); process.exit(); }
 const dir = of('--dir'), meta = path.join(dir, 'world.json'), w = JSON.parse(fs.readFileSync(meta, 'utf8'));
+if (w.format !== 'souls/world/1') fail('world.json is not souls/world/1');
 if (a.includes('--weather')) {
+  const run = path.join(dir, '../run');   // the id is another program's by now
+  if (here('ended') !== null && fs.existsSync(run)) fs.writeFileSync(run, JSON.stringify({ ...JSON.parse(fs.readFileSync(run, 'utf8')), began: 'before' }));
   const bytes = fs.readFileSync(of('--weather')), module = '1220' + createHash('sha256').update(bytes).digest('hex');
   if (bytes.length < 9) fail('it is no module');
   fs.mkdirSync(path.join(dir, 'addons'), { recursive: true }); fs.writeFileSync(path.join(dir, 'addons', module + '.wasm'), bytes);
@@ -43,7 +53,7 @@ async function world(how = 'well') {
   folders.push(dir);
   for (const d of ['world', 'logs', 'engine']) mkdirSync(join(dir, d));
   writeFileSync(join(bin, 'worldd'), WORLDD); chmodSync(join(bin, 'worldd'), 0o755);
-  writeFileSync(join(dir, 'world/world.json'), JSON.stringify({ time_zone: 'Europe/Lisbon' }));
+  writeFileSync(join(dir, 'world/world.json'), JSON.stringify({ format: 'souls/world/1', time_zone: 'Europe/Lisbon' }));
   writeFileSync(join(dir, 'stays'), JSON.stringify({ copy: 'pond-village', port: 7400, born: '2026-12-25T00:00:00.000Z', engine: { bin } }));
   let pid = 0;
   if (how) {
@@ -88,8 +98,25 @@ test('a rule whose check does not hold is not switched on: which check, and what
   assert.match(w.say('on', own((at) => rmSync(join(at, 'evening_rain.wasm')))).said, /has no evening_rain\.wasm: build it first/);
   assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /this rule is for what a Soul may do, and this world takes one for weather only/);
   assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule/);
+  const at = own((d) => writeFileSync(join(d, 'rule.rs'), 'bad')), named = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'look', 'evening-rain'], { encoding: 'utf8', cwd: join(at, '..') });
+  assert.match(named.stdout, /^evening_rain lies in this checkout's v2\/addons/, 'a bare name is the one in v2/addons, whatever lies where one stands');
   assert.match(w.say('up').said, /rule on <name/);
   assert.deepEqual([w.signals(), w.wish()], [0, undefined], 'nothing is set and nothing started again');
+});
+
+test('a friend\'s file is taken as it comes: what it is and may do is said before it is set, `look` sets nothing, one that fails is asked nothing', async () => {
+  const w = await world(), got = join(own(), 'Rain at Six (1).wasm'), bytes = readFileSync(join(RAIN, 'evening_rain.wasm'));
+  writeFileSync(got, bytes);
+  const seen = w.say('look', got);
+  assert.match(seen.said, /^rain_at_six_1 is somebody's program, from outside this checkout's v2\/addons: its file does not say who made it, .* All it may decide is what weather each day has; it is told the date and the world's seed, and nothing of this computer, the network or a Soul\. Its mark is ([0-9a-f]{4} ){7}[0-9a-f]{4}: .*\nNothing is switched on\. With it: now /);
+  assert.deepEqual([w.signals(), w.wish(), existsSync(join(w.dir, 'world/addons'))], [0, undefined, false]);
+  const [first, second] = w.say('on', got).said.split('\n');
+  assert.equal(first, seen.said.split('\n')[0], 'the same words, before it is on');
+  assert.match(second, /^on: rain_at_six_1 makes the weather: now /);
+  assert.match(w.say('on', got).said, /^on already: rain_at_six_1/);
+  assert.match(w.say('look', 'evening-rain').said, /^evening_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\.\nNothing is switched on/);
+  writeFileSync(got, 'no');
+  assert.equal(w.say('look', got).said, 'rule: not switched on, the engine does not take it: it is no module. Whoever made it can mend it');
 });
 
 test('a rule the world skips is told as such, by `on` and by `rule` alone', async () => {
@@ -99,9 +126,25 @@ test('a rule the world skips is told as such, by `on` and by `rule` alone', asyn
   assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off$/);
 });
 
+test('no signal goes to an id that is another program\'s by the time the rule is checked', async () => {
+  const w = await world();
+  writeFileSync(join(w.dir, 'engine/ended'), '');
+  assert.match(w.say('on', 'evening-rain').said, /^rule: it is set, and counts from the world's next start: the world was stopped meanwhile/);
+  assert.equal(w.signals(), 0);
+});
+
+test('the engine alone says what comes: a rule that hangs on chance, one that fails on a day, and an engine that cannot tell', async () => {
+  const w = await world(null), says = (ahead) => { writeFileSync(join(w.dir, 'engine/ahead'), JSON.stringify(ahead)); return w.say('look', 'evening-rain').said; }, C = Array(12).fill(0);
+  assert.match(says({ by_chance: true, days: { '2026-12-27': C } }), /With it: when it next does something cannot be said: its answers hang on the world's own chance\./);
+  assert.match(says({ by_chance: false, days: { '2026-12-27': C, '2026-12-28': 'hatch-trapped: x' } }), /With it: now clear; next the world's own weather, tomorrow 00:00, .*; from 2026-12-28 on it fails on some days, which have the world's own weather: hatch-trapped: x\./);
+  writeFileSync(join(w.dir, 'engine/old'), '');
+  assert.match(w.say('look', 'evening-rain').said, /With it: when it next does something cannot be said yet: this world's engine does not tell the days ahead, a newer one does\./);
+  assert.doesNotMatch(readFileSync(RULE, 'utf8'), /WebAssembly/, 'nothing here runs a rule itself');
+});
+
 test('a stopped world takes it at its next start, one still starting is not signalled, and a module older than its source is said', async () => {
   const w = await world(null), late = own((at) => writeFileSync(join(at, 'rule.rs'), 'newer'));
-  assert.match(w.say('on', late).said, /^set: evening_rain makes the weather from the world's next start \(v2\/tools\/dev\/run\.sh --dir \S+\): now .* rule\.rs is newer than its module, so this is the rule from before/);
+  assert.match(w.say('on', late).said, /\nset: evening_rain makes the weather from the world's next start \(v2\/tools\/dev\/run\.sh --dir \S+\): now .* rule\.rs is newer than its module, so this is the rule from before/);
   assert.equal(w.say('off').said, 'set: the world\'s own weather from its next start');
   const runs = await world(), r = spawnSync(process.execPath, [RULE, runs.dir, '1', 'on', 'evening-rain'], { encoding: 'utf8' });
   assert.match(r.stderr, /still starting/);

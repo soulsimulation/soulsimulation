@@ -141,12 +141,18 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 <folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
 <folder>/rule                          # used since when, or skipped since when and why; and what comes next
 <folder>/rule off                      # the engine's own weather again
+<folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
 ```
 
 A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
 when a check does not hold: it says which, and what to do. Then it starts the world again, waits until the world goes by the
-rule, and says in one line what the weather is now and when it is next another, asked of the rule itself by the world's
-clock. A rule whose days hang on the world's seed is not guessed at. A creator's weather goes before a rule while it lasts.
+rule, and says in one line what the weather is now and when it is next another. The engine asks the rule for that, by the
+world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather goes before a rule while it lasts.
+
+**To pass a rule on, send its `.wasm` file**: it is all another world needs. A pack never carries one, for a pack holds no
+code. The file does not say who made it, so the command says so before it switches one on, with all the rule may decide and
+its mark, letters and digits that you and whoever sent it can compare. It is checked apart from your world first; one that
+does not pass is never run there.
 
 By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
 counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a
