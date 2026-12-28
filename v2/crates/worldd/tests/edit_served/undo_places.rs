@@ -624,6 +624,12 @@ fn i11181_a_boat_out_of_a_template_says_it_too() {
             got.reason, got.detail
         );
         assert_eq!(got.kind, 1, "{got:?}");
+        // The next edit is planned on the world as it is written.
+        let until = Instant::now() + Duration::from_secs(30);
+        while where_is(&s.w, boat).2.x != x {
+            assert!(Instant::now() < until, "moved to x {x}, and written");
+            std::thread::sleep(Duration::from_millis(100));
+        }
         got.detail
     };
     let far = moves(11_000_000);
