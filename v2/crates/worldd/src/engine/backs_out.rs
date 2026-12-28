@@ -25,6 +25,13 @@ use crate::assembly::{Stated, minutes_after};
 /// How long nothing gets done before the crew puts its part down, µs of world time: past the minute after which most
 /// steps go another way by themselves ([`crate::assembly::STALLED_CLEARABLE`]).
 const BACK: Micros = 90_000_000;
+static L27: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(super) fn l27_none() -> bool {
+    match L27.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::env::var_os("L27_NONE").is_some(),
+        n => n == 2,
+    }
+}
 /// How far a crew came with its part, µm, for the part to go down where it is: nearer than that it would only be taken up
 /// again from the same place.
 const CAME: i64 = 1_000_000;
@@ -351,6 +358,52 @@ impl Engine {
         way.map(Return::led_farther)
     }
 
+    pub(crate) fn l27_crew(&self) -> Option<Id> {
+        (self.asides.iter()).find(|(_, a)| a.is_far()).map(|(c, _)| *c)
+    }
+
+    /// Trial: one search after another from this very state, each timed as `looks_aside` makes it.
+    pub(crate) fn l27_direct(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+        what: &str,
+    ) {
+        for (mode, how) in [(1u8, "as it is"), (2, "nothing found"), (3, "found far off")] {
+            L27.store(mode, std::sync::atomic::Ordering::Relaxed);
+            let (mut us, mut from, mut rounds, mut found) = (Vec::new(), None, 0, 0);
+            while us.len() < 400 {
+                let first = from.is_none();
+                let mut far: Option<usize> = Some(from.unwrap_or(0));
+                let t = std::time::Instant::now();
+                std::hint::black_box(self.beneath(tree, &b.runner.controller, crew, now));
+                let mut near = false;
+                if first {
+                    near = std::hint::black_box(self.place_here(tree, b, crew, now)).is_some();
+                    if !near || mode != 1 {
+                        let back = self.place_back_within(tree, b, (crew, true), now, &mut None);
+                        near |= std::hint::black_box(back).is_some();
+                    }
+                    near &= mode == 1;
+                }
+                let got = near || self.place_far(tree, b, crew, now, (&[], &mut far)).is_some();
+                us.push(t.elapsed().as_micros());
+                found += usize::from(got);
+                from = if got { None } else { far };
+                rounds += usize::from(from.is_none());
+            }
+            us.sort_unstable();
+            let (n, all) = (us.len(), us.iter().sum::<u128>());
+            eprintln!(
+                "COST direct {what}, {how}: {n} searches in {rounds} rounds, {found} found, longest {} us, 99 of 100 under {} us, middle {} us, mean {} us",
+                us[n - 1], us[n * 99 / 100], us[n / 2], all / n as u128
+            );
+        }
+        L27.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Where on `ground` parts of `plan` are still to come.
     fn open_points(&self, tree: &Tree, plan: Id, ground: Id) -> Option<Vec<(u64, Vec3)>> {
         let (p, g) = tree.handle(plan).zip(tree.handle(ground))?;
@@ -449,7 +502,7 @@ impl Engine {
                 continue;
             }
             planned += 1;
-            if self.rests_bare(tree, k, &f, (to, back_to), now) && std::env::var_os("L27_NONE").is_none() {
+            if self.rests_bare(tree, k, &f, (to, back_to), now) && !l27_none() {
                 let way = Return::to(k.board, front, (to, back_to), now)?;
                 return Some((way.led_farther(), apart(front, to)));
             }

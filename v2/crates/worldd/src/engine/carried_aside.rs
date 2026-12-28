@@ -306,7 +306,7 @@ impl Engine {
                     .flatten()
                     .filter(new)
             };
-            let none = first && std::env::var_os("L27_NONE").is_some();
+            let none = first && super::backs_out::l27_none();
             let way = match here.or_else(back).filter(|_| !none) {
                 Some(way) => Some((way, None)),
                 None => match &mut a.far {

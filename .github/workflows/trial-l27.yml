@@ -1,14 +1,14 @@
 # Trial, never merged.
-name: trial l27 cost
-on: { push: { branches: [trial/l27-cost] } }
+name: trial l27 direct
+on: { push: { branches: [trial/l27-direct] } }
 permissions: { contents: read }
-concurrency: { group: trial-l27-cost, cancel-in-progress: true }
+concurrency: { group: trial-l27-direct, cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_DEV_OPT_LEVEL: '3', SERVED_ECHO: '1' }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   t:
     runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { n: [20, 100, 295], crowd: [6000, 8400] } }
+    strategy: { fail-fast: false, matrix: { n: [0], crowd: [6000] } }
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -18,6 +18,7 @@ jobs:
           cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -80; exit 1; }
           for n in ${{ matrix.n }}; do for none in "" 1; do f=/tmp/c.$n.$none
             env CROWD=${{ matrix.crowd }} PEOPLE=$n ${none:+L27_NONE=1} timeout 1500 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture i11485_cost > $f 2>&1 || echo "RED $n $none"
+            grep -aoE "COST direct .*" $f || { echo "RED nothing measured directly $n $none"; bad=1; }
             for k in look way; do sed -nE "s/.*(COST $k .*)/\\1/p" $f | awk -v n=$n -v e="$none" -v k=$k '{x=$5+0; if(x>m)m=x; s+=x; b=$3} END{print "WORST", k, n, "people", (e?"nothing found":"found"), NR, "times, longest", m+0, "us, middle of all", (NR?s/NR:0), "us, bodies", b}' || true; done
             grep -aE "COST ==|panicked at|^test result" -A2 $f | cut -c1-600 || true
             sed -nE "s/.*(COST look .*)/\\1/p" $f > /tmp/looks; sort -t: -k2 -rn /tmp/looks > /tmp/sorted; sed -n 1,8p /tmp/sorted; [ -s /tmp/looks ] || { echo "RED no look was counted $n $none"; bad=1; }; done; done; exit ${bad:-0}

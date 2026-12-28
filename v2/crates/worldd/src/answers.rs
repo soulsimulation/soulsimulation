@@ -10657,6 +10657,53 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        if let Some((e, crew)) = (self.engine.as_ref()).and_then(|e| Some((e, e.l27_crew()?))) {
+            static DONE: std::sync::Once = std::sync::Once::new();
+            DONE.call_once(|| {
+                let tree = self.replica.tree();
+                let held: Vec<Id> = b.runner.controller.ids().collect();
+                let like = held.iter().find_map(|id| {
+                    let m = b.runner.controller.body(*id)?;
+                    let mut all = b.runner.controller.families();
+                    let family = all.find(|(f, _)| f == id)?.1.clone();
+                    m.pose.frame.slot.is_none().then(|| (m.clone(), family))
+                });
+                let (like, family) = like.expect("somebody stands");
+                let mid = like.pose.position;
+                let there: Vec<Vec3> = (held.iter())
+                    .filter_map(|id| Some(b.runner.controller.body(*id)?.pose.position))
+                    .collect();
+                for (least, most) in [(1_200, "beside the crew"), (6_000, "from 6 m off"), (12_000, "from 12 m off")] {
+                    let mut spots: Vec<(i64, i64)> = (-30i64..=30)
+                        .flat_map(|i| (-30i64..=30).map(move |j| (i * 800, j * 800)))
+                        .filter(|(x, z)| x * x + z * z >= least * least)
+                        .filter(|(x, z)| {
+                            there.iter().all(|p| {
+                                let (dx, dz) = ((mid.x - p.x) / 1000 + x, (mid.z - p.z) / 1000 + z);
+                                dx * dx + dz * dz > 700 * 700
+                            })
+                        })
+                        .collect();
+                    spots.sort_by_key(|(x, z)| x * x + z * z);
+                    for n in [0usize, 20, 100, 300] {
+                        let ids: Vec<Id> = (1..=n as u64)
+                            .map(|k| Id::new(replica::ids::Scope([0xEE; 16]), k).unwrap())
+                            .collect();
+                        for (id, (x, z)) in ids.iter().zip(&spots) {
+                            let mut m = like.clone();
+                            m.id = *id;
+                            m.pose.position = Vec3::new(mid.x + x * 1000, mid.y, mid.z + z * 1000);
+                            b.runner.controller.add(family.clone(), m).expect("one more stands");
+                        }
+                        let all = b.runner.controller.ids().count();
+                        e.l27_direct(tree, b, crew, now, &format!("{n} people {most} ({all} bodies)"));
+                        for id in ids {
+                            b.runner.controller.remove(id);
+                        }
+                    }
+                }
+            });
+        }
         // #11441: where its open builds work, before anybody lies down in this step.
         if let Some(grounds) =
             (self.engine.as_mut()).and_then(|e| e.grounds_changed(self.replica.tree(), b, now))
