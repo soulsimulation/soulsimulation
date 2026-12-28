@@ -1,0 +1,55 @@
+# Trial, never merged.
+name: trial l22 crowd seat
+on: { push: { branches: [trial/l22-crowd-a] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-crowd-a, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check || { cargo fmt --all; echo "== FORMATTED"; git diff; exit 1; }
+      - if: always()
+        run: cd v2; cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*FAILED|^test result|panicked at|^from \[' -A7 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t crowd -p worldd --test acts -- --nocapture --test-threads=1 a_free_place_is_come_to || bad=1
+          grep -a "^SEAT" crowd.log | cut -c1-500 || true
+          t sim -p sim --lib --tests --no-fail-fast || bad=1
+          t acts -p worldd --test acts --no-fail-fast || bad=1
+          t world -p worldd --lib || bad=1
+          t seats -p worldd --test class_seats --test seat_turns --test seat_tracks --test sit_by_kind --test together --test restart_places --no-fail-fast || bad=1
+          # Never round anybody: the row must fail.
+          perl -0pi -e 's/self\.tried \|= self\.around;/self.around = false;/' crates/sim/src/forms/mod.rs
+          git diff --stat; t noround -p worldd --test acts -- a_free_place_is_come_to && { echo "== noround STAYED GREEN"; bad=1; }
+          exit $bad
+  ticks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          build() { cat .github/l22-ticks.rs >> v2/crates/worldd/tests/acts/stand_covered.rs
+            (cd v2; cargo test --release --locked -p worldd --test acts --no-run --message-format=json 2>build.log | grep -a '"executable":"' | sed 's/.*"executable":"\([^"]*\)".*/\1/' | tail -1 > /tmp/exe) || { tail -40 v2/build.log; exit 1; }
+            cp "$(cat /tmp/exe)" /tmp/$1; }
+          build head
+          git checkout -q -- v2; cp .github/l22-ticks.rs /tmp/ticks.rs
+          git checkout -q 4aa415ddbb2f906d640f841c6db9aa3aefeef547 -- v2; cp /tmp/ticks.rs .github/l22-ticks.rs
+          build base
+          cd v2/crates/worldd
+          for i in 1 2 3 4 5 6; do for a in base head; do echo "$a $(/tmp/$a l22_ticks --nocapture | grep -a TICKS)"; done; done
