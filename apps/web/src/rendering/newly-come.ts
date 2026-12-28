@@ -23,6 +23,6 @@ export function isNew(o: THREE.Object3D, now: number, ms: number): boolean {
 }
 /** It was in a picture nobody had to leave it out of: what comes in its place later is not new. */
 export const wasDrawn = (o: THREE.Object3D) => { const root = marked(o); if (root && come.get(root) === 0) come.set(root, OLD); };
-/** Behind the page's cover: a thing that is still to come and will take the place of something seen, by one mesh drawn as it will be. `at`: where it
- *  will stand; without it, in the picture. The look has its program made in time (look/coming.ts). null: nobody waits for one. */
-export const comesSoon: { take: ((mesh: THREE.Mesh, at?: THREE.Matrix4) => void) | null } = { take: null };
+/** Behind the page's cover: a thing that is still to come and will take the place of something seen, by one mesh drawn as it will be. `on`: what it
+ *  will hang on, `at` its place in that; without them, in the picture. The look has its program made in time (look/coming.ts). null: nobody waits for one. */
+export const comesSoon: { take: ((mesh: THREE.Mesh, on?: THREE.Object3D | null, at?: THREE.Matrix4) => void) | null } = { take: null };
