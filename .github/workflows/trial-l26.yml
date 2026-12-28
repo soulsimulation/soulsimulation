@@ -1,0 +1,63 @@
+# Trial, never merged.
+name: trial l26 own
+on: { push: { branches: [trial/l26-own] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-own, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB rows"
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -220; exit 1; }
+          t() { n=$1; shift; cargo test -p worldd --test edit_served --locked -- --nocapture "$@" > $n.log 2>&1 && echo "== $n ok" || echo "== $n RED"; grep -aE "^test result|^test .*(FAILED|ok)$|panicked" -A1 $n.log | cut -c1-600 | head -60; }
+          t own --test-threads=3 i11574
+          t turned --test-threads=3 i11488
+          t i6503 --test-threads=3 i6503
+          for k in own turned i6503; do echo "== LOG $k"; grep -avE "^start-up|^walk points" $k.log | cut -c1-420 | sed "s/^/$k /" | tail -4000; done
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB checks"
+          cd v2
+          cargo fmt --all -- --check > fmt.log 2>&1 && echo "== FMT clean" || { echo "== FMT differs"; head -c 9000 fmt.log; }
+          cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings > clippy.log 2>&1 && echo "== CLIPPY ok" || { echo "== CLIPPY RED"; grep -aE '^(error|warning)' -A14 clippy.log | head -200; }
+          cargo test -p worldd --lib --locked > lib.log 2>&1 && echo "== LIB ok" || echo "== LIB RED"; grep -aE "^test result|FAILED|panicked" -A3 lib.log | cut -c1-500 | head -80
+  six:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB six"
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(ls -t target/debug/deps/edit_served-* | grep -v '\.' | head -1); cd crates/worldd
+          one() { f=/tmp/six.$(tr -c 'a-z0-9_\n' _ <<<"$1"); "$B" --nocapture --ignored --exact "$1" > $f 2>&1; c=$?
+            echo "six ROW $1 | complete $([ $c = 0 ] && echo yes || echo no) | $(grep -a '^RESULT' $f | tail -1 | cut -c1-400) | $(grep -a panicked -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          B=$OLDPWD/$B; export -f one; export B; "$B" --list --ignored 2>/dev/null | sed -n 's/^\(storeys_down::i9142_six[a-z_0-9]*\): test$/\1/p' | xargs -P 4 -I{} bash -c 'one "$1"' _ {} | tee /tmp/table || true
+          for f in /tmp/six.*; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-400 | tail -900; done
