@@ -50,6 +50,13 @@
         { "change": "reparent", "what": "actor", "into": "here", "event": "stood_by" }
       ]
     },
+    "watch_sky": {
+      "who": { "link": "sleeper" },
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "sleeper" }],
+      "steps": [{ "step": "move", "move": "stargaze", "for_s": 60 }],
+      "effects": []
+    },
     "swing": {
       "who": "anyone",
       "starts": "act",
@@ -105,6 +112,7 @@
   },
   "text": {
     "card": "A canvas hammock slung between two posts; one lies or sleeps in it and it sways.",
+    "howto_watch_sky": "Lie down in it first, then look up at the sky for a minute. You stay lying there.",
     "nap": "nap",
     "hanging_bed": "hanging bed",
     "bed": "bed"

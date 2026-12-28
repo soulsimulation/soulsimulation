@@ -134,6 +134,7 @@
     "eden:shared_meal": ["at_the_pot", "west_1", "west_2", "west_3", "east_1", "east_2", "east_3", "bread_west_a", "bread_west_b", "bread_west_c", "bread_east_a", "bread_east_b", "bread_east_c"],
     "eden:shop_shelving": ["shelf_1", "shelf_2", "shelf_3", "shelf_4"],
     "eden:shrug_and_nod": ["one", "other"],
+    "eden:situp_bench": ["pad"],
     "eden:sleeping_mat": ["mat"],
     "eden:sofa": ["seat_1", "seat_2", "seat_3", "arm_l", "arm_r"],
     "eden:speaker_introduction": ["announcer", "guest"],

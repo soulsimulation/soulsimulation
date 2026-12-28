@@ -9,6 +9,7 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -319,8 +320,8 @@ export function activityAt(b: Body, t: number): string {
 const groundRest = (b: Body, t: number, seated: boolean) => { if (seated || atSlotAt(b.samples, t)) return null; const r = restAt(b.rests, t), on = groundAt(b.onGround, t); return r === 'sleep' && on !== 'lie-ground' && on !== 'lay-down' ? r : on ?? r; }; // (#11290: who lies there sleeps as it lies)
 /** The posture that is; who gets up is in none. */
 const restPosture = (r: ReturnType<typeof groundRest>) => (r === 'get-up' || r === 'lay-up' ? null : r);
-/** What a body in `posture` is drawn doing: seated, on the ground too, a gesture made for it plays; standing, any; as it sits down there, none. */
-const inPosture = (posture: string | null, gesture: string | null | undefined) => (posture === 'sit' || posture === 'sit-ground' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture);
+/** What a body in `posture` is drawn doing: seated, on the ground too, a gesture made for it plays; lying, one made lying on the back (sit-ups on a bench); standing, any; as it sits down there, none. */
+const inPosture = (posture: string | null, gesture: string | null | undefined) => (posture === 'sit' || posture === 'sit-ground' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture === 'lie' && gesture && LYING.has(gesture) ? gesture : posture ?? gesture);
 
 /** The heading of the last step that moved before t, and when that step ended (µs; -Infinity: none, `fallback`). */
 function lastHeading(s: readonly WorldSample[], upTo: number, t: number, fallback: number, glides: readonly [number, number][] = []): { heading: number; at: number } {

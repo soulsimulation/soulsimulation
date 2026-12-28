@@ -240,3 +240,15 @@ test('#11367: whoever has lain down lies there until the world says anything els
   assert.equal(activityAt(b([], 2.4 * s), 2.5 * s), 'idle', 'and not after it');
   assert.equal(activityAt(b([], 2 * s), 2.1 * s), 'idle', 'refused at the contact');
 });
+
+test('who lies on a thing is drawn at a move that is made lying, on a bench or in a hammock, and at no other; who sits there is not', () => {
+  const drawn = (height: number, lie: boolean, activity: string, t: number) => {
+    const b: Body = { entity: 'e', soul: 's', name: 'Ada', heading: 0, samples: [{ at: us(0), p: [0, 0, 0], seat: { height, lie } }], gestures: [{ start: us(2), end: us(4), activity }] };
+    return seatTake(b)(t).activity;
+  };
+  for (const [height, move] of [[460, 'situps'], [800, 'stargaze']] as const) {
+    assert.deepEqual([1, 3, 4.8].map((t) => drawn(height, true, move, t)), ['lie', move, 'lie'], `${move}: before, at and after it`);
+    assert.equal(drawn(height, false, move, 3), 'sit');
+  }
+  for (const other of ['pushups', 'yoga', 'dance']) assert.equal(drawn(460, true, other, 3), 'lie', other);
+});

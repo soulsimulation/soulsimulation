@@ -3676,6 +3676,87 @@ fn c25_a2_a3_a_slot_walked_to_rise_settle_and_use_held_on_eden() {
     assert_eq!(out[2], Err("not_held".to_owned()), "juggle: not held");
 }
 
+/// The movements the log of `dir` says were made, by name, in order.
+fn moves_made(dir: &Path) -> Vec<String> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut made = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for v in Part::read(&r)
+            .unwrap()
+            .effects
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+        {
+            if v.name.as_str() == "souls:form-move"
+                && let Some(Value::Map(m)) = v.fields.get(&3)
+            {
+                made.push(match m.get(&2) {
+                    Some(Value::Text(t)) => t.as_str().to_owned(),
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    other => format!("{other:?}"),
+                });
+            }
+        }
+    }
+    made
+}
+
+/// A move made lying on a thing (`lying` in `content/moves`), whatever the thing: a Soul lies down on the gym's bench,
+/// does sit-ups there for its half minute and gets up again; another lies down in the street's hammock and watches the
+/// sky for a minute, lying in it still.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
+    let bench = facts_with(
+        &[(
+            "e_c2500004",
+            "core-situp_bench@1",
+            [300_000, 347, -14_000],
+            0,
+        )],
+        "situps",
+    );
+    for (facts, born, today, verbs, name, least) in [
+        (
+            bench.clone(),
+            "297.5,-14.0",
+            "e_c2500004",
+            &["eden:sit_ups"][..],
+            "sit_ups",
+            6,
+        ),
+        (
+            facts_path(),
+            "52.6,70.5",
+            "e_ed70c839",
+            &["eden:lie", "eden:watch_sky", "eden:get_up"][..],
+            "stargaze",
+            11,
+        ),
+    ] {
+        let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+        let (served, mut soul, dir) = serve(&facts, born, name, im.nodes["world"].scope());
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .unwrap();
+        let done: Vec<_> = verbs
+            .iter()
+            .map(|verb| soul.act(verb, Some(im.nodes[today]), BTreeMap::new()))
+            .collect();
+        drop(served);
+        let made = moves_made(&dir);
+        println!("{verbs:?}: {done:?}, moves {made:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(done.iter().all(Result::is_ok), "{verbs:?}: {done:?}");
+        let times = made.iter().filter(|m| m.ends_with(name)).count();
+        assert!(times >= least, "{name}: made {times} times, {made:?}");
+    }
+    let _ = std::fs::remove_file(&bench);
+}
+
 /// C28 (#3541) A2: from C21's original house court, the same-ground form walk keeps its door crossings and reaches
 /// the street sandpit. Its own entry's walk and pause end done, through the world's gateway framing.
 #[test]

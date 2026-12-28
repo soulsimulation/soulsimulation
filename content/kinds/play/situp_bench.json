@@ -3,21 +3,23 @@
   "kind": "eden:situp_bench",
   "owner": "thing",
   "points": { "side": { "role": "stand", "at_mm": [450, 0, 0], "yaw_mdeg": 270000 } },
+  "slots": { "pad": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 460, 0], "stand": "side" } },
   "geometry": { "bounds_mm": [400, 460, 1300] },
   "forms": {
     "sit_ups": {
       "who": "anyone",
       "starts": "act",
-      "needs": [],
+      "needs": [{ "need": "slot_free", "slot": "pad" }, { "need": "hand", "empty": true, "says": "put_down_first" }],
       "steps": [
-        { "step": "walk_to", "point": "side" },
-        { "step": "settle", "posture": "lie" },
-        { "step": "wait", "us": 30000000 }
+        { "step": "walk_to", "point": "pad" },
+        { "step": "sit", "slot": "pad" },
+        { "step": "move", "move": "sit_ups", "for_s": 30 },
+        { "step": "rise" }
       ],
       "effects": []
     }
   },
-  "areas": { "pad": { "allows": { "lie": "on", "sit": "edge" } } },
+  "areas": { "top": { "allows": { "sit": "edge" } } },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
@@ -26,6 +28,8 @@
   },
   "text": {
     "card": "An outdoor gym bench, low and padded: lie on it and do sit-ups.",
+    "put_down_first": "Put down what you hold first: sit-ups take both hands.",
+    "howto_sit_ups": "Lie down on the pad, do sit-ups for half a minute and get up again. One at a time.",
     "gym": "gym",
     "exercise_bench": "exercise bench",
     "exercise": "exercise",
