@@ -227,6 +227,10 @@ test('a scene on a phone, in a room: the lens opens past the indoor limit of a w
   assert.ok(at(lens, 3, [far[0]], true, {}).fov < INTERIOR.direct.fov);
   // (the stage let go for a frame: the lens on screen goes on)
   const again = new Lens(), beat = {}; for (let t = 0; t < 2; t += 0.05) assert.equal(at(again, t, far, false, beat, phone.fov).fov, phone.fov);
+  // (4 degrees of room for one who moves aside, never past the limit; and the room alone opens nothing: they fit at 56 here)
+  const pair = (x: number) => at(new Lens(), 0, [[-x, 0, 0], [x, 0, 0]], true, {}).fov;
+  assert.ok(Math.abs(pair(1.2) - 64.5) < 0.01, `${pair(1.2)}`); assert.ok(pair(1.9) <= INTERIOR.direct.upright, `${pair(1.9)}`);
+  for (const x of [0.9, 1, 1.05, 1.1]) assert.ok(pair(x) <= INTERIOR.direct.fov, `${x} m: ${pair(x)}`);
   // (the phone is turned over in the middle of the shot: the limit of a wide screen holds from the first picture)
   const over = new Lens(), same = {}; assert.ok(at(over, 0, far, true, same).fov > INTERIOR.direct.fov);
   assert.ok(Math.abs(over.apply({ t: 0.05, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut: false }, aspect: 2.16, beat: same as never, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'M', move: 'still' }, most: INTERIOR.direct.fov, tall: 0.2 }).fov - INTERIOR.direct.fov) < 1e-9);
