@@ -210,7 +210,6 @@ export class Sequences {
   private repeats(key: string, lead: string, scale: Scale, t: number): boolean { return t - (this.made.get(`${key}|${lead}|${scale}`) ?? -Infinity) < SEQUENCES.repeat; }
   /** #6510: the choice whose place beat was filmed (once a choice). */
   private placed: string | null = null;
-  /** #10945: the choice whose last picture of them all was the wide one. */
   /** #6509: what the stage knew of the Souls at the last call. */
   private talk: ProgrammeTalk = {};
   private readonly seed: number;

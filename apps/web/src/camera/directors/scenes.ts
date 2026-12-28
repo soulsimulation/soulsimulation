@@ -26,7 +26,7 @@ export type Scene = {
   /** Who spoke or moved last. */
   lead: string;
   /** Who speaks or moves now, and for a second more where that is known: who speaks first. */
-  acts: string[];
+  acts: string[]; /** Who is in the middle of a line. */ speaks: string[];
   /** When it last stirred (now, where it does): one of those who are in it spoke, walked, rode, moved with more than their eyes, or something
    *  began, ended, was joined or left in it. Who sits, stands or looks on stirs nothing, whatever they have joined; nor does who only sits down
    *  or gets up, nor anybody who only passes. Small movements in company, a sip, a nod, count only where they fill enough of the time (lively.ts). */
@@ -206,7 +206,7 @@ export class Scenes {
         if (at <= t && at > stirred) stirred = at;
       }
       const fresh = LEAST + (1 - LEAST) * .5 ** (Math.max(0, t - last) / HALF);
-      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], soon: l.some((i) => soon.has(i)), lead: bodies[lead].id, acts: l.filter((i) => acts[i]).sort((a, b) => acts[b] - acts[a]).map((i) => bodies[i].id), stirred, said: word, starts: l.some((i) => starts[i]), news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
+      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], soon: l.some((i) => soon.has(i)), lead: bodies[lead].id, acts: l.filter((i) => acts[i]).sort((a, b) => acts[b] - acts[a]).map((i) => bodies[i].id), speaks: l.filter((i) => spoke[i] === t).map((i) => bodies[i].id), stirred, said: word, starts: l.some((i) => starts[i]), news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
       out.push(sc); of.set(r, sc);
     }
     for (const { of: i, ...b } of begun) of.get(root(i))!.begun.push(b);

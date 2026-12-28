@@ -129,6 +129,8 @@ export class BroadcastStage {
   private nearBy: { of: string; by: Vec3 } | null = null; private nearOff: { by: Vec3; at: number } | null = null;
   /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
   spoilt = false;
+  /** #10948: the picture on screen is not this stage's last one: the calm hold keeps an older one. */
+  held = false;
   /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
    *  `cover`, `near`, `hidden`, `wall`), each until its time (wall seconds). They outlive a leave: the next time the
    *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
@@ -245,6 +247,8 @@ export class BroadcastStage {
     if (ask) input.prefer = ask;
     let out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     if (this.arriving && out.cut) out = { ...out, cut: false };
+    // (#10948: from a picture that is held another scene is cut to, though nobody saw the stage's own last cut: the camera does not turn there from it)
+    const jumps = this.held && !this.arriving && !!choice.stays && this.shownKey !== choice.key && !out.cut; if (jumps) out = { ...out, cut: true };
     this.traj.answer(this.follow.planner.preferred);
     // (#10945: a picture from near shows a face, or all of them are shown instead)
     if (choice.stays && seq && close && (b !== this.beat || out.cut) && first && !faced(out.eye, first, f.entities[b.lead]!.yaw)) { seq.faceless(); return this.shot(choice, f, eye, look, now, lastCutAt, route, speaking, prior, mine, story); }
@@ -275,7 +279,7 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), ...(this.arriving ? { still: true } : {}), nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move, ...(going ? { least: SHARES.going } : {}) } } : {}) };
+    const given: MoveIn = { t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, ...(looks ? { on: looks } : {}), ...(this.arriving ? { still: true } : {}), nearer: jumps ? undefined : this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move, ...(going ? { least: SHARES.going } : {}) } } : {}) };
     // #11377: the lens on screen stays, so a scene that would have had a narrower one is filmed from nearer, until the next cut
     if (this.arriving && this.near?.beat !== b && at.length && given.ask && 'nearer' in this.moves) this.near = { beat: b, k: (this.moves as Lens).nearer(given, given.ask) };
     else if (out.cut) this.near = null;

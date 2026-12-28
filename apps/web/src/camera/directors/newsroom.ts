@@ -4,7 +4,9 @@
 // - `newsroom`: a scene is lively while somebody in it speaks, walks, rides or moves, or something begins or ends there, and for `silent` s after;
 //   else it is still, whatever its Souls have joined (scenes.ts `stirred`). A lively one is stayed with for 25 to 60 s, and left for its end or for one
 //   worth clearly more. A still one is left 8 to 14 s after anything last happened in it on screen, and once it has been on for 6 s as soon as another is
-//   lively, also one shown a moment ago; several after a word of theirs have the 14 s, for whoever answers. A still one that comes to life while it is on screen is stayed with from then on.
+//   lively, also one shown a moment ago. A pause in a talk is no end of it: the next line is waited for, `pause` s where others only do something, `answer` s where nobody
+//   does, not at all where others speak. Nobody is left in the middle of a line, but for something worth `big` times as much, or `ends` s after `last`. A ride is left after its time
+//   like any other scene, also for people who only stand or sit. A still one that comes to life while it is on screen is stayed with from then on.
 //
 // Next comes a lively scene, one in which something happens at that moment if there is any: several before one alone, but who has done something for long unseen before a group seen already. Where nothing is lively:
 // Souls not seen for a minute, a town view now and then, the same Souls from another side; never the same picture twice in a row. Nobody comes
@@ -260,6 +262,8 @@ export class Newsroom implements Director {
       return;
     }
     if (this.go(next(true), t, input, 'long')) return;
+    // (a ride is one long picture: others are shown in between, also where they only stand or sit)
+    if (bodies.some((b) => b.ride && here!.core.includes(b.id)) && quiet('ride')) return;
     // (nothing happens anywhere else: the same from another side)
     this.turn(here!, t);
   }
@@ -385,6 +389,6 @@ export class Newsroom implements Director {
     const does = s.level >= DOING.pause, together = drawn.length > 1;
     return { kind: 'subjects', key: on.key, label: does ? together ? 'together' : 'busy' : s.level >= DOING.way ? 'walking' : 'idle', score: Math.round(s.worth * 100) / 100, focus: on.focus,
       members: [on.focus, ...drawn.filter((id) => id !== on.focus)].slice(0, 6), phase: does ? 'working' : s.level >= DOING.way ? 'walking' : 'idle', twoShot: false, stays: true,
-      ...(together && does ? { tier: 1 as const } : {}), why: on.why, ...(s.acts.length ? { acts: s.acts } : {}), ...(on.returning ? { returning: true as const } : {}), ...(on.side ? { side: true as const } : {}) };
+      ...(together && does ? { tier: 1 as const } : {}), why: on.why, ...(s.acts.length ? { acts: s.acts } : {}), ...(s.speaks.length ? { speaks: s.speaks } : {}), ...(on.returning ? { returning: true as const } : {}), ...(on.side ? { side: true as const } : {}) };
   }
 }

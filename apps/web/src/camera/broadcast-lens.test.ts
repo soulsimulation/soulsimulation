@@ -647,3 +647,21 @@ test('#10945: while its director stays, a picture from near shows the face of wh
   let open = 0; for (let seed = 1; seed <= 6; seed++) for (const wall of [false, true]) for (const doing of ['dance', 'sit']) { const n = await near(seed, wall, doing); if (!wall) open += n.closes; assert.ok(n.blind === 0 && n.pictures > 0, `seed ${seed}, ${doing}, ${wall ? 'a wall' : 'open'}: ${JSON.stringify(n)}`); }
   assert.ok(open > 0, 'there are pictures from near');
 });
+
+test('#10948: from a picture that is held the next scene is cut to and looked at at once, also right after a cut of the stage that nobody saw', async () => {
+  const { BroadcastStage, sequences } = await page(); let after = 0;
+  for (const [x, z] of [[0, 8], [0, 11], [-8, 0], [14, 3]]) for (const late of [2, 5, 12]) {
+    const cast: Record<string, Vec3> = { a: [0, 0, 0], b: [1.6, 0, 0.8], c: [x, 0, z], d: [x + 1.4, 0, z + 0.6] }, stage = new BroadcastStage(1, await sequences(1)); let eye: Vec3 = [-6, 2, 6], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, unseen = -1, done = false;
+    const pages = stage.follow.world.space.map; pages.apply({ tiles: [], gone: [...pages.tiles.keys()], rooms: new SpaceMap().rooms });
+    for (let i = 0; i < 30 * 60 && !done; i++) {
+      // (the first scene's second picture is made after 29 s, while its first is held; `late` pictures on, its director goes elsewhere)
+      const t = i / 30, next = unseen >= 0 && i >= unseen + late, ids = next ? ['c', 'd'] : ['a', 'b']; stage.held = unseen >= 0;
+      const o = stage.shot({ key: next ? 'news:2' : 'news:1', focus: ids[0], members: ids, tier: 1, stays: true, held: next ? 0 : t }, { id: ids[0], entities: Object.fromEntries(Object.keys(cast).map((id) => [id, { p: cast[id], yaw: 0, activity: 'sit' }])), chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!o || o === 'reject' || !('pose' in o)) continue;
+      const p = o.pose; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut && t > 20 && unseen < 0) unseen = i; else if (p.cut && t < 20) cutAt = t;
+      if (!next) continue;
+      done = true; after++; const off = angle(eye, look, [x + 0.7, look[1], z + 0.3]); assert.ok(p.cut, `${x}, ${z}, ${late}: a cut`); assert.ok(off < 20, `${x}, ${z}, ${late}: it looks ${off.toFixed(0)} degrees past them`);
+    }
+  }
+  assert.equal(after, 12);
+});

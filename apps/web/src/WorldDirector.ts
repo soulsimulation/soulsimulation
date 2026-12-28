@@ -77,7 +77,7 @@ export type SubjectChoice = { kind: 'subjects'; key: string; label: string; scor
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
   returning?: true;
   /** #10945 (broadcast-programme.ts `ProgrammeChoice`). */
-  stays?: true; side?: true; acts?: readonly string[] };
+  stays?: true; side?: true; acts?: readonly string[]; /** #10948: who is in the middle of a line now, by the world's facts. */ speaks?: readonly string[] };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */

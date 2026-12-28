@@ -418,6 +418,16 @@ test('a page opened in the middle of a drive: the two in the car are one scene, 
   for (let seed = 1; seed <= 10; seed++) { const on = watch(town, seed, 200); assert.equal(on[0].who, 'ann+bob'); assert.ok(on[1].at >= 46 && on[1].at <= 61, `seed ${seed}: ${list(on)}`); assert.equal(on[2].who, 'ann+bob'); }
 });
 
+test('#10948: a ride is left after about a minute too where the others only stand there, and come back to; with nobody else it goes on from another side', () => {
+  const souls: Town['souls'] = { ann: [0, 0], cid: [80, 0], dee: [160, 0] };
+  for (let seed = 1; seed <= 10; seed++) {
+    const on = watch({ souls, in: { ann: 'car' }, facts: [], views: 2 }, seed, 400), rides = on.flatMap((s, i) => s.who === 'ann' && on[i + 1] ? [on[i + 1].at - s.at] : []);
+    assert.ok(rides.length >= 3 && Math.max(...rides) <= 61, `seed ${seed}: ${list(on)}`); for (const id of ['cid', 'dee']) assert.ok(on.some((s) => s.who === id), `${id}, seed ${seed}: ${list(on)}`);
+    assert.ok(on.every((s, i) => !i || s.who !== on[i - 1].who), `nor the ride twice running, seed ${seed}: ${list(on)}`);
+    const alone = watch({ souls: { ann: [0, 0] }, in: { ann: 'car' }, facts: [], views: 2 }, seed, 200); assert.ok(alone.length >= 3 && alone.slice(1).every((s) => (s.choice as SubjectChoice).side), list(alone));
+  }
+});
+
 test('nor does the list of what was left grow in a quiet world, where nobody does anything for hours', () => {
   let n = 0; watch({ souls: { ann: [0, 0], cid: [60, 0], dee: [120, 0] }, facts: [], views: 3 }, 1, 6 * 3600, { fps: 2, each: (_t, _c, d) => { n = Math.max(n, (d as unknown as { left: unknown[] }).left.length); } });
   assert.ok(n > 5 && n < 250, `${n}`);
