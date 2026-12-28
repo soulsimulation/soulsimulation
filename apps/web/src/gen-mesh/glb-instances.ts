@@ -11,6 +11,7 @@
 // `?inst=0` turns it off for A/B measurement. Old worlds never reach this (mesh.mesh.ts is the entity layer's).
 import * as THREE from 'three';
 import { compileObject } from './texture-budget.ts';
+import { comesSoon } from '../rendering/newly-come.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 
 export const GLB_INSTANCING = typeof location === 'undefined' || new URLSearchParams(location.search).get('inst') !== '0';
@@ -100,6 +101,7 @@ function join(pool: Pool, holder: THREE.Object3D, object: THREE.Object3D) {
   const member: Member = { holder, locals, seen: new Float64Array(16).fill(Number.NaN), shown: true, slot: pool.members.length };
   if (pool.ready) object.removeFromParent(); else member.plain = object;
   pool.members.push(member);
+  if (comesSoon.take) pool.meshes.forEach((m, k) => comesSoon.take!(m, new THREE.Matrix4().multiplyMatrices(holder.matrixWorld, locals[k])));
   if (pool.members.length > pool.capacity) grow(pool, pool.capacity * 2);
   pool.dirty = true;
   const release = () => {

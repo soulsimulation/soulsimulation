@@ -3,6 +3,7 @@ import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
+import { Coming } from './coming.ts';
 import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
 import { askAhead } from './ask-ahead.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
@@ -56,7 +57,7 @@ export class LookNext {
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
   private gathered = false;
-  private readonly first = new FirstPicture();
+  private readonly first = new FirstPicture(); private readonly coming = new Coming();
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
@@ -80,8 +81,8 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full') this.first.attach(this.options.renderer); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
-    if (!on) { this.first.detach(); this.behind = this.unseen = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full' && this.first.attach(this.options.renderer) && !arrivalOver()) this.coming.begin(); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
+    if (!on) { this.coming.end(); this.first.detach(); this.behind = this.unseen = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) { this.scan(this.options.scene); this.askAhead(); }
   }
@@ -132,7 +133,7 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) { this.coming.end(); this.linkRest(); } }
   /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
   private readonly shadeAgain = (anew: boolean) => {
     const still = this.light?.baked?.userData; this.options.renderer.shadowMap.needsUpdate = true;
@@ -163,7 +164,7 @@ export class LookNext {
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
     if (this.unseen) { this.unseen = false; this.generation++; } // some patches go by what came to a thing later: all are looked at as if for the first time
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES, roughly: !now.shot && this.behind && this.uncovered > FIRST_FRAMES ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
-    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
+    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame(); if (this.first.waiting) this.coming.show(scene, now.camera); else if (arrivalOver()) this.coming.end();
     this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
