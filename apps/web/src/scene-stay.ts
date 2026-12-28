@@ -133,8 +133,8 @@ export class SceneStay {
     const b = this.b;
     // (a ride that starts has its own place and lens: the picture jumps there)
     const starts = !!this.staying && !!pose && !!b.onScreen && b.framing?.path === 'ride' && b.rundownHeld()?.path !== 'ride' && differs(b.onScreen, pose);
-    // (a place from before a ride is over, and what comes after it stands its time too)
-    if (this.staying && b.framing?.path === 'ride') { this.staying.room = this.staying.search = null; this.staying.left = now; this.staying.stood = undefined; }
+    // (a place from before a ride is over, and what comes after it stands its time too; a held picture carries the framing before it: the ride's last one is no ride)
+    if (this.staying && !held && b.framing?.path === 'ride') { this.staying.room = this.staying.search = null; this.staying.left = now; this.staying.stood = undefined; }
     if (!this.staying || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     // (in a room the place is the hold's own already)
     if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
