@@ -18,6 +18,10 @@ use std::collections::BTreeSet;
 mod hauled;
 #[path = "many_away.rs"]
 mod many_away;
+#[path = "line_turned.rs"]
+mod turned_round;
+#[path = "line_turned_riders.rs"]
+mod turned_with_riders;
 #[path = "line_undo.rs"]
 mod undone;
 #[path = "line_driven.rs"]

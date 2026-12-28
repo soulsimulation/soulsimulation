@@ -286,6 +286,25 @@ export const danceStyle = (id: string): 0 | 1 | 2 => Math.floor(idPhase(id) * 3)
 
 /** `id`: whose phase the pose has; WORLD_BEAT for a member of an activity (`opts.actorId` is then the body). */
 export function activityFrame(activity: string, base: string, seconds: number, id: string, opts: FrameOpts = {}): ActivityFrame | null {
+  const f = frameOf(activity, base, seconds, id, opts);
+  return f && (opts.groundSeat || base === 'sit-ground') ? overTheKnees(f, activity) : f;
+}
+/** #11314: acts whose hands have a place of their own on the ground (eat, read), or are at a thing or a place in the world: left as they are. */
+const HANDS_PLACED: ReadonlySet<string> = new Set(['eat', 'read', 'reach', 'touch', 'pick-up', 'put-down', 'point', 'operate', 'post-letter', 'use-computer', 'play-piano', 'row', 'ride', 'swing', 'seesaw']);
+/** #11314: the goals below are written for a body that stands or has a chair. On the ground its knees are up before it, a little lower than
+ *  its shoulders: the lower a goal, the nearer to the chest and the midline it is held, and never lower than the knees. An arm that only
+ *  hangs has its hand on the knee, where sitting has it. */
+function overTheKnees(f: ActivityFrame, activity: string): ActivityFrame {
+  if (!f.hands || f.pairedContact || f.rootHands || HANDS_PLACED.has(activity)) return f;
+  const handW: [number, number] = [f.handW?.[0] ?? 1, f.handW?.[1] ?? 1];
+  const hands = f.hands.map((g, i) => { if (!g) return null;
+    const [ahead, out, up] = g, low = S(Math.max(0, Math.min(1, (0.3 - up) / 0.2)));
+    handW[i] *= S(Math.min(1, Math.hypot(ahead - 0.05, out - 0.02, Math.max(0, up + 0.6)) / 0.3));
+    return [Math.min(ahead, 0.14) + Math.max(0, ahead - 0.14) * (1 - 0.6 * low), Math.min(out, out + (-0.1 + 0.25 * (out + 0.1) - out) * low), up < 0.12 ? 0.12 - 0.16 * (1 - Math.exp((up - 0.12) / 0.16)) : up] as const;
+  }) as unknown as ActivityFrame['hands'];
+  return { ...f, lean: Math.min(f.lean, 0.2), feetOut: 0, hands, ...(f.handW || handW[0] < 1 || handW[1] < 1 ? { handW } : {}) };
+}
+function frameOf(activity: string, base: string, seconds: number, id: string, opts: FrameOpts): ActivityFrame | null {
   const inStep = id === WORLD_BEAT, ph = inStep ? 0 : idPhase(id), t = inStep ? seconds * (ON_BEAT[activity] ?? 1) : seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
   const gap = Math.max(0.3, Math.min(1.6, opts.gap ?? GAP[activity] ?? 0.9)), mid = gap / 2;
   const MEET = opts.meetUp ?? 0, MH = opts.shHalf ?? HALF;
@@ -296,6 +315,9 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     if (!out) return out;
     const w = 1 - S(Math.min(1, opts.released / GESTURE_RETURN));
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w * (out.handW?.[0] ?? 1), w * (out.handW?.[1] ?? 1)];
+    // #11382: a hand cut off where it met another's goes back the way it came, as when they let go, and only then is the arm its own again:
+    // faded from out there by its joints, the arm of one who sits swung round the other way, 60 cm in one picture
+    out.meet?.forEach((m, i) => { if (m?.k) { out.handW![i] *= Math.min(1 / w, 2); out.meet![i] = { ...m, k: m.k * w }; } });
     return out;
   }
   const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];

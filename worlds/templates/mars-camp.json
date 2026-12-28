@@ -883,7 +883,7 @@
           "def": {
             "schema": "def/1",
             "name": "mars-spoon",
-            "version": 1,
+            "version": 2,
             "description": "A wooden spoon.",
             "tags": [
               "item",
@@ -899,23 +899,23 @@
                   {
                     "kind": "box",
                     "at": [
-                      0,
+                      -0.04,
                       0.01,
-                      0.04
+                      0
                     ],
                     "size": [
-                      0.025,
+                      0.13,
                       0.012,
-                      0.13
+                      0.025
                     ],
                     "tint": "wood"
                   },
                   {
                     "kind": "sphere",
                     "at": [
-                      0,
+                      0.05,
                       0.015,
-                      -0.05
+                      0
                     ],
                     "r": 0.028,
                     "segments": 6,
@@ -934,9 +934,9 @@
             },
             "size": {
               "box": [
-                0.06,
+                0.18,
                 0.05,
-                0.18
+                0.06
               ]
             },
             "palette": {
@@ -2080,7 +2080,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "prep-spoon",
           "in": {
             "parent": "kitchen/prep-table",
@@ -2122,7 +2123,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-1",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2150,7 +2152,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-2",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2178,7 +2181,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-3",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2206,7 +2210,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-4",
           "in": {
             "parent": "kitchen/dining-table",

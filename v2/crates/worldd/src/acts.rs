@@ -75,6 +75,7 @@ use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
 use replica::intents::{Intent as WireIntent, Target};
+use replica::kinds::newer;
 use replica::kinds::sizes::Build;
 use replica::moves::{Effector, Move};
 use replica::pose::Vec3;
@@ -3996,6 +3997,8 @@ pub struct Acts {
     /// #8354: the parts the world has turned whose drawn turn is not over, handed to the bodies each tick so a walk
     /// never ends where one is still being drawn.
     turning: crate::swing::Turning,
+    /// #11383: the doors that open for whoever walks through.
+    passing: crate::passing::Passing,
     /// The world has an off-clock map checker for form effects (#7820).
     pub defer_solids: bool,
     pub forms: Forms,
@@ -6707,7 +6710,7 @@ pub(crate) fn entry_in<'a>(
 
 /// A node's entry as its kind writes it: its points where they are with every moving part at rest ([`entry_in`] poses
 /// them).
-fn entry_as_written<'a>(
+pub(crate) fn entry_as_written<'a>(
     kinds: &'a Json,
     tree: &Tree,
     n: &replica::tree::NodeRef<'_>,
@@ -6951,6 +6954,7 @@ impl Acts {
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
             turning: Default::default(),
+            passing: Default::default(),
             left: Vec::new(),
             defer_solids: false,
             forms,
@@ -8160,6 +8164,11 @@ impl Acts {
                 continue;
             };
             let entry: &Json = &entry;
+            // #11180: an act with a word this version doesn't know is refused before anybody walks to it.
+            if let Some(word) = newer::of_act(entry, form) {
+                first.get_or_insert(refusal(newer::REFUSED, newer::says(form, word)));
+                continue;
+            }
             // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
             // name before anything starts. One that writes nothing there (a wave) is done as before.
             if *node != body && writes_on_a_body(tree, *node, entry, form) {
@@ -8227,7 +8236,7 @@ impl Acts {
                 continue;
             }
             // #10154: an argument left out that states its value has it, for the needs, the steps and the effects alike.
-            skills::form_runner::fill_stated(entry, form, &mut all);
+            skills::form_runner::fill_stated(entry, form, body, &mut all);
             // A body's slot the caller left out, which the form selects from the thing's free slots, is the free one
             // whose stand point is nearest the body (C19's pick); a thing with none free is refused by name (#3802).
             // One the caller named that another body holds is refused `place-taken`, also before any walk. A seat
@@ -9558,6 +9567,16 @@ impl Acts {
     /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
     pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
         self.turning.committed(&self.kinds, tree, effects, now);
+        self.passing.committed(effects);
+    }
+
+    /// #11383: what the world writes of the doors its walkers go through, as a tick leaves them and `tree`
+    /// ([`crate::passing::Passing`]).
+    pub fn passes(&mut self, tree: &Tree, b: &mut Bodies, now: Micros) -> Vec<Effect> {
+        let world = (tree, &*self.kinds, self.turning.drawn.as_slice());
+        let acted = |door, field| self.forms.will_set(door, field);
+        self.passing
+            .tick(world, &mut b.town, &b.runner, &acted, now)
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then

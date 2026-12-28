@@ -41,6 +41,7 @@ import { audible, audioFocus } from '../audio-focus.ts';
 import { openPageSound } from './sound-start.ts';
 import { musicGesture, musicLevel, musicTap, musicLog, musicPlaying, musicState, musicTrackSeconds, nextPiece, syncMusic } from './music.ts';
 import type * as THREE from 'three';
+import { loadAlone } from '../quietly.ts';
 
 export { condition, distanceTo, falloff, emittersOf } from './sound-plan.ts';
 export type { SoundKind, SoundSpec } from './sound-plan.ts';
@@ -710,7 +711,7 @@ function step(host: Host) {
   if (!ctx) return;
   if (!audible()) { applyMaster(); return; }
   if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
-  if (!bedsLoading) { bedsLoading = true; void import('./ambient-beds.ts').then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
+  if (!bedsLoading) { bedsLoading = true; void loadAlone(() => import('./ambient-beds.ts')).then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
   const tb1 = performance.now();
   if (beds && bedTargets) beds.update(bedsOn ? bedTargets : bedsMod!.bedMix([], { x, z }, { exposure: 0, covered: true, music: false }), now);
   bedsMs += performance.now() - tb1; cost.bedsMs += bedsMs;

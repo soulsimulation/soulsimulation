@@ -3227,6 +3227,17 @@ impl Bodies {
                             self.runner.now,
                         )
                     });
+                    // #11383: only one that would be there before that turn is over; one from farther off sets out.
+                    let turning = turning.filter(|(_, until)| {
+                        let left = until - self.runner.now;
+                        let from = self.runner.controller.body(a.body).map(|b| b.pose);
+                        let ends = goal.as_ref().ok().map(|g| (g.node, g.point()));
+                        from.zip(ends).is_none_or(|(p, to)| {
+                            let from = (p.frame.node, p.position);
+                            let pace = self.pace(a.body, gait);
+                            crate::swing::there_in(&self.town.tree, from, to, pace, left)
+                        })
+                    });
                     if let Some((thing, until)) = turning {
                         let ms = (until - self.runner.now + 999) / 1000;
                         out.push((
@@ -5425,6 +5436,27 @@ mod map_tests {
             maps.reprepare(&now).unwrap();
             assert_eq!(maps.rebinds.len(), 1);
             bodies.check_map(maps).expect("bound to who is there");
+        });
+    }
+
+    /// #11243: the turn to who gives one something takes nobody's legs from what has them: one who stands free turns, one
+    /// asleep on the ground keeps its facing.
+    #[test]
+    fn i11243_one_asleep_on_the_ground_is_not_turned() {
+        prepared(|bodies, body, _| {
+            let toward = |z| {
+                let to = Vec3::new(0, 0, z);
+                sim::controller::facing_toward(Vec3::ZERO, to).unwrap()
+            };
+            let (south, north) = (toward(1_000_000), toward(-1_000_000));
+            assert_ne!(south, north);
+            turn_free(&mut bodies.runner.controller, body, south);
+            let facing = |b: &Bodies| b.runner.controller.input(body).unwrap().facing;
+            assert_eq!(facing(bodies), south, "it stands free");
+            bodies.lie_ground(body);
+            assert!(bodies.sleeping.contains_key(&body), "it lies asleep");
+            turn_free(&mut bodies.runner.controller, body, north);
+            assert_eq!(facing(bodies), south, "asleep it keeps its facing");
         });
     }
 
