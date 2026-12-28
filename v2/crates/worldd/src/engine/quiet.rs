@@ -152,6 +152,24 @@ impl Engine {
             let at = self.seen_at(tree, c, (build, crew), &members, walking);
             let own = crew.is_some_and(|a| self.at_its_own(b, (build, a), busy, walking));
             let holds = self.holds_still(tree, c, (build, crew), (parts, &at[..]), own, now);
+            if std::env::var_os("L27_DBG").is_some() {
+                let k = crew.and_then(|a| self.carries.get(&a));
+                eprintln!(
+                    "DBG {} s crew {} own {own} still {:?} stopped {:?} judging {:?} working {:?} busy {:?} up {:?} down {:?} rooms {} kept {:?} says {:?}",
+                    now / 1_000_000,
+                    crew.is_some(),
+                    holds.map(|h| h.still / 1_000_000),
+                    holds.map(|h| h.stopped),
+                    crew.map(|a| self.judging(a, now)),
+                    crew.map(|a| self.working(c, a, now)),
+                    crew.map(|a| self.crew_busy(a)),
+                    k.map(|k| k.lifting()),
+                    k.map(|k| k.lowering()),
+                    self.room_checks.contains_key(&build),
+                    crew.map(|a| self.kept.contains_key(&a)),
+                    self.build_waits.get(&build).map(|w| w.said().0)
+                );
+            }
             if let Some(holds) = holds {
                 self.sends_back(tree, b, (build, plan), &members, holds, now);
             }

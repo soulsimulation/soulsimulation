@@ -1184,6 +1184,11 @@ fn i11485_no_part_is_carried_off_while_one_who_holds_it_is_at_something_of_its_o
         std::mem::swap(&mut b.runner.controller, &mut w.controller);
         w.flush();
         for record in w.records.drain(from..) {
+            for e in Part::read(&record).unwrap().effects {
+                for v in e.events.unwrap_or_default() {
+                    eprintln!("DBG {s} s event {} {:?}", v.name.as_str(), v.fields.get(&3));
+                }
+            }
             let effects = Part::read(&record).unwrap().effects.into_iter();
             let events = effects.flat_map(|e| e.events.unwrap_or_default());
             let backs_out = Value::Bytes(b"member.backs-out".to_vec());

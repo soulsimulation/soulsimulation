@@ -1,0 +1,27 @@
+# Trial, never merged.
+name: trial l27 net dbg
+on: { push: { branches: [trial/l27-net-dbg] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-net-dbg, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  own:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { what: [geometry] } }
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: git log -1 --format=%H; cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - if: matrix.what == 'check'
+        run: |
+          cd v2; cargo fmt --all -- --check; cargo clippy -p worldd --all-targets --locked -- -D warnings; cargo check --release --locked -p worldd
+      - if: matrix.what == 'geometry'
+        run: |
+          cd v2; L27_DBG=1 cargo test -p worldd --test ordinary_geometry_commands --locked -- --nocapture --exact i11485_no_part_is_carried_off_while_one_who_holds_it_is_at_something_of_its_own
+      - if: matrix.what == 'rows'
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-fail-fast -- i11485 stands_back:: sleepers::
+      - if: matrix.what == 'leg'
+        run: v2/tools/ci.sh worldd
