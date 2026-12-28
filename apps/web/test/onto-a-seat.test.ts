@@ -66,6 +66,6 @@ for (const [kind, slot, front, edge] of SEATS) for (const [who, look] of Object.
   }
   const sunk = (high[0] - beside) / (high[0] - high.at(-1)!); ctx.diagnostic(JSON.stringify({ kind, who, sunk, step, down: high[0] - high.at(-1)! }));
   assert.ok(high[0] - high.at(-1)! > .2, 'they do sit down');
-  assert.ok(sunk < .2, `${(sunk * 100).toFixed(0)} % of the way down before they are over the seat`);
+  assert.ok(sunk < .12, `${(sunk * 100).toFixed(0)} % of the way down before they are over the seat`);
   assert.ok(step < .09, `${step.toFixed(3)} m at most in a picture`);
 });
