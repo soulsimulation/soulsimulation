@@ -3004,6 +3004,7 @@ impl Engine {
     ) {
         b.stand_by.clear();
         self.asked_aside.next_pass(&mut b.runner);
+        self.carries_off(b);
         self.hand_up_plans.next_pass();
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self

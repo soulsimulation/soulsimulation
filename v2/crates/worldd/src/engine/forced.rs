@@ -14,6 +14,8 @@
 //! - **How.** One commit, as any other take or seating ([`crate::assembly::Step::Forced`]): the same transfers, joints and
 //!   origins, through the walkers' maps. No body holds it up. Who stands where a part comes to be is walked to the nearest
 //!   free place by the rule that takes any body off lost ground.
+//!   Who stands on a part that is to be moved is carried down beside the build first ([`crate::bodies::Bodies::carries_off`]),
+//!   and the step is done once they are off it.
 //! - **Then** the crews that had a hand in it hold nothing and have nothing to do, and their members leave them as after any
 //!   finished step. The record says for each part that the world did it ([`DONE`]).
 //!
@@ -40,6 +42,8 @@ const LONG: Micros = 60_000_000;
 const MOST: Micros = 240_000_000;
 /// After a refusal, how long until the next try, µs.
 const AGAIN: Micros = 1_000_000;
+/// The same when nothing could be put together, µs.
+const LATER: Micros = 5_000_000;
 /// How long an answer is waited for, µs.
 const LOST: Micros = 20_000_000;
 /// How far apart the rings of places are that a part may come to lie at, µm, and how many there are.
@@ -223,10 +227,11 @@ impl Engine {
                 });
             }
             // Finished, or no part is to be had.
-            Ok(None) => pace.next = now + LONG / 12,
+            Ok(None) => pace.next = now + LATER,
             Err(r) => {
+                let goes = !self.carried_off.is_empty();
                 pace.tries += 1;
-                pace.next = now + AGAIN;
+                pace.next = now + if goes { AGAIN } else { LATER };
                 eprintln!("worldd: the step of {} is not done yet: {r}", show(build));
             }
         }
@@ -469,7 +474,11 @@ impl Engine {
             }
         }
         // A standing part that nobody holds takes those that brace it with it.
-        while let Err(r) = self.structure()?.check(tree, &d.effects()) {
+        loop {
+            self.nobody_on(tree, b, &d)?;
+            let Err(r) = self.structure()?.check(tree, &d.effects()) else {
+                break;
+            };
             let next = up.then(|| self.braces(&d, working, members)).flatten();
             let (slot, part) = next.ok_or(r)?;
             self.fill(&mut d, b, part, slot)?;
@@ -482,6 +491,50 @@ impl Engine {
         Ok(d)
     }
 
+    /// Refused while anybody stands on a part that `d` moves: they are carried off it, to the ground beside.
+    fn nobody_on(&mut self, tree: &Tree, b: &crate::bodies::Bodies, d: &Draft) -> R<()> {
+        let gone = || refusal("part-missing", show(d.ground));
+        let gh = tree.handle(d.ground).ok_or_else(gone)?;
+        let moved = |id: Id| d.parts.iter().any(|(p, _)| *p == id);
+        let c = &b.runner.controller;
+        let mut on = None;
+        for m in c.bodies().filter(|m| m.pose.support != Support::Slot) {
+            let mut at = Some(m.pose.frame.node);
+            while let Some(id) = at.filter(|id| !moved(*id)) {
+                at = frame_of(tree, id).map(|f| f.node);
+            }
+            let (Some(part), Some(floor)) = (at, tree.handle(m.pose.frame.node)) else {
+                continue;
+            };
+            if !c.carried(m.id) {
+                let x = xform_to(tree, floor, gh).map_err(unread)?;
+                self.carried_off.push((m.id, d.ground, x));
+            }
+            on = on.or(Some((m.id, part)));
+        }
+        let Some((who, part)) = on else {
+            return Ok(());
+        };
+        let what = format!("{} stands on {}", show(who), show(part));
+        Err(refusal("part.stood-on", what))
+    }
+
+    /// Those who stand on a part that the world is to move are carried off it.
+    pub(super) fn carries_off(&mut self, b: &mut crate::bodies::Bodies) {
+        for (who, ground, x) in std::mem::take(&mut self.carried_off) {
+            if !b.carries_off(who, ground, &x) {
+                eprintln!("worldd: {} is not carried off yet", show(who));
+            }
+        }
+    }
+
+    /// Whether `id` is somebody's body: no thing, wherever it hangs.
+    fn is_body(&self, tree: &Tree, id: Id) -> bool {
+        let n = tree.handle(id).and_then(|h| tree.node(h));
+        let kind = n.and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+        kind.is_some_and(|k| k.owner == "family")
+    }
+
     fn structure(&self) -> R<&sim::structure::Structure> {
         Ok(self.asm.as_ref().ok_or_else(no_parts)?.structure())
     }
@@ -492,7 +545,8 @@ impl Engine {
         let waits = s.waits(&d.tree, d.plan)?;
         let brace: BTreeSet<u64> = (d.fills.iter())
             .flat_map(|slot| s.to_brace(&d.tree, d.plan, *slot))
-            .filter(|slot| waits.get(slot).is_some_and(Vec::is_empty))
+            // One that waits for no place is not named among them while what it is joined to is not braced yet.
+            .filter(|slot| waits.get(slot).is_none_or(Vec::is_empty))
             .collect();
         let kinds = |slot: u64| {
             let plan = d.tree.node(d.tree.handle(d.plan)?)?;
@@ -521,8 +575,18 @@ impl Engine {
         let kind = |h: Handle| tree.node(h).map(|n| n.kind().as_str().to_owned());
         let (pk, tk) = (kind(ph).unwrap_or_default(), kind(th).unwrap_or_default());
         let turn = |h| xform_to(tree, h, gh).map(|x| x.rot).map_err(unread);
+        // In a crew's hands its own turn is the crew's and its own.
+        let own = match frame_of(tree, part).filter(|f| f.slot == Some(SLOT) && f.node != d.plan) {
+            Some(f) => {
+                let own = tree.node(ph).and_then(|n| n.place());
+                let own = own.ok_or_else(|| gone(part))?.orientation;
+                let both = turn(of(f.node)?)?.then(own);
+                both.map_err(|e| unread(format!("{e:?}")))?
+            }
+            None => turn(ph)?,
+        };
         let asm = self.asm.as_ref().ok_or_else(no_parts)?;
-        let turned = asm.seating_turn(&pk, &tk, Some(slot), turn(ph)?, turn(th)?)?;
+        let turned = asm.seating_turn(&pk, &tk, Some(slot), own, turn(th)?)?;
         let s = asm.structure();
         let mut joins = Vec::new();
         for other in default_joins(tree, s, th, slot, &|_| true) {
@@ -640,6 +704,7 @@ impl Engine {
     /// underside on it.
     fn lie_on(&self, tree: &Tree, part: Id, (plan, ground): (Id, Id)) -> Vec<Id> {
         let mut on = (self.structure()).map_or_else(|_| Vec::new(), |s| s.lie_on(tree, part));
+        on.retain(|id| !self.is_body(tree, *id));
         let Some(gh) = tree.handle(ground) else {
             return on;
         };
@@ -823,6 +888,13 @@ impl Engine {
         let there = |(part, from): &(Id, Frame)| frame_of(live, *part) == Some(*from);
         let full = filled(live, going.plan);
         let empty = going.fills.iter().all(|slot| !full.contains_key(slot));
+        let on = |(part, _): &(Id, Frame)| {
+            let on = self.structure().map(|s| s.lie_on(live, *part));
+            on.is_ok_and(|on| on.iter().any(|id| self.is_body(live, *id)))
+        };
+        if let Some((part, _)) = going.parts.iter().find(|p| on(p)) {
+            return Err(refusal("part.stood-on", show(*part)));
+        }
         if going.parts.iter().all(there) && empty {
             return Ok(());
         }
@@ -854,6 +926,7 @@ impl Engine {
         *pace = Pace::new(filled(live, going.plan).len(), now);
         for crew in &going.crews {
             self.crew_is_free(*crew);
+            self.overtaken.insert(*crew, now);
         }
         self.fixed.remove(&going.ground);
         if let Some(asm) = self.asm.as_mut() {
@@ -896,6 +969,21 @@ impl Engine {
             eprintln!("worldd: a step done for {} was not said: {r}", show(build));
         }
         self.collect(None);
+    }
+
+    /// Whether what `r` writes was put together by a crew before the world did its step for it: never written after that.
+    pub(in crate::engine) fn overtaken(&self, r: &Ready) -> R<()> {
+        match self.overtaken.contains_key(&r.activity) && r.step != Step::Forced {
+            true => Err(refusal("part.moved-meanwhile", show(r.activity))),
+            false => Ok(()),
+        }
+    }
+
+    /// Keeps what builds stand still for those of `builds`, and which crews' late answers count no more for a while.
+    pub(super) fn forced_for(&mut self, builds: &[(Id, Vec<Member>)], now: Micros) {
+        let forcing = &mut self.forcing;
+        forcing.retain(|a, _| builds.iter().any(|(build, _)| build == a));
+        self.overtaken.retain(|_, at| now - *at < MOST);
     }
 
     /// Forgets whatever crew `a` was in the middle of: its part is where it belongs.
