@@ -122,9 +122,9 @@ const KIT_MODULES = SHARE.flatMap(path => {
   return posix.extname(path) ? [] : [String.raw`${quoted(path)}/[^/]*(?<!\.test)\.mjs`];
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
- * kit's pack and the modules it carries, and the release and kit workflows; the connector's install, its unit and the
- * client pin (0.159). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/release\.json$|\.github/workflows/(?:release(?:-v2)?|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
