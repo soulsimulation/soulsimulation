@@ -1,0 +1,59 @@
+# Trial, never merged.
+name: trial l22 joined
+on: { push: { branches: [trial/l22-three-b] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-three-b, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check || { cargo fmt --all; echo "== FORMATTED"; git diff; exit 1; }
+      - if: always()
+        run: cd v2; cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
+  rows-sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*FAILED|^test result|panicked at|^from \[' -A7 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          git fetch -q --depth 1 origin c67003a76092c28554fb1761fb1d21fda4904143
+          t sim -p sim --lib --tests --no-fail-fast || bad=1
+          # Behind the wall before the overflow: the crowd's row must fail.
+          perl -0pi -e 's/(let found = self\.nearest_by\(g, ask, a, blocked, side\));/$1.or_else(|no| if self.clear { Err(no) } else { self.nearest_behind(g, ask, blocked).ok_or(no) });/' crates/sim/src/spots/mod.rs
+          git diff --stat; t order -p sim --lib -- a_crowd_overflows_on_the_targets_own_side && { echo "== order STAYED GREEN"; bad=1; }
+          git checkout -q -- crates
+          # Places held behind a wall count as a crowd at the target.
+          perl -0pi -e 's/self\.clear \|\| !p\.behind/true/' crates/sim/src/spots/mod.rs
+          git diff --stat; t held -p sim --lib -- a_crowd_behind_a_wall && { echo "== held STAYED GREEN"; bad=1; }
+          git checkout -q -- crates
+          # A new order never asks again which side its place is on.
+          perl -0pi -e 's/tb\.sides\(&g, h\.target\);//' crates/sim/src/spots/mod.rs
+          git diff --stat; t again -p sim --lib -- a_new_order_to_the_same_target && { echo "== again STAYED GREEN"; bad=1; }
+          exit $bad
+  ticks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          build() { cat .github/l22-ticks.rs >> v2/crates/worldd/tests/acts/way_to_ones_place.rs
+            (cd v2; cargo test --release --locked -p worldd --test acts --no-run --message-format=json 2>build.log | grep -a '"executable":"' | sed 's/.*"executable":"\([^"]*\)".*/\1/' | tail -1 > /tmp/exe) || { tail -40 v2/build.log; exit 1; }
+            cp "$(cat /tmp/exe)" /tmp/$1; }
+          build head
+          git checkout -q -- v2; cp .github/l22-ticks.rs /tmp/ticks.rs
+          git checkout -q c95e3c9afe7632f533237ddc58a1a7695ec889ef -- v2; cp /tmp/ticks.rs .github/l22-ticks.rs
+          build base
+          cd v2/crates/worldd
+          for i in 1 2 3 4 5 6; do for a in base head; do /tmp/$a l22_ticks --nocapture --test-threads=1 > /tmp/t.log 2>&1 || { grep -a "panicked\|void\|did not start\|WHY\|TICKS" -A3 /tmp/t.log; exit 1; }; grep -a "did not start" /tmp/t.log && exit 1; grep -a "TICKS\|WHY" /tmp/t.log | sed "s/^.*TICKS/$a TICKS/"; done; done
