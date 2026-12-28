@@ -556,10 +556,9 @@ fn id(id: Id) -> Json {
     Json::s(&format!("{}-{}", to_hex(&id.scope().0), id.counter()))
 }
 
-/// A value as JSON: numbers, truths, names, ids, and bytes that are a short text; null for anything else.
+/// A value as JSON: numbers, names, ids, and bytes that are a short text; null for anything else.
 fn plainly(v: &Value) -> Json {
     match v {
-        Value::Bool(b) => Json::Bool(*b),
         Value::Text(t) => Json::s(t.as_str()),
         Value::Bytes(b) => match std::str::from_utf8(b) {
             Ok(t) if t.len() <= 200 => Json::s(t),

@@ -77,7 +77,7 @@ fn rows(told: &Value) -> (Vec<Tried>, BTreeMap<u64, Value>) {
                 Some(Value::Bytes(b)) => Some(read_answer(&decode(b).unwrap().value)),
                 _ => None,
             },
-            changes: changes.get("changes").unwrap().arr().to_vec(),
+            changes: changes.get("changes").unwrap().arr().unwrap().to_vec(),
         }
     };
     (list.iter().map(row).collect(), t.clone())
