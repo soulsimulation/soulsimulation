@@ -1,0 +1,39 @@
+# Trial, never merged: from which change on three rows are red.
+name: trial l21 bisect
+on: { push: { branches: [trial/l21-bisect] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-bisect, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  wait:
+    name: wait ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: row3, r: '8cd5b945b2bc18899d33ecf8ae75fa72230dbbc7' }, { n: row4, r: 'b33048b626d1dffde369320396d4d1a23337f2cd' }, { n: row6, r: '2879dbec3ddd31260dd906663a67ede90b0f330c' }, { n: steps, r: '361af36d86f6a460996ebda3611654f23906fefe' }, { n: top, r: '9fe9b3081a907a7be4d1c4a5d63664699dac70ff' }, { n: net, r: 'e9d5dc7eecf27aaf82d788e780eb91122f03232e' }] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 member_wait::i > rows.log 2>&1 || red=1
+          grep -aE '^test .*(ok|FAILED)$|^test result|^error' rows.log | sort | uniq -c; echo "== PANICS"; grep -a 'panicked at' -A3 rows.log | cut -c1-600
+          echo "== RED red=$red"; for r in i9202_a_beam_set_down_on_the_way_twice_says_why i9202_a_private_post_is_not_identified_on_the_build; do
+            cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=1 member_wait::$r > one.log 2>&1 || true
+            echo "== ALONE $r"; grep -avE '^start-up|^walk points' one.log | grep -aE '^test result|panicked|second set-down|member\.|souls:carry|passed over|blocked|carry\.' | awk '{k=$0; gsub(/[0-9]+ ms/,"",k)} !s[k]++' | cut -c1-420 | tail -160; done
+          exit $red
+  stands:
+    name: stands ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: row3, r: '8cd5b945b2bc18899d33ecf8ae75fa72230dbbc7' }, { n: row4, r: 'b33048b626d1dffde369320396d4d1a23337f2cd' }, { n: row6, r: '2879dbec3ddd31260dd906663a67ede90b0f330c' }, { n: steps, r: '361af36d86f6a460996ebda3611654f23906fefe' }, { n: top, r: '9fe9b3081a907a7be4d1c4a5d63664699dac70ff' }, { n: net, r: 'e9d5dc7eecf27aaf82d788e780eb91122f03232e' }] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked -- --include-ignored --nocapture --test-threads=1 storeys_down::i11082_a_row_goes_up_where_one_who_says_nothing_stands > row.log 2>&1 || red=1
+          grep -aE '^test result|panicked at|^error' -A3 row.log | cut -c1-900; grep -aq '^running 1 test$' row.log || red=1; echo "== RED red=$red"
+          grep -avE '^start-up|^walk points|^places' row.log | cut -c1-420 | awk '!s[$0]++' | tail -700; exit $red
