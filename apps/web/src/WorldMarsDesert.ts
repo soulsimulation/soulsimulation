@@ -11,8 +11,7 @@
 import * as THREE from 'three';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 
-/** The Mars camp (the original eden-camp ground and its expansions) is the only scene this dresses. */
-export const isMarsCamp = (scene: SpatialScene | null): scene is SpatialScene => !!scene?.surfaces.some((s) => s.id === 'camp-ground' && s.level === 0);
+export { isMarsCamp } from './WorldGround.ts';
 
 type Rect = [number, number, number, number];
 const MARGIN = 4; // m of bare ground kept between the camp's walkable ground and any dressing
