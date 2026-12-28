@@ -3543,7 +3543,7 @@ const LEAVE_SAID_FOR: Micros = 60_000_000;
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
-fn prepared_again(name: &str) -> bool {
+pub(crate) fn prepared_again(name: &str) -> bool {
     matches!(
         name,
         "edit.body-stale" | "edit.stale" | sim::edit::safety::CLASS_UNCHECKED

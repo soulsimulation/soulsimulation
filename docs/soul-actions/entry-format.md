@@ -182,6 +182,8 @@ floors that are there only while a state of the thing has a value.
 - Not with a `building`, `roams`, `vehicle` or `ride` section, with `deck`, `border` or `doorway`, for a thing that can be
   carried, or where a stair or a ladder ends on such a floor. What should open for whoever walks through it, or for some
   people only, is a gate (above), with a lock.
+- A `create` can't give what it makes such a state (`effect-not-built`): it is made as its defaults say, and a form of its own
+  changes it.
 - A thing that has it lets a Soul through by where the boxes are, not by who the Soul is. A thing that lies where a box
   comes is not looked for, and people walk by what stands now while the page still draws the move.
 

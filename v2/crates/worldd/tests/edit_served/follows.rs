@@ -127,7 +127,7 @@ fn asks(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on:
     s.write_all(&bytes).unwrap();
 }
 
-/// Places a thing of `kind` in `parent`, on it at `at` (m, but its height in mm) where it is a place to stand on.
+/// Places a thing of `kind` in `parent` at `at`, mm, on it where it is a place to stand on.
 fn place(kind: &str, (parent, on): (Id, bool), at: [i64; 3], fields: BTreeMap<u64, Value>) -> Op {
     Op::Place {
         name: 1,
@@ -135,7 +135,7 @@ fn place(kind: &str, (parent, on): (Id, bool), at: [i64; 3], fields: BTreeMap<u6
         parent: Ref::Node(parent),
         at: Spot {
             slot: None,
-            position: Vec3::new(at[0] * M, at[1] * 1_000, at[2] * M),
+            position: Vec3::new(at[0] * 1_000, at[1] * 1_000, at[2] * 1_000),
             orientation: Quat::IDENTITY,
             support: match on {
                 true => Support::Surface {
@@ -204,7 +204,7 @@ impl Yard {
 
     /// Puts one more thing of the `k`th kind on the ground.
     async fn puts(&mut self, k: usize, [x, z]: [i64; 2], fields: BTreeMap<u64, Value>) {
-        let op = place(&self.kinds[k], (self.w.ground, true), [x, 0, z], fields);
+        let op = place(&self.kinds[k], (self.w.ground, true), [x * 1_000, 0, z * 1_000], fields);
         let got = self.edit(vec![op]).await;
         assert_eq!(got.kind, 1, "{} stands: {got:?}", self.kinds[k]);
         self.things.push(got.names[&1]);
@@ -244,6 +244,22 @@ impl Yard {
         let (body, n) = (self.w.souls[who], self.asked[who]);
         walk(&mut self.souls[who], &self.w, body, n, x * M, z * M);
         socket_end(&mut self.souls[who])
+    }
+
+    /// The first child of `of` that is `like` it, and its kind.
+    fn child(&self, of: Id, like: impl Fn(&replica::tree::NodeRef<'_>) -> bool) -> (Id, String) {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let kids = t.children(t.handle(of).unwrap()).unwrap().iter();
+        let found = kids.map(|c| t.node(*c).unwrap()).find(|n| like(n));
+        let found = found.expect("it has one");
+        (found.id(), found.kind().as_str().to_owned())
+    }
+
+    /// The kind of the chair that the world begins with.
+    fn chair(&self) -> String {
+        let like = |n: &replica::tree::NodeRef<'_>| n.kind().as_str().starts_with("eden:chair");
+        self.child(self.w.ground, like).1
     }
 
     /// Has a Soul ask for an act; [`Yard::hears`] says how it ends.
@@ -319,17 +335,9 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     // Not from under a thing that lies on it, either.
     assert_eq!(y.acts(1, "turn_on", 0).kind, 1);
     y.until(0, IS_DOWN);
-    let (copy, _) = served_copy(&y.w);
-    let t = copy.tree();
-    let kids = t.children(t.handle(y.things[0]).unwrap()).unwrap().iter();
-    let mut floors = kids.map(|c| t.node(*c).unwrap());
-    let floor = floors.find(|n| n.fields().contains_key(&F_LEVEL)).unwrap();
-    let around = t.children(t.handle(y.w.ground).unwrap()).unwrap().iter();
-    let mut around = around.map(|c| t.node(*c).unwrap());
-    let chair = around.find(|n| n.kind().as_str().starts_with("eden:chair"));
-    let chair = chair.unwrap().kind().as_str().to_owned();
-    let on = place(&chair, (floor.id(), true), [0, 100, 6], BTreeMap::new());
-    let got = y.edit(vec![on]).await;
+    let floor = y.child(bridge, |n| n.fields().contains_key(&F_LEVEL)).0;
+    let on = place(&y.chair(), (floor, true), [0, 100, 6_000], BTreeMap::new());
+    let got = y.edit(vec![on.clone()]).await;
     assert_eq!(got.kind, 1, "a chair stands on it: {got:?}");
     let chair = Ref::Node(got.names[&1]);
     let got = y.acts(1, "turn_off", 0);
@@ -338,9 +346,18 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
         got.kind, got.reason, got.detail
     );
     assert_eq!((got.kind, got.reason.as_str()), (2, "something-on-it"));
-    let got = y.edit(vec![Op::Remove { node: chair }]).await;
+    // An edit that takes it away and puts the bridge up does both, and so does the undo of one that did the reverse.
+    let got = y
+        .edit(vec![Op::Remove { node: chair }, set(bridge, STATE, 0)])
+        .await;
     assert_eq!(got.kind, 1, "{got:?}");
-    assert_eq!(y.acts(1, "turn_off", 0).kind, 1);
+    y.until(0, IS_UP);
+    let got = y.edit(vec![set(bridge, STATE, 1), on]).await;
+    assert_eq!(got.kind, 1, "{got:?}");
+    y.until(0, IS_DOWN);
+    let got = y.ask(Asked::Undo).await;
+    println!("ROW both undone: {} {} {:?}", got.kind, got.reason, got.left);
+    assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_UP);
 
     // The creator puts it down by an edit, and takes that back.
@@ -378,6 +395,24 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     y.until(1, shut);
     let got = y.walks(0, -20, -20);
     assert_eq!(got.kind, 2, "it is in the shut cage: {got:?}");
+
+    // What lies on a wall that always stands is in the way of no other size.
+    let ground = (y.w.ground, true);
+    let on = place(&y.chair(), ground, [-21_950, 2_400, -20_000], BTreeMap::new());
+    let got = y.edit(vec![on]).await;
+    assert_eq!(got.kind, 1, "a chair stands on the wall: {got:?}");
+    let cage = y.things[1];
+    for (to, high) in [(1_100_000, 2_640), (1_000_000, 2_400)] {
+        let to = Op::Set {
+            node: Ref::Node(cage),
+            field: F_SCALE,
+            to: Value::Uint(to),
+        };
+        let got = y.edit(vec![to]).await;
+        println!("ROW resized under a chair: {} {}", got.kind, got.reason);
+        assert_eq!(got.kind, 1, "{got:?}");
+        y.until(1, (true, 4, Some(high), false));
+    }
 
     // A wall of the thing's whole size, and what lies in no box of it.
     let there = |high| (true, 1, Some(high), false);

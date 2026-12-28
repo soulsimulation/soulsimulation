@@ -18,7 +18,7 @@ use crate::answers::several::numbered;
 use crate::buildsafe;
 use replica::apply::Replica;
 use replica::edit::{Edit, Op, Ref, Refused};
-use replica::effects::{Body, Change, ChangeRec, Effect, Refusal, Rest};
+use replica::effects::{Body, Change, ChangeRec, Effect, Refusal, Rest, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::follows::{self, F_LEVEL, F_SURFACES, Now};
@@ -49,13 +49,13 @@ const AGAIN: Micros = 2_000_000;
 const AGAIN_MOST: Micros = 60_000_000;
 
 /// How long a timer waits that was refused as `name` for the `tries`th time in a row; none when that is nothing that
-/// goes away by itself.
+/// goes away by itself. Somebody in the way goes, and so do many who move about beside it while its map is prepared.
 pub fn asks_again(name: &str, tries: u32) -> Option<Micros> {
     let goes = matches!(
         name,
         IN_THE_WAY | "edit.would-bury" | "edit.would-cut-off" | "edit.in-use"
     );
-    goes.then(|| (AGAIN << tries.min(5)).min(AGAIN_MOST))
+    (goes || crate::answers::prepared_again(name)).then(|| (AGAIN << tries.min(5)).min(AGAIN_MOST))
 }
 
 /// A field a node is given.
@@ -108,13 +108,106 @@ fn floors<'a>(tree: &'a Tree, h: Handle) -> impl Iterator<Item = NodeRef<'a>> {
     kids.filter_map(|c| tree.node(*c)).filter(is_floor)
 }
 
+/// Where things are once a part is written, as far as it moves them: those it takes from where they are, and what it
+/// puts somewhere in no slot, each with its new parent and the point there (none by id for what it makes).
+#[derive(Default)]
+struct Moves {
+    left: BTreeSet<Id>,
+    comes: Vec<(Option<Id>, Id, Vec3)>,
+}
+
+impl Moves {
+    fn comes(&mut self, id: Option<Id>, kind: &str, pose: (Id, Option<u64>, Vec3)) {
+        let (parent, slot, at) = pose;
+        if slot.is_none() && lies(kind) {
+            self.comes.push((id, parent, at));
+        }
+    }
+
+    fn of(tree: &Tree, out: &[Effect]) -> Moves {
+        let mut moves = Moves::default();
+        for e in out {
+            if let Body::Transfer(TransferRec::Leave { node, .. }) = &e.body {
+                moves.left.insert(*node);
+            }
+        }
+        let changes = out.iter().filter_map(|e| match &e.body {
+            Body::Changes(changes) => Some(changes),
+            _ => None,
+        });
+        for c in changes.flatten() {
+            let (id, pose) = match &c.change {
+                Change::Create {
+                    node, kind, pose, ..
+                } => {
+                    let at = (pose.frame.node, pose.frame.slot, pose.position);
+                    moves.comes(Some(*node), kind.as_str(), at);
+                    continue;
+                }
+                Change::Remove { node } => (*node, None),
+                Change::Reparent { node, pose, .. } => (*node, Some(*pose)),
+                Change::Motion(m) => (m.node, Some(m.pose)),
+                _ => continue,
+            };
+            moves.left.insert(id);
+            moves.comes.retain(|(k, ..)| *k != Some(id));
+            let n = tree.handle(id).and_then(|h| tree.node(h));
+            if let (Some(p), Some(n)) = (pose, n) {
+                let at = (p.frame.node, p.frame.slot, p.position);
+                moves.comes(Some(id), n.kind().as_str(), at);
+            }
+        }
+        moves
+    }
+
+    fn in_edit(tree: &Tree, ops: &[Op]) -> Moves {
+        let mut moves = Moves::default();
+        for op in ops {
+            match op {
+                Op::Place {
+                    kind,
+                    parent: Ref::Node(p),
+                    at,
+                    ..
+                } => moves.comes(None, kind.as_str(), (*p, at.slot, at.position)),
+                Op::Remove {
+                    node: Ref::Node(id),
+                } => {
+                    moves.left.insert(*id);
+                    moves.comes.retain(|(k, ..)| *k != Some(*id));
+                }
+                Op::Move {
+                    node: Ref::Node(id),
+                    at,
+                } => {
+                    moves.left.insert(*id);
+                    moves.comes.retain(|(k, ..)| *k != Some(*id));
+                    let n = tree.handle(*id).and_then(|h| tree.node(h));
+                    if let Some((n, p)) = n.and_then(|n| Some((n, n.parent()?))) {
+                        let at = (p, at.slot, at.position);
+                        moves.comes(Some(*id), n.kind().as_str(), at);
+                    }
+                }
+                _ => {}
+            }
+        }
+        moves
+    }
+}
+
+/// Whether a thing of `kind` lies where it is put: no body and no floor.
+fn lies(kind: &str) -> bool {
+    !matches!(plain(kind), "souls:body" | FLOOR)
+}
+
 /// The boxes and the floors that stand otherwise than the thing `n` of `entry` says, its fields and its floors' as `field`
-/// gives them; or that something lies on what would go.
+/// gives them and other things where `moves` puts them; or that something lies on what would go.
 fn sets(
     tree: &Tree,
     n: &NodeRef<'_>,
     entry: &Json,
     field: &dyn Fn(Id, u64) -> Option<Value>,
+    moves: &Moves,
 ) -> R<Vec<Set>> {
     let id = n.id();
     if shaped(&|f| n.fields().contains_key(&f)) {
@@ -126,7 +219,15 @@ fn sets(
     let mut out = Vec::new();
     let was = field(id, F_SOLIDS).unwrap_or(Value::Array(Vec::new()));
     if was != now.solids {
-        off_boxes(tree, n, &was, &now.solids)?;
+        // What goes for its state, whatever its size becomes: both as they are at the size it has.
+        let live = |f: u64| n.fields().get(&f).cloned();
+        let then = |f: u64| match f {
+            F_SCALE => live(f),
+            _ => field(id, f),
+        };
+        if let (Some(before), Some(after)) = (stands(entry, &live), stands(entry, &then)) {
+            off_boxes(tree, n, (&before.solids, &after.solids), moves)?;
+        }
         out.push(Set {
             node: id,
             field: F_SOLIDS,
@@ -142,9 +243,9 @@ fn sets(
             continue;
         }
         if matches!(to, Value::Array(rows) if rows.is_empty())
-            && let Some(on) = tree.handle(floor.id()).and_then(|h| lying(tree, h).next())
+            && let Some(on) = lying(tree, floor.id(), moves).next()
         {
-            return Err(in_the_way(on.1));
+            return Err(in_the_way(on));
         }
         out.push(Set {
             node: floor.id(),
@@ -168,19 +269,21 @@ fn in_the_way(at: Vec3) -> Refusal {
     }
 }
 
-/// The things that lie on `on`, in no slot, each with where; the bodies on it are the guard's.
-fn lying(tree: &Tree, on: Handle) -> impl Iterator<Item = (Id, Vec3)> + '_ {
-    let kids = tree.children(on).unwrap_or(&[]).iter();
-    kids.filter_map(|c| {
+/// Where the things lie that are on `on`, in no slot, once `moves` are made; the bodies on it are the guard's.
+fn lying<'a>(tree: &'a Tree, on: Id, moves: &'a Moves) -> impl Iterator<Item = Vec3> + 'a {
+    let kids = tree.handle(on).and_then(|h| tree.children(h)).unwrap_or(&[]);
+    let there = kids.iter().filter_map(|c| {
         let n = tree.node(*c)?;
-        let body = plain(n.kind().as_str()) == "souls:body";
-        (!body && !is_floor(&n) && n.slot().is_none() && n.moved().is_none())
-            .then(|| Some((n.id(), n.place()?.position)))?
-    })
+        let stays = !moves.left.contains(&n.id()) && lies(n.kind().as_str());
+        let still = stays && n.slot().is_none() && n.moved().is_none();
+        n.place().filter(|_| still).map(|p| p.position)
+    });
+    let comes = moves.comes.iter().filter(move |(_, p, _)| *p == on);
+    there.chain(comes.map(|(.., at)| *at))
 }
 
 /// Refused when a thing lies on top of a box of `n` that is in `was` and no more in `to`.
-fn off_boxes(tree: &Tree, n: &NodeRef<'_>, was: &Value, to: &Value) -> R<()> {
+fn off_boxes(tree: &Tree, n: &NodeRef<'_>, (was, to): (&Value, &Value), moves: &Moves) -> R<()> {
     let rows = |v: &Value| match v {
         Value::Array(rows) => rows.clone(),
         _ => Vec::new(),
@@ -189,7 +292,7 @@ fn off_boxes(tree: &Tree, n: &NodeRef<'_>, was: &Value, to: &Value) -> R<()> {
     let gone: Vec<Value> = (rows(was).into_iter())
         .filter(|r| !left.contains(r))
         .collect();
-    let (Some(ground), Some(place)) = (n.parent().and_then(|p| tree.handle(p)), n.place()) else {
+    let (Some(ground), Some(place)) = (n.parent(), n.place()) else {
         return Ok(());
     };
     if gone.is_empty() || n.slot().is_some() {
@@ -205,8 +308,9 @@ fn off_boxes(tree: &Tree, n: &NodeRef<'_>, was: &Value, to: &Value) -> R<()> {
             .iter()
             .any(|s| top(s.y1) && within(&s.ring, [p.x, p.z], 0))
     };
-    let found = lying(tree, ground).find(|(id, p)| *id != n.id() && on(p));
-    found.map_or(Ok(()), |(_, p)| Err(in_the_way(p)))
+    lying(tree, ground, moves)
+        .find(on)
+        .map_or(Ok(()), |p| Err(in_the_way(p)))
 }
 
 /// Whether a set of `field` may change what stands of a thing of `entry`.
@@ -255,6 +359,7 @@ pub fn missing(
         }
     }
     let field = |id: Id, f: u64| field_now(tree, out, id, f);
+    let moves = Moves::of(tree, out);
     let mut found = BTreeMap::new();
     for id in things {
         let Some(n) = node(id) else { continue };
@@ -262,7 +367,7 @@ pub fn missing(
             continue;
         }
         if let Some(entry) = entry_of(entries, tree, &n) {
-            let sets = sets(tree, &n, &entry, &field)?;
+            let sets = sets(tree, &n, &entry, &field, &moves)?;
             if !sets.is_empty() {
                 found.insert(id, sets);
             }
@@ -530,6 +635,7 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
         };
         sets_now.get(&(id, f)).cloned().or_else(live)
     };
+    let moves = Moves::in_edit(tree, &edit.ops);
     let mut adds = Vec::new();
     for (id, op) in things {
         let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
@@ -542,7 +648,7 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
         if gone.contains(&r) || leaves.contains(&r) {
             continue;
         }
-        let found = sets(tree, &n, &entry, &field).map_err(|r| Refused {
+        let found = sets(tree, &n, &entry, &field, &moves).map_err(|r| Refused {
             op: Some(op),
             name: r.name,
             detail: r.detail,
