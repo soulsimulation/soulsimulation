@@ -144,7 +144,7 @@ A crew of two whose set-down is refused because somebody stands where the part w
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
 nobody who stands on the way. Where there is such ground, it lies clear of the build's places and loose parts, and of
-where the next part is laid down to be raised. A place with nothing beneath it is tried first: on another part it lies
+where the next part is laid down to be raised. Where no place near will do, it looks up to 10 m off on bare ground. A place with nothing beneath it is tried first: on another part it lies
 too high to be stepped over, and shuts off its own ends from whoever is to take it up again. So does a crew that waits while one of its carriers shuts the way of
 somebody who is not of the build and has come no nearer for some seconds. The build says that it is carried aside and
 because of whom. The place is passed over until that body has moved or a minute has gone, and then the build takes the
@@ -164,11 +164,16 @@ again after a second, then after two, four, eight and sixteen. After four ways a
 build's way out of any stop (#11485, above) goes on with it. Back where it was taken up a part may always lie.
 
 A part that would tip where it is laid down to be raised, because something lies there, is not held that long (#6503):
-half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot. The build names what
+half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot, and always clear of
+the ground where it tipped (#9242): the next part for that place would tip on it. The build names what
 lies there from the first, and who can carry it. The place is tried again once any of that is not where it was, also if
 it was moved while the crew was still on its way back, or a member has joined; with nothing to name, a minute on too.
 Where what lies there is another part that would do for that place, the crew takes that one next. Each is brought once:
 that the build's own crew has one in its hands does not have the others tried again.
+
+A build with nobody at work, whose every open place is passed over until something is moved, does not wait for that alone
+(#9242): one of those places is tried again after a minute too, then the next, and each that changed nothing after two,
+four and so on, half an hour at most. The build says so.
 
 Where what lies there is a part of the build's own that everybody in it may know of, and the build has nothing else to
 begin, two with free hands take that part up and lay it aside (#11574): at most 3 m off, over nobody, and, while there

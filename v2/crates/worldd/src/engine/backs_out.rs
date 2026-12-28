@@ -137,6 +137,7 @@ impl Engine {
     ) {
         let was = self.quiets.get_mut(&build).and_then(|q| q.stuck.take());
         let Some(holds) = holds else {
+            self.tries_again(tree, build, now);
             return;
         };
         let was = was.filter(|s| s.lift == holds.lift && holds.still > 0);

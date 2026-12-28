@@ -23,7 +23,8 @@
 //! - **A crew that gets no further** at all, whatever stopped it (#11485, [`super::backs_out`]), looks farther off, and
 //!   for a way of any shape.
 //! - **After it** the part lies free and its place is passed over ([`Engine::passes_over`]) until what stopped it has
-//!   moved: then the build takes the part up again by itself.
+//!   moved: then the build takes the part up again by itself. With nothing else to go on with it does so for the time
+//!   that passes too ([`Engine::tries_again`]): nobody else may be there to move what is waited for.
 //!
 //! Nobody outside the build is moved or walked anywhere.
 use super::required_leave::{Back, Return};
@@ -577,6 +578,21 @@ impl Engine {
             tested: seen.then_some(sim::activity::Tested::Body(who)),
         };
         self.looks_aside(tree, b, (parent, crew), (why, at), Because::Lets(who), now);
+    }
+
+    /// #9242: `build`, with nobody of it at work, waits. Where each of the places it could go on at is passed over until
+    /// something is moved, one of them is tried again after a while as well ([`crate::assembly::Assembly::goes_by_time`]).
+    pub(super) fn tries_again(&mut self, tree: &Tree, build: Id, now: Micros) {
+        let waits = matches!(self.build_waits.get(&build), Some(BuildWait::Refused(..)));
+        if !waits || self.crew_at_work(tree, build).is_some() {
+            return;
+        }
+        let Some((plan, asm)) = self.build_parent(tree, build).zip(self.asm.as_mut()) else {
+            return;
+        };
+        let open = asm.structure().waits(tree, plan).unwrap_or_default();
+        let open = open.into_iter().filter(|(_, needs)| needs.is_empty());
+        asm.goes_by_time(plan, &open.map(|(slot, _)| slot).collect(), now);
     }
 
     /// #9242: whether `crew` may leave its part where it holds it, short of its place: where somebody can take it up again,

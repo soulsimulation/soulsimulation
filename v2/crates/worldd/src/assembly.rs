@@ -1604,6 +1604,9 @@ struct Skipped {
     amid: Vec<(Id, Id)>,
     /// #11082: whether the body named said that it stays there: with nothing changed, it is tried again more and more seldom.
     stays: bool,
+    /// #9242: whether it is tried again for the time that passes only because its build had nothing else to go on with
+    /// ([`Assembly::goes_by_time`]): as seldom as one like that.
+    alone: bool,
 }
 
 impl Skipped {
@@ -8359,6 +8362,7 @@ impl Assembly {
                 no_way: std::collections::BTreeSet::new(),
                 amid: Vec::new(),
                 stays: false,
+                alone: false,
             },
         );
         refusal
@@ -8435,6 +8439,7 @@ impl Assembly {
             lifted: false,
             stepped: false,
             stays: false,
+            alone: false,
         };
         self.skipped.insert((plan, slot), skipped);
         refusal
@@ -8507,6 +8512,39 @@ impl Assembly {
                 s.says_minutes(minutes);
             }
         }
+    }
+
+    /// #9242: a build of `plan` has nothing to go on with but `open` places. Where it passes some of them over and none of
+    /// those is tried again for the time that passes, one is from `now` on, the one that was so the fewest times: a minute
+    /// on, and each time that changed nothing longer ([`minutes_after`]). Nobody else may ever be there to move what is
+    /// waited for. What that place says then.
+    pub(crate) fn goes_by_time(
+        &mut self,
+        plan: Id,
+        open: &std::collections::BTreeSet<u64>,
+        now: Micros,
+    ) -> Option<Refusal> {
+        let of = self.skipped.range((plan, 0)..=(plan, u64::MAX));
+        let of = of.filter(|((_, slot), _)| open.contains(slot));
+        if of.clone().any(|(_, s)| s.again.is_some()) {
+            return None;
+        }
+        let round = |place: &(Id, u64)| self.rounds.get(place).copied().unwrap_or(0);
+        let (rounds, place) = of.map(|(place, _)| (round(place), *place)).min()?;
+        let minutes = minutes_after(rounds);
+        let s = self.skipped.get_mut(&place)?;
+        s.again = Some(now + minutes * TRIED_AGAIN_AFTER);
+        s.alone = true;
+        let said = &mut s.said.refusal.detail;
+        *said = said.replacen(
+            "a member joins",
+            "a member joins, or a minute has passed",
+            1,
+        );
+        if minutes > 1 {
+            s.says_minutes(minutes);
+        }
+        Some(s.said.refusal.clone())
     }
 
     /// For which body place `slot` of `plan` is passed over, where it is for one.
@@ -8718,7 +8756,7 @@ impl Assembly {
             let due = s.again.is_some_and(|at| now >= at);
             if moved || refilled || joined {
                 rounds.remove(&(*p, *slot));
-            } else if due && (s.filled.is_some() || s.stays) {
+            } else if due && (s.filled.is_some() || s.stays || s.alone) {
                 let n = rounds.entry((*p, *slot)).or_default();
                 *n = n.saturating_add(1);
             }
@@ -9081,6 +9119,60 @@ mod tests {
         };
         assert_eq!(shut(&w.tree), [true, true], "each was brought");
         assert_eq!(shut(&then.tree), [false, true], "the one left goes in");
+    }
+
+    /// #9242: two places passed over until a thing is moved, and nothing else to go on with. One of them is tried again a
+    /// minute on, then the other, then each after two: never both at once, and at once when the thing is moved. A place
+    /// that waits for another is not among them.
+    #[test]
+    fn i9242_with_nothing_else_to_do_one_place_after_the_other_is_tried_again() {
+        let world = |x| {
+            let at = Vec3::new(x, 0, 3_000_000);
+            PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor)
+        };
+        let (mut w, moved) = (world(8_000_000), world(8_100_000));
+        let (plan, thing) = (w.ground, w.holders[0]);
+        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+        let open = std::collections::BTreeSet::from([2, 7]);
+        let passed = |w: &mut PutWorld, slot, now| {
+            let reason = Stated {
+                refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
+                tested: Some(Tested::AtRest {
+                    thing: Some(thing),
+                    loose: true,
+                }),
+            };
+            let lies = (&[thing][..], vec![(thing, rested(&w.tree, thing))], None);
+            (w.asm).skip_lying(&w.tree, (plan, slot), reason, joins.clone(), lies, now)
+        };
+        let shut = |w: &PutWorld| [2, 7].map(|slot| w.asm.skipped(plan, slot).is_some());
+        for slot in [2, 7, 9] {
+            passed(&mut w, slot, 0);
+        }
+        let mut now = 0;
+        for (slot, minutes) in [(2, 1), (7, 1), (2, 2), (7, 2), (2, 4)] {
+            let said = w.asm.goes_by_time(plan, &open, now).expect("one of them");
+            let until = match minutes {
+                1 => "or a member joins, or a minute has passed: it".to_owned(),
+                m => format!("or a member joins, or {m} minutes have passed: it"),
+            };
+            assert!(said.detail.contains(&until), "{}", said.detail);
+            assert_eq!(w.asm.skipped(plan, slot).map(|s| &s.refusal), Some(&said));
+            assert_eq!(w.asm.goes_by_time(plan, &open, now), None, "one at a time");
+            now += minutes * TRIED_AGAIN_AFTER;
+            (w.asm).retry_skipped(&w.tree, plan, &joins, &|_| None, now - 1);
+            assert_eq!(shut(&w), [true, true], "not sooner");
+            (w.asm).retry_skipped(&w.tree, plan, &joins, &|_| None, now);
+            assert_eq!(shut(&w), [slot != 2, slot != 7]);
+            passed(&mut w, slot, now);
+        }
+        assert!(w.asm.skipped(plan, 9).is_some());
+        (w.asm).retry_skipped(&moved.tree, plan, &joins, &|_| None, now);
+        assert_eq!(shut(&w), [false, false], "the thing has moved");
+        // What changed starts the count again.
+        passed(&mut w, 2, now);
+        let said = w.asm.goes_by_time(plan, &open, now).expect("the one");
+        assert!(said.detail.contains("or a minute has passed"));
     }
 
     #[test]
