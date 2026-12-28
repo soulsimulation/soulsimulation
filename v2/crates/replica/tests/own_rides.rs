@@ -65,9 +65,8 @@ fn lift(ride: &str, more: &str) -> String {
 #[test]
 fn each_fault_is_named_by_its_path() {
     let good = r#","ride":{"seats":["left","right"],"stops":["below","above"],"returns":true,"start":"go","speed_mm_s":800,"ground":"level"}"#;
-    let taken = |ride: &str, more: &str| {
-        read_given(lift(ride, more).as_bytes(), &|_| false).map(|_| ())
-    };
+    let taken =
+        |ride: &str, more: &str| read_given(lift(ride, more).as_bytes(), &|_| false).map(|_| ());
     let brief = good.replace("800", r#"800,"stands_ms":15000"#);
     for ride in [good, "", &brief] {
         assert!(taken(ride, "").is_ok(), "{ride}: {:?}", taken(ride, ""));
@@ -98,8 +97,7 @@ fn each_fault_is_named_by_its_path() {
         assert_eq!(why.0, "kind.invalid", "{why:?}");
         assert!(why.1.starts_with(&format!("{path}: ")), "{path}: {why:?}");
     }
-    let driven =
-        r#","vehicle":{"drive":"left","steer":"go","speed_mm_s":800,"ground":"level"}"#;
+    let driven = r#","vehicle":{"drive":"left","steer":"go","speed_mm_s":800,"ground":"level"}"#;
     let both = lift(good, driven);
     assert!(read_given(both.as_bytes(), &|_| false).is_err());
     // One a world holds already is read past a word this version doesn't know, without the section.
