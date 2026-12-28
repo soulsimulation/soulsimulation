@@ -506,7 +506,7 @@ impl Seek {
             let end = end.filter(|(by, _)| *by <= off(self.from) - SQUARE);
             let end = end.filter(|(_, p)| self.lets_off(*p));
             // Or one that a line before came nearer by.
-            let all = self.nearest.into_iter().chain(end.map(|(by, p)| (by, p.at)));
+            let all = self.nearest.into_iter().chain(end.map(|e| (e.0, e.1.at)));
             let nearest = all.min_by_key(|(by, _)| *by);
             return Some(self.told(Some(nearest.map_or(self.from.at, |(_, at)| at))));
         }
