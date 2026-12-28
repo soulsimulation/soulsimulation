@@ -8,7 +8,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // given t (spec §18: the take plays identically with any camera).
 import { LIES, ONCE_DOWN } from './asleep-pose.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
-import {LYING,PIANO_FADE,RETURNS,activityFrame} from './activity-poses.ts';
+import {LYING,PIANO_FADE,RETURNS,activityFrame,formPresses} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {RISE_LEAN, overAnEdge, seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
@@ -35,7 +35,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, reachAlong, type Hands, type Place, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -75,19 +75,20 @@ type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: numb
   /** #11263: the one-off gestures the take recorded (`gestureSpan`), from the tick each was named. */
   gt?:number[];gv?:(SampledHuman['gestureSpan']|null)[] };
 /** `start`: when that reach began (tick); `own`: as the take says it, where hands reach at once (#9685). */
-type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true;sits?:true};
+type ReachPlace={t:number;at:Place;hand:'left'|'right';start:number;own?:true;sits?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
 /** A change as a body's hands see it: whether they were empty before, whether they hold the same on both sides, and which of them ease. */
 /** (`goesOn`: those of `hands` that hold the same before and after: they only go on to their next place) */
 type HeldChange={empty:boolean;same:boolean;hands:('left'|'right')[];goesOn:('left'|'right')[]};
-const samePlace=(a:readonly number[],b:readonly number[])=>a.every((x,axis)=>Math.abs(x-b[axis])<=1e-3);
+const samePlace=(a:Readonly<Place>,b:Readonly<Place>)=>[0,1,2].every(axis=>Math.abs(a[axis]!-b[axis]!)<=1e-3);
 /** A record by hand of [x, y, z, world µs]: the place and how long ago that was, s. #9685: also when the first of that hand's reaches
  *  in a row began, and the start of the one it goes over to within the tick: from where the hand is as far out by that. */
 const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   const out:NonNullable<SampledHuman['reaches']>={},ago=(us:number)=>(timeUs-us)/1e6,far=(age:number)=>activityFrame('reach','idle',0,'',{since:Math.max(0,age)})!.reach!;
   for(const hand of ['left','right'] as const){
-    const p=(value as Record<string,unknown>|null|undefined)?.[hand]; if(!Array.isArray(p)||p.length<4||p.length>6||!p.every(Number.isFinite))continue;
-    out[hand]={at:[p[0],p[1],p[2]],age:ago(p.length===6&&far(ago(p[5]))>=far(ago(p[3]))?p[5]:p[3]),...(p.length>4?{begun:ago(p[4])}:{})};
+    const own=(value as Record<string,unknown>|null|undefined)?.[hand],p=Array.isArray(own)?[...own]:own; if(!Array.isArray(p)||p.length<4||p.length>10||p.length===7||!p.every(Number.isFinite))continue;
+    const shape=p.length>6?p.splice(-4):[]; // #11415: of a thing with a handle (v2 take-gestures.ts `Place`)
+    out[hand]={at:[p[0],p[1],p[2],...shape] as Place,age:ago(p.length===6&&far(ago(p[5]))>=far(ago(p[3]))?p[5]:p[3]),...(p.length>4?{begun:ago(p[4])}:{})};
   }
   return out.left||out.right?out:undefined;
 };
@@ -102,7 +103,7 @@ const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===u
 const wavesOn=(activity:string)=>activity==='idle'||activity==='sit'||activity==='wave'||GAIT_ACTS.has(activity);
 const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'loopHand'|'moveHand'|'handAt'|'otherAt'|'takenAt'|'given'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
-  const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
+  const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&(at.length===3||at.length===7)&&at.every(Number.isFinite)?{[key]:[...at]}:{}) as {[k in K]?:Place};};
   // #8653: `takenAt` is [x, y, z, world µs of the take]; the renderer gets its age. #9685: so is `reaches`, with the start of the hand's reach
   const takenAt=byHand(state.takenAt,timeUs),reaches=byHand(state.reaches,timeUs);
   // #9788: what it goes down for, [hand, m ahead, m to its right, m up, world µs of the moment, s it has for it, s of those it stands, world µs it leaves]
@@ -450,7 +451,7 @@ export class TakePeople {
     const k = this.runAt(a, tick);
     const rest = { ...this.restAge(id, a, k, tick, act), ...this.walkStart(id, tick, walk),
       // #8856: how long it had stood when this reach began, for the idle turn it was in to fade out from (unknown: long)
-      ...(a && k >= 1 && a.v[k] === 'reach' && a.v[k - 1] === 'idle' && this.reachesOut(id, a, k) ? { restAgeAtReach: this.restAge(id, a, k - 1, a.t[k], 'idle').restAge ?? Infinity } : {}) };
+      ...(a && k >= 1 && a.v[k - 1] === 'idle' && this.quiets(id, a, k) ? { restAgeAtReach: this.restAge(id, a, k - 1, a.t[k], 'idle').restAge ?? Infinity } : {}) };
     const wave:Pick<SampledHuman,'waveSamples'|'waveRestAge'|'waveClock'>={};
     const wa=this.waveActs.get(id),wk=this.runAt(wa,tick);
     if(wa){
@@ -556,6 +557,7 @@ export class TakePeople {
           ...(typeof e.state.partner === 'string' ? { partner: e.state.partner } : {}),
           ...this.activityHistory(id, before, e.activity ?? 'idle', 0), ...(result.height === undefined ? {} : { seatOrigin: { height: result.height, tick: result.tick } }) };
         Object.assign(sample,this.drivingHands(e.state,before,current),this.heldOrigin(id,before,sample));
+        if (this.reachNear(id, before)) Object.assign(sample, reachAlong(sample, e, current)); // #11415
         sample.seatOrigin = this.seatOrigin(id, before, sample) ?? sample.seatOrigin;
         sample.clipOrigin = this.clipOrigin(id, before, sample);
         if(this.seatSamples.size>=64)this.seatSamples.delete(this.seatSamples.keys().next().value!);this.seatSamples.set(key,sample);
@@ -668,6 +670,10 @@ export class TakePeople {
     return places?.filter(x=>x.t>=a.t[k]&&x.t<=end)??[];
   }
   private reachesOut(id:string,a:Pick<ActStreams,'t'|'v'>,k:number):boolean{return this.touching.has(id)&&this.reachPlaces(id,a,k).length>0;}
+  /** Whether the `k`th thing body `id` does lets no idle turn go on beside it: such a reach (#8856), or a hand that goes along with somebody (#11213). */
+  private quiets(id:string,a:Pick<ActStreams,'t'|'v'>,k:number):boolean{
+    return a.v[k]==='reach'?this.reachesOut(id,a,k):a.v[k]==='operate'&&!!this.goingAlong.get(id)?.some(t=>t>=a.t[k]&&t<(a.t[k+1]??Infinity));
+  }
   /** #8856: whether at `tick` body `id` reaches on its feet for a place the world names, or did within the arms' ease before. */
   private reachNear(id:string,tick:number):boolean{
     const a=this.acts.get(id);if(!a||!this.touching.has(id))return false;
@@ -852,8 +858,8 @@ export class TakePeople {
         continue;
       }
       // #8856: an idle turn is gone by the moment of a reach at the world's place (humans.ts `restAgeAtReach`) and comes
-      // back from the reach's end: counted on through it, folded arms were back in the first frame after it
-      if (!REST_ACTS.has(v) || v === 'reach' && this.reachesOut(id, a, j)) return age(j === k ? tick : a.t[j + 1]);
+      // back from the reach's end: counted on through it, folded arms were back in the first frame after it (#11213: a push along too)
+      if (!REST_ACTS.has(v) || this.quiets(id, a, j)) return age(j === k ? tick : a.t[j + 1]);
     }
     // before the first change this take records (or none at all): a full stride on the track still restarts it
     const t1 = a && k >= 0 ? a.t[0] : tick, f = seg && seg.t.length ? (a && k >= 0 ? this.stride(`${id}#pre`, () => lastFullStride(seg, seg.t[0], t1, dt, 60, false)) : lastFullStride(seg, seg.t[0], t1, dt, 60, false)) : null;
@@ -867,8 +873,10 @@ export class TakePeople {
   /** #8856: the bodies on their feet whose reaches go to a place the world names (`handAt`), with those places and the hands; an older
    *  recording's reach has none. */
   private readonly touching=new Map<string,ReachPlace[]>();
+  /** #11213: when each body's hand was said to go along with somebody (FormPress `along`), ticks. */
+  private readonly goingAlong=new Map<string,number[]>();
   private indexActs() {
-    this.acts.clear();this.seatMoves.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();this.touching.clear();
+    this.acts.clear();this.seatMoves.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();this.touching.clear();this.goingAlong.clear();
     const pointStarts=new Map<string,number>(),hands=new Map<string,'left'|'right'>();
     const windows: [Take, number][] = [[this.take, 0]];
     const ending = new Map<number, Take[]>();
@@ -886,7 +894,7 @@ export class TakePeople {
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
     const add=(take:Take,offset:number)=>{
       let parsed=this.activityStreams.get(take);
-      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand'||c[2]==='gestureSpan');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
+      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand'||c[2]==='gestureSpan'||c[2]==='formPress'&&!!formPresses(c[3])?.some(p=>p.along));parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
       const {activityAt}=parsed;
       // #10503: a take names the hand of a move under way at its start, and says nothing where there is none: one from the take before is over
       for(const a of this.acts.values())if(a.ht){a.ht.push(offset);a.hv!.push(null);}
@@ -907,6 +915,7 @@ export class TakePeople {
             if(same&&samePlace(same.at,r.at)&&Math.abs(same.start-start!)<1){same.start=start!;same.own=true;}else m.push({t,at:r.at,hand,start:start!,own:true,...sits});}
           continue;
         }
+        if(field==='formPress'){this.goingAlong.set(id,[...this.goingAlong.get(id)??[],tick+offset]);continue;}
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
         if(field==='moveHand'){let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.ht??=[]).push(tick+offset);(a.hv??=[]).push(value==='left'||value==='right'?value:null);continue;}
         if(field==='gestureSpan'){let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.gt??=[]).push(tick+offset);(a.gv??=[]).push(gestureSpanOf({gestureSpan:value},0).gestureSpan??null);continue;}

@@ -15,7 +15,7 @@ const BOARDS: [[u64; 7]; 2] = [
 ];
 
 /// A `name` standing at `at` in `top`'s frame, on `top`.
-fn standing_on(e: &mut Eden, name: &str, top: Id, at: Vec3) -> Id {
+pub(super) fn standing_on(e: &mut Eden, name: &str, top: Id, at: Vec3) -> Id {
     let entry = Value::Text(Name::new(&format!("test:{name}")).unwrap());
     let kind = e.names[4].clone();
     let fields = BTreeMap::from([(replica::tree::F_BORROWS, entry)]);
