@@ -197,10 +197,10 @@ impl Engine {
             .member_raise_lay(tree, ground, place, kind, spec, load)
             .ok()?;
         let outline = sim::activity::carry::resting_outline(load, load.lying(lay).ok()?).ok()?;
-        // Nobody carries off an assembly that stands (#9242).
+        // Nobody carries off what stands there for what is in it or lies on it (#9242).
         let met = |meets: &dyn Fn(&sim::activity::carry::Fixed) -> bool| {
             let mut met = all_met_at_rest(tree, ground, meets);
-            (met.iter_mut()).for_each(|t| t.1 &= crate::assembly::filled(tree, t.0) == 0);
+            (met.iter_mut()).for_each(|t| t.1 &= crate::assembly::may_go(tree, place.0, t.0));
             met
         };
         let beneath = |q: &sim::activity::carry::Quad| {

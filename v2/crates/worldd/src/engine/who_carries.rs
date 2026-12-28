@@ -220,7 +220,7 @@ impl Engine {
         skip: impl FnOnce(&mut crate::assembly::Assembly, Stated) -> Refusal,
     ) -> R<Refusal> {
         use sim::activity::Tested;
-        reason.tested = crate::assembly::as_it_stands(tree, reason.tested);
+        reason.tested = crate::assembly::as_it_stands(tree, place.0, reason.tested);
         let clears = matches!(
             reason.tested,
             Some(Tested::Body(_) | Tested::AtRest { loose: true, .. })
