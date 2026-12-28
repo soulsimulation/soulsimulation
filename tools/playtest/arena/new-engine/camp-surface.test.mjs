@@ -6,9 +6,8 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 const root = resolve(import.meta.dirname, '../../../..');
-const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
+const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const camp = join(root, 'worlds/templates/mars-camp.json');
-type Thing = { name: string };
 
 test('Camp gives the lectern a writing surface and leaves room beside both drawing supplies', () => {
   const dir = mkdtempSync(join(tmpdir(), 'camp-lectern-'));
@@ -16,24 +15,24 @@ test('Camp gives the lectern a writing surface and leaves room beside both drawi
     const out = join(dir, 'facts.json');
     execFileSync(process.execPath, [join(root, 'v2/tools/import-eden/export/export.ts'), '--template', camp, '--map', join(root, 'content/worlds/mars/map.json'), '--out', out]);
     const facts = read(out);
-    const fixture = facts.things.find((t: Thing) => t.name === 'class-lectern');
-    const kind = facts.kinds.find((k: { ref: string }) => k.ref === fixture.ref);
-    const definition = (ref: string) => JSON.parse(facts.ground.defs.find((d: { ref: string }) => d.ref === ref).body);
-    const entry = (file: string) => read(join(root, 'content/kinds', file + '.json'));
+    const fixture = facts.things.find((t) => t.name === 'class-lectern');
+    const kind = facts.kinds.find((k) => k.ref === fixture.ref);
+    const definition = (ref) => JSON.parse(facts.ground.defs.find((d) => d.ref === ref).body);
+    const entry = (file) => read(join(root, 'content/kinds', file + '.json'));
     const lectern = entry('signage/camp_lectern'), podium = entry('signage/podium');
     assert.equal(kind.name, lectern.kind);
     assert.deepEqual(lectern.forms, podium.forms);
     assert.deepEqual(lectern.points.behind, podium.points.behind);
-    assert.deepEqual(fixture.slots.map((s: { id: string }) => s.id), ['speaker']);
-    const board = definition(fixture.ref).make.args.shapes.find((s: { tint: string }) => s.tint === 'top');
+    assert.deepEqual(fixture.slots.map((s) => s.id), ['speaker']);
+    const board = definition(fixture.ref).make.args.shapes.find((s) => s.tint === 'top');
     const [top] = lectern.geometry.tops;
     assert.equal(board.pitch ?? 0, 0);
-    const mm = (v: number) => Math.round(v * 1000);
+    const mm = (v) => Math.round(v * 1000);
     assert.deepEqual(top, { top_mm: mm(board.at[1] + board.size[1] / 2),
       size_mm: [mm(board.size[0]), mm(board.size[2])], at_mm: [mm(board.at[0]), mm(board.at[2])] });
     assert.deepEqual(lectern.points.top.at_mm, [top.at_mm[0], top.top_mm, top.at_mm[1]]);
-    const tool = facts.things.find((t: Thing) => t.name === 'sketch-pencil');
-    const paperPad = facts.things.find((t: Thing) => t.name === 'sketch-pad');
+    const tool = facts.things.find((t) => t.name === 'sketch-pencil');
+    const paperPad = facts.things.find((t) => t.name === 'sketch-pad');
     assert.equal(tool.ref, 'mars-pencil@2');
     assert.equal(tool.entry, 'mars:drawing_pencil');
     assert.equal(paperPad.entry, 'mars:sketch_pad');
@@ -44,7 +43,7 @@ test('Camp gives the lectern a writing surface and leaves room beside both drawi
     assert.equal(pencil.kind, 'cyl');
     assert.equal(pencil.pitch ?? 0, 0);
     assert.ok(Math.abs(pencil.roll - Math.PI / 2) < 1e-6);
-    const dimensions = (file: string) => {
+    const dimensions = (file) => {
       const [x, , z] = entry('art/' + file).geometry.bounds_mm;
       return [x, z];
     };
