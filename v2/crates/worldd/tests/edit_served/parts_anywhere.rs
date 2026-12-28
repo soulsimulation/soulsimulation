@@ -126,6 +126,9 @@ pub(super) struct Beside<'a> {
     pub(super) again_at: Option<usize>,
     /// The first who joined leaves once so many places are set.
     pub(super) leaves_at: Option<usize>,
+    /// Another world than the test world: its facts, and where in it the plan stands, m. It runs on the machine's own
+    /// clock, so that what its checks take is the world's time too.
+    pub(super) large: Option<(String, (i64, i64))>,
 }
 
 /// The word for a part that the world moved for a build that stood still.
@@ -181,10 +184,16 @@ pub(super) fn goes_up_beside(
     }
     std::fs::write(entries.join("humanoid.json"), body).unwrap();
     std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
-    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let (facts, (x, z)) = match &beside.large {
+        Some((facts, (x, z))) => (facts.clone(), (x * 1000, z * 1000)),
+        None => (
+            testworld::generate(1, 0).unwrap().text,
+            (testworld::SITE_X, testworld::YARD_Z),
+        ),
+    };
     let w = seed_entries(
         &d,
-        &testworld::generate(1, 0).unwrap().text,
+        &facts,
         souls,
         (x / 1000 - 4, z / 1000 - 7),
         Some(&entries),
@@ -203,8 +212,11 @@ pub(super) fn goes_up_beside(
     );
     std::fs::write(w.dir.join("bodies.json"), &looks).unwrap();
     let socket = d.join("s");
-    let mut server = serve_clocked_env(&w, &socket, &crew.env);
-    server.line("listening ", 120);
+    let mut server = match beside.large {
+        Some(_) => serve_env(&w, &socket, None, &crew.env),
+        None => serve_clocked_env(&w, &socket, &crew.env),
+    };
+    server.line("listening ", 600);
     let (_, rules) = served_copy(&w);
     let loose = |kind: &str, (dx, dz, yaw): Lies, n: usize| {
         let mut op = on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
@@ -326,6 +338,18 @@ pub(super) fn goes_up_beside(
         full.abs_diff(stand.len())
     };
     let mut leaves_at = beside.leaves_at;
+    // On the machine's clock, from the tick the log ends at.
+    let logged = |p: &Part| match p.rest.get(&answers::TICK) {
+        Some(Value::Uint(t)) => i64::try_from(*t).ok(),
+        _ => None,
+    };
+    let began = (beside.large.as_ref())
+        .and_then(|_| logged_all(&w).iter().rev().find_map(logged))
+        .map(|tick| (tick, std::time::Instant::now()));
+    let world_tick = |w: &Seeded| match &began {
+        Some((tick, at)) => tick + at.elapsed().as_micros() as i64 / TICK_US,
+        None => world_tick(w),
+    };
     let from = world_tick(&w);
     let mut last = from;
     let mut set = 0;
@@ -464,7 +488,9 @@ pub(super) fn goes_up_beside(
             }
         }
         for l in server.lines.try_iter() {
-            if l.contains("is not done yet: ") || l.contains("panicked") {
+            let told = ["is not done yet: ", "panicked", "was given up"];
+            let checks = beside.large.is_some() && l.contains("carry.");
+            if checks || told.iter().any(|t| l.contains(t)) {
                 eprintln!("{tag}: {l}");
             }
         }

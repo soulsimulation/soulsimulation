@@ -25,6 +25,38 @@ fn done(came: &Came) {
     );
 }
 
+/// Where a check of a part takes long, nothing is given up for it: two storeys of two bays go up in a large world and come
+/// down again, on the machine's own clock (#9242).
+#[test]
+#[ignore = "needs a large world's exported facts (LARGE_FACTS, and LARGE_AT: a flat clear yard in it, \"x,z\" m); up to 2 hours"]
+fn two_storeys_go_up_and_come_down_in_a_large_world() {
+    let facts = std::fs::read_to_string(std::env::var("LARGE_FACTS").unwrap()).unwrap();
+    let at = std::env::var("LARGE_AT").unwrap();
+    let (x, z) = at.split_once(',').unwrap();
+    let large = Some((facts, (x.parse().unwrap(), z.parse().unwrap())));
+    let plan = PLANS[2];
+    let crew = Crew::of(vec![USUAL; 6]);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let up = Beside {
+        large: large.clone(),
+        ..Beside::default()
+    };
+    let down = Beside {
+        down: true,
+        large,
+        ..Beside::default()
+    };
+    std::thread::scope(|s| {
+        let up = s.spawn(|| goes_up_beside("large-up", plan, &lay, &crew, &up, usize::MAX));
+        let down = s.spawn(|| goes_up_beside("large-down", plan, &[], &crew, &down, usize::MAX));
+        done(&up.join().unwrap());
+        done(&down.join().unwrap());
+    });
+}
+
 /// One member alone lifts nothing: two storeys of two bays go up all the same.
 #[test]
 fn two_storeys_go_up_round_one_who_cannot_lift() {
