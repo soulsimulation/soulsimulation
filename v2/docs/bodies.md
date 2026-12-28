@@ -205,7 +205,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    stands (#11675)**, a table, a bed or a counter, is walked to beside that thing: on the storey at the point nearest
    the walker's own height (a table indoors is the room's, not the roof's over it; a bed upstairs is the upper
    floor's for one who is upstairs), at the nearest place to the point the walk may reach, at most 1.5 m from it and
-   with no wall or anything else over 1 m high between. It ends `walk.goal-moved`: field 7 how far from the point,
+   with no wall (nor a window's sill) and nothing else over 1 m high between. It ends `walk.goal-moved`: field 7 how far from the point,
    mm, field 9 the thing, field 10 `thing`. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
