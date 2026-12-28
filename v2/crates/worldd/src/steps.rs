@@ -12841,7 +12841,8 @@ impl Engine {
         let kind = plain(n.kind().as_str());
         let load = self.loads.get(kind).ok_or_else(stale)?;
         let asm = self.asm.as_ref().ok_or_else(stale)?;
-        let raise = if carry.is_none() {
+        // #11574: a part that is only taken aside is not raised where it lies.
+        let raise = if carry.is_none() && !self.own_way.has(crew) {
             self.raise_here(tree, ground, (plan, slot), stock, front)?
         } else {
             None
