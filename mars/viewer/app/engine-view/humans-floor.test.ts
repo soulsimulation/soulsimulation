@@ -9,13 +9,13 @@ import {lastPostureChange} from './posture-transition.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
 
 // Actual production geometry, skeleton and clips. Texture decoding is immaterial to skinned surface contact.
-async function template() {
+async function template(height?:number) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'contact-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
   const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
   const read = async (name:string) => { const b=await readFile(root+'/'+name);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),''); };
   const mesh=await read('animated-casual.mesh.glb'), clips=await read('clips-ual.glb');
-  mesh.animations=clips.animations;
+  mesh.animations=clips.animations;if(height)mesh.scene.userData.humanoid={look:{height}};
   return templateFromGltf('casual',mesh);
 }
 
@@ -143,27 +143,32 @@ test('on a raised thing the legs lie on the thing while the sky is watched, and 
   views.clear();setHumanGround(null);
 });
 
-test('whoever gets onto a raised thing swings in close over it: the hips no hand above it, the legs not through it',async()=>{
-  const views=new HumanViews();views.setTemplates([await template()]);setHumanGround(()=>0);
-  for(const [up,half] of [[.46,.2],[.5,.5],[.8,.4]]){
-    const by=half+.25,p=new THREE.Vector3();let high=-Infinity,low=Infinity;
-    for(let age=.7;age<1.75;age+=.1){
-      const person:SampledHuman={id:'swing',p:[1,0,0],yaw:0,walk:0,walkDist:0,activity:'lie',activityAge:age,seatHeight:up,postureChange:{from:'idle',to:'lie',age},
-        layGlide:{kind:'lie',key:`${up}`,age,up,by:[1,0,by],lies:0,stand:{p:[1,0,by],yaw:Math.PI/2},place:{p:[1,0,0],yaw:0}}};
-      views.setFrame([person],5+age);views.render(1);let hips=Infinity;
-      views.bodyObject('swing')!.traverse(o=>{
-        const m=o as THREE.SkinnedMesh;if(!m.isSkinnedMesh||m.userData.bodyDraw)return;
-        const pos=m.geometry.getAttribute('position'),si=m.geometry.getAttribute('skinIndex'),sw=m.geometry.getAttribute('skinWeight');if(!si||!sw)return;
-        for(let i=0;i<pos.count;i++){
-          let k=0;for(let j=1;j<4;j++)if(sw.getComponent(i,j)>sw.getComponent(i,k))k=j;
-          const bone=m.skeleton.bones[si.getComponent(i,k)]?.name??'',shin=/^(Foot|Toe|LowerLeg)/.test(bone);if(!shin&&!/^(Hips|Abdomen|Torso|Body|Pelvis)/i.test(bone))continue;
-          m.getVertexPosition(i,p).applyMatrix4(m.matrixWorld);if(Math.abs(p.z)>=half)continue;
-          if(shin)low=Math.min(low,p.y-up);else hips=Math.min(hips,p.y-up);
-        }
-      });
-      if(Number.isFinite(hips))high=Math.max(high,hips);
+test('whoever gets onto a raised thing or off it, tall or short, swings close over it: the hips no hand above it, the legs not through its edge',async()=>{
+  setHumanGround(()=>0);const p=new THREE.Vector3();
+  for(const tall of [1.5,1.75,2]){
+    const views=new HumanViews();views.setTemplates([await template(tall)]);
+    // a gym bench, a bed, a bunk and a hammock as their entries have them: height, half width, where one stands beside it, m; in the hammock the shortest legs brush the cloth
+    for(const [up,half,off,most,least] of [[.46,.2,.45,.07,-.01],[.5,.375,.675,.07,-.01],[.48,.505,.805,.07,-.01],[.8,.4,.7,.1,-.025]])for(const kind of ['lie','rise'] as const){
+      let high=-Infinity,low=Infinity;const by:[number,number,number]=[1,0,off],on=kind==='lie',from=on?.65:0,to=on?1.7:.8;
+      for(let age=from;age<=to+1e-9;age+=.05){
+        const person:SampledHuman={id:'swing',p:on?[1,0,0]:by,yaw:on?0:Math.PI/2,walk:0,walkDist:0,activity:on?'lie':'idle',activityAge:age,...(on?{seatHeight:up}:{}),postureChange:{from:on?'idle':'lie',to:on?'lie':'idle',age},
+          layGlide:{kind,key:`${kind}${up}`,age,up,by,lies:0,stand:{p:by,yaw:Math.PI/2},place:{p:[1,0,0],yaw:0}}};
+        views.setFrame([person],5+age);views.render(1);let hips=Infinity;
+        views.bodyObject('swing')!.traverse(o=>{
+          const m=o as THREE.SkinnedMesh;if(!m.isSkinnedMesh||m.userData.bodyDraw)return;
+          const pos=m.geometry.getAttribute('position'),si=m.geometry.getAttribute('skinIndex'),sw=m.geometry.getAttribute('skinWeight');if(!si||!sw)return;
+          for(let i=0;i<pos.count;i++){
+            let k=0;for(let j=1;j<4;j++)if(sw.getComponent(i,j)>sw.getComponent(i,k))k=j;
+            const bone=m.skeleton.bones[si.getComponent(i,k)]?.name??'',shin=/^(Foot|Toe|LowerLeg)/.test(bone);if(!shin&&!/^(Hips|Abdomen|Torso|Body|Pelvis)/i.test(bone))continue;
+            m.getVertexPosition(i,p).applyMatrix4(m.matrixWorld);if(Math.abs(p.z)>=half)continue;
+            if(shin)low=Math.min(low,p.y-up);else hips=Math.min(hips,p.y-up);
+          }
+        });
+        if(Number.isFinite(hips))high=Math.max(high,hips);
+      }
+      assert.ok(high>-.05&&high<most,`${tall} m, ${kind}, ${up}: hips above the thing ${high}`);assert.ok(low>least&&low<1,`${tall} m, ${kind}, ${up}: legs over the thing ${low}`);
     }
-    assert.ok(high>-.05&&high<.07,`${up}: hips above the thing ${high}`);assert.ok(low>-.01,`${up}: legs over the thing ${low}`);
+    views.clear();
   }
-  views.clear();setHumanGround(null);
+  setHumanGround(null);
 });
