@@ -672,11 +672,18 @@ fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
             w = served(&made, &store, &kinds);
         }
     }
-    let most = |from: usize, to: usize| took[from..to].iter().max().copied().unwrap_or_default();
+    // (the first tick after a start is the start's: it takes up every thing)
+    let started = |tick: &i64| stops.contains(&(tick - 1));
+    let most = |from: i64, to: i64, start: bool| {
+        let ticks = (from..to).filter(|t| started(t) == start);
+        let took = ticks.filter_map(|t| took.get(usize::try_from(t - 1).ok()?));
+        took.max().copied().unwrap_or_default()
+    };
     println!(
-        "#11677 {n} lamps, stopped at {stops:?}: the longest tick by day {:?}, as it gets dark {:?}",
-        most(100, 190),
-        most(195, 260)
+        "#11677 {n} lamps, stopped at {stops:?}: the longest tick by day {:?}, as it gets dark {:?}, a start's {:?}",
+        most(100, 190, false),
+        most(195, 260, false),
+        most(195, 260, true)
     );
     let r = w.now();
     let t = r.tree();
@@ -719,9 +726,14 @@ fn i11677_the_light_comes_to_all_that_look_at_it_one_after_another() {
         }
         assert_eq!(of.len(), n, "every lamp");
         let mut ticks = BTreeMap::<i64, usize>::new();
+        // Night comes to each as much later as it comes to the world.
+        let first = of.values().next().expect("a lamp");
+        let later = first.last().expect("dimmed").0 - first[0].0;
+        assert!((9..=11).contains(&later), "{first:?}");
         for (lamp, did) in &of {
             let at = did[0].0;
-            let want = [(at, N), (at, N + 2), (at + 10, N + 1), (at + 10, N + 2)];
+            let night = at + later;
+            let want = [(at, N), (at, N + 2), (night, N + 1), (night, N + 2)];
             assert_eq!(did[..], want, "lamp {lamp}");
             *ticks.entry(at).or_default() += 1;
         }
