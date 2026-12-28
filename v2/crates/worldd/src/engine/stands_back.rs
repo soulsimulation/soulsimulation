@@ -5,6 +5,9 @@
 //! it says so for ever. Whether the crew gets anywhere is asked of nothing it says: a build that holds one lift of a part
 //! and gets nothing done ([`Still`]) for [`HELD_UP`] sends one back, and another after as long again.
 //!
+//! Whom the build names, because its put was refused for them (#9242), stands clear of the whole of that put's track, of
+//! its part however turned, and of the walks beside it ([`put_ways`]).
+//!
 //! One who was sent back in a lift is not sent again in it. Nobody who holds something, sits, or may not know of the part
 //! is sent ([`Engine::may_send`]), nobody from outside, and nobody while the build waits for somebody from outside or for
 //! more to join it. The crew stands until the one sent is out of the way, [`STANDS`] at most: led on, it would come into
@@ -157,9 +160,18 @@ impl Engine {
                 .collect();
             near.sort_by_key(|(k, ..)| *k);
             let goes = near.into_iter().find_map(|(_, at, m)| {
-                let step = self.stand_back_off(tree, b, (build, plan), (&[m], way), now);
-                let step = step.into_iter().next()?;
-                (apart(at, step.1.to.0) >= GOES).then_some(step)
+                // Whom the part's put was refused for stands clear of all that put needs, not only of the straight way.
+                let needs = self.put_needs.get(&holds.crew);
+                let needs = needs.filter(|(id, _)| *id == m.body && named == Some(*id));
+                let needs = needs.map_or(&[][..], |(_, ways)| ways);
+                let over: Vec<Way> = way.into_iter().chain(needs.iter().copied()).collect();
+                let clear = |over: &[Way]| {
+                    let step = self.stand_back_off(tree, b, (build, plan), (&[m], over), now);
+                    let step = step.into_iter().next()?;
+                    (apart(at, step.1.to.0) >= GOES).then_some(step)
+                };
+                // With no such ground, off the straight way at least.
+                clear(&over).or_else(|| clear(way.as_slice()))
             });
             if let Some((id, step)) = goes {
                 self.step_clears.insert(id, step);
