@@ -43,7 +43,7 @@ export const RULES = {
   /** A lively scene is stayed with for `stay[0]` s, but for one worth clearly more; its time is up after `time` s (drawn in the range), `gently` s sooner where
    *  nobody is in the middle of a line or a movement and another is worth `tired` of it; after `last` s on screen in any case where
    *  it falls still and comes to life again and again. A still one is left after so long, drawn in the range (s). */
-  stay: [25, 60] as const, time: [52, 60] as const, gently: 6, tired: .7, last: 90, still: [8, 13.5] as const,
+  stay: [25, 60] as const, /** After the last word of a talk the answer is waited for so long where nobody stirs anywhere else (s): idle people elsewhere are nothing to miss it for. */ answer: 30, time: [52, 60] as const, gently: 6, tired: .7, last: 90, still: [8, 13.5] as const,
   /** A scene is lively for so long after somebody in it last stirred (s). Something happens in it `now` when that was no longer ago, or the last word of several no longer than a `breath` (s). */
   silent: 8, now: 1, breath: 4,
   /** `plain`: a Soul is stayed with for so long (s). */
@@ -73,7 +73,7 @@ export const RULES = {
   view: [8, 12] as const, run: 3, few: 2,
   /** The planner could not film it, or there was nothing to see: left alone for so long (s). */
   ban: 40,
-  /** No town view for so long after one with nobody to see in it (s). */
+  /** No town view for so long after one with nobody to see in it (s); where there is one scene only, for a picture of it: else that one would stand for minutes. */
   rest: 300,
   /** Who carries a body, and whether a Soul has it, is looked up again after this long (s). */
   look: 2,
@@ -114,7 +114,7 @@ export class Newsroom implements Director {
   private on: On | null = null;
   private n = 0; private step = -Infinity; private cutAt = -Infinity;
   private left: Left[] = []; private banned: { ids: readonly string[]; until: number }[] = [];
-  private idles = 0; private views = 0; private viewed: string[] = []; private viewsRest = -Infinity;
+  private idles = 0; private views = 0; private viewed: string[] = []; private viewsRest = -Infinity; /** There is one scene and no other. */ private alone = false; /** The camera has cut since the choice on screen was made. */ private cuts = false;
   /** When each Soul's doing was last on screen. */
   private seenAt = new Map<string, number>();
   private movedAt = -Infinity;
@@ -131,14 +131,14 @@ export class Newsroom implements Director {
   private stayed: readonly string[] | null = null;
 
   reset(): void { this.offered = null; this.on = this.stayed = this.landed = null; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.shunned.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
-  noteCut(now: number): void { this.cutAt = Math.max(this.cutAt, now); this.plain.noteCut(now); }
+  noteCut(now: number): void { this.cuts = true; this.cutAt = Math.max(this.cutAt, now); this.plain.noteCut(now); }
   noteMove(now: number): void { this.movedAt = now; }
   /** Its own scenes are no choices of WorldDirector's; the channels then ask for those anew. */
   offered: readonly SubjectChoice[] | null = null;
   private lend(input: DirectorInput): DirectorChoice | null { const c = this.plain.choose(input); this.offered = this.plain.offered ?? null; return c; }
   arrived(now: number): void { this.cutAt = now; this.landed = now; this.plain.arrived(now); }
   noteFresh(now: number): void { this.plain.noteFresh(now); }
-  restViews(now: number): void { this.viewsRest = now + RULES.rest; this.plain.restViews(now); }
+  restViews(now: number): void { this.viewsRest = now; this.plain.restViews(now); }
   remember(r: ShotRecord): void { this.plain.remember(r); }
   reject(key: string, now: number, atOnce = false): void {
     this.plain.reject(key, now, atOnce);
@@ -195,7 +195,7 @@ export class Newsroom implements Director {
     const here = on?.scene ? this.same(on.scene, scenes) : null, lively = (s: Scene) => t - s.stirred <= R.silent, happens = (s: Scene) => t - s.stirred <= R.now, says = (s: Scene) => goes(s) && t - s.said <= R.breath;
     if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(here.worth, on.worth * R.fades); if (here.stirred - on.stirred > R.silent) on.woke = t; on.stirred = here.stirred; if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
     if (this.name === 'plain') return this.plainly(scenes, here, t, input);
-    this.wait(scenes, here, t); this.forget(t); this.awake = scenes.filter((s) => lively(s) && !this.bans(s));
+    this.alone = !scenes.some((s) => s !== here); this.wait(scenes, here, t); this.forget(t); this.awake = scenes.filter((s) => lively(s) && !this.bans(s));
     // (some of the Souls on screen by themselves are no other scene, but for what began among them after it was over)
     const mine = on?.scene ? this.seen(on, on.overAt ?? t) : null, others = scenes.filter((s) => s !== here && !this.bans(s));
     // (who has only just stopped is not gone to)
@@ -215,7 +215,9 @@ export class Newsroom implements Director {
       if (up.length || !this.look(input, t)) this.go(this.pick(scenes, R.opening, input, t), t, input, 'opening');
       return;
     }
-    if (here && lively(here)) on.lively ??= t; else on.lively = null;
+    // (several who talk: where nobody else stirs, a pause of theirs is part of the talk)
+    const talks = here !== null && here.core.length > 1 && here.said > -Infinity && here.said >= here.stirred;
+    if (here && (lively(here) || talks && !live.length && t - here.said <= R.answer)) on.lively ??= t; else on.lively = null;
     const held = t - on.since, rejected = !!on.refused || gone;
     if (!rejected && (held < R.least || input.now - this.cutAt < R.least + .01 || (here && input.now - this.movedAt < R.stood))) return;
     if (on.view) {
@@ -241,7 +243,7 @@ export class Newsroom implements Director {
     // (nor is it left when somebody has just spoken or moved there again after a silence)
     if (ended || (on.woke !== undefined && t - on.woke < R.least && held < R.last)) return;
     if (on.lively === null) { // still: any other that is lively, but after a word of several only when the time of a still scene is up, for people breathe in a talk; else the next of the still ones then. That time counts from what happened last
-      const talks = here!.core.length > 1 && here!.said > -Infinity && here!.said >= here!.stirred, still = t - (here!.stirred >= on.since - R.silent ? here!.stirred : on.since) - (talks ? R.still[1] : on.length);
+      const still = t - (here!.stirred >= on.since - R.silent ? here!.stirred : on.since) - (talks ? R.still[1] : on.length);
       if (!(talks && still < 0) && this.go(next(true), t, input, 'began')) return;
       if (still >= 0 && !(here!.starts && still < R.over)) return void (this.go(next(true), t, input, 'back') || quiet());
       return;
@@ -284,7 +286,7 @@ export class Newsroom implements Director {
   private quiet(others: Scene[], here: Scene | null, t: number, input: DirectorInput, dozing: boolean, why: string): boolean {
     const R = RULES, last = (s: Scene) => Math.max(...s.core.map((id) => this.seenAt.get(id) ?? -Infinity)), unseen = others.filter((s) => !this.lately(s, t)), never = unseen.filter((s) => last(s) === -Infinity);
     const oldest = (l: Scene[]) => l.length ? l.reduce((a, b) => last(b) < last(a) ? b : a) : null;
-    if ((dozing ? this.on?.view && this.views < Math.min(2, input.landmarks.length) || !this.on?.view : this.idles >= R.run) && this.look(input, t)) return true;
+    if ((dozing ? this.on?.view && this.views < Math.min(2, input.landmarks.length) || !this.on?.view : this.idles >= R.run || this.alone && !!this.on?.side && !this.cuts && t - this.on.since >= R.still[0]) && this.look(input, t)) return true;
     if (this.go(never.length ? this.pick(never, R.opening, input, t) : oldest(unseen), t, input, why)) return true;
     if (this.idles >= R.few && this.look(input, t)) return true;
     if (this.go(oldest(others), t, input, why)) return true;
@@ -298,7 +300,7 @@ export class Newsroom implements Director {
   }
   /** A town view, when there is one and views do not rest. */
   private look(input: DirectorInput, t: number): boolean {
-    if (this.awake.length || !input.landmarks.length || input.now < this.viewsRest) return false;
+    if (this.awake.length || !input.landmarks.length || input.now < this.viewsRest + (this.alone ? RULES.still[1] : RULES.rest)) return false;
     const v = drawLandmark(input, this.viewed, () => unit(this.seed, `view${this.n}`), new Set(this.viewed));
     if (!v) return false;
     this.views = this.on?.view ? this.views + 1 : 1; this.leave(t); this.viewed = [...this.viewed, v.id].slice(-6); this.idles = 0;
@@ -376,6 +378,7 @@ export class Newsroom implements Director {
     return true;
   }
   private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
+    this.cuts = false;
     this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `news:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
   }
 
