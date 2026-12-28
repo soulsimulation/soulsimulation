@@ -107,4 +107,8 @@ test('the noise that is read is the noise that was worked out, and nothing else 
   for (const [x, y] of [[-0.001, 3.4], [511.999, 3.4], [7.3, -0.001], [7.3, 511.999]]) assert.ok(Math.abs(at(x, y) - at(x + 0.002, y + (y % 1 === 0.4 ? 0 : 0.002))) < 0.01, 'no seam where it begins again');
   const read = softText(true, true), summed = softText(true), cut = (h: string) => h.replace(/(?:uniform highp sampler2D uSoftNoise;\n)?float softNoise\(vec2 p\)\{[\s\S]*?f\.y\); \}\n/, '');
   assert.equal(read.colour, summed.colour); assert.equal(read.light, summed.light); assert.ok(read.head !== summed.head); assert.equal(cut(read.head), cut(summed.head)); assert.equal(read.head.split('texelFetch').length, 2);
+  // the shader's own side, to the letter: the corners in their order, the wrap, the run between them, and the sum the picture was made after
+  assert.ok(read.head.includes('vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); vec4 h = texelFetch(uSoftNoise, ivec2(i) & 511, 0); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }'));
+  const sums = summed.head.slice(summed.head.indexOf('float softHash('), summed.head.indexOf('// what is finer than a point')); assert.equal(createHash('sha256').update(sums).digest('hex').slice(0, 16), '5ec24ed5e911243a');
+  const src = readFileSync(new URL('./soft-ground.ts', import.meta.url), 'utf8'); assert.match(src, /if \(read\) shader\.uniforms\.uSoftNoise = \{ value: noisePicture\(\) \};/); assert.match(src, /rich \? read \? 'soft-ground\/near, read' : 'soft-ground\/near' : 'soft-ground'/);
 });
