@@ -8,6 +8,7 @@ import { GENERATORS, type Value } from '@souls/generators';
 import { CORE_KIT, WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { FOOT } from './building-foot.ts';
 import { buildingFinish, buildingJob } from './building.mesh.ts';
 
 function draw(name: string, extra: Record<string, unknown>, palette?: string, state?: Record<string, unknown>) {
@@ -84,6 +85,14 @@ test('a neglected building fades inside and keeps its shape, its wall colour and
   const kept = colours(0), left = colours(1), warm = (a: number[]) => { let most = 0; for (let i = 0; i < a.length; i += 3) most = Math.max(most, a[i] - a[i + 2]); return most; };
   assert.deepEqual(left.at, kept.at, 'the same shape');
   assert.ok(warm(left.out) < warm(kept.out) * 0.7, `no fresh wood: ${warm(left.out).toFixed(2)} against ${warm(kept.out).toFixed(2)}`);
+});
+
+test('a house is kept up unless its own `wear` says otherwise: its foot is marked, its trim finished, and from .3 on the trim is plain paint again (#11531)', () => {
+  const plaster = { material: 'plaster', floors: 2 }, trims = (wear: number) => { const out = new Set<string>(); draw('cottage', { ...plaster, wear }).traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && / trim$/.test(m.name)) out.add((m.material as THREE.Material).name); }); return [...out]; };
+  assert.deepEqual(trims(0), ['building trim']); assert.deepEqual(trims(0.1), ['building trim']); for (const wear of [0.3, 0.5, 1]) assert.ok(trims(wear).length > 0 && !trims(wear).includes('building trim'), `${wear}`);
+  const marks = new Set<number>(); for (const m of walls(draw('cottage', plaster))) for (const v of m.geometry.attributes.edenFace?.array ?? []) marks.add(Math.round(v * 100) / 100); assert.deepEqual([...marks].sort(), [0, FOOT, 1]);
+  assert.equal(buildingFinish('plaster', '#d49a8c', '#8a3b2a', 7, false)!.wear, undefined); for (const [wear, drawn] of [[0.09, undefined], [0.1, 0.1], [0.29, 0.2], [0.3, 0.3], [0.7, 0.3]] as const) assert.equal(buildingFinish('plaster', '#d49a8c', '#8a3b2a', 7, false, wear)!.wear, drawn, `${wear}`);
+  const round = new Set<number>(); for (const m of walls(draw('lighthouse', {}))) for (const v of m.geometry.attributes.edenFace?.array ?? []) round.add(Math.round(v * 100) / 100); assert.ok(!round.has(FOOT) && round.has(1), 'a round foot is plain paint');
 });
 
 test('a house given another colour keeps its planks, its roof tiles and the rooms behind its panes (#11586)', () => {

@@ -66,7 +66,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // ceramic, #9607
     ceramic: {
-      of: ['eden-ceramic'],
+      of: ['eden-ceramic'], lift: 1.5, // bars and arches as pale as bone, as in the artist's picture
       // the Little Martians' heads; off until the pictures are approved; 0.5 is meant
       scans: { of: ['verdelis', 'kalama', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx'].map((of) => `body:${of}`), share: 0, rough: 0.28, matt: [0.65, 0.9] },
       trim: [{ of: 'eden-seal', colour: '#8c9080', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8c8274', rough: 0.8, metal: 0.15 }],
@@ -101,7 +101,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
     // light from the ground, #9945
-    bounce: { strength: 1, lamps: 0.5, across: 256 },
+    bounce: { strength: 1, lamps: 0.5, lampsFar: 0.7, lampsHigh: 20, lampsTint: '#ffe7f6', wallsTint: 0.25, wallsTone: '#ffeceb', wallsToned: 1, wallsDay: 3.5, floorDay: 2.7, across: 256 },
 
     // motion, #9946: slow, but plain to see within a few seconds
     motion: { sway: tiered(0.5, 0), leaf: 0.025, period: 5.5 },

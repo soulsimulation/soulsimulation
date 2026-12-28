@@ -74,7 +74,7 @@ class Scattered {
 /** Draws nothing of a mesh, and leaves it to rays, bounds and whoever else reads the scene: its count is 0 for the length
  *  of each draw. A pass may run one hook of a pair without the other (inside-mirror.ts does), so the count is given back
  *  only where it was taken. (A material that is not visible will not do: the camera's sight lines pass through those.) */
-function undrawn(mesh: THREE.InstancedMesh): () => void {
+export function undrawn(mesh: THREE.InstancedMesh): () => void {
   let taken = -1;
   const hooks = ['onBeforeRender', 'onAfterRender', 'onBeforeShadow', 'onAfterShadow'] as const, had = hooks.map((k) => Object.getOwnPropertyDescriptor(mesh, k)), own = hooks.map((k) => mesh[k] as (...a: unknown[]) => void);
   const take = () => { if (taken < 0) { taken = mesh.count; mesh.count = 0; } }, give = () => { if (taken >= 0) { mesh.count = taken; taken = -1; } };
