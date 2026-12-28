@@ -259,7 +259,7 @@ fn a_name(t: &str) -> Result<Name, Refusal> {
 /// A place the kind declares by name, as µm in its frame (F14): a point (`points.<name>.at_mm`); a slot, at its stand
 /// point when it names one, else at its own `at_mm`; or a placed area (`areas.<name>.at_mm`). Points, slots and areas
 /// share one namespace. Anything else is `point-unknown`.
-fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
+pub fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     let at = |section: &str, name: &str| {
         entry
             .get(section)

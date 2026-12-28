@@ -27,7 +27,7 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::edit::{BURIES, CUTS_OFF, Unsafe};
+use replica::edit::{BURIES, CUTS_OFF, Unsafe, Use};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
 };
@@ -632,8 +632,11 @@ pub fn check(
             Cause::Intent(a.id),
             planned.entries.clone(),
         )?;
-        // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
-        let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
+        // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups. A place that bars the way
+        // of who is shut in to what lets them out (#11730) is passed over as one on somebody is.
+        let opens = crate::follows::Entries(entries);
+        let known = Known::of(town).inside(&opens, bodies);
+        let (guard, v) = safety::check_on(&tree, header, &part, bodies, &known)
             .map_err(|e| refusal("setdown.unsafe-check", e))?;
         let Some(u) = v.first() else {
             break (planned, part, guard);
@@ -996,6 +999,7 @@ pub fn check_makes(
         Ok((made, entries))
     })?;
     // G2's rule on the copy as it stands, the pieces as one part, its guard kept for the commit's lookups.
+    // Who is shut in is not asked for (#11730): what is made so lies flat and bars no way.
     let part = e4::part(
         header,
         before.next(),
@@ -1024,10 +1028,14 @@ fn in_the_way(u: &Unsafe, body: Id, all: bool) -> Refusal {
     } else {
         show(u.soul)
     };
-    let why = if u.name == BURIES {
-        format!("it would come down on {who}")
-    } else {
-        format!("it would leave {who} no way out")
+    let why = match u.thing {
+        _ if u.name == BURIES => format!("it would come down on {who}"),
+        Some((t, Use::Opens)) => format!(
+            "it would bar the way to where {} is opened, and {who} {} shut in",
+            show(t),
+            if u.soul == body { "are" } else { "is" }
+        ),
+        _ => format!("it would leave {who} no way out"),
     };
     let all = if all {
         ", or has no room, at every place near"

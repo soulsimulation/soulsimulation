@@ -1145,6 +1145,7 @@ impl Cx<'_> {
             .iter()
             .map(|(name, to)| self.init(kind, name, to))
             .collect::<R<Vec<_>>>()?;
+        self.stands_as_made(kind, &inits)?;
         let mut fields = made_fields(self.view.tree, kind);
         fields.extend(place.fields);
         fields.extend(inits);
@@ -1162,6 +1163,20 @@ impl Cx<'_> {
                 rest: Rest::new(),
             }]),
         )])
+    }
+
+    /// Refused when a make gives a thing of `kind` a state that its boxes follow (#11564): the thing was judged where it
+    /// goes with the boxes it is made with. Its own forms change that state once it is there.
+    fn stands_as_made(&self, kind: &Name, inits: &[(u64, Value)]) -> R<()> {
+        let own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+        let followed = own.map_or_else(Vec::new, |d| replica::kinds::follows::fields(&d.entry));
+        match inits.iter().any(|(f, _)| followed.contains(f)) {
+            true => refuse(
+                "effect-not-built",
+                "what is made can't be given a state that its walk boxes follow (geometry.while); next: make it without, then set the state by a form of its own",
+            ),
+            false => Ok(()),
+        }
     }
 
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
@@ -1372,6 +1387,7 @@ impl Cx<'_> {
                     .iter()
                     .map(|(name, to)| self.init(kind, name, to))
                     .collect::<R<Vec<_>>>()?;
+                self.stands_as_made(kind, &inits)?;
                 let node = mint(m)?;
                 let mut fields = made_fields(self.view.tree, kind);
                 // A stock's take (#4837): the made thing carries the row at the top of the container's pile.

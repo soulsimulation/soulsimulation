@@ -1,0 +1,12 @@
+diff --git a/v2/crates/sim/src/edit/safety/ways.rs b/v2/crates/sim/src/edit/safety/ways.rs
+index 9577977546..dee9110d3e 100644
+--- a/v2/crates/sim/src/edit/safety/ways.rs
++++ b/v2/crates/sim/src/edit/safety/ways.rs
+@@ -253,6 +253,7 @@ impl Guard {
+             let first = by().find(|o| !left.contains(&of(o))).or(by().next_back());
+             barred.extend(first.map(|o| (w.body, o.thing)));
+         }
++        barred.clear();
+         self.barred = barred;
+     }
+ 

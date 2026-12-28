@@ -538,6 +538,17 @@ test('#11141: a gate is a doorway by itself, and names the state that says wheth
   assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
 });
 
+test('#11564: boxes and floors that stand while a state has a value name that state and its values', () => {
+  const box = [[0, 0, 100, 100, 0, 0, 500]], up = {field: 'open', is: ['false'], solids_mm: box}, down = {field: 'open', is: ['true'], floors: [{top_mm: 40, size_mm: [900, 900]}]};
+  const lid = (rows, more = {}) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); delete e.geometry.doorway; Object.assign(e.geometry, {solids_mm: [], while: rows}, more); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(lid([up, down]), []);
+  assert.deepEqual(lid([up], {solids_mm: undefined}), ['geometry.solids_mm']);
+  assert.deepEqual(lid([up], {doorway: 'open'}), ['geometry.while']);
+  for (const [row, path] of [[{...up, field: 'shut'}, 'field'], [{...up, is: [false]}, 'is'], [{...up, is: ['maybe']}, 'is'], [{...up, solids_mm: []}, 'solids_mm'], [{...down, floors: [{top_mm: 40}]}, 'floors'], [{...up, tops: []}, 'tops']]) assert.deepEqual(lid([row]), [`geometry.while.0.${path}`]);
+  assert.ok(lid([{field: 'open', is: ['true']}]).includes('geometry.while.0'));
+  assert.ok(lid([{...up, solids_mm: Array(65).fill(box[0])}]).includes('geometry.solids_mm'));
+});
+
 test('#10434: every number of a kind lies within the range the world takes', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');

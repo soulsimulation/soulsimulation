@@ -14679,6 +14679,7 @@ impl Engine {
                                         replica::edit::Use::In => 0,
                                         replica::edit::Use::On => 1,
                                         replica::edit::Use::Holds => 2,
+                                        replica::edit::Use::Opens => 3,
                                     }),
                                 ]
                             })

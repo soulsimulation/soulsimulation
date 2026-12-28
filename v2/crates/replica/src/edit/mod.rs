@@ -2046,6 +2046,8 @@ pub enum Use {
     On,
     /// The thing is a child of one of its body's slots (in its hand).
     Holds,
+    /// It has no way out but by opening the thing (#11730).
+    Opens,
 }
 
 /// One body the safety rule finds unsafe: which failure, the Soul, where its body is (the node its pose is in, and the
@@ -2096,6 +2098,7 @@ impl Unsafe {
                     (Use::In, None) => ("is in", String::new()),
                     (Use::On, _) => ("rests on", format!(", on {place}")),
                     (Use::Holds, _) => ("holds", format!(", on {place}")),
+                    (Use::Opens, _) => ("opens", format!(", from {place}")),
                 };
                 format!(
                     "Soul {soul} {how} {t}{place}; fix: leave {t} as it is until the Soul is done with it, or edit \
@@ -2105,6 +2108,11 @@ impl Unsafe {
             (BURIES, _) => format!(
                 "would bury Soul {soul} where it stands, on {place}; fix: keep what the edit places or moves clear \
                  of that spot by the body's radius, or make the edit once the Soul has moved"
+            ),
+            (CUTS_OFF, Some((t, Use::Opens))) => format!(
+                "Soul {soul} is shut in, on {place}, and would no longer get to where {t} is opened; fix: keep the way \
+                 there free, or make the edit once {t} is open",
+                t = show(t)
             ),
             // A body held in a place whose rise loses every exit (#8000): the place's thing is named.
             (CUTS_OFF, Some((t, _))) => format!(

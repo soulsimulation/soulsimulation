@@ -69,6 +69,7 @@
 mod tests;
 
 mod overlap;
+mod ways;
 pub(crate) use overlap::through;
 pub use overlap::{
     Free, LOW, OVERLAPS, Overlap, SEARCH_TESTS, SPOT_REACH, Search, Stood, TOUCH, from_under,
@@ -76,13 +77,15 @@ pub use overlap::{
 };
 #[cfg(test)]
 pub(crate) use overlap::{overlaps_read, reads_in_part};
+pub use ways::{Opening, Opens, anybody_inside};
 
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
+use crate::links::locks::Locks;
 use crate::links::{Building, Link};
-use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, SWIM, Spot, WADE};
+use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, Past, SWIM, Spot, WADE};
 use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
@@ -103,6 +106,12 @@ pub const REACH: i64 = 1_200;
 /// How high above its slot's point a seated or lying body reaches, mm: a new box that meets this span over the slot
 /// fills what it sits or lies in.
 pub const SEATED: i64 = 1_000;
+/// How high over the ground, and how far under it on a slope, a hand gets to a thing's point, mm ([`Guard::walks_to`]).
+const HAND_HIGH: i64 = 2_000;
+const HAND_LOW: i64 = 500;
+/// Twice the ground, mm², that a piece has at least for its loss to count ([`Guard::parts_off`]): a quarter of a metre
+/// square, so not a sliver behind a new box.
+const ROOM: i128 = 500_000;
 /// How far from a box the change newly stands a thing's origin may lie and still have its free places' stand points
 /// judged, mm (#8544): a stand point lies within about a metre of its thing, and a box covers or closes off ground
 /// within a body's width of it. Bounds the work: only the things near the change are read.
@@ -150,6 +159,12 @@ struct Sides {
     /// Where the rise of each held body judged ends after the change: found once, when the change is checked, and read
     /// again on its commit tick.
     rises: Rises,
+    /// What [`Guard::parts_off`] and [`Guard::walks_to`] found for a part of the ground: many bodies share one, and the
+    /// commit tick asks again for those that the check asked for.
+    lost: Found<(Mask, Vec<u32>, Vec<u32>)>,
+    walks: Found<Way>,
+    /// The ground after the change as a body walks it, by its abilities and the locked doors it may undo.
+    past: Found<Able, Arc<Past>>,
     /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
     /// places' stand points are judged ([`Guard::stand_blocked`]).
     near: BTreeSet<Id>,
@@ -164,6 +179,56 @@ type Tops = Option<Arc<Terrain>>;
 pub(crate) struct Rises(Mutex<Kept>);
 
 type Kept = BTreeMap<(Id, u64, [i64; 2], Mask), (Arc<Rise>, Option<End>)>;
+
+/// Answers that follow from the two grounds and the question alone, each found once.
+struct Found<K, V = bool>(Mutex<BTreeMap<K, V>>);
+
+/// The locked doors, each with whether a body may undo it.
+type Doors = Vec<(Id, bool)>;
+
+/// What a body gets by: its abilities, and the doors locked just then.
+type Able = (Mask, Doors);
+
+/// A way that is asked for: whose, from which parts, to where, and how near to it.
+type Way = (Able, Vec<u32>, [i64; 3], i64);
+
+impl<K, V> Default for Found<K, V> {
+    fn default() -> Self {
+        Found(Mutex::new(BTreeMap::new()))
+    }
+}
+
+impl<K: Ord, V: Clone> Found<K, V> {
+    fn get(&self, ask: K, find: impl FnOnce(&K) -> V) -> V {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(said) = all.get(&ask) {
+            return said.clone();
+        }
+        let said = find(&ask);
+        all.insert(ask, said.clone());
+        said
+    }
+
+    fn has(&self, ask: &K) -> bool {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.contains_key(ask)
+    }
+}
+
+/// What `w` gets by, as `locks` stand.
+fn able(w: &Who, locks: &Locks) -> Able {
+    let doors = locks.0.iter();
+    let doors = doors.map(|(d, l)| (*d, l.keys.contains(&w.body)));
+    (w.has & ALL, doors.collect())
+}
+
+impl Sides {
+    /// The ground after the change as `w` gets about on it past the doors that `locks` shut to it.
+    fn past(&self, w: &Who, locks: &Arc<Locks>) -> Arc<Past> {
+        let find = |by: &Able| Arc::new(self.after.map.past(by.0, (w.body, locks)));
+        self.past.get(able(w, locks), find)
+    }
+}
 
 /// Where a rise ends: whether the body has a way out from there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,7 +298,63 @@ impl Footing for OnSide<'_> {
     }
 }
 
+impl Sides {
+    /// Whether ground of the parts `was` before the change is still ground after it and in none of the parts `now`, for
+    /// abilities `m`.
+    fn lose(&self, m: usize, was: &[u32], now: &[u32]) -> bool {
+        // Only pieces where they could walk are looked at: who had no way out had few.
+        let before = &self.before.parts[m];
+        let there = |q: &u32| was.contains(&before[*q as usize]);
+        let patch = |map: &Map, q: u32| (map.patch_of(q).node, map.patch_of(q).square);
+        let patches: BTreeSet<_> = (0..before.len() as u32)
+            .filter(there)
+            .map(|q| patch(&self.before.map, q))
+            .collect();
+        let map = &self.after.map;
+        (0..map.counts().0 as u32).any(|q| {
+            let at = patch(map, q);
+            !now.contains(&self.after.parts[m][q as usize])
+                && patches.contains(&at)
+                && area2(map, q) >= ROOM
+                && map.standing(q).into_iter().any(|p| {
+                    let p = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                    let spot = self.before.map.spot_near(at.0, p, AT_EDGE);
+                    spot.is_some_and(|b| there(&b.piece))
+                })
+        })
+    }
+}
+
 impl Side {
+    /// The parts of this side's ground that `w` is on, or would rise onto; those at the ends of the link it is on. `places`
+    /// is where things stand, `rises` this side's.
+    fn parts_of(&self, places: &BTreeMap<Id, (Id, Vec3)>, rises: &Rises, w: &Who) -> Vec<u32> {
+        let parts = &self.parts[usize::from(w.has & ALL)];
+        let on = self.pieces_of(places, rises, w);
+        on.iter().map(|q| parts[*q as usize]).collect()
+    }
+
+    /// The pieces of [`Side::parts_of`].
+    fn pieces_of(&self, places: &BTreeMap<Id, (Id, Vec3)>, rises: &Rises, w: &Who) -> Vec<u32> {
+        let (map, frame) = (&self.map, w.pose.frame);
+        if let Some(link) = w.crossing {
+            let ends = self.links.get(&link);
+            return ends.map_or(Vec::new(), |(_, ends)| ends.clone());
+        }
+        let spot = match (frame.slot, &w.rise) {
+            (Some(_), Some(r)) => {
+                let end = rises.end(r, w.has, || self.rise_end(r, w.has));
+                end.and_then(|e| map.spot_near(r.here.floor, e.to, AT_EDGE))
+            }
+            (Some(_), None) => {
+                let on = places.get(&frame.node);
+                on.and_then(|&(patch, p)| map.spot_near(patch, p, REACH))
+            }
+            (None, _) => map.spot_near(frame.node, w.pose.position, AT_EDGE),
+        };
+        spot.iter().map(|s| s.piece).collect()
+    }
+
     /// Where the rise `r` of a body with abilities `has` ends on this side, by the world's own rule ([`find_rise`]) with no
     /// other body in its way: bodies move on, the ground does not. None: it has no way out of its place.
     fn rise_end(&self, r: &Rise, has: Mask) -> Option<End> {
@@ -276,28 +397,33 @@ fn area2(map: &Map, q: u32) -> i128 {
         .sum()
 }
 
+/// Each piece of the open ground with twice its area.
+fn open_ground(map: &Map) -> Vec<(usize, i128)> {
+    (0..map.counts().0)
+        .filter(|&q| map.patch_of(q as u32).square.is_some())
+        .map(|q| (q, area2(map, q as u32)))
+        .filter(|&(_, a)| a > 0)
+        .collect()
+}
+
+/// The one of `parts`, each piece's, with the most of the open ground `open`.
+fn main_part(open: &[(usize, i128)], parts: &[u32]) -> Option<u32> {
+    let mut sum = vec![0i128; parts.len()];
+    for &(q, a) in open {
+        sum[parts[q] as usize] += a;
+    }
+    (0..parts.len() as u32)
+        .filter(|&r| sum[r as usize] > 0)
+        .max_by_key(|&r| (sum[r as usize], Reverse(r)))
+}
+
 impl Side {
     fn of(map: Map, tops: Tops) -> Side {
-        let n = map.counts().0;
-        // Each piece of the open ground with its area.
-        let open: Vec<(usize, i128)> = (0..n)
-            .filter(|&q| map.patch_of(q as u32).square.is_some())
-            .map(|q| (q, area2(&map, q as u32)))
-            .filter(|&(_, a)| a > 0)
-            .collect();
+        let open = open_ground(&map);
         let (mut parts, mut main) = (Vec::new(), Vec::new());
-        let mut sum = vec![0i128; n];
         for has in 0..=ALL {
             let p = map.parts(has);
-            sum.fill(0);
-            for &(q, a) in &open {
-                sum[p[q] as usize] += a;
-            }
-            main.push(
-                (0..n as u32)
-                    .filter(|&r| sum[r as usize] > 0)
-                    .max_by_key(|&r| (sum[r as usize], Reverse(r))),
-            );
+            main.push(main_part(&open, &p));
             parts.push(p);
         }
         let links = map
@@ -364,6 +490,8 @@ pub struct Guard {
     by: BTreeSet<Id>,
     /// What the change only tells of, and all it holds: it lies there already ([`Guard::along`]).
     along: BTreeSet<Id>,
+    /// The bodies that it keeps from what would let them out, each with that thing ([`ways`], #11730).
+    barred: BTreeMap<Id, Id>,
 }
 
 /// Each node of the subtree at `id` in `tree`, added to `out`.
@@ -428,6 +556,8 @@ pub struct Known<'a> {
     links: BTreeMap<Id, &'a Link>,
     /// Each body class the town prepared (S13b): its route map and links, kept as the standard class's are (#6285).
     classes: BTreeMap<Size, (&'a Map, BTreeMap<Id, &'a Link>)>,
+    /// Who may be shut in, and what the world says opens ([`Known::inside`]).
+    inside: Option<(&'a dyn Opens, &'a [Who])>,
 }
 
 /// Each link of `buildings`, the first building that holds it (as the town finds it).
@@ -452,7 +582,14 @@ impl<'a> Known<'a> {
                 .class_maps()
                 .map(|(size, map, buildings)| (size, (map, links_of(buildings))))
                 .collect(),
+            inside: None,
         }
+    }
+
+    /// The same, for a change that is to keep nobody of `bodies` from what would let them out (#11730), as `opens` says.
+    pub fn inside(mut self, opens: &'a dyn Opens, bodies: &'a [Who]) -> Known<'a> {
+        self.inside = Some((opens, bodies));
+        self
     }
 
     /// Whether the town keeps a basis for body class `size`, so [`guard_kept_classes`] judges it on its kept map, never
@@ -529,13 +666,19 @@ pub fn guard_kept_classes(
     let g = known.ground;
     let mut after = before.frozen();
     let r = cut(&mut after, header, g, known.versions, &known.basis, part)?;
+    let keeps = |mut guard: Guard, size: Size| {
+        if let Some((opens, bodies)) = known.inside {
+            guard.finds_barred((before, &after), (g, opens), size, bodies);
+        }
+        guard
+    };
     let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
         let a = map_after(g, &r.versions, map, links, fresh)?;
         let b = (map.clone(), known.basis.tops());
         let sides = Sides::of((before, &after), part, header.zone, g, b, (a, r.tops()));
         Ok(Guard::of(before, part, Some(sides)))
     };
-    let standard = side(known.map, &known.links, &r.fresh)?;
+    let standard = keeps(side(known.map, &known.links, &r.fresh)?, Size::Standard);
     let sizes: BTreeSet<Size> = sizes.into_iter().filter(|&s| s != Size::Standard).collect();
     let mut classes = BTreeMap::new();
     for size in sizes {
@@ -543,7 +686,7 @@ pub fn guard_kept_classes(
             (Some((map, links)), Some(fresh)) => side(map, links, fresh)?,
             _ => guard_for(before, header, Some(g), part, size)?,
         };
-        classes.insert(size, guard);
+        classes.insert(size, keeps(guard, size));
     }
     Ok((standard, classes, r))
 }
@@ -595,6 +738,9 @@ impl Sides {
             before: b,
             after: Side::of(a, a_tops),
             rises: Rises::default(),
+            lost: Found::default(),
+            walks: Found::default(),
+            past: Found::default(),
         }
     }
 }
@@ -848,6 +994,12 @@ impl Guard {
                             .is_some_and(|n| {
                                 replica::fields::sets_appearance(n.fields(), *field)
                             }) => {}
+                    // What an act leaves standing of a thing (#11564) takes nobody's place in it: whether a box now meets
+                    // who sits there, or shuts them in, is asked of the ground.
+                    Change::Set {
+                        field: crate::ground::scene::F_SOLIDS | crate::ground::scene::F_SURFACES,
+                        ..
+                    } if !matches!(e.envelope.actor, Actor::Creator(_)) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {
@@ -905,6 +1057,7 @@ impl Guard {
             held,
             by,
             along: BTreeSet::new(),
+            barred: BTreeMap::new(),
         }
     }
 
@@ -964,10 +1117,76 @@ impl Guard {
         Some(s.after.out(spot, has))
     }
 
+    /// Finds which ground is joined for body `w` past the doors that `locks` shut to it, off the clock: a look at the whole
+    /// map, once for all with its abilities and keys.
+    pub fn finds_ways(&self, w: &Who, locks: &Arc<Locks>) {
+        if let Some(s) = self.sides.as_ref() {
+            s.past(w, locks);
+        }
+    }
+
+    /// Whether that was found, or there is nothing to find: else a door was locked or undone since, or who has other keys
+    /// came.
+    pub fn has_ways(&self, w: &Who, locks: &Arc<Locks>) -> bool {
+        let found = |s: &Sides| s.past.has(&able(w, locks));
+        self.sides.as_ref().is_none_or(found)
+    }
+
+    /// Whether body `w`, from where it is or rises to, may walk to within `near` mm (across the ground) of `at` (µm, the
+    /// open ground's frame) once the change is made, where a hand gets to it from the ground: through no door that `locks`
+    /// shut to it, and wherever else it goes first, as it goes out by such a one and not in again. Lookups
+    /// only, once [`Guard::finds_ways`] was asked for it.
+    pub fn walks_to(&self, w: &Who, at: Vec3, near: i64, locks: &Arc<Locks>) -> bool {
+        let Some(s) = self.sides.as_ref() else {
+            return false;
+        };
+        let by = able(w, locks);
+        let past = s.past(w, locks);
+        let on = s.after.pieces_of(&s.places, &s.rises, w);
+        let comes = past.comes_to(on.iter().map(|q| past.part[*q as usize]));
+        let ask = (
+            by,
+            comes.iter().copied().collect(),
+            [at.x, at.y, at.z],
+            near,
+        );
+        s.walks.get(ask, |_| {
+            // A body that would be shut in has few pieces left to it.
+            let theirs = (past.part.iter().zip(0..)).filter(|(p, _)| comes.contains(p));
+            let to = theirs.filter(|(_, q)| s.after.at_hand(*q, at, near));
+            let to = to.map(|(p, _)| *p);
+            past.always(&comes, &to.collect())
+        })
+    }
+
+    /// The refusal of body `w`, that had no way out before the change, when the change takes ground from it that it could
+    /// walk to and that still is ground: [`Guard::judge`] passes it. Lookups only.
+    pub fn parts_off(&self, w: &Who) -> Option<Unsafe> {
+        let s = self.sides.as_ref()?;
+        let m = usize::from(w.has & ALL);
+        let was = s.before.parts_of(&s.places, &s.before.map.rises, w);
+        if was.is_empty() || s.before.main[m].is_some_and(|main| was.contains(&main)) {
+            return None;
+        }
+        let now = s.after.parts_of(&s.places, &s.rises, w);
+        let lost = |(_, was, now): &(Mask, Vec<u32>, Vec<u32>)| s.lose(m, was, now);
+        let lost = s.lost.get((w.has & ALL, was, now), lost);
+        lost.then_some(Unsafe {
+            name: CUTS_OFF,
+            soul: w.soul,
+            node: w.pose.frame.node,
+            at: w.pose.position,
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        })
+    }
+
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see
     /// the module's notes). Empty: the change is safe for them.
     pub fn judge(&self, bodies: &[Who]) -> Vec<Unsafe> {
-        bodies.iter().filter_map(|w| self.one(w)).collect()
+        let of = |w: &Who| self.one(w).or_else(|| self.bars(w));
+        bodies.iter().filter_map(of).collect()
     }
 
     fn one(&self, w: &Who) -> Option<Unsafe> {

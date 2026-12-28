@@ -47,6 +47,9 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
         return Ok(None);
     };
     if let Some(solids) = geometry.get("solids_mm") {
+        if replica::kinds::follows::any(entry) {
+            return Ok(defined::solids_of(entry));
+        }
         if solids.arr().is_some_and(|rows| rows.is_empty()) {
             return Ok(Some(Value::Array(Vec::new())));
         }

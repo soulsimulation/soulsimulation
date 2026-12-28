@@ -202,6 +202,10 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             land: None,
         },
     };
+    let follows = crate::follows::entries_with(a.entries, a.copy.tree(), &effects, 0)
+        .map_err(|r| refused(r.name, r.detail))?;
+    let mut effects = effects;
+    effects.extend(follows.iter().cloned());
     let part = part_on(a.copy, effects.clone())?;
     let stood = ground.map_or_else(Stood::default, |g| safety::stood(a.copy.tree(), g, &part));
     let header = a.copy.header();
@@ -215,7 +219,8 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
     let (guard, classes, kept) = match t.as_deref() {
         Some(t) => {
-            let known = Known::of(t);
+            let opens = crate::follows::Entries(a.entries);
+            let known = Known::of(t).inside(&opens, &souls);
             safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
                 .map(|(g, c, r)| (g, c, Some(PlannedMap::of(part.clone(), &known, r))))
         }
@@ -270,6 +275,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             asides,
             held,
             stood,
+            follows,
         },
         defined,
         would: a.would,

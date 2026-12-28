@@ -523,16 +523,19 @@ export function validateEntry(entry) {
   for (const [n, k] of placed) if (k > SLOT_PLACES_MOST) err(`slots.${n}.places_mm`, `kind.too-many: ${k} places; a slot has at most ${SLOT_PLACES_MOST}`);
   const inAll = placed.reduce((sum, [, k]) => sum + k, 0);
   if (inAll > PLACES_MOST) err('slots', `kind.too-many: its slots for things have ${inAll} places in all; a kind has at most ${PLACES_MOST}`);
-  if (entry.geometry?.solids_mm?.length > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${entry.geometry.solids_mm.length} boxes; a kind has at most ${SOLIDS_MOST}`);
+  const whiles = Array.isArray(entry.geometry?.while) ? entry.geometry.while : [];
+  const boxes = [entry.geometry, ...whiles].reduce((sum, g) => sum + (Array.isArray(g?.solids_mm) ? g.solids_mm.length : 0), 0);
+  if (boxes > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${boxes} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
-      if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
+      const boxed = v => Array.isArray(v) && v.length > 0 && v.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]);
+      if (sol !== undefined && !boxed(sol) && !(whiles.length > 0 && Array.isArray(sol) && sol.length === 0)) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
       // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
       const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
       if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
@@ -570,6 +573,26 @@ export function validateEntry(entry) {
         if (typeof doorway !== 'string' || opens?.type !== 'bool' || opens.default !== false) err('geometry.doorway', 'the name of a state of the thing, a yes or no that begins as no: whether it stands open');
         if (!(size?.[0] >= 800 && size[0] <= 20000)) err('geometry.doorway', 'on a thing 800 to 20000 mm wide');
         if (deck !== undefined || border !== undefined) err('geometry.doorway', 'doorway, or deck or border, not both');
+      }
+      // #11564: what stands only while a state has a value, as `follows.rs` reads it.
+      if (entry.geometry.while !== undefined) {
+        if (!(whiles.length > 0 && whiles.length <= 16)) err('geometry.while', 'a list of 1 to 16 rows, or left out');
+        if (!Array.isArray(sol)) err('geometry.solids_mm', 'beside while it says what always stands, [] when nothing does');
+        for (const word of ['deck', 'border', 'doorway']) if (entry.geometry[word] !== undefined) err('geometry.while', `not together with geometry.${word}`);
+        for (const word of ['building', 'roams', 'vehicle', 'ride']) if (entry[word] !== undefined) err('geometry.while', `not together with a ${word} section`);
+        whiles.forEach((w, k) => {
+          const p = `geometry.while.${k}`;
+          if (!isObj(w)) { err(p, 'an object'); return; }
+          only(w, ['field', 'is', 'solids_mm', 'floors'], p, err);
+          const of = entry.state?.[w.field];
+          if (typeof w.field !== 'string' || !['bool', 'enum', 'int'].includes(of?.type)) { err(`${p}.field`, 'a bool, an enum or an int of the thing\'s state'); return; }
+          const known = v => typeof v === 'string' && (of.type === 'bool' ? ['true', 'false'].includes(v) : of.type === 'enum' ? (of.values ?? []).some(n => String(n).split(':').at(-1) === v) : /^(0|-?[1-9]\d*)$/.test(v));
+          if (!(Array.isArray(w.is) && w.is.length > 0 && w.is.every(known))) err(`${p}.is`, `a list of values of ${w.field}, each in quotes`);
+          if (w.solids_mm !== undefined && !boxed(w.solids_mm)) err(`${p}.solids_mm`, 'a list of walk boxes, as geometry.solids_mm');
+          const flat = f => isObj(f) && isInt(f.top_mm) && pair(f.size_mm) && f.size_mm.every(v => v > 0) && (f.at_mm === undefined || pair(f.at_mm)) && f.while_joined === undefined;
+          if (w.floors !== undefined && !(Array.isArray(w.floors) && w.floors.length > 0 && w.floors.every(flat))) err(`${p}.floors`, 'a list of floors, as geometry.floors, none while_joined');
+          if (w.solids_mm === undefined && w.floors === undefined) err(p, 'solids_mm or floors, or both');
+        });
       }
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).

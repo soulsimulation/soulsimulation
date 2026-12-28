@@ -6,10 +6,11 @@
 //! south room above (r1b), whose only door it is. The square: 60 m round the origin, its 16 m squares' lines at x and
 //! z = 0 and ±16 m.
 
-use super::{Guard, Known, Who, check, check_on, guard, guard_on};
+use super::{Guard, Known, Opening, Opens, Who, anybody_inside, check, check_on, guard, guard_on};
 use crate::ground::exits;
 use crate::ground::scene::{F_SLOTS, F_SOLIDS, F_TILES};
 use crate::ground::{HUMAN_RADIUS, Scene, Turn, cut_floor};
+use crate::links::locks::{Lock, Locks};
 use crate::links::{Building, Doors, F_STAIRS, Kind};
 use crate::routes::{CLIMB, HANDS};
 use crate::walk::town::Town;
@@ -24,7 +25,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MM: i64 = 1_000;
@@ -1808,4 +1809,195 @@ fn a_box_onto_an_identical_box_fills_at_least_the_seats_reading_every_box_fills(
             "{what}: the chair's slot is filled"
         );
     }
+}
+
+/// #11564: who is asked whether it walks to a place counts no door that is locked to it, nor a place that it could leave by
+/// such a door and not come back to; who has the key does. Asked again with other locks, there is something new to find.
+#[test]
+fn i11564_who_walks_to_a_place_goes_through_no_door_locked_to_it() {
+    let mut w = world();
+    let f = w.floor1;
+    // The narrow door to the landing blocked: the corridor and the south room above are all that is left to them.
+    let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
+    let p = w.part(creator(), vec![c]);
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    let b = Building::read(&w.tree, w.building).expect("the building's links");
+    let to_b = w.link_near(Kind::Doorway, [1_000, -550]);
+    let door = b.links.iter().find(|l| l.id == to_b).and_then(|l| l.door);
+    let door = door.expect("a door in its doorway");
+    let at = |x: i64, z: i64| Vec3::new(x * MM, FLOOR_1, z * MM);
+    let (room, corridor) = (at(5_000, -3_000), at(2_500, 0));
+    let [inside, outside] = [(1, room), (2, corridor)].map(|(n, p)| standing(n, f, p));
+    let locked = |keys: &[Id]| {
+        let lock = Lock {
+            keys: keys.iter().copied().collect::<BTreeSet<Id>>(),
+            says: None,
+        };
+        Arc::new(Locks(BTreeMap::from([(door, lock)])))
+    };
+    let none = Arc::new(Locks::default());
+    let (shut, theirs) = (locked(&[]), locked(&[inside.body, outside.body]));
+    // Asked in the open ground's frame.
+    let map = &g.sides.as_ref().unwrap().after.map;
+    let gets = |who: &Who, to: Vec3, locks: &Arc<Locks>| {
+        let q = map.spot_near(f, to, 20).expect("on the floor").piece;
+        let to = map.world(q, [to.x / MM, to.y / MM, to.z / MM]);
+        let to = Vec3::new(to[0] * MM, to[1] * MM, to[2] * MM);
+        g.walks_to(who, to, 400, locks)
+    };
+    for who in [&inside, &outside] {
+        for to in [room, corridor] {
+            assert!(gets(who, to, &none), "no door is locked");
+            assert!(gets(who, to, &theirs), "they have its key");
+        }
+    }
+    // It lets out one way: from one side the other is reached, and that one's own place is sure to nobody from there.
+    let across = [(&inside, corridor), (&outside, room)].map(|(w, to)| gets(w, to, &shut));
+    let own = [(&inside, room), (&outside, corridor)].map(|(w, to)| gets(w, to, &shut));
+    assert_ne!(across[0], across[1]);
+    assert_eq!(own, [across[1], across[0]]);
+
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    assert!(!g.has_ways(&inside, &shut), "nobody asked yet");
+    g.finds_ways(&inside, &shut);
+    assert!(g.has_ways(&inside, &shut) && g.has_ways(&outside, &shut));
+    assert!(!g.has_ways(&inside, &none), "it was undone since");
+    assert!(!g.has_ways(&inside, &theirs), "they have its key since");
+}
+
+/// #11730: what a world says of the things that stand shut in it: `things` as long as each stands, and one door that is
+/// locked while its field [`LOCKED`] is set, to all but `key`.
+struct Shut {
+    things: Vec<Opening>,
+    door: Id,
+    key: Option<Id>,
+}
+
+const LOCKED: u64 = 28;
+
+impl Opens for Shut {
+    fn openings(&self, tree: &Tree, _: Id) -> Vec<Opening> {
+        let there = |o: &&Opening| tree.handle(o.thing).is_some();
+        self.things.iter().filter(there).cloned().collect()
+    }
+
+    fn locks(&self, tree: &Tree, doors: &BTreeSet<Id>) -> Arc<Locks> {
+        let n = tree.handle(self.door).and_then(|h| tree.node(h));
+        let locked = n.is_some_and(|n| n.fields().get(&LOCKED) == Some(&Value::Uint(1)));
+        let lock = Lock {
+            keys: self.key.into_iter().collect(),
+            says: None,
+        };
+        let lock = (locked && doors.contains(&self.door)).then_some((self.door, lock));
+        Arc::new(Locks(lock.into_iter().collect()))
+    }
+}
+
+/// #11730: who is shut in keeps the way to what opens it, whatever would bar it: something put down at it, a wall in the
+/// way, a door locked on the way. What bars none of it passes, and so does what leaves a second way to open it. Nobody is
+/// kept who could get out before, or who could open nothing.
+#[test]
+fn i11730_who_is_shut_in_keeps_the_way_to_what_opens_it() {
+    let mut w = world();
+    let f = w.floor1;
+    let b = Building::read(&w.tree, w.building).expect("the building's links");
+    let to_b = w.link_near(Kind::Doorway, [1_000, -550]);
+    let door = b.links.iter().find(|l| l.id == to_b).and_then(|l| l.door);
+    let door = door.expect("a door in its doorway");
+    // A lid over the narrow door to the landing: the corridor and the rooms off it are all that is left inside.
+    let (lid, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
+    w.setup(vec![c]);
+    let t = w.town();
+    let at = |x: i64, z: i64| Vec3::new(x * MM, FLOOR_1, z * MM);
+    // The open ground's frame, as a world says where things are.
+    let there = |x: i64, z: i64| {
+        let q = t.map.spot_near(f, at(x, z), 1_000).expect("on it").piece;
+        let p = t.map.world(q, [x, FLOOR_1 / MM, z]);
+        Vec3::new(p[0] * MM, p[1] * MM, p[2] * MM)
+    };
+    let lifts = |act: &str, to: Vec3| {
+        // As wide as the corridor: the rest of the lid is in its walls.
+        let ring = [[-2_300, -450], [-1_700, -450], [-1_700, 450], [-2_300, 450]];
+        // The lid's corners lie on no ground: from the corridor's middle, which does.
+        let o = there(2_500, 0);
+        let x = there(3_500, 0).minus(o).unwrap();
+        let ring = ring.map(|[px, pz]| {
+            let (dx, dz) = (px - 2_500, pz);
+            [
+                o.x + (x.x * dx - x.z * dz) / 1_000,
+                o.z + (x.z * dx + x.x * dz) / 1_000,
+            ]
+        });
+        let mut o = Opening {
+            thing: lid,
+            act: act.into(),
+            at: vec![to],
+            near: 600,
+            edges: Vec::new(),
+        };
+        o.along(&ring, (there(2_500, 0).y, there(2_500, 0).y + 1_500 * MM));
+        o
+    };
+    let handle = lifts("lift", there(5_000, -3_000));
+    let inside = standing(1, f, at(2_500, 0));
+    let by_it = standing(2, f, at(0, -2_500));
+    let outside = standing(3, f, at(-4_000, 0));
+    let all = [inside.clone(), by_it.clone(), outside.clone()];
+    let none = BTreeMap::new();
+    let known = Known::of(&t);
+    assert!(anybody_inside(&known, &all, &none));
+    assert!(!anybody_inside(
+        &known,
+        std::slice::from_ref(&outside),
+        &none
+    ));
+
+    let says = |shut: &Shut, w: &W, p: &Part| -> Vec<(Id, &'static str, Option<(Id, Use)>)> {
+        let known = Known::of(&t).inside(shut, &all);
+        let (g, v) = check_on(&w.tree, &w.header, p, &all, &known).expect("checked");
+        print("#11730", &v);
+        assert_eq!(g.judge(&all), v, "as it lands");
+        v.iter().map(|u| (u.soul, u.name, u.thing)).collect()
+    };
+    let shut = |things: &[&Opening], key: Option<Id>| Shut {
+        things: things.iter().map(|o| Opening::clone(o)).collect(),
+        door,
+        key,
+    };
+    let of = |w: &Who| (w.soul, CUTS_OFF, Some((lid, Use::Opens)));
+    let one = shut(&[&handle], None);
+
+    let (_, c) = w.crate_on_floor1([5_000, -3_000], 900, 900);
+    let on_it = w.part(creator(), vec![c]);
+    assert_eq!(says(&one, &w, &on_it), [of(&inside), of(&by_it)]);
+    let (_, c) = w.crate_on_floor1([3_000, -3_000], 300, 300);
+    let beside = w.part(creator(), vec![c]);
+    assert!(says(&one, &w, &beside).is_empty());
+    let (_, c) = w.crate_on_floor1([1_000, -750], 600, 100);
+    let wall = w.part(creator(), vec![c]);
+    // It bars who is by the handle as well: lifted, the lid lets out the corridor alone.
+    assert_eq!(says(&one, &w, &wall), [of(&inside), of(&by_it)]);
+    let lock = w.part(
+        creator(),
+        vec![Change::Set {
+            node: door,
+            field: LOCKED,
+            to: Value::Uint(1),
+            by: None,
+        }],
+    );
+    let locked = says(&one, &w, &lock);
+    assert!(locked.contains(&of(&inside)), "{locked:?}");
+    let theirs = says(&shut(&[&handle], Some(inside.body)), &w, &lock);
+    assert!(!theirs.contains(&of(&inside)), "it has the key: {theirs:?}");
+
+    // Another handle in the corridor; nothing that opens it, and a lid taken away.
+    let near = lifts("push", there(3_500, 0));
+    let two = shut(&[&handle, &near], None);
+    assert!(says(&two, &w, &on_it).is_empty());
+    let far = says(&two, &w, &wall);
+    assert!(!far.contains(&of(&inside)), "{far:?}");
+    assert!(says(&shut(&[], None), &w, &on_it).is_empty());
+    let gone = w.part(creator(), vec![Change::Remove { node: lid }]);
+    assert!(says(&one, &w, &gone).is_empty());
 }

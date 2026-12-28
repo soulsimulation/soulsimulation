@@ -21,6 +21,7 @@ use super::*;
 use crate::measures::SHARED_MAPS;
 use replica::effects::Header;
 use sim::edit::safety::Guard;
+use sim::walk::town::Town;
 
 /// One of the acts that share a map.
 enum One {
@@ -33,6 +34,11 @@ enum One {
 struct Shared {
     maps: Option<buildsafe::PreparedMaps>,
     guard: Option<(Guard, BTreeMap<Size, Guard>)>,
+    /// What opens again what one alone shuts (#11564), and whether one of them changes what stands.
+    openers: crate::follows::Openers,
+    shapes: bool,
+    /// Whether they are judged only for who is shut in, whose way to what lets them out they may bar (#11730).
+    bars_only: bool,
 }
 
 /// Several that were not written in this tick.
@@ -101,7 +107,7 @@ pub(super) fn unseen(work: Vec<CheckJob>) -> Several {
 }
 
 /// `effects` as one part, numbered from `next`.
-fn numbered(header: &Header, next: u64, effects: &mut [Effect]) -> R<Part> {
+pub(crate) fn numbered(header: &Header, next: u64, effects: &mut [Effect]) -> R<Part> {
     for (e, n) in effects.iter_mut().zip(next..) {
         e.envelope.sequence = n;
     }
@@ -208,23 +214,36 @@ pub(super) fn check(
     while !stand.is_empty() {
         let mut effects: Vec<Effect> = stand.iter().flat_map(|s| s.3.iter().cloned()).collect();
         let puts = stand.iter().any(|s| matches!(s.2, One::SetDown(..)));
-        let judged = puts && stand.len() > 1;
+        // One that changes what stands of a thing is judged alone too (#11564), for that alone.
+        let shapes = |s: &(usize, CheckJob, One, Vec<Effect>)| {
+            matches!(s.2, One::Held(_)) && crate::follows::changes_what_stands(&s.3)
+        };
+        let whole = (puts && stand.len() > 1) || stand.iter().any(shapes);
+        // While somebody is shut in, what else is held is judged too, for them alone (#11730).
+        let held = !whole && stand.iter().any(|s| matches!(s.2, One::Held(_)));
         // A low thing's too, which alone goes down with none and is owed one ([`owed_map`]).
         let new_map = stand.iter().any(|s| match &s.2 {
             One::SetDown(_, c) => c.walk || sim::ground::walked_round(copy.tree(), c.thing),
             One::Held(_) => true,
         });
+        let inside = |t: &Town| sim::edit::safety::anybody_inside(&Known::of(t), &bodies, classes);
         let said = ("several", check_jobs::HELD);
         let shared: R<Shared> = on.jobs.on_town(town, said, |town| {
             let p = Arc::new(numbered(header, copy.version(), &mut effects)?);
+            let (mut openers, one_shapes) = (Default::default(), stand.iter().any(shapes));
             let guard = match town.on(copy, ground, false) {
-                Some(t) if judged => {
-                    let (tree, known) = (copy.tree(), Known::of(t));
+                Some(t) if whole || (held && inside(t)) => {
+                    let opens = crate::follows::Entries(on.entries);
+                    let (tree, known) = (copy.tree(), Known::of(t).inside(&opens, &bodies));
                     // Each judged as its body's, as one set-down is ([`crate::setdown::check`]): G2's bodies name
                     // their Soul by its body, so what a body holds is not counted in use by it.
                     let mut theirs = Vec::with_capacity(effects.len());
-                    for (.., one, its) in &stand {
+                    for s in &stand {
+                        let (.., one, its) = s;
                         for mut e in its.iter().cloned() {
+                            if shapes(s) && !crate::follows::says_what_stands(&e) {
+                                continue;
+                            }
                             if let One::SetDown(_, c) = one {
                                 e.envelope.actor = Actor::Soul(c.body);
                             }
@@ -239,7 +258,28 @@ pub(super) fn check(
                         name: "setdown.unsafe-check",
                         detail,
                     })?;
-                    crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+                    match stand.len() {
+                        _ if !whole => crate::follows::bars_nobody(found)?,
+                        1 => {
+                            openers = crate::follows::openers(copy, on.entries, &stand[0].3)?;
+                            let guards = (&guard, &by_class);
+                            let locks = &on.snapshot.locks;
+                            crate::follows::stays(
+                                found,
+                                &bodies,
+                                guards,
+                                (classes, locks),
+                                &openers,
+                            )?;
+                        }
+                        _ => {
+                            crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+                            if one_shapes {
+                                let guards = (&guard, &by_class);
+                                crate::follows::parts_nobody(&bodies, guards, classes)?;
+                            }
+                        }
+                    }
                     Some((guard, by_class))
                 }
                 _ => None,
@@ -247,7 +287,13 @@ pub(super) fn check(
             let movers = &on.snapshot.movers;
             let made = || buildsafe::PreparedMaps::prepare_part(copy, p, source, movers);
             let maps = new_map.then(made).transpose().map_err(plain)?;
-            Ok(Shared { maps, guard })
+            Ok(Shared {
+                maps,
+                guard,
+                openers,
+                shapes: one_shapes,
+                bars_only: !whole,
+            })
         });
         match shared {
             Ok(shared) => {
@@ -319,7 +365,26 @@ impl Clock {
             Some(One::SetDown(id, c)) => {
                 self.set_down.push((id, Ok((*c, shared.maps))));
             }
-            Some(One::Held(id)) => self.held_back.push((id, Ok(shared.maps))),
+            Some(One::Held(id)) => {
+                let Shared {
+                    mut maps,
+                    guard,
+                    openers,
+                    shapes,
+                    ..
+                } = shared;
+                if let (Some(maps), Some((guard, by_class))) = (&mut maps, guard) {
+                    let judged = crate::follows::Judged {
+                        guard,
+                        by_class,
+                        souls,
+                        openers,
+                        shapes,
+                    };
+                    maps.standing = Some(Box::new(judged));
+                }
+                self.held_back.push((id, Ok(maps)));
+            }
             None => {}
         }
     }
@@ -547,7 +612,13 @@ impl Clock {
                 name: sim::edit::safety::CLASS_UNCHECKED,
                 detail: u.to_string(),
             })?;
-            crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;
+            match shared.bars_only {
+                true => crate::follows::bars_nobody(found)?,
+                false => crate::setdown::part_verdict(&found).map_err(|r| r.reason)?,
+            }
+            if shared.shapes {
+                crate::follows::parts_nobody(&bodies, (guard, by_class), &classes)?;
+            }
         }
         let (replica, structure) = (&mut self.replica, &self.structure);
         for (e, n) in effects.iter_mut().zip(replica.version()..) {

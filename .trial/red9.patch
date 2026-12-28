@@ -1,0 +1,12 @@
+diff --git a/v2/crates/worldd/src/locks.rs b/v2/crates/worldd/src/locks.rs
+index fa495f262a..3b61e1e56d 100644
+--- a/v2/crates/worldd/src/locks.rs
++++ b/v2/crates/worldd/src/locks.rs
+@@ -184,6 +184,7 @@ pub(crate) fn newly(tree: &Tree, kinds: &Json, effects: &[Effect]) -> bool {
+             doors.entry(*node).or_default().push((*field, to));
+         }
+     }
++    doors.clear();
+     doors.iter().any(|(door, sets)| {
+         let Some((then, _)) = read(tree, kinds, *door, sets) else {
+             return false;
