@@ -160,6 +160,28 @@ fn i11548_a_reaction_is_refused_where_its_word_stands_with_what_is_known_there()
     assert!(why.contains("one of its acts has this name"), "{why}");
 }
 
+/// An act's name by which the world knows something of a thing is no reaction's: `take` alone makes it one that can be
+/// carried, which whoever names what a thing does by itself never said.
+#[test]
+fn i11548_a_name_the_world_knows_a_thing_by_is_no_reactions() {
+    let near = words_of("near");
+    let taken = fields(lists(), "names_taken");
+    assert!(taken.iter().any(|(name, _)| name == "take"));
+    for (name, says) in taken {
+        let (name, says) = (name.as_str(), says.str().expect("what it says"));
+        let why = read_in(&mut shared(vec![(name, near.clone())]), None);
+        let want = format!(
+            "reactions.{name}: the name \"{name}\" is taken: {says}; next: give the reaction another"
+        );
+        assert_eq!(why, Err(want));
+        // In a record a world holds it is left out, and the thing is none that can be carried.
+        let mut held = shared(vec![(name, near.clone()), ("other", near.clone())]);
+        assert_eq!(take_in(&mut held), [format!("reactions.{name}")]);
+        assert_eq!(of(&held).len(), 1);
+        assert!(!crate::kinds::defined::carried_kind(&held), "{name}");
+    }
+}
+
 /// The shared cases' rings, each named from any of its reactions on.
 #[test]
 fn i11548_the_rings_of_the_shared_cases_are_found_and_named() {
