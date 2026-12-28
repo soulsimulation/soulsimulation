@@ -1,4 +1,4 @@
-//! What trails behind the hand that carries it (a cup held by its handle, a pan by its) is put down with its hold to
+//! What trails behind the hand that carries it (a jar held by its handle, a pan by its) is put down with its hold to
 //! that hand's own side of the body, not away from the body. On N2's small built world, with made-up things and tops.
 use super::sized::{lying, spot, world};
 use super::*;
@@ -8,7 +8,7 @@ use replica::tree::Sizes;
 /// Things as their entries state them: how they are carried, width, height and depth, and where their holds are along
 /// their own +x, mm.
 const HELD: [(&str, &str, [i64; 3], &[i64]); 6] = [
-    ("cup", "one_hand", [90, 90, 84], &[62]),
+    ("jar", "one_hand", [90, 90, 84], &[62]),
     ("pan", "one_hand", [290, 60, 180], &[130]),
     // Its hold is on the other side: its spout is ahead.
     ("jug", "one_hand", [290, 260, 200], &[-135]),
@@ -104,7 +104,7 @@ fn put(
 const LEFT: i64 = 90;
 const RIGHT: i64 = 270;
 
-/// On the ground a cup and a pan stand with the hold exactly to the side of the hand that had them, whichever way the
+/// On the ground a jar and a pan stand with the hold exactly to the side of the hand that had them, whichever way the
 /// body faces; what does not trail behind its hand stands as it was in it: its +x ahead.
 #[test]
 fn the_hold_is_to_the_side_of_the_hand_that_put_it_down() {
@@ -116,7 +116,7 @@ fn the_hold_is_to_the_side_of_the_hand_that_put_it_down() {
             for (name, ..) in HELD {
                 let here = (Word::Here, None, Facing::AsItWas);
                 let thing = put(&mut e, body, (name, right), here).unwrap();
-                let want = if matches!(name, "cup" | "pan") { side } else { 0 };
+                let want = if matches!(name, "jar" | "pan") { side } else { 0 };
                 let got = hold_seen(&e, thing, body);
                 assert_eq!(got, want, "{name}, right hand {right}, facing {turn}");
             }
@@ -132,7 +132,7 @@ fn on_a_table_the_hold_is_as_near_to_that_side_as_the_table_lets_it() {
             let mut e = holding(true);
             let (_, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
             let body = facing(&mut e, spot().plus(Vec3::new(1_500_000, 0, 0)).unwrap(), turn);
-            for name in ["cup", "pan"] {
+            for name in ["jar", "pan"] {
                 let on = (Word::On, Some(table), Facing::AsItWas);
                 let thing = put(&mut e, body, (name, right), on).unwrap();
                 assert_eq!(e.pos(thing).y, 760_000, "{name} on the top");
@@ -153,7 +153,7 @@ fn a_facing_that_is_asked_is_kept() {
         let body = facing(&mut e, spot(), 0);
         let mark = lying(&mut e, "mug", spot().plus(at).unwrap());
         let toward = (Word::Here, None, Facing::Toward(mark));
-        let thing = put(&mut e, body, ("cup", false), toward).unwrap();
+        let thing = put(&mut e, body, ("jar", false), toward).unwrap();
         hold_seen(&e, thing, body)
     });
     assert_eq!(seen[0], seen[1]);
@@ -170,12 +170,12 @@ fn where_only_the_way_it_is_held_fits_it_is_put_down_so() {
     let pan = put(&mut e, body, ("pan", false), on).unwrap();
     assert_eq!(e.pos(pan).y, 760_000);
     assert_eq!(hold_seen(&e, pan, body), 0, "as it was in the hand");
-    // A cup has room either way.
+    // A jar has room either way.
     let mut e = holding(true);
     let (body, shelf) = tiered(&mut e, spot(), &[narrow], 760);
     let on = (Word::On, Some(shelf), Facing::AsItWas);
-    let cup = put(&mut e, body, ("cup", false), on).unwrap();
-    assert_eq!(hold_seen(&e, cup, body), LEFT);
+    let jar = put(&mut e, body, ("jar", false), on).unwrap();
+    assert_eq!(hold_seen(&e, jar, body), LEFT);
 }
 
 /// Where the world does not say which hand is which, nothing is turned.
@@ -184,6 +184,6 @@ fn with_no_word_on_the_hands_it_stays_as_it_was() {
     let mut e = holding(false);
     let body = facing(&mut e, spot(), 0);
     let here = (Word::Here, None, Facing::AsItWas);
-    let cup = put(&mut e, body, ("cup", false), here).unwrap();
-    assert_eq!(hold_seen(&e, cup, body), 0);
+    let jar = put(&mut e, body, ("jar", false), here).unwrap();
+    assert_eq!(hold_seen(&e, jar, body), 0);
 }
