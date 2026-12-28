@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
+import { ALONE } from '../app-cdn.ts';
 import { loadLanding, WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
 import { freeLens } from './free-lens.ts';
@@ -66,8 +67,8 @@ function good(f: F, what: string, floor: number, open = 3) {
 const AIR = { eye: [0, 30, 40], at: [0, 0, 0] } as const, spot = (f: F) => f.under(800, 450)!;
 test('the part does not come: the camera glides toward the place, and the next double click asks for it again', async () => {
   const alive = setInterval(() => {}, 100), f = page(AIR); let asked = 0; try {
-    const load = loadLanding(async () => { asked++; throw new Error('offline'); }), place = spot(f), was = f.camera.position.distanceTo(place); f.twice(800, 450); f.frame(30);
-    assert.ok(f.rts.landing && Math.abs(f.camera.position.distanceTo(place) - was) < 1e-6, 'it waits'); await load; f.frame(90);
+    const error = new Error('offline'), load = loadLanding(async () => { asked++; throw error; }), place = spot(f), was = f.camera.position.distanceTo(place); f.twice(800, 450); f.frame(30);
+    assert.ok(f.rts.landing && Math.abs(f.camera.position.distanceTo(place) - was) < 1e-6, 'it waits'); await load; assert.ok((globalThis as unknown as Record<string, WeakSet<object>>)[ALONE].has(error), 'the page is not loaded anew for it'); f.frame(90);
     assert.equal(asked, 2, 'tried once more'); assert.ok(!f.rts.landing); const now = f.camera.position.distanceTo(place); assert.ok(now >= 5 && now < 17, `${now.toFixed(1)} m from it`); assert.ok(f.view().pitch < -20, 'the old glide, from above');
   } finally { clearInterval(alive); f.done(); }
 });
