@@ -1,0 +1,20 @@
+# Trial, never merged.
+name: trial l26 stack
+on: { push: { branches: [trial/l26-stack] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-stack, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB checks"
+          cd v2
+          cargo fmt --all -- --check > fmt.log 2>&1 && echo "== FMT clean" || { echo "== FMT differs"; head -c 9000 fmt.log; }
+          cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings > clippy.log 2>&1 && echo "== CLIPPY ok" || { echo "== CLIPPY RED"; grep -aE '^(error|warning)' -A14 clippy.log | head -200; }
