@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { began, clean, end, holder, running, script, watch } from './copy.mjs';
+import { began, clean, end, holder, rules, running, script, watch } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport, takeModels } from './export-file.mjs';
 import { at, born, hold, past, weighs } from './stays.mjs';
@@ -330,6 +330,19 @@ const made = (id, entry, rev = 'ab') => node(id, 'souls:kind', 'w-0', { fields: 
 const world = (...nodes) => ({ format: 'souls-world/1', world: 'mine', names: {}, words: {}, nodes: [node('w-0', 'souls:place', null), node('w-1', 'eden:ground', 'w-0'), ...nodes] });
 const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0, 0, 0], support: { which: 1, node: support, height: 0 } });
 const ids = (got) => got.nodes.map((x) => x.id);
+
+test('the start names each Soul with rules of its own, that they rest, and the command that wakes them', () => {
+  const d = folder(), root = join(d, 'home/.souls'), says = (how) => spawnSync(process.execPath, [COPY, 'rules', d, how], { encoding: 'utf8' }), now = Date.now();
+  assert.deepEqual([rules(d), says('rest').stdout, says('rest').status], [[], '', 0]);
+  const soul = (id, kept, timed) => { for (const f of ['runtime', 'memory']) mkdirSync(join(root, 'souls', id, f), { recursive: true }); writeFileSync(join(root, 'souls', id, 'runtime/daemon.json'), typeof kept === 'string' ? kept : JSON.stringify(kept)); if (timed) writeFileSync(join(root, 'souls', id, 'memory/schedule.md'), timed); };
+  soul('s_1', { habits: { rules: [{ id: 'h1' }] }, wake: { rules: [{ id: 'w1', expiresAt: null }, { id: 'w2', expiresAt: now - 1 }] }, reflex: { rules: [{ id: 'r1', fired: 3, max: 3 }] } }, '# By the clock\n\n- s1 · every day 08:00 · act walk:x\n');
+  soul('s_2', '{"habits": {"ru'); // cut short
+  soul('s_3', { habits: { rules: [] } });
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ souls: { s_1: { name: 'Wren\n\u001b[31m' }, s_4: { name: 'Moss' }, s_5: { name: 'Quit' } } }));
+  assert.equal(says('rest').stdout, `rules  Wren[31m's 3 rules rest until you wake them: ${d}/soul look --soul s_1\n`, 'a home of several Souls asks which');
+  soul('s_4', { habits: { rules: [{ id: 'h1' }] } }); soul('s_5', { habits: { rules: [{ id: 'h1' }] } }); writeFileSync(join(root, 'souls/s_5/runtime/quit.json'), '{}');
+  assert.equal(says('awake').stdout, "rules  Wren[31m's 3 rules and Moss's rule are awake\n");
+});
 
 test('what a file holds beside a world\'s things stays out of its copy', () => {
   const lamp = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' }, [hut, mug, dry] = ['The hut', 'a mug', 'Dry inside.'].map((t) => createHash('sha256').update(t).digest('hex'));
