@@ -50,8 +50,11 @@ facts and with no list of kinds.
 - **A lively scene** is stayed with for 25 to 60 s (`stay`), and left for its end or for one worth clearly more.
 - **A still scene** is left 8 to 13.5 s after anything last happened in it (`still`), and after 6 s (`least`) as soon as
   another is lively. One that comes to life on screen is stayed with from then on.
-- **A pause in a talk** is no end of it. The next line is waited for: 20 s after the last word where others only do something
-  (`pause`), 30 s where nobody does (`answer`), not at all where others speak.
+- **A pause in a talk** is no end of it, on screen or elsewhere: a talk goes on for 20 s after its last word (`pause`), 30 s
+  where nobody else does anything (`answer`). The next line is waited for, with another of them in front after 8 to 13.5 s.
+- **Several talks at once:** the one that has been silent longest speaks next. The camera goes there after a line, once it
+  has stood for 8 to 13.5 s, or where a line has just begun, so it is there before the next one. A talk whose answers come
+  at once is stayed with.
 - **Nobody is left in the middle of a line**, but for something worth twice as much (`big`), or 100 s into the scene (`last`
   and `ends`: 90 and 10 s).
 - **A ride** has one long picture. It is left after its time like any other scene, also for people who only stand or sit;

@@ -25,34 +25,47 @@ function watch(town: Town, seed: number, to: number, o: { fps?: number; mine?: s
 }
 const list = (shown: Shown[]) => shown.map((s) => `${s.at.toFixed(1)} ${s.who}`).join(' | ');
 const at = (shown: Shown[], t: number) => shown.filter((s) => s.at <= t).at(-1)!;
+/** Whom it shows, one entry for each change of Souls: a pause waited for from another side is one stay. */
+const stays = (shown: Shown[]) => shown.filter((s, i) => s.who !== shown[i - 1]?.who);
 const every = (n: number, from: number, to: number) => Array.from({ length: Math.ceil((to - from) / n) }, (_, i) => from + i * n);
 
-test('two people fall silent: they are left 20 s after their last word for whoever goes on elsewhere, and where nobody does only 30 s after it; whoever answers by then is still on screen', () => {
+test('two people fall silent: they are left 20 s after their last word for whoever goes on elsewhere, and where nobody does only 30 s after it, from another side meanwhile; whoever answers by then is still on screen', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [40, 0], dee: [80, 0], eve: [120, 0] }, sits: Fact = { ...activity(['ann', 'bob'], -100, 400), still: true }, last = 10;
   for (let seed = 1; seed <= 20; seed++) for (const with_ of [[], [sits]]) {
-    const said = [...with_, ...talk(['ann', 'bob'], [0, 4, 8])], left = (facts: Fact[]) => { const on = watch({ souls, facts: [...said, ...facts], views: 3 }, seed, 60), i = on.findIndex((s) => s.who === 'ann+bob'); assert.ok(on[i].at < 1, list(on)); return { next: on[i + 1], on }; };
-    const alone = left([]); assert.ok(alone.next.at >= last + RULES.answer && alone.next.at <= last + RULES.answer + 2, `${seed}: ${list(alone.on)}`);
+    const said = [...with_, ...talk(['ann', 'bob'], [0, 4, 8])], left = (facts: Fact[]) => { const all = watch({ souls, facts: [...said, ...facts], views: 3 }, seed, 60), on = stays(all), i = on.findIndex((s) => s.who === 'ann+bob'); assert.ok(on[i].at < 1, list(on)); assert.ok(all.some((s) => s.who === 'ann+bob' && s.at > last + RULES.silent && s.at < last + RULES.pause), list(all)); return { next: on[i + 1], on }; };
+    const alone = left([]); assert.ok(alone.next.at >= last + RULES.answer && alone.next.at <= last + RULES.answer + RULES.still[1] + .5, `${seed}: ${list(alone.on)}`);
     // (somebody may answer: who works elsewhere waits as long; but is gone to at once from one who has stopped to work)
-    const other = left([works('eve', 5, 90, 'drum')]); assert.ok(other.next.who === 'eve' && other.next.at >= last + RULES.pause && other.next.at <= last + RULES.pause + 1, `seed ${seed}: ${list(other.on)}`);
-    const answer = watch({ souls, facts: [...with_, ...talk(['ann', 'bob'], [0, 4, 8, 22, 26]), works('eve', 5, 90, 'drum')], views: 3 }, seed, 28), from = answer.find((s) => s.who === 'ann+bob')!; assert.equal(at(answer, 24).at, from.at, `seed ${seed}: ${list(answer)}`);
+    const other = left([works('eve', 5, 90, 'drum')]); assert.ok(other.next.who === 'eve' && other.next.at >= last + RULES.pause && other.next.at <= last + RULES.pause + RULES.still[1] + .5, `seed ${seed}: ${list(other.on)}`);
+    const answer = stays(watch({ souls, facts: [...with_, ...talk(['ann', 'bob'], [0, 4, 8, 22, 26]), works('eve', 5, 90, 'drum')], views: 3 }, seed, 28)), from = answer.find((s) => s.who === 'ann+bob')!; assert.equal(at(answer, 24).at, from.at, `seed ${seed}: ${list(answer)}`);
     const goes = watch({ souls, facts: [...with_, ...talk(['ann', 'bob'], every(8, 0, 44))], views: 3 }, seed, 44); assert.equal(goes.length, 1, `seed ${seed}: ${list(goes)}`);
   }
 });
 
-test('two lines at a table and a long silence, while others talk elsewhere: nobody waits at the table, and who was on not long ago comes again', () => {
+test('two lines at a table and a long silence, while others talk elsewhere: nobody waits at the table longer than a pause and one more picture last, and who was on not long ago comes again', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [62, 0] }, sits: Fact = { ...activity(['ann', 'bob'], -100, 400), still: true };
   for (let seed = 1; seed <= 20; seed++) {
     const facts = [sits, ...talk(['ann', 'bob'], [62, 66, 120]), ...talk(['cid', 'dee', 'eve'], [...every(5, 0, 55), ...every(5, 75, 200)])], on = watch({ souls, facts, views: 3 }, seed, 200); let mute = 0;
-    on.forEach((s, i) => { if (s.who === 'ann+bob') for (let t = s.at; t < (on[i + 1]?.at ?? 200); t += .5) if (![62, 66, 120].some((x) => t >= x && t <= x + 2 + RULES.still[1] + .5)) mute += .5; });
-    assert.equal(mute, 0, `${seed}: ${mute} s silent, ${list(on)}`); assert.ok(on.some((s) => s.at > 68 && s.at < 85.5 && s.who === 'cid+dee+eve'), `${seed}: ${list(on)}`);
+    on.forEach((s, i) => { if (s.who === 'ann+bob') for (let t = s.at; t < (on[i + 1]?.at ?? 200); t += .5) if (![62, 66, 120].some((x) => t >= x && t <= x + 2 + RULES.pause + RULES.still[1] + .5)) mute += .5; });
+    assert.equal(mute, 0, `${seed}: ${mute} s silent, ${list(on)}`); assert.ok(on.some((s) => s.at > 68 && s.at < 100 && s.who === 'cid+dee+eve'), `${seed}: ${list(on)}`);
+  }
+});
+
+test('two slow talks at once: each is gone to while it is silent and heard when it goes on, the camera leaves after a line, never in one; quick answers are stayed with', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [120, 0], fay: [121, 0] }, one = every(24, 0, 280), two = every(24, 12, 280);
+  for (let seed = 1; seed <= 20; seed++) {
+    const seen: (string | null)[] = [], on = watch({ souls, facts: [...talk(['ann', 'bob'], one), ...talk(['cid', 'dee'], two), activity(['eve', 'fay'], 0)] }, seed, 280, { fps: 4, each: (t, c) => { if (t % .5 === 0) seen.push(c?.kind === 'subjects' ? [...c.members].sort().join('+') : null); } });
+    const heard = (lines: number[], who: string) => lines.filter((t) => t > 40 && t < 276 && [.5, 1, 1.5].every((d) => seen[Math.round((t + d) * 2)] === who)).length, n = heard(one, 'ann+bob') + heard(two, 'cid+dee');
+    assert.ok(n >= 12, `seed ${seed}: ${n} of 20 lines, ${list(on)}`);
+    for (const s of on.slice(1)) assert.ok(!one.some((t) => s.at > t + .5 && s.at < t + 1.5 && at(on, s.at - .1).who === 'ann+bob' && s.who !== 'ann+bob'), `seed ${seed}: ${list(on)}`);
+    const quick = stays(watch({ souls, facts: [...talk(['ann', 'bob'], every(5, 0, 120)), ...talk(['cid', 'dee'], [-6, 12, 36])] }, seed, 45)); if (quick[0].who === 'ann+bob') assert.equal(quick.length, 1, `seed ${seed}: ${list(quick)}`);
   }
 });
 
 test('the first picture after a change shows where something happens at that moment, not only a while ago', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [62, 0], fay: [120, 0] }; let moves = 0;
   for (let seed = 1; seed <= 40; seed++) {
-    // (three have just fallen silent for a while as the first scene ends; one works)
-    const on = watch({ souls, facts: [activity(['ann', 'bob'], 0, 20), ...talk(['cid', 'dee', 'eve'], [2, 6, 10, 14, 30, 34, 38]), works('fay', 15, 60, 'drum')], views: 3 }, seed, 28);
+    // (three have just stopped as the first scene ends; one works)
+    const on = watch({ souls, facts: [activity(['ann', 'bob'], 0, 20), activity(['cid', 'dee', 'eve'], 0, 17), works('fay', 15, 60, 'drum')], views: 3 }, seed, 28);
     if (on[0].who === 'ann+bob' && on[1]) { moves++; assert.equal(on[1].who, 'fay', `${seed}: ${list(on)}`); }
     // (and at the opening)
     const first = watch({ souls, facts: [...talk(['cid', 'dee', 'eve'], [-10, -7]), works('fay', -20, 60, 'drum')], views: 3 }, seed, 1); assert.equal(first[0].who, 'fay', list(first));
@@ -166,8 +179,8 @@ test('nobody is cut off in the middle of a line, also when the time of the scene
 test('silent after a talk: waited with, until somebody elsewhere begins something', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0] }, said = talk(['ann', 'bob'], [0, 4, 8, 12]);
   for (let seed = 1; seed <= 10; seed++) {
-    const on = watch({ souls, facts: [...said, works('cid', 25, 90, 'drum')] }, seed, 40);
-    assert.ok(on[0].who === 'ann+bob' && on[1].who === 'cid' && on[1].at <= 35, `seed ${seed}: ${list(on)}`);
+    const on = stays(watch({ souls, facts: [...said, works('cid', 25, 90, 'drum')] }, seed, 45));
+    assert.ok(on[0].who === 'ann+bob' && on[1].who === 'cid' && on[1].at <= 14 + RULES.pause + RULES.still[1] + .5, `seed ${seed}: ${list(on)}`);
   }
 });
 
@@ -182,8 +195,8 @@ test('silent after a talk while several others go on elsewhere: they are waited 
 test('people who talk again are gone back to rather than idle ones, and no new act at the same easel within two minutes', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0], eve: [240, 0] };
   for (let seed = 1; seed <= 10; seed++) {
-    const said = talk(['ann', 'bob'], [0, 4, 8, ...every(4, 60, 92)]), on = watch({ souls, facts: [...said, works('cid', 14, 45, 'easel'), works('cid', 60, 90, 'easel')] }, seed, 90);
-    assert.ok(on[1].who === 'cid' && on[1].at <= 31, `seed ${seed}: ${list(on)}`); assert.equal(on.at(-1)!.who, 'ann+bob'); assert.ok(on.at(-1)!.at <= 74.5, `seed ${seed}: ${list(on)}`);
+    const said = talk(['ann', 'bob'], [0, 4, 8, ...every(4, 60, 92)]), on = stays(watch({ souls, facts: [...said, works('cid', 14, 45, 'easel'), works('cid', 60, 90, 'easel')] }, seed, 90));
+    assert.ok(on[1].who === 'cid' && on[1].at <= 10 + RULES.pause + RULES.still[1] + .5, `seed ${seed}: ${list(on)}`); assert.equal(on.at(-1)!.who, 'ann+bob'); assert.ok(on.at(-1)!.at <= 74.5, `seed ${seed}: ${list(on)}`);
   }
 });
 
@@ -317,7 +330,7 @@ test('a still scene that comes to life while it is on screen is stayed with; who
 test('no scene is left as it comes to life: somebody speaks again just when its time is up, or has just begun to work', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0] }, two = talk(['ann', 'bob'], every(5, 0, 44)); let n = 0;
   for (let seed = 1; seed <= 40; seed++) for (const again of [51, 52.5, 54]) {
-    const on = watch({ souls: { ...souls, dee: [81, 0] }, facts: [...two, ...talk(['ann', 'bob'], [again, again + 4, again + 8])] }, seed, 80);
+    const on = stays(watch({ souls: { ...souls, dee: [81, 0] }, facts: [...two, ...talk(['ann', 'bob'], [again, again + 4, again + 8])] }, seed, 110));
     if (on[0].who === 'ann+bob' && on[1].at > again + .5) { n++; assert.ok(on[1].at >= again + 6, `${seed}, again at ${again}: ${list(on)}`); }
   }
   assert.ok(n >= 10, `${n} cases`);
@@ -408,8 +421,8 @@ test('several are several still when one of them stops a moment before the other
   for (let seed = 1; seed <= 10; seed++) {
     const end = watch({ souls, facts: [works('ann', 0, 44, 'oven'), works('bob', 0, 40, 'sink'), works('cid', -100, 200, 'easel'), works('gus', -100, 200, 'drum')] }, seed, 60, { mine: ['ann'] }), left = end.find((s, i) => i > 0 && end[i - 1].who.includes('ann'));
     assert.ok(left && left.at >= 44, `seed ${seed}: ${list(end)}`);
-    const on = watch({ souls, facts: [...talk(['ann', 'bob'], every(4, 0, 60)), activity(['dee', 'eve', 'fay'], 8)] }, seed, 90);
-    on.forEach((s, i) => { if (s.who === 'ann+bob' && on[i + 1]?.at > 60) assert.ok(on[i + 1].at >= Math.max(68, s.at + 14.9), `seed ${seed}: ${list(on)}`); });
+    const on = stays(watch({ souls, facts: [...talk(['ann', 'bob'], every(4, 0, 60)), activity(['dee', 'eve', 'fay'], 8)] }, seed, 90));
+    on.forEach((s, i) => { if (s.who === 'ann+bob' && on[i + 1]?.at > 60) assert.ok(on[i + 1].at >= Math.max(68, s.at + 13.4), `seed ${seed}: ${list(on)}`); });
   }
 });
 
