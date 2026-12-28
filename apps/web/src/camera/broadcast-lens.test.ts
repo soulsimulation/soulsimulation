@@ -227,6 +227,11 @@ test('a scene on a phone, in a room: the lens opens past the indoor limit of a w
   assert.ok(at(lens, 3, [far[0]], true, {}).fov < INTERIOR.direct.fov);
   // (the stage let go for a frame: the lens on screen goes on)
   const again = new Lens(), beat = {}; for (let t = 0; t < 2; t += 0.05) assert.equal(at(again, t, far, false, beat, phone.fov).fov, phone.fov);
+  // (the phone is turned over in the middle of the shot: the limit of a wide screen holds from the first picture)
+  const over = new Lens(), same = {}; assert.ok(at(over, 0, far, true, same).fov > INTERIOR.direct.fov);
+  assert.equal(over.apply({ t: 0.05, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50 }, aspect: 2.16, beat: same as never, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'M', move: 'still' }, most: INTERIOR.direct.fov, tall: 0.2 }).fov, INTERIOR.direct.fov);
+  // (two who fit as it is, near enough that the size asked alone would open it further)
+  for (const z of [3, 3.4, 3.7]) { const two: Vec3[] = [[-0.4, 0, 0], [0.4, 0, 0]], out = at(new Lens(), 0, two, true, {}, undefined, [0, 1.5, z]); assert.ok(out.fov <= INTERIOR.direct.fov, `${z} m: ${out.fov}`); }
   // (one Soul so near that more of it would show through a taller lens)
   for (const z of [1, 1.5, 2, 3]) assert.ok(at(new Lens(), 0, [[0, 0, 0]], true, {}, undefined, [0, 1.5, z]).fov <= INTERIOR.direct.fov, `${z} m`);
 });
