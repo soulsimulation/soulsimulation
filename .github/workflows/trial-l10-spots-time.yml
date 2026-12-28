@@ -35,6 +35,7 @@ jobs:
           open(p,'w').write(t.replace(old,new))
           P
           cat "$RUNNER_TEMP/l10-spots-time.rs" >> v2/crates/worldd/tests/edit_served/spots.rs
+          sed -i 's|^    at: (i64, i64),|    pub(super) at: (i64, i64),|' v2/crates/worldd/tests/edit_served/undo_places.rs; grep -n 'pub(super) at: (i64' v2/crates/worldd/tests/edit_served/undo_places.rs
           sed -i 's|seed_entries(&d, text, 2, at|seed_entries(\&d, text, 30, at|' v2/crates/worldd/tests/edit_served/undo_places.rs; grep -n "text, 30, at" v2/crates/worldd/tests/edit_served/undo_places.rs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
