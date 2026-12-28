@@ -35,42 +35,53 @@ fn i11564_an_act_that_shuts_two_things_has_none_that_opens_them() {
     let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).expect("it loads");
     let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
     let next = im.tree.to_state().next;
-    let live = Replica::restored(header, im.tree.frozen(), next);
-    let tree = live.tree();
-    let on = tree.children(tree.handle(im.nodes["ground"]).unwrap());
-    let on = on.unwrap().iter().filter_map(|h| tree.node(*h));
-    let two: Vec<NodeRef<'_>> = (on.filter(|n| !n.fields().contains_key(&F_SOLIDS)))
-        .take(2)
-        .collect();
-    assert_eq!(two.len(), 2, "two things that nothing stands of");
-    let kinds = two
-        .iter()
-        .map(|n| import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned());
-    let entries = Json::Obj(kinds.map(|k| (k, gate())).collect());
-    let shut = |things: &[NodeRef<'_>]| {
-        let on = things.iter().map(|n| Effect {
-            envelope: Envelope {
-                sequence: 0,
-                at: 0,
-                cause: Cause::World,
-                actor: Actor::World,
-                audience: Audience::Everyone,
-                node: n.id(),
+    let mut live = Replica::restored(header, im.tree.frozen(), next);
+    let set = |node: Id, field: u64, to: Value| Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node,
+                field,
+                to,
+                by: None,
             },
-            body: Body::Changes(vec![ChangeRec {
-                change: Change::Set {
-                    node: n.id(),
-                    field: STATE,
-                    to: Value::Uint(1),
-                    by: None,
-                },
-                rest: Rest::new(),
-            }]),
-            events: None,
             rest: Rest::new(),
-        });
-        let (all, _) = with(&entries, tree, &on.collect::<Vec<_>>()).expect("what stands");
-        assert!(changes_what_stands(&all), "a wall stands then");
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    // Two things of it that aren't laid along a line, with nothing of them standing.
+    let two: Vec<(Id, String)> = {
+        let tree = live.tree();
+        let on = tree.children(tree.handle(im.nodes["ground"]).unwrap());
+        let on = on.unwrap().iter().filter_map(|h| tree.node(*h));
+        let plain = on.filter(|n| !is_floor(n) && !shaped(&|f| n.fields().contains_key(&f)));
+        let named = |n: NodeRef<'_>| {
+            let kind = import_eden::entry_name(n.kind().as_str(), n.fields());
+            (n.id(), kind.to_owned())
+        };
+        plain.take(2).map(named).collect()
+    };
+    assert_eq!(two.len(), 2, "two things on its ground");
+    let none = |(id, _): &(Id, String)| set(*id, F_SOLIDS, Value::Array(Vec::new()));
+    let mut bare: Vec<Effect> = two.iter().map(none).collect();
+    let part = numbered(live.header(), live.version(), &mut bare).expect("a part");
+    live.apply(&part).expect("it is written");
+    let tree = live.tree();
+    let entries = Json::Obj(two.iter().map(|(_, k)| (k.clone(), gate())).collect());
+    let shut = |things: &[(Id, String)]| {
+        let on = |(id, _): &(Id, String)| set(*id, STATE, Value::Uint(1));
+        let on: Vec<Effect> = things.iter().map(on).collect();
+        let (all, _) = with(&entries, tree, &on).expect("what stands");
+        let walls = all.iter().filter(|e| says_what_stands(e)).count();
+        assert_eq!(walls, things.len(), "a wall stands of each then");
         let o = openers(&live, &entries, &all).expect("what opens it");
         o.acts.into_iter().map(|o| o.form).collect::<Vec<_>>()
     };
