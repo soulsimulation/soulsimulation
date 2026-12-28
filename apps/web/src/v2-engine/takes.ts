@@ -717,7 +717,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
       // leavingBeams). Only a body that leaves the stream has `until`; one that walks away, sits or sleeps has none.
       if (k === 0 && b.until !== undefined && b.until <= endUs) changes.push([0, b.entity, 'leaving', true]);
-      p = positionAt(b.samples, t)!;
+      p = positionAt(b.samples, t)!; const up = onItsFloor(b, t); if (up) p = [p[0], p[1] + up, p[2]];
       const said = carryHeading(b.entity, t), carried = typeof said === 'number' ? said : null, m = motionAt(b.samples, t, heading, b.turns, carried, b.seatMoves);
       const seatHere = seatNow(b, t);
       heading = m.heading;
@@ -899,6 +899,25 @@ function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
     if (x.seat) return x;
   }
   return m.goes ?? null;
+}
+
+/** #11662: how far over the world's own place of its feet a body is drawn at t on its way into a seat or out of it, mm. The world takes it to the bottom of
+ *  the thing it sits in; where the feet rest there (`seatOf` in take-bodies.ts: a boat's boards, a car's floor) may be higher, and seated it is drawn on
+ *  that. So whoever comes down into a boat stands on its boards from when they reach them; whoever gets up into a car comes up onto its floor as they
+ *  sit down; and out the same way back. Pure. */
+export function onItsFloor(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): number {
+  let m: SeatMove | undefined;
+  for (const x of b.seatMoves ?? []) { if ((x.from ?? x.start) > t) break; m = x; }
+  if (!m || m.kind === 'lie' || m.climbed || seatAt(b.samples, t)) return 0;
+  const s = b.samples, y = positionAt(s, t)?.[1], sits = m.kind === 'sit', off = Math.min(riseLand(m), m.contact + 600_000);
+  if (y === undefined || (sits ? t > (m.cut === undefined || m.cut >= m.contact ? m.contact + TICK_US : 2 * m.cut - (m.from ?? m.start) + TICK_US) : t < m.contact || t > riseLand(m) || m.cut !== undefined && m.cut < m.contact)) return 0;
+  const floor = sits ? sitSeat(s, m)?.p[1] ?? m.floor : s[newestAt(s, m.contact - 1)]?.seat ? s[newestAt(s, m.contact - 1)].p[1] : undefined;
+  const beside = sits ? positionAt(s, m.from ?? m.start)?.[1] : m.lands ? m.lands[1] * POS_Q : positionAt(s, riseLand(m))?.[1];
+  if (floor === undefined || beside === undefined || floor <= y) return 0;
+  if (beside >= floor) return floor - y; // down into it, and up out of it
+  const share = (at: number, from: number, to: number) => { const u = Math.min(1, Math.max(0, (at - from) / Math.max(1, to - from))); return u * u * (3 - 2 * u); };
+  const up = !sits ? 1 - share(t, m.contact, off) : m.cut !== undefined && m.cut < t ? share(m.cut, m.start, m.contact) * (1 - share(t, m.cut, Math.max(m.cut + TICK_US, 2 * m.cut - m.start))) : share(t, m.start, m.contact);
+  return up * (floor - y);
 }
 
 /**
