@@ -100,6 +100,19 @@ void test('scattered things named by a kind are stood in for: same draw, own pla
   } finally { delete (kind as { also?: unknown }).also; }
 });
 
+void test('a wood that is drawn anew, with as many parts, takes its grown plants along', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), leaf = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial(), at = new THREE.Matrix4();
+  const wood = (x: number) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(leaf, bark, 3); f.name = 'wood'; m.name = 'scatter:made-up'; m.userData.scatter = true; for (let i = 0; i < 3; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 20 + i * 10)); return f.add(m); };
+  const stand = () => { const m = v.drawn()!, xs: number[] = []; for (let i = 0; i < m.instanceCount; i++) { m.getMatrixAt(i, at); xs.push(Math.round(at.elements[12])); } return xs.filter((x) => x === 40 || x === 160).sort((a, b) => a - b); };
+  const first = wood(40), moved = wood(160), other = wood(300); world.name = 'entity-world'; v.scene.add(world.add(things.add(first, other))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    v.run(); v.run(); assert.deepEqual(stand(), Array(6).fill(40));
+    things.remove(first); things.add(moved); for (let i = 0; i < 30; i++) v.run();
+    assert.deepEqual(stand(), Array(6).fill(160)); assert.equal(copies(moved.children[0] as THREE.InstancedMesh), 0, 'and the published ones there are covered');
+    v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
 void test('a scattered thing that came to rest is drawn from the shared pools: never both crowns, however often it wakes', () => {
   const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), old = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
   const field = (id: string, n: number, geometry: THREE.BufferGeometry, name: string) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(geometry, bark, n); f.name = id; m.name = name; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
