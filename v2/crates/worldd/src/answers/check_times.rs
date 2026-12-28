@@ -49,7 +49,7 @@ fn step(step: crate::assembly::Step) -> Option<&'static str> {
         Step::Forced => Some("step"),
         Step::Laid => Some("lay-down"),
         Step::Taken => Some("take"),
-        Step::Seated => Some("seat"),
+        Step::Seated => Some("put-in"),
         _ => None,
     }
 }

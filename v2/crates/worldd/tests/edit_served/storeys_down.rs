@@ -1961,7 +1961,7 @@ fn i11082_a_row_comes_down_with_one_under_its_deck() {
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_up_on_it_who_is_asked_down() {
     by_themselves();
-    let mut down = row_with("11082-row-up", 43, (0, -1_500));
+    let mut down = row_with("11082-row-up-on-it", 43, (0, -1_500));
     (down.up, down.comes) = (true, true);
     down.all_down(&|_| true, false);
 }
