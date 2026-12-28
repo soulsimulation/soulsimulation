@@ -599,6 +599,40 @@ fn rests_at(
     town.walk_spot(body, node, to).is_some() && (!queue(to) || goal.is_some_and(queue))
 }
 
+/// Whether `b` stands still with no walk, no move the host keeps in place, no seat and no order to stay, is not carried,
+/// and is not among `outs`, walking out ([`Ladder::make_way`]).
+fn stands_still(
+    runner: &Runner,
+    running: &BTreeSet<Id>,
+    outs: &BTreeSet<Id>,
+    b: &crate::mover::Body,
+) -> bool {
+    !running.contains(&b.id)
+        && b.pose.support != Support::Slot
+        && !runner.staying.contains(&b.id)
+        && !runner.in_place.contains(&b.id)
+        && !outs.contains(&b.id)
+        && !runner.controller.carried(b.id)
+}
+
+/// Whether `body` holds something: by a running claim, or as the world's contacts say (#7756). What it only has in its hand,
+/// a mug say, is neither.
+pub fn holds(runner: &Runner, body: Id) -> bool {
+    let claims = runner.controller.claims(body);
+    runner.holding(body) || claims.is_none_or(|k| !k.running().is_empty())
+}
+
+/// Whether `body` holds nothing that a walk of its own would not end: on the ground in a posture it settled into, say
+/// (C25), whose claim on its legs any walk ends.
+pub fn walks_off(runner: &Runner, body: Id) -> bool {
+    let ends = |i: &replica::bodies::Instance| {
+        let ends = &i.shape.cancelled_by;
+        ends.contains(&replica::bodies::Class::Locomotion)
+    };
+    let claims = runner.controller.claims(body);
+    !runner.holding(body) && claims.is_some_and(|k| k.running().values().all(ends))
+}
+
 /// Each body's place and class (body, point, class), by node.
 type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
 
@@ -1057,6 +1091,9 @@ pub struct Ladder {
     /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
     /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
     pub closed: BTreeMap<Id, (OnLine, OnLine)>,
+    /// #11082: the same by the walker, the nearest first, until it walks again: what sent it there by the world's own
+    /// rule, with no order that is answered, says who kept it from its place.
+    pub shut: BTreeMap<Id, Vec<Id>>,
     /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
     /// and their time without progress begins anew after it. The caller says who.
     pub let_by: BTreeSet<Id>,
@@ -1169,6 +1206,7 @@ impl Ladder {
     pub fn add(&mut self, who: Id, order: Id, speed: i64, node: Id, goal: Vec3, legs: Vec<Leg>) {
         // A new walk is a new leg: its clock starts again.
         self.clocks.remove(&who);
+        self.shut.remove(&who);
         self.walkers.insert(
             who,
             Walker {
@@ -1199,6 +1237,8 @@ impl Ladder {
         self.clocks.retain(|who, _| walkers.contains_key(who));
         let walks = |who: &Id, order: Id| walkers.get(who).is_some_and(|w| w.order == order);
         self.lying.retain(|who, l| walks(who, l.order));
+        self.shut
+            .retain(|who, _| runner.controller.body(*who).is_some());
     }
 
     /// Who closes the way of `who`'s walk (#9344, [`crate::walk::stall::closers`]): those on the line to the corner it
@@ -1253,6 +1293,11 @@ impl Ladder {
     pub fn leg(&self, who: Id) -> Option<(usize, Leg)> {
         let w = self.walkers.get(&who)?;
         Some((w.leg, *w.legs.get(w.leg)?))
+    }
+
+    /// The node that `who`'s walk goes to, while the ladder keeps one (#11082).
+    pub fn goes_to(&self, who: Id) -> Option<Id> {
+        self.walkers.get(&who).map(|w| w.goal.0)
     }
 
     /// Whether every walk has ended (arrived or by name) and no walk-out is under way.
@@ -1533,32 +1578,7 @@ impl Ladder {
         (who, order, speed): (Id, Id, i64),
         line: Vec<Vec3>,
     ) -> Option<Vec3> {
-        let body = *runner.controller.body(who)?;
-        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-        let to = *line.last()?;
-        let track = Track {
-            link: None,
-            line,
-            speed,
-            to: node,
-            arrive: None,
-            hold: false,
-        };
-        runner.controller.carry(who, track).ok()?;
-        self.aside.push((node, to, size));
-        self.stepping.insert(
-            who,
-            Stepping {
-                speed,
-                last: at,
-                back: false,
-                walker: who,
-                order,
-                from: at,
-                to,
-                seen: (at, runner.now),
-            },
-        );
+        let (node, at, to) = self.led_along(runner, (who, order, speed), who, line)?;
         self.record(
             runner.now,
             who,
@@ -1571,6 +1591,49 @@ impl Ladder {
             },
         );
         Some(to)
+    }
+
+    /// Carries `body` along `line` on its own node for `walker` (id, order, speed), and keeps the step to be guarded.
+    /// Returns the node, from where, and to where; none when the controller does not take it.
+    fn led_along(
+        &mut self,
+        runner: &mut Runner,
+        (walker, order, speed): (Id, Id, i64),
+        body: Id,
+        line: Vec<Vec3>,
+    ) -> Option<Aside> {
+        let b = runner.controller.body(body)?;
+        let (node, from, size) = (node_of(b), b.pose.position, size_of(runner, body));
+        let to = *line.last()?;
+        let track = Track {
+            link: None,
+            line,
+            speed,
+            to: node,
+            arrive: None,
+            hold: false,
+        };
+        runner.controller.carry(body, track).ok()?;
+        self.aside.push((node, to, size));
+        self.stepping.insert(
+            body,
+            Stepping {
+                speed,
+                last: from,
+                back: false,
+                walker,
+                order,
+                from,
+                to,
+                seen: (from, runner.now),
+            },
+        );
+        // For one who does something with others: its own walk is over and it does not go back, so the place it was granted
+        // for that is free for them. For everybody else's walk it keeps its place.
+        if walker != body && !runner.running(body) && runner.with_others(walker) {
+            runner.end_order(body);
+        }
+        Some((node, from, to))
     }
 
     /// Gives `who` a new route from where it stands to its goal (`F_ROUTE`), or ends its order by the plan's
@@ -2014,12 +2077,18 @@ impl Ladder {
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
                 if self.served && !lies.is_empty() {
+                    let mut near: Vec<_> = lies.iter().map(|&(id, far, _)| (far, id)).collect();
+                    near.sort_unstable();
+                    self.shut
+                        .insert(who, near.into_iter().map(|(_, id)| id).collect());
                     self.closed.insert(order, (lies, OnLine::new()));
                 } else if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
-                    let placed = self.placed_closers(runner, town, who);
-                    self.closed.insert(order, (by, placed.unwrap_or_default()));
+                    let placed = self.placed_closers(runner, town, who).unwrap_or_default();
+                    let on_line = by.iter().chain(&placed).map(|(id, ..)| *id).collect();
+                    self.shut.insert(who, on_line);
+                    self.closed.insert(order, (by, placed));
                 }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
@@ -2163,6 +2232,45 @@ impl Ladder {
         moved
     }
 
+    /// #11082: whether `body` may be led to `to` on its own node for others' work ([`Ladder::lead_aside`]): it is still and
+    /// has nothing in its hands, as for every make-way ([`Ladder::make_way`]), a straight legal way leads there, and the
+    /// place is nobody's and in no passage.
+    pub fn may_lead(&self, runner: &Runner, town: &Town, body: Id, to: Vec3) -> bool {
+        let Some(b) = runner.controller.body(body) else {
+            return false;
+        };
+        let size = size_of(runner, body);
+        let room = |(p, s): (Vec3, Size)| len(p, to) >= size.apart_mm(s) * 1000;
+        stands_still(runner, &runner.running_bodies(), &self.outs, b)
+            && !holds(runner, body)
+            && town.may_walk_to(b, to)
+            && town.walks_straight(b, to)
+            && rests_at(town, b, (node_of(b), to), None)
+            && self
+                .rooms_about(runner, body, None, len(b.pose.position, to))
+                .into_iter()
+                .all(room)
+    }
+
+    /// #11082: `body` is led aside for others' work that `walker` is at under `order`: straight to `to` on its own node at
+    /// a walk, each step guarded as every step aside is ([`Ladder::guard_steps`]). Whom and where to is the caller's to
+    /// say, and it writes the step. Returns from where to where; None where it may not be ([`Ladder::may_lead`]).
+    pub fn lead_aside(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        (walker, order): (Id, Id),
+        (body, to): (Id, Vec3),
+    ) -> Option<(Vec3, Vec3)> {
+        if !self.may_lead(runner, town, body, to) {
+            return None;
+        }
+        let by = (walker, order, crate::gaits::WALK.speed);
+        let (_, from, to) = self.led_along(runner, by, body, vec![to])?;
+        self.guard_step(runner, town, body);
+        Some((from, to))
+    }
+
     /// The one make-way (0.132 A2-3, #6188): each still body in `way`'s way is asked to step aside, and is carried
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
     /// walker on its node, or (a walker waiting at a link or at its end, or a held carry) within [`ROOM`] of the far end.
@@ -2193,22 +2301,9 @@ impl Ladder {
         let outs = &self.outs;
         let still = reads.still.get_or_insert_with(|| {
             let running = runner.running_bodies();
-            let c = &runner.controller;
-            c.bodies()
-                .filter(|b| {
-                    !running.contains(&b.id)
-                        && b.pose.support != Support::Slot
-                        && !runner.staying.contains(&b.id)
-                        && !runner.in_place.contains(&b.id)
-                        && !outs.contains(&b.id)
-                        && !c.carried(b.id)
-                })
-                .map(|b| {
-                    // #7756: or the world's contacts say it holds something, a claim of its running or not.
-                    let holds = runner.holding(b.id)
-                        || c.claims(b.id).is_none_or(|k| !k.running().is_empty());
-                    (b.id, node_of(b), b.pose.position, holds)
-                })
+            let still = |b: &&crate::mover::Body| stands_still(runner, &running, outs, b);
+            (runner.controller.bodies().filter(still))
+                .map(|b| (b.id, node_of(b), b.pose.position, holds(runner, b.id)))
                 .collect()
         });
         let still: Vec<(Id, Id, Vec3, bool)> = still.clone();
@@ -2286,32 +2381,7 @@ impl Ladder {
             };
             let mut step = None;
             if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
-                let to = *way.last().expect("a way aside has an end");
-                let track = Track {
-                    link: None,
-                    line: way,
-                    speed,
-                    to: sn,
-                    arrive: None,
-                    hold: false,
-                };
-                if runner.controller.carry(s, track).is_ok() {
-                    self.aside.push((sn, to, size));
-                    self.stepping.insert(
-                        s,
-                        Stepping {
-                            speed,
-                            last: sp,
-                            back: false,
-                            walker: who,
-                            order,
-                            from: sp,
-                            to,
-                            seen: (sp, runner.now),
-                        },
-                    );
-                    step = Some((sn, sp, to));
-                }
+                step = self.led_along(runner, (who, order, speed), s, way);
             }
             out.push((s, step));
         }

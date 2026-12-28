@@ -1323,6 +1323,19 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, None, false)
     }
 
+    /// [`PreparedMaps::prepare_part`] with the ground `kept` that the part's guard built (#9242): installed when it is for
+    /// this part on this basis ([`sim::edit::PlannedMap::reuse`]), else built here.
+    pub fn prepare_kept(
+        copy: &Replica,
+        part: Arc<Part>,
+        kept: sim::edit::PlannedMap,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
+        let kept = kept.reuse(&part, source.ground, &source.stamp, &source.basis);
+        Self::prepare_rebuilt(copy, part, source, movers, kept, false)
+    }
+
     /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
     /// thread that is not the checker's: its cuts are not counted with the checker's. `near` gets the bodies the change
     /// must place again, of which a refusal to place one says no name.
@@ -1945,6 +1958,17 @@ impl TownCopy {
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut())?;
+        // A served test's look after every part, not one an hour (`crate::town_compare`).
+        #[cfg(debug_assertions)]
+        if self.changed && !whole && std::env::var_os("WORLDD_TEST_TOWN_COMPARED").is_some() {
+            let differs = town.kept().differences();
+            let same = differs.as_ref().is_ok_and(Vec::is_empty);
+            let says = if same { "as built whole" } else { "DIFFERS" };
+            eprintln!("worldd: test-town: {} parts on it: {says}", self.parts);
+            if !same {
+                eprintln!("worldd: test-town: {differs:.1500?}");
+            }
+        }
         if idle {
             self.looks.idle(town, self.parts);
         }
