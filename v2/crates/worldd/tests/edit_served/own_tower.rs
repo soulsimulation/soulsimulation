@@ -206,6 +206,7 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
     // Nor from under somebody on the stairs: asked for all the way up from the first storey to the top.
     let top = part(&w, thing, "eden:floor", on(2));
     hand.walk_to(top, v3(0, 0, 500_000));
+    let climb = Instant::now();
     let mut world = connect_socket(&socket);
     for k in 0..12 {
         let remove = vec![Op::Remove {
@@ -213,21 +214,18 @@ fn i11540_a_soul_climbs_a_creators_own_tower_sits_at_the_top_and_leaves() {
         }];
         let mut at = (400 + 20 * k, 0);
         let got = edit(&w, &mut world, author.1, &mut at.0, &mut at.1, remove);
-        println!(
-            "{} µm up, asked to go: {} {}",
-            height(&w),
-            got.kind,
-            got.reason
-        );
+        let after = climb.elapsed();
+        println!("asked to go {after:?} into the climb: {}", got.reason);
         assert_eq!(got.kind, 2, "{got:?}");
         std::thread::sleep(Duration::from_millis(400));
     }
     let got = socket_end(&mut hand.s);
     assert_eq!(got.kind, 1, "at the top: {got:?}");
+    println!("at the top after {:?}", climb.elapsed());
     hand.walk_to(w.ground, v3(-40_000_000, 0, 36_000_000));
     let got = socket_end(&mut hand.s);
     assert_eq!(got.kind, 1, "out: {got:?}");
-    let got = member_bay::undo_from(&w, &socket, author, 330);
+    let got = member_bay::undo_from(&w, &socket, author, 700);
     println!("its undo with nobody in it: {got:?}");
     assert_eq!(got.kind, 1, "{got:?}");
     assert!(!stands(&w), "all of it went");
