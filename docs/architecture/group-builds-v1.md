@@ -144,10 +144,11 @@ Where what lies there is another part that would do for that place, the crew tak
 that the build's own crew has one in its hands does not have the others tried again.
 
 Where what lies there is a part of the build's own that everybody in it may know of, and the build has nothing else to
-begin, two with free hands take that part up and lay it aside (#11574): at most 3 m off, over nobody, and never where a
-part still to come is laid down. Then the place is tried again. A part that comes to lie in the way again is taken aside
-after a minute and once more after two. After three times the build leaves it and says so. Nobody takes a thing that is no
-part of the build, one that somebody holds or stands at, or one that only some may see.
+begin, two with free hands take that part up and lay it aside (#11574): at most 3 m off, over nobody, and, while there
+is another place, not where a part still to come is laid down. Then the place is tried again. A part that comes to lie
+in the way again is taken aside after a minute and once more after two. After three times the build leaves it and says
+so. Nobody takes a thing that is no part of the build, one that somebody holds or stands at, or one that only some may
+see.
 
 A part is never set in twice from a spot where it shuts one of its crew in (#11574). Refused once, the build remembers for
 a minute where that one stood; the crew ends nobody there and looks for another place to set the part in from. With no such
