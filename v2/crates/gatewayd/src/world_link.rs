@@ -872,6 +872,12 @@ impl Link {
         Some((received, handed))
     }
 
+    /// Whether the actor's intent `sequence` is kept here, its answer still to come.
+    pub fn waits_for(&self, key: &[u8], sequence: u64) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.index.contains_key(&(key.to_vec(), sequence))
+    }
+
     /// Takes every kept intent past its deadline at `now` (the steady clock) while the world is away, or [`WEDGED`]
     /// past it while it is reachable: its actor's bytes, actor, sequence and the answer's name. None is sent again.
     pub fn overdue(&self, now: u64) -> Vec<(Vec<u8>, Actor, u64, &'static str)> {

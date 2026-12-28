@@ -104,6 +104,14 @@ test('scatter/2: reeds only by the water, rocks only on the steep, nothing on bl
   assert.deepEqual(pts, scatter2Points(area, { palette: palette as never, density: 0.08, cluster: 0.3, minSpacing: 1.2 }, 7, q, blocked), 'deterministic');
 });
 
+test('scatter/2: a small wood that leaves much of its box out has its trees, also when no clump\'s middle falls in it', () => {
+  const { q } = world([], []), ell = [[0, 0], [24, 0], [24, 3], [3, 3], [3, 23], [0, 23]] as [number, number][];
+  for (const cluster of [0.3, 1]) for (let seed = 0; seed < 200; seed++) {
+    const pts = scatter2Points(ell, { palette: [{ kind: 'pine' }] as never, density: 0.0208, cluster, minSpacing: 3.6 }, seed, q);
+    assert.ok(pts.length > 0 && pts.every((p) => p.x <= 3 || p.z <= 3), `seed ${seed}, cluster ${cluster}: ${pts.length} trees`);
+  }
+});
+
 test('pitch frame follows the long side; every L3 generator bakes with defaults', () => {
   const f = areaFrame([[0, 0], [10, 6], [4, 16], [-6, 10]]);
   assert.ok(Math.abs(f.hl - Math.hypot(10, 6) / 2) < 1e-6 || f.hl >= f.hw);
