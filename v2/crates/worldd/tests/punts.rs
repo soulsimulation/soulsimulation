@@ -257,6 +257,8 @@ fn eden_boats_and_the_ways_they_have() {
 /// the other's berth: both come home.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file"]
+// What a look takes is measured on the real clock; nothing in the world reads it.
+#[allow(clippy::disallowed_methods)]
 fn eden_rounds_and_what_a_look_takes() {
     use replica::effects::{
         Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest,
