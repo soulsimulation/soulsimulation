@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { worldArrivalPose } from './arrival-shot.ts';
+import { IN_REACH, travels, worldArrivalPose } from './arrival-shot.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { godTourViews } from './world-env.ts';
 import { HEART, type HeartView } from './camera/heart.ts';
@@ -10,6 +10,8 @@ import { WorldBroadcast } from './WorldBroadcast.ts';
 import { openingMove } from './WorldTour.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { arrivalMark } from './arrival-marks.ts';
+import { FIRST_MOVE } from './camera/first-move.ts';
+import type { Spot } from './camera/first-souls.ts';
 
 // a god world with two named landmarks and flat ground
 const thing = (id: string, name: string, x: number, z: number, half: number) => ({ id, name, def: 'house', in: { parent: 'world' }, x, z, half });
@@ -34,6 +36,7 @@ const layer = {
   entityCount: 2,
   groundAt: (x: number, z: number) => (Math.abs(x) < 500 && Math.abs(z) < 500 ? 1 : null),
   arrivalAt: () => null,
+  awake: (): readonly Spot[] | null => [[-20, 10], [5, 0]],
 };
 
 test('P7f, #11376: the arrival is one view of the heart of what is built, whoever lives there and whether or not anything has a name', () => {
@@ -49,7 +52,7 @@ test('P7f, #11376: the arrival is one view of the heart of what is built, whoeve
 
 test('#11376: a thing named `arrival` says which settlement a world opens on; without it, the one with the most built', () => {
   const row = (at: number, n: number) => Array.from({ length: n }, (_, k) => thing(`e_${at}_${k}`, 'house', at + (k % 4) * 15, Math.floor(k / 4) * 15, 4)), all = [...row(-300, 12), ...row(300, 4)];
-  const opens = (seq: number, arrival: [number, number] | null) => { const w = { ...layer, model: { ...layer.model, entities: new Map(all.map((t) => [t.id, t])), editSeq: seq }, arrivalAt: () => arrival }; return worldArrivalPose(w, 16 / 9).target[0]; };
+  const opens = (seq: number, arrival: [number, number] | null) => { const w = { ...layer, model: { ...layer.model, entities: new Map(all.map((t) => [t.id, t])), editSeq: seq }, arrivalAt: () => arrival, awake: () => [arrival ?? [-300, 0]] as Spot[] }; return worldArrivalPose(w, 16 / 9).target[0]; };
   assert.ok(opens(20, null) < -200); assert.ok(opens(21, [290, -8]) > 200); assert.ok(opens(22, [-290, -8]) < -200);
 });
 
@@ -60,7 +63,7 @@ test('#11376: a world where nothing stands keeps the framing of what there is, a
 
 test('#11376: a new world, where a lamp is all that is built and Souls stand about, opens on today\'s framing, not on a meadow round the lamp', () => {
   const lamp = { id: 'e_lamp', name: 'lamp', def: 'house', in: { parent: 'world' }, x: 90, z: -70, half: .1 }, young = { ...layer, model: { ...layer.model, entities: new Map([[lamp.id, lamp]]), editSeq: 12 }, viewBounds: (): [number, number, number, number] => [80, -80, 100, -60], entityCount: 1, arrivalAt: (): [number, number] => [4, 6] };
-  for (const aspect of [390 / 844, 16 / 9]) { const a = worldArrivalPose(young, aspect), framed = entityArrivalPose(young.viewBounds(), 1, layer.groundAt, 45, aspect, 1, [4, 6]); assert.deepEqual([a.eye, a.target, seen(a)?.p], [framed.eye, framed.target, framed.eye]);
+  for (const aspect of [390 / 844, 16 / 9]) { const a = worldArrivalPose({ ...young }, aspect), framed = entityArrivalPose(young.viewBounds(), 1, layer.groundAt, 45, aspect, 1, [4, 6]); assert.deepEqual([a.eye, a.target, seen(a)?.p], [framed.eye, framed.target, framed.eye]);
     assert.ok(Math.hypot(a.target[0] - 4, a.target[2] - 6) < 1, 'round the spot where the world has newcomers arrive'); }
 });
 
@@ -117,4 +120,36 @@ test('the page\'s first part does not carry the opening camera: LiveWorld hands 
   walk(new URL('./early-entry.ts', import.meta.url)); const names = [...seen].map((f) => f.slice(f.lastIndexOf('/') + 1));
   assert.ok(names.includes('WorldEntityLayer.ts') && names.includes('entity-arrival.ts') && names.length > 60, `${names.length} files`); assert.ok(!names.includes('arrival-shot.ts'));
   assert.match(readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), /const entityLayer=early\?\.layer\?\?new WorldEntityLayer\(apiPath\);entityLayer\.opensOn=worldArrivalPose;/);
+});
+
+// #11377: whether a page opens on the overview is settled once, as the world's records come (arrival-shot.ts `travels`)
+const opening = (awake: readonly Spot[] | null, more: object = {}) => { const w = { ...layer, awake: () => awake, ...more }; return { w, a: on('computer', 2, '', () => worldArrivalPose(w, 16 / 9)) }; };
+
+test('#11377: where somebody who could be the first scene is too far off, or it is not known who is where, a computer opens exactly as before', () => {
+  const before = on('phone', 2, '', () => worldArrivalPose(layer, 16 / 9)); assert.deepEqual(before.opening, { id: 'god:e_big', tour: true });
+  for (const [why, awake] of [['all far', [[900, 0], [905, 3]]], ['one of three far', [[-20, 10], [0, 0], [-30, 20 + IN_REACH + 1]]], ['far from each other', [[-400, 0], [400, 0]]], ['not known', null]] as [string, Spot[] | null][]) {
+    const { w, a } = opening(awake); assert.deepEqual(a, before, why); assert.equal(on('computer', 2, '', () => travels(w, 16 / 9)), false, why);
+    // (a link opens as before there too)
+    assert.deepEqual(on('computer', 2, '?follow=1', () => worldArrivalPose({ ...w }, 16 / 9)), before, why);
+  }
+  // no port, as on a page that never says who is where; and no Souls at all in a world that is not known: the framing of what was built
+  assert.deepEqual(opening(null, { awake: undefined }).a, before); const framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 16 / 9, 1, null), none = on('computer', 0, '', () => worldArrivalPose({ ...layer, awake: () => null }, 16 / 9)); assert.deepEqual([none.eye, none.target, none.opening], [framed.eye, framed.target, null]);
+});
+
+test('#11377: with everybody near, it opens on the heart to travel from there; nobody awake: only where all that is built is near', () => {
+  assert.equal(opening([[-20, 10], [0, 0], [-30, 20 + IN_REACH - 5]]).a.opening?.id, HEART); assert.ok(IN_REACH <= FIRST_MOVE.farthest - 25, 'they walk on until the camera sets off');
+  assert.equal(opening([]).a.opening?.id, HEART); assert.deepEqual(opening([], { viewBounds: () => [-900, 0, 45, 30] }).a.opening, { id: 'god:e_big', tour: true });
+});
+
+test('#11377: that answer stands for the page, whoever walks where meanwhile, and nobody is asked twice', () => {
+  let asked = 0, at: Spot[] | null = null; const w = { ...layer, awake: () => { asked++; return at; } }, id = () => on('computer', 2, '', () => worldArrivalPose(w, 16 / 9)).opening?.id;
+  assert.equal(id(), 'god:e_big'); at = [[-20, 10]]; assert.equal(id(), 'god:e_big'); assert.equal(asked, 1);
+  const near = { ...layer, awake: () => at }, of = () => on('computer', 2, '', () => worldArrivalPose(near, 16 / 9)).opening?.id; assert.equal(of(), HEART); at = [[5000, 0]]; assert.equal(of(), HEART);
+});
+
+test('#11377: as before means Broadcast too: the push of its first town view from where the camera is, no overview, and the part for the travelling is never fetched', async () => {
+  let fetched = 0; const b = new WorldBroadcast({ first: () => { fetched++; return Promise.reject(new Error('not asked for')); } }), views = godTourViews(layer, layer.groundAt), { a } = opening([[900, 0]]);
+  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: 1, views }); b.opening = a.opening; assert.equal(b.opensOnOverview, false); const shot = b.sample({}, {}, {} as never, 10, 0.1, 16 / 9, 50, 0.016);
+  assert.deepEqual([shot?.pose?.position, shot?.pose?.target, shot?.shot], [a.eye, a.target, 'tour:push:god:e_big']); for (let i = 1; i < 60; i++) b.sample({}, {}, {} as never, 10 + i, 0.1, 16 / 9, 50 + i / 4, 0.25);
+  await Promise.resolve(); assert.equal(fetched, 0);
 });

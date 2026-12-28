@@ -142,11 +142,14 @@ void test('a computer: a start once the card is gone (the scene changed) counts 
   const first = waits(); now += 30_000; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial())); const second = waits(); p.dispose(); assert.ok(first > ON_A_COMPUTER.longest && second >= first - 100, `${first} ms, then ${second} ms`);
 });
 
-void test('the page: a phone and a computer with a graphics card have it where the look is off, a picture for a tool never; the computer with its own times', () => {
+void test('the page: a phone has it where the look is off, and a computer with a graphics card whose page opens on the overview, with its own times; a picture for a tool never', () => {
   const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
-  assert.ok(made.includes("if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER"));
-  assert.match(page, /if\(!shotMode&&!lookNext\.coming\)post\?\.ask\(renderer\);/, 'the screen passes ask first'); assert.match(page, /!lookNext\.coming&&[^;]*phonePrograms\?\.start\(\)/); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
-  // a computer draws nothing before the live data is there, so until then the scene is linked beside the page: on a slow line the card went a second later without this
-  assert.ok(page.includes("&&(quality.tier==='phone'||!!initialGate?.attached)&&phonePrograms?.start()")); assert.ok(page.includes("mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting)"), 'merged behind the card');
+  assert.ok(made.includes("const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER")); assert.ok(made.trimEnd().endsWith("if(quality.tier==='phone')askInPictures();"));
+  // a computer: only once the world's records say that the camera will travel. Every other computer never has it, so it links the scene behind the card as it did
+  const line = page.split('\n').find((l) => l.includes('entityLayer.travels='))!; assert.equal(line.trim(), "entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer,camera.aspect))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};");
+  assert.equal(page.split('askInPictures(').length - 1, 2); assert.equal(page.split('post?.ask(').length - 1, 1); assert.equal(page.split('new m.PhonePrograms(').length - 1, 1);
+  assert.ok(page.includes("if(!shotMode&&!eyes&&(lookNext.asksItself()||!lookNext.coming&&phonePrograms?.start()))return;"), 'without it the scene is linked, whether or not the live data is there'); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
+  assert.ok(page.includes("mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting)"), 'merged behind the card'); assert.ok(page.includes('const rigBudget={remaining:phonePrograms?.bodies??1};'));
   assert.match(page, /:!!phonePrograms\?\.before\(\)\)/); assert.match(page, /phonePrograms\?\.after\(\)/);
+  assert.ok(page.indexOf('entityLayer.travels=') < page.indexOf('entityLayer.start(abort.signal)') && page.includes('entityLayer.awake=()=>soulsAt(buildNodes());'));
 });
