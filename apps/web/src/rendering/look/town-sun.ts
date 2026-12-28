@@ -21,8 +21,10 @@ import { SUN_FOUR } from './sun-shade.ts';
 
 /** The map's size in texels. */
 export const TOWN_MAP = [4096, 3072] as const;
-/** Triangles and meshes a picture; the most, for the first map and for a sun that is ahead of its shadows. */
-const PORTION = 120_000, MESHES = 60, HURRY = 6;
+/** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun is further ahead than JUMP, radians. */
+const PORTION = 120_000, MESHES = 60, HURRY = 6, JUMP = 0.02;
+/** What reaches less far from its middle than this, metres, is lost between the map's texels and is not drawn. */
+const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
 const GATHER = 2500;
 /** The tip of a 10 m high thing's shadow moves this far, metres, before the map is drawn anew; and the most and the least turn, radians. */
@@ -31,12 +33,14 @@ const SHIFT = 0.12, TURN = [0.0006, 0.0025] as const;
 export const NEAR_MOST = 56;
 /** One map gives way to the other in so many seconds. */
 const FADE = 0.5;
-/** Of the things that cast, this share at each side may lie outside the box: a boat house at the far shore must not cost the town its sharpness. */
-const STRAY = 0.01;
-/** The box ends on multiples of this, metres, beyond a border; it holds at most so much, side by side. */
-const STEP = 16, BORDER = 8, WIDEST = 640;
+/** Of the things that cast, this share at each side may lie outside the box: a boat house at the far shore must not cost the town
+ *  its sharpness. The next one counts where the box would be too wide with the one before. */
+const STRAYS = [0.005, 0.01, 0.02, 0.05, 0.1];
+/** The box ends on multiples of this, metres, beyond a border; it is at most so wide: a texel of 22 cm. */
+const STEP = 16, BORDER = 8, WIDEST = 900;
 
-const at = new THREE.Matrix4(), ball = new THREE.Sphere(), NO_BOX: Box = [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity];
+const at = new THREE.Matrix4(), ball = new THREE.Sphere(), bounds = new THREE.Box3(), NO_BOX: Box = [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity];
+const reachOf = (mesh: THREE.Mesh) => { if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere(); return mesh.geometry.boundingSphere!.radius * mesh.matrixWorld.getMaxScaleOnAxis(); };
 /** The middles and tops of what casts, five numbers each: x, z, foot, top, reach. */
 export function placesOf(parts: readonly Pick<Part, 'mesh'>[]): number[] {
   const out: number[] = [], seen = new Set<THREE.Mesh>(), put = (m: THREE.Matrix4) => { const { center: c, radius: r } = ball.applyMatrix4(m); if (r > 0 && Number.isFinite(c.x + c.y + c.z + r)) out.push(c.x, c.z, c.y - r, c.y + r, r); };
@@ -52,18 +56,21 @@ export function placesOf(parts: readonly Pick<Part, 'mesh'>[]): number[] {
       }
       continue;
     }
-    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-    ball.copy(mesh.geometry.boundingSphere!); put(mesh.matrixWorld);
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const { min, max } = bounds.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld); if (max.x >= min.x) out.push((min.x + max.x) / 2, (min.z + max.z) / 2, min.y, max.y, Math.max(max.x - min.x, max.z - min.z) / 2);
   }
   return out;
 }
 /** Where a world is built: the box round what casts there, but for a few strays far out. `was`, the last one, stays while it holds
  *  what the new one does and isn't much too wide. null: nothing casts, or it is spread wider than one map can show. */
 export function builtBox(places: readonly number[], was: Box | null = null): Box | null {
-  const n = places.length / 5; if (!n) return null;
-  const side = (k: number) => { const v = Array.from({ length: n }, (_, i) => places[i * 5 + k]).sort((a, b) => a - b), cut = Math.floor(n * STRAY); return [v[cut], v[n - 1 - cut]] as const; };
-  const [x0, x1] = side(0), [z0, z1] = side(1); let foot = Infinity, top = -Infinity, reach = 0;
-  for (let i = 0; i < places.length; i += 5) { const [x, z, y0, y1, r] = places.slice(i, i + 5); if (x < x0 || x > x1 || z < z0 || z > z1) continue; foot = Math.min(foot, y0); top = Math.max(top, y1); if (r < WIDEST / 8) reach = Math.max(reach, x0 + r - x, x + r - x1, z0 + r - z, z + r - z1); }
+  const n = places.length / 5, sorted = [0, 1].map((k) => Array.from({ length: n }, (_, i) => places[i * 5 + k]).sort((a, b) => a - b)); if (!n) return null;
+  for (const stray of STRAYS) { const box = boxOf(places, sorted, Math.floor(n * stray), was); if (box) return box; }
+  return null;
+}
+function boxOf(places: readonly number[], sorted: readonly number[][], cut: number, was: Box | null): Box | null {
+  const [[x0, x1], [z0, z1]] = sorted.map((v) => [v[cut], v[v.length - 1 - cut]]); let foot = Infinity, top = -Infinity, reach = 0;
+  for (let i = 0; i < places.length; i += 5) { const x = places[i], z = places[i + 1], y0 = places[i + 2], y1 = places[i + 3], r = places[i + 4]; if (x < x0 || x > x1 || z < z0 || z > z1) continue; foot = Math.min(foot, y0); top = Math.max(top, y1); if (r < WIDEST / 8) reach = Math.max(reach, x0 + r - x, x + r - x1, z0 + r - z, z + r - z1); }
   const out = BORDER + reach, low = (v: number) => Math.floor((v - out) / STEP) * STEP, high = (v: number) => Math.ceil((v + out) / STEP) * STEP;
   const box: Box = [low(x0), Math.floor(foot), low(z0), high(x1), Math.ceil(top), high(z1)], area = (b: Box) => (b[3] - b[0]) * (b[5] - b[2]);
   if (Math.max(box[3] - box[0], box[5] - box[2]) > WIDEST) return null;
@@ -118,7 +125,7 @@ export class TownSun implements TownShadow {
       const l = this.spare ??= mapLight(...TOWN_MAP, 'sun (the town)'); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(TOWN_MAP[0] * TOWN_MAP[1] * 3 * (this.shown ? 2 : 1) / 1e6);
       this.drawnFor.copy(this.now); this.round = this.parts; this.roundBox = this.box; this.at = 0; this.stale = false;
     }
-    this.hurry = atOnce ? Infinity : !this.shown ? HURRY : Math.min(HURRY, Math.max(1, behind / turn - 1));
+    this.hurry = atOnce ? Infinity : behind > JUMP ? HURRY : 1;
   }
   private gather(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
     const from = performance.now(); this.changed = false; this.gathered = now;
@@ -126,7 +133,7 @@ export class TownSun implements TownShadow {
     const hook = top.getObjectByName('shadow-proxy hook') as THREE.Mesh | undefined, ask = (h: 'onBeforeShadow' | 'onBeforeRender') => (hook?.[h] as ((r: THREE.WebGLRenderer) => void) | undefined)?.(this.renderer);
     ask('onBeforeShadow'); const parts: Part[] = [], all = new Set<THREE.Mesh>();
     for (const p of castersOf(this.things.gather(top, roots, now), PORTION)) {
-      if (isMany(p.mesh) && !countOf(p.mesh)) continue;
+      if (isMany(p.mesh) ? !countOf(p.mesh) : reachOf(p.mesh) < LEAST) continue;
       // a copy on its way is in the sun's own map, not in this one
       const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); all.add(p.mesh); if (side === 'out') continue;
       if (side === 'in') parts.push(p); else if (side.in.length) parts.push({ ...p, sides: side });
