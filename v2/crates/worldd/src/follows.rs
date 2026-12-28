@@ -629,16 +629,15 @@ pub fn parts_nobody(
     verdict(&parted.collect::<Vec<_>>(), "")
 }
 
-/// Those of `found`, and of who is [`parted`], that may not stay, each with why none of `openers` lets it: one that would be shut in may, when it
+/// Those of `found`, who is [`parted`] among them, that may not stay, each with why none of `openers` lets it: one that would be shut in may, when it
 /// walks to where such an act is done with the way shut and `opens` lets it do it.
 fn stuck<'a>(
-    mut found: Vec<Unsafe>,
+    found: Vec<Unsafe>,
     bodies: &[Who],
     (guard, locks): (&dyn Fn(Id) -> Option<&'a Guard>, &Arc<Locks>),
     openers: &Openers,
     opens: &dyn Fn(Id, &Opener) -> Result<(), String>,
 ) -> Vec<(Unsafe, Option<String>)> {
-    found.extend(parted(bodies, guard));
     let mut stuck = Vec::new();
     for u in found {
         let who = bodies.iter().find(|w| w.soul == u.soul);
@@ -696,15 +695,34 @@ pub struct Judged {
 
 /// Off the clock: refused for the first of `found` that is stuck however the acts that open it again stand to it.
 pub fn stays(
-    found: Vec<Unsafe>,
+    mut found: Vec<Unsafe>,
     bodies: &[Who],
     (guard, by_class): (&Guard, &BTreeMap<Size, Guard>),
     (classes, locks): (&BTreeMap<Id, Size>, &Arc<Locks>),
     openers: &Openers,
 ) -> R<()> {
     let of = |body| of_class(guard, by_class, classes, body);
+    found.extend(parted(bodies, &of));
+    for (g, w) in asks_ways(&found, bodies, &of, openers) {
+        g.finds_ways(w, locks);
+    }
     let stuck = stuck(found, bodies, (&of, locks), openers, &|_, _| Ok(()));
     verdict(&stuck, &openers.thing)
+}
+
+/// Who of `found` is asked whether it gets to where it is opened again, each with its guard.
+fn asks_ways<'a, 'b>(
+    found: &[Unsafe],
+    bodies: &'b [Who],
+    guard: &dyn Fn(Id) -> Option<&'a Guard>,
+    openers: &Openers,
+) -> Vec<(&'a Guard, &'b Who)> {
+    if openers.acts.iter().all(|o| o.at.is_empty()) {
+        return Vec::new();
+    }
+    let cut = found.iter().filter(|u| u.name == CUTS_OFF);
+    let who = cut.filter_map(|u| bodies.iter().find(|w| w.soul == u.soul));
+    who.filter_map(|w| Some((guard(w.body)?, w))).collect()
 }
 
 /// The guard that judges `body`.
@@ -762,7 +780,9 @@ impl Judged {
         }))
     }
 
-    /// The same for the bodies as they stand now, and whether those it would shut in may open it (`opens`).
+    /// The same for the bodies as they stand now, and whether those it would shut in may open it (`opens`). Lookups only:
+    /// where a door was locked or undone since, or one with other keys came in, it is judged again off the clock
+    /// (`prepared_again`).
     pub fn still(
         &self,
         b: &crate::bodies::Bodies,
@@ -771,12 +791,21 @@ impl Judged {
         let bodies = buildsafe::judged(self.souls.clone(), &buildsafe::moving(b));
         let classes = b.classes();
         let found = safety::judge_by_class(&self.guard, &self.by_class, &classes, &bodies);
-        let found = found.map_err(|u| Refusal {
+        let mut found = found.map_err(|u| Refusal {
             name: safety::CLASS_UNCHECKED,
             detail: u.to_string(),
         })?;
         let of = |body| of_class(&self.guard, &self.by_class, &classes, body);
-        let stuck = stuck(found, &bodies, (&of, &b.town.locks), &self.openers, opens);
+        let locks = &b.town.locks;
+        found.extend(parted(&bodies, &of));
+        let asked = asks_ways(&found, &bodies, &of, &self.openers);
+        if asked.iter().any(|(g, w)| !g.has_ways(w, locks)) {
+            return Err(Refusal {
+                name: "edit.stale",
+                detail: "who is inside, or which doors are locked, changed each time it was looked at; nothing changed; next: ask again".into(),
+            });
+        }
+        let stuck = stuck(found, &bodies, (&of, locks), &self.openers, opens);
         verdict(&stuck, &self.openers.thing)
     }
 }

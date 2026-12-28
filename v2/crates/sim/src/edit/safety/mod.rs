@@ -160,9 +160,9 @@ struct Sides {
     /// What [`Guard::parts_off`] and [`Guard::walks_to`] found for a part of the ground: many bodies share one, and the
     /// commit tick asks again for those that the check asked for.
     lost: Found<(Mask, Vec<u32>, Vec<u32>)>,
-    walks: Found<((Mask, Doors), Vec<u32>, [i64; 3], i64)>,
+    walks: Found<Way>,
     /// The ground after the change as a body walks it, by its abilities and the locked doors it may undo.
-    past: Found<(Mask, Doors), Arc<Past>>,
+    past: Found<Able, Arc<Past>>,
     /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
     /// places' stand points are judged ([`Guard::stand_blocked`]).
     near: BTreeSet<Id>,
@@ -184,6 +184,12 @@ struct Found<K, V = bool>(Mutex<BTreeMap<K, V>>);
 /// The locked doors, each with whether a body may undo it.
 type Doors = Vec<(Id, bool)>;
 
+/// What a body gets by: its abilities, and the doors locked just then.
+type Able = (Mask, Doors);
+
+/// A way that is asked for: whose, from which parts, to where, and how near to it.
+type Way = (Able, Vec<u32>, [i64; 3], i64);
+
 impl<K, V> Default for Found<K, V> {
     fn default() -> Self {
         Found(Mutex::new(BTreeMap::new()))
@@ -199,6 +205,26 @@ impl<K: Ord, V: Clone> Found<K, V> {
         let said = find(&ask);
         all.insert(ask, said.clone());
         said
+    }
+
+    fn has(&self, ask: &K) -> bool {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.contains_key(ask)
+    }
+}
+
+/// What `w` gets by, as `locks` stand.
+fn able(w: &Who, locks: &Locks) -> Able {
+    let doors = locks.0.iter();
+    let doors = doors.map(|(d, l)| (*d, l.keys.contains(&w.body)));
+    (w.has & ALL, doors.collect())
+}
+
+impl Sides {
+    /// The ground after the change as `w` gets about on it past the doors that `locks` shut to it.
+    fn past(&self, w: &Who, locks: &Arc<Locks>) -> Arc<Past> {
+        let find = |by: &Able| Arc::new(self.after.map.past(by.0, (w.body, locks)));
+        self.past.get(able(w, locks), find)
     }
 }
 
@@ -1066,20 +1092,31 @@ impl Guard {
         Some(s.after.out(spot, has))
     }
 
+    /// Finds which ground is joined for body `w` past the doors that `locks` shut to it, off the clock: a look at the whole
+    /// map, once for all with its abilities and keys.
+    pub fn finds_ways(&self, w: &Who, locks: &Arc<Locks>) {
+        if let Some(s) = self.sides.as_ref() {
+            s.past(w, locks);
+        }
+    }
+
+    /// Whether that was found, or there is nothing to find: else a door was locked or undone since, or who has other keys
+    /// came.
+    pub fn has_ways(&self, w: &Who, locks: &Arc<Locks>) -> bool {
+        let found = |s: &Sides| s.past.has(&able(w, locks));
+        self.sides.as_ref().is_none_or(found)
+    }
+
     /// Whether body `w`, from where it is or rises to, may walk to within `near` mm (across the ground) of `at` (µm, the
     /// open ground's frame) once the change is made, where a hand gets to it from the ground: through no door that `locks`
     /// shut to it, and wherever else it goes first, as it goes out by such a one and not in again. Lookups
-    /// only, but for the first body with its abilities and keys.
+    /// only, once [`Guard::finds_ways`] was asked for it.
     pub fn walks_to(&self, w: &Who, at: Vec3, near: i64, locks: &Arc<Locks>) -> bool {
         let Some(s) = self.sides.as_ref() else {
             return false;
         };
-        let map = &s.after.map;
-        let doors = locks.0.iter();
-        let doors = doors.map(|(d, l)| (*d, l.keys.contains(&w.body))).collect();
-        let by = (w.has & ALL, doors);
-        let find = |_: &(Mask, Doors)| Arc::new(map.past(w.has & ALL, (w.body, locks)));
-        let past = s.past.get(by.clone(), find);
+        let (map, by) = (&s.after.map, able(w, locks));
+        let past = s.past(w, locks);
         let on = s.after.pieces_of(&s.places, &s.rises, w);
         let comes = past.comes_to(on.iter().map(|q| past.part[*q as usize]));
         let is_near = |q: u32| {
@@ -1098,7 +1135,12 @@ impl Guard {
             (-HAND_LOW * 1000..=HAND_HIGH * 1000).contains(&(p.y - foot))
                 && map.off_piece(q, [p.x / 1000, p.z / 1000]) <= near
         };
-        let ask = (by, comes.iter().copied().collect(), [at.x, at.y, at.z], near);
+        let ask = (
+            by,
+            comes.iter().copied().collect(),
+            [at.x, at.y, at.z],
+            near,
+        );
         s.walks.get(ask, |_| {
             // A body that would be shut in has few pieces left to it.
             let theirs = (past.part.iter().zip(0..)).filter(|(p, _)| comes.contains(p));
