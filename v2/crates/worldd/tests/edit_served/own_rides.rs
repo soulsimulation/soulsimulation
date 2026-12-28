@@ -1,4 +1,4 @@
-//! #11169, served: a ride whose kind a creator defined in the running world carries people as the library's do: it goes
+//! #11606, served: a ride whose kind a creator defined in the running world carries people as the library's do: it goes
 //! by itself, they get on where it stands and off where it stands again, also after a restart while somebody is on it.
 //! A bench of the same shape whose kind says no `ride` stays where it is and is got off at any time.
 
