@@ -2601,7 +2601,7 @@ mod tests {
             ),
             (
                 r#"{"change": "sett", "field": "lit", "to": true, "event": "lit"}"#,
-                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, reparent,",
+                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, add, draw,",
             ),
             (
                 r#"{"chnage": "set", "field": "lit", "to": true, "event": "lit"}"#,

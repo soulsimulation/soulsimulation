@@ -90,7 +90,7 @@ fn walks(w: &mut Laid, who: Id, at: i64, s: i64, to: Vec3) {
         .expect("walked");
 }
 
-/// A fountain that runs while somebody is within 2 m, and 4 s longer.
+/// A fountain that runs while somebody is within 2 m, and 8 s longer.
 fn fountain() -> Json {
     let state = [flag("running", N), flag("visited", N + 1)].join(", ");
     let more = r#""forms": { "falls_silent": { "who": "world", "starts": "timer", "steps": [],
@@ -102,11 +102,11 @@ fn fountain() -> Json {
             { "change": "set", "field": "visited", "to": true }] },
         "is_left": { "when": { "on": "body_left", "within_mm": 2000 },
           "do": [{ "change": "set", "field": "visited", "to": false },
-            { "change": "timer", "form": "falls_silent", "after_us": 4000000 }] } }"#;
+            { "change": "timer", "form": "falls_silent", "after_us": 8000000 }] } }"#;
     kinds_with(vec![entry(PEGS, &state, more)])
 }
 
-/// The fountain wakes as somebody comes near and sleeps 4 s after the last one has gone, also when the world is started
+/// The fountain wakes as somebody comes near and sleeps 8 s after the last one has gone, also when the world is started
 /// again in between; one who comes back meanwhile keeps it awake; and it wakes once for two who come.
 #[test]
 fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_gone() {
@@ -115,7 +115,7 @@ fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_
         Mem::with(Vec::new()),
         fountain(),
     );
-    let (near, off) = (spot(-100_000, 3_500_000), spot(-100_000, 1_000_000));
+    let (near, off) = (spot(-100_000, 3_500_000), stands()[0]);
     let mut w = served(&made, &store, &kinds);
     ran_to(&w, 10);
     let (runs, visited) = (N, N + 1);
@@ -123,30 +123,30 @@ fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_
     assert_eq!(has(&w), (0, 0), "both stand 2.8 m off");
     walks(&mut w, w1(), 11, 5, near);
     assert_eq!(has(&w), (1, 1), "awake");
-    walks(&mut w, w1(), 120, 3, off);
+    walks(&mut w, w1(), 120, 5, off);
     assert_eq!(has(&w), (1, 0), "left, and still running");
-    // Back before the 4 s are over, and gone again later.
-    walks(&mut w, w1(), 181, 4, near);
+    // Back before the 8 s are over, and gone again later.
+    walks(&mut w, w1(), 221, 5, near);
     ran_to(&w, 500);
     assert_eq!(has(&w), (1, 1), "somebody is there: it goes on");
-    walks(&mut w, w1(), 501, 3, off);
-    assert_eq!(w.now().tree().timers_on(pegs()).count(), 1, "4 s to go");
+    walks(&mut w, w1(), 501, 5, off);
+    assert_eq!(w.now().tree().timers_on(pegs()).count(), 1, "8 s to go");
     let sent = w.sent;
     w.run.stop();
 
     let mut w = served(&made, &store, &kinds);
     w.sent = sent;
-    ran_to(&w, 700);
+    ran_to(&w, 800);
     assert_eq!(has(&w), (0, 0), "asleep, over a restart");
     // The world stops while somebody is there, and starts with nobody near.
-    walks(&mut w, w1(), 701, 5, near);
-    walks(&mut w, w2(), 801, 5, spot(400_000, 3_600_000));
+    walks(&mut w, w1(), 801, 5, near);
+    walks(&mut w, w2(), 902, 5, spot(400_000, 3_600_000));
     assert_eq!(has(&w), (1, 1), "awake again");
     let woke = written(&w, pegs(), runs).into_iter().filter(|v| *v == 1);
     assert_eq!(woke.count(), 2, "once for each time");
     w.run.stop();
     let w = served(&made, &store, &kinds);
-    ran_to(&w, 1_000);
+    ran_to(&w, 1_200);
     assert_eq!(has(&w), (0, 0), "nobody was there at the start");
     w.run.stop();
 }
