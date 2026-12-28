@@ -94,3 +94,24 @@ test('a world time past 2^53 microseconds is read as a big integer', () => {
 test('a timed field passes the page hook as its three numbers, untouched', () => {
   assert.deepEqual(declaredState({ level: { value: 0, per_s: 16, set_us: 5000000 } }, { level: 'permille' }), { level: { value: 0, per_s: 16, set_us: 5000000 } });
 });
+
+test("a row touches only its own thing's parts, whatever the part is called", () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'];
+  const kept = [Object.prototype, Object, Object.prototype.toString, Object.prototype.hasOwnProperty] as object[];
+  const before = kept.map((o) => Object.getOwnPropertyNames(o).sort());
+  try {
+    for (const name of names) {
+      const table = [
+        { part: name, do: 'show', field: 'on', at: { true: 1, false: 0 } }, { part: name, do: 'rotate', axis: 'y', field: 'turn', range: [0, 90000], to: [0, 90000] },
+        { do: 'pick', field: 'form', at: { a: name, b: 'leaf' } },
+      ] as LookRow[];
+      looks({ table, state: { on: false, turn: 90000, form: 'b' } });
+      assert.deepEqual(kept.map((o) => Object.getOwnPropertyNames(o).sort()), before, name);
+      assert.deepEqual(looks({ table: [{ part: 'lid', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: true } }), { lid: { show: true } });
+    }
+    const drawn = looks({ table: [{ part: 'constructor', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: false } });
+    assert.deepEqual(Object.entries(drawn), [['constructor', { show: false }]]);
+  } finally {
+    kept.forEach((o, i) => { for (const k of Object.getOwnPropertyNames(o)) if (!before[i].includes(k)) Reflect.deleteProperty(o, k); });
+  }
+});
