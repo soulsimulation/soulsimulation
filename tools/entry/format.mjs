@@ -171,7 +171,7 @@ export const GRIP_CLEAR_MM = 150;
 export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
 export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
 // #10471: the lengths of a drawn shape (`looks.shape`), whole mm whose names don't say so, and its stretch in permille.
-export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row'];
+export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row', 'w'];
 export const DRAWN_SCALE_MOST = 10_000;
 /** The part of an entry that what is named `key` is in, given the part around it: as `Under::named` in the world. */
 export const partOf = (part, key) => part === 'whole' ? (OWN_SECTIONS.includes(key) ? 'own' : key === 'looks' ? 'looks' : 'other')

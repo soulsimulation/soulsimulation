@@ -41,6 +41,9 @@ export type MeshBuilder = {
   /** For a `world` builder whose things have no path and no area: what its picture reads of the ground, when that is less than
    *  all of it. `edge`: the tiles along the world's edge; `none`: no height at all. A change elsewhere does not build it again. */
   ground?: 'edge' | 'none';
+  /** For a builder whose pictures also show where things meet (a corner, a mouth): the model's things that meet one of
+   *  `things`, records of now or of before. They are drawn again when one of those comes, goes or changes. */
+  joined?(model: WorldModel, things: readonly Entity[]): Entity[];
   /** #7047: the same picture in steps, for a builder whose one thing can be seconds of work (a wide draped area): each
    *  `yield` is a point where the page may hand the main thread back. `build` is these steps run to the end. */
   buildSteps?(ctx: MeshCtx): Generator<void, THREE.Object3D | null>;

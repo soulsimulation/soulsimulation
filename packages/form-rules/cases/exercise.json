@@ -1497,7 +1497,7 @@
       }
     },
     {
-      "name": "take_apart_2kg_dumbbell_here_parts_out",
+      "name": "take_apart_2kg_dumbbell_in_hand_parts_out",
       "act": {
         "this": "t1",
         "form": "take_apart_2kg",
@@ -1511,8 +1511,7 @@
           "room": {
             "loose": [
               "b1",
-              "t1",
-              "d1"
+              "t1"
             ]
           },
           "t1": {
@@ -1527,9 +1526,19 @@
           },
           "b1": {
             "hands": {
-              "left": null,
+              "left": "d1",
               "right": null
-            }
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -1601,65 +1610,7 @@
       }
     },
     {
-      "name": "take_apart_2kg_both_hands_full",
-      "act": {
-        "this": "t1",
-        "form": "take_apart_2kg",
-        "args": {
-          "dumbbell": "d1"
-        }
-      },
-      "state": {
-        "actor": "b1",
-        "nodes": {
-          "room": {
-            "loose": [
-              "b1",
-              "t1",
-              "d1"
-            ]
-          },
-          "t1": {
-            "kind": "eden:dumbbell_kit",
-            "fields": {
-              "handles": 0,
-              "plates": 4
-            }
-          },
-          "d1": {
-            "kind": "eden:dumbbell_2kg"
-          },
-          "b1": {
-            "hands": {
-              "left": "x1",
-              "right": "x2"
-            }
-          },
-          "x1": {
-            "kind": "eden:carry_weight"
-          },
-          "x2": {
-            "kind": "eden:carry_weight"
-          }
-        }
-      },
-      "asker": {
-        "sees": [
-          "public"
-        ]
-      },
-      "expect": {
-        "verdict": "no",
-        "reason": "no_free_hand",
-        "need": 1,
-        "detail": {},
-        "fix": {
-          "step": "put"
-        }
-      }
-    },
-    {
-      "name": "take_apart_2kg_dumbbell_elsewhere",
+      "name": "take_apart_2kg_other_hand_full",
       "act": {
         "this": "t1",
         "form": "take_apart_2kg",
@@ -1676,11 +1627,6 @@
               "t1"
             ]
           },
-          "yard": {
-            "loose": [
-              "d1"
-            ]
-          },
           "t1": {
             "kind": "eden:dumbbell_kit",
             "fields": {
@@ -1693,9 +1639,22 @@
           },
           "b1": {
             "hands": {
-              "left": null,
-              "right": null
-            }
+              "left": "d1",
+              "right": "x2"
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          },
+          "x2": {
+            "kind": "eden:carry_weight"
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -1705,23 +1664,14 @@
         ]
       },
       "expect": {
-        "verdict": "no",
-        "reason": "out_of_reach",
-        "need": 2,
-        "detail": {
-          "thing": "d1"
-        },
-        "fix": {
-          "step": "walk_to",
-          "thing": "d1"
-        }
+        "verdict": "yes"
       }
     },
     {
-      "name": "take_apart_6kg_dumbbell_here_parts_out",
+      "name": "take_apart_2kg_dumbbell_on_the_ground",
       "act": {
         "this": "t1",
-        "form": "take_apart_6kg",
+        "form": "take_apart_2kg",
         "args": {
           "dumbbell": "d1"
         }
@@ -1740,6 +1690,70 @@
             "kind": "eden:dumbbell_kit",
             "fields": {
               "handles": 0,
+              "plates": 4
+            }
+          },
+          "d1": {
+            "kind": "eden:dumbbell_2kg"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_held",
+        "need": 1,
+        "detail": {
+          "thing": "d1"
+        },
+        "fix": {
+          "step": "take",
+          "thing": "d1"
+        }
+      }
+    },
+    {
+      "name": "take_apart_6kg_dumbbell_in_hand_parts_out",
+      "act": {
+        "this": "t1",
+        "form": "take_apart_6kg",
+        "args": {
+          "dumbbell": "d1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:dumbbell_kit",
+            "fields": {
+              "handles": 0,
               "plates": 2
             }
           },
@@ -1748,9 +1762,19 @@
           },
           "b1": {
             "hands": {
-              "left": null,
+              "left": "d1",
               "right": null
-            }
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -1878,65 +1902,7 @@
       }
     },
     {
-      "name": "take_apart_6kg_both_hands_full",
-      "act": {
-        "this": "t1",
-        "form": "take_apart_6kg",
-        "args": {
-          "dumbbell": "d1"
-        }
-      },
-      "state": {
-        "actor": "b1",
-        "nodes": {
-          "room": {
-            "loose": [
-              "b1",
-              "t1",
-              "d1"
-            ]
-          },
-          "t1": {
-            "kind": "eden:dumbbell_kit",
-            "fields": {
-              "handles": 0,
-              "plates": 2
-            }
-          },
-          "d1": {
-            "kind": "eden:dumbbell_6kg"
-          },
-          "b1": {
-            "hands": {
-              "left": "x1",
-              "right": "x2"
-            }
-          },
-          "x1": {
-            "kind": "eden:carry_weight"
-          },
-          "x2": {
-            "kind": "eden:carry_weight"
-          }
-        }
-      },
-      "asker": {
-        "sees": [
-          "public"
-        ]
-      },
-      "expect": {
-        "verdict": "no",
-        "reason": "no_free_hand",
-        "need": 2,
-        "detail": {},
-        "fix": {
-          "step": "put"
-        }
-      }
-    },
-    {
-      "name": "take_apart_6kg_dumbbell_elsewhere",
+      "name": "take_apart_6kg_other_hand_full",
       "act": {
         "this": "t1",
         "form": "take_apart_6kg",
@@ -1953,11 +1919,6 @@
               "t1"
             ]
           },
-          "yard": {
-            "loose": [
-              "d1"
-            ]
-          },
           "t1": {
             "kind": "eden:dumbbell_kit",
             "fields": {
@@ -1970,9 +1931,22 @@
           },
           "b1": {
             "hands": {
-              "left": null,
-              "right": null
-            }
+              "left": "d1",
+              "right": "x2"
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          },
+          "x2": {
+            "kind": "eden:carry_weight"
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -1982,23 +1956,14 @@
         ]
       },
       "expect": {
-        "verdict": "no",
-        "reason": "out_of_reach",
-        "need": 3,
-        "detail": {
-          "thing": "d1"
-        },
-        "fix": {
-          "step": "walk_to",
-          "thing": "d1"
-        }
+        "verdict": "yes"
       }
     },
     {
-      "name": "take_apart_10kg_dumbbell_here_parts_out",
+      "name": "take_apart_6kg_dumbbell_on_the_ground",
       "act": {
         "this": "t1",
-        "form": "take_apart_10kg",
+        "form": "take_apart_6kg",
         "args": {
           "dumbbell": "d1"
         }
@@ -2017,6 +1982,70 @@
             "kind": "eden:dumbbell_kit",
             "fields": {
               "handles": 0,
+              "plates": 2
+            }
+          },
+          "d1": {
+            "kind": "eden:dumbbell_6kg"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_held",
+        "need": 2,
+        "detail": {
+          "thing": "d1"
+        },
+        "fix": {
+          "step": "take",
+          "thing": "d1"
+        }
+      }
+    },
+    {
+      "name": "take_apart_10kg_dumbbell_in_hand_parts_out",
+      "act": {
+        "this": "t1",
+        "form": "take_apart_10kg",
+        "args": {
+          "dumbbell": "d1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:dumbbell_kit",
+            "fields": {
+              "handles": 0,
               "plates": 0
             }
           },
@@ -2025,9 +2054,19 @@
           },
           "b1": {
             "hands": {
-              "left": null,
+              "left": "d1",
               "right": null
-            }
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -2155,7 +2194,65 @@
       }
     },
     {
-      "name": "take_apart_10kg_both_hands_full",
+      "name": "take_apart_10kg_other_hand_full",
+      "act": {
+        "this": "t1",
+        "form": "take_apart_10kg",
+        "args": {
+          "dumbbell": "d1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:dumbbell_kit",
+            "fields": {
+              "handles": 0,
+              "plates": 0
+            }
+          },
+          "d1": {
+            "kind": "eden:dumbbell_10kg"
+          },
+          "b1": {
+            "hands": {
+              "left": "d1",
+              "right": "x2"
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          },
+          "x2": {
+            "kind": "eden:carry_weight"
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "take_apart_10kg_dumbbell_on_the_ground",
       "act": {
         "this": "t1",
         "form": "take_apart_10kg",
@@ -2185,71 +2282,19 @@
           },
           "b1": {
             "hands": {
-              "left": "x1",
-              "right": "x2"
-            }
-          },
-          "x1": {
-            "kind": "eden:carry_weight"
-          },
-          "x2": {
-            "kind": "eden:carry_weight"
-          }
-        }
-      },
-      "asker": {
-        "sees": [
-          "public"
-        ]
-      },
-      "expect": {
-        "verdict": "no",
-        "reason": "no_free_hand",
-        "need": 2,
-        "detail": {},
-        "fix": {
-          "step": "put"
-        }
-      }
-    },
-    {
-      "name": "take_apart_10kg_dumbbell_elsewhere",
-      "act": {
-        "this": "t1",
-        "form": "take_apart_10kg",
-        "args": {
-          "dumbbell": "d1"
-        }
-      },
-      "state": {
-        "actor": "b1",
-        "nodes": {
-          "room": {
-            "loose": [
-              "b1",
-              "t1"
-            ]
-          },
-          "yard": {
-            "loose": [
-              "d1"
-            ]
-          },
-          "t1": {
-            "kind": "eden:dumbbell_kit",
-            "fields": {
-              "handles": 0,
-              "plates": 0
-            }
-          },
-          "d1": {
-            "kind": "eden:dumbbell_10kg"
-          },
-          "b1": {
-            "hands": {
               "left": null,
               "right": null
-            }
+            },
+            "effector_mm": [
+              0,
+              150,
+              250
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
           }
         }
       },
@@ -2260,13 +2305,13 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "out_of_reach",
-        "need": 3,
+        "reason": "not_held",
+        "need": 2,
         "detail": {
           "thing": "d1"
         },
         "fix": {
-          "step": "walk_to",
+          "step": "take",
           "thing": "d1"
         }
       }
