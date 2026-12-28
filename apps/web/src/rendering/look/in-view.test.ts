@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { EntityInstancer } from '../../EntityInstancer.ts';
 import { ScatterPools } from '../../ScatterPools.ts';
 import { InView, inView } from './in-view.ts';
+import { undrawn } from './grown-plants.ts';
+import { sortScene } from './ground-light.ts';
+import { standsIn } from '../newly-come.ts';
 import type { LookFrameContext } from './registry.ts';
 
 const bush = (material: THREE.Material = new THREE.MeshStandardMaterial()) => { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), material); m.castShadow = true; g.add(m); return g; };
@@ -18,17 +21,18 @@ function town(material?: THREE.Material) {
 }
 const placesOf = (m: THREE.InstancedMesh) => Array.from({ length: m.count }, (_, i) => { const at = new THREE.Matrix4(); m.getMatrixAt(i, at); return at; });
 /** What one picture draws, as three does it: the shadows' pass first, by the light's own view, then what the camera's view keeps. */
-function draw(scene: THREE.Scene, camera: THREE.Camera) {
+function draw(scene: THREE.Scene, camera: THREE.Camera, leftOut = false) {
+  const info = { render: { calls: 0 } }, renderer = { info } as unknown as THREE.WebGLRenderer;
   scene.updateMatrixWorld(true); const all: THREE.InstancedMesh[] = [], shadow: THREE.Matrix4[] = [], picture: THREE.Matrix4[] = []; let draws = 0;
   scene.traverseVisible((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) all.push(o as THREE.InstancedMesh); });
   const seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), listed = all.filter((o) => !o.frustumCulled || seen.intersectsObject(o));
   for (const o of all) if (o.castShadow) { o.onBeforeShadow(null!, o as unknown as THREE.Scene, camera, camera, o.geometry, o.material as THREE.Material, null!); shadow.push(...placesOf(o)); }
-  for (const o of listed) { o.onBeforeRender(null!, scene, camera, o.geometry, o.material as THREE.Material, null!); picture.push(...placesOf(o)); draws += o.count ? 1 : 0; o.onAfterRender(null!, scene, camera, o.geometry, o.material as THREE.Material, null!); }
+  for (const o of listed) { o.onBeforeRender(renderer, scene, camera, o.geometry, o.material as THREE.Material, null!); picture.push(...placesOf(o)); draws += o.count ? 1 : 0; if (!leftOut) info.render.calls += o.count ? 1 : 0; o.onAfterRender(renderer, scene, camera, o.geometry, o.material as THREE.Material, null!); }
   return { shadow, picture, draws };
 }
 const inPicture = (places: THREE.Matrix4[], camera: THREE.Camera, reach = 1) => {
   const seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  return places.filter((m) => seen.intersectsSphere(new THREE.Sphere(new THREE.Vector3().setFromMatrixPosition(m), reach))).map((m) => m.elements.join()).sort();
+  return places.filter((m) => m.determinant() !== 0 && seen.intersectsSphere(new THREE.Sphere(new THREE.Vector3().setFromMatrixPosition(m), reach))).map((m) => m.elements.join()).sort();
 };
 
 test('the first picture draws a lot whole; from the next one on only the copies in view, in one draw', () => {
@@ -59,6 +63,7 @@ test('wherever the camera goes and turns, nothing in view is missing', () => {
 test('a camera that left since the choice, without a frame of the look, sees the lot whole', () => {
   const t = town(); for (let i = 0; i < 2; i++) { t.frame(); draw(t.scene, t.camera); } t.camera.rotation.y = Math.PI; t.camera.updateMatrixWorld(true);
   assert.equal(draw(t.scene, t.camera).picture.length, RING);
+  const o = town(); for (let i = 0; i < 2; i++) { o.frame(); draw(o.scene, o.camera); } o.frame(); o.lot().setMatrixAt(20, new THREE.Matrix4().setPosition(0, 0, -20)); o.lot().instanceMatrix.needsUpdate = true; assert.equal(draw(o.scene, o.camera).picture.length, RING, 'so too when a copy moved since');
 });
 test('a copy that is moved into view, taken away or put there is right in the same picture, also when the lot grows', () => {
   const t = town(); for (let i = 0; i < 2; i++) { t.frame(); draw(t.scene, t.camera); } const ahead = () => { t.frame(); return inPicture(draw(t.scene, t.camera).picture, t.camera).length; }, was = ahead();
@@ -87,4 +92,45 @@ test('a world without such groups is not gone through every frame; a group that 
   const pools = new ScatterPools(), own = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial(), RING); for (let i = 0; i < RING; i++) own.setMatrixAt(i, new THREE.Matrix4().setPosition(spot(i)));
   pools.add('scrub', own); scene.add(pools.group); const beside = () => scene.children.find((o) => o.name === 'copies in view')!.children.length;
   for (let i = 0; i < 60; i++) frame(); assert.equal(beside(), 1); pools.group.removeFromParent(); frame(); assert.equal(beside(), 0);
+});
+const second = (t: ReturnType<typeof town>) => t.view.group.children[0] as THREE.InstancedMesh, going = (material?: THREE.Material) => { const t = town(material); for (let i = 0; i < 2; i++) { t.frame(); draw(t.scene, t.camera); } assert.equal(second(t).visible, true); return t; };
+test('a lot that was left out of the picture, its program not ready, has not been drawn: nobody waits for that program because of the second one', () => {
+  const t = town(); for (let i = 0; i < 3; i++) { t.frame(); assert.equal(second(t).visible, false); draw(t.scene, t.camera, true); }
+  t.frame(); assert.equal(draw(t.scene, t.camera).picture.length, RING); t.frame(); assert.ok(draw(t.scene, t.camera).picture.length < RING); assert.equal(standsIn(second(t)), true);
+  const o = town(), above = new THREE.PerspectiveCamera(60, 1, 0.1, 2000); above.position.y = 200; above.lookAt(0, 0, 0); above.updateMatrixWorld(true); o.frame(); draw(o.scene, above); o.frame(); assert.equal(second(o).visible, false, 'another camera\'s picture does not count');
+});
+test('a lot that another drawing stands in for is not drawn beside it; the look goes and it is all there again, in either order', () => {
+  for (const first of ['in view', 'the other']) {
+    const t = going(), lot = t.lot(), back = undrawn(lot); for (let i = 0; i < 2; i++) { t.frame(); assert.equal(draw(t.scene, t.camera).picture.length, 0); }
+    if (first === 'in view') { t.view.dispose(); back(); } else { back(); t.view.dispose(); }
+    assert.equal(draw(t.scene, t.camera).picture.length, RING, first); const again = new InView(); for (let i = 0; i < 2; i++) { again.frame(t.scene, t.camera, [t.inst.group]); draw(t.scene, t.camera); } assert.equal(again.group.children.length, 1); assert.ok(draw(t.scene, t.camera).picture.length < RING, `${first}: and may begin anew`);
+  }
+});
+test('it follows its lot: hidden, or its group, another surface, shape, colour or place', () => {
+  const t = going(), lot = t.lot(), now = () => { t.frame(); return draw(t.scene, t.camera).picture.length; }, few = now();
+  lot.visible = false; assert.equal(now(), 0); lot.visible = true; now(); t.inst.group.visible = false; assert.equal(now(), 0); t.inst.group.visible = true; assert.equal(now(), few);
+  const other = new THREE.MeshStandardMaterial(); lot.material = other; now(); assert.equal(second(t).material, other);
+  lot.geometry = new THREE.SphereGeometry(1, 20, 12); now(); now(); assert.equal(second(t).geometry, lot.geometry);
+  lot.position.x = 500; lot.matrixAutoUpdate = true; t.scene.updateMatrixWorld(true); assert.equal(inPicture(draw(t.scene, t.camera).picture, t.camera).length >= 0, true); t.frame(); assert.equal(second(t).visible, false, 'all of it has gone out of view'); assert.equal(draw(t.scene, t.camera).picture.length, 0);
+});
+test('a colour that changes in place changes in the picture', () => {
+  const scene = new THREE.Scene(), group = new THREE.Group(), view = new InView(), camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000), own = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial(), RING); group.add(own); scene.add(group);
+  const paint = (r: number) => { for (let i = 0; i < RING; i++) own.setColorAt(i, new THREE.Color(r, 0, 0)); own.instanceColor!.needsUpdate = true; }; for (let i = 0; i < RING; i++) own.setMatrixAt(i, new THREE.Matrix4().setPosition(spot(i))); paint(0.25); camera.updateMatrixWorld(true);
+  const red = () => { view.frame(scene, camera, [group]); draw(scene, camera); const c = new THREE.Color(), near = view.group.children[0] as THREE.InstancedMesh; if (!near.instanceColor) return -1; near.getColorAt(0, c); return c.r; }; red(); assert.equal(red(), 0.25); paint(0.75); assert.equal(red(), 0.75);
+});
+test('a lot whose copies are on their way is drawn whole, and nothing is reckoned for it, until it rests', () => {
+  const t = going(), was = t.view.stats.chosen; for (let i = 0; i < 30; i++) { t.inst.set('bush', 'b0', new THREE.Vector3(i * 0.1, 0, -50), 0, 1); t.frame(); assert.equal(draw(t.scene, t.camera).picture.length, RING); }
+  assert.equal(t.view.stats.chosen, was); for (let i = 0; i < 21; i++) t.frame(); assert.ok(draw(t.scene, t.camera).picture.length < RING);
+});
+test('very wide views, turned and rolled as far as a choice holds: nothing is missing at their edge', () => {
+  let a = 7; const next = () => (a = a * 16807 % 2147483647) / 2147483647; const scene = new THREE.Scene(), group = new THREE.Group(), N = 3000, own = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial(), N); group.add(own); scene.add(group);
+  for (let i = 0; i < N; i++) own.setMatrixAt(i, new THREE.Matrix4().setPosition((next() - 0.5) * 300, (next() - 0.5) * 60, (next() - 0.5) * 300)); const all = placesOf(own);
+  for (const [fov, aspect] of [[45, 1.78], [60, 3.56], [110, 3.56]]) { const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 2000), view = new InView(); camera.updateMatrixWorld(true); for (let i = 0; i < 2; i++) { view.frame(scene, camera, [group]); draw(scene, camera); } const chosen = view.stats.chosen;
+    for (let i = 0; i < 40; i++) { const way = new THREE.Vector3(next() - 0.5, next() - 0.5, next() - 0.5).normalize(); camera.quaternion.setFromAxisAngle(way, 5.5 * Math.PI / 180); camera.position.set(next() - 0.5, next() - 0.5, next() - 0.5).setLength(3.9); camera.updateMatrixWorld(true); view.frame(scene, camera, [group]); assert.deepEqual(inPicture(draw(scene, camera).picture, camera, 1.3), inPicture(all, camera, 1.3), `${fov} ${aspect} ${i}`); }
+    assert.equal(view.stats.chosen, chosen, 'one choice for all of them'); assert.ok(view.stats.near < N); view.dispose(); }
+});
+test('it is no thing of the world: whoever asks what stands in the scene, or whether that has changed, passes it by', () => {
+  const t = going(), key = () => sortScene(t.scene).key, was = key(); assert.equal(sortScene(t.scene).left.includes(second(t)), true);
+  for (let i = 0; i < 12; i++) { t.camera.rotation.y += 0.4; t.frame(); draw(t.scene, t.camera); assert.equal(key(), was); }
+  let freed = 0; second(t).addEventListener('dispose' as never, () => { freed++; }); t.view.dispose(); assert.equal(freed, 1);
 });
