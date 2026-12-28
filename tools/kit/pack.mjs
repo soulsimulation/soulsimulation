@@ -47,6 +47,7 @@ export const SHARE = [
   'tools/entry/activity.mjs',
   'tools/entry/own-moves.mjs',             // format.mjs imports it: a kind's own movements (#10933)
   'content/own-moves.json',                // own-moves.mjs reads its limits from it
+  'content/reactions.json',                // and what a thing may begin by itself (#11548)
   'packages/form-rules/placements.json',   // format.mjs reads it
   'packages/form-rules/shapes.json',       // what a page draws of a shape: the client's check of a creator's kind (#11032)
   'packages/form-rules/look-seeded.mjs',   // the varied look a Soul has by itself: the client fills in with it what an owner did not say (#11487)

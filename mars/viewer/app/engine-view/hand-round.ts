@@ -19,7 +19,7 @@ const V = () => new THREE.Vector3(), UP = V().set(0, 1, 0);
 /** The hand's own axes in the wrist's frame: toward the fingers, out of the palm, and toward the thumb (the side of the first
  *  finger's knuckle, seen from the last): by a hand's build, which holds whatever pose the fingers were measured in. */
 type Axes = { ahead: THREE.Vector3; out: THREE.Vector3; thumb: THREE.Vector3 };
-function axesOf(arm: Arm): Axes | null {
+export function axesOf(arm: Arm): Axes | null {
   if (arm.fingers.length !== 16 || arm.thumb.length !== 3) return null;
   const inHand = (o: THREE.Object3D) => arm.hand.worldToLocal(o.getWorldPosition(V())), ahead = arm.palmLocal.clone().normalize();
   const thumb = inHand(arm.fingers[1]).sub(inHand(arm.fingers[13])); thumb.addScaledVector(ahead, -thumb.dot(ahead)).normalize();

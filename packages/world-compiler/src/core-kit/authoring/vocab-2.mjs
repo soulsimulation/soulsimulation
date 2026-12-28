@@ -105,7 +105,7 @@ export default [
     shapes: [lathe([0, 0, 0], [[0.22, 0], [0.22, 0.08], [0.14, 0.13], [0.12, 0.8], [0.16, 0.86], [0, 0.87]], 'stone', { seg: 8 }),
       lathe([0, 0.85, 0], [[0, 0], [0.2, 0.02], [0.27, 0.14], [0.25, 0.15], [0.18, 0.1], [0, 0.09]], 'bowl', { seg: 10 }),
       limb([0, 0.92, -0.18], [0, 1.06, -0.12], 0.02, 'brass', { kind: 'cyl', seg: 6 }), sph([0, 1.06, -0.12], 0.03, 'brass', { seg: 5 }),
-      limb([0, 1.07, -0.1], [0, 1.13, 0.0], 0.014, 'water', { kind: 'cyl', seg: 5, glow: 0.3, when: '@playing' }), limb([0, 1.13, 0.0], [0, 0.96, 0.08], 0.014, 'water', { kind: 'cyl', seg: 5, glow: 0.3, when: '@playing' }),
+      limb([0, 1.07, -0.1], [0, 1.13, 0.0], 0.014, 'water', { kind: 'cyl', seg: 5, when: '@playing' }), limb([0, 1.13, 0.0], [0, 0.96, 0.08], 0.014, 'water', { kind: 'cyl', seg: 5, when: '@playing' }),
       cyl([0, 0.95, 0], 0.18, 0.01, 'water', { seg: 10, when: '@playing' })],
     palette: { stone: C.stone, bowl: '#a39d90', brass: C.brass, water: '#9fd0e0' }, slots: [stand('drink', [0, 0, 0.55], PI)] }),
   vocabDef({ name: 'newspaper-stand', category: 'object.street', synonyms: ['news rack', 'paper stand', 'magazine rack', 'newsstand', 'newspaper rack'],

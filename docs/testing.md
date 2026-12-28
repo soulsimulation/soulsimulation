@@ -80,7 +80,7 @@ world's entry, the seats and beds it places, the body classes that can take each
 reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
 predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
 that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
-thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, seats and beds no body can use, and ones more than 1 m below the ground they are taken from (a boat under a high deck); one-way
 places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
 place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 

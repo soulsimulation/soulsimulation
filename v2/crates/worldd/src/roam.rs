@@ -984,7 +984,7 @@ fn each(
 }
 
 /// The floor of what stands on node `on`: the nearest at or above it that is walkers' ground of its own, else the open ground.
-fn floor_of(tree: &Tree, town: &Town, on: Id) -> Id {
+pub(crate) fn floor_of(tree: &Tree, town: &Town, on: Id) -> Id {
     let mut up = Some(on);
     while let Some(id) = up {
         if town.surfaces.contains_key(&id) {

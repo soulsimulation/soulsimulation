@@ -14,6 +14,14 @@ export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly p
   ['mars-2027-1', { on: true, phone: false }],
 ]);
 
+/** By world, the `wear` (0 kept up, 1 neglected) its houses' walls, roofs and trim are drawn with where a house names none of its own.
+ *  A house's own word wins, 0 too. It stands here and not in worlds.ts because it holds from the first picture on, on every device, and
+ *  whether the look is on or off. A world without a line: 0. */
+const HOUSE_WEAR: ReadonlyMap<string, number> = new Map([
+  ['mars-2027-1', 0.3], // a desert town with years on it, #11531
+]);
+export const houseWear = (own: unknown, world = pageWorldId): number => Number(own ?? (world && HOUSE_WEAR.get(world))) || 0;
+
 /** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
 export function lookNextWanted(search: string, worldDefault: boolean): boolean {
   const ask = new URLSearchParams(search).get('look');

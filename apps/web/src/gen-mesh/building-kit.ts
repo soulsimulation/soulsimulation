@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { MaterialLib } from './materials.ts';
 import { applyBuildingFinish } from '../WorldEdenRealism.ts';
+import { FOOT } from './building-foot.ts';
 import { nightWindows } from './building-windows.ts';
 
 /** wall: walls, partitions · floor: slabs, boards, decks · roof · trim: frames, sills, rails, details · glass · glow (lamps, lit lantern). */
@@ -32,7 +33,7 @@ class F32 {
   view() { return this.a.subarray(0, this.n); }
 }
 /** W2b: vertex ranges [from, to) of a buffer that are a building's outer face (its finish pattern goes there). */
-type Buf = { p: F32; n: F32; c: F32; face?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+type Buf = { p: F32; n: F32; c: F32; face?: number[]; /** Vertex ranges [from, to) that are the foot of its walls. */ foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 /** E2C: a glass buffer's per-vertex window pane (u, v metres from the pane's lower left, signed width (sign = which side of the
  *  face is outdoors, 0 = not a window pane), sill height above its storey floor), padded with zeros to the vertex count. */
 function paneOf(b: Buf, verts: number): Float32Array {
@@ -43,10 +44,10 @@ function paneOf(b: Buf, verts: number): Float32Array {
 const paneView = (b: { p: F32; pane?: Float32Array }) => { const n = (b.p.length / 3) * 4, a = b.pane ?? new Float32Array(0); if (a.length >= n) return a.subarray(0, n); const g = new Float32Array(n); g.set(a); return g; };
 /** Old Eden's building identity for one building: wall 0 running brick, 1 Flemish, 2 ashlar, 3 clapboard, 4 limewash;
  *  roof 0 clay tile, 1 slate, 2 shingle. */
-export type Finish = { wall: number; roof: number };
+export type Finish = { wall: number; roof: number; /** Its `wear`, .1, .2 or .3 (and more, which is drawn alike); left out: kept up. */ wear?: number };
 const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewash'], ROOFS = ['clay tile', 'slate', 'shingle'];
 /** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). */
-export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 export class Builder {
   readonly buf = new Map<string, Buf>();
   group = 'level-0';
@@ -60,6 +61,8 @@ export class Builder {
   facade = false;
   /** Draw `f` as the building's outer face (marked for the finish pattern; only the wall layer keeps the mark). */
   outer(f: () => void) { const was = this.facade; this.facade = true; try { f(); } finally { this.facade = was; } return this; }
+  /** Draw `f` as the foot of the walls (wall layer): the finish lays it in dressed blocks. */
+  foot(f: () => void) { const b = this.bufOf('wall'), from = b.p.length / 3; f(); if (b.p.length / 3 > from) (b.foot ??= []).push(from, b.p.length / 3); return this; }
   private mark(b: Buf, layer: Layer, from: number) { if (this.facade && layer === 'wall') { const to = b.p.length / 3, f = (b.face ??= []); if (f.length && f[f.length - 1] === from) f[f.length - 1] = to; else f.push(from, to); } }
   /** E2C: the window pane the next glass face() is (width, height, sill above the storey floor, outdoor side: +1 the face's
    *  front, -1 its back); null = plain glass. Read by the night-windows glass (rooms behind lit windows). */
@@ -184,11 +187,11 @@ export class Builder {
   markTopCeiling() { const b = this.buf.get(`${this.group}|wall`); if (b) b.topCeilingVertices = b.p.length / 3; }
   tris(): number { let n = 0; for (const b of this.buf.values()) n += b.p.length / 9; return n; }
   /** Lane W1: the accumulated soups as plain arrays (to cross to or from a worker), in the order emit takes them. */
-  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => ({ k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
+  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => ({ k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.foot ? { foot: b.foot.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
   /** A builder holding soups made elsewhere (raw()), ready to emit exactly as the builder that made them would. */
   static fromRaw(raw: readonly RawSoup[]): Builder {
     const b = new Builder(), f = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
-    for (const r of raw) b.buf.set(r.k, { p: f(r.p), n: f(r.n), c: f(r.c), ...(r.face ? { face: r.face.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
+    for (const r of raw) b.buf.set(r.k, { p: f(r.p), n: f(r.n), c: f(r.c), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
   /** One mesh per (group, layer) under one THREE.Group per group. */
@@ -201,7 +204,7 @@ export class Builder {
       const g = sharedGeometry(soupKey(b, face, pane), () => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(b.p.view(), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n.view(), 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.c.view(), 3));
-        if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
+        if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); for (let i = 0; i < (b.foot?.length ?? 0); i += 2) f.fill(FOOT, b.foot![i], b.foot![i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
         if (pane) g.setAttribute('edenPane', new THREE.Float32BufferAttribute(pane, 4));
         g.computeBoundingBox(); g.computeBoundingSphere();
         return g;
@@ -255,10 +258,10 @@ let glow: THREE.Material | null = null;
 const realismOff = typeof location !== 'undefined' && new URLSearchParams(location.search).get('realism') === '0';
 /** W2b: with a finish, walls, roofs and floors take old Eden's building identity (WorldEdenRealism role 7): one cached
  *  material per wall pattern and per roof pattern (same program), so a building's finish costs no extra draws. */
-function finished(lib: MaterialLib, kind: 'plaster' | 'tile' | 'wood', layer: 'wall' | 'roof' | 'floor', finish: Finish | null) {
+function finished(lib: MaterialLib, kind: 'plaster' | 'tile' | 'wood' | 'paint', layer: 'wall' | 'roof' | 'floor' | 'trim', finish: Finish | null) {
   if (!finish || realismOff) return lib.get(kind, undefined, { vertexColors: true });
-  const m = lib.get(kind, undefined, { vertexColors: true, buildingFinish: layer === 'wall' ? `wall-${finish.wall}` : layer === 'roof' ? `roof-${finish.roof}` : 'floor' });
-  if (!m.name) m.name = layer === 'wall' ? `building wall ${WALLS[finish.wall]}` : layer === 'roof' ? `building roof ${ROOFS[finish.roof]}` : 'building floor';
+  const m = lib.get(kind, undefined, { vertexColors: true, buildingFinish: layer === 'floor' ? 'floor' : `${layer === 'wall' ? `wall-${finish.wall}` : layer === 'roof' ? `roof-${finish.roof}` : 'trim'}${finish.wear ? `-worn-${finish.wear}` : ''}` });
+  if (!m.name) m.name = layer === 'wall' ? `building wall ${WALLS[finish.wall]}` : layer === 'roof' ? `building roof ${ROOFS[finish.roof]}` : `building ${layer}`;
   applyBuildingFinish(m, layer, finish); return m;
 }
 function materialFor(lib: MaterialLib, layer: Layer, finish: Finish | null): THREE.Material {
@@ -266,7 +269,7 @@ function materialFor(lib: MaterialLib, layer: Layer, finish: Finish | null): THR
     case 'wall': return finished(lib, 'plaster', 'wall', finish);
     case 'floor': return finished(lib, 'wood', 'floor', finish);
     case 'roof': return finished(lib, 'tile', 'roof', finish);
-    case 'trim': return lib.get('paint', undefined, { vertexColors: true });
+    case 'trim': return finished(lib, 'paint', 'trim', (finish?.wear ?? 0) < 0.3 ? finish : null); // from .3 on nothing of the kept-up look is left (WorldEdenRealism.ts)
     case 'glass': return nightWindows(lib.get('glass', undefined, { vertexColors: true, side: THREE.DoubleSide, buildingFinish: 'night-windows' }));
     case 'glow': return (glow ??= new THREE.MeshBasicMaterial({ vertexColors: true }));
   }

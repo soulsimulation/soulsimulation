@@ -55,6 +55,8 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
             "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" | "closed" => {
                 continue;
             }
+            // What it begins by itself (#2853): beside the meaning, read by [`super::reactions`].
+            super::reactions::SECTION => continue,
             // Which of its acts are refused here (#11180): said in memory only, never by a record.
             super::newer::KEY => continue,
             // Where its crew stands (#9006): beside the meaning, read by agents, checked here.
