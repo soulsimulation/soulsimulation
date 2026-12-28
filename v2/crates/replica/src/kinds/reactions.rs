@@ -352,6 +352,11 @@ fn act_of(name: &str, r: &Json, entry: &Json) -> Result<Json, String> {
     if !ident(name) {
         return Err(format!("{at}: a name is lower_snake_case"));
     }
+    if let Some(says) = lists().get("names_taken").and_then(|n| text(n, name)) {
+        return Err(format!(
+            "{at}: the name \"{name}\" is taken: {says}; next: give the reaction another"
+        ));
+    }
     let Some(all) = r.obj() else {
         return Err(format!("{at}: an object: {{\"when\", \"needs\", \"do\"}}"));
     };

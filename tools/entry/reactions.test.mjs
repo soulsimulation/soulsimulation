@@ -22,6 +22,9 @@ test('#11548: each reaction the engine refuses is refused here, at the same word
     for (const p of paths) assert.ok(p.startsWith('reactions.wakes'), p);
   }
   assert.deepEqual(errorsOf({pour: near}).map((e) => e.path), ['reactions.pour'], 'an act has the name');
+  const taken = F.REACTIONS.names_taken;
+  assert.ok('take' in taken);
+  for (const [name, says] of Object.entries(taken)) assert.deepEqual(errorsOf({[name]: near}), [{path: `reactions.${name}`, reason: `the name "${name}" is taken: ${says}; next: give the reaction another`}]);
   const many = Object.fromEntries(Array.from({length: F.REACTIONS.most + 1}, (_, i) => [`r${i}`, near]));
   assert.deepEqual(errorsOf(many).map((e) => e.path), ['reactions']);
 });

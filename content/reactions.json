@@ -1,6 +1,6 @@
 {
   "format": "souls-reaction-lists/1",
-  "about": "The closed lists of things reacting (Soul Actions SA-F15, #2853), one file shared with the engine (v2/crates/replica/src/kinds/reactions.rs): what may start a rule, what may be asked of the thing then, and what a rule may do. A rule never chooses, never moves a body and acts on no offer or activity. Each list grows only with the task that first needs a new member. `world_runs` are the triggers a world runs for a creator's kind.",
+  "about": "The closed lists of things reacting (Soul Actions SA-F15, #2853), one file shared with the engine (v2/crates/replica/src/kinds/reactions.rs): what may start a rule, what may be asked of the thing then, and what a rule may do. A rule never chooses, never moves a body and acts on no offer or activity. Each list grows only with the task that first needs a new member. `world_runs` are the triggers a world runs for a creator's kind. `names_taken` are the acts by whose name alone the engine knows something of a thing (`carried_kind` in kinds/defined.rs), and what: no rule has such a name.",
   "triggers": {
     "changed": { "means": "a field of this thing changes", "takes": ["field"], "carries_value": true },
     "linked_changed": { "means": "a field of a thing linked to it by a named link changes", "takes": ["link", "field"], "carries_value": true },
@@ -27,6 +27,7 @@
   },
   "targets": ["this", "link"],
   "most": 32,
+  "names_taken": { "take": "a thing with an act of this name can be carried" },
   "trigger_value": { "trigger": "value" },
   "refused": {
     "acts_on_body": ["actor", "body", "bodies", "soul", "reparent", "walk_to", "move", "pose"],

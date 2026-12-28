@@ -1043,6 +1043,7 @@ function reactions(entry, ctx, err) {
     const p = `reactions.${name}`;
     if (!IDENT.test(name)) err(p, 'a name is lower_snake_case');
     if (name in ctx.forms) err(p, 'one of its acts has this name; give the reaction another');
+    else if (Object.hasOwn(REACTIONS.names_taken, name)) err(p, `the name "${name}" is taken: ${REACTIONS.names_taken[name]}; next: give the reaction another`);
     if (!isObj(r)) { err(p, 'an object: {"when", "needs", "do"}'); continue; }
     only(r, ['when', 'needs', 'do'], p, err);
     begins(r.when, `${p}.when`, ctx, err);
