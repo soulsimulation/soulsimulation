@@ -7,7 +7,7 @@
 export type HeldView = { position: readonly [number, number, number]; target: readonly [number, number, number]; fov: number };
 export const HOLD = {
   /** #11512, the pace while staying: a picture has this long while somebody of it speaks or does something, and `quiet` where
-   *  little happens, for there only another side is new; and up to `pause` more till a line is over (s). */
+   *  little happens, for there only another side is new; and up to `pause` more till a line or a throw is over (s). */
   least: 30, quiet: 12, pause: 4,
   /** A change that would only jump a little waits until then (s). */
   long: 60,
@@ -32,7 +32,7 @@ export type HoldFrame = {
   /** What Broadcast shows now; `change`: it cut, or began another framing without a cut. */
   view: HeldView; change: 'cut' | 'framing' | null;
   /** Where the first of the shot's people is (chest height), whether they walk, and whether little happens. */
-  at: readonly [number, number, number]; walks: boolean; quiet: boolean; /** Somebody of it is in the middle of a line. */ says?: boolean;
+  at: readonly [number, number, number]; walks: boolean; quiet: boolean; /** Somebody of it is in the middle of a line, or of something short. */ says?: boolean;
   /** They go faster than anybody walks (in a car): no camera that stands keeps them, so Broadcast's own shot goes on. */
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */

@@ -7,6 +7,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import { speakingNow } from './dialogue-speaking.ts';
+import { lively, share, WEIGH, type Span } from './camera/directors/lively.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';
 import type { activityScore, candidates, DirectorInput, SubjectChoice } from './WorldDirector.ts';
@@ -39,9 +40,8 @@ const PARTLY = 15;
 /** #11512: another side of them is one from which they are worth this much of what they are on screen, at least; who talk change their
  *  sides of the picture only where no other is found, and the side before is taken again only where there is no third. */
 const AS_GOOD = .75, SIDES = 2, BEFORE = .3;
-/** #11512: over how long it is weighed how much of the time somebody did something, s; lively from the first share on, still again under the second:
- *  a sip now and then doesn't make a table lively, a short break doesn't make a dance still, and it doesn't go to and fro. */
-const WEIGH = 10, LIVELY = .5, STILL = .25;
+/** #11512: a talk isn't still in the pauses between its lines: only so long after its last line began, s. */
+const TALK = 30;
 /** So long the camera takes to go nearer where there is no other side (s): nobody notices it begin or end. */
 const NEARER = 25;
 /** Who stands takes less of the picture's height than this: small. */
@@ -58,7 +58,7 @@ export type Handed = { activityScore: typeof activityScore; candidates: typeof c
 type V3 = readonly [number, number, number];
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-const tall = (s: SampledEntity) => s.activity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
+const tall = (s: SampledEntity) => s.activity === 'sit' || s.state?.baseActivity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
 /** Whether two pictures are not one that moved on: another place, or another way it looks (from 8 degrees on), or another lens. */
 const differs = (a: CameraPose, b: CameraPose) => { const way = (v: CameraPose) => { const d = [0, 1, 2].map(i => (v.target as V3)[i] - (v.position as V3)[i]), l = Math.hypot(...d) || 1; return d.map(x => x / l) as unknown as V3; }; return off(a.position as V3, b.position as V3) > .3 || off(way(a), way(b)) > .14 || Math.abs(a.fov - b.fov) > 5; };
 /** How far somebody turns to a place: 1 into it, 0 side on, -1 their back. */
@@ -160,15 +160,23 @@ export class SceneStay {
     const does = (x: string) => this.frame[x].activity ?? '', rest = of.filter(x => !/listen/.test(does(x))), busy = rest.filter(x => !/^(idle|stand|walk|jog|run|turn|sit|lie|sleep|$)/.test(does(x)));
     return rest.length === of.length ? undefined : rest.length === 1 ? rest[0] : busy.length === 1 ? busy[0] : undefined;
   }
+  /** Somebody of them does something at this moment: by what each does, not by what the director calls it. */
+  private doing(of: readonly string[]): boolean { return of.some(x => !/^(idle|stand|turn|look|sit|warm|rest|lie|sleep|nap|listen|$)/.test(this.frame[x]?.activity ?? '')); }
   /** Little happens: nobody of them has done much lately, or has spoken for a while. It goes by what each does, never by
    *  what the director calls it: to him four who sit together are at work, and so is every joint activity. */
   private quiet(choice: SubjectChoice, now: number): boolean {
-    const does = choice.members.some(x => !/^(idle|stand|turn|look|sit|warm|rest|lie|sleep|nap|listen|$)/.test(this.frame[x]?.activity ?? '')) ? 1 : 0, was = this.does, dt = was ? now - was.at : 0;
-    const share = !was || was.key !== choice.key || dt < 0 || dt > WEIGH ? does : does + (was.share - does) * Math.exp(-dt / WEIGH);
-    const lively = share >= LIVELY || (share > STILL && !!was?.lively && was.key === choice.key); this.does = { key: choice.key, at: now, share, lively };
-    return !lively && !choice.members.some(x => { const s = now - (this.b.speaking.get(x) ?? -Infinity); return s >= 0 && s < 20; });
+    const was = this.does, same = !!was && was.key === choice.key && now >= was.at && now - was.at <= WEIGH, does = this.doing(choice.members);
+    // (first seen: as they are now, so they have been)
+    const spans: Span[] = same ? was.spans.filter(([, to]) => to > now - WEIGH) : does ? [[now - WEIGH, now]] : [], last = spans.at(-1);
+    if (same && does && now > was.at) { if (last && last[1] === was.at) spans[spans.length - 1] = [last[0], now]; else spans.push([was.at, now]); }
+    const on = lively(share(spans, now), same && was.lively); this.does = { key: choice.key, at: now, spans, lively: on };
+    // (by when the last line of each began, not by the one on screen: between the lines of a talk pass 6 to 19 s with none)
+    return !on && !choice.members.some(x => { const s = now - (this.lines.get(x)?.at ?? -Infinity); return s >= 0 && s < TALK; });
   }
-  private does: { key: string; at: number; share: number; lively: boolean } | null = null;
+  /** Somebody of them is in the middle of something short, a throw say: it began a moment ago and goes on. Steady work isn't waited for. */
+  private begun(): boolean { const last = this.does?.spans.at(-1); return !!last && last[1] === this.does!.at && last[1] - last[0] < HOLD.pause; }
+  private lines: DirectorInput['speaking'] = new Map();
+  private does: { key: string; at: number; spans: Span[]; lively: boolean } | null = null;
   /** Who of them spoke last, while their line is up. */
   private speaker(of: readonly string[]): string | undefined { const line = (x: string) => this.b.speaking.get(x) ?? -Infinity; return of.filter(x => line(x) > -Infinity).sort((a, b) => line(b) - line(a))[0]; }
   private frame: Record<string, SampledEntity> = {};
@@ -176,6 +184,7 @@ export class SceneStay {
    *  viewer stays on as the director's choice, or null. */
   scenes(input: DirectorInput, frame: Record<string, SampledEntity>, records: Record<string, Entity>, tick: number, dt: number, past: boolean): SubjectChoice | null {
     this.frame = frame;
+    this.lines = input.speaking;
     const now = input.now, asked = channels.on, came = asked !== (this.staying?.id.slice(6) ?? null);
     if (now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
       this.scenesAt = now;
@@ -235,7 +244,7 @@ export class SceneStay {
     const place = view.position as V3, known = !!kept && kept.shows !== null && off(kept.from, place) < .7, asked0 = kept && kept.shows === null ? kept.asked : now;
     const sight = this.sight = { of: first, eye: place, head, seen: kept?.seen ?? true, other: place, shows: known ? kept!.shows : now - asked0 >= WAY_WAIT ? true : null, from: known ? kept!.from : place, asked: asked0 };
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
-      at: [e.p[0], e.p[1] + tall(e) * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: this.quiet(choice, now), says: !!speaker,
+      at: [e.p[0], e.p[1] + tall(e) * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: this.quiet(choice, now), says: !!speaker || this.begun(),
       sees: v => { sight.eye = v.position; return this.of.inFrame(v as unknown as CameraPose, aspect, head) && sight.seen; }, blind: sight.shows === null ? null : !sight.shows,
       covered, faces,
       // (and nothing between one place and the next, a thin wall say, and nobody's head)
@@ -381,9 +390,9 @@ export class SceneStay {
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
-        // (#11512: its time is up: another side of the same people, not in the middle of a line)
+        // (#11512: its time is up: another side of the same people, not in the middle of a line or a throw)
         const over = now - Math.max(was.since, was.sideAt) - (this.quiet(choice, now) ? HOLD.quiet : HOLD.least);
-        if (!search && was.badAt === null && over >= (this.speaker(ids) ? HOLD.pause : 0)) { search = side = true; was.sideAt = now; }
+        if (!search && was.badAt === null && over >= (this.speaker(ids) || this.begun() ? HOLD.pause : 0)) { search = side = true; was.sideAt = now; }
         if (search && !ids.length) { room = first(); ids = within(room); }
       }
       if (search) {
