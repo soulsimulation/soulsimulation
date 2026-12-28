@@ -24,8 +24,6 @@ const LEAD = SLOWER * CATCH_S * TPS;
 export class FurtherBack {
   /** How much further back now, ticks: part of what live-target.ts `liveDelay` says. */
   ticks = 0;
-  /** The tick the page drew last (live-target.ts); null before the first. The bridge keeps chunks as far as this. */
-  tick: number | null = null;
   private want = 0;
 
   /** Before a frame `dtS` s after the last. `behind`: how many ticks the clock is behind where it would be with none of
