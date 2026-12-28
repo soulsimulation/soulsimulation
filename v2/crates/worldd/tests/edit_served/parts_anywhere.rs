@@ -93,6 +93,8 @@ pub(super) struct Came {
     pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
     pub(super) released: usize,
+    /// When a load was let go of first.
+    pub(super) let_go: Option<i64>,
     /// How often it said that it waits for a time to pass.
     pub(super) by_time: usize,
 }
@@ -271,7 +273,7 @@ pub(super) fn goes_up_beside(
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
     let mut first: BTreeMap<String, i64> = BTreeMap::new();
-    let (mut lifted, mut released) = (0, 0);
+    let (mut lifted, mut released, mut let_go) = (0, 0, None);
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
@@ -342,7 +344,10 @@ pub(super) fn goes_up_beside(
                     if ev.name.as_str() == "souls:carry-track" {
                         if let Some(Value::Text(what)) = ev.fields.get(&3) {
                             lifted += usize::from(what.as_str() == "souls:lifted");
-                            released += usize::from(what.as_str() == "souls:released");
+                            if what.as_str() == "souls:released" {
+                                released += 1;
+                                let_go.get_or_insert(s);
+                            }
                         }
                         let at: Vec<_> = (feet.iter())
                             .map(|p| (p.x / 1000 - x, p.z / 1000 - z))
@@ -441,6 +446,7 @@ pub(super) fn goes_up_beside(
             first: first.clone(),
             lifted,
             released,
+            let_go,
             by_time: (said.iter())
                 .filter(|(words, _)| {
                     words.contains(" has passed") || words.contains(" have passed")

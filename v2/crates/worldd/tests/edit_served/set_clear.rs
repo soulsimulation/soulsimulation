@@ -10,10 +10,10 @@ const GATEWAY: Plan = Plan {
     hash: "5f4eac77b254c265e8dbf39d6696a2d6b8799dcf378198b48b506607bfa7b03f",
 };
 
-/// The same, its two gates of two kinds.
+/// Two gates of two kinds, 3 m apart in one row: each is laid down beside the other to be raised.
 const TWO_KINDS: Plan = Plan {
     file: "../../v2/crates/worldd/tests/edit_served/parts_turned/two_gates",
-    hash: "fa03e90e649ec5e3c0ad72222f079a9aa178ee425e6a748160e7ee01a6ff4f21",
+    hash: "63573c913e4f687e48fe9d4f66c6423428366c0bb763fee174f6f699265bc8b5",
 };
 
 /// The parts of a rack of two bays and two storeys, 43, as six had them round it on 28 December 2026: the boards at the
@@ -112,7 +112,8 @@ fn gates(
 }
 
 /// Two gates lie side by side across the ground of the first place, a stool on that of the second. The first that is
-/// brought there tips on the other. It is set down clear of that ground: then the other one goes up.
+/// brought there tips on the other. It is set down clear of that ground: then the other one goes up, the next that is
+/// lifted at all.
 #[test]
 fn i9242_a_gate_that_would_tip_is_set_down_clear_of_where_the_other_goes_up() {
     let parts = [
@@ -125,15 +126,16 @@ fn i9242_a_gate_that_would_tip_is_set_down_clear_of_where_the_other_goes_up() {
         "SETUP: {came:?}"
     );
     assert!(came.set >= 1, "{came:?}");
+    assert_eq!(came.lifted, 2, "{came:?}");
 }
 
-/// Two gates of two kinds, so that neither will do for the other's place, and each lies on the other's ground. The one
-/// that tips first is not carried back there, and both go up.
+/// Two gates of two kinds, so that neither will do for the other's place, and each lies on the other's ground, near enough
+/// to its own place that its crew could carry it back. The one that tips first is not carried back there, and both go up.
 #[test]
 fn i9242_two_gates_on_each_others_ground_do_not_go_to_and_fro() {
     let parts = [
-        ("gate_1", (1_500, 4_000, 0)),
-        ("gate_2", (1_500, -4_000, 0)),
+        ("gate_1", (1_500, -4_700, 90_000)),
+        ("gate_2", (-1_500, -4_700, 90_000)),
     ];
     let came = gates("clear-two-kinds", TWO_KINDS, &parts, (&[], &[]), 2);
     assert!(
@@ -154,8 +156,9 @@ fn i9242_with_no_ground_near_a_gate_that_would_tip_goes_farther_off() {
         came.told.contains_key("carry.unbalanced"),
         "SETUP: {came:?}"
     );
+    // A crew that is stuck is let go back after a minute and a half.
+    assert!(came.let_go.is_some_and(|s| s < 90), "{came:?}");
     assert!(came.lifted >= 2, "{came:?}");
-    assert!(!came.told.contains_key("member.backs-out"), "{came:?}");
 }
 
 /// The same with no free ground near or far. The crew holds it until it is plain that it gets no further, then carries it

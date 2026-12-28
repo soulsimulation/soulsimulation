@@ -10,7 +10,7 @@
    ],
    "most": 1,
    "at_mm": [
-    0,
+    -1500,
     0,
     -1500
    ]
@@ -22,20 +22,19 @@
    ],
    "most": 1,
    "at_mm": [
+    1500,
     0,
-    0,
-    1500
-   ],
-   "turn_mdeg": 180000
+    -1500
+   ]
   },
-  "lintel_1": {
+  "bar_1": {
    "admits": "thing",
    "kinds": [
     "atelier:bar"
    ],
    "most": 1,
    "at_mm": [
-    -850,
+    -2350,
     1900,
     0
    ],
@@ -44,34 +43,24 @@
      "to": "gate_1",
      "own": "end_l",
      "its": "seat_front_l"
-    },
-    {
-     "to": "gate_2",
-     "own": "end_r",
-     "its": "seat_front_r"
     }
    ]
   },
-  "lintel_2": {
+  "bar_2": {
    "admits": "thing",
    "kinds": [
     "atelier:bar"
    ],
    "most": 1,
    "at_mm": [
-    850,
+    650,
     1900,
     0
    ],
    "joins": [
     {
-     "to": "gate_1",
-     "own": "end_l",
-     "its": "seat_front_r"
-    },
-    {
      "to": "gate_2",
-     "own": "end_r",
+     "own": "end_l",
      "its": "seat_front_l"
     }
    ]
@@ -85,7 +74,7 @@
  },
  "geometry": {
   "bounds_mm": [
-   1900,
+   4900,
    3100,
    3200
   ]
