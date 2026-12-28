@@ -7,7 +7,7 @@ import { coreLibrary } from '@souls/world-compiler';
 import { kitWhen } from '@souls/generators';
 import { readFileSync } from 'node:fs';
 import { CHUNK, V2Bridge } from './bridge.ts';
-import { KIND_SLOTS } from './source/kind-bounds.ts';
+import { KIND_COVER, KIND_SLOTS } from './source/kind-bounds.ts';
 import { bodySlotsOf } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
 import { appendEdge, thingState, weatherOf, WorldState, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -529,6 +529,65 @@ test('#11318: the sky\'s palette set on v2 reaches a page that is open, with the
   apply(ws.diff(l, 0));
   assert.equal(state().sky?.palette, 'clear-day', 'undone to none');
   assert.equal(ws.diff(l, 0), null);
+});
+
+test('#11569: a world\'s own colours reach a page that is open, beside its palette, and are gone with their undo', () => {
+  const rows = [['mood:horizon', 0xffb0c0]], world = (mood?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(mood === undefined ? {} : { 176: mood }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), sky = () => (l.model.state as { sky?: { palette?: string; mood?: unknown } }).sky;
+  (l.model.state as { sky?: unknown }).sky = { palette: 'eden-summer' };
+  ws.receive(part([world()])); apply(ws.diff(l, 0));
+  assert.deepEqual(sky(), { palette: 'eden-summer' });
+  ws.receive(part([world(rows)]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'eden-summer', mood: rows } });
+  apply(d); assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])])); apply(ws.diff(l, 0));
+  assert.equal(sky()?.mood, null); assert.equal(ws.diff(l, 0), null);
+});
+
+test('#11569: a creator\'s fog comes with the weather it was set with, and goes with it', () => {
+  const at = (more: Record<number, unknown>) => weatherOf({ 60: 86_400, 75: 'souls:clear', 76: 10, 77: 0, 78: 5, 79: 9_000, ...more })!.fog;
+  assert.equal(at({}), 0);
+  assert.equal(at({ 178: [40, 9_000] }), 0.4);
+  assert.equal(at({ 178: [40, 8_000] }), 0, 'of an earlier weather');
+  assert.equal(at({ 178: [] }), 0);
+  assert.equal(at({ 75: 'souls:fog' }), 1);
+  assert.equal(at({ 75: 'souls:fog', 178: [30, 9_000] }), 0.3, 'as thick as was said');
+});
+
+test('#11569: a ground\'s own colours lie over its palette, or over the captured one where it names none', () => {
+  const red = '~~9c3b22~~';
+  for (const [captured, named, want] of [['meadow', 'souls:desert', 'desert'], ['meadow', '', 'meadow'], [undefined, '', 'grass']] as const) {
+    const { says, shown } = groundLayer(captured);
+    says(named + red); assert.equal(shown(), want + red);
+    says(undefined); assert.equal(shown(), captured);
+  }
+});
+
+test('#11569: a place\'s own ground colours come and go with the place, over whatever ground lies open', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'desert' };
+  const yard = (rows?: unknown) => ({ id: 'y.1', kind: 'souls:yard@ab', parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]], ...(rows ? { ownColours: rows } : {}) });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  says([yard([['ground:base', 0x9c3b22]]), { id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }]);
+  assert.equal(shown(), 'desert~~~~~.9c3b22..@0,0 4,0 4,4');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  says([yard()]); assert.equal(shown(), 'desert', 'undone');
+  says([yard([['ground:base', 0x9c3b22]])]); says([], ['y.1']);
+  assert.equal(shown(), 'desert', 'gone with its place');
+});
+
+test('#11569: snow laid on a place by its kind\'s name colours the ground there as a colour given does, and goes with it', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'meadow' };
+  Object.assign(KIND_COVER, { 'souls:drift': { cover: 'ground', palettes: ['snow'] }, 'souls:pit': { cover: 'ground', palettes: ['sand'] } });
+  const laid = (id: string, kind: string) => ({ id, kind: `${kind}@ab`, parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]] });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  try {
+    says([{ id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }, laid('p.1', 'souls:pit')]); assert.equal(shown(), 'meadow', 'other ground laid there is drawn as ever');
+    says([laid('d.1', 'souls:drift')]); assert.equal(shown(), 'meadow~~~~~.f2f4f6..@0,0 4,0 4,4');
+    says([], ['d.1']); assert.equal(shown(), 'meadow');
+  } finally { delete KIND_COVER['souls:drift']; delete KIND_COVER['souls:pit']; }
 });
 
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */

@@ -998,8 +998,16 @@ export class V2Bridge {
     return out;
   }
 
+  /** The places a thing's entry declares, and that entry's size. As the world has it (import-eden `slots_on`): a thing with no places of its
+   *  own that borrows an entry (field 27: a ride drawn its own way) has that one's; without them everybody in it stood on its middle. */
+  private placesOf(n: NodeRec): [BodyPlace[] | undefined, number[] | undefined] {
+    const lent = n.slots?.length ? undefined : n.fields?.[27], of = <T>(m: Map<string, T>, kind: string) => m.get(kind) ?? m.get(kind.split('@')[0]);
+    const kind = typeof lent === 'string' && of(this.kindSlots, lent) ? lent : n.kind;
+    return [of(this.kindSlots, kind), of(this.kindBounds, kind)];
+  }
+
   private declaredSlot(n: NodeRec | undefined, slot: number | null): BodyPlace | undefined {
-    return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
+    return n && slot !== null ? this.placesOf(n)[0]?.find((s) => s.row[0] === slot) : undefined;
   }
 
   /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
@@ -1007,7 +1015,7 @@ export class V2Bridge {
     const own = n?.slots?.find((s) => s[0] === slot);
     if (own) return own;
     const row = this.declaredSlot(n, slot)?.row;
-    return row && n?.outline ? rowOnOutline(row, n.outline, this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])) : row;
+    return row && n?.outline ? rowOnOutline(row, n.outline, this.placesOf(n)[1]) : row;
   }
 
   /** A frame moved to its declared/recorded slot; slot yaw does not turn the child frame. */

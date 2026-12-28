@@ -8,7 +8,8 @@
 import { centreLine, deckAt, fbm, gradeOf, railLine, type Span } from '@souls/generators';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
-import { terrainColorFor } from './ground-palette.ts';
+import { groundBaseFor, terrainColorFor } from './ground-palette.ts';
+import { coloursOf, openOf } from './own-ground.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, dirAt, line, type Line } from './l3-path.ts';
 import { Soup, h01, mix, overLand, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -17,21 +18,34 @@ const BASE: Record<string, string> = { asphalt: '#4d5054', cobble: '#a49b8c', gr
 const GROUT: Record<string, string> = { cobble: '#6f685d', stone: '#8a8273' };
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
-type Other = { id: string; L: Line; w: number; bb: [number, number, number, number]; look: string; bridged: boolean };
+type Other = { id: string; L: Line; w: number; side: number; bb: [number, number, number, number]; look: string; bridged: boolean };
 /** What a surface looks like: two of the same look are one surface where they lie on each other. */
 const lookOf = (mat: unknown, color: unknown) => `${String(mat)} ${typeof color === 'string' ? color : ''}`;
+/** A road or a path as the others see it; null: `e` is none, or nothing of it is drawn. */
+function wayOf(model: WorldModel, e: Entity): Other | null {
+  if (!e.shape || !('path' in e.shape) || e.params?.surface === false) return null;
+  const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen' || (d.make.gen !== 'road/1' && d.make.gen !== 'path/1')) return null;
+  const road = d.make.gen === 'road/1', w = num(e.params?.width, num(d.params.width?.default, road ? 6 : 1.6)), side = num(e.params?.shoulder, num(d.params.shoulder?.default, road ? 0.6 : 0));
+  const c = centreLine(e.shape); const L = line(c);
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  const mat = e.params?.material ?? d.params.material?.default ?? (road ? 'cobble' : 'gravel');
+  return { id: e.id, L, w, side, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length };
+}
 /** Other roads and paths in the world (for junctions and kerb cuts). */
 function otherRoads(model: WorldModel, self: Entity): Other[] {
   const out: Other[] = [];
-  for (const e of model.entities.values()) {
-    if (e.id === self.id || !e.shape || !('path' in e.shape) || e.params?.surface === false) continue;
-    const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen' || (d.make.gen !== 'road/1' && d.make.gen !== 'path/1')) continue;
-    const w = num(e.params?.width, typeof d.params.width?.default === 'number' ? d.params.width.default : d.make.gen === 'road/1' ? 6 : 1.6);
-    const c = centreLine(e.shape); const L = line(c);
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    const mat = e.params?.material ?? d.params.material?.default ?? (d.make.gen === 'road/1' ? 'cobble' : 'gravel');
-    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length });
-  }
+  for (const e of model.entities.values()) { const o = e.id === self.id ? null : wayOf(model, e); if (o) out.push(o); }
+  return out;
+}
+/** The world's ways that meet one of `things`, or lie on it or on its verge: what is drawn of them there follows from both. */
+function joined(model: WorldModel, things: readonly Entity[]): Entity[] {
+  const ways = things.flatMap((e) => wayOf(model, e) ?? []), out: Entity[] = []; if (!ways.length) return out;
+  const touch = (a: Other, b: Other) => {
+    const near = (a.w + b.w) / 2 + a.side + b.side + 0.5, far = near + 2.5;
+    if (a.bb[0] > b.bb[2] + far || b.bb[0] > a.bb[2] + far || a.bb[1] > b.bb[3] + far || b.bb[1] > a.bb[3] + far) return false;
+    return junctions(a.id, a.L, a.w, [b]).length > 0 || a.L.c.some(([x, z]) => nearestOn(b.L, x, z).d < near) || b.L.c.some(([x, z]) => nearestOn(a.L, x, z).d < near);
+  };
+  for (const e of model.entities.values()) { const a = wayOf(model, e); if (a && ways.some((b) => b.id !== a.id && touch(a, b))) out.push(e); }
   return out;
 }
 /** A line's pieces in runs of `RUN`, each with its bounds [x0, z0, x1, z1]: what is far from a run is not measured against its
@@ -328,8 +342,8 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   }
   // 6) verges (shoulders): a band of rough grass / gravel each side
   if (sh > 0) {
-    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass', dry = pal === 'desert' || pal === 'dust' || pal === 'sand';
-    const verge = dry ? rgb('#c9a46c') : pal === 'snow' ? rgb('#dfe4e8') : mat === 'asphalt' ? rgb('#7d8a5c') : rgb('#b2a98f'), outer = dry ? rgb('#d1ad74') : pal === 'snow' ? rgb('#eef2f5') : rgb('#6f8f4f');
+    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass', made = openOf(pal), dry = made === 'desert' || made === 'dust' || made === 'sand';
+    const verge = dry ? rgb('#c9a46c') : made === 'snow' ? rgb('#dfe4e8') : mat === 'asphalt' ? rgb('#7d8a5c') : rgb('#b2a98f'), outer = coloursOf(pal) ? rgb(groundBaseFor(pal)) : dry ? rgb('#d1ad74') : made === 'snow' ? rgb('#eef2f5') : rgb('#6f8f4f');
     for (const side of [1, -1]) for (let k = 0; k < qs.length - 1; k++) {
       const q0 = qs[k], q1 = qs[k + 1]; if (inSpan((q0 + q1) / 2)) continue;
       const t0 = side * (w / 2 + (kerb ? 0.16 : 0)), t1 = side * (w / 2 + sh), m = at(L, (q0 + q1) / 2, (t0 + t1) / 2);
@@ -384,6 +398,6 @@ export function buildRailway(ctx: MeshCtx): THREE.Object3D | null {
 }
 registerMesh({ gen: 'railway/1', world: true, build: buildRailway });
 
-registerMesh({ gen: 'road/1', world: true, build: (ctx) => buildRoad(ctx, 'road') });
-registerMesh({ gen: 'path/1', world: true, build: (ctx) => buildRoad(ctx, 'path') });
+registerMesh({ gen: 'road/1', world: true, joined, build: (ctx) => buildRoad(ctx, 'road') });
+registerMesh({ gen: 'path/1', world: true, joined, build: (ctx) => buildRoad(ctx, 'path') });
 export type { RGB };

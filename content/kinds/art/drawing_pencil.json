@@ -1,0 +1,24 @@
+{
+  "format": "souls-entry/1",
+  "kind": "mars:drawing_pencil",
+  "owner": "thing",
+  "state": {},
+  "points": { "grip": { "role": "grip", "at_mm": [-40, 5, 0] } },
+  "geometry": { "bounds_mm": [170, 50, 50] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:drawing_pencil",
+    "shape": {
+      "round": 15,
+      "shapes": [
+        { "kind": "cyl", "at": [0, 5, 0], "r": 4, "h": 170, "segments": 8, "tint": "wood", "roll": 90000 }
+      ],
+      "palette": { "wood": "#e0b23a" },
+      "tags": ["item", "pencil", "drawing"]
+    }
+  },
+  "text": { "card": "A wooden drawing pencil you can carry in one hand.", "art": "art", "pencil": "pencil" },
+  "card": { "text": "card", "category": "art", "synonyms": ["pencil"] }
+}
