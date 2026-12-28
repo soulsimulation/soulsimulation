@@ -3361,7 +3361,9 @@ impl Sight<'_> {
         let indoors = of.is_some_and(|n| plain(n.kind()) == import_eden::FLOOR);
         self.with_view(body, |view| {
             let there = there
-                .or_else(|| self.carry_now(view, target, Vec3::ZERO, &|f| self.same_frame(f, floor)))
+                .or_else(|| {
+                    self.carry_now(view, target, Vec3::ZERO, &|f| self.same_frame(f, floor))
+                })
                 .or_else(|| self.on_floor(view, target, Vec3::ZERO));
             there.map_or(indoors, |(on, p)| {
                 !self.same_frame(on, floor)

@@ -429,7 +429,14 @@ fn a_touch_past_a_wall_is_refused_with_the_true_distance() {
     for mv in moves() {
         let mut w = world();
         let said = w.moves.start(
-            &mut w.c, &mut w.due, &mut w.mint, &PastWall, w.body, &mv, w.target, 0,
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &PastWall,
+            w.body,
+            &mv,
+            w.target,
+            0,
         );
         if mv.effector == Effector::Aim {
             looked += 1;
