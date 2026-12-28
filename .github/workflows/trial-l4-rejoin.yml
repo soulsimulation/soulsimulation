@@ -1,0 +1,20 @@
+# Trial, never merged (#11615): main as it is; a Soul leaves a body and joins as a person.
+name: trial l4 rejoin
+on: { push: { branches: [trial/l4-rejoin] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+        working-directory: /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: format
+        run: |
+          cargo fmt --all; echo PATCH-BEGIN; git diff; echo PATCH-END
+      - run: cargo test --locked -p worldd --test wear comes_back
