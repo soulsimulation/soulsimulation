@@ -103,14 +103,9 @@ fn i11485_cost() {
     let (plan, lay) = deck();
     let mut crew = Crew::of(vec![USUAL; 5]);
     crew.env = vec![("WORLDD_TEST_STOPS", "3:3")];
+    // A crowd on one side of the work, near enough for every look; the builders come from the other side.
     let mut free: Vec<(i64, i64)> = (-15..=15)
-        .flat_map(|i: i64| (-15..=13).map(move |j: i64| (i * 800, j * 800)))
-        .filter(|&(x, z)| {
-            // Clear of the plan and its work, of its parts, and of the builders' way in.
-            let way_in = (-7_500..=-500).contains(&x) && z < 0;
-            let work = x.abs().max(z.abs()) < 5_600;
-            !way_in && !work && lay.iter().all(|(_, (a, b, _))| (a - x).abs().max((b - z).abs()) > 1_900)
-        })
+        .flat_map(|i: i64| (0..=9).map(move |j: i64| (i * 800, 3_200 + j * 800)))
         .collect();
     free.sort_by_key(|(x, z)| x * x + z * z);
     eprintln!("COST == {n} people, none {none}: {} places", free.len());
