@@ -406,7 +406,7 @@ export class WorldBroadcast {
     return this.found?.base === base ? this.found.merged : named;
   }
   /** The planner's map of open space, once it has one. */
-  private get space() { return (this.stage?.follow as { world?: { space?: { map?: { tiles?: Map<number, MapTile> }; stats?: { changes: number } } } } | undefined)?.world?.space; }
+  private get space() { return (this.stage?.follow as { world?: { space?: { map?: { tiles?: Map<number, MapTile>; roomAt?(x: number, y: number, z: number): number }; stats?: { changes: number } } } } | undefined)?.world?.space; }
   /** #10665: goes on with the search for up to `lookMs`: lists what is built and the views, then checks one view after the
    *  other against the scene as it is drawn now. The map of open space changed meanwhile: from the start again (for up to
    *  a second), so no view is offered into something just built. */
@@ -815,6 +815,13 @@ export class WorldBroadcast {
   /** (a picture without its rider or without the ride says nothing) */
   private gotOff(p: readonly number[] | undefined, carriers: readonly CarrierPose[]) { const h = this.halt; if (h && p && carriers.some((c) => c.id === h.of) && ridingCarrier(p, carriers)?.id !== h.of) this.halt = null; }
   private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
+  /** How far from `a` towards `b` (m) a building begins, by the map of open space; Infinity: none, or whoever is filmed is in one. */
+  private indoors(who: readonly number[], a: readonly number[], b: readonly number[]) {
+    const m = this.space?.map; if (!m?.roomAt || m.roomAt(who[0], who[1] + 1, who[2])) return Infinity;
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.ceil(d / .3);
+    for (let k = 0; k <= n; k++) { const u = n ? k / n : 0; if (m.roomAt(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u)) return Math.max(0, d * u - .3); }
+    return Infinity;
+  }
   /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */
   private smallRide(c: CarrierPose, rider: readonly number[], now: number, clock: number, roots: readonly THREE.Object3D[], future: () => readonly number[]): CameraPose | 'soon' | null {
     const r = this.ride, jumped = !!r?.at && Math.hypot(c.p[0] - r.at[0], c.p[1] - r.at[1], c.p[2] - r.at[2]) > 3, same = !!r && (c.id && r.of ? r.of === c.id : !jumped), known = same ? r!.small : undefined;
@@ -827,7 +834,7 @@ export class WorldBroadcast {
     if (same && !known && now - this.rideFrom < NEAR.cut) { this.unsized = now; return stays(); }
     const was = known ? jumped ? movedOn(known) : known : same ? unplaced(size, now, (r!.n ?? 0) + 1) : null, dr = this.rendered, whole = !this.onScreen, point = (b: readonly number[]) => ({ x: { p: b, points: [b] } });
     const next = () => rideNear(was, size, wayOf(c.p, rider, future()), c.yaw, now, clock, !!this.stay?.staying, this.rideSide,
-      { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1 }, whole);
+      { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1, indoors: (a, b) => this.indoors(rider, a, b) }, whole);
     // (what is drawn is listed anew once a second, on a picture of its own; the ride waits for that one before its first place is looked for)
     const looks = looksNow(was, now), lists = looks && (!r || jumped || now - this.rideListed >= 1 || now < this.rideListed);
     if (lists) { dr.prepare(roots); this.rideListed = now; if (!whole) { const small = was ?? unplaced(size, now); small.cut = false; this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: false, small, at: c.p, of: c.id }; return small.place && !jumped ? nearShot(small, c.p) : 'soon'; } }

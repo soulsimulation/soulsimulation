@@ -5,10 +5,12 @@ import * as THREE from 'three';
  *  By a ride that stands the camera stands too, and turns after it when it goes, until it is past. By one that goes a shot stands in
  *  one direction and at one distance from its rider for as long as it lasts, and travels along: beside and a little ahead, where the
  *  face is seen, else beside, else behind and aside, straight behind only where nothing else is free. Before it is taken it is tried on
- *  the way ahead: the place, the camera's own way from one place to the next, and the line to the rider's head. A
+ *  the way ahead: the place, the camera's own way from one place to the next, and the line to the rider's head. It never
+ *  goes into a building the rider is not in, nor looks through one. A
  *  wall ahead ends the shot before it hides the rider: by a cut to the place that lasts longest. */
 export type Checks = { /** Room about a point. */ clear(p: readonly number[], radius: number): boolean; /** Nothing drawn stands between, seen from `a`. */ sees(a: readonly number[], b: readonly number[]): boolean;
-  /** How far from `a` towards `b` the first thing is, seen from either side; Infinity: nothing. */ reach(a: readonly number[], b: readonly number[]): number };
+  /** How far from `a` towards `b` the first thing is, seen from either side; Infinity: nothing. */ reach(a: readonly number[], b: readonly number[]): number;
+  /** How far from `a` towards `b` a building begins that the rider is not in, whatever its walls are made of (glass hides nobody, its frames do); Infinity: none does. */ indoors?(a: readonly number[], b: readonly number[]): number };
 /** Where the ride goes: flat `[s, x, y, z]`, from the moment shown (s 0); `known`: so far ahead the world has told it (s), the rest is straight on. */
 export type Way = { at: readonly number[]; known: number };
 export type Size = { /** Its longest side, m. */ long: number; /** Half its narrowest, m. */ half: number };
@@ -82,15 +84,17 @@ function riderAt(p: readonly number[], eye: readonly number[], size: Size): numb
   const head = [p[0], p[1] + HEAD, p[2]], short = Math.max(.6, size.half + .3) / Math.hypot(eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]);
   return head.map((x, k) => x + (eye[k] - x) * short);
 }
+/** Whether no building the rider is not in stands on the line. */
+const open = (a: readonly number[], b: readonly number[], see: Checks) => (see.indoors?.(a, b) ?? Infinity) === Infinity;
 /** Tries a place on the way ahead up to `until` (s), on from what `was` tried: it ends where the camera would meet something, or where the
  *  rider is hidden at two moments on end (one is a post that passes) or by one thing after another. */
 export function tryPlace({ at }: Way, size: Size, place: Place, see: Checks, clock: number, until: number, was: Tried | null = null): Tried {
-  const eyeAt = (p: readonly number[]) => nearPose(p, size, place).position, sees = (p: readonly number[], eye: readonly number[]) => see.sees(eye, riderAt(p, eye, size));
+  const eyeAt = (p: readonly number[]) => nearPose(p, size, place).position, sees = (p: readonly number[], eye: readonly number[]) => { const head = riderAt(p, eye, size); return see.sees(eye, head) && open(head, eye, see); };
   const here = at.slice(1, 4), t: Tried = was ? { ...was } : { to: clock, p: here, hid: sees(here, eyeAt(here)) ? null : clock, posts: [], ends: see.clear(eyeAt(here), NEAR.lens) ? null : { at: clock, wall: true } };
   for (let i = 4; i < at.length && !t.ends && at[i] <= until + 1e-6; i += 4) {
     const c = clock + at[i], p = at.slice(i + 1, i + 4); if (c - t.to < NEAR.each - 1e-6 || Math.hypot(p[0] - t.p[0], p[1] - t.p[1], p[2] - t.p[2]) < NEAR.step) continue;
     const from = eyeAt(t.p), eye = eyeAt(p);
-    if (!see.sees(from, eye) || !see.sees(eye, from) || !see.clear(eye, NEAR.lens)) t.ends = { at: t.hid ?? c, wall: true };
+    if (!see.sees(from, eye) || !see.sees(eye, from) || !see.clear(eye, NEAR.lens) || !open(from, eye, see)) t.ends = { at: t.hid ?? c, wall: true };
     else if (sees(p, eye)) t.hid = null; else if (t.hid !== null) t.ends = { at: t.hid, wall: false };
     else { t.hid = c; t.posts = [...t.posts.filter((x) => c - x < NEAR.ahead), c]; if (t.posts.length >= NEAR.row) t.ends = { at: c, wall: false }; }
     t.to = c; t.p = p;
@@ -113,7 +117,8 @@ const FREE = 2.5, worth = (p: Found, full: number) => 1.5 * Math.min(1, p.lasts 
 /** The place in one direction: as far off as it should be, or as the first wall behind the rider leaves; null: no room. */
 function placeAt(way: Way, size: Size, azimuth: number, travel: number, see: Checks, clock: number): Found | null {
   const [, x, y, z] = way.at, full = nearBy(size)!, eye = nearPose([x, y, z], size, { azimuth, far: full }).position;
-  const free = size.half + see.reach([x + Math.cos(azimuth) * size.half, y + HEAD, z + Math.sin(azimuth) * size.half], eye), room = free === Infinity ? full : Math.min(full, free - NEAR.off);
+  const rim = [x + Math.cos(azimuth) * size.half, y + HEAD, z + Math.sin(azimuth) * size.half];
+  const free = size.half + Math.min(see.reach(rim, eye), see.indoors?.(rim, eye) ?? Infinity), room = free === Infinity ? full : Math.min(full, free - NEAR.off);
   let best: Found | null = null; const off = apart(azimuth, travel), shows = off < 1.4 ? .6 : off < 1.8 ? .4 : off < 2.7 ? .2 : 0;
   for (const far of room > full * NEAR.room ? [room, full * .6] : [room]) {
     if (far < NEAR.tight) continue;
