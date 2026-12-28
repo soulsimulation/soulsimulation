@@ -1,6 +1,11 @@
 // The welcome sign at the turnoff to Bombay Beach (#10681), counted from the template's numbers: it stands beside both roads,
 // faces the highway, and the whole corner stays light to draw. Offline: no world, no network.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { kitArgs, kitShapeTriangles } from '../../packages/generators/src/kit.ts';
 import { expandKitProgram } from '../../packages/generators/src/kit-program.ts';
@@ -38,4 +43,8 @@ test('a letter for each letter of its words, on the board', () => {
 test('no street has a lamp: what gives light at night hangs at a home, the inn or the shop, well off every street', () => {
   const X = L.AVENUES.map(([id]) => L.avenueX(id)), Z = L.STREETS.map(([id]) => L.streetZ(id)), off = lights.map(({ p: [x, z] }) => Math.min(...X.map((a) => Math.abs(x - a)), ...Z.map((b) => Math.abs(z - b))));
   assert.ok(lights.length > 20); assert.ok(lights.every(({ def }) => /^(door-lamp(-white)?|tube-lamp|lit-arrow)@1$/.test(def)), lights.map(({ def }) => def).join()); assert.ok(Math.min(...off) > L.WIDTH.street / 2 + 2, `${Math.min(...off)}`);
+  // and the whole template sets up no other lamp (the one of an indoor lounge is Mars College's own)
+  const out = join(mkdtempSync(join(tmpdir(), 'bombay-')), 'world.json'); execFileSync(process.execPath, [fileURLToPath(new URL('../worlds/bombay-beach/build.mjs', import.meta.url)), '--stage', 'whole', '--out', out]);
+  const all = JSON.parse(readFileSync(out, 'utf8')).batches.flatMap((b) => b.ops ?? b).filter(({ op, def }) => op === 'place' && /lamp|lantern|light|arrow/.test(def) && !def.startsWith('core/')); rmSync(dirname(out), { recursive: true });
+  assert.deepEqual(all.map(({ def }) => def).sort(), lights.map(({ def }) => def).sort());
 });
