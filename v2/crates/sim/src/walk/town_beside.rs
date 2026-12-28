@@ -8,8 +8,10 @@
 //!   place the walk may reach, clear of every doorway and stair: the one nearest the walker. None with a building's own
 //!   wall between it and the point, the sill under a window with it, or a thing over [`OVER`]: never the next room, nor
 //!   the ground outside.
-//! - **Only then.** A point the walk may stand on, one under which nothing stands, a wall and a thing wider than
-//!   [`OUT`] each way are answered as before.
+//! - **Only then.** A point the walk may stand on, one with no ground at it but some of the same storey within a
+//!   walker's goal tolerance (beside a post or a low beam: [`View::level_near`] and the spot tables grant the nearest
+//!   place to the point), one under which nothing stands, a wall and a thing wider than [`OUT`] each way are answered
+//!   as before.
 //!
 //! Read once as a walk starts, and only for a point that is no place to stand on the walker's own level: what stands
 //! about the point, from the tree, and map lookups. No route search.
@@ -92,8 +94,9 @@ impl About {
 
 impl View<'_> {
     /// Where a walk of `body`, of `radius` mm, to the point `p` of the open ground's plan (µm; its height is not read)
-    /// goes when a thing stands there: the module's rule. `None`: as [`View::level_under`] has it.
-    pub fn beside_thing(&self, body: &Body, radius: i64, p: Vec3) -> Option<Beside> {
+    /// goes when a thing stands there: the module's rule, `near` (µm) a walker's goal tolerance. `None`: as
+    /// [`View::level_under`] and [`View::level_near`] have it.
+    pub fn beside_thing(&self, body: &Body, radius: i64, p: Vec3, near: i64) -> Option<Beside> {
         let found = self.level_keyed(body, p);
         // On its own level already, or within a storey of it by both heights: no other floor is nearer.
         if found.is_some_and(|(far, gap, ..)| !far && gap < APART / 2) {
@@ -123,6 +126,13 @@ impl View<'_> {
         let y = floors.min_by_key(|y| ((y - stood.y).abs(), -y))?;
         let same = |h: i64| (h - y).abs() < APART;
         if found.is_some_and(|(_, _, node, at)| height(node, at).is_none_or(same)) {
+            return None;
+        }
+        // No ground at the point, and some of this storey as near as a walk may end: as before.
+        if found.is_none()
+            && (self.ring_near(body, p, near))
+                .is_some_and(|(far, _, node, at)| !far && height(node, at).is_some_and(same))
+        {
             return None;
         }
         // The thing whose box holds the point, else one whose box keeps a body of this size off it.

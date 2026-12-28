@@ -202,7 +202,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    a deck sent to a point beside a frame's foot climbs down to it; one sent to a point on the deck stays up. A point with no such
    ground under it but some within 0.4 m (in a wall's clearance on a raised floor) is walked to on the level of that
    ground, the floor and not the open ground cut out under it (#5596: the Mars kitchen). **A point where a thing
-   stands (#11675)**, a table, a bed or a counter, is walked to beside that thing: on the storey at the point nearest
+   stands (#11675)**, a table, a bed or a counter, with no such ground of that storey within 0.4 m, is walked to beside
+   that thing: on the storey at the point nearest
    the walker's own height (a table indoors is the room's, not the roof's over it; a bed upstairs is the upper
    floor's for one who is upstairs), at the nearest place to the point the walk may reach, at most 1.5 m from it and
    with no wall (nor a window's sill) and nothing else over 1 m high between. It ends `walk.goal-moved`: field 7 how far from the point,
