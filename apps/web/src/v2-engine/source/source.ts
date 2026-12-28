@@ -61,6 +61,9 @@ export type NodeRec = {
   /** R4 (0.134): a creator's tint (replica `tint::F_TINT`, field 145): `[part, rgb]` rows, `tint:whole` for the whole
    *  thing and `part:<name>` for a part; empty once undone. Absent when the thing was never recoloured. */
   tint?: [string, number][];
+  /** #11553: how worn and how overgrown it looks (replica `weathered::F_WORN`, field 175): `[worn, overgrown]`, per
+   *  cent; empty once undone. */
+  weathered?: number[];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
   /** #11141: the openings of a thing that stands in the way along its line (field 172, `sim::borders::F_OPENINGS`):

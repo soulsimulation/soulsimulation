@@ -1688,6 +1688,36 @@ fn lightning(root: Id) -> Vec<Op> {
     ]
 }
 
+/// #11553: how weathered a thing is is undone to what it was before, and the first time to neither.
+#[test]
+fn i11553_undoing_how_weathered_a_thing_is_gives_back_what_it_was() {
+    use replica::weathered::F_WORN;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |w: &W| {
+        let tree = w.live.tree();
+        let node = tree.node(tree.handle(cr).expect("the crate"));
+        node.expect("the crate").fields().get(&F_WORN).cloned()
+    };
+    for to in [[30, 0], [90, 60]] {
+        let (node, to) = (Ref::Node(cr), says(&to));
+        w.edit(
+            vec![Op::Set {
+                node,
+                field: F_WORN,
+                to,
+            }],
+            None,
+        );
+    }
+    assert_eq!(held(&w), Some(says(&[90, 60])));
+    w.undo(&mut ok()).expect("the second is undone");
+    assert_eq!(held(&w), Some(says(&[30, 0])));
+    w.undo(&mut ok()).expect("and the first");
+    assert_eq!(held(&w), Some(says(&[])), "neither");
+}
+
 /// 0.134 R4: a recolour is undone to the colour before it, and the first one to no tint (the empty list); redo gives
 /// the colour back.
 #[test]

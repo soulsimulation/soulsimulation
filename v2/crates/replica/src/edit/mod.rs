@@ -6,6 +6,7 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//!   How weathered a thing is (`weathered::F_WORN`, #11553) is two whole numbers (`edit.weathered-malformed`).
 //! - **Mood:** the world's own colours, light, haze and fog (`mood`) read as those (`edit.mood-malformed`).
 //! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
@@ -1189,6 +1190,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
+                    if let Err(why) = crate::weathered::check(*f, v) {
+                        return refuse(here, "edit.weathered-malformed", why);
+                    }
                     if let Err(why) = crate::road::check(*f, v) {
                         return refuse(here, "edit.road-malformed", why);
                     }
@@ -1281,6 +1285,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = crate::weathered::check(*field, to) {
+                    return refuse(here, "edit.weathered-malformed", why);
                 }
                 if let Err(why) = crate::road::check(*field, to) {
                     return refuse(here, "edit.road-malformed", why);
@@ -1410,6 +1417,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
+                if let Err(why) = crate::weathered::check(*field, &to) {
+                    return refuse(here, "edit.weathered-malformed", why);
+                }
                 if let Err(why) = crate::road::check(*field, &to) {
                     return refuse(here, "edit.road-malformed", why);
                 }
@@ -1468,6 +1478,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "edit.tint-malformed",
                         "a tint's rows are [part, rgb], never a link's",
                     );
+                }
+                if *field == crate::weathered::F_WORN {
+                    return refuse(here, "edit.weathered-malformed", crate::weathered::MEANT);
                 }
                 if *field == crate::road::F_ROAD {
                     return refuse(

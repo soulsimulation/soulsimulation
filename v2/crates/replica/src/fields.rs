@@ -161,6 +161,8 @@ const RESERVED: &[Reserved] = &[
     r(144, "who_may::F_ACCESS (#3913)", On::Thing),
     // 0.134 R4: a creator's tint on a thing or one of its parts (`souls-god recolor`).
     r(crate::tint::F_TINT, "tint::F_TINT", On::Thing),
+    // #11553: how worn and how overgrown a thing looks.
+    r(crate::weathered::F_WORN, "weathered::F_WORN", On::Thing),
     // #5068: what the world's default body is made of, on the world's root, written by the world alone. Kept on
     // things too, so no kind's state takes the number: an edit that names it on any node (a set, rows, a placed
     // thing's first fields, a link's row) is refused.
@@ -194,7 +196,8 @@ pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, fi
 }
 
 /// Whether setting `field` on a node whose fields are `on` changes only how a thing looks or is named, never its shape,
-/// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]) or its ground's colours. The world moves, supports and seats nothing
+/// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]), how weathered it is
+/// ([`crate::weathered::F_WORN`]) or its ground's colours. The world moves, supports and seats nothing
 /// by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905, #7607). An activity's node is no thing
 /// ([`sets_words`]).
 pub fn sets_appearance(
@@ -202,7 +205,12 @@ pub fn sets_appearance(
     field: u64,
 ) -> bool {
     (WORDS.contains(&field)
-        || [crate::tint::F_TINT, crate::mood::F_GROUND_COLOURS].contains(&field))
+        || [
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::mood::F_GROUND_COLOURS,
+        ]
+        .contains(&field))
         && crate::activity::Node::from_fields(on).is_err()
 }
 
@@ -282,7 +290,10 @@ mod tests {
             assert!(sets_words(&thing, field), "{field} on a thing");
         }
         assert!(!sets_words(&thing, 13), "a thing's slots are not words");
-        for field in WORDS.into_iter().chain([crate::tint::F_TINT]) {
+        for field in WORDS
+            .into_iter()
+            .chain([crate::tint::F_TINT, crate::weathered::F_WORN])
+        {
             assert!(
                 sets_appearance(&thing, field),
                 "{field} is how a thing looks or is named"
