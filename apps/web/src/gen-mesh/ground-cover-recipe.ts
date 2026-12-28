@@ -17,7 +17,9 @@ import { levelAmong, watersNear } from '@souls/ground';
 import { eachCell } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockTest, inPoly, shapeBox, shapeHits, throughBoard, type BlockCells, type BlockShape } from './block-test.ts';
-import { terrainColorFor, groundRealismFor } from './ground-palette.ts';
+import { growthColorFor, groundRealismFor } from './ground-palette.ts';
+import { madeOf } from './own-ground.ts';
+import { realismMacro } from './ground-field.ts';
 
 export const COVER_CELL = 8;
 /** Instance kinds: tall grass clumps, short tufts, wildflowers. */
@@ -56,19 +58,10 @@ export function vn(x: number, z: number, seed: number): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 const ss = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-// The realism ground shader's lush / sun-dried macro field (WorldEdenRealism.ts edenHash / edenNoise), so a blade takes
-// the tone of the turf it stands in.
-const fr = Math.fround, fract = (v: number) => v - Math.floor(v);
-function edenHash(x: number, y: number) { let px = fract(fr(x * 123.34)), py = fract(fr(y * 456.21)); const d = px * (px + 45.32) + py * (py + 45.32); px = fr(px + d); py = fr(py + d); return fract(fr(px * py)); }
-function edenNoise(x: number, y: number) {
-  const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-  const a = edenHash(ix, iy), b = edenHash(ix + 1, iy), c = edenHash(ix, iy + 1), d = edenHash(ix + 1, iy + 1);
-  return a + (b - a) * fx + (c + (d - c) * fx - (a + (b - a) * fx)) * fy;
-}
-export const realismMacro = (x: number, z: number) => edenNoise(x * 0.045, z * 0.045) * 0.65 + edenNoise(x * 0.14 + 7.3, z * 0.14 + 7.3) * 0.35;
+export { realismMacro };
 
 /** Does this palette grow anything? */
-export const coverPalette = (palette: string | undefined) => !!PALETTE[palette ?? 'grass'];
+export const coverPalette = (palette: string | undefined) => !!PALETTE[madeOf(palette) || 'grass'];
 
 /** The world's cover index: its palette, blocked ground and areas by 32 m cell. `blocked` is the scatters' own test. */
 export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number, all: Iterable<Entity> = model.entities.values()): CoverIndex {
@@ -84,7 +77,7 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
     put({ kind, use: String(e.params?.use ?? ''), poly, bb: [x0, z0, x1, z1], edge: num(e.params?.edge, 1), size: (x1 - x0) * (z1 - z0), ...(typeof e.params?.color === 'string' ? { color: e.params.color } : {}) });
   }
   for (const l of areas.values()) l.sort((a, b) => a.size - b.size);   // the smallest area that holds a point speaks for it
-  return { model, palette, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: terrainColorFor(palette) };
+  return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: growthColorFor(palette) };
 }
 function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: number, z1: number) {
   const hit = new Set<BlockShape>();

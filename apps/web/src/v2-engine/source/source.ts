@@ -58,6 +58,8 @@ export type NodeRec = {
   defBodies?: [string, string][];
   /** The open ground's palette (import-eden's field 103, `souls:<palette>`: desert, playa, grass …), when it names one. */
   groundPalette?: string;
+  /** A place's own ground colours (field 177, #11569), rows `[name, rgb]`. */
+  ownColours?: unknown;
   /** R4 (0.134): a creator's tint (replica `tint::F_TINT`, field 145): `[part, rgb]` rows, `tint:whole` for the whole
    *  thing and `part:<name>` for a part; empty once undone. Absent when the thing was never recoloured. */
   tint?: [string, number][];
