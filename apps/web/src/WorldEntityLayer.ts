@@ -2338,7 +2338,9 @@ export class WorldEntityLayer {
     const seen = !!existing || this.fromHand.has(e.id) || !!this.past.get(e.id)?.made; if (!seen) comesNew(built);
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
-    if (e.state?.weathered && !isWorld) weather(built, e, wp);   // #11553; what comes from a file is dressed as it comes in (mesh.mesh.ts)
+    // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
+    const rainbow = isRainbowDef(def), pools = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built);
+    if (e.state?.weathered && !isWorld) weather(built, e, wp.s, pools ? this.instancer : null);   // #11553; what comes from a file is dressed as it comes in (mesh.mesh.ts)
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     if (isWorld) built.userData.laidOn = this.builtLaidOn;
@@ -2347,10 +2349,9 @@ export class WorldEntityLayer {
     if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else if (fills && !existing.obj.userData.fills) this.stays.set(e.id, existing); else this.takeDown(existing); this.drawn.delete(e.id); }
     if (fills) void fills.then(() => { if (this.drawn.get(e.id)?.obj === built) this.goes(e.id); }); else this.goes(e.id);
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
-    const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
-    // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
-    const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    if (instKey) { this.instancer.ensure(instKey, built, def); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (rainbow) holdRainbow(built);
+    const instKey = pools ? built.userData.instanceKey as string : undefined;
+    if (instKey) { this.instancer.ensure(instKey, built, def); if (built.userData.ofCopy) this.instancer.own(instKey, e.id, built.userData.ofCopy as number[]); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
     const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };

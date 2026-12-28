@@ -1,15 +1,27 @@
 /** #11553: how worn and how overgrown a creator made one thing (`state.weathered`), on whatever body it has: the look is worn.ts's, one for
- *  everything that has stood outside; this file only brings it to the thing. What the look asks of a place is written on the thing's own
- *  vertices, and its materials get a variant that reads it, one for each material and none for its numbers. So worn things merge with
- *  each other (StaticBatchOwner.ts) whatever their numbers, and a thing without wear keeps its material, its pool and its program. */
+ *  everything that has stood outside; this file only brings it to the thing. Where the look is on the thing is written on its body's
+ *  vertices, and how much there is of it in three numbers: a copy's own in a pool (EntityInstancer.ts `own`), on the vertices too of a body
+ *  that stands alone. Its materials get a variant that reads them, one for each material and none for its numbers. So worn things of one
+ *  kind share a pool as the others do, the rest merge with each other (StaticBatchOwner.ts), and a thing without wear keeps its material,
+ *  its pool and its program. */
 import * as THREE from 'three';
 import { keyValue } from '../rendering/look/first-load.ts';
 import { isShadowProxyMaterial } from './shadow-proxy.ts';
 import { NO_EDGE, WORN, wornAmount } from './worn.ts';
 
-/** Per vertex: `wornAt`, the place in the thing's own frame at its real size, set off by the thing's own amount, metres; `wornBy`, worn and
- *  overgrown (0 to 1), metres over the thing's lowest point as it stands, and how high it is. */
-const VERTEX = 'attribute vec3 wornAt;attribute vec4 wornBy;varying vec3 vWornAt;varying vec4 vWornBy;\n';
+/** `wornAt`: the place in the thing's own frame as its kind draws it, metres, its y over the lowest point, and how high the whole is.
+ *  `wornOf`, or a copy's own colour, which such a material reads as this alone: worn + 101 overgrown, in percent; which stains (0 to 1); its size. */
+const VERTEX = 'attribute vec4 wornAt;attribute vec3 wornOf;varying vec3 vWornAt;varying vec4 vWornBy;\n';
+const PLACE = /* glsl */`#include <color_vertex>
+{vec3 wornN=wornOf;
+#ifdef USE_INSTANCING_COLOR
+ wornN=instanceColor.xyz;vColor.xyz=vec3(1.);
+#if defined(USE_COLOR)||defined(USE_COLOR_ALPHA)
+ vColor.xyz=color.xyz;
+#endif
+#endif
+ float wornO=floor(wornN.x/101.+.001);
+ vWornAt=wornAt.xyz*wornN.z+fract(wornN.y*vec3(1.,32.,1024.))*16.;vWornBy=vec4((wornN.x-101.*wornO)/100.,wornO/100.,wornAt.y*wornN.z,wornAt.w*wornN.z);}`;
 const FRAGMENT = `varying vec3 vWornAt;varying vec4 vWornBy;\n${WORN}\n`;
 /** After the surface's own colour and patterns, once it is known which way the face looks. */
 const LOOK = /* glsl */`
@@ -26,11 +38,12 @@ function wornVariant(from: THREE.Material): THREE.Material {
   const before = m.onBeforeCompile, key = m.customProgramCacheKey, plain = before === THREE.Material.prototype.onBeforeCompile;
   const hook = function (this: THREE.Material, shader: Parameters<typeof before>[0], renderer: THREE.WebGLRenderer) {
     before.call(this, shader, renderer);
-    shader.vertexShader = VERTEX + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWornAt=wornAt;vWornBy=wornBy;');
+    shader.vertexShader = VERTEX + shader.vertexShader.replace('#include <color_vertex>', PLACE);
     shader.fragmentShader = FRAGMENT + shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + LOOK);
   };
-  const keyed = function (this: THREE.Material) { return keyValue(this, before, key) + '|weathered/1'; };
+  const keyed = function (this: THREE.Material) { return keyValue(this, before, key) + '|weathered/2'; };
   const dress = (c: THREE.MeshStandardMaterial) => {
+    c.userData.readsCopy = true;   // a pool gives its copies their numbers (EntityInstancer.ts)
     c.onBeforeCompile = hook; c.customProgramCacheKey = keyed;
     // the patch reads vertices alone, so it merges wherever the material beneath it does
     if (plain || m.userData.batchSafeShader === true) c.userData.batchSafePatch = true;
@@ -42,42 +55,43 @@ function wornVariant(from: THREE.Material): THREE.Material {
 }
 
 const phone = () => (globalThis as { __soulsQuality?: { tier?: string } }).__soulsQuality?.tier === 'phone';
-/** Metres by which this thing's patterns lie elsewhere than another's: two alike never have the same stains. */
-function offsetOf(id: string): THREE.Vector3 {
+/** Which stains a thing has, 0 to 1: two alike never have the same. */
+function stainsOf(id: string): number {
   let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
-  const part = (n: number) => ((h >>> n) & 1023) / 64; return new THREE.Vector3(part(0), part(10), part(20));
+  return ((h ^ (h >>> 15)) & 32767) / 32768;
 }
 
-/** What a thing is worn by: its id, how it lies in its frame, and `state.weathered`, `60 20`. */
-export type Weathered = { id: string; r?: number | readonly number[]; state?: { weathered?: unknown } | null };
+/** What a thing is worn by: its id and `state.weathered`, `60 20`. */
+export type Weathered = { id: string; state?: { weathered?: unknown } | null };
+/** The pool its body would go into, and whether that one is there already: then nothing has to be dressed for it. */
+export type Pooled = { has(key: string): boolean };
 
-/** Dresses a thing's body, as it is built or as its model comes in, before it is shown: `at`, the way it faces and its scale in the world.
- *  The shapes it made for that, for whoever takes the body down; null: nothing to do, and the body is as it was. */
-export function weather(body: THREE.Object3D, thing: Weathered, at: { yaw: number; s: number }): THREE.BufferGeometry[] | null {
+/** Dresses a thing's body, as it is built or as its model comes in, before it is shown; `size`: its scale in the world. For a body that goes
+ *  into a pool the numbers are left in its `userData.ofCopy`, for the pool to give to this copy. The shapes it made, for whoever takes the
+ *  body down; null: nothing to do, and the body is as it was. */
+export function weather(body: THREE.Object3D, thing: Weathered, size: number, pool: Pooled | null = null): THREE.BufferGeometry[] | null {
   const [worn, overgrown] = wornAmount(thing.state?.weathered); if ((!worn && !overgrown) || phone()) return null;
-  const { r } = thing, turn = new THREE.Euler(Array.isArray(r) ? r[1] : 0, at.yaw, Array.isArray(r) ? r[2] : 0), size = at.s;   // as the layer turns it
+  const of = [Math.round(worn * 100) + 101 * Math.round(overgrown * 100), stainsOf(thing.id), size];
+  const key = pool && `${body.userData.instanceKey}|weathered`;
   body.updateMatrixWorld(true);
-  const back = new THREE.Matrix4().copy(body.matrixWorld).invert(), own = new THREE.Matrix4().makeScale(size, size, size).multiply(back);
-  const stands = new THREE.Matrix4().makeRotationFromEuler(turn).multiply(own), v = new THREE.Vector3(), off = offsetOf(thing.id);
-  const parts: Float32Array[] = [], made: THREE.BufferGeometry[] = []; let low = Infinity, high = -Infinity;
+  const back = new THREE.Matrix4().copy(body.matrixWorld).invert(), own = new THREE.Matrix4(), v = new THREE.Vector3();
+  const parts: Float32Array[] = [], made: THREE.BufferGeometry[] = []; let low = Infinity, high = -Infinity, wears = false;
   body.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh || !mesh.geometry.attributes.position) return;
     const many = Array.isArray(mesh.material), was = many ? mesh.material as THREE.Material[] : [mesh.material as THREE.Material], now = was.map(wornVariant);
     if (now.every((m, i) => m === was[i])) return;
+    wears = true; if (key && pool.has(key)) return;
     // its geometry can be the kind's, shared with every other thing of it
-    const geometry = mesh.geometry.clone(), at = geometry.attributes.position, n = at.count, place = new Float32Array(n * 3), by = new Float32Array(n * 4);
-    const toOwn = new THREE.Matrix4().multiplyMatrices(own, mesh.matrixWorld), toStand = new THREE.Matrix4().multiplyMatrices(stands, mesh.matrixWorld);
-    for (let i = 0; i < n; i++) {
-      v.fromBufferAttribute(at, i).applyMatrix4(toOwn).add(off).toArray(place, i * 3);
-      const y = v.fromBufferAttribute(at, i).applyMatrix4(toStand).y; low = Math.min(low, y); high = Math.max(high, y);
-      by[i * 4] = worn; by[i * 4 + 1] = overgrown; by[i * 4 + 2] = y;
-    }
-    geometry.setAttribute('wornAt', new THREE.BufferAttribute(place, 3)); geometry.setAttribute('wornBy', new THREE.BufferAttribute(by, 4));
-    mesh.geometry = geometry; mesh.material = many ? now : now[0]; parts.push(by); made.push(geometry);
+    const geometry = mesh.geometry.clone(), p = geometry.attributes.position, n = p.count, place = new Float32Array(n * 4);
+    own.multiplyMatrices(back, mesh.matrixWorld);
+    for (let i = 0; i < n; i++) { v.fromBufferAttribute(p, i).applyMatrix4(own).toArray(place, i * 4); low = Math.min(low, v.y); high = Math.max(high, v.y); }
+    geometry.setAttribute('wornAt', new THREE.BufferAttribute(place, 4));
+    if (!key) { const all = new Float32Array(n * 3); for (let i = 0; i < all.length; i++) all[i] = of[i % 3]; geometry.setAttribute('wornOf', new THREE.BufferAttribute(all, 3)); }
+    mesh.geometry = geometry; mesh.material = many ? now : now[0]; parts.push(place); made.push(geometry);
   });
-  if (!parts.length) return null;
-  for (const by of parts) for (let i = 0; i < by.length; i += 4) { by[i + 2] -= low; by[i + 3] = high - low; }
-  delete body.userData.instanceKey;   // a pool's copies share their vertices; it merges with the worn things round it instead
+  if (!wears) return null;
+  for (const place of parts) for (let i = 0; i < place.length; i += 4) { place[i + 1] -= low; place[i + 3] = high - low; }
+  if (key) { body.userData.instanceKey = key; body.userData.ofCopy = of; } else delete body.userData.instanceKey;
   return made;
 }

@@ -83,7 +83,7 @@ const meshBuilder: MeshBuilder = {
       if (ctx.def.size.box[1] <= 0.06) loaded.object.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh || !mesh.material) return; const lift = (m: THREE.Material) => variantOf(m, 'flat-offset', (x) => { x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -4; }); mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lift) : lift(mesh.material); });
       if (v && [...variants.values()].some((x) => x !== v && x.inst)) takesPlace(target);   // the other version stands there
       target.add(loaded.object); assetShown(sha); if (v) show();
-      const worn = ctx.entity.state?.weathered ? weather(holder, ctx.entity, ctx.model.worldPose(ctx.entity)) : null; if (worn) dressed.push(...worn);   // #11553
+      const worn = ctx.entity.state?.weathered ? weather(holder, ctx.entity, ctx.model.worldPose(ctx.entity).s) : null; if (worn) dressed.push(...worn);   // #11553
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
       // part (glb-instances.ts); the holder (or the model's lod group) stays the anchor the layer eases, carries and removes
