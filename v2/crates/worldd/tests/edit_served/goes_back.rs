@@ -89,6 +89,8 @@ fn last(said: &[String]) -> String {
 }
 
 struct Somebody {
+    /// It sits, lies or rides: in a place of something.
+    placed: bool,
     root: Id,
     soul: Id,
     on: Id,
@@ -119,29 +121,34 @@ fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
         }
     }
     let t = copy.tree();
-    let mut all: Vec<(bool, Somebody)> = (last.into_iter())
+    let mut all: Vec<Somebody> = (last.into_iter())
         .filter_map(|(body, pose)| {
             let soul = (t.links_at(body).iter())
                 .filter(|e| t.ty(e).as_str() == "souls:body-of")
                 .find_map(|e| Some(t.link(e.link)?.1[1]))?;
-            let who = Somebody {
+            Some(Somebody {
+                placed: pose.frame.slot.is_some(),
                 root: t.node(t.root())?.id(),
                 soul,
                 on: pose.frame.node,
                 at: pose.position,
-            };
-            Some((pose.frame.slot.is_some(), who))
+            })
         })
         .collect();
-    all.sort_by_key(|(placed, _)| *placed);
-    Ok(all.into_iter().map(|(_, b)| b).collect())
+    all.sort_by_key(|b| b.placed);
+    Ok(all)
 }
 
-/// `b` walks 0.4 m one way or the other: none when it gets there, else what it was told last.
+/// `b` walks 0.4 m one way or the other, or gets up from the place it has: none when it does, else what it was told last.
 fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
     let mut hand = Hand::new(socket, w, b.soul);
     // Past every number its test used.
     hand.sequence = 1 << 32;
+    if b.placed {
+        hand.send_to("eden:rise", None, BTreeMap::new());
+        let got = socket_end(&mut hand.s);
+        return (got.kind != 1).then_some(got.reason);
+    }
     let mut told = String::new();
     for (x, z) in [(400_000, 0), (-400_000, 0), (0, 400_000), (0, -400_000)] {
         hand.walk_to(b.on, v3(b.at.x + x, 0, b.at.z + z));
