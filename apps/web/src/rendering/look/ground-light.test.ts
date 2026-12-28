@@ -366,7 +366,13 @@ void test('the walls of a hall send each other light in a tone of its own by day
   toneOf(tone, up(1), out); assert.ok(Math.abs(0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z - 1) < 1e-6, 'no brighter, no darker'); assert.ok(out.x > out.y && out.y > out.z); assert.equal(out.w, 0.8);
   assert.equal(toneOf(tone, up(-0.1), out).w, 0, 'the lamps keep their colour'); assert.equal(toneOf({}, up(1), out).w, 0, 'nothing unless a world asks'); assert.ok(toneOf({ wallsTone: '#000000', wallsToned: 1 }, up(1), out).toArray().every(Number.isFinite));
   const sums = (new GroundLight() as unknown as { sends: { uniforms: object; fragmentShader?: string; material?: THREE.ShaderMaterial } }).sends, text = sums.fragmentShader ?? sums.material!.fragmentShader;
-  const at = text.indexOf('gl_FragCoord.x > 1.0 && gl_FragCoord.x < 2.0'), end = text.indexOf('gl_FragColor', at), used = text.indexOf('uTone.rgb'); assert.ok(at > 0 && used > at && used < end && text.lastIndexOf('uTone.rgb') === used, 'in the light of an upright side of the walls, nowhere else');
+  const at = text.indexOf('gl_FragCoord.x > 1.0 && gl_FragCoord.x < 2.0'), end = text.indexOf('gl_FragColor', at), line = 'c = mix( c, uTone.rgb * dot( c, luma ), uTone.a );', used = text.indexOf(line); assert.ok(at > 0 && used > at && used < end && text.split('uTone.').length === 3, 'in the light of an upright side of the walls, nowhere else, and as bright as it was');
+  // and it reaches the card with every look at the hall
+  const light = new GroundLight(), inner = light as unknown as { fill(): void; blend(): void; hall: unknown; grid: object; lit: object; follow(now: object, settling: boolean): void; sends: { uniforms: { uTone: { value: THREE.Vector4 } } } };
+  inner.fill = inner.blend = () => {}; inner.grid = { target: null }; inner.lit = { textures: [null, null] };
+  inner.hall = { seen: true, lit: true, thick: { through: new THREE.Color(), glow: new THREE.Color() }, mask: { box: [0, 0, 0, 2, 2, 2] }, plan: { floor: 100, high: 10 } };
+  const now = (y: number) => ({ renderer: {}, light: { sun: up(y), hemi: new THREE.HemisphereLight() }, tuning: { ...tone, strength: 1, walls: 1, across: 256 }, shot: true, dt: 0.1, scene: new THREE.Scene() });
+  inner.follow(now(1), true); assert.deepEqual(inner.sends.uniforms.uTone.value.toArray(), toneOf(tone, up(1), out).toArray()); inner.follow(now(-0.1), true); assert.equal(inner.sends.uniforms.uTone.value.w, 0);
   assert.ok(Object.entries(WORLD_LOOKS).every(([name, w]) => name.startsWith('verdelis') || !JSON.stringify(w).includes('wallsTone')));
 });
 

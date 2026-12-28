@@ -25,8 +25,8 @@ export const bounce = {
   walls: 1,
   /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
   wallsTint: 1,
-  /** What that light is by day on an upright side of the walls themselves and under a rib, as bright as it was: so much of it in this colour,
-   *  0 to 1. It has been thrown back by clay and by the floor and has their colour, and the clay it falls on has the same once more: green
+  /** What that light is by day on the walls' own upright and slanting sides, as bright as it was: so much of it in this colour, 0 to 1 (not
+   *  black, which has no brightness to give). Only under thick panes (`glass.thickness`), where such a side has a light of its own at all. It has been thrown back by clay and by the floor and has their colour, and the clay it falls on has the same once more: green
    *  walls, where the artist's are the grey of bone. An eye in the room takes it for nearly white; a picture has to do that for it. */
   wallsTone: '#ffffff', wallsToned: 0,
   /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
