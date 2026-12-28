@@ -55,11 +55,14 @@ facts and with no list of kinds.
 - **Several talks at once:** the one that has been silent longest speaks next. The camera goes there after a line, once it
   has stood for 8 to 13.5 s, or where a line has just begun, so it is there before the next one. A talk whose answers come
   at once is stayed with.
+- **A slow talk beside other work** is one stay, however many pictures its pauses have. When its time is up it is left just
+  after a line for who works or dances elsewhere, and come back to before the next one.
 - **Nobody is left in the middle of a line**, but for something worth twice as much (`big`), or 100 s into the scene (`last`
   and `ends`: 90 and 10 s).
 - **A ride** has one long picture. It is left after its time like any other scene, also for people who only stand or sit;
   with nobody else there it goes on from another side.
-- **Next** comes a lively scene, first one in which something happens at that moment; several Souls before one, but who has
+- **Next** comes a lively scene, first one where a line has just begun, then the talk silent longest, then one in which something
+  happens at that moment; several Souls before one, but who has
   done something for four minutes unseen before a group seen already. The draw is seeded, among scenes nearly as good as the best.
 - **Nothing lively anywhere.** Souls not seen for a minute, a view now and then, the same Souls from another side
   (`camera/directors/side.ts`). Never the same picture twice in a row.

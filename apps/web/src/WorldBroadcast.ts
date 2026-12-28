@@ -1120,7 +1120,7 @@ export class WorldBroadcast {
         const free = clear(this.ride.azimuth);
         // (#10946: stayed on, a post before the rider for a moment is no reason; for 3 s it is, and it goes to another side its own way)
         if (staying) this.stay!.rideBlocked(this.ride, wallSeconds, !free);
-        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) this.ride.azimuth = to; } }
+        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; if (this.choice?.kind === 'subjects' && this.choice.stays) this.ride.cut = true; } } }
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }

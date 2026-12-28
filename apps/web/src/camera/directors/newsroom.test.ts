@@ -61,6 +61,16 @@ test('two slow talks at once: each is gone to while it is silent and heard when 
   }
 });
 
+test('a slow talk is left just after a line for who works or dances elsewhere, and come back to before its next line; the page is told who speaks', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [62, 0], fay: [120, 0] };
+  for (const [name, more] of [['a dance', [activity(['cid', 'dee', 'eve'], 0, 600)]], ['a drum', [works('fay', 0, 600, 'drum')]]] as const) for (const pace of [11, 14, 17, 20, 23]) for (let seed = 1; seed <= 4; seed++) {
+    const lines = every(pace, 0, 596), said = `${name}, a line every ${pace} s, seed ${seed}: `, two = (c: DirectorChoice | null) => c?.kind === 'subjects' && c.members.includes('ann'); let on = 0, most = 0, heard = 0;
+    const shown = watch({ souls, facts: [...talk(['ann', 'bob'], lines), ...more] }, seed, 600, { fps: 4, each: (t, c) => { on = two(c) ? on + .25 : 0; most = Math.max(most, on); if (lines.includes(t - 1) && two(c)) { heard++; assert.equal((c as SubjectChoice).speaks?.length, 1, said + 'nobody is said to speak'); } } });
+    assert.ok(most <= RULES.last + RULES.ends, `${said}${most} s without the others, ${list(shown)}`); assert.ok(heard >= .75 * lines.length, `${said}${heard} of ${lines.length} lines`);
+    shown.forEach((s, i) => { if (i && two(shown[i - 1].choice) && !two(s.choice)) assert.ok(!lines.some((t) => s.at > t && s.at < t + 1.75), `${said}left in a line at ${s.at}`); });
+  }
+});
+
 test('the first picture after a change shows where something happens at that moment, not only a while ago', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [62, 0], fay: [120, 0] }; let moves = 0;
   for (let seed = 1; seed <= 40; seed++) {

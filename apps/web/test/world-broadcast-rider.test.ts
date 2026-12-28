@@ -71,3 +71,16 @@ for (const aspect of [16 / 9, 9 / 16, 1]) test(`Broadcast never puts a rider's e
     assert.ok(r.pose.position[1] <= y + RIDER_EYE_MAX + 1e-9, `frame ${i}: eye ${(r.pose.position[1] - y).toFixed(1)} m over the floor`);
     assert.ok(clearsEnvelope(r.pose.position, [frame.a.p[0], y + 1.65, frame.a.p[2]], c), `frame ${i}: envelope between eye and rider`); }
 });
+test('#10948: a director that goes on with a ride has it from another side, by a cut; so has one whose view the envelope or a wall takes; nobody else is told of one', () => {
+  const y = 40, frame = ride(y), at = (r: ReturnType<WorldBroadcast['sample']>) => Math.atan2(r!.pose!.position[2] - 5, r!.pose!.position[0] - 10), apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (const stays of [true, false]) {
+    const cam = new WorldBroadcast(), inner = cam as unknown as { picker: object; framing: { cut: boolean } | null; rendered: { reach(): number; clear(): boolean } }; let key = 'one', side = false, walled = 0, i = 0;
+    cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: [{ p: [10, y, 5], yaw: 0 }] });
+    inner.rendered.reach = () => 1e9; inner.rendered.clear = () => { const free = !walled; walled = Math.max(0, walled - 1); return free; }; // (the side it has is taken, and the first one asked for)
+    inner.picker = { openingShown: true, choose: () => ({ kind: 'subjects', key, label: 'ride', score: 1, focus: 'a', members: ['a'], phase: 'working', twoShot: false, since: 0, ...(stays ? { stays: true } : {}), ...(side ? { side: true } : {}) }), reject() {}, remember() {}, noteCut() {}, noteMove() {}, noteFresh() {}, restViews() {}, reset() {} };
+    const play = (seconds: number) => { let cuts = 0, r: ReturnType<WorldBroadcast['sample']> = null; for (let k = 0; k < seconds * 30; k++, i++) { r = cam.sample(frame, records, scene, 100 + i / 3, .05, 16 / 9, i / 30, 1 / 30); if (inner.framing?.cut) cuts++; } return { cuts, at: at(r) }; };
+    const first = play(10); assert.equal(first.cuts, stays ? 1 : 0, 'come to by a cut');
+    key = 'two'; side = stays; const second = play(5); assert.equal(second.cuts, stays ? 1 : 0); if (stays) assert.ok(apart(first.at, second.at) > .5, `${first.at} and ${second.at}`);
+    walled = 2; const third = play(3); assert.ok(apart(second.at, third.at) > .3, `${second.at} and ${third.at}`); assert.equal(third.cuts, stays ? 1 : 0, 'the side taken');
+  }
+});

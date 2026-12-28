@@ -48,6 +48,10 @@ test('#10948: where the planner would stay at the very place its picture has an 
   const never = await open(true, false, 25), again: number[] = []; never.stands(); never.planner.screened = () => { again.push(never.now()); }; never.play(90);
   assert.ok(again.length >= 2 && again.length <= 6 && gaps(again).every((x) => x >= 9.9), `asked in peace: ${again.map((x) => x.toFixed(1))}`);
 });
+test('#10948: the stage is told while its picture is held: what it films meanwhile is not on screen', async () => {
+  const held = await open(true), plain = await open(false), told = (w: typeof held) => (w.planner as unknown as { held?: boolean }).held;
+  held.play(12); plain.play(12); assert.equal(told(held), true); assert.ok(!told(plain));
+});
 test('the next choice is on screen at once, by one cut, and not before the planner films it', async () => {
   const w = await open(true); w.play(20); const n = w.cuts.length, at = w.now(); w.go('cid', true); w.play(3);
   assert.ok(w.eyes.at(-1)![0] < 20 && w.cuts.length - n <= 1, 'the old picture until then, not a cut a frame');
