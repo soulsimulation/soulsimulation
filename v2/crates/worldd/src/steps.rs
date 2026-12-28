@@ -3375,6 +3375,12 @@ impl Engine {
                                 }
                                 ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
                             };
+                            let goes = match &next {
+                                ApproachWalk::Lead(m, _, at, _) => (walking.contains(&(a, m.body)))
+                                    .then_some((m.body, *at)),
+                                ApproachWalk::Passage(..) => None,
+                            };
+                            let began = std::time::Instant::now();
                             let request = self.joined_approach_clearance(
                                 &tree,
                                 b,
@@ -3383,7 +3389,21 @@ impl Engine {
                                 &mut free,
                                 walking,
                                 now,
-                            )?;
+                            );
+                            eprintln!("worldd: DBGT {}", began.elapsed().as_micros());
+                            if let Some((body, goal)) = goes
+                                && !matches!(request, Ok(None))
+                                && self.carries.contains_key(&a)
+                            {
+                                eprintln!(
+                                    "worldd: DBGX {} crew {} front {} at {:?} dropped short of {goal:?}: {request:?}",
+                                    now / 1000,
+                                    show(a),
+                                    show(body),
+                                    b.runner.controller.body(body).map(|p| p.pose.position),
+                                );
+                            }
+                            let request = request?;
                             if let Some(place) = request {
                                 return Ok((None, vec![place]));
                             }
