@@ -159,10 +159,11 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
   const T = w.thick, H = w.y1 - w.y0, base = FLOOR0 + w.floor * L.fh - w.y0;
   b.push(w.a[0], w.y0, w.a[1], yaw);
   const reveal = w.exterior ? o.ext : plusCol;
+  const past = w.exterior && w.axis === 'z' && !o.glassWalls ? [toCorner(L, w, w.a), toCorner(L, w, w.b)] : [0, 0];
   const seg = (s0: number, s1: number, y0: number, y1: number) => {
     if (s1 - s0 < 1e-3 || y1 - y0 < 1e-3) return;
     if (o.glassWalls && w.exterior) { b.face([s0, y0, 0], [s1, y0, 0], [s1, y1, 0], [s0, y1, 0], '#dff0ec', 'glass'); return; }
-    b.wallSlab(s0, s1, y0, y1, -T / 2, T / 2, plusCol, minusCol, { outer: w.exterior ? outSign : 0, top: y1 < H - 1e-3 || w.floor === L.floors - 1 ? reveal : undefined, bottom: y0 > 1e-3 ? reveal : undefined, ends: reveal, endL: s0 > 1e-3, endR: s1 < len - 1e-3 });
+    b.wallSlab(s0, s1, y0, y1, -T / 2, T / 2, plusCol, minusCol, { outer: w.exterior ? outSign : 0, past: [s0 > 1e-3 ? 0 : past[0], s1 < len - 1e-3 ? 0 : past[1]], top: y1 < H - 1e-3 || w.floor === L.floors - 1 ? reveal : undefined, bottom: y0 > 1e-3 ? reveal : undefined, ends: reveal, endL: s0 > 1e-3, endR: s1 < len - 1e-3 });
   };
   const sorted = [...ops].sort((a, c) => a.s - c.s);
   let x = 0;
@@ -180,6 +181,19 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
   }
   for (const op of sorted) dressOpening(b, L, w, op, { ...o, outSign, base });
   b.pop();
+}
+
+/**
+ * How far the outer face of an outside wall along z goes past this end to close the house's corner. The wall along x reaches past this
+ * one, which stops at its centre line: the outer half of that wall's end lies in the plane of this wall's outer face and is drawn with it.
+ * 0 where no such end stands free: another wall goes on there, or no wall along x ends here.
+ */
+function toCorner(L: BuildingLayout, w: Wall, end: V2): number {
+  const side = w.out?.[0] ?? 0, away = Math.sign(end[1] - (end === w.a ? w.b : w.a)[1]), near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  const past = (z: number) => away * (z - end[1]), floor = L.walls.filter((q) => q.floor === w.floor && q !== w);
+  if (floor.some((q) => q.axis === 'z' && near(q.a[0], end[0]) && Math.max(past(q.a[1]), past(q.b[1])) > 1e-3 && Math.min(past(q.a[1]), past(q.b[1])) < 1e-3)) return 0;
+  const face = end[0] + side * (w.thick / 2);
+  return floor.some((q) => q.exterior && q.axis === 'x' && Math.sign(q.out?.[1] ?? 0) === away && near(q.thick, w.thick) && near(q.a[1], end[1]) && near(side * Math.max(side * q.a[0], side * q.b[0]), face)) ? w.thick / 2 : 0;
 }
 
 /** Frames, glass, sills, lintels, shutters, flower boxes (windows); jambs, a leaf, hood and step (doors). Wall-local frame. */
