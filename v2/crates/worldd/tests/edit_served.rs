@@ -4333,6 +4333,8 @@ mod closed_named;
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
+#[path = "edit_served/follows.rs"]
+mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
 #[path = "edit_served/ground_palette.rs"]
@@ -4395,6 +4397,8 @@ mod teardown;
 #[path = "edit_served/rest.rs"]
 mod rest;
 
+#[path = "edit_served/own_tower.rs"]
+mod own_tower;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 

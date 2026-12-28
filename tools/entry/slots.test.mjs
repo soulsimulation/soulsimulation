@@ -1,7 +1,7 @@
 // Tests for slots and named points (Soul Actions SA-D3, #2855). Each test is one acceptance item of the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
 import {marksOf, shapeInMetres, defOf} from './look.mjs';
@@ -178,4 +178,19 @@ test('a kind has at most so many places in a slot, in all its slots for things, 
   const boxes = n => ({...copy(shelving), geometry: {...shelving.geometry, solids_mm: Array.from({length: n}, () => [0, 0, 20, 20, 0, 0, 700])}});
   assert.deepEqual(many(boxes(F.SOLIDS_MOST)), []);
   assert.deepEqual(many(boxes(F.SOLIDS_MOST + 1)), ['geometry.solids_mm']);
+});
+
+test('#11253: no act of the library goes on waiting once its body has its place: a thing\'s other acts wait for an act that runs', () => {
+  const late = [];
+  let seats = 0;
+  for (const dir of ['content/kinds', 'content/activities']) for (const f of readdirSync(root + dir, {recursive: true}).filter(f => f.endsWith('.json')).sort()) {
+    for (const [name, form] of Object.entries(JSON.parse(readFileSync(`${root}${dir}/${f}`, 'utf8')).forms ?? {})) {
+      const steps = form.steps ?? [], seat = steps.findIndex(s => s.step === 'sit' || s.step === 'lie');
+      if (seat < 0) continue;
+      seats++;
+      if (steps.slice(seat + 1).some(s => s.step === 'wait')) late.push(`${f} ${name}`);
+    }
+  }
+  assert.ok(seats > 40, `${seats} acts that seat or lay somebody`);
+  assert.deepEqual(late, []);
 });

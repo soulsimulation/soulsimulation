@@ -139,7 +139,7 @@
 mod check_jobs;
 mod check_times;
 mod owed_map;
-mod several;
+pub(crate) mod several;
 mod support_facts;
 
 use check_times::say_checked;
@@ -3543,7 +3543,7 @@ const LEAVE_SAID_FOR: Micros = 60_000_000;
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
-fn prepared_again(name: &str) -> bool {
+pub(crate) fn prepared_again(name: &str) -> bool {
     matches!(
         name,
         "edit.body-stale" | "edit.stale" | sim::edit::safety::CLASS_UNCHECKED
@@ -7514,6 +7514,17 @@ impl Clock {
                         edit::claims::judge_effects(live, list)?;
                         self.closed
                             .open_to_operator(actor, live.tree(), list, true)?;
+                        // What stands of its things (#11564) is what the check worked out, or it is checked again.
+                        if crate::follows::missing(&self.boot, live.tree(), list, 0)
+                            .map_or(true, |m| !m.is_empty())
+                        {
+                            return Err(Refused {
+                                op: None,
+                                name: "edit.stale",
+                                detail: "a state it depends on changed since the undo was checked"
+                                    .into(),
+                            });
+                        }
                         let mut preview = live.frozen();
                         let refused = |r: Refusal| Refused {
                             op: None,
@@ -7600,11 +7611,11 @@ impl Clock {
                     let replaced = replaced.unwrap_or_default();
                     if let (Some(b), Some(places)) = (&mut self.bodies, places) {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            Ok(nobody) => {
+                            Ok(filed) => {
                                 let tree = self.replica.tree();
-                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
-                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
-                                left = crate::undo::said::and(left, nobody);
+                                for more in self.closed.filed_to_operator(actor, tree, filed) {
+                                    left = crate::undo::said::and(left, more);
+                                }
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -7841,16 +7852,24 @@ impl Clock {
                         }),
                         (None, _) => check(),
                     }
-                    .map(|_| said)
+                    .map(|_| (said, places))
                 });
                 if let Some(over) = held {
                     spent.push(Box::new(over));
                 }
                 self.steps.remove(&id);
                 match judged {
-                    Ok(said) => self.end(id, |_| {
-                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
-                    }),
+                    Ok((said, places)) => {
+                        // #11181: a thing it leaves farther off than a step, said before it is put there.
+                        let tree = self.replica.tree();
+                        let far = places.far_to_board(&|thing| {
+                            self.closed.kept_from_operator(actor, tree, thing)
+                        });
+                        self.end(id, |_| {
+                            let said = crate::undo::said::and(said, far);
+                            edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
+                        })
+                    }
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
                 continue;
@@ -7919,11 +7938,11 @@ impl Clock {
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            Ok(nobody) => {
+                            Ok(filed) => {
                                 let tree = self.replica.tree();
-                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
-                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
-                                said = crate::undo::said::and(said, nobody);
+                                for more in self.closed.filed_to_operator(actor, tree, filed) {
+                                    said = crate::undo::said::and(said, more);
+                                }
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -8720,6 +8739,29 @@ impl Clock {
                 .is_some_and(|got| &got == want)
         };
         reads(words::NAME, &w.name) && reads(words::DESCRIPTION, &w.description)
+    }
+
+    /// `words`, a refusal's, with each of `bodies` they name called by the name everyone reads of it (#11564).
+    fn called(&self, mut words: String, bodies: impl Iterator<Item = Id>) -> String {
+        let tree = self.replica.tree();
+        for body in bodies {
+            if !words.contains(&replica::world_model::show(body)) {
+                continue;
+            }
+            let n = tree.handle(body).and_then(|h| tree.node(h));
+            let name =
+                n.and_then(|n| replica::audience::reference(n.fields().get(&crate::words::NAME)?));
+            let name = name.and_then(|r| String::from_utf8(self.text.read(r, &[]).ok()?).ok());
+            // A name that would read as more of the refusal than a name leaves the id.
+            let fits = |n: &String| {
+                let odd = |c: char| c.is_control() || ";:`".contains(c);
+                !n.trim().is_empty() && n.chars().count() <= 60 && !n.contains(odd)
+            };
+            if let Some(name) = name.filter(fits) {
+                words = crate::unstick::said_as(&words, body, name.trim());
+            }
+        }
+        words
     }
 
     /// This tick's births (C3, K10): each body born, its node and link written, a join among its Soul's waiting
@@ -9873,9 +9915,10 @@ impl Clock {
         now: Micros,
     ) -> Result<Option<sim::edit::weather::Asked>, Refused> {
         let tree = self.replica.tree();
-        let Some(world) = tree.node(tree.root()).map(|n| n.id()) else {
+        let Some(root) = tree.node(tree.root()) else {
             return Ok(None);
         };
+        let world = root.id();
         let Some(asked) = sim::edit::weather::asked(ops, world) else {
             return Ok(None);
         };
@@ -9888,6 +9931,8 @@ impl Clock {
             });
         }
         sim::edit::weather::check(asked.levels, now, asked.until)?;
+        let fog = root.fields().get(&replica::mood::F_FOG);
+        sim::edit::weather::fog_left(ops, world, fog, asked.until)?;
         Ok(Some(asked))
     }
 
@@ -10620,6 +10665,18 @@ impl Clock {
     /// After the tick's acts: the refill of each stock that is low and has none on its way ([`crate::refill`]).
     fn set_refills(&mut self, now: Micros) {
         let timers = (self.forms).refills(self.replica.tree(), &self.effects, now);
+        self.set_timers(timers, "a stock's refill");
+    }
+
+    /// After the tick's acts: what the things that begin something by themselves begin ([`crate::reacts`]).
+    fn set_reactions(&mut self, now: Micros) {
+        let (tree, bodies) = (self.replica.tree(), self.bodies.as_ref());
+        let timers = (self.forms).reactions(tree, bodies, &self.effects, now);
+        self.set_timers(timers, "a reaction");
+    }
+
+    /// Writes `timers`, the world's own for `what`, and has the forms fire them.
+    fn set_timers(&mut self, timers: Vec<Effect>, what: &str) {
         if timers.is_empty() {
             return;
         }
@@ -10631,7 +10688,7 @@ impl Clock {
         for one in timers.chunks(1) {
             match self.try_own(one.to_vec()) {
                 Ok(()) => self.forms.effect_timers(one),
-                Err(r) => eprintln!("worldd: a stock's refill was not set: {r}"),
+                Err(r) => eprintln!("worldd: {what} was not set: {r}"),
             }
         }
     }
@@ -11805,7 +11862,7 @@ impl Clock {
         // (#10418) a form's entries go before a crew's part of the same tick, as they are written.
         self.hold_solids(held, now);
         self.parts_out(assembled, now);
-        for (id, mut how, mut why) in self.forms.ended(self.replica.tree()) {
+        for (id, mut how, mut why) in self.forms.ended(self.replica.tree(), now) {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
@@ -11918,7 +11975,15 @@ impl Clock {
             }
             let mut effects = Vec::new();
             if checked.is_ok() {
-                match self.held_lands(id, &h.first, now) {
+                let still = |maps: &buildsafe::PreparedMaps| match (&maps.standing, &self.bodies) {
+                    (Some(j), Some(b)) => j.still(b, &|body, by| {
+                        let world = (self.replica.tree(), Some(b), &h.first[..]);
+                        self.forms.opens(world, id, body, by, now)
+                    }),
+                    _ => Ok(()),
+                };
+                let standing = checked.iter().flatten().try_for_each(still);
+                match standing.and_then(|()| self.held_lands(id, &h.first, now)) {
                     Ok(landing) => effects = landing,
                     Err(r) => {
                         if let Ok(Some(m)) = &mut checked {
@@ -11939,6 +12004,11 @@ impl Clock {
             if let Some(r) = stale {
                 if let Ok(Some(m)) = &mut checked {
                     kept.push(std::mem::take(&mut m.surfaces));
+                }
+                // What stands of its things then (#11564), as the world is now.
+                let tree = self.replica.tree();
+                if let Ok((again, _)) = crate::follows::with(&self.boot, tree, &h.first) {
+                    h.first = again;
                 }
                 if h.tries < HELD_TRIES && self.held_job(id, h.first.clone(), true) {
                     h.tries += 1;
@@ -11994,7 +12064,14 @@ impl Clock {
                     self.keep_part(Arc::clone(&c.part));
                     self.held_written(id, h.since, &c.part.effects, now);
                 }
-                Err(r) => {
+                Err(mut r) => {
+                    // Who is in the way is named to one who may see it.
+                    if let Some(b) = &self.bodies {
+                        let bodies = buildsafe::moving(b);
+                        let bodies = || bodies.iter().map(|w| w.body);
+                        r = self.forms.named_to(self.replica.tree(), id, r, bodies());
+                        r.detail = self.called(r.detail, bodies());
+                    }
                     self.forms.unwritten(&first);
                     self.forms.committed(
                         self.replica.tree(),
@@ -12024,7 +12101,18 @@ impl Clock {
         }
         self.still_free(first, &[])?;
         let (tree, bodies) = (self.replica.tree(), self.bodies.as_mut());
-        self.forms.landing(tree, bodies, id, &effects, now)
+        let lands = self.forms.landing(tree, bodies, id, &effects, now)?;
+        if !crate::follows::changes_what_stands(first) {
+            return Ok(lands);
+        }
+        // Another act or an edit may have changed the state or the size meanwhile (#11564): then the map is cut again.
+        match crate::follows::with(&self.boot, self.replica.tree(), &lands)? {
+            (lands, true) => Ok(lands),
+            _ => Err(Refusal {
+                name: "edit.stale",
+                detail: "what stands of it changed since its map was cut".into(),
+            }),
+        }
     }
 
     /// The same for one that shares its map ([`several`]); `None` when nobody waits for it any more.
@@ -14045,6 +14133,8 @@ impl Clock {
         self.roams(now);
         // The doors its walkers go through (#11383), as they stand now.
         self.passes(now);
+        // What all of it begins on the things that react (#2853).
+        self.set_reactions(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
@@ -14081,6 +14171,9 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
+        if let Some(b) = &mut self.bodies {
+            self.forms.locks(self.replica.tree(), b);
+        }
         // #9464: the loads this start left held and those seen since to be quick to set down, so a replay does the same
         // at the same ticks with neither the note, this build nor a trial.
         for (crew, left) in self.engine.iter_mut().flat_map(|e| e.left_now.drain(..)) {
@@ -17351,19 +17444,34 @@ fn edit_checker(
                             }
                             match &snapshot.map {
                                 None => Ok(None),
-                                Some(source) => part_of(copy.header(), &effects).and_then(|p| {
-                                    buildsafe::PreparedMaps::prepare_part(
+                                Some(source) => {
+                                    let of =
+                                        (&snapshot.bodies[..], &snapshot.classes, &snapshot.locks);
+                                    // What it changes of what stands is judged first (#11564): who is in the way is
+                                    // named, and no map is cut for it.
+                                    crate::follows::Judged::of(
                                         &copy,
-                                        Arc::new(p),
-                                        source,
-                                        &snapshot.movers,
+                                        &mut town,
+                                        (&kinds, &entries),
+                                        of,
+                                        &effects,
                                     )
-                                    .map(Some)
-                                    .map_err(|r| Refusal {
-                                        name: r.name,
-                                        detail: r.detail,
+                                    .and_then(|standing| {
+                                        let p = part_of(copy.header(), &effects)?;
+                                        let mut maps = buildsafe::PreparedMaps::prepare_part(
+                                            &copy,
+                                            Arc::new(p),
+                                            source,
+                                            &snapshot.movers,
+                                        )
+                                        .map_err(|r| Refusal {
+                                            name: r.name,
+                                            detail: r.detail,
+                                        })?;
+                                        maps.standing = standing.map(Box::new);
+                                        Ok(Some(maps))
                                     })
-                                }),
+                                }
                             }
                         });
                         let checked =
@@ -17796,6 +17904,8 @@ fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
+                                    // What stands of a thing follows its state in the same edit (#11564).
+                                    crate::follows::with_follows(&mut e, &entries, copy.tree())?;
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
