@@ -1,0 +1,111 @@
+{
+ "format": "souls-entry/1",
+ "kind": "atelier:arcade",
+ "owner": "thing",
+ "slots": {
+  "arch_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:arch"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    -3000
+   ]
+  },
+  "arch_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:arch"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    0
+   ],
+   "turn_mdeg": 180000
+  },
+  "arch_3": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:arch"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    3000
+   ]
+  },
+  "span_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:span"
+   ],
+   "most": 1,
+   "at_mm": [
+    -850,
+    1900,
+    -1500
+   ],
+   "joins": [
+    {
+     "to": "arch_1",
+     "own": "end_l",
+     "its": "seat_front_l"
+    },
+    {
+     "to": "arch_2",
+     "own": "end_r",
+     "its": "seat_front_r"
+    }
+   ]
+  },
+  "span_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:span"
+   ],
+   "most": 1,
+   "at_mm": [
+    850,
+    1900,
+    1500
+   ],
+   "joins": [
+    {
+     "to": "arch_2",
+     "own": "end_l",
+     "its": "seat_back_l"
+    },
+    {
+     "to": "arch_3",
+     "own": "end_r",
+     "its": "seat_back_r"
+    }
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   1900,
+   2030,
+   6100
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ }
+}
