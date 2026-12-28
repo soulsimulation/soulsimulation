@@ -245,7 +245,7 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     assert_eq!(said, "", "one gets there now");
     let away = Spot {
         position: Vec3::new(14_000_000, 0, 25_000_000),
-        support: on(s.im.nodes["ground"]),
+        support: on(s.w.ground),
         ..at
     };
     let (said, _) = s.says("the board out of doors", &[Op::Move { node, at: away }]);
@@ -253,8 +253,42 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
         said.starts_with("nobody can come to the chalkboard at (14.00, 25.00) m"),
         "{said}"
     );
+    // It is so: a Soul stands before it and cannot write on it. On one that the ground holds at the very spot it can.
+    let copy = served_copy(&s.w).0;
+    let h = |id| copy.tree().handle(id).unwrap();
+    let floor = sim::ground::scene::xform_to(copy.tree(), h(up), h(s.w.ground)).unwrap();
+    let (mut ada, _) = s.soul(0);
+    let front = Vec3::new(14_000_000, 0, 25_700_000);
+    ada.walk_to(s.w.ground, floor.point(front).unwrap());
+    let got = socket_end(&mut ada.s);
+    assert_eq!(got.kind, 1, "it walks there: {got:?}");
+    let words = || {
+        let text = Value::Map(BTreeMap::from([(23, Value::Bytes(b"soup".to_vec()))]));
+        let name = Value::Bytes(b"words".to_vec());
+        BTreeMap::from([(1, Value::Array(vec![Value::Array(vec![name, text])]))])
+    };
+    let board = made[&1];
+    let got = ada.act("eden:write", board, words());
+    println!(
+        "#11484 the floor's board out of doors: {} {}",
+        got.reason, got.detail
+    );
+    assert_eq!(got.kind, 2, "nobody can come to it: {got:?}");
+    let mut the_grounds = put(1, "board", [0, 0]);
+    if let Op::Place { parent, at, .. } = &mut the_grounds {
+        *parent = Ref::Node(s.w.ground);
+        *at = Spot {
+            position: floor.point(away.position).unwrap(),
+            orientation: floor.rot,
+            ..away
+        };
+    }
     let (said, _) = s.says("in the next room again", &[Op::Move { node, at: over }]);
     assert_eq!(said, "", "one gets there now");
+    let (said, other) = s.says("one of the ground's own there", &[the_grounds]);
+    assert_eq!(said, "", "one gets to it");
+    let got = ada.act("eden:write", other[&1], words());
+    assert_eq!(got.kind, 1, "and writes on it: {got:?}");
     let (said, _) = s.says("and back behind it", &[Op::Move { node, at }]);
     assert!(
         said.starts_with("nobody can come to the chalkboard at (6.40, 2.50) m"),
