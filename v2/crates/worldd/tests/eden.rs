@@ -2833,6 +2833,18 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
             *nearest = gap;
         }
     }
+    let aparts: Vec<_> = places.iter().zip(&own).map(|(p, own)| sim::slots::apart(&view, p, own)).collect();
+    for ((p, own), apart) in places.iter().zip(&own).zip(&aparts) {
+        let node = town.tree.node(town.tree.handle(p.thing).unwrap()).unwrap();
+        let kind = node.kind().as_str().to_owned();
+        if ["boat", "canoe", "pond", "punt"].iter().any(|k| kind.contains(k)) {
+            let m = |v: replica::pose::Vec3| (v.x / 10_000, v.y / 10_000, v.z / 10_000);
+            println!(
+                "far to board? {} {kind} slot {}: seat {:?} cm, from {:?}, {} own boxes, apart {apart:?}",
+                names[&p.thing], p.place.slot, m(p.point), p.stand().map(m), own.len()
+            );
+        }
+    }
     for (thing, gap) in &gaps {
         let node = town.tree.node(town.tree.handle(*thing).unwrap()).unwrap();
         let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
