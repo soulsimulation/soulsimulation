@@ -1,0 +1,67 @@
+# Trial, never merged: a creator's own boat and cart (#11169): clippy, and Eden's boats and punts.
+name: trial-l25b
+on: { push: { branches: [trial/l25-own-boats] } }
+permissions: { contents: read }
+concurrency: { group: trial-l25b, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_TERM_COLOR: never
+  BRAIN_MODE: fake
+jobs:
+  part:
+    strategy: { fail-fast: false, matrix: { part: [rules, eden] } }
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          git log -1 --format='%H %s'
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Clippy
+        if: matrix.part == 'rules'
+        working-directory: v2
+        run: |
+          cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings
+      - name: The ways over the water
+        if: ${{ !cancelled() && matrix.part == 'rules' }}
+        working-directory: v2
+        run: |
+          cargo test --locked -p sim --lib -- courses:: --test-threads=3
+      - name: The world's own unit tests of what goes on a course
+        if: ${{ !cancelled() && matrix.part == 'rules' }}
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --lib -- carrier hulls engine::driven edit_places --test-threads=3
+      - name: Format
+        if: ${{ !cancelled() && matrix.part == 'rules' }}
+        working-directory: v2
+        run: |
+          cargo fmt --all --check || { cargo fmt --all; echo "PATCH BEGINS"; git diff; echo "PATCH ENDS"; exit 1; }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.part == 'eden'
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.part == 'eden'
+        with: { node-version: 24 }
+      - name: Eden's boats and punts
+        if: matrix.part == 'eden'
+        run: |
+          pnpm install --frozen-lockfile > /dev/null
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -2
+          cd v2; EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked -p worldd --test eden -- --ignored --nocapture a_soul_boards_the a_soul_rows_the a_soul_sails_a i8906_a every_punt_lies p1_a_soul p2_ --test-threads=2 > out.txt 2>&1 || r=$?
+          grep -E "^test |^error|panicked|test result" out.txt | cut -c1-300; [ -z "${r:-}" ] || { tail -60 out.txt | cut -c1-400; exit "$r"; }
