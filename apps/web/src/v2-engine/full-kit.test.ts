@@ -113,3 +113,8 @@ test('at night what gives light is the brightest thing there, whatever its paint
     assert.ok(glow > top(linear(light.color)) / 3, `${color}: ${glow.toFixed(2)} against its light ${light.color}`);
   }
 });
+test('two shapes of one part that name two pivots are drawn in the full look, about the first', () => {
+  const leaf = (x: number) => ({ kind: 'cyl', at: [x, 500, 0], r: 200, h: 100, role: 'lid', pivot: [x, 500, 0] });
+  const d = args(looked({ shapes: [leaf(-300), leaf(300), { kind: 'extrude', at: [0, 0, 0], polygon: [[-400, -400], [400, -400], [0, 400]], h: 100, holes: [[[-50, -200], [50, -200], [0, -100]]] }] }));
+  assert.equal(d.v, 2); assert.deepEqual(d.shapes.map((s: { pivot?: number[] }) => s.pivot), [[-0.3, 0.5, 0], undefined, undefined]);
+});

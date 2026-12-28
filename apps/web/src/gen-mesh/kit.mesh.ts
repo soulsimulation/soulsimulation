@@ -57,7 +57,12 @@ function primitive(sh: KitShape, round: number, v: number): THREE.BufferGeometry
     case 'lathe': return new THREE.LatheGeometry((sh.profile ?? [[0.5, 0], [0.5, 1]]).map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg, 0, v === 2 ? sh.arc ?? Math.PI * 2 : Math.PI * 2);
     case 'extrude': {
       const s = new THREE.Shape((sh.polygon ?? [[0, 0], [1, 0], [0, 1]]).map(([x, z]) => new THREE.Vector2(x, z)));
-      if (v === 2) for (const hole of sh.holes ?? []) s.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, z))));
+      // A hole runs against its outline: three turns it only together with the outline, else its walls face into the material.
+      const way = v === 2 && sh.holes ? THREE.ShapeUtils.isClockWise(s.getPoints()) : false;
+      if (v === 2) for (const hole of sh.holes ?? []) {
+        const p = hole.map(([x, z]) => new THREE.Vector2(x, z)); if (THREE.ShapeUtils.isClockWise(p) === way) p.reverse();
+        s.holes.push(new THREE.Path(p));
+      }
       const g = new THREE.ExtrudeGeometry(s, { depth: sh.h ?? 0.2, bevelEnabled: (sh.round ?? round) > 0.005, bevelSize: Math.min(sh.round ?? round, 0.03), bevelThickness: Math.min(sh.round ?? round, 0.03), bevelSegments: 1 });
       g.rotateX(Math.PI / 2); g.translate(0, sh.h ?? 0.2, 0); return g;
     }

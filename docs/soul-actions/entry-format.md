@@ -964,8 +964,9 @@ language the god skill draws with ([its table](../../tools/god-skill/SKILL.md), 
 cylinder, axis up, centred; `r2` its top), `profile` `[[radius, y], …]` (a lathe, revolved about +y from `at`),
 `polygon` `[[x, z], …]` and `h` (an extrude), `segments` (round parts' sides), `arc`. Any part may take `yaw`, `pitch`
 and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrggbb"}`), `material`, `glow` and
-`role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
-`"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
+`role`: the part's name in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
+`"role": "lid"`, and a row moves the `lid`). In a creator's kind any name will do (letters, digits, `_-.:/@`, 64 at
+most) that a row names; one that no row names is fixed, unless it is of the closed list (`KIT_ROLES`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
 example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
 definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
@@ -1950,7 +1951,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `slot-order` | a new slot written before one worlds already have, or a listed slot removed, renamed or moved (#9497). A new slot goes at the end (below, "The order of slots") | no |
-| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
+| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), which the library's kinds keep to; and a shape a page would not draw as it is written, in `looks.shape` or `geometry.parts` (`tools/entry/shapes.mjs`): the whole kind would stand there as a plain box, or the shape without that field | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
 
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
