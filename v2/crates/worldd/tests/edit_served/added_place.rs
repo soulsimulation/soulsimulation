@@ -806,3 +806,259 @@ fn new_a_clock_by_the_worlds_hour_and_the_way_back() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+const LIE: &str = r#"{ "who": "anyone", "starts": "act", "needs": [{ "need": "slot_free", "slot": "PLACE" }],
+  "steps": [{ "step": "walk_to", "point": "front" }, { "step": "sit", "slot": "PLACE" }],
+  "effects": [{ "change": "reparent", "what": "actor", "into": "PLACE", "event": "fell_asleep" },
+    { "change": "link", "link": "sleeper", "from": "actor", "event": "lying_in" }] }"#;
+
+/// A mat for several, by its entry alone, with the first `places` of three to lie in, and the act to get up from it.
+fn mat(places: usize) -> String {
+    let all = [("left", -800), ("right", 800), ("middle", 0)];
+    let slots = all[..places].iter().map(|(n, x)| {
+        format!(r#""{n}": {{ "admits": "body", "posture": "lie", "most": 1, "at_mm": [{x}, 80, 0], "stand": "front" }}"#)
+    });
+    let forms = all[..places]
+        .iter()
+        .map(|(n, _)| format!(r#""to_{n}": {}"#, LIE.replace("PLACE", n)));
+    format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:mat", "owner": "thing", "motion": {{ "how": "fixed" }},
+  "loose": {{ "ever": true }}, "slots": {{ {} }},
+  "links": {{ "sleeper": {{ "n": 1, "from": "body", "most": 3, "audience": {{ "rule": "everyone" }} }} }},
+  "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 1300], "yaw_mdeg": 180000 }} }},
+  "geometry": {{ "bounds_mm": [2400, 150, 1900] }}, "forms": {{ {},
+    "get_up": {{ "who": {{ "link": "sleeper" }}, "starts": "act", "needs": [{{ "need": "linked", "link": "sleeper" }}],
+      "steps": [{{ "step": "rise" }}],
+      "effects": [{{ "change": "unlink", "link": "sleeper", "from": "actor", "event": "got_up" }},
+        {{ "change": "reparent", "what": "actor", "into": "here", "event": "stood_by" }}] }} }} }}"#,
+        slots.collect::<Vec<_>>().join(", "),
+        forms.collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// L14's second question: a place for a Soul that a release adds, with a Soul in it, and the way back to 0.202.
+#[test]
+#[ignore = "needs LIVE_WORLDD, 0.202's engine, and L27_PINS=1"]
+fn new_a_place_for_a_soul_and_the_way_back() {
+    let live = PathBuf::from(std::env::var_os("LIVE_WORLDD").expect("LIVE_WORLDD"));
+    for (tag, stay, asleep) in [
+        ("sstay", true, false),
+        ("smade", false, false),
+        ("sslept", true, true),
+        ("smslept", false, true),
+    ] {
+        println!(
+            "NEW ===== the entries {}, the Souls {}",
+            if stay {
+                "stay the release's"
+            } else {
+                "it was made with return"
+            },
+            if asleep { "asleep" } else { "awake" }
+        );
+        in_it_and_back(&live, tag, stay, asleep);
+    }
+}
+
+fn in_it_and_back(live: &Path, tag: &str, stay: bool, asleep: bool) {
+    let d = scratch(tag);
+    let shipped = closed_public::entries(&d);
+    let write = |at: &Path, places: usize| {
+        for (name, text) in [
+            ("shelf", entry("test:shelf", "thing", 2)),
+            ("case", entry("test:case", "thing", 2)),
+            ("bench", entry("test:bench", "body", places)),
+            ("cot", entry("test:cot", "body", places)),
+            ("mat", mat(places)),
+            ("crate", CRATE.to_owned()),
+        ] {
+            std::fs::write(at.join(format!("{name}.json")), text).unwrap();
+        }
+    };
+    write(&shipped, 2);
+    let text = facts();
+    let w = seed_by(live, &d, &text, 3, (-40, 30), Some(&shipped));
+    let nodes = import_eden::load(&text).unwrap().nodes;
+    let author = creator(0xe7);
+    static_creator(&w, author.0);
+    let serves = |by: &Path, name: &str, env: &[(&str, &str)]| {
+        let socket = d.join(name);
+        let mut all = env.to_vec();
+        all.push(("WORLDD_TEST_CLOCK", "1"));
+        let s = serve_by(by, &w, &socket, None, &[], &all);
+        on_test_clock(&w, &socket);
+        println!("NEW {name}: starts: {}", s.line("listening ", 120));
+        (s, socket)
+    };
+    let mut at = 20;
+    let mut hands = |socket: &Path| {
+        at += 100;
+        [0, 1, 2].map(|n| {
+            let mut h = Hand::new(socket, &w, w.souls[n]);
+            h.sequence = at;
+            h
+        })
+    };
+    let said = |what: &str, got: &Got| {
+        let how = if got.kind == 1 { "done" } else { "REFUSED" };
+        println!("NEW   {what}: {how} {} {}", got.reason, got.detail);
+        got.kind == 1
+    };
+    let names = ["the bench (facts)", "the cot (entry)", "the mat (entry)"];
+    let shows = |when: &str| {
+        let copy = served_copy(&w).0;
+        let tree = copy.tree();
+        for (n, name) in names.iter().enumerate() {
+            let body = body_of(&w, w.souls[n]);
+            let h = tree.handle(body).expect("its body");
+            let node = tree.node(h).unwrap();
+            let on = node.parent().and_then(|p| tree.handle(p)).map(|p| {
+                let of = tree.node(p).unwrap().kind().as_str().to_owned();
+                let x = sim::ground::scene::xform_to(tree, h, p)
+                    .map(|x| [x.pos.x, x.pos.y, x.pos.z].map(|v| v / 1000));
+                (of.split('@').next().unwrap_or("").to_owned(), x)
+            });
+            let row = body_at(&w, body);
+            println!(
+                "NEW {when}: who is at {name}: in place {:?} of {on:?}, last row {:?}",
+                node.slot(),
+                [row.x, row.y, row.z].map(|v| v / 1000)
+            );
+        }
+    };
+    let rises = |h: &mut Hand, n: usize, on: Id| {
+        if n == 2
+            && said(
+                "test:get_up from the mat",
+                &h.act("test:get_up", on, BTreeMap::new()),
+            )
+        {
+            return;
+        }
+        h.send_to("eden:rise", None, BTreeMap::new());
+        said(
+            &format!("eden:rise from {}", names[n]),
+            &socket_end(&mut h.s),
+        );
+    };
+    let off = [(-26, 30), (-34, 30), (-30, 37)];
+    let walks = |h: &mut Hand, n: usize, by: i64| {
+        h.walk_to(w.ground, v3(off[n].0 * M, 0, off[n].1 * M + by));
+        said(
+            &format!("walks off from {}", names[n]),
+            &socket_end(&mut h.s),
+        );
+    };
+
+    // 0.202 makes the world; then it is one made from a template.
+    let (s, socket) = serves(live, "a", &[]);
+    let header = std::fs::read(w.dir.join("header")).unwrap();
+    let header = replica::effects::Header::read(&header).unwrap();
+    let (_, rules) = served_copy(&w);
+    let ops = [("test:cot", -34, 27), ("test:mat", -30, 34)].map(|(kind, x, z)| {
+        let mut op = on_ground(&w, &rules, kind, (x * M, z * M));
+        let Op::Place { name, kind: k, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = if kind == "test:cot" { 1 } else { 2 };
+        let of = |p: &&Name| replica::world_model::plain(p.as_str()) == kind;
+        *k = header.kinds.iter().find(of).expect("pinned").clone();
+        op
+    });
+    let ids = super::member_bay::edit_from(&w, &socket, author, 1, &ops, false);
+    let on = [nodes["old-bench"], ids[&1], ids[&2]];
+    let mut h = hands(&socket);
+    for n in 0..3 {
+        said(
+            "test:to_left, and up again",
+            &h[n].act("test:to_left", on[n], BTreeMap::new()),
+        );
+        rises(&mut h[n], n, on[n]);
+        walks(&mut h[n], n, 0);
+    }
+    drop((h, s));
+    super::mended_fork::as_made_from_a_template(&w.dir);
+
+    // The release adds a place, and a Soul gets into it.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    write(&release, 3);
+    let (code, words) = entries_cmd("stage", &w.dir, &release);
+    println!("NEW stage {code}:\n{words}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    let short = [("WORLDD_WIND_DOWN", "20,30,4,8,150")];
+    let (s, socket) = serves(this_build(), "c", if asleep { &short } else { &[] });
+    let mut h = hands(&socket);
+    for n in 0..3 {
+        said(
+            &format!("test:to_middle {}", names[n]),
+            &h[n].act("test:to_middle", on[n], BTreeMap::new()),
+        );
+    }
+    drop(h);
+    pass(&w, Duration::from_secs(if asleep { 200 } else { 1 }));
+    let words: Vec<String> = (logged(&w).iter())
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| skills::wind_down::EVENTS.contains(&ev.name.as_str()))
+        .map(|ev| ev.name.as_str().to_owned())
+        .collect();
+    println!("NEW words of who winds down: {words:?}");
+    shows("on the release");
+    drop(s);
+
+    // Back.
+    let old = match stay {
+        true => live.to_owned(),
+        false => super::mended_fork::before_the_list(&d.join("old-build")),
+    };
+    let (code, words) =
+        super::entries_back::done(super::entries_back::back(&w.dir, &old, &d.join("room")));
+    println!("NEW back {code}:\n{words}");
+    if w.dir.join("entries.back").exists() {
+        super::mended_fork::goes_back(&w.dir);
+    }
+    let (s, _) = serves(live, "e", &[]);
+    pass(&w, Duration::from_secs(2));
+    shows("back on 0.202");
+    drop(s);
+    let (s, socket) = serves(live, "f", &[]);
+    pass(&w, Duration::from_secs(2));
+    shows("0.202 a second time");
+    let mut h = hands(&socket);
+    for n in 0..3 {
+        rises(&mut h[n], n, on[n]);
+        walks(&mut h[n], n, 500_000);
+    }
+    shows("up on 0.202");
+    for n in 0..3 {
+        if !said(
+            &format!("test:to_middle {}", names[n]),
+            &h[n].act("test:to_middle", on[n], BTreeMap::new()),
+        ) {
+            said(
+                &format!("test:to_right {}", names[n]),
+                &h[n].act("test:to_right", on[n], BTreeMap::new()),
+            );
+        }
+    }
+    pass(&w, Duration::from_millis(500));
+    drop((h, s));
+
+    // And forward once more, with who sat down again on 0.202.
+    let (code, words) = entries_cmd("stage", &w.dir, &release);
+    println!("NEW stage again {code}:\n{words}");
+    if w.dir.join("entries.next").exists() {
+        supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    }
+    let (s, socket) = serves(this_build(), "g", &[]);
+    pass(&w, Duration::from_secs(1));
+    shows("the release again");
+    let mut h = hands(&socket);
+    for n in 0..3 {
+        rises(&mut h[n], n, on[n]);
+        walks(&mut h[n], n, 1_000_000);
+    }
+    drop((h, s));
+    let _ = std::fs::remove_dir_all(&d);
+}
