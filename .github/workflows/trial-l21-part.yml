@@ -1,0 +1,68 @@
+# Trial, never merged: who takes part in what goes on is not wound down; each row red without its rule.
+name: trial l21 part
+on: { push: { branches: [trial/l21-part] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-part, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '84708c3e7d1969a063ac0917e691a05d5f20be11' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd v2; red=0; cargo fmt --all --check || red=1; echo "== FMT $red"
+          cargo clippy --workspace --all-targets --locked -- -D warnings > clippy.log 2>&1 || red=1; tail -60 clippy.log; echo "== CLIPPY red=$red"; exit $red
+  origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '84708c3e7d1969a063ac0917e691a05d5f20be11' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0; u() { cargo test -p worldd --lib --locked taking_part > u.log 2>&1 && got=green || got=red; echo "== UNIT $1 $got $(git rev-parse HEAD)"; grep -aE '^test |panicked|^error' -A2 u.log | cut -c1-400; [ $got = $1 ] && grep -aq 'running 3 tests' u.log || bad=1; }
+          u green
+          perl -0pi -e 's/( +self\.in_hand\n +\.insert)/ if let Some(from) = carry::origin(tree, thing) { self.set.entry(thing).or_insert((from.frame, from.position)); }\n$1/' crates/worldd/src/taking_part.rs; git diff | cat; git diff --stat | grep -q taking_part
+          u red; git checkout crates/worldd/src/taking_part.rs
+          perl -0pi -e 's/\(own && whole\(tree, \*node\) == \*node\)/(own)/' crates/worldd/src/taking_part.rs; git diff | cat; git diff --stat | grep -q taking_part
+          u red; echo "== BAD $bad"; exit $bad
+  anew:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '84708c3e7d1969a063ac0917e691a05d5f20be11' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0; E=$PWD/target/debug/worldd
+          rows() { w=$1; shift; cargo test -p worldd --test edit_served --locked --no-run; echo "ENGINE $w $(git rev-parse HEAD) $(sha256sum $E)"
+            for r in "$@"; do timeout 900 cargo test -p worldd --test edit_served --locked -- --exact --nocapture sleepers::$r > one.log 2>&1 && got=green || got=late
+              [ $got = green ] || ! grep -aq 'edit_served.sleepers.rs:.*:\|^test result: FAILED' one.log || got=red
+              grep -aq '^running 1 test$' one.log || got=none; echo "== $w $got $r"; grep -aE '^ROW|panicked at|^test result' -A1 one.log | cut -c1-500 | head -60 || true
+              [ $got = $w ] || bad=1; done; }
+          rows green a_stopped_build_holds_nobody_over_restarts_either
+          perl -0pi -e 's/s\.part = parts\.remove\(&body\);/s.part = parts.remove(\&body).map(|_| now);/' crates/skills/src/wind_down.rs; git diff --stat | grep -q 'wind_down.rs'; git diff | cat
+          rows red a_stopped_build_holds_nobody_over_restarts_either
+          echo "== BAD $bad"; exit $bad
+  crews:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '84708c3e7d1969a063ac0917e691a05d5f20be11' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0; E=$PWD/target/debug/worldd
+          rows() { w=$1; shift; cargo test -p worldd --test edit_served --locked --no-run; echo "ENGINE $w $(git rev-parse HEAD) $(sha256sum $E)"
+            for r in "$@"; do timeout 900 cargo test -p worldd --test edit_served --locked -- --exact --nocapture sleepers::$r > one.log 2>&1 && got=green || got=late
+              [ $got = green ] || ! grep -aq 'edit_served.sleepers.rs:.*:\|^test result: FAILED' one.log || got=red
+              grep -aq '^running 1 test$' one.log || got=none; echo "== $w $got $r"; grep -aE '^ROW|panicked at|^test result' -A1 one.log | cut -c1-500 | head -60 || true
+              [ $got = $w ] || bad=1; done; }
+          rows green a_build_that_tries_in_vain_holds_nobody
+          perl -0pi -e 's/\(own && whole\(tree, \*node\) == \*node\)/(own)/' crates/worldd/src/taking_part.rs; git diff --stat | grep -q 'taking_part.rs'; git diff | cat
+          rows red a_build_that_tries_in_vain_holds_nobody
+          echo "== BAD $bad"; exit $bad
