@@ -147,8 +147,8 @@ test('whoever gets onto a raised thing or off it, tall or short, swings close ov
   setHumanGround(()=>0);const p=new THREE.Vector3();
   for(const tall of [1.5,1.75,2]){
     const views=new HumanViews();views.setTemplates([await template(tall)]);
-    // a gym bench, a bed, a bunk and a hammock as their entries have them: height, half width, where one stands beside it, m; in the hammock the shortest legs brush the cloth
-    for(const [up,half,off,most,least] of [[.46,.2,.45,.07,-.01],[.5,.375,.675,.07,-.01],[.48,.505,.805,.07,-.01],[.8,.4,.7,.1,-.025]])for(const kind of ['lie','rise'] as const){
+    // a gym bench, a bed, a bunk, a hammock and a bathtub as their entries have them: height, half width, where one stands beside it, m; in the hammock the shortest legs brush the cloth, and into the tub they are lifted over its rim as high as ever (`lift`)
+    for(const [up,half,off,most,least,lift=-.05] of [[.46,.2,.45,.07,-.01],[.5,.375,.675,.07,-.01],[.48,.505,.805,.07,-.01],[.8,.4,.7,.1,-.025],[.35,.37,.6,.13,-.01,.09]])for(const kind of ['lie','rise'] as const){
       let high=-Infinity,low=Infinity;const by:[number,number,number]=[1,0,off],on=kind==='lie',from=on?.65:0,to=on?1.7:.8;
       for(let age=from;age<=to+1e-9;age+=.05){
         const person:SampledHuman={id:'swing',p:on?[1,0,0]:by,yaw:on?0:Math.PI/2,walk:0,walkDist:0,activity:on?'lie':'idle',activityAge:age,...(on?{seatHeight:up}:{}),postureChange:{from:on?'idle':'lie',to:on?'lie':'idle',age},
@@ -166,7 +166,7 @@ test('whoever gets onto a raised thing or off it, tall or short, swings close ov
         });
         if(Number.isFinite(hips))high=Math.max(high,hips);
       }
-      assert.ok(high>-.05&&high<most,`${tall} m, ${kind}, ${up}: hips above the thing ${high}`);assert.ok(low>least&&low<1,`${tall} m, ${kind}, ${up}: legs over the thing ${low}`);
+      assert.ok(high>lift&&high<most,`${tall} m, ${kind}, ${up}: hips above the thing ${high}`);assert.ok(low>least&&low<1,`${tall} m, ${kind}, ${up}: legs over the thing ${low}`);
     }
     views.clear();
   }
