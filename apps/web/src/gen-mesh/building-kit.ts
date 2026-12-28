@@ -44,7 +44,7 @@ function paneOf(b: Buf, verts: number): Float32Array {
 const paneView = (b: { p: F32; pane?: Float32Array }) => { const n = (b.p.length / 3) * 4, a = b.pane ?? new Float32Array(0); if (a.length >= n) return a.subarray(0, n); const g = new Float32Array(n); g.set(a); return g; };
 /** Old Eden's building identity for one building: wall 0 running brick, 1 Flemish, 2 ashlar, 3 clapboard, 4 limewash;
  *  roof 0 clay tile, 1 slate, 2 shingle. */
-export type Finish = { wall: number; roof: number; /** Its `wear` in tenths of 1; left out: kept up. */ wear?: number };
+export type Finish = { wall: number; roof: number; /** Its `wear`, in steps of .1; left out: kept up. */ wear?: number };
 const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewash'], ROOFS = ['clay tile', 'slate', 'shingle'];
 /** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). */
 export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
@@ -269,7 +269,7 @@ function materialFor(lib: MaterialLib, layer: Layer, finish: Finish | null): THR
     case 'wall': return finished(lib, 'plaster', 'wall', finish);
     case 'floor': return finished(lib, 'wood', 'floor', finish);
     case 'roof': return finished(lib, 'tile', 'roof', finish);
-    case 'trim': return finished(lib, 'paint', 'trim', finish);
+    case 'trim': return finished(lib, 'paint', 'trim', (finish?.wear ?? 0) < 0.3 ? finish : null); // from .3 on nothing of the kept-up look is left (WorldEdenRealism.ts)
     case 'glass': return nightWindows(lib.get('glass', undefined, { vertexColors: true, side: THREE.DoubleSide, buildingFinish: 'night-windows' }));
     case 'glow': return (glow ??= new THREE.MeshBasicMaterial({ vertexColors: true }));
   }
