@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { areaColourFor, GROUND_PALETTES, groundBaseFor, groundRealismFor, horizonBaseFor, terrainColorDeferred, terrainColorFor, growthColorFor, laidSnow } from './ground-palette.ts';
 import { coverPalette } from './ground-cover-recipe.ts';
-import { areaAt, areasOf, coloursOf, madeOf, openOf, RUN_M, withAreas, withColours } from './own-ground.ts';
+import { areaAt, areasOf, coloursOf, madeOf, openOf, ownShare, RUN_M, withAreas, withColours } from './own-ground.ts';
 
 test('the horizon ring is near the world\'s ground colour; grass, none or an unknown palette keep the ring\'s green', () => {
   for (const p of [undefined, 'grass', 'lava']) assert.equal(horizonBaseFor(p), '#6f8f6a', String(p));
@@ -80,8 +80,26 @@ test('#11569: a place wears its colours up to its outline, and they run out into
   const name = withAreas('grass', [{ outline: [[0, 0], [20, 0], [20, 20], [0, 20]].map((p) => p.map((v) => v * 1000)), rows: [['ground:base', 0xc01010]] }]);
   const at = (p: string, x: number, z: number) => { const c = new THREE.Color(); terrainColorFor(p)(c, 0, 0, 0, x, z); return c; };
   const redness = (x: number, z: number) => { const c = at(name, x, z); return c.r / (c.r + c.g); };
-  for (const [x, z] of [[0, 0], [20, 20], [20, 7], [7, 0], [21, 10]]) assert.ok(redness(x, z) > 0.88, `on the outline at ${x}, ${z}`);
-  const out = [21, 21.5, 22, 22.5, 20 + RUN_M].map((x) => redness(x, 10));
+  for (const [x, z] of [[0, 0], [20, 20], [20, 7], [7, 0], [21, 10], [22, 10]]) assert.ok(redness(x, z) > 0.88, `on the outline at ${x}, ${z}`);
+  const out = [22, 22.5, 23, 23.5, 20 + RUN_M].map((x) => redness(x, 10));
   for (let i = 1; i < out.length; i++) assert.ok(out[i] < out[i - 1], out.join(' '));
   assert.ok(at(name, 20 + RUN_M, 10).equals(at('grass', 20 + RUN_M, 10)), 'and beyond that the ground is as it was');
+});
+
+test('#11569: a place with its own colours leaves the green of the turf\'s shader out, whole on it, and the land beside it keeps its own', async () => {
+  const { applyWorldRealism } = await import('../WorldEdenRealism.ts'), { OWN_GROUND, bareOwnGround } = await import('./own-ground-shader.ts');
+  const text = (own: boolean) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ vertexColors: true })), m = mesh.material;
+    applyWorldRealism(mesh, { classify: () => 'ground' }); if (own) { bareOwnGround(m); bareOwnGround(m); }
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    m.onBeforeCompile(shader as never, null as never); return { ...shader, key: m.customProgramCacheKey() };
+  };
+  const plain = text(false), own = text(true);
+  assert.ok(!plain.vertexShader.includes(OWN_GROUND)); assert.notEqual(own.key, plain.key);
+  assert.equal(own.vertexShader.split(`vOwnGround=${OWN_GROUND};`).length, 2, 'once'); assert.equal(own.fragmentShader.split('tint,amt*(1.-vOwnGround)').length, 2, 'once');
+  const name = withAreas('meadow', [{ outline: [[0, 0], [20, 0], [20, 20], [0, 20]].map((p) => p.map((v) => v * 1000)), rows: [['ground:base', 0xf2f4f6]] }]);
+  const share = ownShare(name)!, at = (p: string, x: number) => { const c = new THREE.Color(); terrainColorFor(p, true)(c, 0, 0, 0, x, 10); return c; };
+  assert.deepEqual([10, 20, 22, 20 + RUN_M].map((x) => share(x, 10)), [1, 1, 1, 0]); assert.equal(ownShare('meadow'), null);
+  for (const x of [4, 10, 16, 22]) { const c = at(name, x); assert.ok(c.b >= c.g && c.g > 0.35, `snow, not green, at ${x}: ${c.getHexString()}`); }
+  assert.ok(at(name, 20 + RUN_M).equals(at('meadow', 20 + RUN_M)));
 });

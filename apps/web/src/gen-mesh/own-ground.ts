@@ -53,8 +53,8 @@ export function coloursOf(palette: string | undefined): Colours | null {
 }
 /** So far a place's own colours run out into the ground around it, metres; the first of them whole, since the land's
  *  corners are 2 m apart and a kerb seldom stands on the outline itself. */
-export const RUN_M = 3;
-const WHOLE_M = 1;
+export const RUN_M = 4;
+const WHOLE_M = 2;
 const AREAS = new Map<string, OwnArea[]>();
 /** The places with colours of their own, the smallest first. */
 export function areasOf(palette: string | undefined): OwnArea[] {
@@ -86,6 +86,11 @@ function awayFrom(a: OwnArea, x: number, z: number): number {
 export function shareOf(a: OwnArea, x: number, z: number): number {
   const t = Math.max(0, Math.min(1, (RUN_M - awayFrom(a, x, z)) / (RUN_M - WHOLE_M)));
   return t * t * (3 - 2 * t);
+}
+/** How much of places' own colours the ground at (x, z) wears, 0 to 1; null where `palette` has no such place. */
+export function ownShare(palette: string | undefined): ((x: number, z: number) => number) | null {
+  const areas = areasOf(palette);
+  return areas.length ? (x, z) => 1 - areas.reduce((left, a) => left * (1 - shareOf(a, x, z)), 1) : null;
 }
 /** The place with colours of its own that (x, z) lies in, or null. */
 export const areaAt = (areas: readonly OwnArea[], x: number, z: number): OwnArea | null => areas.find((a) => awayFrom(a, x, z) === 0) ?? null;

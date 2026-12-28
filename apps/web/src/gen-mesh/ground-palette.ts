@@ -72,11 +72,13 @@ const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7
 /** Own colours lie in soft light and dark patches, so that one colour makes sand and not a painted sheet: patches of 3 to
  *  8 m in the wide ones of the open land (ground-field.ts), an eighth lighter and darker as one sees them (the page's tone
  *  curve takes a quarter of that away). The light ones are dusty (a dark earth's browner), the dark ones deeper in colour.
- *  A very pale ground, snow, has the wide ones alone, softer, and cool where it is dark. `turf`: the land's own shader lies
+ *  A dark earth has them twice as strong: the
+ *  tone curve leaves little of them there. A very pale ground, snow, has the wide ones alone, softer, and cool where it is dark. `turf`: the land's own shader lies
  *  over it, whose patches of green and straw are taken out beforehand. */
+const DARK = 1;
 function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
   const l = lum(c), pale = ss(0.36, 0.5, l), dark = 1 - ss(0.02, 0.1, l), macro = realismMacro(x, z), wide = ss(0.28, 0.78, macro);
-  const near = ss(0.25, 0.75, edenNoise(x * 0.16 + 7.3, z * 0.16 + 7.3) * 0.6 + edenNoise(x * 0.31 + 3.1, z * 0.31 + 3.1) * 0.4), t = pale * wide + (1 - pale) * (0.3 * wide + 0.7 * near), of = t - 0.46;
+  const near = ss(0.25, 0.75, edenNoise(x * 0.16 + 7.3, z * 0.16 + 7.3) * 0.6 + edenNoise(x * 0.31 + 3.1, z * 0.31 + 3.1) * 0.4), t = pale * wide + (1 - pale) * (0.3 * wide + 0.7 * near), of = (t - 0.46) * (1 + DARK * dark);
   const cool = pale * (1 - t), dust = (1.9 - 1.12 * pale) * of, k = 1 - 0.3 * dust;
   let r = (1 + (0.72 - 0.36 * pale) * of) * (1 - 0.14 * cool), g = (1 + (0.68 - 0.38 * pale) * of) * (1 - 0.06 * cool), b = 1 + (0.62 - 0.44 * pale) * of;
   if (turf) {   // WorldEdenRealism.ts, its countryside: `tint` and, on the whole, what its blades and its grain leave
@@ -109,9 +111,10 @@ export function areaPaintFor(palette: string | undefined, turf: boolean): ((c: R
     return c;
   } : null;
 }
-/** Terrain vertex colour for a palette (the grass palette reproduces today's colouring plus a little noise). */
-export function terrainColorFor(palette: string | undefined): (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void {
-  const open = palOf(palette), made = openOf(palette), dapple = mottled(made), mine = !!coloursOf(palette), turf = groundRealismFor(palette), own = new THREE.Color();
+/** Terrain vertex colour for a palette (the grass palette reproduces today's colouring plus a little noise). `bare`: whoever
+ *  draws it leaves the turf's shader out where a place has its own colours (own-ground-shader.ts). */
+export function terrainColorFor(palette: string | undefined, bare = false): (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void {
+  const open = palOf(palette), made = openOf(palette), dapple = mottled(made), mine = !!coloursOf(palette), turf = !bare && groundRealismFor(palette), own = new THREE.Color();
   const areas = areasOf(palette).map((a) => ({ a, p: ownOver(open, a.colours) })).reverse();   // the smallest last, over the others
   const grain = (p: P, c: THREE.Color, x: number, z: number) => { if (p.noise > 0) { const k = 1 + (n2(Math.floor(x / 4), Math.floor(z / 4)) - 0.5) * 2 * p.noise; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k); } };
   return (c, y, slope, base, x = 0, z = 0) => {

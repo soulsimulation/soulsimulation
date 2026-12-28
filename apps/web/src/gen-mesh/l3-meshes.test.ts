@@ -362,6 +362,6 @@ test('#11569: a lawn in a place with a ground colour of its own is drawn in it, 
   (w.state as { ground?: unknown }).ground = { palette: withAreas('grass', [{ outline: [[-1, -1], [13, -1], [13, 13], [-1, 13]].map((p) => p.map((x) => x * 1000)), rows: [['ground:base', 0x9c3b22]] }]) };
   const red = new THREE.Color('#9c3b22'), now = mean('in');
   assert.ok(was[0][1] > was[0][0], 'green before'); assert.ok(now[0] > 2 * now[1], `red now: ${now}`);
-  for (const [k, c] of (['r', 'g', 'b'] as const).entries()) assert.ok(Math.abs(now[k] / red[c] - 1) < 0.15, `${c}: ${now[k]}, ${red[c]}`);
+  for (const [k, c] of (['r', 'g', 'b'] as const).entries()) assert.ok(Math.abs(now[k] - red[c]) < 0.02, `${c}: ${now[k]}, ${red[c]}`);   // but for its patches
   assert.deepEqual(mean('beside'), was[1]);
 });
