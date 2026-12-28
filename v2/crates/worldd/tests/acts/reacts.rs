@@ -433,6 +433,7 @@ fn i11548_a_chain_of_reactions_ends() {
 /// 770 lamps that light at dusk: 64 begin in one tick, those past them in the next ones, each once; a tick where nothing
 /// happens looks at nothing.
 #[test]
+#[allow(clippy::disallowed_methods)] // (what it costs is a measure, not world time)
 fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
     const LAMPS: usize = 770;
     let more = r#""reactions": {
