@@ -33,7 +33,7 @@ async function moment(c, ms) {
 const page = (id) => id.replace(/-(\d+)$/, '.$1'), metres = (n) => n?.pos.map((um) => um / 1e6);
 const node = (id) => run('god', 'describe').nodes?.find((n) => n.id === id), where = (id) => node(id)?.at;
 const told = (c) => c.out.split('\n').filter((l) => /^(engine|folder|kinds|rule|time|run\.sh: (the|your|kit|a ))/.test(l) || /cannot open|go on|as it was/.test(l)).join('\n');
-const rules = (c) => c.out.split('\n').filter((l) => /^rule /.test(l));
+const rules = (c) => c.out.split('\n').filter((l) => /^rule  (?!\S+\/rule on )/.test(l));   // not the hint how to switch one on
 const state = async () => { const w = join(json('stays').engine.bin, 'worldd'); await sleep(4000); const r = spawnSync(w, ['addon', '--dir', join(dir, 'world'), '--state'], { encoding: 'utf8' }); return (r.stdout + r.stderr).trim(); };
 
 // ---- 1. begun with 0.201
@@ -63,7 +63,7 @@ const second = run('god', 'place', 'garden:birdbath', '--in', ground, '--at', '-
 let was; for (const end = Date.now() + 60_000; !((was = await moment(c, before)) instanceof Map) && Date.now() < end;) await sleep(1000);
 assert.ok(was instanceof Map, was.why); assert.deepEqual(metres(was.get(page(bench))), [-6, 0, -4]); assert.ok(was.has(page(bathId)));
 assert.deepEqual(rules(c), ['rule  evening_rain makes the weather']);
-say(`RIGHT it opens in ${c.s} s: the same Soul, the bench where it was left and in the past where it stood before, the creator's own kind there and to be used again, and the start says its rule counts`);
+say(`RIGHT it opens (${c.s} s, this checkout's engine built in it): the same Soul, the bench where it was left and in the past where it stood before, the creator's own kind there and to be used again, and the start says its rule counts`);
 await stop(c);
 
 // ---- 3. a rule that cannot go on
