@@ -123,6 +123,22 @@ pub trait Reach {
         Vec::new()
     }
 
+    /// What stands of the things that the entries `out` from the `from`th on change, once those are written (#11564), where
+    /// their kinds say that it follows their state: the entries that say so; or that something lies on what would go. The
+    /// world's entries answer it; nothing follows where there are none.
+    fn follows(
+        &self,
+        _out: &[replica::effects::Effect],
+        _from: usize,
+    ) -> Result<Vec<replica::effects::Effect>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    /// Whether what stands of `node` follows its field `field`, so that a set of it waits for the walkers' map.
+    fn followed(&self, _node: Id, _field: u64) -> bool {
+        false
+    }
+
     /// Why an act of `body` may not go on (#3915): the first of `named`, what its asker named, that the asker may not
     /// see as the world and the entries `out` written since leave it. One gone and one kept from it are refused in the
     /// same words. The world's rules answer it; nothing is kept from anybody where no rules are asked.

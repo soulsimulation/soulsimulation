@@ -111,6 +111,7 @@
 
 pub mod ahead;
 pub mod amounts;
+mod chance;
 mod links;
 mod posture;
 mod recount;
@@ -4208,6 +4209,12 @@ impl Forms {
             .then(|| last && begun.last().is_some_and(sat))
     }
 
+    /// The body whose act `intent` is, while it goes on: for a timer's, its thing.
+    pub fn asker(&self, intent: Id) -> Option<Id> {
+        let run = self.by_intent.get(&intent)?;
+        self.runs.get(run).map(|fr| fr.body)
+    }
+
     /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
     pub fn committing(&self, intent: Id) -> bool {
         self.by_intent
@@ -4323,6 +4330,17 @@ impl Forms {
             },
             false => Ok(()),
         };
+        // What stands of the things it changed, in the same part (#11564).
+        let effect = effect.and_then(|()| match w.reach.follows(&self.out, emitted) {
+            Ok(stands) => {
+                self.out.extend(stands);
+                Ok(())
+            }
+            Err(r) => {
+                self.out.truncate(emitted);
+                Err(r.into())
+            }
+        });
         for t in &staged.timers {
             self.by_timer.insert(t.id, run);
         }
@@ -4907,6 +4925,7 @@ impl Forms {
                     match self.blocked.get(&run).map(|(end, ..)| *end) {
                         None => {
                             let early = !hand_held(w.controller, body);
+                            let thing = fr.node;
                             // its act is due a tick after its wait ends, so the wait's end ends it, not the deadline
                             let end = now.saturating_add(WAY_OUT_WAIT);
                             fr.due = fr
@@ -4945,8 +4964,15 @@ impl Forms {
                             let used = move |c: &Controller| {
                                 slots.map(|s| s.in_use(c)).unwrap_or_default()
                             };
-                            let not_here =
-                                |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
+                            // What sets a state that its thing's boxes follow waits for the end (#11564): only there
+                            // the walkers' map is made with it.
+                            let not_here = |e: &form_runner::Effect| match e {
+                                form_runner::Effect::Here => false,
+                                form_runner::Effect::Set { field, .. } => {
+                                    !w.reach.followed(thing, *field)
+                                }
+                                _ => true,
+                            };
                             if early
                                 && let Err(r) = self.emit(
                                     w.tree,
@@ -6142,8 +6168,8 @@ pub fn may(
     }
 }
 
-/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them), and whether
-/// `asker` may be told so: a member of every one's audience.
+/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them; its `owner`,
+/// whoever its marks name, [`who_may::owner_by_mark`]), and whether `asker` may be told so: a member of every one's audience.
 pub fn part_of(
     tree: &Tree,
     audiences: &BTreeMap<Id, BTreeSet<Id>>,
@@ -6162,6 +6188,10 @@ pub fn part_of(
         .and_then(replica::rules::json::Value::str)
         .unwrap_or(n.kind().as_str());
     let ty = audience::link_type(kind, link);
+    // #11537: whoever god mode's `own` gave it to. A mark is told to everyone, as a private thing's refusal tells it.
+    if let Some(owner) = who_may::owner_by_mark(tree, node, entry, &ty) {
+        return (owner, true);
+    }
     let links: Vec<_> = tree
         .links_at(node)
         .iter()

@@ -39,7 +39,7 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::{defined, own_moves};
+use crate::kinds::{defined, own_moves, reactions};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
@@ -852,6 +852,49 @@ struct New {
     parent: Ref,
 }
 
+/// Refused `kind.too-many`: with what `ops` place, more things of the world would look at what is near them than it runs
+/// ([`reactions::NEAR_MOST`]). `new`: the kinds this batch defines.
+fn not_too_many_look<'a>(
+    tree: &crate::tree::Tree,
+    new: impl Iterator<Item = (&'a str, &'a crate::rules::json::Value)>,
+    ops: &[Op],
+) -> Result<(), Refused> {
+    if !ops.iter().any(|op| matches!(op, Op::Place { .. })) {
+        return Ok(());
+    }
+    let mut look: BTreeSet<String> = new
+        .filter(|(_, e)| reactions::looks_near(e))
+        .map(|(full, _)| full.to_owned())
+        .collect();
+    for (_, full, bytes) in defined::nodes(tree) {
+        if defined::stored(&full, &bytes).is_some_and(|d| reactions::looks_near(&d.entry)) {
+            look.insert(full);
+        }
+    }
+    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if look.contains(kind.as_str()));
+    let Some(first) = ops.iter().position(looks) else {
+        return Ok(());
+    };
+    let mut there = ops.iter().filter(|op| looks(op)).count();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        let of_it = |n: &crate::tree::NodeRef<'_>| look.contains(n.kind().as_str());
+        there += usize::from(tree.node(h).as_ref().is_some_and(of_it));
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    if there <= reactions::NEAR_MOST {
+        return Ok(());
+    }
+    refuse(
+        Some(first),
+        "kind.too-many",
+        format!(
+            "{there} things that look at who is near them; a world has {} at most",
+            reactions::NEAR_MOST
+        ),
+    )
+}
+
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
@@ -912,6 +955,32 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             detail,
         })?;
     }
+    // Nor do its reactions and those of the kinds there set each other off without end (#2853).
+    if made
+        .values()
+        .any(|(_, _, _, e)| e.get(reactions::SECTION).is_some())
+    {
+        let there = defined::nodes(tree);
+        let there = there.iter().filter_map(|(_, full, bytes)| {
+            let d = defined::stored(full, bytes)?;
+            d.entry.get(reactions::SECTION)?;
+            Some((full.clone(), d.entry.clone()))
+        });
+        let new = made
+            .values()
+            .map(|(full, _, _, e)| (full.clone(), e.clone()));
+        let all: Vec<(String, crate::rules::json::Value)> = there.chain(new).collect();
+        let all: Vec<_> = all.iter().map(|(full, e)| (full.as_str(), e)).collect();
+        for (i, (full, ..)) in &made {
+            reactions::no_ring(&all, full).map_err(|(name, detail)| Refused {
+                op: Some(*i),
+                name,
+                detail,
+            })?;
+        }
+    }
+    let new = made.values().map(|(full, _, _, e)| (full.as_str(), e));
+    not_too_many_look(tree, new, &edit.ops)?;
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
             && !reach::DRAWN.iter().any(|f| fields.contains_key(f))

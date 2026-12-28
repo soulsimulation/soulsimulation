@@ -215,7 +215,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       for (const s of row.set) {
         const def = has(entry.state, s?.field ?? '') ? entry.state![s.field] : undefined;
         if (!def) return refuse(i, 'bad_input', { what: 'no_such_field', field: s?.field ?? null });
-        const to = stored(def, s.to);
+        const to = stored(def, arg(s.to, args));
         out.push({ change: 'set', node: self, field: s.field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
       event = { event: row.event.includes(':') ? row.event : namespace + row.event, node: self, changes: [], outcome: row.name };
@@ -245,6 +245,14 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       const to = stored(def, arg(e.to, args));
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
+    } else if (e.change === 'add') {
+      // #11548: `by` as far as the field's bounds let it, never refused: one that is at its end stays as it is.
+      const field = typeof e.field === 'string' ? e.field : '', def = has(entry.state, field) ? entry.state![field] : undefined;
+      if (def?.type !== 'int') return refuse(i, 'bad_input', { what: 'no_such_field', field: e.field ?? null });
+      const held = has(work[self].fields, field) ? work[self].fields![field] : def.default;
+      if (!Number.isSafeInteger(held) || !Number.isSafeInteger(e.by)) return refuse(i, 'bad_input', { what: 'not_whole_number', field });
+      const to = Math.max(def.min ?? 0, Math.min(def.max ?? Number.MAX_SAFE_INTEGER, (held as number) + e.by!));
+      if (to !== held) out.push({ change: 'set', node: self, field, n: def.n, to });
     } else if (e.change === 'transfer' && has(e.from, 'held')) {
       // #8854: out of what the actor holds of a kind, into this thing: every one of that kind in its hands counts as one
       // amount, drawn in order of their ids. Holding none (or more than there is room for) is refused, but never in a
@@ -406,10 +414,11 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
       out.push({ change: 'remove', node });
     } else if (e.change === 'timer') {
-      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0 || (has(e, 'keep_pending') && e.keep_pending !== true)) return refuse(i, 'bad_input', { what: 'malformed_timer' });
+      const after = arg(e.after_us, args) as number;
+      if (typeof e.form !== 'string' || !Number.isSafeInteger(after) || after <= 0 || (has(e, 'keep_pending') && e.keep_pending !== true)) return refuse(i, 'bad_input', { what: 'malformed_timer' });
       const pending = (Array.isArray(work[self].timers) ? work[self].timers! : []).filter((t) => t && t.form === e.form).map((t) => t.id);
       // `keep_pending`: a timer of this form already pending is kept, and none is set; the event is still written.
-      if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
+      if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: after, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
     } else if (e.change === 'offer') {
       // #10932: the world makes the actor's own give of what it holds; nothing of the world's changes with this act.
       if (!has(e.what, 'held') || typeof (e.what as { held?: unknown }).held !== 'string') return refuse(i, 'bad_input', { what: 'malformed_subject' });

@@ -1823,6 +1823,8 @@ pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool 
     effects.iter().any(|e| match &e.body {
         Body::Changes(changes) => changes.iter().any(|c| match &c.change {
             Change::Remove { node } | Change::Reparent { node, .. } => solid(*node),
+            // What stands of a thing follows its state (#11564).
+            Change::Set { field, .. } => matches!(*field, scene::F_SOLIDS | scene::F_SURFACES),
             _ => false,
         }),
         // A take into a hand or a put out of one is written as a transfer (its leave names the thing).

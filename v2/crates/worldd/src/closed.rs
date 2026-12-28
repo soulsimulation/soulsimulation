@@ -553,6 +553,25 @@ impl Closed {
         self.hides(tree, id) || !shown_to_all(tree, id)
     }
 
+    /// Whether `id` is kept from somebody who may see `by`: what keeps it from anybody ([`Closed::hidden_from_all`])
+    /// does not keep `by` too. Two in one private house are told of each other; who hides in a chest is told to nothing
+    /// outside it, nor to the chest.
+    pub(crate) fn hidden_beside(&self, tree: &Tree, id: Id, by: Id) -> bool {
+        if !self.hidden_from_all(tree, id) {
+            return false;
+        }
+        let up = |id: Id| {
+            let node = |id: Id| tree.node(tree.handle(id)?);
+            std::iter::successors(node(id), move |n| node(n.parent()?)).take(MOST_ABOVE)
+        };
+        let above: Vec<Id> = up(by).map(|n| n.id()).collect();
+        up(id).any(|n| {
+            let (at, inside) = (n.id(), n.id() != id && self.rule(tree, n.id()).is_some());
+            (n.audience() != Audience::Everyone && !above.contains(&at))
+                || (inside && !above.iter().skip(1).any(|a| *a == at))
+        })
+    }
+
     /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
     pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
         !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))

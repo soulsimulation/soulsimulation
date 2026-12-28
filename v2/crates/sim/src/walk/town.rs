@@ -61,6 +61,7 @@ use crate::ground::{
 };
 use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
+use crate::links::locks::{DOOR_LOCKED, Locks};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
     Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut,
@@ -68,7 +69,7 @@ use crate::links::{
 };
 use crate::mover::{Body, PieceCut, Surface};
 use crate::routes::{
-    CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
+    By, CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
 };
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
@@ -99,6 +100,8 @@ pub const STRAIGHT_WITHIN: i64 = 10_000;
 const LAND: i64 = HUMAN_RADIUS * 1000;
 /// How far from a link's near end a crossing may be asked, µm (the walk asks within 50 mm of it, #3168).
 const REACH: i64 = 1_000_000;
+/// How long a walker stands at a locked door, planned again from there, before its walk ends, µs (#11442).
+const TURNED_AWAY: Micros = 3_000_000;
 
 /// The squared distance across the ground (x and z), µm².
 fn flat2(a: Vec3, b: Vec3) -> i128 {
@@ -294,6 +297,12 @@ pub struct Town {
     /// The holds a ladder's kind gives it now, set by the world with its entries (#9283); without it, or where it says
     /// none, those its row was written with.
     pub kind_holds: Option<Arc<KindHolds>>,
+    /// The locked doors, as the world says them after each tick, and the planner by each batch (#11442).
+    pub locks: Arc<Locks>,
+    /// Who came to a locked door that lets them not through: the door, since when and when last ([`Town::may_pass`]).
+    turned_away: BTreeMap<Id, (Id, Micros, Micros)>,
+    /// Those who came to one since the ladder last looked: it asks a way for each again, once.
+    pub turned_back: BTreeSet<Id>,
 }
 
 /// What a rebuild off the clock thread reads besides the tree (#3276): the open ground as cut (each square's pieces,
@@ -1365,6 +1374,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         })
     }
 
@@ -1921,6 +1933,7 @@ impl Town {
         }
         self.lines.retain(|(id, _)| *id != body);
         self.planned.remove(&body);
+        self.turned_away.remove(&body);
         self.planned_squares.remove(&body);
     }
 
@@ -3715,6 +3728,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         }
     }
 
@@ -3773,6 +3789,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         };
         Ok((town, planner))
     }
@@ -3889,6 +3908,7 @@ impl Town {
                 entry: self.entry,
                 water: &self.water,
                 index: &self.basis.index,
+                locks: &self.locks,
             },
             scratches: &mut self.scratches[..workers],
             lines: &mut self.lines,
@@ -3922,6 +3942,7 @@ pub struct Shared<'a> {
     entry: Option<(Id, Vec3)>,
     water: &'a Water,
     index: &'a Index,
+    locks: &'a Arc<Locks>,
 }
 
 impl crate::mover::Floors for Shared<'_> {
@@ -4047,6 +4068,7 @@ impl<'a> Shared<'a> {
             entry: self.entry,
             water: (size == Size::Standard).then_some(self.water),
             index: self.index,
+            locks: self.locks,
         })
     }
 }
@@ -4134,6 +4156,7 @@ pub struct View<'a> {
     entry: Option<(Id, Vec3)>,
     /// Who may wade or swim and who stands in the water (#3225); none for a class that never leaves dry ground.
     water: Option<&'a Water>,
+    locks: &'a Arc<Locks>,
     /// The open ground's scene by child.
     index: &'a Index,
 }
@@ -4848,10 +4871,16 @@ impl MapRef<'_> {
         }
     }
 
-    fn route(&mut self, tree: &Tree, from: Spot, to: Spot, has: Mask) -> Result<Route, Refusal> {
+    fn route<'b>(
+        &mut self,
+        tree: &Tree,
+        from: Spot,
+        to: Spot,
+        by: impl Into<By<'b>>,
+    ) -> Result<Route, Refusal> {
         match self {
-            MapRef::Own(m) => m.route(tree, from, to, has),
-            MapRef::Shared(m, sc) => m.route_in(sc, tree, from, to, has),
+            MapRef::Own(m) => m.route(tree, from, to, by),
+            MapRef::Shared(m, sc) => m.route_in(sc, tree, from, to, by),
         }
     }
 
@@ -5327,6 +5356,7 @@ impl Town {
             buildings,
             self.ground,
             (has, wet),
+            &self.locks,
             body,
             node,
             goal,
@@ -5394,6 +5424,7 @@ fn plan_on(
     buildings: &[Building],
     open: Id,
     (has, wet): (Mask, Option<Spot>),
+    locks: &Arc<Locks>,
     body: &Body,
     node: Id,
     goal: Vec3,
@@ -5408,7 +5439,15 @@ fn plan_on(
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
     let route = map
-        .route(tree, from, to, has)
+        .route(
+            tree,
+            from,
+            to,
+            By {
+                has,
+                who: Some((body.id, locks)),
+            },
+        )
         .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
@@ -6215,6 +6254,7 @@ impl<'a> View<'a> {
             self.buildings,
             self.ground,
             self.wet(body),
+            self.locks,
             body,
             node,
             goal,
@@ -6301,9 +6341,13 @@ impl<'a> View<'a> {
         // ground changed, or it was sent where its walk was not planned), the line there is as a whole route gives it.
         let mut scratch = self.scratch.borrow_mut();
         let side = Some(p);
+        let by = By {
+            has,
+            who: Some((body.id, self.locks)),
+        };
         let r = map
-            .route_on_node(&mut scratch, self.tree, from, side, goal, has)
-            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has));
+            .route_on_node(&mut scratch, self.tree, from, side, goal, by)
+            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, by));
         drop(scratch);
         let t1 = self.now();
         self.spend(|s| {
@@ -6575,7 +6619,7 @@ impl<'a> View<'a> {
         let mut scratch = self.scratch.borrow_mut();
         let inside = self
             .map
-            .route_in(&mut scratch, self.tree, spot(edge), spot(on), 0)
+            .route_in(&mut scratch, self.tree, spot(edge), spot(on), 0u8)
             .ok()?;
         drop(scratch);
         // Its own ends may have been moved onto the piece by the grid's rounding: the stretch's ends are kept.
@@ -6860,6 +6904,23 @@ impl Town {
             if self.tree.handle(door).is_none() {
                 return Err(refusal("node-missing", show(door)));
             }
+            // #11442: whoever a lock keeps out stands, and is planned again from there; one that comes back to it all
+            // the same is told.
+            if self.locks.0.contains_key(&door) && !self.may_pass(body, door) {
+                let old = self.turned_away.get(&body.id).copied();
+                let since = old.filter(|(d, _, last)| *d == door && at - last < TURNED_AWAY);
+                if since.is_none() {
+                    self.turned_back.insert(body.id);
+                }
+                let since = since.map_or(at, |(_, since, _)| since);
+                self.turned_away
+                    .retain(|_, (_, _, last)| at - *last < 20 * TURNED_AWAY);
+                self.turned_away.insert(body.id, (door, since, at));
+                if at - since >= TURNED_AWAY {
+                    return Err(refusal(DOOR_LOCKED, self.locks.words(door)));
+                }
+                return Ok((near as u8, None));
+            }
             // #11383: in a served world it stands at the end until the leaf is drawn open.
             let ready = self.doors.lets(door, body.id, at);
             if door_shut(&self.tree, door) {
@@ -6886,6 +6947,34 @@ impl Town {
             hold,
         };
         Ok((near as u8, Some((track, climb))))
+    }
+
+    /// Whether the locks let `body` through `door` from where it stands (#11442): it may undo the lock, or it goes out.
+    /// Any other door lets everybody through.
+    pub fn may_pass(&self, body: &Body, door: Id) -> bool {
+        if !self.locks.0.contains_key(&door) {
+            return true;
+        }
+        let Ok((map, _, buildings, _)) = self.geometry(self.size_of(body.id)) else {
+            return true;
+        };
+        let (here, p) = (node_of(body), body.pose.position);
+        let links = buildings.iter().flat_map(|b| &b.links);
+        let ends = links.filter(|l| l.door == Some(door)).flat_map(|l| {
+            let ends = l.ends.iter().enumerate();
+            ends.filter_map(|(k, e)| Some((k, e.filter(|e| e.floor == here)?.middle())))
+        });
+        let near = ends.min_by_key(|(k, m)| (dist2(p, *m), *k));
+        near.is_none_or(|(k, _)| map.lets((body.id, &self.locks), door, k))
+    }
+
+    /// What `body` is told of the locked door it last came to and wasn't let through.
+    pub fn turned_away(&self, body: Id) -> Option<String> {
+        let (door, ..) = self.turned_away.get(&body)?;
+        self.locks
+            .0
+            .contains_key(door)
+            .then(|| self.locks.words(*door))
     }
 
     /// The ladder `body` crosses, if the crossing the controller last began for it is one (#5563).

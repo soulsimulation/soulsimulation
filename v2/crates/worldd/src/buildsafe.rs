@@ -1042,7 +1042,7 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
 /// The creator's kinds `edit` defines, by full name, as its places of them read them: a definition sent without its full
 /// name has the one its record gives. One the world will refuse is read as one it holds: with nothing it can't be read
 /// by, so nothing is built from a section that is wrong, and the check says what is.
-fn defined_here(
+pub(crate) fn defined_here(
     edit: &replica::edit::Edit,
 ) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
     use replica::kinds::defined;
@@ -1210,6 +1210,8 @@ pub struct Committed {
 pub struct BodySnapshot {
     pub bodies: Arc<Vec<Who>>,
     pub classes: BTreeMap<Id, Size>,
+    /// The locked doors and who may undo each (#11442).
+    pub locks: Arc<sim::links::locks::Locks>,
     pub movers: Vec<sim::controller::BuildBasis>,
     pub map: Option<Arc<MapBasis>>,
 }
@@ -1238,6 +1240,8 @@ pub struct PreparedMaps {
     pub surfaces: sim::walk::town::RebindSurfaces,
     /// What a refusal calls the floors the change concerns (#11070), for who is told who stands there.
     called: Option<Called>,
+    /// The guard on what stands of an act's things, where their state says so (#11564).
+    pub standing: Option<Box<crate::follows::Judged>>,
     /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
     pub here: u32,
 }
@@ -1398,6 +1402,7 @@ impl PreparedMaps {
             rebinds,
             surfaces,
             called,
+            standing: None,
             here: 0,
         })
     }
@@ -1563,6 +1568,7 @@ impl Moving {
         let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
+            locks: Arc::clone(&bodies.town.locks),
             movers: bodies
                 .runner
                 .controller
