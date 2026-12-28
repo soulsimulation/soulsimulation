@@ -930,9 +930,9 @@ export class WorldDirector {
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
   }
-  /** Whether this is one Soul who only stands (or sits) there, while Souls elsewhere act and the views wait for them (STILL_HOLD). */
+  /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
-    return this.stories && this.acting && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
+    return this.stories && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
   }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
