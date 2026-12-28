@@ -1,6 +1,7 @@
-//! #11664: a release's entry that takes a place away waits only while somebody uses that place, and comes with the next release
-//! once nobody does. Who uses it is asked by the stage and once more at the first start on the staged entries: a Soul may
-//! sit down in between. Here: a bench that loses its right seat, and a chest that loses a state field nothing carries.
+//! #11664: a release's entry that takes a place away waits only while somebody uses that place, and comes with the next
+//! release once nobody does. Who uses it is asked by the stage and once more at the first start on the staged entries: a
+//! Soul may sit down in between. Here: a bench that loses its right seat, and a chest that loses a state field nothing
+//! carries.
 
 use super::*;
 

@@ -487,10 +487,10 @@ pub(crate) fn unfit(
             }
             continue;
         }
-        let seat = was.get("admits").and_then(Json::str) == Some("body");
+        let bodies = was.get("admits").and_then(Json::str) == Some("body");
         let who = world.used(old, &|t| {
             let held = t.users(kind, number).iter();
-            let held = held.filter(|u| !(seat && u.how == Use::Listed));
+            let held = held.filter(|u| !(bodies && u.how == Use::Listed));
             let open = t.opened(kind).iter();
             held.map(User::said)
                 .chain(open.map(|a| format!("the activity {} is open", show(*a))))
@@ -1560,7 +1560,7 @@ fn foreseen(dir: &Path, p: &Plan) -> Vec<String> {
 /// The places for things that change `c` puts elsewhere on its kind.
 fn moved(c: &Change) -> Vec<&str> {
     let new = obj(&c.new, "slots");
-    let seat = |s: &Json| s.get("admits").and_then(Json::str) == Some("body");
+    let body = |s: &Json| s.get("admits").and_then(Json::str) == Some("body");
     let elsewhere = |slot: &str, was: &Json| {
         let now = new.iter().find(|(s, _)| s == slot);
         now.is_some_and(|(_, now)| {
@@ -1570,7 +1570,7 @@ fn moved(c: &Change) -> Vec<&str> {
     };
     obj(&c.old, "slots")
         .iter()
-        .filter(|(slot, was)| !seat(was) && elsewhere(slot, was))
+        .filter(|(slot, was)| !body(was) && elsewhere(slot, was))
         .map(|(slot, _)| slot.as_str())
         .collect()
 }
@@ -1825,13 +1825,13 @@ mod tests {
         let into = |slot: u64| replica::effects::NodeState {
             parent: Some(id(1)),
             slot: Some(slot),
-            ..node("a:cup", &[])
+            ..node("a:small", &[])
         };
         assert_eq!(why(vec![stand()], "things"), "");
         assert_eq!(why(vec![stand(), into(1)], "things"), "", "in the one that stays");
         let said = why(vec![stand(), into(2)], "things");
         assert!(said.starts_with("entries.slot-removed: a:b: slot two is gone, and "));
-        assert!(said.contains("(a:cup) is in it at "), "{said}");
+        assert!(said.contains("(a:small) is in it at "), "{said}");
         // An open crew carries its load there.
         let goal = Cbor::Array(vec![id(1).to_value(), Cbor::Uint(2)]);
         let crew = node("a:crew", &[(sim::activity::carry::F_GOAL, goal)]);
@@ -1859,14 +1859,14 @@ mod tests {
             ..node(kind, &[])
         };
         let slot = |rest: &str| format!(r#""slots": {{"one": {{"admits": "things", {rest}}}}}"#);
-        let two = world_of(vec![node("a:b", &[]), into("a:cup"), into("a:cup")]);
+        let two = world_of(vec![node("a:b", &[]), into("a:small"), into("a:small")]);
         let why = |old: &str, new: &str| keeps(&two, &slot(old), &slot(new)).concat();
         assert_eq!(why(r#""most": 4"#, r#""most": 2"#), "");
         let said = why(r#""most": 4"#, r#""most": 1"#);
         assert!(said.starts_with("entries.slot-narrowed: a:b: slot one holds at most 1, was 4, and "));
-        let kinds = r#""kinds": ["a:cup", "a:jug"]"#;
-        assert_eq!(why(kinds, r#""kinds": ["a:cup"]"#), "");
-        assert!(why(kinds, r#""kinds": ["a:jug"]"#).contains("admits fewer kinds, and "));
+        let kinds = r#""kinds": ["a:small", "a:large"]"#;
+        assert_eq!(why(kinds, r#""kinds": ["a:small"]"#), "");
+        assert!(why(kinds, r#""kinds": ["a:large"]"#).contains("admits fewer kinds, and "));
         assert!(!why(r#""fits_mm": [90, 90]"#, r#""fits_mm": [80, 90]"#).is_empty());
     }
 
