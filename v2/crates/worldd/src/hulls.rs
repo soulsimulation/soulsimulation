@@ -41,7 +41,7 @@ fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
 }
 
 /// How large `thing` is on the water, its origin in the middle: by its own boxes, else by the bounds its `entry` says.
-fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
+pub fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
     let h = live.handle(thing)?;
     let boxes = solids_under(live, h, h).unwrap_or_default();
     let far = |k: usize| {

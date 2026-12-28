@@ -1,0 +1,251 @@
+//! #11552, served: boats under way keep off each other. One goes round a boat that is put down in its way while it is out,
+//! and comes to where it was steered; two whose ways cross, and two that meet head on, both come to where they were
+//! steered and home again; a punt on its round goes round a boat that lies in it and takes its round up again. Where a boat
+//! has no room to go by, it stands before what lies there, through a restart too, and then goes home the way it came. Five
+//! times a second nobody's hull is in another's.
+
+use super::*;
+use replica::schedule::course::Shape;
+use sim::courses::punts::{Hull, takes_up};
+
+/// A boat of the creator's own, 1.4 m by 3.4 m: whoever is at the oars rows it.
+const SKIFF: &str = r#"{"format":"souls-entry/1","kind":"yard:NAME","owner":"thing",
+  "points":{"bank":{"role":"stand","at_mm":[0,0,2200],"yaw_mdeg":180000},"grips":{"role":"contact","at_mm":[0,600,-100]}},
+  "slots":{"oars":{"admits":"body","posture":"sit","most":1,"at_mm":[0,390,100],"yaw_mdeg":180000,"stand":"bank","board_mm":4000}},
+  "geometry":{"bounds_mm":[1500,700,3400],"solids_mm":[[0,0,700,LONG,0,0,500]]},
+  "forms":{"ride":{"who":"anyone","starts":"act","needs":[{"need":"slot_free","slot":"oars"}],
+      "steps":[{"step":"walk_to","point":"oars"},{"step":"sit","slot":"oars"}],
+      "effects":[{"change":"reparent","what":"actor","into":"oars","event":"took_the_oars"}]},
+    "steer":{"who":"holder","starts":"act","needs":[],"steps":[{"step":"move","move":"steer","at":"grips"}],"effects":[]}},
+  "vehicle":{"drive":"oars","steer":"steer","speed_mm_s":1500,"ground":"deep_water"}}"#;
+
+/// Another berth on the first water, across from [`MOORED`].
+const ACROSS: [i64; 2] = [44_000, -96_000];
+
+fn skiff(name: &str, half: i64) -> String {
+    let long = SKIFF.replace("3400", &(2 * half).to_string());
+    long.replace("NAME", name)
+        .replace("LONG", &half.to_string())
+}
+
+/// What a boat takes up of the water, its corners in mm.
+type Corners = [[f64; 2]; 4];
+
+/// Whether two of them overlap by more than a centimetre: no line lies between them, along a side of either.
+fn overlap(a: &Corners, b: &Corners) -> bool {
+    let sides = |c: &Corners| [0, 1].map(|k| [c[k + 1][0] - c[k][0], c[k + 1][1] - c[k][1]]);
+    let axes = sides(a).into_iter().chain(sides(b));
+    axes.map(|[x, z]| [x, z].map(|v| v / x.hypot(z)))
+        .all(|[x, z]| {
+            let span = |c: &Corners| {
+                let on = c.map(|p| p[0] * x + p[1] * z);
+                on.into_iter()
+                    .fold((f64::MAX, f64::MIN), |(l, m), v| (l.min(v), m.max(v)))
+            };
+            let ((l0, m0), (l1, m1)) = (span(a), span(b));
+            m0.min(m1) - l0.max(l1) > 10.0
+        })
+}
+
+impl Shore {
+    /// The water each of `boats` takes up now, turned the way it came.
+    fn hulls(&self, boats: &[Id]) -> Vec<(Id, Corners)> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let now = world_tick(&self.w) * TICK_US;
+        let one = |&id: &Id| {
+            let n = t.node(t.handle(id).unwrap()).unwrap();
+            let course = n.fields().get(&F_COURSE).and_then(Course::read);
+            let table = course.expect("on a course").load().unwrap();
+            let (at, _) = table.at(now).expect("a place");
+            let phase = table.phase(now).unwrap().0 % table.period;
+            let came = (table.legs.iter().rev())
+                .find(|l| l.stop.is_none() && l.start <= phase && l.from != l.to)
+                .map(|l| [l.to.x - l.from.x, l.to.z - l.from.z]);
+            let placed = n.place().unwrap().orientation;
+            let ahead = placed.rotate(v3(0, 0, 1_000_000)).unwrap();
+            let [x, z] = came.unwrap_or([ahead.x, ahead.z]);
+            let hull: Hull = worldd::hulls::size(t, None, id).expect("a hull");
+            let took = takes_up(at, [at.x + x, at.z + z], 0, hull).unwrap();
+            (id, took.ring.map(|p| p.map(|v| v as f64 / 1_000.0)))
+        };
+        boats.iter().map(one).collect()
+    }
+
+    /// Runs the world until `done`, 5 min at most; none of `boats` is in another's water at any fifth of a second of it.
+    fn apart_until(&self, boats: &[Id], what: &str, done: impl Fn() -> bool) {
+        let from = world_tick(&self.w);
+        while !done() {
+            let all = self.hulls(boats);
+            for (n, (a, x)) in all.iter().enumerate() {
+                for (b, y) in &all[n + 1..] {
+                    assert!(!overlap(x, y), "{what}: {a:?} in {b:?}: {x:?} {y:?}");
+                }
+            }
+            let waited = world_since(&self.w, from);
+            assert!(waited < Duration::from_secs(300), "{what}: {all:?}");
+            pass(&self.w, Duration::from_millis(200));
+        }
+    }
+
+    fn near(&self, boat: Id, to: [i64; 2]) -> bool {
+        let [x, _, z] = self.at(boat);
+        (x - to[0]).abs().max((z - to[1]).abs()) < 1_000
+    }
+
+    /// Whether `boat` has come to `to` and stands there.
+    fn there(&self, boat: Id, to: [i64; 2]) -> bool {
+        let table = self.course(boat).unwrap().load().unwrap();
+        let now = world_tick(&self.w) * TICK_US;
+        self.near(boat, to) && table.stopped(now).unwrap().is_some()
+    }
+
+    fn boards(&self, soul: &mut Hand, boat: Id) {
+        let got = soul.act("eden:ride", boat, BTreeMap::new());
+        assert_eq!(got.kind, 1, "into it: {got:?}");
+    }
+
+    /// Steers `boat`, and it is taken.
+    fn steers(&self, soul: &mut Hand, boat: Id, to: [i64; 2]) {
+        let got = steer(soul, boat, to);
+        assert_eq!(got.kind, 1, "off it goes: {got:?}");
+        let end = self.course(boat).unwrap();
+        let ends = |s: &replica::schedule::course::Station| {
+            (s.at.x / 1_000 - to[0]).abs().max((s.at.z / 1_000 - to[1]).abs()) < 1_000
+        };
+        assert!(end.stations.iter().any(ends), "all the way there: {end:?}");
+    }
+
+    fn lands(&self, soul: &mut Hand, boat: Id) {
+        let got = soul.act("carrier:land", boat, BTreeMap::new());
+        assert_eq!(got.kind, 1, "back: {got:?}");
+    }
+
+    /// The things that go round and round on the water.
+    fn on_rounds(&self) -> Vec<Id> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let on = t.children(t.handle(self.w.ground).unwrap()).unwrap();
+        let round = |n: &replica::tree::NodeRef<'_>| {
+            let c = n.fields().get(&F_COURSE).and_then(Course::read);
+            c.is_some_and(|c| c.shape == Shape::Loop)
+        };
+        let all = on.iter().filter_map(|&h| t.node(h));
+        all.filter(round).map(|n| n.id()).collect()
+    }
+
+    /// Those of them on the first water.
+    fn punts(&self) -> Vec<Id> {
+        let mut all = self.on_rounds();
+        all.retain(|id| (POND[0]..POND[1]).contains(&self.at(*id)[0]));
+        all
+    }
+}
+
+#[test]
+fn a_boat_goes_round_one_that_is_put_in_its_way() {
+    let y = seeded("way-round");
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let boat = y.makes(1, &skiff("skiff", 1_700), MOORED);
+    let mut all = y.punts();
+    all.push(boat);
+    y.boards(&mut ada, boat);
+    let to = [42_000, -100_000];
+    y.steers(&mut ada, boat, to);
+    // Put down 19 m ahead of it, right across its way.
+    let other = y.makes(50, &skiff("dory", 1_700), OUT);
+    all.push(other);
+    y.apart_until(&all, "out", || y.there(boat, to));
+    y.lands(&mut ada, boat);
+    y.apart_until(&all, "home", || y.there(boat, MOORED));
+    pass(&y.w, Duration::from_secs(3));
+    y.gets_off(&mut ada, boat);
+    assert_eq!(y.at(other)[0], OUT[0], "the other lies where it lay");
+}
+
+#[test]
+fn boats_that_meet_under_way_both_come_there() {
+    let y = seeded("way-both");
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let mut ben = Hand::new(&y.socket, &y.w, y.w.souls[1]);
+    let a = y.makes(1, &skiff("skiff", 1_700), MOORED);
+    let b = y.makes(50, &skiff("dory", 1_700), ACROSS);
+    let mut all = y.punts();
+    all.extend([a, b]);
+    y.boards(&mut ada, a);
+    y.boards(&mut ben, b);
+    // Their ways cross; then they meet head on, on one line; then both go home.
+    for (what, to_a, to_b) in [
+        ("across", [42_000, -112_000], [13_000, -112_000]),
+        ("head on", [18_000, -112_000], [37_000, -112_000]),
+    ] {
+        y.steers(&mut ada, a, to_a);
+        y.steers(&mut ben, b, to_b);
+        y.apart_until(&all, what, || y.there(a, to_a) && y.there(b, to_b));
+    }
+    y.lands(&mut ada, a);
+    y.lands(&mut ben, b);
+    let home = || y.there(a, MOORED) && y.there(b, ACROSS);
+    y.apart_until(&all, "home", home);
+    pass(&y.w, Duration::from_secs(3));
+    y.gets_off(&mut ada, a);
+    y.gets_off(&mut ben, b);
+}
+
+#[test]
+fn a_boat_on_its_round_goes_round_what_lies_in_it() {
+    let y = seeded("way-punt");
+    let _server = y.serve();
+    let punt = *y.punts().first().expect("a punt on the first water");
+    let own = y.course(punt).unwrap();
+    // In the middle of the longest leg of its round.
+    let legs = own.load().unwrap().legs;
+    let long = |l: &&replica::schedule::course::Leg| match l.stop {
+        None => (l.to.x - l.from.x).abs().max((l.to.z - l.from.z).abs()),
+        Some(_) => 0,
+    };
+    let leg = legs.iter().max_by_key(long).unwrap();
+    let mid = [leg.from.x + leg.to.x, leg.from.z + leg.to.z].map(|v| v / 2_000);
+    let other = y.makes(1, &skiff("dory", 1_700), mid);
+    let all = [punt, other];
+    let shape = || y.course(punt).unwrap().shape;
+    y.apart_until(&all, "off its round", || shape() == Shape::Once);
+    y.apart_until(&all, "on it again", || shape() == Shape::Loop);
+    let on = y.course(punt).unwrap();
+    assert_eq!(on.stations, own.stations, "the round it left");
+    let steer = y.field(punt, F_STEER);
+    let steer = steer.as_ref().and_then(sim::courses::punts::Steer::read);
+    assert_eq!(steer, None, "nobody steers it");
+}
+
+#[test]
+fn a_boat_with_no_room_to_go_by_waits_and_goes_home() {
+    let y = seeded("way-shut");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let boat = y.makes(1, &skiff("skiff", 1_700), MOORED);
+    y.boards(&mut ada, boat);
+    y.steers(&mut ada, boat, [42_000, -100_000]);
+    // From bank to bank, but for less than a boat is wide.
+    let middle = [27_000, (POND[2] + POND[3]) / 2];
+    let boom = y.makes(50, &skiff("boom", 22_000), middle);
+    let all = [boat, boom];
+    let waits = || {
+        let clock = y.course(boat).unwrap().going.clock;
+        clock.is_some_and(|c| c.to == 0)
+    };
+    y.apart_until(&all, "up to it", waits);
+    pass(&y.w, Duration::from_secs(4));
+    let stands = y.at(boat);
+    assert!(stands[0] < middle[0] - 2_400, "before it: {stands:?}");
+    drop((ada, server));
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    ada.sequence = 1_000;
+    assert_eq!(y.at(boat), stands, "it stands there after the restart");
+    y.apart_until(&all, "home", || y.there(boat, MOORED));
+    pass(&y.w, Duration::from_secs(3));
+    y.gets_off(&mut ada, boat);
+}
