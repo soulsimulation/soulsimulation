@@ -1,12 +1,13 @@
 // #4176: doors, lamps and the weather of a v2 world, as the old page's entity layer draws them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { coreLibrary } from '@souls/world-compiler';
 import { kitWhen } from '@souls/generators';
 import { readFileSync } from 'node:fs';
 import { CHUNK, V2Bridge } from './bridge.ts';
-import { KIND_SLOTS } from './source/kind-bounds.ts';
+import { KIND_COVER, KIND_SLOTS } from './source/kind-bounds.ts';
 import { bodySlotsOf } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
 import { appendEdge, thingState, weatherOf, WorldState, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -510,6 +511,85 @@ test('#8148: the open ground\'s palette set on v2 redraws the layer\'s ground wi
   assert.equal(ws.diff(l, 0), null, 'only the open ground\'s palette');
 });
 
+test('#11318: the sky\'s palette set on v2 reaches a page that is open, with the part that says it, and its undo takes it back', () => {
+  const world = (palette?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(palette === undefined ? {} : { 89: palette }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), state = () => l.model.state as { sky?: { palette?: string; sun?: number } };
+  state().sky = { palette: 'eden-summer', sun: 0.6 };
+  ws.receive(part([world()])); apply(ws.diff(l, 0)); // the weather
+  assert.equal(state().sky?.palette, 'eden-summer', 'a world that names none: drawn as the layer has it');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([world('souls:mars-desert')]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'mars-desert', sun: 0.6 } }, 'the palette alone; the rest of the sky stays');
+  assert.equal(d.tick, 500_000 / TICK_US, 'drawn when the picture reaches the part that says it');
+  apply(d);
+  assert.equal(state().sky?.palette, 'mars-desert');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])]));
+  apply(ws.diff(l, 0));
+  assert.equal(state().sky?.palette, 'clear-day', 'undone to none');
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('#11569: a world\'s own colours reach a page that is open, beside its palette, and are gone with their undo', () => {
+  const rows = [['mood:horizon', 0xffb0c0]], world = (mood?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(mood === undefined ? {} : { 176: mood }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), sky = () => (l.model.state as { sky?: { palette?: string; mood?: unknown } }).sky;
+  (l.model.state as { sky?: unknown }).sky = { palette: 'eden-summer' };
+  ws.receive(part([world()])); apply(ws.diff(l, 0));
+  assert.deepEqual(sky(), { palette: 'eden-summer' });
+  ws.receive(part([world(rows)]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'eden-summer', mood: rows } });
+  apply(d); assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])])); apply(ws.diff(l, 0));
+  assert.equal(sky()?.mood, null); assert.equal(ws.diff(l, 0), null);
+});
+
+test('#11569: a creator\'s fog comes with the weather it was set with, and goes with it', () => {
+  const at = (more: Record<number, unknown>) => weatherOf({ 60: 86_400, 75: 'souls:clear', 76: 10, 77: 0, 78: 5, 79: 9_000, ...more })!.fog;
+  assert.equal(at({}), 0);
+  assert.equal(at({ 178: [40, 9_000] }), 0.4);
+  assert.equal(at({ 178: [40, 8_000] }), 0, 'of an earlier weather');
+  assert.equal(at({ 178: [] }), 0);
+  assert.equal(at({ 75: 'souls:fog' }), 1);
+  assert.equal(at({ 75: 'souls:fog', 178: [30, 9_000] }), 0.3, 'as thick as was said');
+});
+
+test('#11569: a ground\'s own colours lie over its palette, or over the captured one where it names none', () => {
+  const red = '~~9c3b22~~';
+  for (const [captured, named, want] of [['meadow', 'souls:desert', 'desert'], ['meadow', '', 'meadow'], [undefined, '', 'grass']] as const) {
+    const { says, shown } = groundLayer(captured);
+    says(named + red); assert.equal(shown(), want + red);
+    says(undefined); assert.equal(shown(), captured);
+  }
+});
+
+test('#11569: a place\'s own ground colours come and go with the place, over whatever ground lies open', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'desert' };
+  const yard = (rows?: unknown) => ({ id: 'y.1', kind: 'souls:yard@ab', parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]], ...(rows ? { ownColours: rows } : {}) });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  says([yard([['ground:base', 0x9c3b22]]), { id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }]);
+  assert.equal(shown(), 'desert~~~~~.9c3b22..@0,0 4,0 4,4');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  says([yard()]); assert.equal(shown(), 'desert', 'undone');
+  says([yard([['ground:base', 0x9c3b22]])]); says([], ['y.1']);
+  assert.equal(shown(), 'desert', 'gone with its place');
+});
+
+test('#11569: snow laid on a place by its kind\'s name colours the ground there as a colour given does, and goes with it', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'meadow' };
+  Object.assign(KIND_COVER, { 'souls:drift': { cover: 'ground', palettes: ['snow'] }, 'souls:pit': { cover: 'ground', palettes: ['sand'] } });
+  const laid = (id: string, kind: string) => ({ id, kind: `${kind}@ab`, parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]] });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  try {
+    says([{ id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }, laid('p.1', 'souls:pit')]); assert.equal(shown(), 'meadow', 'other ground laid there is drawn as ever');
+    says([laid('d.1', 'souls:drift')]); assert.equal(shown(), 'meadow~~~~~.f2f4f6..@0,0 4,0 4,4');
+    says([], ['d.1']); assert.equal(shown(), 'meadow');
+  } finally { delete KIND_COVER['souls:drift']; delete KIND_COVER['souls:pit']; }
+});
+
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
 function groundLayer(palette?: string, fromStream = false) {
   const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });
@@ -640,6 +720,70 @@ test('on such a world an edit\'s early rows and a line that breaks neither undo 
   ws.receive({ t: 'error', message: 'lost' } as never); assert.equal(ws.diff(l, 0), null);
   shows([house, counter, path(NEW_LINE), pond(OLD_RING)]); assert.equal(ws.diff(l, 0), null);
   assert.equal(paths().length, 1); assert.deepEqual(drawn('e_path1')!.shape, LINE);
+});
+
+test('on such a world what was taken away before the page opened is not drawn, and is again once it is back; a path taken away goes', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn } = oldScene();
+  // a thing the page itself has from the stream is not the scene's
+  l.model.entities.set('e_v1abc', { id: 'e_v1abc', by: 'v2', in: { parent: 'world' }, p: [3, 0, 3] } as never);
+  shows([house, pond(OLD_RING)]);
+  const d = ws.diff(l, 0)!; apply(d);
+  assert.deepEqual([...d.diff.removes].sort(), ['e_count1', 'e_path1'], 'not the house, the pond, the page\'s own or a body');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([counter, path(NEW_LINE)])); apply(ws.diff(l, 0)); apply(ws.diff(l, 0));
+  assert.ok(drawn('e_count1'), 'an undo: back');
+  assert.deepEqual(drawn('e_path1')!.shape, { path: [[0, 0], [3, 5], [3, 10]] }, 'back as the world has it');
+  ws.receive(part([], ['n.2'])); apply(ws.diff(l, 0));
+  assert.equal(drawn('e_path1'), undefined, 'taken away while the page is open');
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('what was taken away before goes unseen: under the arrival, or once the camera has turned from it', () => {
+  const { ws, l, apply, shows, house, path, pond, drawn } = oldScene(); let covered = false, seen: (x: number, z: number) => boolean = () => true;
+  ws.covered = () => covered;
+  (l as LayerLike).viewer = { frustum: { intersectsSphere: ({ center }) => seen(center.x, center.z) } };
+  shows([house, path(OLD_LINE), pond(OLD_RING)]);
+  assert.equal(ws.diff(l, 0), null, 'the world is shown and the camera is on it: it stays');
+  assert.ok(drawn('e_count1'));
+  const view = (l as LayerLike).viewer; (l as LayerLike).viewer = null; assert.equal(ws.diff(l, 0), null, 'nobody knows where the camera looks: it stays'); (l as LayerLike).viewer = view;
+  seen = (x) => x > 5; apply(ws.diff(l, 0)); assert.equal(drawn('e_count1'), undefined, 'the camera has turned');
+  // in a small kitchen the camera stands 2.2 m from it and looks the other way: the thing's own box says it is out of view
+  const k = oldScene(), nearest = (edge: number) => ({ frustum: { intersectsSphere: (o: { center: { x: number; z: number }; radius: number }) => o.center.z + o.radius > edge } });
+  k.ws.covered = () => false; Object.assign(k.l.model, { resolvedDef: () => ({ size: { box: [1.77, 1.5, 0.795] } }) }); (k.l as LayerLike).viewer = nearest(2.5) as never;
+  k.shows([k.house, k.path(OLD_LINE), k.pond(OLD_RING)]); assert.equal(k.ws.diff(k.l, 0), null, 'a part of it is still in view');
+  (k.l as LayerLike).viewer = nearest(3.2) as never; k.apply(k.ws.diff(k.l, 0)); assert.equal(k.drawn('e_count1'), undefined);
+  const b = oldScene(); (b.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; b.ws.covered = () => covered; covered = true;
+  b.shows([b.house, b.path(OLD_LINE)]); b.apply(b.ws.diff(b.l, 0));
+  assert.deepEqual([b.drawn('e_count1'), b.drawn('e_pond1')], [undefined, undefined], 'under the arrival at once, a pond too');
+  // back before it was taken out: nothing happens to it
+  const c = oldScene(); (c.l as LayerLike).viewer = { frustum: { intersectsSphere: () => true } }; c.ws.covered = () => false;
+  c.shows([c.house, c.path(OLD_LINE), c.pond(OLD_RING)]); assert.equal(c.ws.diff(c.l, 0), null);
+  c.ws.receive(part([c.counter])); c.ws.covered = () => true; c.ws.diff(c.l, 0); assert.ok(c.drawn('e_count1'));
+});
+
+test('a pond or a path taken away before is not seen to go either: the whole of its outline counts, and it lies on the ground', () => {
+  const eyes = (eye: [number, number, number], to: [number, number, number]) => { const c = new THREE.PerspectiveCamera(50, 1.6, 0.1, 500); c.position.set(...eye); c.lookAt(...to); c.updateMatrixWorld(true);
+    return { frustum: new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)) }; };
+  const a = oldScene(); a.ws.covered = () => false; Object.assign(a.was.POND.shape, { area: [[0, 0], [80, 0], [80, 80], [0, 80]] });
+  (a.l as LayerLike).viewer = eyes([40, 20, 40], [40, 0, 40.1]); // over its middle: none of its edges is in the picture
+  a.shows([a.house, a.counter, a.path(OLD_LINE)]); assert.equal(a.ws.diff(a.l, 0), null);
+  (a.l as LayerLike).viewer = eyes([40, 20, -30], [40, 18, -90]); a.apply(a.ws.diff(a.l, 0)); assert.equal(a.drawn('e_pond1'), undefined);
+  const b = oldScene(); b.ws.covered = () => false; Object.assign(b.l.model, { terrain: { sample: () => 20 } });
+  (b.l as LayerLike).viewer = eyes([-14, 21.7, 5], [0, 20, 5]); // the path lies 20 m up, in front of the camera
+  b.shows([b.house, b.counter, b.pond(OLD_RING)]); assert.equal(b.ws.diff(b.l, 0), null);
+  (b.l as LayerLike).viewer = eyes([-14, 21.7, 5], [-60, 20, 5]); b.apply(b.ws.diff(b.l, 0)); assert.equal(b.drawn('e_path1'), undefined);
+});
+
+test('nothing of a captured scene is taken for gone before the stream has shown the whole world', () => {
+  const never = oldScene();
+  assert.equal(never.ws.diff(never.l, 0), null, 'a line that says nothing: the scene stands');
+  const { ws, l, apply, shows, house, path, pond, drawn } = oldScene(), all = [...l.model.entities.keys()], stands = (why: string) => { assert.equal(ws.diff(l, 0), null, why); assert.deepEqual([...l.model.entities.keys()], all, why); };
+  ws.receive(part([house])); stands('a part says what changed, not what there is');
+  ws.receive({ t: 'early', e: { nodes: [pond(OLD_RING)], removed: [] } } as never); stands('nor do an edit\'s early rows');
+  ws.receive({ t: 'snapshot', s: { nodes: [], removed: [] } }); stands('nor a picture without its world');
+  shows([house, pond(OLD_RING), path(OLD_LINE)]); apply(ws.diff(l, 0));
+  assert.equal(drawn('e_count1'), undefined, 'the whole world, and no counter in it');
+  ws.receive({ t: 'pointer' } as never); ws.receive({ t: 'error' } as never); assert.equal(ws.diff(l, 0), null, 'a line that breaks later changes nothing');
 });
 
 test('a scene made from the stream is left as it was: nothing is compared with it', () => {

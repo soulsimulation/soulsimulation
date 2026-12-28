@@ -5663,6 +5663,8 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
+    // The first start on a release's entries: who uses what goes with them is asked once more.
+    crate::entries_upgrade::again::at_start(&dir);
     let mut read = crate::missing_entries::put_back(&dir);
     // #10024: before a fork's entries are read and its support is checked, one that was changed is put back by its hash.
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {

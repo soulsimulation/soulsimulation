@@ -13,6 +13,7 @@ import {readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync}
 import {createHash} from 'node:crypto';
 import {THREE, ENV_DIR, parseGlb} from './three.mjs';
 import {GlbWriter} from './glb.mjs';
+import {fingerNames} from './finger-joints.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const OUT = ROOT + 'mars/viewer/public/modular/humanoid/';
@@ -174,9 +175,9 @@ for (const ch of CHARACTERS) {
   const file = PARTS_DIR + ch.source + '.glb', g = existsSync(file) ? await load(file) : shipped[ch.shipped];
   if (ch.auto) { // an automatic character whose skeleton is not one of the two frames' bind poses is skipped, named
     // Same bones in the same bind pose: used as is. Otherwise (the Ultimate Modular Women pack: 51 bones, Hand for Wrist,
-    // three finger joints, its own proportions) every bone must map to a frame bone by name (BONE_ALIAS); the skin is
+    // three finger joints, its own proportions) every bone must map to a frame bone by name (BONE_ALIAS, fingerNames); the skin is
     // then re-posed into the frame's bind pose at load (v' = Σ w · inv(IB_frame)·IB_source · v) and rides the frame's rig.
-    let bad = null, unmapped = null; g.scene.traverse(o => { if (unmapped || !o.isSkinnedMesh) return; o.skeleton.bones.forEach((b, i) => { const j = frameBone(ch.frame, b.name); if (j < 0) unmapped = 'bone ' + b.name; else if (o.skeleton.boneInverses[i].elements.some((v, k) => Math.abs(v - frames[ch.frame].ib[j].elements[k]) > 1e-4)) bad ??= 'bind pose of ' + b.name; }); });
+    let bad = null, unmapped = null; g.scene.traverse(o => { if (unmapped || !o.isSkinnedMesh) return; const finger = fingerNames(o.skeleton.bones.map(b => b.name)); o.skeleton.bones.forEach((b, i) => { const j = frameBone(ch.frame, finger(b.name)); if (j < 0) unmapped = 'bone ' + b.name; else if (o.skeleton.boneInverses[i].elements.some((v, k) => Math.abs(v - frames[ch.frame].ib[j].elements[k]) > 1e-4)) bad ??= 'bind pose of ' + b.name; }); });
     if (unmapped) { skipped.push(`${ch.source}: ${unmapped} has no bone in frame ${ch.frame}`); continue; }
     ch.retarget = !!bad;
   }
@@ -199,7 +200,7 @@ for (const ch of CHARACTERS) {
     for (const m of pick) {
       const def = ch.partMaterials?.[suffix]?.[m.material.name] ?? ch.materials[m.material.name];
       const geo = m.geometry, base = pos.length / 3, sk = m.skeleton;
-      const remap = sk.bones.map(b => { const i = frameBone(ch.frame, b.name); if (i < 0) throw Error('unknown bone ' + b.name); return i; });
+      const finger = fingerNames(sk.bones.map(b => b.name)), remap = sk.bones.map(b => { const i = frameBone(ch.frame, finger(b.name)); if (i < 0) throw Error('unknown bone ' + b.name); return i; });
       // the source skin must be the native frame's bind pose (within float noise), unless it is re-posed (retarget)
       if (!ch.retarget) sk.boneInverses.forEach((ib, i) => { const ref = frames[ch.frame].ib[remap[i]]; if (ib.elements.some((v, k) => Math.abs(v - ref.elements[k]) > 1e-4)) throw Error(`${ch.source}: bind pose of ${sk.bones[i].name} differs from frame ${ch.frame}`); });
       const RT = ch.retarget ? sk.boneInverses.map((ib, i) => NEUTRAL.has(sk.bones[i].name) ? new THREE.Matrix4() : new THREE.Matrix4().copy(frames[ch.frame].ib[remap[i]]).invert().multiply(ib)) : null;

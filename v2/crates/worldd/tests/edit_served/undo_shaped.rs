@@ -305,3 +305,31 @@ fn a_places_shape_stays_with_the_ground_it_was_changed_with() {
     assert!(y.tiles() == first && outline() == narrow);
     drop(y.served);
 }
+
+/// A hill where a Soul stands (#11642): refused by the name that says so, with the Soul, and never as a thing that the edit
+/// forgot to lift. Once the Soul is away the same edit is taken.
+#[test]
+fn i11642_a_hill_under_a_soul_is_refused_for_the_soul() {
+    let y = yard("hill-under-soul");
+    let [x, z] = HERE.map(|v| v * 1000);
+    let mut soul = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    walks(&y, &mut soul, [x, z]);
+    let flat = y.tiles();
+    let hill = || {
+        let (copy, _) = served_copy(&y.w);
+        let (mut ops, _) = slow_edit::land_ops(&copy, y.w.ground, HERE.into(), WIDE, 600, None);
+        // As a client asks for it: it moves no Soul.
+        let body = body_of(&y.w, y.w.souls[0]);
+        ops.retain(|op| !matches!(op, Op::Move { node, .. } if *node == Ref::Node(body)));
+        Asked::Batch(ops, None)
+    };
+    let got = y.ask(&hill());
+    println!("#11642: a hill under a Soul: {got:?}");
+    let refused = (2, sim::edit::terrain::UNDER_SOUL);
+    assert_eq!((got.kind, got.reason.as_str()), refused, "{got:?}");
+    assert!(y.tiles() == flat, "nothing was done");
+    walks(&y, &mut soul, [x - (WIDE + 4) * 1000, z]);
+    let got = y.ask(&hill());
+    assert_eq!(got.kind, 1, "she is away: {got:?}");
+    drop(y.served);
+}

@@ -550,6 +550,8 @@ can touch; each may step at most the move's reach to its place, so a pair farthe
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
+So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
+moves run.
 In place of `move`, a role may name `moves`, 2 to 8 in order ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `"moves": ["wave", "clap", "bow"]`, common ones and the
 kind's own. All members make their first at one moment, and each next one when the one before has ended for all; whoever
 has a shorter list waits, and one refused a movement (its hands are full) goes on with the next. After the last the
@@ -962,8 +964,9 @@ language the god skill draws with ([its table](../../tools/god-skill/SKILL.md), 
 cylinder, axis up, centred; `r2` its top), `profile` `[[radius, y], …]` (a lathe, revolved about +y from `at`),
 `polygon` `[[x, z], …]` and `h` (an extrude), `segments` (round parts' sides), `arc`. Any part may take `yaw`, `pitch`
 and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrggbb"}`), `material`, `glow` and
-`role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
-`"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
+`role`: the part's name in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
+`"role": "lid"`, and a row moves the `lid`). In a creator's kind any name will do (letters, digits, `_-.:/@`, 64 at
+most) that a row names; one that no row names is fixed, unless it is of the closed list (`KIT_ROLES`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
 example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
 definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
@@ -1113,7 +1116,8 @@ the page draws that turn once its standing-slot rule reads it (a body in a slot 
 keeps its clearance inside the slot's space (`fits_mm`, else the thing's footprint), as a grid's do. The places come
 from one function, `replica::arrange::places`, which also gives each place's facing (millidegrees, a slot yaw's
 sense). Example: `content/kinds/hall/audience_floor.json`, 40 standing places in rows of eight facing its `stage`.
-A running world's entry whose slot is arranged otherwise is held as it is by `worldd entries` (`kept: entries.slot-narrowed`), the release's other entries staged.
+A running world whose slot is arranged otherwise by a release keeps its entry while something is in that slot (`kept:
+entries.slot-narrowed`), and gets the release's other entries.
 
 ## A form
 
@@ -1586,7 +1590,7 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `move`, `moves`, `on_beat`, `follows`), and:
+(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
@@ -1907,7 +1911,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `slot-order` | a new slot written before one worlds already have, or a listed slot removed, renamed or moved (#9497). A new slot goes at the end (below, "The order of slots") | no |
-| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
+| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), which the library's kinds keep to | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
 
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
@@ -1942,8 +1946,8 @@ so a `set` through one reaches each field it lists, with each value it lists.
 ### The order of slots
 
 A slot's number is its place in the entry (1, 2, ...), and the world records a body or a thing in it under that number.
-So **write a new slot at the end**. Written before an existing one, it gives the old ones new numbers, and every world
-that already has the entry keeps its old version for good (`entries.slot-renumbered`, #9497).
+So **write a new slot at the end**. Written before an existing one, it gives the old ones new numbers, and a world where
+somebody or something uses one of those keeps its old entry (`entries.slot-renumbered`, #9497).
 
 `tools/entry/cases/slot-order.json` lists each kind's slots in order: those of release 0.197, and each added since. The
 check gate holds an entry to it (`slot-order`). A slot added at the end passes. Then run `node tools/entry/slot-order.mjs`,
@@ -1954,13 +1958,16 @@ ones, whatever role they are for.
 A slot that no release has shipped (the entry's file at the newest `v*` tag does not name it) may still be moved, renamed
 or removed: correct the kind's line in the list by hand. No test can check that edit, so say it in the pull request.
 
-A shipped slot that is removed or renamed is held in the same way (`entries.slot-removed`): worlds that have the kind
-keep their old entry and get none of its later changes. So leave the slot in, or give the changed thing a kind of its
-own. If the removal is meant all the same, correct the line by hand and say in the pull request that those worlds stay
-behind.
+A shipped slot that is removed or renamed is held in the same way (`entries.slot-removed`): a world where somebody sits
+in it, a thing lies in it, a crew is on its way to it, or a thing stands with a list of its own places that names it,
+keeps its old entry and gets none of its later changes. Somebody who sits there holds it until the first release after
+they are up; a thing's own list holds it for good. A world made from a template also keeps its entry when the kind's
+hash changes (`entries.pin-changed`), but for slots added at the end, for things and for Souls: those reach it. `worldd entries plan` says who holds what. So leave the slot in, or give the
+changed thing a kind of its own. If the removal is meant all the same, correct the line by hand and say in the pull
+request which worlds stay behind.
 
 The band is the one kind a release has renumbered with every slot kept. 0.197 put two places before `at_the_stand`,
-which went from number 1 to 3, so worlds that had the band before keep their old one. `renumbered` in the list says so,
+which went from number 1 to 3, so worlds that had the band before kept their old one. `renumbered` in the list says so,
 and the gate warns of it (`slot-renumbered`). Its order stays as it is: worlds made since have the new one. Removals are
 older: 0.155 to 0.168 removed or renamed slots of 16 kinds (the dance floor, the sailboat, eleven group activities,
 ...), before this rule; the list begins after them.
