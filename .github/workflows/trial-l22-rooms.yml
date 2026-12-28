@@ -1,0 +1,54 @@
+# Trial, never merged.
+name: trial l22 rooms
+on: { push: { branches: [trial/l22-rooms-a] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-rooms-a, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check || { cargo fmt --all; echo "== FORMATTED"; git diff; exit 1; }
+      - if: always()
+        run: cd v2; cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings
+  rows-own:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*(FAILED|i11708|a_floor_is)|^test result|panicked at|#11708' -A5 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t room -p worldd --lib -- i11708_a_walk --nocapture --test-threads=1 || bad=1
+          t floor -p worldd --lib -- a_floor_is_as_far --nocapture || bad=1
+          t lib -p worldd --lib || bad=1
+          t replica -p replica --lib --tests --no-fail-fast || bad=1
+          # The same rows on main's own code must fail, each for its own cause.
+          git checkout -q c67003a76092c28554fb1761fb1d21fda4904143 -- crates/sim crates/replica crates/worldd/src
+          git checkout -q HEAD -- crates/worldd/src/bodies_thing_tests.rs
+          t main-room -p worldd --lib -- i11708_a_walk --nocapture && { echo "== main-room STAYED GREEN"; bad=1; }
+          # The floor's row on the code right before it (the room's mend is in it).
+          git checkout -q 6b4c0aa9547bb144b09f3f9c47542dc4e5880e2c -- crates/sim crates/replica crates/worldd/src
+          git checkout -q HEAD -- crates/worldd/src/bodies_thing_tests.rs
+          t before-floor -p worldd --lib -- a_floor_is_as_far --nocapture && { echo "== before-floor STAYED GREEN"; bad=1; }
+          exit $bad
+  rows-acts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*FAILED|^test result|panicked at' -A5 $n.log | cut -c1-600 | head -160 || true; return $c; }
+          t acts -p worldd --test acts || bad=1
+          t moves -p worldd --test moves --test roam --test together --test stand_side --test eden || bad=1
+          exit $bad
