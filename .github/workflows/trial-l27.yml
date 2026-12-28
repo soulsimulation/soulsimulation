@@ -1,0 +1,39 @@
+# Trial, never merged.
+name: trial l27 back
+on: { push: { branches: [trial/l27-back] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-l27-back, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: c67003a76092c28554fb1761fb1d21fda4904143 }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: cd v2; cargo build --release --locked -p worldd --bin worldd; mkdir -p /tmp/o; cp target/release/worldd /tmp/o/
+      - uses: actions/upload-artifact@v4
+        with: { name: worldd-202, path: /tmp/o/worldd, retention-days: 4 }
+  back:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: engine of the live release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: v2/tools/live-worldd.sh /tmp/live > /tmp/live.path; cat /tmp/live.path; "$(cat /tmp/live.path)" schemas
+      - run: |
+          cd v2; cargo fmt -p worldd; git diff --no-color > /tmp/fmt; cat /tmp/fmt; git checkout -q .
+          cargo test -p worldd --test edit_served --test serve --test wear --test join --test driven --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -120; exit 1; }
+          cargo clippy -p worldd --test edit_served --locked -- -D warnings > /tmp/clippy 2>&1 || { grep -aE "^error" -A14 /tmp/clippy | head -80; exit 1; }
+      - run: |
+          cd v2; mkdir -p /tmp/k/t /tmp/k/w; df -h /tmp | tail -1; export TMPDIR=/tmp/k/t
+          KEEP_WORLDS=/tmp/k/w timeout 2400 cargo test -p worldd --test edit_served --test serve --test driven --locked --no-fail-fast -- --skip member_wait:: --skip member_part:: --skip take_apart:: --skip member_variants:: --skip member_sheets:: > /tmp/log 2>&1 || echo "TESTS ended with $?"
+          grep -aE "^test result|FAILED|panicked at" /tmp/log | head -40 || true
+          ls /tmp/k/w | wc -l; du -sh /tmp/k/w; df -h /tmp | tail -1
+          s=$SECONDS; LIVE_WORLDD=$(cat /tmp/live.path) KEPT_WORLDS=/tmp/k/w timeout 1500 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture the_live_release_starts > /tmp/back 2>&1 || echo "BACK ended with $?"
+          echo "took $((SECONDS - s)) s"; grep -av "^running\|^$" /tmp/back | cut -c1-700 | head -400

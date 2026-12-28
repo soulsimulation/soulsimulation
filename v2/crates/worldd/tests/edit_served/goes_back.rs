@@ -1,0 +1,215 @@
+//! Whether the live release's engine starts on what this build writes. A release that goes wrong is taken back by
+//! putting the engine before it back (`docs/release.md`, "Rollback"), and what the worlds hold by then stays: a world
+//! that engine refuses stands still until a mended build is out. `worldd schemas` lets a rollback refuse a format the
+//! older build does not know; a value it does not know, in a field it does, shows only in a start.
+//!
+//! So each world the served tests made ([`super::world_child`] keeps them, `KEEP_WORLDS`) is started by that engine as
+//! its test left it. It has to start, run on for two seconds and take a walk from somebody. What it refuses is tried on
+//! this build, and counts where this build does it: some tests leave a world that nobody can start. A change that writes
+//! something new has a served test, and so it is asked here with nothing added.
+
+use super::*;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How long a start may take.
+const START_S: u64 = 120;
+
+/// What a world did under an engine: how it ended in its own last words, or how the walk went.
+#[derive(Debug, PartialEq)]
+enum Did {
+    NoStart(String),
+    Ended(String),
+    /// It ran; nobody has a body in it.
+    Ran,
+    NoWalk(String),
+    Walked,
+}
+
+/// The kept world `kept` under the engine `by`, on a copy at `at`.
+fn tried(by: &Path, kept: &Path, at: &Path) -> Did {
+    let dir = at.join("w");
+    let copied = Command::new("cp").arg("-R").arg(kept).arg(&dir).status();
+    assert!(copied.expect("cp").success());
+    // Everybody with a body in it, and where that last stood by itself.
+    let bodies = std::panic::catch_unwind(|| everybody(&dir)).unwrap_or_default();
+    let none = Id::new(Scope([0; 16]), 0).unwrap();
+    let w = Seeded {
+        dir,
+        souls: Vec::new(),
+        root: bodies.first().map_or(none, |b| b.root),
+        zone: none,
+        ground: none,
+        wall: Name::new("t:wall").unwrap(),
+    };
+    let socket = at.join("s");
+    let s = serve_by(by, &w, &socket, None, &[], &[("WORLDD_TEST_CLOCK", "1")]);
+    on_test_clock(&w, &socket);
+    let mut said = Vec::new();
+    let end = Instant::now() + Duration::from_secs(START_S);
+    loop {
+        match s.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(l) if l.starts_with("listening ") => break,
+            Ok(l) => said.push(l),
+            Err(_) => return Did::NoStart(last(&said)),
+        }
+    }
+    // The clock's own waits end the thread with a panic when the world goes under them.
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pass(&w, Duration::from_secs(2));
+        let mut did = Did::Ran;
+        for b in bodies.iter().take(4) {
+            did = match walks(&w, &socket, b) {
+                None => return Did::Walked,
+                Some(why) => Did::NoWalk(why),
+            };
+        }
+        did
+    }));
+    ran.unwrap_or_else(|_| {
+        said.extend(s.lines.try_iter());
+        Did::Ended(last(&said))
+    })
+}
+
+/// The last two lines a world said of itself.
+fn last(said: &[String]) -> String {
+    let own = said.iter().filter(|l| !l.starts_with("start-up")).rev();
+    let mut two: Vec<&str> = own.take(2).map(String::as_str).collect();
+    two.reverse();
+    two.join(" / ").chars().take(500).collect()
+}
+
+struct Somebody {
+    root: Id,
+    soul: Id,
+    on: Id,
+    at: Vec3,
+}
+
+/// Each Soul with a body in the world in `dir`, those who stand on something first.
+fn everybody(dir: &Path) -> Vec<Somebody> {
+    let none = Id::new(Scope([0; 16]), 0).unwrap();
+    let w = Seeded {
+        dir: dir.to_owned(),
+        souls: Vec::new(),
+        root: none,
+        zone: none,
+        ground: none,
+        wall: Name::new("t:wall").unwrap(),
+    };
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let mut last = BTreeMap::new();
+    for p in logged_all(&w) {
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            last.insert(body, pose);
+        }
+    }
+    let mut all: Vec<(bool, Somebody)> = (last.into_iter())
+        .filter_map(|(body, pose)| {
+            let soul = (t.links_at(body).iter())
+                .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                .find_map(|e| Some(t.link(e.link)?.1[1]))?;
+            let who = Somebody {
+                root: t.node(t.root())?.id(),
+                soul,
+                on: pose.frame.node,
+                at: pose.position,
+            };
+            Some((pose.frame.slot.is_some(), who))
+        })
+        .collect();
+    all.sort_by_key(|(placed, _)| *placed);
+    all.into_iter().map(|(_, b)| b).collect()
+}
+
+/// `b` walks 0.4 m one way or the other: none when it gets there, else what it was told last.
+fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
+    let mut hand = Hand::new(socket, w, b.soul);
+    // Past every number its test used.
+    hand.sequence = 1 << 32;
+    let mut told = String::new();
+    for (x, z) in [(400_000, 0), (-400_000, 0), (0, 400_000), (0, -400_000)] {
+        hand.walk_to(b.on, v3(b.at.x + x, 0, b.at.z + z));
+        let got = socket_end(&mut hand.s);
+        if got.kind == 1 {
+            return None;
+        }
+        told = got.reason;
+    }
+    Some(told)
+}
+
+/// `LIVE_WORLDD=$(v2/tools/live-worldd.sh <folder>) KEPT_WORLDS=<folder> cargo test -p worldd --test edit_served
+/// the_live_release_starts -- --ignored --nocapture`, after a test run with `KEEP_WORLDS=<folder>` (`v2/tools/ci.sh`).
+#[test]
+#[ignore = "needs LIVE_WORLDD, the live release's engine, and KEPT_WORLDS, the worlds a run of the tests left"]
+fn the_live_release_starts_on_every_world_the_tests_left() {
+    let told = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let (live, kept) = (told("LIVE_WORLDD"), told("KEPT_WORLDS"));
+    let mut worlds: Vec<PathBuf> = (std::fs::read_dir(&kept).unwrap().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.join("log").is_file() && p.join("world.json").is_file())
+        .collect();
+    worlds.sort();
+    assert!(!worlds.is_empty(), "no world in {}", kept.display());
+    let quiet = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let (next, rows) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let hands = std::thread::available_parallelism().map_or(2, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..hands {
+            s.spawn(|| {
+                while let Some(world) = worlds.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let n = next.fetch_add(0, Ordering::Relaxed);
+                    let name = world.file_name().unwrap().to_string_lossy().into_owned();
+                    let d = scratch(&format!("b{n}-{}", name.rsplit('.').next().unwrap_or("")));
+                    let on = |by: &Path, sub: &str| {
+                        let at = d.join(sub);
+                        std::fs::create_dir(&at).unwrap();
+                        tried(by, world, &at)
+                    };
+                    let there = on(&live, "a");
+                    let here = (there != Did::Walked && there != Did::Ran)
+                        .then(|| on(this_build(), "b"));
+                    let _ = std::fs::remove_dir_all(&d);
+                    rows.lock().unwrap().push((name, there, here));
+                }
+            });
+        }
+    });
+    std::panic::set_hook(quiet);
+    let mut rows = rows.into_inner().unwrap();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut count = BTreeMap::new();
+    let mut lost = Vec::new();
+    for (name, there, here) in &rows {
+        let is = match (there, here) {
+            (Did::Walked, _) => "starts, and somebody walks",
+            (Did::Ran, _) => "starts, and nobody has a body",
+            (_, Some(Did::Walked)) => "NOT THERE, HERE IT DOES",
+            (Did::NoStart(_) | Did::Ended(_), Some(Did::Ran | Did::NoWalk(_))) => {
+                "NOT THERE, HERE IT DOES"
+            }
+            (Did::NoWalk(_), _) => "starts, and nobody may walk on either",
+            _ => "does not start on either",
+        };
+        *count.entry(is).or_insert(0) += 1;
+        if is.starts_with("NOT") {
+            lost.push(format!("{name}: there {there:?}, here {here:?}"));
+        } else if here.is_some() {
+            println!("{name}: {is}: {there:?}");
+        }
+    }
+    println!("{} worlds: {count:?}", rows.len());
+    assert!(
+        lost.is_empty(),
+        "{} worlds of this build the live release's engine cannot go on with:\n{}",
+        lost.len(),
+        lost.join("\n")
+    );
+}
