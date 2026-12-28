@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-A boat under way keeps off the others: it goes round one that lies in its way and waits for one that comes across it, on its own round and when a Soul steers it. Where there is no room to go by, it goes home the way it came.
+A boat keeps off the others. A Soul steers it round what lies in its way, there and back; where there is no room to go by, the steer says what lies there and how far the boat comes. Under way, on its own round too, it goes round a boat that has come to lie in its way and waits for one that comes across it.

@@ -90,7 +90,7 @@ fn a_land_while_the_balloon_flies_its_own_course_is_refused_saying_when_it_is_ba
     let (thing, body) = ids();
     let lap = own.load().unwrap().period;
     for t in [BOARDING + 30 * S, lap / 2, lap - 20 * S] {
-        let r = plan(Ask::Land, thing, &own, None, body, here(&own, t), None, t)
+        let r = plan(Ask::Land, thing, &own, None, body, here(&own, t), &[], t)
             .expect_err("nothing to land from: its own course takes it home");
         assert_eq!(r.name, "on-its-course", "{}", r.detail);
         let n = back_in(&r).unwrap_or_else(|| panic!("says when: {}", r.detail));
@@ -109,7 +109,7 @@ fn a_stop_steer_or_land_at_any_moment_of_the_flight_brings_the_balloon_to_its_st
         let mut slots = Slots::new();
         // Stopped: held a while, then home at its own speed.
         let (stop, steer) =
-            plan(Ask::Stop, thing, &own, None, body, here(&own, t), None, t).expect("a stop");
+            plan(Ask::Stop, thing, &own, None, body, here(&own, t), &[], t).expect("a stop");
         let last = stop.stations.last().unwrap().at;
         assert_eq!((last.x, last.z), (home.x, home.z), "ends at its stop");
         assert!(stop.speed >= speed, "{} um/s, its own {speed}", stop.speed);
@@ -129,7 +129,7 @@ fn a_stop_steer_or_land_at_any_moment_of_the_flight_brings_the_balloon_to_its_st
             Some(steer.clone()),
             body,
             here(&stop, t2),
-            None,
+            &[],
             t2,
         )
         .expect("a land after a stop");
@@ -148,7 +148,7 @@ fn a_stop_steer_or_land_at_any_moment_of_the_flight_brings_the_balloon_to_its_st
             Some(steer2.clone()),
             body,
             here(&land, t3),
-            None,
+            &[],
             t3,
         )
         .expect("a land on the way home");
@@ -171,17 +171,8 @@ fn a_stop_steer_or_land_at_any_moment_of_the_flight_brings_the_balloon_to_its_st
         // Steered 20 m off its ring (as over a pond): held there, then home.
         let to = here(&own, t);
         let to = Vec3::new(to.x + 20_000_000, to.y, to.z);
-        let (steered, steer3) = plan(
-            Ask::Steer,
-            thing,
-            &own,
-            None,
-            body,
-            here(&own, t),
-            Some(to),
-            t,
-        )
-        .expect("a steer");
+        let (steered, steer3) =
+            plan(Ask::Steer, thing, &own, None, body, here(&own, t), &[to], t).expect("a steer");
         let mut s = Slots::new();
         s.moving(thing, &steered, home).unwrap();
         let steered_home = rises_when_it_says(&s, thing, &steered, home, t + S);
@@ -196,7 +187,7 @@ fn a_stop_steer_or_land_at_any_moment_of_the_flight_brings_the_balloon_to_its_st
             Some(steer3),
             body,
             here(&steered, t4),
-            None,
+            &[],
             t4,
         )
         .expect("a land on the way out");
@@ -230,7 +221,7 @@ fn a_held_punt_still_rows_home_at_rowing_pace() {
     let home = own.stations[0].at;
     let (thing, body) = ids();
     let t = own.load().unwrap().legs[1].start + 40 * S;
-    let (stop, s) = plan(Ask::Stop, thing, &own, None, body, here(&own, t), None, t).unwrap();
+    let (stop, s) = plan(Ask::Stop, thing, &own, None, body, here(&own, t), &[], t).unwrap();
     assert_eq!(stop.speed, ROWING);
     assert_eq!(Steer::read(&s.to_value()), Some(s));
     let mut slots = Slots::new();

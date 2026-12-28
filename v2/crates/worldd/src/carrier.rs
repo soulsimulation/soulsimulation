@@ -6,10 +6,11 @@
 //!   get off, and is flown at its own pace when that is faster than rowing (a balloon's 3 m/s; a punt rows at 0.6
 //!   m/s). Its holds are in the course, so the formula alone brings it home: a hold runs out with no tick, a sleeping
 //!   world or a restart, and a rider refused on the way is told when it is back there (`sim::slots`).
-//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: one straight
-//!   leg from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
-//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about ([`crate::hulls`]); it holds
-//!   there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest of the lap it left, to its home.
+//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: straight
+//!   there from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
+//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about, and round what lies in that
+//!   line ([`crate::hulls`]); it holds there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest
+//!   of the lap it left, to its home.
 //! - **`carrier:stop`**: holds it where it is for [`HOLD`], then on home as the course it was on goes (back along its
 //!   wake and round the rest of its lap when that one did not end at home). Refused `not-aloft` while it still stands
 //!   at its own loop's boarding stop.
@@ -317,7 +318,7 @@ pub fn act(
         && let Ok(waters) = punts::waters_of(live, ground)
         && crate::hulls::gives_way::floats(&waters, &next, home)
     {
-        let to = next.load()?.pose(crate::hulls::gives_way::BRAKES).0;
+        let to = next.load()?.pose(crate::hulls::gives_way::NEEDS).0;
         let to = (here, [to.x, to.z]);
         if crate::hulls::across(live, about, (punt, ground), to, now).is_some() {
             next.going.clock = Some(Clock {
@@ -375,8 +376,7 @@ pub fn plan(
     let at_home = |p: &Vec3| *p == home;
     // The way home from here: on as the course it is on goes, when that ends at its home; else back along its wake
     // and round the rest of the lap it left.
-    let homeward =
-        || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
+    let homeward = || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
     let way_home = |s: &Steer| -> Vec<(Vec3, Micros)> {
         let pts = match at_home(&here) {
             true => vec![home],
@@ -385,9 +385,9 @@ pub fn plan(
         pts.into_iter().map(|p| (p, 0)).collect()
     };
     // Whether it waits on its way for what is in it (#11552).
-    let waits = course.load().is_ok_and(|t| {
-        t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None))
-    });
+    let waits = course
+        .load()
+        .is_ok_and(|t| t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None)));
     let next = match ask {
         Ask::Steer => {
             let (end, turns) = reached.split_last().unwrap_or((&here, &[]));

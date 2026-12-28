@@ -357,14 +357,19 @@ fn a_boat_whose_way_home_is_shut_waits_there_however_often_it_lands() {
         pass(&y.w, Duration::from_millis(700));
     }
     assert_eq!(y.at(boat), stands, "it gained nothing by asking");
-    // Nor by stopping and landing in turn.
-    for _ in 0..5 {
-        let got = ada.act("carrier:stop", boat, BTreeMap::new());
-        assert_eq!(got.kind, 1, "it holds: {got:?}");
-        y.lands(&mut ada, boat);
-        pass(&y.w, Duration::from_millis(700));
-    }
-    assert_eq!(y.at(boat), stands, "nor by that");
+    // Stopping and landing in turn it comes up to it, and no nearer from there.
+    let mut in_turn = |times: usize| {
+        for _ in 0..times {
+            let got = ada.act("carrier:stop", boat, BTreeMap::new());
+            assert_eq!(got.kind, 1, "it holds: {got:?}");
+            y.lands(&mut ada, boat);
+            pass(&y.w, Duration::from_millis(700));
+        }
+        y.at(boat)
+    };
+    let stands = in_turn(12);
+    assert!(stands[0] > middle[0] + 5_000, "well before it: {stands:?}");
+    assert_eq!(in_turn(5), stands, "nor by that");
     let node = Ref::Node(boom);
     y.edit(90, Op::Remove { node });
     y.apart_until(&[boat], "home", || y.there(boat, MOORED));
@@ -398,7 +403,11 @@ fn two_that_meet_in_a_canal_on_their_way_home_both_come_there() {
         .replace("[1500,", "[16000,")
         .replace("[0,0,700,", "[0,0,8000,");
     let one = y.makes(100, &raft, [28_000, -114_250]);
-    let two = y.makes(150, &raft.replace("yard:raft", "yard:float"), [28_000, -90_750]);
+    let two = y.makes(
+        150,
+        &raft.replace("yard:raft", "yard:float"),
+        [28_000, -90_750],
+    );
     let all = [a, b, one, two];
     y.lands(&mut ada, a);
     y.lands(&mut ben, b);

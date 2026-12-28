@@ -722,18 +722,20 @@ fn by(
     };
     // Where it turns, its ends swing: it has the room for that too, but for what it lies against already.
     let lies = !clear_at(from, to, hull, boxes);
+    let leg = |here: Vec3, p: Vec3| {
+        (lies && here == from || clear_at(here, [p.x, p.z], hull, boxes))
+            && reach_whole(ground, here, [p.x, p.z], hull, boxes) == Ok(p)
+    };
     let open = |legs: &[Vec3]| {
         let mut here = from;
-        legs.iter().all(|&p| {
-            let leg = std::mem::replace(&mut here, p);
-            (lies && leg == from || clear_at(leg, [p.x, p.z], hull, boxes))
-                && reach_whole(ground, leg, [p.x, p.z], hull, boxes) == Ok(p)
-        })
+        legs.iter()
+            .all(|&p| leg(std::mem::replace(&mut here, p), p))
     };
-    for out in 0..6 {
+    for out in 0..=ASIDE / LANE {
         for side in sides {
             let side = side + side.signum() * out * LANE;
-            if side.abs() > ASIDE {
+            // Beside that box first: most ways are shut there.
+            if side.abs() > ASIDE || !leg(at([before, side]), at([past, side])) {
                 continue;
             }
             for slope in [3, 1] {
@@ -929,7 +931,8 @@ pub fn left_at(course: &Course, now: Micros) -> Course {
 }
 
 /// `s` as it is at `now` on `course`, its wake only what it has come through: a steer keeps in it every point of its way
-/// round what lay there (#11552), those it has not come to yet as well. On its way home, only what still lies before it.
+/// round what lay there (#11552), those it has not come to yet as well. On its way home, only what still lies before it; at
+/// home again there is none, and nothing left to do of the round it left.
 pub fn come(s: &Steer, course: &Course, now: Micros, hold: Micros) -> Steer {
     let mut s = s.clone();
     let Some((table, phase)) = (course.load().ok())
@@ -939,6 +942,12 @@ pub fn come(s: &Steer, course: &Course, now: Micros, hold: Micros) -> Steer {
         return s;
     };
     let last = table.legs.len().saturating_sub(1);
+    let over = table.legs.last().is_some_and(|l| l.start <= phase);
+    if over && course.stations.last().is_some_and(|p| p.at == s.home()) {
+        s.wake.clear();
+        (s.own.t0, s.left) = (now, now);
+        return s;
+    }
     let mut stands = table.legs[..last].iter().filter(|l| l.stop.is_some());
     let out = stands.find(|l| l.dur >= hold).map(|l| l.start);
     let end = out.filter(|start| *start > phase);
@@ -1381,9 +1390,14 @@ mod tests {
             (155, vec![home, a, b]),
             (165, vec![home, a]),
             (175, vec![home]),
+            (185, vec![]),
         ] {
             assert_eq!(come(&steer, &course, now * s, hold).wake, wake, "{now} s");
         }
+        // Steered again from home it comes back there, and goes no other way first.
+        let mut again = come(&steer, &course, 185 * s, hold);
+        again.wake.extend([home, a]);
+        assert_eq!(back(&again), [a, home]);
         // On a course of its own nothing is taken from it.
         let lap = Course {
             shape: Shape::Loop,

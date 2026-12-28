@@ -588,11 +588,12 @@ A creator's own kind may hold the section too, for `level` ground and `deep_wate
 refused `kind.invalid` by its path, with what to write there. Without the section a thing is sat in and stays where it is put, a
 chair on wheels too: its steer is refused `not-a-carrier`, saying so.
 **Rowed or sailed over deep water** (`v2/crates/worldd/src/carrier.rs`, `hulls.rs`). Its mooring is where it was put down on
-water at least 120 mm deep. Whoever sits in the drive seat steers it to a point (`carrier:steer`): one straight leg, all of its
+water at least 120 mm deep. Whoever sits in the drive seat steers it to a point (`carrier:steer`): straight there, all of its
 width and length clear of the shore, of a pier, of what stands in the water or begins less than 1 m over it, and of other
-boats where they lie; it ends short of what is in its way. How much room there is under a bridge is not looked at. With less
-than 2 m to go the steer is refused `no-water-route`, naming what is in its way. It holds there for two minutes, or is sent back at once
-(`carrier:land`), and returns to its mooring. A restart changes none of this.
+boats where they lie. It goes round what lies in that line, up to eight things and 20 m to the side, and ends short of the shore.
+How much room there is under a bridge is not looked at. With no room to go by, or less than 2 m to go, the steer is refused
+`no-water-route`, naming what is in its way and how far it comes that way. It holds there for two minutes, or is sent back at
+once (`carrier:land`), and returns to its mooring the way it came. A restart changes none of this.
 **Under way it keeps off the other boats** ([#11552](https://github.com/soulsimulation/soulsimulation/issues/11552),
 `v2/crates/worldd/src/hulls/gives_way.rs`), on its own round too: it goes round one that lies in its way, seen 12 s ahead, and
 stands and waits for one that comes across. Where two wait for each other with no room to pass, the one on its way out goes home as

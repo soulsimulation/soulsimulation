@@ -40,9 +40,9 @@ use crate::courses::Waters;
 /// How often everything afloat is looked at, µs.
 pub const LOOKS: Micros = 1_000_000;
 /// How long one that brakes takes to come to a stand, and one that goes on to be at its pace.
-pub const BRAKES: Micros = 2_000_000;
+const BRAKES: Micros = 2_000_000;
 /// What a boat takes up of its way, µs of it: until the look after the next, and to a stand from there.
-const NEEDS: Micros = 2 * LOOKS + BRAKES;
+pub const NEEDS: Micros = 2 * LOOKS + BRAKES;
 /// How far ahead it sees what lies there, µs of its way.
 const SEES: Micros = 12_000_000;
 /// How long it waits on its way out for one that waits too, or on its own round, before it goes home instead.
@@ -426,10 +426,7 @@ pub fn look(
             Does::On if b.waits().is_some() => (0, None),
             Does::On => (NEEDS, None),
             // One that has just been sent off has hardly any way on yet.
-            Does::Brakes => (
-                BRAKES,
-                b.course.clocked(now, 0, BRAKES.min(b.phase)).ok(),
-            ),
+            Does::Brakes => (BRAKES, b.course.clocked(now, 0, BRAKES.min(b.phase)).ok()),
             Does::Goes => (NEEDS, b.course.clocked(now, FULL_RATE, BRAKES).ok()),
             Does::Way(way) => {
                 let course = punts::once_through(b.at, &way, now, b.course.speed);
