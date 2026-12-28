@@ -1551,15 +1551,15 @@ fn reach_all(sizes: &[Size]) -> i64 {
     sizes.iter().map(|s| s.reach_more_mm()).min().unwrap_or(0) * 1000
 }
 
-/// How large `body` is.
-pub(super) fn frame_of(c: &Controller, body: Id) -> Frame {
-    let build = c.build(body).unwrap_or(Build::STANDARD);
-    (build.size, build.height_mm)
+/// How large a build takes any body to be: one size, one weight, one reach (#9242). Who goes where is chosen by that; what
+/// one does is still done by the body it has.
+pub(super) fn frame_of(_: &Controller, _: Id) -> Frame {
+    (Build::STANDARD.size, Build::STANDARD.height_mm)
 }
 
-/// Whether `body` reaches less high than most.
-pub(super) fn is_short(b: &Bodies, body: Id) -> bool {
-    b.slots.reach_of(body) < sim::slots::standing_reach(Build::STANDARD)
+/// Whether `body` reaches less high than most: in a build nobody does.
+pub(super) fn is_short(_: &Bodies, _: Id) -> bool {
+    false
 }
 
 /// Whether one `of` that size is wider or taller than most.
