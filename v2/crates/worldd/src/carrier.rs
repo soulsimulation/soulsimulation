@@ -289,7 +289,7 @@ pub fn act(
             let waters = punts::waters_of(live, ground).map_err(|_| no_route())?;
             let way =
                 crate::hulls::way(live, about, body, (punt, ground), &waters, (here, to), now);
-            Some(way.map_err(|why| why.unwrap_or_else(no_route))?)
+            way.map_err(|why| why.unwrap_or_else(no_route))?
         }
         Ask::Land => {
             if params.contains_key(&1) {
@@ -304,11 +304,31 @@ pub fn act(
                     ));
                 }
             }
-            None
+            Vec::new()
         }
-        Ask::Stop => None,
+        Ask::Stop => Vec::new(),
     };
-    let (next, s) = plan(ask, punt, &course, steering, body, here, reached, now)?;
+    let (mut next, s) = plan(ask, punt, &course, steering, body, here, &reached, now)?;
+    // #11552: one that is sent home from where it holds, with something in its way there, waits from the first: however often
+    // it is asked, it comes no nearer to that.
+    if ask == Ask::Land
+        && next.going.clock.is_none()
+        && let Some(ground) = node.parent()
+        && let Ok(waters) = punts::waters_of(live, ground)
+        && crate::hulls::gives_way::floats(&waters, &next, home)
+    {
+        let to = next.load()?.pose(crate::hulls::gives_way::BRAKES).0;
+        let to = (here, [to.x, to.z]);
+        if crate::hulls::across(live, about, (punt, ground), to, now).is_some() {
+            next.going.clock = Some(Clock {
+                since: now,
+                phase: 0,
+                from: 0,
+                to: 0,
+                over: 0,
+            });
+        }
+    }
     let e = entry(
         live,
         punt,
@@ -325,8 +345,8 @@ pub fn act(
 }
 
 /// What `body`'s `ask` of `punt` at `now` makes its course, from `course` (the one it is on), `steering` (its steer,
-/// when it is steered), `here` (where it is) and, for a steer, `reached` (where the leg ends): the new course and the
-/// steer it is written with.
+/// when it is steered), `here` (where it is) and, for a steer, `reached` (the points it goes through, the last where it
+/// holds): the new course and the steer it is written with.
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
     ask: Ask,
@@ -335,10 +355,11 @@ pub fn plan(
     steering: Option<Steer>,
     body: Id,
     here: Vec3,
-    reached: Option<Vec3>,
+    reached: &[Vec3],
     now: Micros,
 ) -> R<(Course, Steer)> {
     let steered = steering.is_some();
+    let steering = steering.map(|s| punts::come(&s, course, now, HOLD));
     let mut s = steering.unwrap_or(Steer {
         by: body,
         own: punts::left_at(course, now),
@@ -369,8 +390,11 @@ pub fn plan(
     });
     let next = match ask {
         Ask::Steer => {
+            let (end, turns) = reached.split_last().unwrap_or((&here, &[]));
+            let mut pts: Vec<_> = turns.iter().map(|p| (*p, 0)).collect();
+            pts.push((*end, HOLD));
             s.wake.push(here);
-            let mut pts = vec![(reached.unwrap_or(here), HOLD)];
+            s.wake.extend(turns);
             pts.extend(punts::back(&s).into_iter().map(|p| (p, 0)));
             waiting_on(course, punts::once_through(here, &pts, now, speed)?, now)
         }
@@ -699,7 +723,7 @@ mod tests {
         for to in [at(0, 20), at(15, 25), at(-10, 5), at(-10, -30), at(30, -30)] {
             let here = course.load().unwrap().at(now).unwrap().0;
             let (ask, by) = (Ask::Steer, id(2));
-            let (next, s) = plan(ask, id(1), &course, steer, by, here, Some(to), now).unwrap();
+            let (next, s) = plan(ask, id(1), &course, steer, by, here, &[to], now).unwrap();
             assert_eq!(next.t0, now, "on at once");
             let table = next.load().unwrap();
             assert_eq!(table.at(now).unwrap().0, here, "from where it is");

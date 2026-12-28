@@ -133,6 +133,11 @@ fn eden_boats_and_the_ways_they_have() {
                 continue;
             };
             told += u32::from(why.detail.contains("next: steer it to ("));
+            // As far as it comes that way, before what it has no room to go by.
+            if why.detail.contains("as far as it comes") {
+                now += 1;
+                continue;
+            }
             if was.is_some() {
                 let what = why.detail.split_once(" m: ").unwrap().1;
                 let what = what.split_once(" is in its way").unwrap().0;
@@ -167,7 +172,8 @@ fn eden_boats_and_the_ways_they_have() {
         (id, worldd::carrier::home_of(n.fields()).expect("afloat"))
     };
     let goes = |(id, here): (_, replica::pose::Vec3), to| {
-        hulls::way(tree, about, id, (id, ground), &waters, (here, to), 0)
+        let way = hulls::way(tree, about, id, (id, ground), &waters, (here, to), 0);
+        way.map(|points| *points.last().expect("an end"))
     };
     let mut failed = Vec::new();
     for (name, to, comes) in [
@@ -176,11 +182,11 @@ fn eden_boats_and_the_ways_they_have() {
             [16_000_000, 182_000_000],
             [16_000_000, 182_000_000],
         ),
-        // Before, it went on through the boat moored ahead of it (marina-sailboat-8, at z 163 m).
+        // Before, it went on through the boat moored ahead of it (marina-sailboat-8, at z 163 m); now round it.
         (
             "marina-sailboat-6",
             [126_600_000, 175_000_000],
-            [126_600_000, 162_380_000],
+            [126_600_000, 175_000_000],
         ),
     ] {
         let (id, here) = boat(name);
@@ -199,10 +205,10 @@ fn eden_boats_and_the_ways_they_have() {
         ("harbour-rowing-boat-2", 60.0),
         ("marina-sailboat-6", 60.0),
         ("land-harbour-sailboat", 60.0),
-        // Under the canal's two bridges, as before, but no longer through the boats that are moored in it.
-        ("land-canal-canoe-north", 45.0),
-        ("land-canal-boat-south", 25.0),
-        ("canal-rowing-boat", 20.0),
+        // Under the canal's two bridges, as before, and round the boats that are moored in it.
+        ("land-canal-canoe-north", 70.0),
+        ("land-canal-boat-south", 40.0),
+        ("canal-rowing-boat", 70.0),
         ("canal-narrowboat-1", 50.0),
         ("park-pond-rowing-boat", 5.0),
     ] {

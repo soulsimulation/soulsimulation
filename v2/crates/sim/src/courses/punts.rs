@@ -620,6 +620,56 @@ pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(us
 
 /// No leg of its own is shorter ([`reach`] goes no shorter one), µm.
 const SHORT: i64 = 500_000;
+/// How far to the side of its straight way a hull goes at most to come round something, µm: whoever asks for a way round
+/// knows what lies as near as that.
+pub const ASIDE: i64 = 20_000_000;
+/// How many things on one straight way it goes round.
+const ROUNDS: usize = 8;
+
+/// The way of `hull` from `from` toward `to`, round what lies there (#11552): the points it goes through, the last as far as
+/// it would come with none of `boxes` there ([`reach_whole`]), each leg open to all of it. Where one of them leaves it no
+/// room to go by, the last is before that one, whose number comes with it; not where it was to come to that one itself, as
+/// one is that lies at the end of its way.
+pub fn through(
+    ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    boxes: &[&Solid],
+) -> Result<(Vec<Vec3>, Option<usize>), Shut> {
+    let straight = reach_whole(ground, from, to, hull, boxes);
+    let end = match reach_whole(ground, from, to, hull, &[]) {
+        Ok(end) if straight != Ok(end) => end,
+        _ => return straight.map(|end| (vec![end], None)),
+    };
+    let on = [end.x, end.z];
+    let mut points = Vec::new();
+    let mut here = from;
+    for _ in 0..ROUNDS {
+        let Some(turns) = by(ground, here, on, hull, boxes, false) else {
+            break;
+        };
+        points.extend(turns);
+        here = points.last().copied().unwrap_or(from);
+        if reach_whole(ground, here, on, hull, boxes) == Ok(end) {
+            points.push(end);
+            return Ok((points, None));
+        }
+    }
+    match reach_whole(ground, here, on, hull, boxes) {
+        Ok(p) if p != here => points.push(p),
+        Err(shut) if points.is_empty() => return Err(shut),
+        _ => {}
+    }
+    let shut = first_box(here, on, hull, boxes).filter(|&(n, _)| {
+        let way = Ahead::of(here, on);
+        way.is_some_and(|way| {
+            let past = boxes[n].ring.map(|p| way.lies(p)[0]).into_iter().max();
+            past.is_some_and(|past| i128::from(past + hull.half[1] + CLEAR_AHEAD) < way.len)
+        })
+    });
+    Ok((points, shut.map(|(n, _)| n)))
+}
 
 /// How `hull` comes from `from` to `to` round the first of `boxes` it would come to on the straight way there (#11552): the
 /// points it goes through, `to` the last, each leg of it open to all of it ([`reach_whole`]). It turns out early and little
@@ -631,6 +681,19 @@ pub fn round(
     to: Xz,
     hull: Hull,
     boxes: &[&Solid],
+) -> Option<Vec<Vec3>> {
+    by(ground, from, to, hull, boxes, true)
+}
+
+/// [`round`], or, not the `whole` way, only as far as past that box, where nothing keeps it from turning toward `to` again:
+/// back in its line, or beside it where something else lies there.
+fn by(
+    ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    boxes: &[&Solid],
+    whole: bool,
 ) -> Option<Vec<Vec3>> {
     let way = Ahead::of(from, to)?;
     let (n, _) = first_box(from, to, hull, boxes)?;
@@ -670,6 +733,9 @@ pub fn round(
     for out in 0..6 {
         for side in sides {
             let side = side + side.signum() * out * LANE;
+            if side.abs() > ASIDE {
+                continue;
+            }
             for slope in [3, 1] {
                 let run = slope * side.abs();
                 let turns = (before - run).max(0);
@@ -685,9 +751,21 @@ pub fn round(
                 if turns < SHORT {
                     legs.remove(0);
                 }
-                legs.push(Vec3::new(to[0], from.y, to[1]));
-                if open(&legs) {
-                    return Some(legs);
+                if whole {
+                    legs.push(Vec3::new(to[0], from.y, to[1]));
+                    if open(&legs) {
+                        return Some(legs);
+                    }
+                    continue;
+                }
+                let turns = |p: &Vec3| clear_at(*p, to, hull, boxes);
+                for _ in 0..2 {
+                    if legs.last().is_some_and(turns) && open(&legs) {
+                        return Some(legs);
+                    }
+                    if legs.last() != Some(&at([past, side])) {
+                        legs.pop();
+                    }
                 }
             }
         }
@@ -848,6 +926,38 @@ pub fn left_at(course: &Course, now: Micros) -> Course {
     own.t0 = now - gone;
     own.going.clock = None;
     own
+}
+
+/// `s` as it is at `now` on `course`, its wake only what it has come through: a steer keeps in it every point of its way
+/// round what lay there (#11552), those it has not come to yet as well. On its way home, only what still lies before it.
+pub fn come(s: &Steer, course: &Course, now: Micros, hold: Micros) -> Steer {
+    let mut s = s.clone();
+    let Some((table, phase)) = (course.load().ok())
+        .filter(|_| course.shape == Shape::Once)
+        .and_then(|t| t.phase(now).ok().map(|(phase, _)| (t, phase)))
+    else {
+        return s;
+    };
+    let last = table.legs.len().saturating_sub(1);
+    let mut stands = table.legs[..last].iter().filter(|l| l.stop.is_some());
+    let out = stands.find(|l| l.dur >= hold).map(|l| l.start);
+    let end = out.filter(|start| *start > phase);
+    let ahead: Vec<Vec3> = (table.legs.iter())
+        .filter(|l| l.stop.is_none() && l.start + l.dur > phase)
+        .filter(|l| end.is_none_or(|end| l.start < end))
+        .map(|l| l.to)
+        .collect();
+    let there = |p: &Vec3| ahead.contains(p);
+    if end.is_some() {
+        while s.wake.last().is_some_and(there) {
+            s.wake.pop();
+        }
+    } else if s.wake.iter().any(there) {
+        while !s.wake.last().is_some_and(there) {
+            s.wake.pop();
+        }
+    }
+    s
 }
 
 /// The way a steered punt rows back to its home (today's return): back along its wake, then round the rest of the lap
@@ -1208,6 +1318,78 @@ mod tests {
             goes(&lake, Vec3::new(5 * m, m, 5 * m), [50 * m, 5 * m], &[&one]),
             None
         );
+
+        // All of its way: round one after the other, those that lie close behind each other too.
+        let go = |w: &Water, from: Vec3, to: Xz, boxes: &[&Solid]| {
+            through((std::slice::from_ref(w), None, None), from, to, hull, boxes)
+        };
+        let start = Vec3::new(5 * m, m, 20 * m);
+        for apart in [m, 5 * m, 8 * m, 12 * m] {
+            let row = [0, 1, 2].map(|n| lies(15 * m + n * apart, 20 * m + (n - 1) * 400_000));
+            let all: Vec<&Solid> = row.iter().collect();
+            let (legs, shut) = go(&lake, start, to, &all).expect("off it goes");
+            assert_eq!(shut, None, "{apart}: {legs:?}");
+            let mut here = start;
+            for &p in &legs {
+                assert_eq!(first_met(here, p, hull, &all), None, "{apart}: {legs:?}");
+                assert!(clear_at(here, [p.x, p.z], hull, &all), "{apart}: {legs:?}");
+                here = p;
+            }
+            assert_eq!([here.x, here.z], to, "{apart}: {legs:?}");
+        }
+        let end = |x: i64, z: i64| Vec3::new(x, m, z);
+        let straight = (vec![end(to[0], to[1])], None);
+        assert_eq!(go(&lake, start, to, &[]), Ok(straight), "nothing there");
+        // No room beside it: up to there, and which it is; up to there too when that is where it was to come.
+        let before = vec![end(22_250_000, 2_500_000)];
+        assert_eq!(
+            go(&canal, from, on, &[&across]),
+            Ok((before.clone(), Some(0)))
+        );
+        assert_eq!(
+            go(&canal, from, [25 * m, 2_500_000], &[&across]),
+            Ok((before, None))
+        );
+        let near = Vec3::new(21 * m, m, 2_500_000);
+        assert_eq!(go(&canal, near, on, &[&across]), Err(Shut::Box(0)));
+    }
+
+    /// #11552: a steer's wake holds the points of its way round what lay there. What it has come through of them is what it goes
+    /// back by: none it has not come to yet, all of them where it holds, and on its way home those still before it.
+    #[test]
+    fn a_steer_goes_back_by_what_it_has_come_through() {
+        let (m, s) = (1_000_000, 1_000_000);
+        let at = |x: i64, z: i64| Vec3::new(x * m, m, z * m);
+        let [home, a, b, end] = [at(0, 0), at(6, 0), at(6, 6), at(12, 6)];
+        let hold = 120 * s;
+        let way = [(a, 0), (b, 0), (end, hold), (b, 0), (a, 0), (home, 0)];
+        let course = once_through(home, &way, 0, ROWING).unwrap();
+        let mut own = once(home, &[home], 0).unwrap();
+        own.shape = Shape::Loop;
+        let steer = Steer {
+            by: Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap(),
+            own,
+            left: 0,
+            wake: vec![home, a, b],
+        };
+        // Each side takes it 10 s.
+        for (now, wake) in [
+            (5, vec![home]),
+            (15, vec![home, a]),
+            (25, vec![home, a, b]),
+            (60, vec![home, a, b]),
+            (155, vec![home, a, b]),
+            (165, vec![home, a]),
+            (175, vec![home]),
+        ] {
+            assert_eq!(come(&steer, &course, now * s, hold).wake, wake, "{now} s");
+        }
+        // On a course of its own nothing is taken from it.
+        let lap = Course {
+            shape: Shape::Loop,
+            ..course
+        };
+        assert_eq!(come(&steer, &lap, 5 * s, hold).wake, steer.wake);
     }
 
     /// #11552: a round left while it stands and waits is kept as far gone as it is, with no clock of its own: the way home is

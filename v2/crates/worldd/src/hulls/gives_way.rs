@@ -56,8 +56,8 @@ const POINTS: usize = 8;
 #[derive(Default)]
 pub struct Afloat {
     looked: Option<Micros>,
-    /// When one was last steered, until it has been looked at.
-    asked: Option<Micros>,
+    /// Those steered, and when, until each has been looked at on its new course.
+    asked: BTreeMap<Id, Micros>,
     /// Whether each floats, by where its home is; for the ground of this version.
     floats: (u64, BTreeMap<Id, (Vec3, bool)>),
     /// When each last found no way round.
@@ -65,11 +65,17 @@ pub struct Afloat {
 }
 
 impl Afloat {
-    /// Somebody steers one at `now`: everything is looked at in the tick after, where its new course is seen, not only in
-    /// the next second.
-    pub fn look_soon(&mut self, now: Micros) {
-        self.asked = Some(now);
+    /// Somebody steers `boat` at `now`: everything is looked at as soon as its new course is in the world, a tick or two
+    /// later, not only in the next second.
+    pub fn look_soon(&mut self, boat: Id, now: Micros) {
+        self.asked.insert(boat, now);
     }
+}
+
+/// Whether a thing on `course` with its `home` there floats on `waters`, and keeps to their height.
+pub fn floats((waters, terrain): &Waters, course: &Course, home: Vec3) -> bool {
+    course.stations.iter().all(|s| s.at.y == home.y)
+        && punts::floats_at(waters, terrain.as_ref(), home.x, home.z) == Some(home.y)
 }
 
 /// One boat as it is at a look.
@@ -201,7 +207,8 @@ impl Boat {
         let still = |p: Vec3| (p, 0);
         if let Some(s) = &self.steer {
             let homeward = punts::rest_of(&self.course, now, HOLD).is_some();
-            return (!homeward).then(|| punts::back(s).into_iter().map(still).collect());
+            let come = punts::come(s, &self.course, now, HOLD);
+            return (!homeward).then(|| punts::back(&come).into_iter().map(still).collect());
         }
         let come = self.table.legs.iter().filter(|l| l.start <= self.phase);
         let mut way: Vec<Vec3> = come.filter(|l| l.stop.is_none()).map(|l| l.from).collect();
@@ -279,16 +286,12 @@ fn afloat(
         let steer = fields.get(&F_STEER).and_then(Steer::read);
         let first = course.stations.first().map_or(placed.position, |s| s.at);
         let home = steer.as_ref().map_or(first, Steer::home);
-        if course.stations.iter().any(|s| s.at.y != home.y) {
-            continue;
-        }
         let known = floats.get(&id).filter(|(at, _)| *at == home);
         let floating = known.map(|(_, f)| *f).unwrap_or_else(|| {
             let w = waters
                 .entry(ground)
                 .or_insert_with(|| punts::waters_of(live, ground).ok());
-            let level = |(w, t): &Waters| punts::floats_at(w, t.as_ref(), home.x, home.z);
-            let f = w.as_ref().and_then(level) == Some(home.y);
+            let f = w.as_ref().is_some_and(|w| self::floats(w, &course, home));
             floats.insert(id, (home, f));
             f
         });
@@ -364,12 +367,17 @@ pub fn look(
     now: Micros,
 ) -> Vec<Effect> {
     let turn = |t: Micros| t.div_euclid(LOOKS);
-    let asked = known.asked.is_some_and(|asked| asked < now);
+    let since = |id: &Id| {
+        let n = live.node(live.handle(*id)?)?;
+        Some(n.fields().get(&F_COURSE).and_then(Course::read)?.t0)
+    };
+    let waiting = known.asked.len();
+    (known.asked).retain(|id, asked| since(id) < Some(*asked) && now - *asked < LOOKS);
+    let asked = known.asked.len() < waiting;
     if known.looked.is_some_and(|l| turn(l) == turn(now)) && !asked {
         return Vec::new();
     }
     known.looked = Some(now);
-    known.asked = known.asked.filter(|_| !asked);
     let version = about.town.versions.of(about.town.ground);
     if known.floats.0 != version {
         known.floats = (version, BTreeMap::new());
@@ -551,7 +559,7 @@ impl Look<'_> {
             terrain.as_ref(),
             tops.as_deref().or(terrain.as_ref()),
         );
-        let more = 4 * (b.hull.half[0] + b.hull.half[1]);
+        let more = punts::ASIDE + 2 * (b.hull.half[0] + b.hull.half[1]);
         let rest = b.rest();
         let stays = rest.iter().take_while(|(p, _)| *p == b.at).count();
         let (stays, rest) = rest.split_at(stays);
