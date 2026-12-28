@@ -48,6 +48,8 @@ const SEES: Micros = 12_000_000;
 pub const WAITS: Micros = 20_000_000;
 /// How long after a look for a way round found none it looks for one again.
 const AGAIN: Micros = 5_000_000;
+/// To how many of the points it still comes through it looks for a way: a round turns every few metres.
+const POINTS: usize = 8;
 
 /// What is known of the things on a course from one look to the next. All of it is read again after a start.
 #[derive(Default)]
@@ -471,8 +473,8 @@ impl Look<'_> {
         }
     }
 
-    /// The way of `b` round what lies in it: back to its lane before the next point it goes to, or to the one after where
-    /// the next is taken. Not looked for again within [`AGAIN`] of a look that found none.
+    /// The way of `b` round what lies in it: back to its lane before the next point it goes to, or before one after that
+    /// where the next is taken or too near. Not looked for again within [`AGAIN`] of a look that found none.
     fn round(&mut self, b: &Boat) -> Option<Vec<(Vec3, Micros)>> {
         if self.none.get(&b.id).is_some_and(|t| self.now - t < AGAIN) {
             return None;
@@ -501,7 +503,7 @@ impl Look<'_> {
         let rest = b.rest();
         // Never past a place it is to stand at: there it was steered.
         let holds = rest.iter().position(|(_, stands)| *stands > 0);
-        let far = holds.map_or(3, |n| 3.min(n + 1));
+        let far = holds.map_or(POINTS, |n| POINTS.min(n + 1));
         rest.iter().enumerate().take(far).find_map(|(n, &(to, _))| {
             let bb = [
                 b.at.x.min(to.x) - more,
@@ -513,8 +515,9 @@ impl Look<'_> {
             let others = self.taken.iter().filter(|t| t.id != b.id).map(|t| &t.solid);
             let solids: Vec<&Solid> = there.iter().map(|(_, s)| s).chain(others).collect();
             let to = [to.x, to.z];
+            let turns = b.at == b.home || punts::clear_at(b.at, to, b.hull, &solids);
             let straight = punts::reach_whole(ground, b.at, to, b.hull, &solids);
-            let turns = match straight.is_ok_and(|end| [end.x, end.z] == to) {
+            let turns = match turns && straight.is_ok_and(|end| [end.x, end.z] == to) {
                 true => Vec::new(),
                 false => punts::round(ground, b.at, to, b.hull, &solids)?,
             };
