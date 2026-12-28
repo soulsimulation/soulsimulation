@@ -136,10 +136,9 @@ fn i11574_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
     assert_eq!(came.set, 13, "{came:?}");
 }
 
-/// The same of a plan that is no rack: a lintel lies right where each of a gateway's two gates is laid down, so nothing
-/// at all can be begun before they are out of the way.
-#[test]
-fn i11574_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
+/// The gateway goes up from a lay where a lintel lies right where each of its two gates is laid down, so nothing at all
+/// can be begun before they are out of the way, until both gates stand.
+fn gateway(tag: &str, beside: &Beside<'_>) -> Came {
     let lay = lay(&[
         ("gate_1", (-5_500, 1_500, 0)),
         ("gate_2", (5_500, 0, 90_000)),
@@ -147,8 +146,26 @@ fn i11574_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
         ("lintel_2", (0, 4_000, 90_000)),
     ]);
     let crew = Crew::of(vec![USUAL; 5]);
-    let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, 2);
+    goes_up_beside(tag, GATEWAY, &lay, &crew, beside, 2)
+}
+
+/// The same of a plan that is no rack.
+#[test]
+fn i11574_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
+    let came = gateway("own-way-gates", &Beside::default());
     assert!(came.set >= 2, "both gates stand: {came:?}");
+}
+
+/// The world is started again while a lintel is carried out of a gate's way. The lintel is set down, and the build goes
+/// on.
+#[test]
+fn i11574_a_build_goes_on_after_a_restart_with_its_own_part_in_hand() {
+    let beside = Beside {
+        again: true,
+        ..Beside::default()
+    };
+    let came = gateway("own-way-again", &beside);
+    assert!(came.set >= 1, "a gate stands: {came:?}");
 }
 
 /// The last low beam of a rack is set in from outside. A crew that stands in the bay with it, or swings it round there,
