@@ -1190,9 +1190,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
                 }
                 let outlined = || value(*node, crate::arrival::OUTLINE).is_some();
-                if let Err(why) =
-                    crate::mood::check(*field, &k, parent.is_none(), outlined, to)
-                {
+                if let Err(why) = crate::mood::check(*field, &k, parent.is_none(), outlined, to) {
                     return refuse(here, crate::mood::MALFORMED, why);
                 }
                 if defined::is_definition(&k) {

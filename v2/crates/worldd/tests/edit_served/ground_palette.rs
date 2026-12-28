@@ -217,10 +217,7 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         assert_eq!((got.kind, got.reason.as_str()), (2, MALFORMED), "{got:?}");
         version = got.version;
     }
-    for (node, field, to) in [
-        (w.root, F_MOOD, evening),
-        (w.ground, F_GROUND_COLOURS, red),
-    ] {
+    for (node, field, to) in [(w.root, F_MOOD, evening), (w.ground, F_GROUND_COLOURS, red)] {
         seq += 1;
         let op = set(node, field, to.clone());
         let (got, _) = send(&mut ws, edit_intent(&w, creator, seq, version, op)).await;
