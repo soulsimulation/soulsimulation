@@ -21,16 +21,18 @@
 //!   after [`PATIENCE`] whoever walks goes through it as it is, and so does everybody behind, until the leaf is free.
 //!
 //! What it costs: one lookup for each body that walks, and a look at the bodies on its two floors for each door in use. A
-//! door's entry is read once for as long as somebody is on the way to it.
+//! door's entry is read once for as long as somebody is on the way to it, and while one is in use, the floor each thing
+//! with a body in a place stands on once a tick ([`Bodies::of`]).
 
 use crate::acts::entry_as_written;
+use crate::edit_places::on_floor_with;
 use crate::locks::Locking;
 use crate::swing::{Swung, drawn_us, swung_by};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::parts;
-use replica::pose::{Pose, Vec3};
+use replica::pose::{Pose, Quat, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
@@ -118,6 +120,36 @@ pub(crate) fn as_asked(
     Some((name, is.clone()))
 }
 
+/// The bodies as the doors in use look at them.
+struct Bodies<'a> {
+    runner: &'a Runner,
+    /// The floor under the thing each body in a place is on, the thing's own origin there, and its turn.
+    things: BTreeMap<Id, (Id, Vec3, Quat)>,
+}
+
+impl<'a> Bodies<'a> {
+    /// `town` says which deck a thing of the open ground stands on: it has the land read already.
+    fn of(tree: &Tree, town: &mut Town, runner: &'a Runner) -> Bodies<'a> {
+        let ground = Some(town.ground);
+        let view = town.view();
+        let deck = |thing| view.deck_under(tree, thing);
+        let mut known = BTreeMap::new();
+        let mut things = BTreeMap::new();
+        let c = &runner.controller;
+        for m in c.bodies().chain(c.resting()) {
+            let Pose { frame, .. } = m.pose;
+            if frame.slot.is_none() {
+                continue;
+            }
+            let on = *known
+                .entry(frame.node)
+                .or_insert_with(|| on_floor_with(tree, ground, (frame.node, Vec3::ZERO), deck));
+            things.extend(on.map(|on| (m.id, on)));
+        }
+        Bodies { runner, things }
+    }
+}
+
 /// Whether an act that is going on will set a field of a door.
 type Acted<'a> = &'a dyn Fn(Id, u64) -> bool;
 
@@ -179,7 +211,7 @@ impl Leaf {
     fn holds(
         &self,
         tree: &Tree,
-        (runner, ground): (&Runner, Id),
+        Bodies { runner, things }: &Bodies<'_>,
         ends: &[(Id, [i64; 2])],
         through: &BTreeSet<Id>,
     ) -> bool {
@@ -194,14 +226,12 @@ impl Leaf {
             let held = m.pose.frame.slot.is_some();
             let place = if held {
                 // Only where its thing is near is it looked up where on it the body is: that reads the thing's entry.
-                let thing = m.pose.frame.node;
-                let on_floor = |at| crate::edit_places::on_floor(tree, Some(ground), thing, at);
-                let near = |(f, p, _)| off((f, p)).is_some_and(|d| d <= 2 * FAR);
-                on_floor(Vec3::ZERO)
-                    .filter(|at| near(*at))
-                    .and_then(|_| seat_of(tree, runner, m.pose))
-                    .and_then(on_floor)
-                    .map(|(f, p, _)| (f, p))
+                let thing = things.get(&m.id);
+                let thing = thing.filter(|t| off((t.0, t.1)).is_some_and(|d| d <= 2 * FAR));
+                thing.and_then(|(on, at, turn)| {
+                    let body = seat_of(tree, runner, m.pose)?;
+                    Some((*on, at.plus(turn.rotate(body).ok()?).ok()?))
+                })
             } else {
                 Some((m.pose.frame.node, m.pose.position))
             };
@@ -445,11 +475,18 @@ impl Passing {
             .crossers()
             .filter_map(|m| self.doorways.by_link.get(&c.carrying(m.id)?).copied())
             .collect();
-        let bodies = (runner, town.ground);
+        // Nobody is looked at while no door is in use.
+        let bodies = match self.open.is_empty() && wanted.is_empty() {
+            true => Bodies {
+                runner,
+                things: BTreeMap::new(),
+            },
+            false => Bodies::of(tree, town, runner),
+        };
         let mut out = Vec::new();
         let used = |d: &Id| wanted.contains_key(d) || in_it.contains(d);
         let were: Vec<Id> = self.open.keys().copied().collect();
-        self.shut((tree, kinds), bodies, (&used, acted), now, &mut out);
+        self.shut((tree, kinds), &bodies, (&used, acted), now, &mut out);
         // Whoever comes to one that has just shut waits for its leaf again.
         for door in were.iter().filter(|d| !self.open.contains_key(d)) {
             self.came.remove(door);
@@ -458,7 +495,7 @@ impl Passing {
         for (door, through) in &wanted {
             let who = (*door, through);
             let locked = town.locks.0.contains_key(door);
-            let from = self.open_for((tree, kinds, drawn), bodies, (who, locked), now, &mut out);
+            let from = self.open_for((tree, kinds, drawn), &bodies, (who, locked), now, &mut out);
             if let Some(from) = from {
                 self.as_they_are.remove(door);
                 ready.insert(*door, from);
@@ -501,7 +538,7 @@ impl Passing {
     fn shut(
         &mut self,
         (tree, kinds): (&Tree, &Json),
-        bodies: (&Runner, Id),
+        bodies: &Bodies<'_>,
         (used, acted): (&dyn Fn(&Id) -> bool, Acted<'_>),
         now: Micros,
         out: &mut Vec<Effect>,
@@ -538,7 +575,7 @@ impl Passing {
     fn open_for(
         &mut self,
         (tree, kinds, drawn): (&Tree, &Json, &[(Swung, Micros)]),
-        bodies: (&Runner, Id),
+        bodies: &Bodies<'_>,
         ((door, through), locked): ((Id, &BTreeSet<Id>), bool),
         now: Micros,
         out: &mut Vec<Effect>,

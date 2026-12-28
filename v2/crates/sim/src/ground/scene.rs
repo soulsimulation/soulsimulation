@@ -2011,11 +2011,18 @@ fn borne(tree: &Tree, floor: Handle) -> bool {
 
 /// A floor's surfaces (N1's `F_SURFACES`, in the frame of the floor's thing), moved by `x`: none while it is not
 /// [`braced`].
-fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
+pub(super) fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
     match braced(tree, floor) {
         true => surfaces_held(tree, floor, x),
         false => Ok(Vec::new()),
     }
+}
+
+/// The heights of a floor's surfaces, in the frame of the floor's thing.
+pub(super) fn tops_of(tree: &Tree, floor: Handle) -> impl Iterator<Item = i64> + '_ {
+    let all = tree.node(floor).and_then(|n| n.fields().get(&F_SURFACES));
+    let rows = all.map(row).unwrap_or(&[]).iter();
+    rows.filter_map(|s| um(row(s).first()?))
 }
 
 /// [`surfaces_of`] a floor whether it is [`braced`] or not: where it is, or would be, ground.
@@ -2854,7 +2861,7 @@ fn over_terrain(t: Option<&Terrain>, [x, z]: Xz, y: i64) -> i64 {
 /// Ground cover: the floor `floor` holds no room (no walls bound it) and every surface of it lies within [`STEP`] of
 /// the ground under it, read in `frame` (the open ground's, on its terrain `t`). Its surfaces in `frame` when it is;
 /// `None` when it is a floor of its own.
-fn cover_of(
+pub(super) fn cover_of(
     tree: &Tree,
     floor: Handle,
     frame: Handle,
