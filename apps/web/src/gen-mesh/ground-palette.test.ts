@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { areaColourFor, GROUND_PALETTES, groundBaseFor, groundRealismFor, horizonBaseFor, terrainColorDeferred, terrainColorFor, laidSnow } from './ground-palette.ts';
+import { areaColourFor, GROUND_PALETTES, groundBaseFor, groundRealismFor, horizonBaseFor, terrainColorDeferred, terrainColorFor, growthColorFor, laidSnow } from './ground-palette.ts';
 import { coverPalette } from './ground-cover-recipe.ts';
 import { areaAt, areasOf, coloursOf, madeOf, openOf, RUN_M, withAreas, withColours } from './own-ground.ts';
 
@@ -59,11 +59,21 @@ test('#11569: one colour of its own makes a ground with soft patches; a very pal
   const red = new THREE.Color('#a8452a'), sand = walk(withColours('sand', [['ground:base', 0xa8452a]])), tenth = sand.length / 10;
   for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(mean(sand, k) - red[k]) < 0.015, `${k} on the whole as given`);
   const brightness = (cs: THREE.Color[]) => 0.2126 * mean(cs, 'r') + 0.7152 * mean(cs, 'g') + 0.0722 * mean(cs, 'b'), spread = brightness(sand.slice(-tenth)) / brightness(sand.slice(0, tenth));
-  assert.ok(spread > 1.3 && spread < 1.65, `light and dark patches: ${spread}`);
+  assert.ok(spread > 1.55 && spread < 1.8, `light and dark patches: ${spread}`);
   const snow = walk(withColours('snow', [['ground:base', 0xeef2f5]])), dark = snow.slice(0, tenth), light = snow.slice(-tenth);
   assert.ok(snow.every((c) => Math.max(c.r, c.g, c.b) < 0.7), 'under white'); assert.ok(mean(snow, 'g') > 0.45, 'yet snow');
   const laid = laidSnow('#f2f4f6'), some = [0, 9, 23, 40, 71].map((x) => laid(x, 2 * x, 1)); assert.ok(some.every((c) => Math.max(...c) < 0.7 && c[2] > c[0]), 'and snow laid on a place, without a colour given, too');
   assert.ok(mean(dark, 'b') / mean(dark, 'r') > 1.08 * (mean(light, 'b') / mean(light, 'r')), 'the dark patches are cooler');
+});
+
+test('#11569: a dark earth is browner where it is light, and what grows in a coloured ground takes on a third of it', () => {
+  const at = (paint: ReturnType<typeof terrainColorFor>, x: number, z: number) => { const c = new THREE.Color(); paint(c, 0, 0, 0, x, z); return c; };
+  const earth = withColours('meadow', [['ground:base', 0x2a1f18]]), seen: THREE.Color[] = []; for (let x = 0; x < 120; x += 2) for (let z = 0; z < 120; z += 2) seen.push(at(terrainColorFor(earth), x, z));
+  seen.sort((a, b) => a.g - b.g); const brown = (cs: THREE.Color[]) => cs.reduce((n, c) => n + c.r / c.b, 0) / cs.length;
+  assert.ok(brown(seen.slice(-360)) > 1.1 * brown(seen.slice(0, 360)), 'browner');
+  const plain = at(terrainColorFor('meadow'), 7, 9), own = at(terrainColorFor(earth), 7, 9), grown = at(growthColorFor(earth), 7, 9);
+  for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(grown[k] - (plain[k] + (own[k] - plain[k]) / 3)) < 1e-6, k);
+  assert.ok(at(growthColorFor('meadow'), 7, 9).equals(plain), 'and without colours of its own it is as it was');
 });
 
 test('#11569: a place wears its colours up to its outline, and they run out into the ground around it', () => {

@@ -6,7 +6,7 @@ import { coreLibrary } from '@souls/world-compiler';
 import { kitWhen } from '@souls/generators';
 import { readFileSync } from 'node:fs';
 import { CHUNK, V2Bridge } from './bridge.ts';
-import { KIND_SLOTS } from './source/kind-bounds.ts';
+import { KIND_COVER, KIND_SLOTS } from './source/kind-bounds.ts';
 import { bodySlotsOf } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
 import { appendEdge, thingState, weatherOf, WorldState, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -574,6 +574,19 @@ test('#11569: a place\'s own ground colours come and go with the place, over wha
   says([yard()]); assert.equal(shown(), 'desert', 'undone');
   says([yard([['ground:base', 0x9c3b22]])]); says([], ['y.1']);
   assert.equal(shown(), 'desert', 'gone with its place');
+});
+
+test('#11569: snow laid on a place by its kind\'s name colours the ground there as a colour given does, and goes with it', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'meadow' };
+  Object.assign(KIND_COVER, { 'souls:drift': { cover: 'ground', palettes: ['snow'] }, 'souls:pit': { cover: 'ground', palettes: ['sand'] } });
+  const laid = (id: string, kind: string) => ({ id, kind: `${kind}@ab`, parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]] });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  try {
+    says([{ id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }, laid('p.1', 'souls:pit')]); assert.equal(shown(), 'meadow', 'other ground laid there is drawn as ever');
+    says([laid('d.1', 'souls:drift')]); assert.equal(shown(), 'meadow~~~~~.f2f4f6..@0,0 4,0 4,4');
+    says([], ['d.1']); assert.equal(shown(), 'meadow');
+  } finally { delete KIND_COVER['souls:drift']; delete KIND_COVER['souls:pit']; }
 });
 
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */

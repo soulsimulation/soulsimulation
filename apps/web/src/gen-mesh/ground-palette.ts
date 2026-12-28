@@ -69,20 +69,22 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
 }
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
-/** Own colours lie in the soft light and dark patches of the open land (ground-field.ts), with a finer grain in them, so
- *  that one colour makes sand and not a painted sheet: the light ones warm and dusty, the dark ones cool and deeper in
- *  colour, a very pale ground's more so, as snow's are. `turf`: the land's own shader lies over it, whose patches of green
- *  and straw are taken out beforehand. */
+/** Own colours lie in soft light and dark patches, so that one colour makes sand and not a painted sheet: patches of 3 to
+ *  8 m, seen an eighth lighter and darker, in the wide ones of the open land (ground-field.ts). The light ones are dusty
+ *  (a dark earth's browner), the dark ones deeper in colour. A very pale ground, snow, has the wide ones alone, softer, and
+ *  cool where it is dark. `turf`: the land's own shader lies over it, whose patches of green and straw are taken out
+ *  beforehand. */
 function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
-  const macro = realismMacro(x, z), t = ss(0.28, 0.78, macro), cool = ss(0.36, 0.5, lum(c)) * (1 - t), g = turf ? 1 : 0.91 + 0.18 * edenNoise(x * 0.43 + 3.1, z * 0.43 + 3.1);
-  let r = (0.84 + 0.36 * t) * g * (1 - 0.14 * cool), n = (0.87 + 0.3 * t) * g * (1 - 0.06 * cool), b = (0.92 + 0.18 * t) * g;
+  const l = lum(c), pale = ss(0.36, 0.5, l), dark = 1 - ss(0.02, 0.1, l), macro = realismMacro(x, z), wide = ss(0.28, 0.78, macro);
+  const near = ss(0.25, 0.75, edenNoise(x * 0.16 + 7.3, z * 0.16 + 7.3) * 0.6 + edenNoise(x * 0.31 + 3.1, z * 0.31 + 3.1) * 0.4), t = pale * wide + (1 - pale) * (0.3 * wide + 0.7 * near), of = t - 0.46;
+  const cool = pale * (1 - t), dust = 1.2 * (1 - 0.35 * pale) * of, k = 1 - 0.3 * dust;
+  let r = (1 + (0.52 - 0.16 * pale) * of) * (1 - 0.14 * cool), g = (1 + (0.48 - 0.18 * pale) * of) * (1 - 0.06 * cool), b = 1 + (0.42 - 0.24 * pale) * of;
   if (turf) {   // WorldEdenRealism.ts, its countryside: `tint` and, on the whole, what its blades and its grain leave
     const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), all = (0.82 + 0.3 * macro) * 0.85;
-    r /= (0.74 + 0.5 * t) * (0.94 + 0.12 * warm) * all; n /= (0.97 + 0.11 * t) * all; b /= (0.86 - 0.16 * t) * (1.06 - 0.16 * warm) * all;
+    r /= (0.74 + 0.5 * wide) * (0.94 + 0.12 * warm) * all; g /= (0.97 + 0.11 * wide) * all; b /= (0.86 - 0.16 * wide) * (1.06 - 0.16 * warm) * all;
   }
-  const l = lum(c), dust = 0.8 * (t - 0.44), k = 1 - 0.3 * dust;
-  const lay = (v: number, of: number) => Math.max(0.6 * v, v * k + of * l * dust);
-  c.setRGB(lay(c.r, 0.3) * r, lay(c.g, 0.42) * n, lay(c.b, 0.4) * b);
+  const lay = (v: number, tone: number) => Math.max(0.6 * v, v * k + tone * l * dust);
+  c.setRGB(lay(c.r, 0.3 + 0.35 * dark) * r, lay(c.g, 0.42 - 0.04 * dark) * g, lay(c.b, 0.4 - 0.25 * dark) * b);
 }
 /** Snow laid on the ground, in the same patches: under white, cool where it is dark. */
 export function laidSnow(hex: string): (x: number, z: number, grain: number) => RGB {
@@ -121,6 +123,12 @@ export function terrainColorFor(palette: string | undefined): (c: THREE.Color, y
       paint(p, own, y, slope, base); patched(own, x, z, turf); grain(p, own, x, z); c.lerp(own, k);
     }
   };
+}
+/** The tone of what grows at a place: in a ground with colours of its own it takes on a third of them. */
+export function growthColorFor(palette: string | undefined): ReturnType<typeof terrainColorFor> {
+  const own = terrainColorFor(palette); if (!palette?.includes('~')) return own;
+  const plain = terrainColorFor(madeOf(palette)), worn = new THREE.Color();
+  return (c, y, slope, base, x, z) => { plain(c, y, slope, base, x, z); own(worn, y, slope, base, x, z); c.lerp(worn, 1 / 3); };
 }
 /** Phone arrival (lane L3): for a mottled palette (no positional noise), the colour before the mottling and whether the
  *  vertex is mottled, so the mottling can run in a worker (playa-mottle.ts mottleColors); null for every other palette,

@@ -15,11 +15,11 @@
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
 import { earlyIn } from './source/early-rows.ts';
-import { KIND_SLOTS } from './source/kind-bounds.ts';
+import { KIND_COVER, KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
-import { madeOf, withAreas } from '../gen-mesh/own-ground.ts';
+import { madeOf, placeRows, withAreas } from '../gen-mesh/own-ground.ts';
 import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -540,8 +540,10 @@ export class WorldState {
       if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (n.parent === null && n.sky && (n.sky[F_MOOD] || this.mood)) this.mood = Array.isArray(n.sky[F_MOOD]) && (n.sky[F_MOOD] as unknown[]).length ? (n.sky[F_MOOD] as unknown[]) : null;
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
-      else if (n.ownColours) { this.coloured.set(n.id, { outline: n.outline, rows: n.ownColours }); this.ticks.set(GROUND, tick); }
-      else if (this.coloured.delete(n.id)) this.ticks.set(GROUND, tick);
+      else {
+        const rows = placeRows(n.ownColours, KIND_COVER[n.kind.split('@')[0]]);
+        if (rows) { this.coloured.set(n.id, { outline: n.outline, rows }); this.ticks.set(GROUND, tick); } else if (this.coloured.delete(n.id)) this.ticks.set(GROUND, tick);
+      }
       if (!n.origin) continue;
       const s = this.stateOf(n);
       if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }

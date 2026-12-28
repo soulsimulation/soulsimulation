@@ -17,7 +17,7 @@ import { levelAmong, watersNear } from '@souls/ground';
 import { eachCell } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockTest, inPoly, shapeBox, shapeHits, throughBoard, type BlockCells, type BlockShape } from './block-test.ts';
-import { terrainColorFor, groundRealismFor } from './ground-palette.ts';
+import { growthColorFor, groundRealismFor } from './ground-palette.ts';
 import { madeOf } from './own-ground.ts';
 import { realismMacro } from './ground-field.ts';
 
@@ -77,7 +77,7 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
     put({ kind, use: String(e.params?.use ?? ''), poly, bb: [x0, z0, x1, z1], edge: num(e.params?.edge, 1), size: (x1 - x0) * (z1 - z0), ...(typeof e.params?.color === 'string' ? { color: e.params.color } : {}) });
   }
   for (const l of areas.values()) l.sort((a, b) => a.size - b.size);   // the smallest area that holds a point speaks for it
-  return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: terrainColorFor(palette) };
+  return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: growthColorFor(palette) };
 }
 function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: number, z1: number) {
   const hit = new Set<BlockShape>();

@@ -33,6 +33,12 @@ export function withAreas(name: string, areas: Iterable<{ outline?: unknown; row
   said.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)); // the smallest first: where two lie over each other it speaks
   return [name.includes('~') ? name : `${name}~~~~`, ...said.map(([, s]) => s)].join('~');
 }
+/** The white of laid snow. */
+export const SNOW = '#f2f4f6';
+const SNOW_ROWS = [['ground:base', parseInt(SNOW.slice(1), 16)]];
+/** The colours a place gives the ground, as rows: its own; or snow's where snow is laid (by what its kind says it lays),
+ *  since snow lies on the land around as well and not on one outline. */
+export const placeRows = (own: unknown, laid?: { cover: string; palettes?: readonly string[] }): unknown => own ?? (laid?.cover === 'ground' && laid.palettes?.[0] === 'snow' ? SNOW_ROWS : undefined);
 /** What the ground is made of, whatever its colours: the palette's name without them. */
 export const madeOf = (palette: string | undefined): string | undefined => palette?.split('~', 1)[0];
 /** The ground's name without the places on it. */

@@ -7,7 +7,7 @@ import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
 import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor, laidSnow } from './ground-palette.ts';
-import { areasOf, mostlyOwn } from './own-ground.ts';
+import { areasOf, mostlyOwn, SNOW } from './own-ground.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -76,7 +76,7 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
-const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: SNOW, dirt: '#8a6a48' };
 type EdgePaint = (x: number, z: number) => RGB | null;
 const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
 /** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
