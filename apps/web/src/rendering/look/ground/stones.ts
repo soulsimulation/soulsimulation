@@ -87,20 +87,30 @@ vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 
   float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
   return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
 `;
-/** A small stone: a skin, dust on what faces up. Gone at `reach` metres. */
-export function stoneMaterial(reach: number): THREE.MeshStandardMaterial {
+/** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
+ *  `near`: copies within `eye.w` metres of `eye` are drawn by the finer of two such materials, the others by the coarser. */
+export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }), uStoneReach = reachOf(reach); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shared, { uStoneReach });
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec2 uStoneReach;`);
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( uStoneReach.x, uStoneReach.y, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
+    Object.assign(shader.uniforms, shared, near ? { uStoneNear: near.eye } : {}, reach ? { uStoneReach } : {});
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind;${reach ? ' uniform vec2 uStoneReach;' : ' attribute vec3 stoneOwn; attribute vec2 stoneKind;'}`);
+    if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+vStoneOwn = stoneOwn; vStoneKind = stoneKind;
+#ifdef USE_INSTANCING
+vStoneKind = fract( vStoneKind + instanceMatrix[ 3 ].xz * 7.31 );
+${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz ) ${near.fine ? '>=' : '<'} uStoneNear.w ) transformed *= 0.0;` : ''}
+#endif`)
+      .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color.rgb;'); // of this stone, not of the drawing it stands for
+    else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( uStoneReach.x, uStoneReach.y, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec3 uStoneDust;
 ${STONE_NOISE}vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( p * by + off ); n.yzw *= by; return n; }
-/** How deep the stone's skin lies here, and its slope: a grain, on a few stones the bubbles of lava; each goes before it is smaller than two points of the screen. */
+/** How deep the stone's skin lies here, and its slope: a grain, on a few stones the bubbles of lava, and on what lies as rock the
+ *  hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
 vec4 stoneSkin( vec3 p, float px ) {
   vec4 skin = 0.55 * stoneAt( p, vec3( 4.0 ), 0.0 ) + 0.22 * smoothstep( 0.050, 0.018, px ) * stoneAt( p, vec3( 11.0 ), 3.0 );
-  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }
+  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }${reach ? '' : `
+  skin += 1.5 * stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.75, 0.0, 0.0, 0.0 ) + 0.5 * smoothstep( 0.16, 0.05, px ) * stoneAt( p, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.25, 0.0, 0.0, 0.0 );`}
   return skin; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
@@ -114,7 +124,7 @@ vec4 stoneSkin( vec3 p, float px ) {
   diffuseColor.rgb *= mix( 1.0, 0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
 }`);
   };
-  m.customProgramCacheKey = () => 'look-ground-stone'; return m;
+  m.customProgramCacheKey = () => `look-ground-stone:${reach ? 'laid' : ''}:${near ? near.fine : ''}`; return m;
 }
 /** The shade a stone throws: dark where it touches, then a streak away from the sun that softens with its length. */
 export function shadeMaterial(reach: number): THREE.ShadowMaterial {

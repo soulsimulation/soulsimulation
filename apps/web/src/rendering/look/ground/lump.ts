@@ -1,13 +1,36 @@
 // #9942: a rock that people walk round, as clay is worn by wind: one round body, folded into lobes with creases between them that run
 // up it, no two sides alike, widest at the sand it lies in.
 import * as THREE from 'three';
-import { hollowOf, noise3, sheetIndex } from './rock.ts';
 import { hash, smooth } from './stones.ts';
+
+/** Smooth noise in space, 0 to 1. */
+export function noise3(x: number, y: number, z: number, s: number): number {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, y - j), w = smooth(0, 1, z - k), a = s + k * 131, b = a + 131;
+  const low = (hash(i, j, a) * (1 - u) + hash(i + 1, j, a) * u) * (1 - v) + (hash(i, j + 1, a) * (1 - u) + hash(i + 1, j + 1, a) * u) * v;
+  return low * (1 - w) + ((hash(i, j, b) * (1 - u) + hash(i + 1, j, b) * u) * (1 - v) + (hash(i, j + 1, b) * (1 - u) + hash(i + 1, j + 1, b) * u) * v) * w;
+}
+/** Triangles of a rock whose sheet has `n` cells a side. */
+export const rockTriangles = (n: number) => 2 * n * n;
+/** Cells a side for so many triangles. */
+export const cellsFor = (triangles: number, least = 6) => Math.max(least, 2 * Math.floor(Math.sqrt(Math.max(0, triangles) / 2) / 2));
+
+/** The triangles of a sheet of `n` by `n` cells; its diagonals run away from its middle. */
+export function sheetIndex(n: number): number[] {
+  const m = n + 1, index: number[] = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * m + i, b = a + 1, c = a + m, d = c + 1; if ((i < n / 2) === (j < n / 2)) index.push(a, c, d, a, d, b); else index.push(a, c, b, b, c, d); } return index;
+}
+/** Gives such a sheet the attribute `hollow`: how far a point lies back from those around it, -1 to 1. */
+export function hollowOf(g: THREE.BufferGeometry, n: number): void {
+  const m = n + 1, pos = g.attributes.position.array, normal = g.attributes.normal, hollow = new Float32Array(m * m);
+  for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { const o = j * m + i; let s = 0, l = 0; for (const e of [o - 2 * (i > 1 ? 1 : 0), o + 2 * (i < n - 1 ? 1 : 0), o - 2 * m * (j > 1 ? 1 : 0), o + 2 * m * (j < n - 1 ? 1 : 0)]) { const x = pos[e * 3] - pos[o * 3], y = pos[e * 3 + 1] - pos[o * 3 + 1], z = pos[e * 3 + 2] - pos[o * 3 + 2]; s += x * normal.getX(o) + y * normal.getY(o) + z * normal.getZ(o); l += Math.hypot(x, y, z); } hollow[o] = Math.max(-1, Math.min(1, 3 * s / (l || 1))); }
+  g.setAttribute('hollow', new THREE.BufferAttribute(hollow, 1));
+}
+/** Runs a piece of work to its end. */
+export function finish<T>(work: Generator<void, T>): T { for (;;) { const s = work.next(); if (s.done) return s.value; } }
 
 export type Lump = { /** From its middle to its outline, each way. */ far: (way: number) => number; /** Over the middle: its top, the ground, and how deep it goes. */ top: number; ground: number; deep: number };
 /** Round lobes, 1, and the creases between them, 0. */
 const lobes = (x: number, y: number, z: number, s: number) => Math.min(1, Math.abs(noise3(x, y, z, s) - 0.5) * 3.6);
-/** `n`: a sheet of n by n cells is laid over it, as in `rockWork`. It lies inside its outline everywhere. The attribute `hollow` is as there. */
+/** `n`: a sheet of n by n cells is laid over it, so it has no seam. It lies inside its outline everywhere. */
 export function* lumpWork(seed: number, { far, top, ground, deep }: Lump, n: number): Generator<void, THREE.BufferGeometry> {
   const r = (k: number) => hash(k, seed, 3), high = top - ground, m = n + 1, pos = new Float32Array(m * m * 3), RIM = 0.94; let wide = 0; for (let k = 0; k < 16; k++) wide += far(k / 8 * Math.PI) / 16;
   const S = Math.min(1.3 * high, wide), step = 3.2 * wide / n, way = r(1) * 6.2832, lean = 0.10 + 0.22 * r(2), full = 2.1 + 0.7 * r(3), little = smooth(1.2, 2.4, 0.34 * S / step), slant = 0.10 + 0.20 * r(4), falls = r(5) * 6.2832;
