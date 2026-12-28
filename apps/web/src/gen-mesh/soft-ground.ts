@@ -270,18 +270,44 @@ const LIGHT = /* glsl */`
 const made = new Map<string, THREE.MeshStandardMaterial>();
 /** Does this ground need more than the plain program? Never on a phone, where every sum at a point of the picture counts. */
 export const softRich = (of: SoftGround): boolean => { const n = softMore(of.more ?? {}); return smallThings() && n.lines + n.mosaic + n.close + n.wet + n.tracks + n.web + n.gravel > 0; };
+/** #10723: the noise of the close program is read from one small picture made here once, not worked out each time: some 70 sums of four
+ *  random numbers each were most of a program that took the graphics card three times as long to make ready as a usual one. A point holds the four
+ *  random numbers at the corners of a square, the very ones `softHash` gives, and the shader runs between them as before: no filter of the
+ *  card, whose 1/256 would show as steps, and it comes again where it always did, every 512 squares. `?softnoise=sums`: worked out, to compare. */
+export const NOISE_SIDE = 512;
+const SUMMED = HEAD.slice(HEAD.indexOf('float softNoise(vec2 p){'), HEAD.indexOf('// what is finer than a point of the picture'));
+const READ = `uniform highp sampler2D uSoftNoise;
+float softNoise(vec2 p){ vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); vec4 h = texelFetch(uSoftNoise, ivec2(i) & ${NOISE_SIDE - 1}, 0); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
+`;
+const READ_HEAD = HEAD.replace(SUMMED, READ);
+/** The numbers in it, as `softHash` works them out, with a card's 32-bit numbers: rounded otherwise it is another ground. */
+export function noiseBytes(): Uint8Array {
+  const n = NOISE_SIDE, one = new Uint8Array(n * n), out = new Uint32Array(n * n), F = Math.fround, part = (v: number) => F(v - Math.floor(v)), far = F(33.33), last = F(7.13);
+  const a = Float32Array.from({ length: n }, (_, x) => part(F(x * F(0.1031)))), over = a.map((v) => v + far);
+  for (let y = 0, k = 0; y < n; y++) {
+    const b = part(F(y * F(0.1130))), up = F(b + far);
+    for (let x = 0; x < n; x++) { const d = F(F(a[x] * up) + F(b * over[x])), p = F(a[x] + d), q = F(b + d), v = F(F(F(F(p + q) * p) * last) + q); one[k++] = (v - Math.floor(v)) * 255 + 0.5; }
+  }
+  // the lowest byte is the first of a point on every machine a browser runs on
+  for (let y = 0, k = 0; y < n; y++) { const row = y * n, next = ((y + 1) % n) * n; for (let x = 0; x < n; x++) { const e = (x + 1) & (n - 1); out[k++] = one[row + x] | one[row + e] << 8 | one[next + x] << 16 | one[next + e] << 24; } }
+  return new Uint8Array(out.buffer);
+}
+let noise: THREE.DataTexture | null = null;
+const noisePicture = () => { if (!noise) { noise = new THREE.DataTexture(noiseBytes(), NOISE_SIDE, NOISE_SIDE); noise.name = 'soft ground noise'; noise.needsUpdate = true; } return noise; };   // read point by point: no filter, no smaller versions
+const summed = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('softnoise') === 'sums';
 /** What the page's own program for a rough surface gets for such a ground. */
-export const softText = (rich: boolean): { head: string; colour: string; light: string } => (rich ? { head: HEAD, colour: COLOUR, light: LIGHT } : { head: PLAIN_HEAD, colour: PLAIN_COLOUR, light: '' });
+export const softText = (rich: boolean, read = false): { head: string; colour: string; light: string } => (rich ? { head: read ? READ_HEAD : HEAD, colour: COLOUR, light: LIGHT } : { head: PLAIN_HEAD, colour: PLAIN_COLOUR, light: '' });
 export function softGround(of: SoftGround, rich = softRich(of)): THREE.MeshStandardMaterial {
   const key = `${rich} ${JSON.stringify(of)}`, hit = made.get(key); if (hit) return hit;
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, transparent: true, depthWrite: false }); m.name = 'soft ground';
-  const more = softMore(of.more ?? {}), text = softText(rich);   // the plain program knows no lines: there streaks stand for them
+  const more = softMore(of.more ?? {}), read = rich && !summed(), text = softText(rich, read);   // the plain program knows no lines: there streaks stand for them
   m.onBeforeCompile = (shader) => {
+    if (read) shader.uniforms.uSoftNoise = { value: noisePicture() };
     Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector4(more.wet, more.tracks, more.web, more.gravel) }, uWay: { value: new Float32Array(Array.from({ length: WAY }, (_, i) => more.way[i] ?? [0, 0, 1]).flat()) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, rich ? of.streaks : Math.max(of.streaks, 0.8 * more.lines), ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${text.head}`).replace('#include <color_fragment>', `${text.colour}\ndiffuseColor.a *= opacity;`);   // 1 but while it comes in (later-things.ts)
     if (rich) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.82, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${text.light}`);
   };
-  m.customProgramCacheKey = () => (rich ? 'soft-ground/near' : 'soft-ground');
+  m.customProgramCacheKey = () => (rich ? read ? 'soft-ground/near, read' : 'soft-ground/near' : 'soft-ground');
   made.set(key, m); return m;
 }

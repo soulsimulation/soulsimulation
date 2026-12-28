@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softRich, softSides, softStrip, softText } from './soft-ground.ts';
+import { EDGE_M, NOISE_SIDE, SOFT_LIFT, noiseBytes, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softRich, softSides, softStrip, softText } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 
 const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -94,4 +94,17 @@ test('ground painted as wet has no dried plates; dry ground has the ones it had,
 test('a way is a narrow strip along its middle where only the plain program draws it', () => {
   const strip = softStrip([[0, 0, 9], [100, 0, 9], [200, 0, 1]]), wide = (x: number) => { const z = strip.filter((p) => Math.abs(p[0] - x) < 1).map((p) => p[1]); return Math.max(...z) - Math.min(...z); };
   assert.equal(strip.length, 6); assert.equal(wide(0), 5); assert.equal(wide(100), 5); assert.equal(wide(200), 2);
+});
+test('the noise that is read is the noise that was worked out, and nothing else of the program is another', () => {
+  // softHash and softNoise as the shader has them, with a graphics card's 32-bit numbers
+  const { fround } = Math, part = (v: number) => fround(v - Math.floor(v)), wrap = (v: number) => ((v % 512) + 512) % 512;
+  const hash = (x: number, y: number) => { let a = part(fround(wrap(x) * fround(0.1031))), b = part(fround(wrap(y) * fround(0.1130))); const d = fround(fround(a * fround(b + fround(33.33))) + fround(b * fround(a + fround(33.33)))); a = fround(a + d); b = fround(b + d); return part(fround(fround(fround(fround(a + b) * a) * fround(7.13)) + b)); };
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t, four = (x: number, y: number, h: number[]) => { let u = x - Math.floor(x), v = y - Math.floor(y); u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return mix(mix(h[0], h[1], u), mix(h[2], h[3], u), v); };
+  const bytes = noiseBytes(), at = (x: number, y: number) => { const k = 4 * ((Math.floor(y) & (NOISE_SIDE - 1)) * NOISE_SIDE + (Math.floor(x) & (NOISE_SIDE - 1))); return four(x, y, [0, 1, 2, 3].map((e) => bytes[k + e] / 255)); };
+  const was = (x: number, y: number) => { const i = Math.floor(x), j = Math.floor(y); return four(x, y, [hash(i, j), hash(i + 1, j), hash(i, j + 1), hash(i + 1, j + 1)]); };
+  let off = 0, sum = 0, n = 0; for (let i = 0; i < 20_000; i++) { const x = ((i * 7.913) % 3000) - 1500, y = ((i * 13.377) % 2600) - 1300, a = at(x, y); if (Math.abs(a - was(x, y)) > 0.003) off++; sum += a; n++; }
+  assert.equal(off, 0, `${off} of ${n} points another`); assert.ok(Math.abs(sum / n - 0.5) < 0.01, `its middle is ${sum / n}`);
+  for (const [x, y] of [[-0.001, 3.4], [511.999, 3.4], [7.3, -0.001], [7.3, 511.999]]) assert.ok(Math.abs(at(x, y) - at(x + 0.002, y + (y % 1 === 0.4 ? 0 : 0.002))) < 0.01, 'no seam where it begins again');
+  const read = softText(true, true), summed = softText(true), cut = (h: string) => h.replace(/(?:uniform highp sampler2D uSoftNoise;\n)?float softNoise\(vec2 p\)\{[\s\S]*?f\.y\); \}\n/, '');
+  assert.equal(read.colour, summed.colour); assert.equal(read.light, summed.light); assert.ok(read.head !== summed.head); assert.equal(cut(read.head), cut(summed.head)); assert.equal(read.head.split('texelFetch').length, 2);
 });
