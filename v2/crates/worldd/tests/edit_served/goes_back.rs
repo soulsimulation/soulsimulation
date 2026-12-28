@@ -139,7 +139,8 @@ fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
     Ok(all)
 }
 
-/// `b` walks 0.4 m one way or the other, or gets up from the place it has: none when it does, else what it was told last.
+/// `b` walks 0.4 m, or else 2 m, one way or the other, or gets up from the place it has: none when it does, else what
+/// it was told last.
 fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
     let mut hand = Hand::new(socket, w, b.soul);
     // Past every number its test used.
@@ -150,7 +151,9 @@ fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
         return (got.kind != 1).then_some(got.reason);
     }
     let mut told = String::new();
-    for (x, z) in [(400_000, 0), (-400_000, 0), (0, 400_000), (0, -400_000)] {
+    // Near first; farther where something stands beside it (#11675: an older engine refuses such a point).
+    let four = |far: i64| [(far, 0), (-far, 0), (0, far), (0, -far)];
+    for (x, z) in [400_000, 2_000_000].into_iter().flat_map(four) {
         hand.walk_to(b.on, v3(b.at.x + x, 0, b.at.z + z));
         let got = socket_end(&mut hand.s);
         if got.kind == 1 {
