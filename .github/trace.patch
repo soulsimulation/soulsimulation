@@ -1,0 +1,57 @@
+diff --git a/v2/crates/worldd/tests/edit_served.rs b/v2/crates/worldd/tests/edit_served.rs
+index 703100e2de..8771e1a067 100644
+--- a/v2/crates/worldd/tests/edit_served.rs
++++ b/v2/crates/worldd/tests/edit_served.rs
+@@ -258,6 +258,52 @@ fn pass(w: &Seeded, d: Duration) {
+             .run((d.as_micros() as i64 / TICK_US).max(1)),
+         None => std::thread::sleep(d),
+     }
++    trace(w);
++}
++
++/// TRIAL ONLY: what the crews do, from the log, as each test lets time pass.
++fn trace(w: &Seeded) {
++    static SEEN: std::sync::Mutex<BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(BTreeMap::new());
++    fn words(v: &Value) -> String {
++        match v {
++            Value::Text(t) => t.as_str().to_owned(),
++            Value::Map(m) => m.iter().map(|(k, v)| format!("{k}={} ", words(v))).collect(),
++            Value::Array(a) => match replica::effects::read_id(v) {
++                Ok(id) => replica::world_model::show(id),
++                Err(_) => a.iter().map(|v| words(v) + ",").collect(),
++            },
++            Value::Bytes(b) if b.len() > 8 && b.is_ascii() => String::from_utf8_lossy(b).into_owned(),
++            v => format!("{v:?}"),
++        }
++    }
++    if std::env::var_os("TRACE").is_none() || !w.dir.join("log").exists() {
++        return;
++    }
++    let all = logged_all(w);
++    let from = SEEN.lock().unwrap().insert(w.dir.clone(), all.len()).unwrap_or(0);
++    let mut any = false;
++    for e in all[from.min(all.len())..].iter().flat_map(|p| p.effects.iter()) {
++        for ev in e.events.iter().flatten() {
++            let n = ev.name.as_str();
++            if n.contains("carry") || n.contains("set-down") || n.contains("member") || n.contains("activity") {
++                any = true;
++                let f: String = ev.fields.iter().map(|(k, v)| format!("{k}={} ", words(v))).collect();
++                eprintln!("TR {} {} {n} {}", e.envelope.at / 1_000_000, replica::world_model::show(e.envelope.node), f.chars().take(700).collect::<String>());
++            }
++        }
++    }
++    if any {
++        let copy = served_copy(w).0;
++        let at: String = (w.souls.iter())
++            .map(|s| body_of(w, *s))
++            .filter_map(|b| {
++                let (p, _) = last_row_in(&all, b)?;
++                let on = sim::slots::hands::on_load(copy.tree(), b).map(|l| replica::world_model::show(l.load));
++                Some(format!("{} ({}, {}) {} | ", replica::world_model::show(b), p.x / 1000, p.z / 1000, on.unwrap_or_default()))
++            })
++            .collect();
++        eprintln!("TR   at {at}");
++    }
+ }
+ 
+ /// The world's own time since tick `from` ([`world_tick`]) on the test clock: what a wait on a world served on it is

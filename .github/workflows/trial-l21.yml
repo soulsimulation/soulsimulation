@@ -1,0 +1,64 @@
+# Trial, never merged: a mend for a load's own outline.
+name: trial l21 mend
+on: { push: { branches: [trial/l21-last] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-last, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '65afa1a152bbc6d99feef3a5bd59ffe047095323' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd v2; red=0; cargo fmt --check || red=1; echo "== FMT $red"
+          cargo clippy --workspace --all-targets --locked -- -D warnings > clippy.log 2>&1 || red=1; tail -80 clippy.log; echo "== CLIPPY red=$red"
+          cargo test -p sim --lib --locked -- activity::carry > sim.log 2>&1 || red=1; cargo test -p sim --test room_way --locked -- --nocapture >> sim.log 2>&1 || red=1
+          grep -aE '^test result|FAILED|panicked at|^error|walks|posts are' -A3 sim.log | cut -c1-500 | head -90
+          cargo test -p worldd --lib --locked > lib.log 2>&1 || red=1; grep -aE '^test result|FAILED|panicked at|^error' -A3 lib.log | cut -c1-500 | head -60
+          echo "== CLEAN red=$red"; exit $red
+  why:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '65afa1a152bbc6d99feef3a5bd59ffe047095323' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          cd v2; red=0; cargo test -p worldd --test edit_served --locked --no-run
+          for r in member_wait::i9202_a_beam_set_down_on_the_way_twice_says_why member_wait::i9202_a_newly_private_post_disappears_from_current_and_later_waits member_wait::i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority deck_kinds::member_beam::a_former_helper_can_walk_away_from_the_side_of_a_held_rail backs_out::i11485_a_place_that_fails_again_is_backed_out_of_again; do
+            TRACE=1 cargo test -p worldd --test edit_served --locked -- --exact --nocapture --test-threads=1 $r > one.log 2>&1 || red=1
+            grep -aq '^running 1 test$' one.log || red=1
+            echo "== ROW $r"; { grep -aE '^TR |^test result|panicked at|^worldd: |second set-down|out-again' -A1 one.log || true; } | { grep -avE '^--$|public stream|^worldd: (backup|clock|started|on a test|edit-check)|carry.check|carry-grips|activity-|^start-up|^walk points' || true; } | cut -c1-700 | awk '!s[$0]++' | head -900; done
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=4 member_wait:: member_beam:: parts_turned:: parts_anywhere:: stands_back:: holder_stands:: offered_build:: backs_out:: > rows.log 2>&1 || red=1
+          echo "== ROWS"; grep -aE '^test .*FAILED|^test result|panicked at|^error' -A2 rows.log | cut -c1-500 | head -120
+          echo "== RED red=$red"; exit $red
+  stands:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '65afa1a152bbc6d99feef3a5bd59ffe047095323' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked -- --include-ignored --nocapture --test-threads=1 storeys_down::i11082_a_row_goes_up_where_one_who_says_nothing_stands > row.log 2>&1 || red=1
+          { grep -aE '^test result|panicked at|^error' -A3 row.log || true; } | cut -c1-900; grep -aq '^running 1 test$' row.log || red=1; echo "== RED red=$red"
+          grep -avE '^start-up|^walk points|^places' row.log | cut -c1-420 | awk '!s[$0]++' | tail -700; exit $red
+  up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '65afa1a152bbc6d99feef3a5bd59ffe047095323' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd v2; seq 1 40 | sed 's/^/deck_single 6 /' > /tmp/rows
+          PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > up.log 2>&1 || true
+          { grep -a '^ROW' up.log || true; } | awk '{k=$2+1; $2=k; print}' | sort -k2n | cut -c1-420 | tee /tmp/up
+          { grep -aE '^error' -A9 up.log || true; } | head -40
+          echo "== UP $(grep -c '| complete yes |' /tmp/up || true) whole of $(grep -c . /tmp/up || true)"; [ "$(grep -c '| complete yes |' /tmp/up || true)" -ge 35 ]
