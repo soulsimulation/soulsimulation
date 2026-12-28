@@ -193,6 +193,6 @@ jobs:
           "$soul" act life:join --wait
           "$soul" act bank-bench --wait
           "$soul" look | tee "$RUNNER_TEMP/look.txt"
-          grep -Eq '"bank-bench \([^,]*, [0-2]\.[0-9]+ m\)"' "$RUNNER_TEMP/look.txt" || { echo "::error::the Soul is not at the bench"; exit 1; }
+          grep -Eq '"bank-bench \([^,]*, [0-2]\.[0-9]+ m( [NSEW]+)?\)"' "$RUNNER_TEMP/look.txt" || { echo "::error::the Soul is not at the bench"; exit 1; }
           kill -TERM "$copy"; wait "$copy" || true
           echo "A first world from kit $VERSION in $took s, on macOS $(sw_vers -productVersion) ($(spctl --status 2>&1 || true)), without Rust; its Soul walked to the bench" >> "$GITHUB_STEP_SUMMARY"

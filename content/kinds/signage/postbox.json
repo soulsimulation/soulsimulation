@@ -67,7 +67,7 @@
           "select": {
             "of": "things",
             "kind": "eden:letter",
-            "in": "here",
+            "in": "held",
             "anchor": "me",
             "order": "nearest",
             "rank": 1
