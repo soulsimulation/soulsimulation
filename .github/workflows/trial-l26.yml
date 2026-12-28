@@ -1,0 +1,52 @@
+# Trial, never merged.
+name: trial l26 d12
+on: { push: { branches: [trial/l26-d12] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-d12, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  six:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB six"
+          cat > /tmp/seeds6.rows <<'ROWS'
+          deck_single 6 6
+          deck_single 6 11
+          deck_single 6 15
+          deck_single 6 27
+          deck_single 6 29
+          deck_single 6 37
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          PARTS_ANYWHERE=/tmp/seeds6.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > four.log 2>&1 || true
+          [ "$(grep -ac "ROW" four.log)" = "$(grep -c . /tmp/seeds6.rows)" ] || echo "== NOT EVERY LAYOUT HAS ITS ROW"
+          grep -a "ROW" four.log | cut -c1-600 | sed "s/^/up /"
+          for what in DBGT DBGM; do
+            grep -a "$what " four.log | awk '{print $3}' | sort -n | awk -v w=$what '{v[NR]=$1; s+=$1} END {if (NR) print "== TIME " w " " NR " times, median " v[int((NR+1)/2)] " us, 99 of 100 " v[int(NR*0.99)] ", 999 of 1000 " v[int(NR*0.999)] ", longest " v[NR] ", sum " s/1000 " ms"; else print "== TIME " w " never"}'
+          done
+          grep -a "DBGM " four.log | awk '$4>=6 {print $3}' | sort -n | awk '{v[NR]=$1} END {if (NR) print "== TIME passes with six or more walking: " NR ", median " v[int((NR+1)/2)] " us, 99 of 100 " v[int(NR*0.99)] ", longest " v[NR]}'
+          echo "== LOG up"; grep -avE "^start-up|^walk points|DBGT|DBGM" four.log | cut -c1-700 | sed "s/^/up /" | tail -20000
+          [ "$(grep -ac "ROW" four.log)" = "$(grep -c . /tmp/seeds6.rows)" ]
+  units:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB units"
+          cd v2
+          red=0
+          cargo test -p sim --test room_way --locked -- --nocapture > sim.log 2>&1 || red=1
+          grep -aE "^error|^warning: unused|^test |test result|panicked|posts are met|poses tried" sim.log | cut -c1-300
+          cargo test -p worldd --lib --locked -- assembly:: route:: steps:: lies_there:: backs_out:: > lib.log 2>&1 || red=1
+          grep -aE "^error|FAILED|failed|test result|panicked" -A6 lib.log | cut -c1-300 | head -80
+          [ $red = 0 ]
