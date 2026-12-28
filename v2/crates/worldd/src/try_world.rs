@@ -40,7 +40,9 @@ const ON_MOST: i64 = 10 * 60 * 20;
 const CHANGES_MOST: usize = 120;
 
 pub fn run(args: &[String]) -> i32 {
-    bounds(args.get(2).and_then(|m| m.parse().ok()));
+    if !bounds(args.get(2).and_then(|m| m.parse().ok())) {
+        return 1;
+    }
     let mut input = Vec::new();
     let told = match std::io::stdin().lock().read_to_end(&mut input) {
         Ok(_) => tried(&input),
@@ -57,8 +59,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// This process's own bounds: `memory` bytes, the processor time a try may take, behind the world's clock in the
-/// machine's order, and no longer than the thread that started it.
-fn bounds(memory: Option<u64>) {
+/// machine's order, and no longer than the thread that started it. False where its memory cannot be bound: it then does
+/// nothing, for the world's own group ends with a process that takes too much of it.
+#[must_use]
+fn bounds(memory: Option<u64>) -> bool {
     use rustix::process::{Resource, Rlimit, nice, setrlimit};
     let most = |n: u64| Rlimit {
         current: Some(n),
@@ -70,14 +74,13 @@ fn bounds(memory: Option<u64>) {
     #[cfg(target_os = "linux")]
     {
         // What it can write to counts, not what it maps to read.
-        if let Some(m) = memory {
-            let _ = setrlimit(Resource::Data, most(m));
-        }
+        let bound = memory.is_some_and(|m| setrlimit(Resource::Data, most(m)).is_ok());
         let kill = Some(rustix::process::Signal::KILL);
         let _ = rustix::process::set_parent_process_death_signal(kill);
+        bound
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = memory;
+    memory.is_some()
 }
 
 /// What the world gave, by its fields.

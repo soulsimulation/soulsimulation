@@ -33,10 +33,10 @@ const GATE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:gate", "owner":
       "effects": [{ "change": "set", "field": "open", "to": false, "event": "shut" }] } } }"#;
 
 /// One row of what came of a try: which act, its answer, and what changed.
-struct Tried {
+pub(super) struct Tried {
     act: Option<u64>,
     answer: Option<Got>,
-    changes: Vec<json::Value>,
+    pub(super) changes: Vec<json::Value>,
 }
 
 impl Tried {
@@ -47,7 +47,7 @@ impl Tried {
     }
 }
 
-fn rows(told: &Value) -> (Vec<Tried>, BTreeMap<u64, Value>) {
+pub(super) fn rows(told: &Value) -> (Vec<Tried>, BTreeMap<u64, Value>) {
     let Value::Map(f) = told else {
         panic!("a frame")
     };

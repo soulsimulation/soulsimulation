@@ -555,6 +555,8 @@ pub fn stood(parameters: &BTreeMap<u64, Value>) -> R<Option<Stood>> {
 /// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]): before which edit's `first`, or none
 /// for the newest.
 pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
+    // Asked of every edit: a batch is not read for it.
+    parameters.get(&KEPT)?;
     match asked(parameters) {
         Ok(Asked::Kept(before)) => Some(before),
         _ => None,
@@ -563,6 +565,7 @@ pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
 
 /// The acts the parameters ask to be tried, and how many times over, when they ask that ([`TRY`]).
 pub fn try_asked(parameters: &BTreeMap<u64, Value>) -> Option<(Vec<Vec<u8>>, u64)> {
+    parameters.get(&TRY)?;
     match asked(parameters) {
         Ok(Asked::Try(acts, again)) => Some((acts, again)),
         _ => None,

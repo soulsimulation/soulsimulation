@@ -1072,10 +1072,8 @@ fn in_use_text(
     tree: &Tree,
 ) -> String {
     let settled = slots.seated();
-    let soul = |b: Id| {
-        let s = replica::world_model::show(crate::acts::soul_of(tree, b));
-        format!("Soul {s}")
-    };
+    // By its body's id, as every refusal says it: who may not know who is there is told "somebody" (`closed::unsaid`).
+    let soul = |b: Id| format!("Soul {}", replica::world_model::show(b));
     let more = |n: usize| match n.saturating_sub(NAMED_MOST) {
         0 => String::new(),
         n => format!(" and {n} more"),

@@ -163,6 +163,8 @@ pub fn start(
             for ask in rx {
                 let copy = publisher.wait_for(ask.version, Duration::from_secs(1));
                 let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // Before anything is read for it: what this process takes to cut a copy counts too.
+                    let memory = room(crate::memory_room::left_at_its_highest())?;
                     let hides = replica::operator::acts(ask.actor).then_some(&*closed);
                     let read = match texts.take() {
                         Some(t) => t,
@@ -171,7 +173,7 @@ pub fn start(
                     let read = texts.insert(read);
                     let (input, left_out) = cut(copy.tree(), (&base, read), &entries, hides, &ask)?;
                     drop(copy);
-                    let mut told = run(&base.program, input)?;
+                    let mut told = run(&base.program, input, memory)?;
                     if let Value::Map(m) = &mut told {
                         m.insert(LEFT_OUT, Value::Uint(left_out));
                     }
@@ -219,9 +221,12 @@ pub fn cut(
     ask: &Ask,
 ) -> R<(Vec<u8>, u64)> {
     let id = about(&ask.acts)?;
-    let gone = || Refusal {
+    let gone = || {
+        Refusal {
         name: "try.no-thing",
-        detail: "the thing is not there to be tried".into(),
+        detail: "it isn't there, or somebody holds it, or it is shut away; put it down in the open first"
+            .into(),
+    }
     };
     let ground = tree.handle(base.ground).ok_or_else(gone)?;
     // The thing's own way up to the ground: the one that stands on it, with all it holds, is copied first.
@@ -274,7 +279,14 @@ pub fn cut(
             let kids = tree.children(h).unwrap_or(&[]).iter().rev();
             todo.extend(kids.filter(|c| !left_out(tree, base, hides, **c)));
         }
-        if taken.len() + all.len() > THINGS_MOST && !taken.is_empty() {
+        if taken.is_empty() && all.len() > THINGS_MOST {
+            let n = all.len();
+            return refused(
+                "try.too-much",
+                format!("it is one with {n} things, and a try copies {THINGS_MOST} at most"),
+            );
+        }
+        if taken.len() + all.len() > THINGS_MOST {
             too_many += all.len() as u64;
             continue;
         }
@@ -301,6 +313,11 @@ pub fn cut(
             };
             effects.extend(effect(node, vec![change]));
         }
+    }
+    if let Some(closed) = hides {
+        effects
+            .iter_mut()
+            .for_each(|e| without_kept(tree, closed, e));
     }
     for (k, e) in effects.iter_mut().enumerate() {
         e.envelope.sequence = k as u64;
@@ -353,6 +370,30 @@ fn left_out(tree: &Tree, base: &Base, hides: Option<&Closed>, h: Handle) -> bool
         || plain(kind) == base.body
         || base.activities.contains(kind)
         || hides.is_some_and(|c| c.hides(tree, n.id()))
+}
+
+/// Leaves out of what `e` makes the fields that its kind keeps to some, for an operator of the site: each is in the copy as
+/// if it had never been set.
+fn without_kept(tree: &Tree, closed: &Closed, e: &mut Effect) {
+    let Body::Changes(changes) = &mut e.body else {
+        return;
+    };
+    for c in changes {
+        let Change::Create {
+            node, kind, fields, ..
+        } = &mut c.change
+        else {
+            continue;
+        };
+        for n in closed.kept_from(tree, None, *node) {
+            fields.remove(&n);
+        }
+        if let Some(own) = defined::entry_named(tree, kind.as_str()) {
+            for n in replica::unnamed::kept_fields(&own) {
+                fields.remove(&n);
+            }
+        }
+    }
 }
 
 /// The change that makes the node at `h` as it stands.
@@ -435,35 +476,28 @@ fn effect(node: Id, changes: Vec<Change>) -> Option<Effect> {
     })
 }
 
-/// The memory a try may take now: half of what this process's group has left, [`MEMORY`] at most; none when that is
-/// less than a try needs. Where no group bounds it, [`MEMORY`].
-fn room() -> Option<u64> {
-    let read = |name: &str| -> Option<u64> {
-        let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-        let path = own.lines().find_map(|l| l.strip_prefix("0::"))?;
-        let file = format!("/sys/fs/cgroup{}/{name}", path.trim_end_matches('/'));
-        std::fs::read_to_string(file).ok()?.trim().parse().ok()
-    };
-    let most = match (read("memory.max"), read("memory.current")) {
-        (Some(max), Some(now)) => (max.saturating_sub(now) / 2).min(MEMORY),
-        _ => MEMORY,
-    };
-    (most >= MEMORY_LEAST).then_some(most)
-}
-
-/// Runs the child on `input` and reads its answer.
-#[allow(clippy::disallowed_methods)] // The bound is wall time on a child process; no world reads it (K7).
-fn run(program: &std::path::Path, input: Vec<u8>) -> R<Value> {
-    let Some(memory) = room() else {
-        return refused(
+/// The memory a try may take of the `left` bytes ([`crate::memory_room`]; none where nothing bounds this process): half of
+/// it, [`MEMORY`] at most. Refused when that is less than a try needs, for a child killed for memory ends the world's unit.
+fn room(left: Option<u64>) -> R<u64> {
+    let most = left.map_or(MEMORY, |n| (n / 2).min(MEMORY));
+    match most >= MEMORY_LEAST {
+        true => Ok(most),
+        false => refused(
             "try.busy",
             "the world has no memory to spare for a try now; ask again later",
-        );
-    };
+        ),
+    }
+}
+
+/// Runs the child on `input`, with `memory` bytes at most, and reads its answer.
+#[allow(clippy::disallowed_methods)] // The bound is wall time on a child process; no world reads it (K7).
+fn run(program: &std::path::Path, input: Vec<u8>, memory: u64) -> R<Value> {
     let began = Instant::now();
     let child = Command::new(program)
         .args(["try", &memory.to_string()])
         .env_clear()
+        // As the world's own unit has it: fewer threads' heaps, each of which counts.
+        .env("MALLOC_ARENA_MAX", "2")
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -506,5 +540,20 @@ fn run(program: &std::path::Path, input: Vec<u8>) -> R<Value> {
         ),
         None if in_time => refused("try.failed", "the try ended without an answer"),
         None => refused("try.too-long", format!("it took more than {LONGEST:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_try_takes_half_of_what_is_left_and_is_refused_where_that_is_too_little() {
+        let mb = |n: u64| n << 20;
+        assert_eq!(room(None).ok(), Some(MEMORY));
+        assert_eq!(room(Some(mb(8_000))).ok(), Some(MEMORY));
+        assert_eq!(room(Some(mb(1_000))).ok(), Some(mb(500)));
+        assert_eq!(room(Some(mb(512))).ok(), Some(MEMORY_LEAST));
+        assert_eq!(room(Some(mb(511))).unwrap_err().name, "try.busy");
     }
 }
