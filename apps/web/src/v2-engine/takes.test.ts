@@ -264,6 +264,8 @@ test('sit-ups in a run that gets up next end as the rise begins: never drawn on 
     assert.notEqual(activityAt(b, us(t)), 'situps', `activityAt at ${t}`);
   }
   assert.equal(at(6.3).activity, 'lie', 'it lies while the rise begins');
+  // and whoever opens the page just then is told the same end
+  assert.equal((at(6.3).state.gestureSpan as { end: number } | undefined)?.end, us(6));
   // another run's act goes on
   const other: Body = { ...b, gestures: [{ start: us(3), end: us(6.4), activity: 'situps', run: 'r2' }] };
   assert.equal(seatTake(other)(6.2).activity, 'situps');

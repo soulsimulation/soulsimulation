@@ -303,11 +303,20 @@ export function floatsDown(b: Body, t: number): { from: number; to?: number } | 
 /** By then it is up again, µs. */
 const RISEN_US = 2_000_000;
 
-/** The gesture playing at t. A move repeated for a while is recorded to the latest it can end, a whole move past its time, and only
- *  its run's end says where it stopped; one made lying is over as the same run gets up from the place, or it would go on on the ground beside it. */
-function playing(b: Pick<Body, 'gestures' | 'seatMoves'>, t: number): Gesture | null {
-  const g = gestureNow(b.gestures, t);
-  return g?.activity && LYING.has(g.activity) && b.seatMoves?.some((m) => m.kind === 'rise' && g.start < m.start && m.start <= t && (g.run === undefined || m.run === undefined || g.run === m.run)) ? null : g;
+/** The body's gestures as they are drawn, each ended where the body's own moves end it: a reach (`reachesCut`), and a move made lying as the
+ *  same run gets up from the place. A move repeated for a while is recorded to the latest it can end, a whole move past its time, and it
+ *  would go on on the ground beside the place. The same list when none is. */
+function drawnGestures(b: Pick<Body, 'gestures' | 'seatMoves'>): Body['gestures'] {
+  const list = reachesCut(b.gestures, b.seatMoves) as Body['gestures'], rises = b.seatMoves?.filter((m) => m.kind === 'rise');
+  if (!rises?.length || !list?.some((g) => g.activity && LYING.has(g.activity))) return list;
+  let cut = false;
+  const out = list.map((g) => {
+    const up = g.activity && LYING.has(g.activity) ? rises.find((m) => g.start < m.start && m.start < g.end && (g.run === undefined || m.run === undefined || g.run === m.run)) : undefined;
+    if (!up) return g;
+    cut = true;
+    return { ...g, end: up.start };
+  });
+  return cut ? out : list;
 }
 
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
@@ -319,7 +328,7 @@ export function activityAt(b: Body, t: number): string {
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
   const seat = seatNow(b, t), rest = groundRest(b, t, !!seat), posture = postureOf(seat) ?? restPosture(rest);
-  const drawn = inPosture(posture, playing(b, t)?.activity) ?? rest ?? 'idle';
+  const drawn = inPosture(posture, gestureNow(drawnGestures(b), t)?.activity) ?? rest ?? 'idle';
   return posture && !(drawn in DOING) ? posture : drawn;
 }
 
@@ -687,7 +696,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = carryHeadings();
   for (const body of bodies) {
-    const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
+    const gestures = drawnGestures(body), b = gestures === body.gestures ? body : { ...body, gestures };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
     const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs, frame.drawnTo), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
@@ -723,7 +732,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // held hand is the old renderer's hand hold with it. An aimed gesture at a thing (B1) turns the standing body
       // toward where its target stood, unless a declared standing slot owns its front. The drawing turns; the body
       // in the world does not. A fixed slot front alone does not establish target-directed arm depiction.
-      const g = walking && !reaching ? null : playing(b, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
+      const g = walking && !reaching ? null : gestureNow(b.gestures, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
       const op = other ? positionAt(other.samples, t) : null;
       const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !g.hold && !seatHere ? [g.toward[0], g.toward[1]] : null;
       // #11302: who sits keeps the way their seat faces: their trunk and head turn to whom their act is aimed at (`aside`, activity-poses.ts)
