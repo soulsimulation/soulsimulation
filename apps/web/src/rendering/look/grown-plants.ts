@@ -61,6 +61,8 @@ class Scattered {
     }
     return out;
   }
+  /** Are all parts still those it saw? Cheap: numbers are compared, nothing is made. */
+  still(world: THREE.Object3D): boolean { for (const thing of world.children) { const had = this.known.get(thing); if (!had || !this.same(thing, had.ids)) return false; } return true; }
   /** The very same parts, not only as many: a thing that is drawn anew is taken down and put back in one go. */
   private same(thing: THREE.Object3D, ids: readonly number[]) {
     let n = 0; for (const c of thing.children) if (c.id !== ids[n++]) return false;
@@ -340,9 +342,10 @@ const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, plain: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null; const sight = new Sight();
-  /** What is scattered is asked for again now and then: the world's things come and go one by one. */
-  let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; plain?.dispose(); plain = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = undefined; };
+  /** What is scattered is asked for again now and then, and at once when parts came or went: a wood that comes to rest in the
+   *  next picture is drawn from a shared mesh, which is covered already. */
+  let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined, around: THREE.Object3D | undefined;
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; plain?.dispose(); plain = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = around = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -382,8 +385,8 @@ export function grownPlants(): LookFrame {
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
       const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
-      if (--due < 0 || fresh || seen !== instancer.revision) {
-        due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
+      if (--due < 0 || fresh || seen !== instancer.revision || (around && scattered && !scattered.still(around))) {
+        due = 20; const world = around = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
         shared = world?.children.find((o) => o.name === 'scatter pools');
         if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) { instancer.revision++; due = 0; } }   // it may be moving still: looked at again in the next picture
       }

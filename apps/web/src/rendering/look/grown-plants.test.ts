@@ -142,6 +142,21 @@ void test('a scattered thing that came to rest is drawn from the shared pools: n
   } finally { delete (kind as { also?: unknown }).also; }
 });
 
+void test('woods that come at rest, and are drawn from the shared pools in the next picture, are never gone', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), leaf = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
+  const wood = (id: string, n: number) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(leaf, bark, n); f.name = id; m.name = 'scatter:made-up'; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
+  const published = () => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.geometry === leaf) n += copies(m); }); return n; }, grown = () => v.drawn()!.instanceCount / 2 - 1;
+  world.name = 'entity-world'; v.scene.add(world.add(things, pools.group)); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    pools.add('first', wood('first', 5)); pools.updateBounds(); v.run(); v.run(); assert.deepEqual([published(), grown()], [0, 5]);
+    for (let wait = 0; wait < 23; wait++) {   // whenever the scene was last asked
+      for (let i = 0; i < wait; i++) v.run(); const had = grown(), two = [wood(`a${wait}`, 3), wood(`b${wait}`, 4)];
+      for (let i = 0; i < 4; i++) { if (i === 1) { two.forEach((w) => pools.add(w.name, w)); pools.updateBounds(); } v.run(); assert.equal(published() + grown(), had + 7, `picture ${i}, ${wait} after the last`); }
+    }
+    v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
 void test('a plant that is only scattered brings its shapes: no kind of its name stands there, it is one draw, and not on a phone', () => {
   const v = view(0), world = new THREE.Group(), thing = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 30), all = () => v.instancer.group.children.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[];
   world.name = 'entity-world'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 30; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10)); const more = many.clone(); more.count = 2; thing.name = 'scatter wood'; v.scene.add(world.add(thing.add(many, more)));   // one drawing in two meshes
