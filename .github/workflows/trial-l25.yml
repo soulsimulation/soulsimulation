@@ -80,3 +80,31 @@ jobs:
           node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -2
           cd v2; EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked -p worldd --test eden -- --ignored --nocapture a_soul_boards_the a_soul_rows_the a_soul_sails_a i8906_a every_punt_lies p1_a_soul p2_ --test-threads=2 > out.txt 2>&1 || r=$?
           grep -E "^test |^error|panicked|test result" out.txt | cut -c1-300; [ -z "${r:-}" ] || { tail -60 out.txt | cut -c1-400; exit "$r"; }
+      - name: The ways of Eden's boats, with their berths of today and with those of 11181
+        if: ${{ !cancelled() && matrix.part == 'eden' }}
+        run: |
+          python3 - "$RUNNER_TEMP/eden.json" "$RUNNER_TEMP/berths.json" <<'P'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          put = {'land-west-lake-rowboat': (-130400, 36600), 'land-canal-canoe-north': (134750, None), 'land-canal-boat-south': (134500, None), 'harbour-motorboat': (6100, 169500), 'harbour-rowing-boat-1': (13750, 169500), 'harbour-rowing-boat-2': (58250, 177500), 'canal-rowing-boat': (138250, None), 'park-pond-rowing-boat': (-16800, 112000)}
+          for t in d['things']:
+              if t.get('name') in put:
+                  x, z = put.pop(t['name'])
+                  t['pose'][0], t['pose'][2] = x, t['pose'][2] if z is None else z
+                  for k in (0, 2): t['world'][k] = t['pose'][k]
+          assert not put, put
+          json.dump(d, open(sys.argv[2], 'w'))
+          P
+          cd v2; bad=0
+          for f in eden berths; do
+            echo "berths: $f"; r=0
+            EDEN_FACTS="$RUNNER_TEMP/$f.json" cargo test --locked -p worldd --test punts -- --ignored --nocapture eden_boats > out.txt 2>&1 || r=$?
+            grep -E "^error|panicked|test result|^trip|^\[|^eden:(canoe|narrow|rowing_boat)" out.txt | cut -c1-420; [ "$r" = 0 ] || bad=$r
+          done
+          exit "$bad"
+      - name: A lap of Eden's rounds, and what a look takes
+        if: ${{ !cancelled() && matrix.part == 'eden' }}
+        working-directory: v2
+        run: |
+          r=0; EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --release --locked -p worldd --test punts -- --ignored --nocapture eden_rounds > out.txt 2>&1 || r=$?
+          grep -vE "^ *(Compiling|Downloaded|Downloading)" out.txt | tail -80 | cut -c1-400; exit "$r"
