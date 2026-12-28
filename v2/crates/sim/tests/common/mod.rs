@@ -68,6 +68,48 @@ pub fn land(pieces: &[Piece], (from, to): (i64, i64), wide: i64) -> String {
     .replace("COUNT", &floors.len().to_string())
 }
 
+/// A hall 6 m square on the flat open ground, walls round it, with no other ways in and out than `doors`: open doorways in
+/// its south wall, at z = 3 m to 3.1 m, each with where its middle is along x and how wide it is, mm, from west to east.
+pub fn hall(doors: &[(i64, i64)]) -> String {
+    let (mut wall, mut openings, mut from) = (Vec::new(), Vec::new(), -3_000);
+    for (k, &(x, wide)) in doors.iter().enumerate() {
+        wall.push((from, x - wide / 2));
+        from = x + wide / 2;
+        openings.push(format!(
+            r#"{{"id": "door-{k}", "kind": "door", "at": [{x}, 3050], "yaw": 0, "width": {wide}, "height": 2100, "sill": 0,
+                "level": 0, "from": "hall", "fromWall": true, "state": "always", "inRoom": [0, {x}, 3050, 0]}}"#
+        ));
+    }
+    wall.push((from, 3_000));
+    let south: Vec<String> = (wall.iter())
+        .map(|(a, b)| format!("[{}, 3050, {}, 50, 0, 0, 2400, 5, 0]", (a + b) / 2, (b - a) / 2))
+        .collect();
+    r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"}],
+  "things": [
+    {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+     "floors": [{"level": 0, "y": 0, "polygon": [[-3000, -3000], [3000, -3000], [3000, 3000], [-3000, 3000]]}],
+     "rooms": [{"id": "hall", "name": "Hall", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                "polygon": [[-3000, -3000], [3000, -3000], [3000, 3000], [-3000, 3000]]}],
+     "openings": [OPENINGS],
+     "solids": [SOUTH,
+                [-3050, 0, 50, 3100, 0, 0, 2400, 5, 0], [3050, 0, 50, 3100, 0, 0, 2400, 5, 0],
+                [0, -3050, 3000, 50, 0, 0, 2400, 5, 0]]}
+  ],
+  "doors": [],
+  "places": [],
+  "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAECAw=="}]},
+  "bake": {"things": 1, "doors": 0, "rooms": 1, "floors": 1, "floor surfaces": 1, "solids": SOLIDS, "slots": 0, "windows": 0, "doorways": DOORWAYS},
+  "byRef": {"core-hall@1": 1}
+}"#
+    .replace("OPENINGS", &openings.join(", "))
+    .replace("SOUTH", &south.join(", "))
+    .replace("SOLIDS", &(south.len() + 3).to_string())
+    .replace("DOORWAYS", &doors.len().to_string())
+}
+
 /// A loaded world as a town, with a door writer whose header names `fixture`, and its named nodes.
 pub fn town_of(im: Import, fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
     town_read(im, fixture, None)

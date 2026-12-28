@@ -30,23 +30,29 @@ fn off(e: &End, s: i64, along: i64, out: i64) -> Vec3 {
     )
 }
 
-/// A town with a way out of something onto the open ground: a doorway of the test world, or the front edge of a low deck
-/// `wide` mm across, a step as a dome's floor has.
-fn town(deck: Option<i64>) -> Town {
-    let mut t = match deck {
-        None => common::town(b"souls/sleeper-test/1").0,
-        Some(wide) => {
+/// What has a way out onto the open ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Of {
+    /// The test world's houses: each has more than one doorway.
+    House,
+    /// A hall with one doorway so wide, mm, and no other way.
+    Hall(i64),
+    /// A low deck so wide, mm: over its front edge, a step as a dome's floor has, and over its sides.
+    Deck(i64),
+}
+
+fn town(of: Of) -> Town {
+    let read = |text: &str, fixture: &[u8]| town_of(import_eden::load(text).expect("loads"), fixture).0;
+    let mut t = match of {
+        Of::House => common::town(b"souls/sleeper-test/1").0,
+        Of::Hall(wide) => read(&common::hall(&[(0, wide)]), b"souls/sleeper-test/3"),
+        Of::Deck(wide) => {
             let half = wide / 2;
             let pieces = [
                 (240, 0, 3_000, -half, half),
                 (120, 3_000, 8_000, -half, half),
             ];
-            let text = land(&pieces, (0, 8_000), wide);
-            town_of(
-                import_eden::load(&text).expect("loads"),
-                b"souls/sleeper-test/2",
-            )
-            .0
+            read(&land(&pieces, (0, 8_000), wide), b"souls/sleeper-test/2")
         }
     };
     t.prepare_classes([Size::Medium]).unwrap();
@@ -156,12 +162,13 @@ struct Went {
     landed: i64,
 }
 
-/// Everybody of `group` walks out of the town `deck` has by its way out `wide` µm across to a point 4 m before it, one
+/// Everybody of `group` walks out of what `of` has by its way out `wide` µm across to a point 4 m before it, one
 /// after another, from spots of a grid within 2 m of it inside, past each of `beds`. Whoever sleeps lies where it lay.
-fn walks_out((deck, wide): (Option<i64>, i64), beds: &[Bed], group: &[Build]) -> Vec<Went> {
-    let mut t = town(deck);
+fn walks_out((of, wide): (Of, i64), beds: &[Bed], group: &[Build]) -> Vec<Went> {
+    let mut t = town(of);
     // Of a deck, its front edge.
-    let ahead = |e: &End| deck.is_none() || e.middle().x > 8_000_000;
+    let deck = matches!(of, Of::Deck(_));
+    let ahead = |e: &End| !deck || e.middle().x > 8_000_000;
     let (l, out, inn) = (doorways(&t).into_iter())
         .find(|(l, out, _)| l.width == wide && ahead(out))
         .expect("such a way out");
@@ -178,7 +185,7 @@ fn walks_out((deck, wide): (Option<i64>, i64), beds: &[Bed], group: &[Build]) ->
     let mut side = |e: &End, far: i64, away: bool| {
         [1, -1].into_iter().find(|&s| {
             let at = off(e, s, 0, far);
-            let right = deck.is_none() || (at.x > e.middle().x) == away;
+            let right = !deck || (at.x > e.middle().x) == away;
             let mut c = Runner::new(TICK);
             let there = (e.floor, at, Quat::IDENTITY);
             right && put((&mut t, &mut c), (id(9), LEGS), there).is_some()
@@ -285,8 +292,8 @@ fn walks_out((deck, wide): (Option<i64>, i64), beds: &[Bed], group: &[Build]) ->
     went
 }
 
-const STEP: (Option<i64>, i64) = (Some(3_200), 3_200_000);
-const DOOR: (Option<i64>, i64) = (None, 2_400_000);
+const STEP: (Of, i64) = (Of::Deck(3_200), 3_200_000);
+const DOOR: (Of, i64) = (Of::House, 2_400_000);
 
 /// All of `went` are out within `most` µs, and none came to stand outside where whoever sleeps there is.
 fn all_out(went: &[Went], most: i64) {
@@ -348,8 +355,8 @@ fn i11528_three_leave_one_after_another_past_one_asleep() {
 #[test]
 fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
     let (mut asked, mut none, mut far) = (0, 0, 0);
-    for deck in [None, Some(1_200)] {
-        let mut t = town(deck);
+    for of in [Of::House, Of::Hall(900), Of::Hall(1_200), Of::Deck(3_200)] {
+        let mut t = town(of);
         for (l, out, inn) in doorways(&t) {
             for (e, s, at) in [out, inn].into_iter().flat_map(|e| {
                 [1, -1].into_iter().flat_map(move |s| {
@@ -387,37 +394,52 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
         }
     }
     println!("#11528 led off: {asked} asked, {none} have no place, the farthest goes {far}");
-    assert!(asked > 40 && none * 10 < asked, "{none} of {asked}");
+    assert!(asked > 60 && none * 10 < asked, "{none} of {asked}");
 }
 
-/// Where nobody fits past whoever sleeps there, a walk ends as soon as it has stood still for 3 s, and says who is in the
-/// way and what else to do, not to ask them. One who only stands there is stepped aside, as before.
+/// Where nobody fits past whoever sleeps there and there is no other way, a walk ends as soon as it has stood still for 3 s,
+/// and says who is in the way and what else to do, not to ask them. With another way it goes round by that one. One who only
+/// stands there is stepped aside, as before.
 #[test]
-fn i11528_with_no_room_beside_one_asleep_a_walk_says_so_at_once() {
-    let mut walks = 0;
-    for way in [(None, 900_000), (Some(1_200), 1_200_000)] {
+fn i11528_with_no_room_beside_one_asleep_a_walk_goes_round_or_says_so_at_once() {
+    let (mut said, mut round, mut stepped) = (0, 0, 0);
+    let (house, deck) = ((Of::House, 900_000), (Of::Deck(1_200), 1_200_000));
+    for (way, only) in [
+        ((Of::Hall(900), 900_000), true),
+        ((Of::Hall(1_200), 1_200_000), true),
+        (house, false),
+        (deck, false),
+    ] {
         let mut beds = beds(LEGS, &BEFORE);
         for w in walks_out(way, &beds, &[LEGS]) {
-            let said = w.how.expect_err(&w.of);
-            assert!(said.starts_with("goal-unreachable: somebody lies at the "));
-            assert!(said.ends_with(LIES_NEXT), "{said}");
-            assert!(w.after < 7_000_000, "{}: {}", w.of, w.after);
-            walks += 1;
+            match w.how {
+                Err(why) if only => {
+                    assert!(why.starts_with("goal-unreachable: somebody lies at the "));
+                    assert!(why.ends_with(LIES_NEXT), "{why}");
+                    assert!(w.after < 7_000_000, "{}: {}", w.of, w.after);
+                    said += 1;
+                }
+                Ok(()) if !only => {
+                    assert!(w.after < 45_000_000, "{}: {}", w.of, w.after);
+                    round += 1;
+                }
+                how => panic!("{}: {how:?} after {}", w.of, w.after),
+            }
         }
         for b in &mut beds {
             b.sleeps = false;
         }
         for w in walks_out(way, &beds, &[LEGS]) {
             assert_eq!(w.how, Ok(()), "{}, {}", w.of, w.after);
-            walks += 1;
+            stepped += 1;
         }
     }
-    println!("#11528 no room: {walks} walks");
-    assert!(walks > 60, "{walks}");
+    println!("#11528 no room: {said} say so, {round} go round, {stepped} stepped aside for");
+    assert!(said > 60 && round > 60 && stepped > 120);
 }
 
-/// Between the two, where a body fits past one who lies to one side but hardly past one in the middle: a walk is out, or
-/// ends at once with who is in the way. Of two together at least one is told so, and the other may end behind them. None
+/// Between the two, where a body fits past one who lies to one side but hardly past one in the middle: a walk is out, over
+/// another edge if need be, or ends at once with who is in the way. Of two together at least one is told so, and the other may end behind them. None
 /// waits before the way out for words that name nobody.
 #[test]
 fn i11528_at_a_way_out_of_middling_width_a_walk_is_out_or_says_so() {
@@ -431,7 +453,7 @@ fn i11528_at_a_way_out_of_middling_width_a_walk_is_out_or_says_so() {
     let mut bad = Vec::new();
     for wide in [1_400, 1_600, 1_800, 2_000] {
         for group in [vec![LEGS], vec![FLOATING], vec![LEGS, FLOATING]] {
-            let went = walks_out((Some(wide), wide * 1_000), &beds(LEGS, &at), &group);
+            let went = walks_out((Of::Deck(wide), wide * 1_000), &beds(LEGS, &at), &group);
             let out = went.iter().filter(|w| w.how.is_ok()).count();
             let of = group.len();
             println!(
@@ -441,7 +463,8 @@ fn i11528_at_a_way_out_of_middling_width_a_walk_is_out_or_says_so() {
             let told = |w: &Went| matches!(&w.how, Err(said) if said.ends_with(LIES_NEXT));
             for run in went.chunks(of) {
                 let right = run.iter().all(|w| w.how.is_ok()) || run.iter().any(told);
-                if !right || (of == 1 && run[0].after > 7_000_000) {
+                let most = if run[0].how.is_ok() { 14_000_000 } else { 7_000_000 };
+                if !right || (of == 1 && run[0].after > most) {
                     bad.extend(
                         run.iter()
                             .map(|w| format!("{}: {:?} after {}", w.of, w.how, w.after)),
