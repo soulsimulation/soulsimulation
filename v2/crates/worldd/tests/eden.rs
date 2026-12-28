@@ -2824,15 +2824,40 @@ fn registered() -> (
 }
 
 /// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
-/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the eight at a pier, at the steps or at a bank.
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the
+/// eight at a pier, at the steps or at a bank. A place is judged only by its thing's sides, so none of them may lack them.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 fn i11181_edens_moored_boats_lie_within_a_step() {
+    use replica::rules::json::Value as Json;
     let (mut town, places, names) = registered();
-    let own: Vec<_> = places
-        .iter()
-        .map(|p| worldd::places::footprint(&town.tree, p.thing, p.floor))
-        .collect();
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let said: BTreeMap<&str, &Json> = found.iter().map(|(k, e)| (k.as_str(), e)).collect();
+    let (mut own, mut boards) = (Vec::new(), BTreeMap::new());
+    for p in &places {
+        let node = town.tree.node(town.tree.handle(p.thing).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
+        let boxes = worldd::places::footprint(&town.tree, p.thing, p.floor);
+        own.push(match said.get(entry) {
+            Some(e) => worldd::places::sides(&town.tree, e, p.thing, p.floor),
+            None => boxes.clone(),
+        });
+        let slots = said.get(entry).and_then(|e| e.get("slots")?.obj());
+        if slots.is_some_and(|s| s.iter().any(|(_, s)| s.get("board_mm").is_some())) {
+            boards.insert(p.thing, (entry.to_owned(), boxes.len(), own.last().unwrap().len()));
+        }
+    }
+    // What is boarded, by its entry: how many, how many of them have no boxes of their own, how many no sides at all.
+    let mut count: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
+    for (entry, boxes, sides) in boards.values() {
+        let n = count.entry(entry).or_default();
+        n[0] += 1;
+        n[1] += usize::from(*boxes == 0);
+        n[2] += usize::from(*sides == 0);
+    }
+    println!("boarded: all, without boxes, without sides: {count:?}");
     let view = town.view();
     // The nearest place of each thing: its gap where that is wider than a step.
     let mut gaps: BTreeMap<Id, Option<sim::slots::Apart>> = BTreeMap::new();
@@ -2871,6 +2896,8 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
     ] {
         let today = facts_id_or(&facts_path(), boat);
         let (thing, _) = names.iter().find(|(_, n)| **n == today).expect(boat);
+        let (_, _, sides) = boards.get(thing).expect(boat);
+        assert!(*sides > 0, "{boat} has no sides to judge it by");
         assert_eq!(gaps.get(thing), Some(&None), "{boat} lies within a step");
     }
 }
