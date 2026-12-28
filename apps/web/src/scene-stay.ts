@@ -46,6 +46,10 @@ const TALK = 30;
 const NEARER = 25;
 /** Who stands takes less of the picture's height than this: small. */
 const SMALL = .5;
+/** Who tells the others something is seen from the front from here on (1: straight on), and what that is worth to the first picture, if of
+ *  three nobody else shows only a back, of four one, of five two: more than two half turned faces and a back are above one face and two
+ *  cheeks (.4). When a side follows another it counts for nothing: there two who talk keep theirs. */
+const FRONT = .8, FRONTAL = .55;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
 /** A scene's row while only the number of scenes is shown. */
@@ -75,7 +79,7 @@ const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
     return Math.max(Math.atan((Math.tan(round) + .4 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
 };
 /** The camera's place in a room: since when, who was there and whom it is of, how many it showed and what it was worth then; when it was last judged, since when it is worse. `turn`: where it looked and where its people's middle was when it was chosen, and how fast it turns now (m/s; null: it stands); `was`, `goes`: where that middle was a picture ago and how fast it goes, evened out. */
-type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** Since when nobody of them is left in the room. */ empty?: number | null; /** When another side of them was last looked for, and where the camera stood before. */ sideAt: number; before: V3 | null; /** The slow way nearer it went, where they have no other side. */ goes?: { from: V3; to: V3; at: number }; /** When a better one was last looked for because it shows only some of them. */ all: number };
+type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** Since when nobody of them is there. */ empty?: number | null; /** When another side of them was last looked for, and where the camera stood before. */ sideAt: number; before: V3 | null; /** The slow way nearer it went, where they have no other side. */ goes?: { from: V3; to: V3; at: number }; /** When a better one was last looked for because it shows only some of them. */ all: number };
 type Judged = { seen: number; worth: number };
 type Found = { pose: CameraPose; of: string[]; seen: number; worth: number } | null;
 /** A search under way: in which room, for whom, and what the place on screen was worth when it began. */
@@ -339,8 +343,9 @@ export class SceneStay {
     const left = (p: V3, a: string, b: string) => { const x = this.frame[a].p, y = this.frame[b].p; return (x[0] - p[0]) * (y[2] - p[2]) - (x[2] - p[2]) * (y[0] - p[0]) > 0; };
     const kept = (v: CameraPose) => { const p = v.position as V3; return (pair.every((x, i) => !i || left(p, pair[i - 1], x) === left(from, pair[i - 1], x)) ? SIDES : 0) - (other?.at.before && near(p, other.at.before) ? BEFORE : 0); };
     const speaker = this.speaker(of), teller = this.teller(of), shows = (v: CameraPose, x: string | undefined) => !!x && turned(this.frame[x], v.position as V3) > .2;
+    const front = (v: CameraPose) => { const t = of.map(x => turned(this.frame[x], v.position as V3)); return !!teller && t[of.indexOf(teller)] > FRONT && t.filter(x => x <= -.35).length <= Math.max(0, of.length - 3) && this.judge(v, [teller], aspect, false).seen ? FRONTAL : 0; }; // (and in the picture)
     // (the face of who tells before those of all who listen, but nobody hidden for it)
-    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 : 0);
+    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 + (other ? 0 : front(v)) : 0);
     const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 - told(v) : -told(v), worse = (v: CameraPose) => small(v) - (other ? kept(v) : 0);
     const all = (yield* this.places(room, of, aspect)).filter(v => !other || !near(v.position as V3, from)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - worse(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;
@@ -386,6 +391,7 @@ export class SceneStay {
     const within = (room: number) => room === OPEN ? still.length > 1 ? still : [] : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (still.length > 1 ? OPEN : 0);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : first()) || on.search.ids.some(id => !frame[id]))) on.search = null;
+    if (was && was.empty != null && within(was.room).length) was.empty = null; // (seen at every picture: who steps again and again isn't gone)
     if (!on.search && (!was || now - was.judged >= wait)) {
       let room = was?.room ?? first(), ids = within(room);
       let is: Judged = { seen: 0, worth: 0 }, search = !was, back = 1, partly = false, side = false;
@@ -398,8 +404,9 @@ export class SceneStay {
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
-        // (nobody of them is left in the room: nothing to wait for there, but not for a step out and back in: it counts from when the last one went)
-        if (ids.length || room === OPEN) was.empty = null; else { was.empty ??= now; search = now - was.empty >= HOLD.lost; }
+        // (nobody of them is here, or stands: all take a step at once, say. That counts by itself, or a picture that was worse before is given up for it at once. In a room there is nothing to
+        // wait for once they are gone, but for a step out and back in)
+        if (!ids.length) { was.empty ??= now; search = now - was.empty >= (room === OPEN ? WORSE : HOLD.lost); }
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         // (#11512: its time is up: another side of the same people, not in the middle of a line or a throw)
