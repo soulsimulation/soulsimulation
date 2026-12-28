@@ -88,6 +88,13 @@ pub trait Reach {
         point: &Name,
     ) -> Option<i64>;
 
+    /// #11715: how far `target` truly is when it is near enough to touch, but on another floor that no doorway or stair
+    /// joins to the body's there: a hand or a foot does not reach it ([`Reach::distance`] is beyond every touch for
+    /// them), an aim may. `None` otherwise.
+    fn apart(&self, _body: Id, _target: Id, _point: &Name) -> Option<i64> {
+        None
+    }
+
     /// The named tip of the tool `body` holds in `limb`, if it holds one (B4, #2739). A move that reaches with the
     /// hand ([`Effector::Held`]) then reaches from that tip: a held tool lengthens the hand. The N lane answers it.
     fn tip(&self, _body: Id, _limb: &Name) -> Option<Name> {
@@ -270,7 +277,11 @@ fn measure(
         return Ok(None);
     }
     let (name, reach) = (mv.name.as_str(), mv.reach / 1000);
-    let mm = d.saturating_add(999) / 1000;
+    let apart = match mv.effector {
+        Effector::Aim => None,
+        _ => geo.apart(body, target, &mv.contact),
+    };
+    let mm = apart.unwrap_or(d).saturating_add(999) / 1000;
     let aimed = geo.aimed(body, &mv.contact);
     let at_arg = mv.contact.as_str() == crate::reach::AT_ARG;
     // #5063: the thing an aimed move looks at, unless the world does not name it (in a closed container).
@@ -326,7 +337,12 @@ fn measure(
             refuse(code, words)
         }
         None => {
-            let words = format!("{name}: {about}{}", next());
+            // Near enough, but for the wall or the storey between.
+            let between = match thing.and(apart) {
+                Some(_) => ", but on another floor with no doorway or stair between",
+                None => "",
+            };
+            let words = format!("{name}: {about}{between}{}", next());
             refuse(code, words)
         }
     }

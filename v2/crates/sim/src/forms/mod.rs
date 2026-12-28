@@ -233,6 +233,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
         self.inner.tip(body, limb)
     }
 
+    fn apart(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+        self.inner.apart(body, target, point)
+    }
+
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.inner.seen(body, thing)
     }

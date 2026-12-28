@@ -243,6 +243,10 @@ impl<G: Reach> Reach for Own<'_, G> {
         }
     }
 
+    fn apart(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+        self.geo.apart(body, target, point)
+    }
+
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.geo.seen(body, thing)
     }

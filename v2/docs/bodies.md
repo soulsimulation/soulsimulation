@@ -309,7 +309,8 @@ move at a thing the body holds (a `consume`), a move from a held tool's tip and 
 (`HeldPoint`) are not steered, and a hand an activity holds (a crew's carry) stays the activity's. An aimed move has no contact, and its reach is the
 target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). The two ends of a
 distance are always read in one frame (#11715): the body's floor's when that floor reaches the thing, else the
-world's, with every turn and course on the way up. Every other move touches, and its reach
+world's, with every turn and course on the way up. A touch at what stands on another floor counts only where a
+doorway or stair joins the two there; past a shut wall or a storey it is refused with the true distance. Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
 the body sees is made from afar (#5063): the geometry's `Reach::seen` says so (worldd: the thing stands on the floor

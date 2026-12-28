@@ -6583,3 +6583,158 @@ fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
     }
     assert!(wrong.is_empty(), "measured wrong: {wrong:?}");
 }
+
+/// #11715 (review): with every distance true, a hand still does not go through a wall. In the synthetic world's building
+/// (60 m from the origin, turned 33°) one stands inside by the front wall, 1.9 m along it from the door. A bell on the
+/// open ground 0.15 m past the wall's outer face, and a Soul there, are 0.67 m away: an aim is told so, a hand, a foot
+/// and a body are not within reach, and the true distance is kept for the words. Through the doorway a bell and a Soul
+/// as near are reached. From the ground it is the same the other way.
+#[test]
+fn i11715_a_touch_goes_to_another_floor_only_through_a_doorway() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Pose, Support};
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let nodes = imported.nodes;
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let door = nodes["door-building-front"];
+    let header = import_eden::header(nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let kind = tree
+        .node(tree.handle(nodes["yard-beam-1"]).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    // In the door's frame the room is behind it, +z, and its wall is 0.2 m thick.
+    let (inside, past) = (420_000, -250_000);
+    let into = |tree: &Tree, x: i64, z: i64, to: Id| {
+        crate::swing::into_frame(tree, door, Vec3::new(x, 0, z), to).unwrap()
+    };
+    let id = |n: u64| Id::new(Scope([0xce; 16]), n).unwrap();
+    let pose = |node: Id, position: Vec3| Pose {
+        frame: Frame { node, slot: None },
+        position,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: node,
+            height: 0,
+        },
+    };
+    let (wall, way) = (1_900_000, 0);
+    let next = tree.to_state().next;
+    let bells: Vec<Value> = [(11, wall), (12, way)]
+        .into_iter()
+        .enumerate()
+        .map(|(k, (n, x))| {
+            let at = into(&tree, x, past, ground);
+            Effect {
+                envelope: Envelope {
+                    sequence: next + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node: id(n),
+                        kind: kind.clone(),
+                        pose: pose(ground, Vec3::new(at.x, 1_000_000, at.z)),
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        })
+        .collect();
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(bells)),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the bells hung");
+    let standing = |n: u64, node: Id, x: i64, z: i64| {
+        let at = into(&tree, x, z, node);
+        let me = Moved {
+            height_mm: Build::STANDARD.height_mm,
+            id: id(n),
+            pose: pose(node, Vec3::new(at.x, 0, at.z)),
+            linear: Vec3::ZERO,
+            piece: 0,
+            tri: 0,
+        };
+        (id(n), me)
+    };
+    let bodies = BTreeMap::from([
+        standing(1, floor, wall, inside),
+        standing(2, floor, way, inside),
+        standing(3, ground, wall, past),
+        standing(4, ground, way, past),
+    ]);
+    let mut town =
+        Town::new(tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let split = town.split(1);
+    let kinds = Json::Obj(Vec::new());
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(bodies.clone()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        closed: closed_of(&kinds),
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: Default::default(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        now: 0,
+        map: Arc::new(Versions::default()),
+    };
+    let p = Name::new("p").unwrap();
+    let truly = inside - past;
+    let mut wrong = Vec::new();
+    for (what, body, target, joined) in [
+        ("the bell past the wall", 1, 11, false),
+        ("the Soul past the wall", 1, 3, false),
+        ("from outside, the Soul past the wall", 3, 1, false),
+        ("the bell through the doorway", 2, 12, true),
+        ("the Soul through the doorway", 2, 4, true),
+        ("from outside, the Soul through the doorway", 4, 2, true),
+    ] {
+        let to = |e: &Effector| sight.distance(id(body), e, None, id(target), &p).unwrap();
+        let (aim, apart) = (to(&Effector::Aim), sight.apart(id(body), id(target), &p));
+        let touches = [&Effector::Held, &Effector::Body].map(to);
+        println!("#11715 {what}: an aim {aim} µm, touches {touches:?}, apart {apart:?}");
+        let right = (aim - truly).abs() < 10_000
+            && touches.iter().all(|&d| match joined {
+                true => d == aim,
+                false => d > REACH_MOST,
+            })
+            && apart == (!joined).then_some(aim);
+        if !right {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "wrong: {wrong:?}");
+}
