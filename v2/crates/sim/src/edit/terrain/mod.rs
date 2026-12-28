@@ -506,6 +506,8 @@ pub fn guard(
                     format!("{} stands where the ground changes", show(id)),
                 ));
             }
+            // A Soul moves by itself: where it stands is the judge's to say ([`UNDER_SOUL`]), with everybody there named.
+            Stands::Rests(_) if super::is_body(before, id) => {}
             Stands::Rests(want) => unsettled.push((id, want)),
         }
     }

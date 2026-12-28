@@ -171,3 +171,28 @@ test('#1563: the list built over frames is the one built at once, from the same 
   assert.equal(over.clock.misses, at.clock.misses, 'as many bakes');
   assert.equal(over.bakes.size, at.bakes.size);
 });
+
+test('#11682: many creatures renew their lists a few a frame, also after a pause; each gets what is there by then, and nothing is scanned twice', () => {
+  const { w, clock } = slowBakes(0), COST = 0.2, frame = 1 / 60;
+  let scanned = 0; const footprint = w.footprint.bind(w); w.footprint = (e, d) => { scanned++; clock.now += COST; return footprint(e, d); };
+  // each solid a creature looks at for its own list costs time too: that is what no limit counted
+  const costly = () => { const s = new Set<string>(); s.has = () => { clock.now += COST; return false; }; return s; };
+  const herd = Array.from({ length: 30 }, (_, i) => surroundings(w, [i % 6 - 3, i % 5 - 2], 12, 'land', costly()));
+  withClock(clock, () => {
+    let t = 0; const run = (seconds: number) => { let most = 0; for (const end = t + seconds; t < end;) { t += frame; clock.now += 1000 * frame; const from = clock.now; for (const c of herd) c.obstacles.ready(t); most = Math.max(most, clock.now - from); } return most; };
+    run(2); assert.ok(herd.every((c) => c.obstacles.ready(t)), 'all have a list'); const boxes = () => herd.map((c) => JSON.stringify(c.obstacles.list(t))), before = boxes();
+    const one = 24 * COST; scanned = 0; const most = run(8); assert.ok(most <= 3 + one + 0.01, `${most} ms in one frame, one list costs ${one}`); assert.ok(scanned <= 24, `${scanned} footprints for 24 solids`); assert.deepEqual(boxes(), before);
+    put(w, 'b0', { p: [2, 0, 2], seed: 100 }); t += 300; clock.now += 300_000; assert.ok(herd.every((c) => c.obstacles.ready(t)), 'nobody stands still for it, the old list holds');
+    assert.ok(run(1) <= 3 + one + 0.01, 'the tab was hidden: all are due, a few a frame all the same'); const now = boxes(); assert.notDeepEqual(now, before);
+    assert.deepEqual(now, herd.map((_, i) => JSON.stringify(original(w, i % 6 - 3, i % 5 - 2, 16, new Set()))), 'what a scan of its own would give');
+  });
+});
+
+test('#11682: in a world that changes in every frame a list still gets renewed', () => {
+  const { w, clock } = slowBakes(0), c = surroundings(w, [0, 0], 12, 'land', new Set()); const footprint = w.footprint.bind(w); w.footprint = (e, d) => { clock.now += 1; return footprint(e, d); };
+  withClock(clock, () => {
+    let t = 0; while (!c.obstacles.ready(t)) t += 0.02; const was = JSON.stringify(c.obstacles.list(t));
+    for (let i = 0; i < 1000; i++) { t += 0.02; clock.now += 20; put(w, 'b0', { p: [2 + i / 1000, 0, 2], seed: 100 }); assert.ok(c.obstacles.ready(t)); }
+    assert.notEqual(JSON.stringify(c.obstacles.list(t)), was);
+  });
+});

@@ -92,6 +92,13 @@ void test('hundreds of lamps in another order each find their own place again, n
   assert.ok(atRest(now.map((l) => ({ ...l, x: l.x + 0.2, y: 1.2 })), lamps).every((l) => l.y === 1.2), 'and none another lamp\'s');
 });
 
+void test('a bulb gives little beside a lamp the size of a head, and takes nothing from it', () => {
+  const scene = new THREE.Scene(), ball = (x: number, r: number) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r)); m.name = 'lamp'; m.position.set(x, 1, 1); scene.add(m); };
+  const of = (bulb = 0.1) => { scene.updateMatrixWorld(true); return findLamps(scene, resolveLook('full', { subjects: { box: [0, 0, 0, 20, 5, 5], lamps: ['lamp'] }, volume: { strength: 1, bulb } })).map((l) => +l.weight.toFixed(2)); };
+  ball(2, 0.5); assert.deepEqual(of(), [1]);
+  ball(4, 0.1); assert.deepEqual(of(), [1, 0.1]); assert.deepEqual(of(0), [1], 'one that is only seen');
+});
+
 void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', (t) => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {

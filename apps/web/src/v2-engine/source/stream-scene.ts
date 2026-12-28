@@ -20,6 +20,7 @@
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
+import { madeOf, placeRows, withAreas } from '../../gen-mesh/own-ground.ts';
 import { landIn, landOfTiles } from '../../ground-size.ts';
 import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
@@ -217,7 +218,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   if (entities.length && !nodes.some((n) => n.params)) plain.add("params this world's import does not carry (before W3: colours, roofs, a door's size): the def's defaults");
   return {
     contract: 'world/1', worldId, seq: 0, counter: 0, seed: `v2:${worldId}`, constants: { extent: Math.max(ext[2] - ext[0], ext[3] - ext[1]), ground: 'land', base: 0 },
-    state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters: watersOf(nodes) } as Ground,
+    state: stateOf(nodes.find((n) => n.parent === null), ground, nodes.flatMap((n) => { const rows = n === ground ? undefined : placeRows(n.ownColours, covers[plainKind(n.kind)]); return rows ? [{ outline: n.outline, rows }] : []; })), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters: watersOf(nodes) } as Ground,
     defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain], held,
   };
 }
@@ -242,11 +243,12 @@ const GROUND_PALETTES = new Set(PALETTES);
 /** The world's state as the old page reads it, from the world node's sky fields (`sky-record.ts` F): how its sky is
  *  drawn (89, the palette) and whether its clock keeps the real day's pace (60, a day of 86,400 world seconds); and from
  *  the open ground, what its ground is made of (import-eden's field 103: a Mars camp's desert, not the default grass). */
-export function stateOf(world: NodeRec | undefined, ground?: NodeRec): Record<string, unknown> {
+export function stateOf(world: NodeRec | undefined, ground?: NodeRec, coloured: { outline?: unknown; rows: unknown }[] = []): Record<string, unknown> {
   const f = { ...world?.fields, ...world?.sky } as Record<number, unknown>;
   const palette = typeof f[89] === 'string' ? (f[89] as string).split(':').pop()! : 'clear-day';
-  const floor = ground?.groundPalette?.split(':').pop();
-  return { sky: { palette }, ...(floor && GROUND_PALETTES.has(floor) ? { ground: { palette: floor } } : {}),
+  const named = ground?.groundPalette?.split(':').pop(), open = named?.startsWith('~') ? `grass${named}` : named; // colours of its own on no palette's ground (#11569)
+  const floor = coloured.length ? withAreas(open && GROUND_PALETTES.has(madeOf(open)!) ? open : 'grass', coloured) : open;
+  return { sky: { palette, ...(Array.isArray(f[176]) && f[176].length ? { mood: f[176] } : {}) }, ...(floor && GROUND_PALETTES.has(madeOf(floor)!) ? { ground: { palette: floor } } : {}),
     ...(f[60] === undefined || Number(f[60]) === 86_400 ? { time: { clock: 'real' } } : {}) };
 }
 

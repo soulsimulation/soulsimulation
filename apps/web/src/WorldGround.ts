@@ -1,3 +1,7 @@
+import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
+/** The Mars camp (the original eden-camp ground and its expansions) is the only scene WorldMarsDesert.ts dresses. */
+export const isMarsCamp = (scene: SpatialScene | null): scene is SpatialScene => !!scene?.surfaces.some((s) => s.id === 'camp-ground' && s.level === 0);
+
 /** Visual plane partition only. Native surfaces/terrain remain untouched. */
 export type GroundRectangle = readonly [number, number, number, number];
 function copyRectangle(value: GroundRectangle): [number, number, number, number] {

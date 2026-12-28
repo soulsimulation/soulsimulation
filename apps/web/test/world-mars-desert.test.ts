@@ -5,10 +5,13 @@ import * as THREE from 'three';
 import { EDEN_CAMP_SCENE, edenCampWorld } from '../../../mars/viewer/engine/scenarios/eden-camp.ts';
 import { GREEN_FIELD_SCENE } from '../../../mars/viewer/engine/scenarios/greenfield.ts';
 import { campKeepClear, isMarsCamp, marsDesertLayout, MarsDesert } from '../src/WorldMarsDesert.ts';
-import { WorldGeometry } from '../src/WorldGeometry.ts';
+import { oldLandFor, wantsOldLand, WorldGeometry } from '../src/WorldGeometry.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 
 const camp = structuredClone(EDEN_CAMP_SCENE);
+assert.equal(wantsOldLand({ scene: GREEN_FIELD_SCENE }), false); assert.equal(wantsOldLand({ scene: null, ground: 'grass' }), false);
+assert.throws(() => new WorldGeometry(camp), /oldLandFor/);  // never a camp without its desert, unsaid
+await oldLandFor({ scene: camp });
 // the live camp reader grows the same ground surface (camp-expansion.ts)
 const expanded: SpatialScene = { ...structuredClone(camp), bounds: [-44, -36, 44, 36], surfaces: [{ ...camp.surfaces[0], obb: { ...camp.surfaces[0].obb, half: [44, 36] } }] };
 const tris = (o: THREE.Object3D) => { let n = 0; o.traverse((m) => { if (m instanceof THREE.Mesh) { const g = m.geometry as THREE.BufferGeometry, c = (g.index ? g.index.count : g.getAttribute('position').count) / 3; n += c * (m instanceof THREE.InstancedMesh ? m.count : 1); } }); return n; };
