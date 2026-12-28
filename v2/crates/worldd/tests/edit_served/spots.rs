@@ -21,6 +21,15 @@ fn entry(name: &str) -> (u64, Value) {
     (import_eden::F_ENTRY, Value::Text(name))
 }
 
+/// A box to stand something on or behind. It is no seat, though the chair's kind stands for it: a seat left free would forbid
+/// the edits that shut it off.
+fn no_seat(half: [i64; 2], high: i64) -> BTreeMap<u64, Value> {
+    BTreeMap::from([
+        solid(half, high),
+        entry("eden:mars_fidelity_tool_library_bookshelf_timber"),
+    ])
+}
+
 fn bench() -> BTreeMap<u64, Value> {
     BTreeMap::from([
         solid([800, 275], 871),
@@ -159,7 +168,7 @@ fn i11668_a_spot_in_a_room_leaves_its_door_open() {
         place(1, kind.clone(), Ref::Node(up), at, on, fields)
     };
     // The room's east wall is the building's outer one, whose inner face is at 7.8 m.
-    let table = BTreeMap::from([solid([400, 700], 750)]);
+    let table = no_seat([400, 700], 750);
     s.edit(&[put([7_390, 3_500], table)]);
     let ops = vec![put([7_450, 3_500], chair())];
     let ([x, _, z], made) = s.sent_where_told("a chair on a table at the wall", ops);
@@ -170,9 +179,9 @@ fn i11668_a_spot_in_a_room_leaves_its_door_open() {
         node: Ref::Node(made[&1]),
     }]);
     // The door from the corridor stands at x 2.8 m; before it, from the cupboard on, a screen 1.8 m wide.
-    let cupboard = BTreeMap::from([solid([300, 600], 2_000)]);
+    let cupboard = no_seat([300, 600], 2_000);
     s.edit(&[put([4_700, 1_270], cupboard)]);
-    let screen = || BTreeMap::from([solid([900, 100], 2_500)]);
+    let screen = || no_seat([900, 100], 2_500);
     let before = s.tries(&[put([2_800, 950], screen())]);
     assert!(before.detail.contains("shuts off"), "{before:?}");
     s.edit(&[Op::Remove {
